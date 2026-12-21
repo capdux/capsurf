@@ -295,7 +295,7 @@ struct CryptoData {
     if (ptr := JS_GetOpaque(val, g_crypto_class_id)) {
         const data = unsafe { @as(*CryptoData, @ptrCast(ptr)) };
         if (!jsIsUndefined(data.subtle)) JS_FreeValueRT(rt, data.subtle);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -437,7 +437,7 @@ fn dupeSliceC(s: []const u8): []u8 {
         return empty[0..0];
     }
     const alloc = std.heap.c_allocator;
-    let buf = alloc.alloc(u8, s.len + 1) catch {
+    let buf = unsafe { alloc.alloc(u8, s.len + 1) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -448,13 +448,13 @@ fn dupeSliceC(s: []const u8): []u8 {
 
 fn freeCryptoKeyData(data: *CryptoKeyData) {
     const alloc = std.heap.c_allocator;
-    if (data.alg_name.len > 0) alloc.free(data.alg_name);
-    if (data.hash_name.len > 0) alloc.free(data.hash_name);
-    if (data.named_curve.len > 0) alloc.free(data.named_curve);
-    if (data.public_exponent.len > 0) alloc.free(data.public_exponent);
-    if (data.raw_bytes.len > 0) alloc.free(data.raw_bytes);
-    if (data.jwk_json.len > 0) alloc.free(data.jwk_json);
-    alloc.destroy(data);
+    if (data.alg_name.len > 0) unsafe { alloc.free(data.alg_name); }
+    if (data.hash_name.len > 0) unsafe { alloc.free(data.hash_name); }
+    if (data.named_curve.len > 0) unsafe { alloc.free(data.named_curve); }
+    if (data.public_exponent.len > 0) unsafe { alloc.free(data.public_exponent); }
+    if (data.raw_bytes.len > 0) unsafe { alloc.free(data.raw_bytes); }
+    if (data.jwk_json.len > 0) unsafe { alloc.free(data.jwk_json); }
+    unsafe { alloc.destroy(data); }
 }
 
 @c fn qjs_cryptokey_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -535,7 +535,7 @@ fn parseUsagesMask(ctx: *JSContext, val: JSValue): u16 {
             const elem = JS_GetPropertyUint32(ctx, val, i);
             if (s := jsValToAllocString(ctx, elem)) {
                 mask |= usageNameToBit(s);
-                std.heap.c_allocator.free(s);
+                unsafe { std.heap.c_allocator.free(s); }
             }
             JS_FreeValue(ctx, elem);
         }
@@ -621,7 +621,7 @@ fn buildOrderedUsagesJsArray(ctx: *JSContext, val: JSValue, freeze: bool): JSVal
                 * = JS_SetPropertyUint32(ctx, arr, idx, jsNewString(ctx, s));
                 idx += 1;
             }
-            std.heap.c_allocator.free(s);
+            unsafe { std.heap.c_allocator.free(s); }
         }
         JS_FreeValue(ctx, elem);
     }
@@ -655,7 +655,7 @@ fn createCryptoKeyObj(
     jwk_json: []const u8,
 ): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CryptoKeyData) catch return jsException();
+    let data = unsafe { alloc.create(CryptoKeyData) } catch return jsException();
     data.* = CryptoKeyData {
         key_type: key_type,
         extractable: extractable,
@@ -784,7 +784,7 @@ fn extractAlgName(ctx: *JSContext, alg: JSValue): ([]u8)? {
             return null;
         };
         if (s.len == 0) {
-            std.heap.c_allocator.free(s);
+            unsafe { std.heap.c_allocator.free(s); }
             * = webidlThrowTypeError(ctx, "Failed to execute on 'SubtleCrypto': algorithm name must not be empty.");
             return null;
         }
@@ -825,7 +825,7 @@ fn extractHashName(ctx: *JSContext, alg: JSValue): ([]const u8)? {
     } else {
         raw_hash = jsValToAllocString(ctx, hash_v) orelse dupeSliceC("");
     }
-    defer if (raw_hash.len > 0) std.heap.c_allocator.free(raw_hash);
+    defer if (raw_hash.len > 0) unsafe { std.heap.c_allocator.free(raw_hash); }
     if (norm := normalizeDigestName(raw_hash)) {
         return norm;
     }
@@ -836,7 +836,7 @@ fn extractHashName(ctx: *JSContext, alg: JSValue): ([]const u8)? {
 fn b64UrlEncodeAlloc(raw: []const u8): []u8 {
     const alloc = std.heap.c_allocator;
     const enc_len = std.base64.url_safe_no_pad.Encoder.calcSize(raw.len);
-    let out = alloc.alloc(u8, enc_len) catch {
+    let out = unsafe { alloc.alloc(u8, enc_len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -853,9 +853,9 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     }
     const trimmed = b64[0..end];
     const dec_len = std.base64.url_safe_no_pad.Decoder.calcSizeForSlice(trimmed) catch return null;
-    const out = alloc.alloc(u8, dec_len) catch return null;
+    const out = unsafe { alloc.alloc(u8, dec_len) } catch return null;
     std.base64.url_safe_no_pad.Decoder.decode(out, trimmed) catch {
-        alloc.free(out);
+        unsafe { alloc.free(out); }
         return null;
     };
     return out;
@@ -940,7 +940,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     const alg_val = unsafe { argv[0] };
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
     const alloc = std.heap.c_allocator;
-    defer alloc.free(raw_name);
+    defer unsafe { alloc.free(raw_name); }
     const norm_digest = normalizeDigestOnlyName(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported digest algorithm.", "NotSupportedError");
     };
@@ -953,7 +953,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     let out_bytes: usize = 0;
     let delim: u8 = 0x1f;
     let cust_buf: ([]u8)? = null;
-    defer if (cb := cust_buf) alloc.free(cb);
+    defer if (cb := cust_buf) unsafe { alloc.free(cb); }
 
     if (is_xof) {
         if (alg_val.tag != JS_TAG_OBJECT) {
@@ -998,8 +998,8 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
         }
     }
 
-    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return rejectTypeError(ctx, "Out of memory"));
-    defer alloc.free(raw);
+    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return rejectTypeError(ctx, "Out of memory"));
+    defer unsafe { alloc.free(raw); }
 
     let ab = jsUndefined();
     if (is_xof) {
@@ -1008,8 +1008,8 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
             ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&dummy[0]), 0) };
             return makeResolvedPromise(ctx, ab);
         }
-        const out = alloc.alloc(u8, out_bytes) catch return rejectTypeError(ctx, "Out of memory");
-        defer alloc.free(out);
+        const out = unsafe { alloc.alloc(u8, out_bytes) } catch return rejectTypeError(ctx, "Out of memory");
+        defer unsafe { alloc.free(out); }
         let cust_opt: ([]const u8)? = null;
         if (cb := cust_buf) {
             if (cb.len > 0) cust_opt = cb;
@@ -1077,7 +1077,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     const usages_mask = parseUsagesMask(ctx, unsafe { argv[2] });
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
 
     const entry_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported generateKey algorithm.", "NotSupportedError");
@@ -1092,9 +1092,9 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     let key_length: i64 = -1;
     let mod_len: i64 = -1;
     let pub_exp_slice: []u8 = [];
-    defer if (pub_exp_slice.len > 0) std.heap.c_allocator.free(pub_exp_slice);
+    defer if (pub_exp_slice.len > 0) unsafe { std.heap.c_allocator.free(pub_exp_slice); }
     let named_curve: []u8 = [];
-    defer if (named_curve.len > 0) std.heap.c_allocator.free(named_curve);
+    defer if (named_curve.len > 0) unsafe { std.heap.c_allocator.free(named_curve); }
 
     if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
         const len_v = unsafe { JS_GetPropertyStr(ctx, alg_val, "length") };
@@ -1154,7 +1154,7 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
         }
         const nc = jsValToAllocString(ctx, nc_v) orelse return rejectTypeError(ctx, "Invalid namedCurve.");
         if (!std.mem.eql(u8, nc, "P-256") && !std.mem.eql(u8, nc, "P-384") && !std.mem.eql(u8, nc, "P-521")) {
-            std.heap.c_allocator.free(nc);
+            unsafe { std.heap.c_allocator.free(nc); }
             return rejectDOMException(ctx, "Unsupported namedCurve.", "NotSupportedError");
         }
         named_curve = nc;
@@ -1215,16 +1215,16 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
         else if (std.mem.eql(u8, entry.upper_name, "ED448")) seed_len = 57
         else if (std.mem.eql(u8, entry.upper_name, "X448")) seed_len = 56;
 
-        const seed = std.heap.c_allocator.alloc(u8, seed_len) catch return rejectTypeError(ctx, "Out of memory");
-        defer std.heap.c_allocator.free(seed);
+        const seed = unsafe { std.heap.c_allocator.alloc(u8, seed_len) } catch return rejectTypeError(ctx, "Out of memory");
+        defer unsafe { std.heap.c_allocator.free(seed); }
         fillRandom(seed);
 
         let pub_raw: []const u8 = seed;
         let priv_raw: []const u8 = seed;
         let alloc_pub: []u8 = [];
         let alloc_priv: []u8 = [];
-        defer if (alloc_pub.len > 0) std.heap.c_allocator.free(alloc_pub);
-        defer if (alloc_priv.len > 0) std.heap.c_allocator.free(alloc_priv);
+        defer if (alloc_pub.len > 0) unsafe { std.heap.c_allocator.free(alloc_pub); }
+        defer if (alloc_priv.len > 0) unsafe { std.heap.c_allocator.free(alloc_priv); }
         let ed_pub_buf: [32]u8 = [0; 32];
         let ed448_pub_buf: [57]u8 = [0; 57];
         let x448_pub_buf: [56]u8 = [0; 56];
@@ -1320,8 +1320,8 @@ fn b64UrlDecodeAlloc(b64: []const u8): ([]u8)? {
     }
     const bit_len: usize = if (key_length > 0) @as(usize, @intCast(key_length)) else 256;
     const raw_len: usize = if (bit_len / 8 > 0) bit_len / 8 else 1;
-    const raw_buf = std.heap.c_allocator.alloc(u8, raw_len) catch return rejectTypeError(ctx, "Out of memory");
-    defer std.heap.c_allocator.free(raw_buf);
+    const raw_buf = unsafe { std.heap.c_allocator.alloc(u8, raw_len) } catch return rejectTypeError(ctx, "Out of memory");
+    defer unsafe { std.heap.c_allocator.free(raw_buf); }
     fillRandom(raw_buf);
 
     const sk = createCryptoKeyObj(ctx, 2, extractable, entry.norm_name, norm_hash, named_curve, key_length, mod_len, pub_exp_slice, usages_mask, raw_buf, "");
@@ -1336,7 +1336,7 @@ fn digestByteLen(hash_name: []const u8): usize {
 }
 
 fn freeAllocSlice(s: []u8) {
-    if (s.len > 0) std.heap.c_allocator.free(s);
+    if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
 }
 
 fn extractPropBytesOpt(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (([]u8)?) {
@@ -1381,12 +1381,12 @@ fn deriveBitsCore(
         }
         if (byte_len == 0) return dupeSliceC("");
 
-        const out = alloc.alloc(u8, byte_len) catch {
+        const out = unsafe { alloc.alloc(u8, byte_len) } catch {
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
         if (!opensslPbkdf2Hmac(hash_name, kdata.raw_bytes, salt, iters, out)) {
-            alloc.free(out);
+            unsafe { alloc.free(out); }
             * = webidlThrowDOMException(ctx, "PBKDF2 key derivation failed.", "OperationError");
             return null;
         }
@@ -1484,7 +1484,7 @@ fn deriveBitsCore(
 
         if (byte_len == 0) return dupeSliceC("");
 
-        const out = alloc.alloc(u8, byte_len) catch {
+        const out = unsafe { alloc.alloc(u8, byte_len) } catch {
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
@@ -1505,7 +1505,7 @@ fn deriveBitsCore(
         }
 
         if (!opensslArgon2Derive(variant_id, kdata.raw_bytes, nonce, parallelism, memory, passes, secret_slice, ad_slice, secret_opt != null, ad_opt != null, version, out)) {
-            alloc.free(out);
+            unsafe { alloc.free(out); }
             * = webidlThrowDOMException(ctx, "Argon2 key derivation failed.", "OperationError");
             return null;
         }
@@ -1533,16 +1533,16 @@ fn deriveBitsCore(
         let prk: [64]u8 = [0; 64];
         const prk_len = hmacSignBytes(hash_name, salt, kdata.raw_bytes, &prk);
 
-        const out = alloc.alloc(u8, byte_len) catch {
+        const out = unsafe { alloc.alloc(u8, byte_len) } catch {
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
-        let expand_buf = alloc.alloc(u8, hlen + info.len + 1) catch {
-            alloc.free(out);
+        let expand_buf = unsafe { alloc.alloc(u8, hlen + info.len + 1) } catch {
+            unsafe { alloc.free(out); }
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
-        defer alloc.free(expand_buf);
+        defer unsafe { alloc.free(expand_buf); }
 
         let t_prev: [64]u8 = [0; 64];
         let t_len: usize = 0;
@@ -1605,7 +1605,7 @@ fn deriveBitsCore(
                 return null;
             };
             if (byte_len == 0) return dupeSliceC("");
-            const out = alloc.alloc(u8, byte_len) catch {
+            const out = unsafe { alloc.alloc(u8, byte_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -1621,7 +1621,7 @@ fn deriveBitsCore(
                 return null;
             };
             if (byte_len == 0) return dupeSliceC("");
-            const out = alloc.alloc(u8, byte_len) catch {
+            const out = unsafe { alloc.alloc(u8, byte_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -1658,7 +1658,7 @@ fn deriveBitsCore(
                 };
                 const uncomp = shared_pt.toUncompressedSec1();
                 if (byte_len == 0) return dupeSliceC("");
-                const out = alloc.alloc(u8, byte_len) catch {
+                const out = unsafe { alloc.alloc(u8, byte_len) } catch {
                     * = webidlThrowTypeError(ctx, "Out of memory");
                     return null;
                 };
@@ -1690,7 +1690,7 @@ fn deriveBitsCore(
                 };
                 const uncomp = shared_pt.toUncompressedSec1();
                 if (byte_len == 0) return dupeSliceC("");
-                const out = alloc.alloc(u8, byte_len) catch {
+                const out = unsafe { alloc.alloc(u8, byte_len) } catch {
                     * = webidlThrowTypeError(ctx, "Out of memory");
                     return null;
                 };
@@ -1706,7 +1706,7 @@ fn deriveBitsCore(
                     return null;
                 };
                 if (byte_len == 0) return dupeSliceC("");
-                const out = alloc.alloc(u8, byte_len) catch {
+                const out = unsafe { alloc.alloc(u8, byte_len) } catch {
                     * = webidlThrowTypeError(ctx, "Out of memory");
                     return null;
                 };
@@ -1733,7 +1733,7 @@ fn deriveBitsCore(
     const has_len_arg = argc >= 3;
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     const entry_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported deriveBits algorithm.", "NotSupportedError");
     };
@@ -1915,7 +1915,7 @@ fn validateImportJwk(
         * = webidlThrowDOMException(ctx, "Invalid JWK 'kty'.", "DataError");
         return false;
     };
-    defer std.heap.c_allocator.free(kty_s);
+    defer unsafe { std.heap.c_allocator.free(kty_s); }
 
     if (!entry.asymmetric) {
         if (!std.mem.eql(u8, kty_s, "oct")) {
@@ -1937,7 +1937,7 @@ fn validateImportJwk(
             * = webidlThrowDOMException(ctx, "Invalid JWK 'crv'.", "DataError");
             return false;
         };
-        defer std.heap.c_allocator.free(crv_s);
+        defer unsafe { std.heap.c_allocator.free(crv_s); }
         if (!std.mem.eql(u8, crv_s, named_curve)) {
             * = webidlThrowDOMException(ctx, "JWK 'crv' does not match algorithm namedCurve.", "DataError");
             return false;
@@ -1958,7 +1958,7 @@ fn validateImportJwk(
             * = webidlThrowDOMException(ctx, "Invalid JWK 'crv'.", "DataError");
             return false;
         };
-        defer std.heap.c_allocator.free(crv_s);
+        defer unsafe { std.heap.c_allocator.free(crv_s); }
         if (!std.mem.eql(u8, crv_s, entry.norm_name)) {
             * = webidlThrowDOMException(ctx, "JWK 'crv' does not match algorithm.", "DataError");
             return false;
@@ -1986,7 +1986,7 @@ fn validateImportJwk(
             * = webidlThrowDOMException(ctx, "Invalid JWK 'use'.", "DataError");
             return false;
         };
-        defer std.heap.c_allocator.free(use_s);
+        defer unsafe { std.heap.c_allocator.free(use_s); }
         if (std.mem.eql(u8, use_s, "sig")) {
             if ((usages_mask & ~(USAGE_SIGN | USAGE_VERIFY)) != 0) {
                 * = webidlThrowDOMException(ctx, "JWK 'use' is 'sig' but requested usages are incompatible.", "DataError");
@@ -2028,7 +2028,7 @@ fn validateImportJwk(
                 * = webidlThrowDOMException(ctx, "Invalid JWK 'key_ops' element.", "DataError");
                 return false;
             };
-            defer std.heap.c_allocator.free(op_s);
+            defer unsafe { std.heap.c_allocator.free(op_s); }
             const bit = usageNameToBit(op_s);
             if (bit == 0) {
                 * = webidlThrowDOMException(ctx, "Unrecognized usage in JWK 'key_ops'.", "DataError");
@@ -2054,7 +2054,7 @@ fn validateImportJwk(
                 * = webidlThrowDOMException(ctx, "Invalid JWK 'alg'.", "DataError");
                 return false;
             };
-            defer std.heap.c_allocator.free(alg_s);
+            defer unsafe { std.heap.c_allocator.free(alg_s); }
             if (!validateJwkAlg(alg_s, entry, norm_hash, named_curve, raw_len)) {
                 * = webidlThrowDOMException(ctx, "JWK 'alg' does not match algorithm parameters.", "DataError");
                 return false;
@@ -2072,7 +2072,7 @@ fn validateImportJwk(
         return rejectTypeError(ctx, "Failed to execute 'importKey' on 'SubtleCrypto': 5 arguments required.");
     }
     const fmt = jsValToAllocString(ctx, unsafe { argv[0] }) orelse return rejectTypeError(ctx, "Invalid format.");
-    defer std.heap.c_allocator.free(fmt);
+    defer unsafe { std.heap.c_allocator.free(fmt); }
     if (!isValidKeyFormat(fmt)) {
         return rejectTypeError(ctx, "Invalid key format.");
     }
@@ -2082,7 +2082,7 @@ fn validateImportJwk(
     const usages_mask = parseUsagesMask(ctx, unsafe { argv[4] });
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     const entry_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported importKey algorithm.", "NotSupportedError");
     };
@@ -2140,7 +2140,7 @@ fn validateImportJwk(
             } else {
                 rhn = jsValToAllocString(ctx, hv) orelse dupeSliceC("");
             }
-            defer if (rhn.len > 0) std.heap.c_allocator.free(rhn);
+            defer if (rhn.len > 0) unsafe { std.heap.c_allocator.free(rhn); }
             if (nh := normalizeDigestName(rhn)) {
                 norm_hash = nh;
             }
@@ -2148,7 +2148,7 @@ fn validateImportJwk(
     }
 
     let named_curve: []u8 = [];
-    defer if (named_curve.len > 0) std.heap.c_allocator.free(named_curve);
+    defer if (named_curve.len > 0) unsafe { std.heap.c_allocator.free(named_curve); }
     if (alg_val.tag == JS_TAG_OBJECT) {
         const ncv = unsafe { JS_GetPropertyStr(ctx, alg_val, "namedCurve") };
         if (!jsIsUndefined(ncv) && !jsIsNull(ncv)) {
@@ -2166,12 +2166,12 @@ fn validateImportJwk(
     }
 
     let raw_bytes: []u8 = [];
-    defer if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
+    defer if (raw_bytes.len > 0) unsafe { std.heap.c_allocator.free(raw_bytes); }
     let jwk_json: []u8 = [];
-    defer if (jwk_json.len > 0) std.heap.c_allocator.free(jwk_json);
+    defer if (jwk_json.len > 0) unsafe { std.heap.c_allocator.free(jwk_json); }
     let mod_len: i64 = -1;
     let pub_exp_slice: []u8 = [];
-    defer if (pub_exp_slice.len > 0) std.heap.c_allocator.free(pub_exp_slice);
+    defer if (pub_exp_slice.len > 0) unsafe { std.heap.c_allocator.free(pub_exp_slice); }
 
     if (std.mem.eql(u8, fmt, "jwk")) {
         const js_str = JS_JSONStringify(ctx, key_data, jsUndefined(), jsUndefined());
@@ -2208,7 +2208,7 @@ fn validateImportJwk(
             ks_opt = jsValToAllocString(ctx, privv);
         }
         if (ks := ks_opt) {
-            defer std.heap.c_allocator.free(ks);
+            defer unsafe { std.heap.c_allocator.free(ks); }
             if (dec_buf := b64UrlDecodeAlloc(ks)) {
                 raw_bytes = dec_buf;
             }
@@ -2228,9 +2228,9 @@ fn validateImportJwk(
                 return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
             }
             const xs = jsValToAllocString(ctx, xv) orelse return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
-            defer std.heap.c_allocator.free(xs);
+            defer unsafe { std.heap.c_allocator.free(xs); }
             const xdec = b64UrlDecodeAlloc(xs) orelse return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
-            defer std.heap.c_allocator.free(xdec);
+            defer unsafe { std.heap.c_allocator.free(xdec); }
             if (xdec.len != exp_len) {
                 return rejectDOMException(ctx, "Missing or invalid OKP JWK x.", "DataError");
             }
@@ -2239,9 +2239,9 @@ fn validateImportJwk(
             }
             if (dv.tag == JS_TAG_STRING) {
                 const ds = jsValToAllocString(ctx, dv) orelse return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
-                defer std.heap.c_allocator.free(ds);
+                defer unsafe { std.heap.c_allocator.free(ds); }
                 const ddec = b64UrlDecodeAlloc(ds) orelse return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
-                defer std.heap.c_allocator.free(ddec);
+                defer unsafe { std.heap.c_allocator.free(ddec); }
                 if (ddec.len != exp_len) {
                     return rejectDOMException(ctx, "Invalid OKP JWK d length.", "DataError");
                 }
@@ -2280,27 +2280,27 @@ fn validateImportJwk(
             }
         } else if (std.mem.startsWith(u8, entry.upper_name, "RSA")) {
             const j_n = extractJwkB64Prop(ctx, key_data, "n") orelse return rejectDOMException(ctx, "Missing RSA JWK 'n'.", "DataError");
-            defer std.heap.c_allocator.free(j_n);
+            defer unsafe { std.heap.c_allocator.free(j_n); }
             const j_e = extractJwkB64Prop(ctx, key_data, "e") orelse return rejectDOMException(ctx, "Missing RSA JWK 'e'.", "DataError");
-            defer std.heap.c_allocator.free(j_e);
+            defer unsafe { std.heap.c_allocator.free(j_e); }
             const j_d = extractJwkB64Prop(ctx, key_data, "d") orelse dupeSliceC("");
-            defer if (j_d.len > 0) std.heap.c_allocator.free(j_d);
+            defer if (j_d.len > 0) unsafe { std.heap.c_allocator.free(j_d); }
             const j_p = extractJwkB64Prop(ctx, key_data, "p") orelse dupeSliceC("");
-            defer if (j_p.len > 0) std.heap.c_allocator.free(j_p);
+            defer if (j_p.len > 0) unsafe { std.heap.c_allocator.free(j_p); }
             const j_q = extractJwkB64Prop(ctx, key_data, "q") orelse dupeSliceC("");
-            defer if (j_q.len > 0) std.heap.c_allocator.free(j_q);
+            defer if (j_q.len > 0) unsafe { std.heap.c_allocator.free(j_q); }
             const j_dp = extractJwkB64Prop(ctx, key_data, "dp") orelse dupeSliceC("");
-            defer if (j_dp.len > 0) std.heap.c_allocator.free(j_dp);
+            defer if (j_dp.len > 0) unsafe { std.heap.c_allocator.free(j_dp); }
             const j_dq = extractJwkB64Prop(ctx, key_data, "dq") orelse dupeSliceC("");
-            defer if (j_dq.len > 0) std.heap.c_allocator.free(j_dq);
+            defer if (j_dq.len > 0) unsafe { std.heap.c_allocator.free(j_dq); }
             const j_qi = extractJwkB64Prop(ctx, key_data, "qi") orelse dupeSliceC("");
-            defer if (j_qi.len > 0) std.heap.c_allocator.free(j_qi);
+            defer if (j_qi.len > 0) unsafe { std.heap.c_allocator.free(j_qi); }
             const rsa_der_opt = rsaFromJwkParams(j_n, j_e, j_d, j_p, j_q, j_dp, j_dq, j_qi);
             if (rsa_der_opt == null) {
                 return rejectDOMException(ctx, "Invalid RSA JWK parameters.", "DataError");
             }
             const rsa_der = rsa_der_opt.?;
-            if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
+            if (raw_bytes.len > 0) unsafe { std.heap.c_allocator.free(raw_bytes); }
             raw_bytes = rsa_der;
             if (info := rsaInspectDer(raw_bytes, key_type == 1)) {
                 mod_len = info.mod_bits;
@@ -2310,27 +2310,27 @@ fn validateImportJwk(
             const clen: usize = if (std.mem.eql(u8, named_curve, "P-521")) 66 else (if (std.mem.eql(u8, named_curve, "P-384")) 48 else 32);
             if (key_type == 0) {
                 const j_x = extractJwkB64Prop(ctx, key_data, "x") orelse return rejectDOMException(ctx, "Missing EC JWK 'x'.", "DataError");
-                defer std.heap.c_allocator.free(j_x);
+                defer unsafe { std.heap.c_allocator.free(j_x); }
                 const j_y = extractJwkB64Prop(ctx, key_data, "y") orelse return rejectDOMException(ctx, "Missing EC JWK 'y'.", "DataError");
-                defer std.heap.c_allocator.free(j_y);
+                defer unsafe { std.heap.c_allocator.free(j_y); }
                 if (j_x.len > clen || j_y.len > clen) {
                     return rejectDOMException(ctx, "Invalid EC JWK coordinate length.", "DataError");
                 }
                 const sec1_len = 1 + 2 * clen;
-                let sec1 = std.heap.c_allocator.alloc(u8, sec1_len) catch return rejectTypeError(ctx, "Out of memory");
+                let sec1 = unsafe { std.heap.c_allocator.alloc(u8, sec1_len) } catch return rejectTypeError(ctx, "Out of memory");
                 @memset(sec1, 0);
                 sec1[0] = 0x04;
                 @memcpy(sec1[1 + (clen - j_x.len) .. 1 + clen], j_x);
                 @memcpy(sec1[1 + clen + (clen - j_y.len) .. sec1_len], j_y);
-                if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
+                if (raw_bytes.len > 0) unsafe { std.heap.c_allocator.free(raw_bytes); }
                 raw_bytes = sec1;
             } else {
                 const j_d = extractJwkB64Prop(ctx, key_data, "d") orelse return rejectDOMException(ctx, "Missing EC JWK 'd'.", "DataError");
-                defer std.heap.c_allocator.free(j_d);
+                defer unsafe { std.heap.c_allocator.free(j_d); }
                 const j_x = extractJwkB64Prop(ctx, key_data, "x") orelse return rejectDOMException(ctx, "Missing EC JWK 'x'.", "DataError");
-                defer std.heap.c_allocator.free(j_x);
+                defer unsafe { std.heap.c_allocator.free(j_x); }
                 const j_y = extractJwkB64Prop(ctx, key_data, "y") orelse return rejectDOMException(ctx, "Missing EC JWK 'y'.", "DataError");
-                defer std.heap.c_allocator.free(j_y);
+                defer unsafe { std.heap.c_allocator.free(j_y); }
                 if (j_d.len != clen || j_x.len != clen || j_y.len != clen) {
                     return rejectDOMException(ctx, "Invalid EC JWK coordinate or scalar length.", "DataError");
                 }
@@ -2363,7 +2363,7 @@ fn validateImportJwk(
                     }
                 }
                 const dup_d = dupeSliceC(j_d);
-                if (raw_bytes.len > 0) std.heap.c_allocator.free(raw_bytes);
+                if (raw_bytes.len > 0) unsafe { std.heap.c_allocator.free(raw_bytes); }
                 raw_bytes = dup_d;
             }
         }
@@ -2387,21 +2387,21 @@ fn validateImportJwk(
                     const uncomp = ecDecompressP256(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-256 point.", "DataError");
                     if (rlen == 33) {
                         const dup = dupeSliceC(&uncomp);
-                        std.heap.c_allocator.free(raw_bytes);
+                        unsafe { std.heap.c_allocator.free(raw_bytes); }
                         raw_bytes = dup;
                     }
                 } else if (std.mem.eql(u8, named_curve, "P-384")) {
                     const uncomp = ecDecompressP384(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-384 point.", "DataError");
                     if (rlen == 49) {
                         const dup = dupeSliceC(&uncomp);
-                        std.heap.c_allocator.free(raw_bytes);
+                        unsafe { std.heap.c_allocator.free(raw_bytes); }
                         raw_bytes = dup;
                     }
                 } else if (std.mem.eql(u8, named_curve, "P-521")) {
                     const uncomp = ecP521DecompressPoint(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-521 point.", "DataError");
                     if (rlen == 67) {
                         const dup = dupeSliceC(&uncomp);
-                        std.heap.c_allocator.free(raw_bytes);
+                        unsafe { std.heap.c_allocator.free(raw_bytes); }
                         raw_bytes = dup;
                     }
                 }
@@ -2429,17 +2429,17 @@ fn validateImportJwk(
                 if (std.mem.eql(u8, named_curve, "P-256") && rlen == 59) {
                     const uncomp = ecDecompressP256(raw_bytes[26..59]) orelse return rejectDOMException(ctx, "Invalid EC P-256 SPKI point.", "DataError");
                     const dup = dupeSliceC(&uncomp);
-                    std.heap.c_allocator.free(raw_bytes);
+                    unsafe { std.heap.c_allocator.free(raw_bytes); }
                     raw_bytes = dup;
                 } else if (std.mem.eql(u8, named_curve, "P-384") && rlen == 72) {
                     const uncomp = ecDecompressP384(raw_bytes[23..72]) orelse return rejectDOMException(ctx, "Invalid EC P-384 SPKI point.", "DataError");
                     const dup = dupeSliceC(&uncomp);
-                    std.heap.c_allocator.free(raw_bytes);
+                    unsafe { std.heap.c_allocator.free(raw_bytes); }
                     raw_bytes = dup;
                 } else if (std.mem.eql(u8, named_curve, "P-521") && (rlen == 158 || rlen == 90)) {
                     const uncomp = ecP521PublicFromSpki(raw_bytes) orelse return rejectDOMException(ctx, "Invalid EC P-521 SPKI point.", "DataError");
                     const dup = dupeSliceC(&uncomp);
-                    std.heap.c_allocator.free(raw_bytes);
+                    unsafe { std.heap.c_allocator.free(raw_bytes); }
                     raw_bytes = dup;
                 }
             } else if (std.mem.eql(u8, fmt, "pkcs8")) {
@@ -2477,12 +2477,12 @@ fn validateImportJwk(
         } else if (std.mem.eql(u8, fmt, "spki")) {
             const pk = mldsaExtractRawFromSpki(mv, raw_bytes) orelse return rejectDOMException(ctx, "Invalid ML-DSA SPKI key.", "DataError");
             const dup = dupeSliceC(pk);
-            std.heap.c_allocator.free(raw_bytes);
+            unsafe { std.heap.c_allocator.free(raw_bytes); }
             raw_bytes = dup;
         } else if (std.mem.eql(u8, fmt, "pkcs8")) {
             const sk = mldsaExtractRawFromPkcs8(mv, raw_bytes) orelse return rejectDOMException(ctx, "Invalid ML-DSA PKCS8 key.", "DataError");
             const dup = dupeSliceC(sk);
-            std.heap.c_allocator.free(raw_bytes);
+            unsafe { std.heap.c_allocator.free(raw_bytes); }
             raw_bytes = dup;
         }
     } else if (mlkemVariantFromName(entry.upper_name) != 0 && raw_bytes.len > 0) {
@@ -2501,12 +2501,12 @@ fn validateImportJwk(
                 return rejectDOMException(ctx, "Invalid ML-KEM SPKI public key.", "DataError");
             }
             const dup = dupeSliceC(pk);
-            std.heap.c_allocator.free(raw_bytes);
+            unsafe { std.heap.c_allocator.free(raw_bytes); }
             raw_bytes = dup;
         } else if (std.mem.eql(u8, fmt, "pkcs8")) {
             const sk = mlkemExtractRawFromPkcs8(kv, raw_bytes) orelse return rejectDOMException(ctx, "Invalid ML-KEM PKCS8 key.", "DataError");
             const dup = dupeSliceC(sk);
-            std.heap.c_allocator.free(raw_bytes);
+            unsafe { std.heap.c_allocator.free(raw_bytes); }
             raw_bytes = dup;
         } else if (std.mem.eql(u8, fmt, "jwk")) {
             if (key_type == 0) {
@@ -2535,7 +2535,7 @@ fn extractJwkB64Prop(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8!): ([]u8
     defer JS_FreeValue(ctx, v);
     if (v.tag != JS_TAG_STRING) return null;
     const s = jsValToAllocString(ctx, v) orelse return null;
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     return b64UrlDecodeAlloc(s);
 }
 
@@ -2576,11 +2576,11 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
     if (std.mem.eql(u8, fmt, "jwk")) {
         if (data.jwk_json.len > 0) {
             const alloc = std.heap.c_allocator;
-            let zbuf = alloc.alloc(u8, data.jwk_json.len + 1) catch return jsException();
+            let zbuf = unsafe { alloc.alloc(u8, data.jwk_json.len + 1) } catch return jsException();
             @memcpy(zbuf[0..data.jwk_json.len], data.jwk_json);
             zbuf[data.jwk_json.len] = 0;
             const jwk = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.ptr), data.jwk_json.len, "jwk") };
-            alloc.free(zbuf);
+            unsafe { alloc.free(zbuf); }
             if (!jsIsException(jwk) && jwk.tag == JS_TAG_OBJECT) {
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "ext", jsBool(true)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "key_ops", buildUsagesJsArray(ctx, data.usages_mask, false)); }
@@ -2597,7 +2597,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                         if (std.mem.eql(u8, alg_s, "EdDSA")) {
                             unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
                         }
-                        std.heap.c_allocator.free(alg_s);
+                        unsafe { std.heap.c_allocator.free(alg_s); }
                     }
                     JS_FreeValue(ctx, alg_v);
                 }
@@ -2619,9 +2619,9 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                         const bx = b64UrlEncodeAlloc(info.pub_sec1[1..67]);
                         const by = b64UrlEncodeAlloc(info.pub_sec1[67..133]);
                         const bd = b64UrlEncodeAlloc(&info.priv_scalar);
-                        defer std.heap.c_allocator.free(bx);
-                        defer std.heap.c_allocator.free(by);
-                        defer std.heap.c_allocator.free(bd);
+                        defer unsafe { std.heap.c_allocator.free(bx); }
+                        defer unsafe { std.heap.c_allocator.free(by); }
+                        defer unsafe { std.heap.c_allocator.free(bd); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "y", jsNewString(ctx, by)); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "d", jsNewString(ctx, bd)); }
@@ -2631,16 +2631,16 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                     if (data.raw_bytes.len == 133) {
                         const bx = b64UrlEncodeAlloc(data.raw_bytes[1..67]);
                         const by = b64UrlEncodeAlloc(data.raw_bytes[67..133]);
-                        defer std.heap.c_allocator.free(bx);
-                        defer std.heap.c_allocator.free(by);
+                        defer unsafe { std.heap.c_allocator.free(bx); }
+                        defer unsafe { std.heap.c_allocator.free(by); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "y", jsNewString(ctx, by)); }
                         return jwk;
                     } else if (sec1 := ecP521PublicFromSpki(data.raw_bytes)) {
                         const bx = b64UrlEncodeAlloc(sec1[1..67]);
                         const by = b64UrlEncodeAlloc(sec1[67..133]);
-                        defer std.heap.c_allocator.free(bx);
-                        defer std.heap.c_allocator.free(by);
+                        defer unsafe { std.heap.c_allocator.free(bx); }
+                        defer unsafe { std.heap.c_allocator.free(by); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "y", jsNewString(ctx, by)); }
                         return jwk;
@@ -2713,19 +2713,19 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             if (has_sec1) {
                 const bx = b64UrlEncodeAlloc(sec1_buf[1 .. 1 + clen]);
                 const by = b64UrlEncodeAlloc(sec1_buf[1 + clen .. 1 + 2 * clen]);
-                defer std.heap.c_allocator.free(bx);
-                defer std.heap.c_allocator.free(by);
+                defer unsafe { std.heap.c_allocator.free(bx); }
+                defer unsafe { std.heap.c_allocator.free(by); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "y", jsNewString(ctx, by)); }
                 if (has_d) {
                     const bd = b64UrlEncodeAlloc(d_buf[0..clen]);
-                    defer std.heap.c_allocator.free(bd);
+                    defer unsafe { std.heap.c_allocator.free(bd); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "d", jsNewString(ctx, bd)); }
                 }
             } else {
                 const slice = if (u8_slice.len >= clen) u8_slice[0..clen] else u8_slice;
                 const b64 = b64UrlEncodeAlloc(slice);
-                defer std.heap.c_allocator.free(b64);
+                defer unsafe { std.heap.c_allocator.free(b64); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, b64)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "y", jsNewString(ctx, b64)); }
                 if (data.key_type == 1) {
@@ -2739,10 +2739,10 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             if (data.key_type == 1) {
                 const d_slice = if (u8_slice.len == 73) u8_slice[16..73] else (if (u8_slice.len >= 57) u8_slice[0..57] else u8_slice);
                 const bd = b64UrlEncodeAlloc(d_slice);
-                defer std.heap.c_allocator.free(bd);
+                defer unsafe { std.heap.c_allocator.free(bd); }
                 if (pk448 := ed448PubFromPriv(d_slice)) {
                     const bx = b64UrlEncodeAlloc(&pk448);
-                    defer std.heap.c_allocator.free(bx);
+                    defer unsafe { std.heap.c_allocator.free(bx); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                 } else {
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bd)); }
@@ -2751,7 +2751,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             } else {
                 const x_slice = if (u8_slice.len == 69) u8_slice[12..69] else (if (u8_slice.len >= 57) u8_slice[0..57] else u8_slice);
                 const bx = b64UrlEncodeAlloc(x_slice);
-                defer std.heap.c_allocator.free(bx);
+                defer unsafe { std.heap.c_allocator.free(bx); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
             }
         } else if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed25519") ||
@@ -2765,7 +2765,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             if (data.key_type == 1) {
                 const d_slice = if (u8_slice.len == olen + 16) u8_slice[16 .. 16 + olen] else (if (u8_slice.len >= olen) u8_slice[0..olen] else u8_slice);
                 const bd = b64UrlEncodeAlloc(d_slice);
-                defer std.heap.c_allocator.free(bd);
+                defer unsafe { std.heap.c_allocator.free(bd); }
                 let has_pub = false;
                 if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed25519") && d_slice.len == 32) {
                     let s32: [32]u8 = [0; 32];
@@ -2773,7 +2773,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                     if (kp := std.crypto.sign.Ed25519.KeyPair.generateDeterministic(s32) catch null) {
                         const pk32 = kp.public_key.toBytes();
                         const bx = b64UrlEncodeAlloc(&pk32);
-                        defer std.heap.c_allocator.free(bx);
+                        defer unsafe { std.heap.c_allocator.free(bx); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                         has_pub = true;
                     }
@@ -2782,13 +2782,13 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                     @memcpy(&s32, d_slice);
                     const pk32 = std.crypto.dh.X25519.recoverPublicKey(s32);
                     const bx = b64UrlEncodeAlloc(&pk32);
-                    defer std.heap.c_allocator.free(bx);
+                    defer unsafe { std.heap.c_allocator.free(bx); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                     has_pub = true;
                 } else if (std.ascii.eqlIgnoreCase(data.alg_name, "X448") && d_slice.len == 56) {
                     if (pk56 := x448PubFromPriv(d_slice)) {
                         const bx = b64UrlEncodeAlloc(&pk56);
-                        defer std.heap.c_allocator.free(bx);
+                        defer unsafe { std.heap.c_allocator.free(bx); }
                         unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
                         has_pub = true;
                     }
@@ -2800,7 +2800,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             } else {
                 const x_slice = if (u8_slice.len == olen + 12) u8_slice[12 .. 12 + olen] else (if (u8_slice.len >= olen) u8_slice[0..olen] else u8_slice);
                 const bx = b64UrlEncodeAlloc(x_slice);
-                defer std.heap.c_allocator.free(bx);
+                defer unsafe { std.heap.c_allocator.free(bx); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "x", jsNewString(ctx, bx)); }
             }
         } else if (std.mem.startsWith(u8, data.alg_name, "RSA")) {
@@ -2810,43 +2810,43 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                 defer f.freeAll();
                 const bn = b64UrlEncodeAlloc(f.n);
                 const be = b64UrlEncodeAlloc(f.e);
-                defer std.heap.c_allocator.free(bn);
-                defer std.heap.c_allocator.free(be);
+                defer unsafe { std.heap.c_allocator.free(bn); }
+                defer unsafe { std.heap.c_allocator.free(be); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "n", jsNewString(ctx, bn)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "e", jsNewString(ctx, be)); }
                 if (f.d.len > 0) {
                     const bd = b64UrlEncodeAlloc(f.d);
-                    defer std.heap.c_allocator.free(bd);
+                    defer unsafe { std.heap.c_allocator.free(bd); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "d", jsNewString(ctx, bd)); }
                 }
                 if (f.p.len > 0) {
                     const bp = b64UrlEncodeAlloc(f.p);
-                    defer std.heap.c_allocator.free(bp);
+                    defer unsafe { std.heap.c_allocator.free(bp); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "p", jsNewString(ctx, bp)); }
                 }
                 if (f.q.len > 0) {
                     const bq = b64UrlEncodeAlloc(f.q);
-                    defer std.heap.c_allocator.free(bq);
+                    defer unsafe { std.heap.c_allocator.free(bq); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "q", jsNewString(ctx, bq)); }
                 }
                 if (f.dp.len > 0) {
                     const bdp = b64UrlEncodeAlloc(f.dp);
-                    defer std.heap.c_allocator.free(bdp);
+                    defer unsafe { std.heap.c_allocator.free(bdp); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "dp", jsNewString(ctx, bdp)); }
                 }
                 if (f.dq.len > 0) {
                     const bdq = b64UrlEncodeAlloc(f.dq);
-                    defer std.heap.c_allocator.free(bdq);
+                    defer unsafe { std.heap.c_allocator.free(bdq); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "dq", jsNewString(ctx, bdq)); }
                 }
                 if (f.qi.len > 0) {
                     const bqi = b64UrlEncodeAlloc(f.qi);
-                    defer std.heap.c_allocator.free(bqi);
+                    defer unsafe { std.heap.c_allocator.free(bqi); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "qi", jsNewString(ctx, bqi)); }
                 }
             } else {
                 const b64 = b64UrlEncodeAlloc(u8_slice);
-                defer std.heap.c_allocator.free(b64);
+                defer unsafe { std.heap.c_allocator.free(b64); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "n", jsNewString(ctx, b64)); }
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "e", jsNewString(ctx, "AQAB")); }
                 if (data.key_type == 1) {
@@ -2856,15 +2856,15 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         } else if (mldsaVariantFromName(data.alg_name) != 0) {
             const mv = mldsaVariantFromName(data.alg_name);
             const b64 = b64UrlEncodeAlloc(u8_slice);
-            defer std.heap.c_allocator.free(b64);
+            defer unsafe { std.heap.c_allocator.free(b64); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "AKP")); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
             if (data.key_type == 1) {
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "priv", jsNewString(ctx, b64)); }
                 if (pub_bytes := mldsaPubFromPriv(mv, u8_slice)) {
-                    defer std.heap.c_allocator.free(pub_bytes);
+                    defer unsafe { std.heap.c_allocator.free(pub_bytes); }
                     const pub_b64 = b64UrlEncodeAlloc(pub_bytes);
-                    defer std.heap.c_allocator.free(pub_b64);
+                    defer unsafe { std.heap.c_allocator.free(pub_b64); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "pub", jsNewString(ctx, pub_b64)); }
                 }
             } else {
@@ -2873,15 +2873,15 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         } else if (mlkemVariantFromName(data.alg_name) != 0) {
             const kv = mlkemVariantFromName(data.alg_name);
             const b64 = b64UrlEncodeAlloc(u8_slice);
-            defer std.heap.c_allocator.free(b64);
+            defer unsafe { std.heap.c_allocator.free(b64); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "AKP")); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "alg", jsNewString(ctx, data.alg_name)); }
             if (data.key_type == 1) {
                 unsafe { * = JS_SetPropertyStr(ctx, jwk, "priv", jsNewString(ctx, b64)); }
                 if (pub_bytes := mlkemPubFromPriv(kv, u8_slice)) {
-                    defer std.heap.c_allocator.free(pub_bytes);
+                    defer unsafe { std.heap.c_allocator.free(pub_bytes); }
                     const pub_b64 = b64UrlEncodeAlloc(pub_bytes);
-                    defer std.heap.c_allocator.free(pub_b64);
+                    defer unsafe { std.heap.c_allocator.free(pub_b64); }
                     unsafe { * = JS_SetPropertyStr(ctx, jwk, "pub", jsNewString(ctx, pub_b64)); }
                 }
             } else {
@@ -2889,7 +2889,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
             }
         } else {
             const b64 = b64UrlEncodeAlloc(u8_slice);
-            defer std.heap.c_allocator.free(b64);
+            defer unsafe { std.heap.c_allocator.free(b64); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "kty", jsNewString(ctx, "oct")); }
             unsafe { * = JS_SetPropertyStr(ctx, jwk, "k", jsNewString(ctx, b64)); }
         }
@@ -2900,7 +2900,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         if (std.mem.eql(u8, data.named_curve, "P-521")) {
             if (std.mem.eql(u8, fmt, "spki") && (u8_slice.len == 133 || u8_slice.len == 67)) {
                 if (der := ecP521PublicToSpki(u8_slice)) {
-                    defer std.heap.c_allocator.free(der);
+                    defer unsafe { std.heap.c_allocator.free(der); }
                     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
                 }
             } else if ((std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) && (u8_slice.len > 133 || u8_slice.len == 67 || u8_slice.len == 90)) {
@@ -2909,7 +2909,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                 }
             } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 66) {
                 if (der := ecP521PrivateToPkcs8(u8_slice)) {
-                    defer std.heap.c_allocator.free(der);
+                    defer unsafe { std.heap.c_allocator.free(der); }
                     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
                 }
             }
@@ -2966,17 +2966,17 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         const mv = mldsaVariantFromName(data.alg_name);
         if (std.mem.eql(u8, fmt, "spki")) {
             if (der := mldsaPublicToSpki(mv, u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if (std.mem.eql(u8, fmt, "pkcs8")) {
             if (der := mldsaPrivateToPkcs8(mv, u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len == 32) {
             if (sk := mldsaPrivFromSeed(mv, u8_slice)) {
-                defer std.heap.c_allocator.free(sk);
+                defer unsafe { std.heap.c_allocator.free(sk); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), sk.len) };
             }
         }
@@ -2984,29 +2984,29 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         const kv = mlkemVariantFromName(data.alg_name);
         if (std.mem.eql(u8, fmt, "spki")) {
             if (der := mlkemPublicToSpki(kv, u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if (std.mem.eql(u8, fmt, "pkcs8")) {
             if (der := mlkemPrivateToPkcs8(kv, u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if (std.mem.eql(u8, fmt, "raw-private") && u8_slice.len == 64) {
             if (sk := mlkemPrivFromSeed(kv, u8_slice)) {
-                defer std.heap.c_allocator.free(sk);
+                defer unsafe { std.heap.c_allocator.free(sk); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sk.ptr), sk.len) };
             }
         }
     } else if (std.ascii.eqlIgnoreCase(data.alg_name, "Ed448")) {
         if (std.mem.eql(u8, fmt, "spki") && u8_slice.len == 57) {
             if (der := ed448PublicToSpki(u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if (std.mem.eql(u8, fmt, "pkcs8") && u8_slice.len == 57) {
             if (der := ed448PrivateToPkcs8(u8_slice)) {
-                defer std.heap.c_allocator.free(der);
+                defer unsafe { std.heap.c_allocator.free(der); }
                 return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(der.ptr), der.len) };
             }
         } else if ((std.mem.eql(u8, fmt, "raw") || std.mem.eql(u8, fmt, "raw-public")) && u8_slice.len == 69) {
@@ -3026,8 +3026,8 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, oid_last,
                 0x03, @as(u8, @intCast(olen + 1)), 0x00,
             ];
-            const out_buf = std.heap.c_allocator.alloc(u8, 12 + olen) catch return jsException();
-            defer std.heap.c_allocator.free(out_buf);
+            const out_buf = unsafe { std.heap.c_allocator.alloc(u8, 12 + olen) } catch return jsException();
+            defer unsafe { std.heap.c_allocator.free(out_buf); }
             @memcpy(out_buf[0..12], &hdr);
             @memcpy(out_buf[12 .. 12 + olen], u8_slice);
             return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out_buf.ptr), 12 + olen) };
@@ -3040,8 +3040,8 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
                 0x04, @as(u8, @intCast(olen + 2)),
                 0x04, @as(u8, @intCast(olen)),
             ];
-            const out_buf = std.heap.c_allocator.alloc(u8, 16 + olen) catch return jsException();
-            defer std.heap.c_allocator.free(out_buf);
+            const out_buf = unsafe { std.heap.c_allocator.alloc(u8, 16 + olen) } catch return jsException();
+            defer unsafe { std.heap.c_allocator.free(out_buf); }
             @memcpy(out_buf[0..16], &hdr);
             @memcpy(out_buf[16 .. 16 + olen], u8_slice);
             return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(out_buf.ptr), 16 + olen) };
@@ -3062,7 +3062,7 @@ fn exportKeyCore(ctx: *JSContext, fmt: []const u8, data: *CryptoKeyData): JSValu
         return rejectTypeError(ctx, "Failed to execute 'exportKey' on 'SubtleCrypto': 2 arguments required.");
     }
     const fmt = jsValToAllocString(ctx, unsafe { argv[0] }) orelse return rejectTypeError(ctx, "Invalid format.");
-    defer std.heap.c_allocator.free(fmt);
+    defer unsafe { std.heap.c_allocator.free(fmt); }
     const key_val = unsafe { argv[1] };
     const ptr = JS_GetOpaque(key_val, g_crypto_key_class_id);
     if (ptr == null) {
@@ -3351,7 +3351,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     const data_val = unsafe { argv[2] };
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     const entry_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported sign algorithm.", "NotSupportedError");
     };
@@ -3380,7 +3380,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         return rejectTypeError(ctx, "Failed to execute 'sign' on 'SubtleCrypto': Detached or invalid data buffer.");
     }
     const data_bytes = data_opt.?;
-    defer alloc.free(data_bytes);
+    defer unsafe { alloc.free(data_bytes); }
 
     if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
         let out: [64]u8 = [0; 64];
@@ -3444,7 +3444,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         const sig = rsaSign(kdata.raw_bytes, hash_name, false, 0, data_bytes) orelse {
             return rejectDOMException(ctx, "RSASSA-PKCS1-v1_5 sign failed.", "OperationError");
         };
-        defer alloc.free(sig);
+        defer unsafe { alloc.free(sig); }
         const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sig.ptr), sig.len) };
         return makeResolvedPromise(ctx, ab);
     } else if (std.mem.eql(u8, entry.upper_name, "RSA-PSS")) {
@@ -3463,7 +3463,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         const sig = rsaSign(kdata.raw_bytes, hash_name, true, salt_len, data_bytes) orelse {
             return rejectDOMException(ctx, "RSA-PSS sign failed.", "OperationError");
         };
-        defer alloc.free(sig);
+        defer unsafe { alloc.free(sig); }
         const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sig.ptr), sig.len) };
         return makeResolvedPromise(ctx, ab);
     } else if (std.mem.eql(u8, entry.upper_name, "ED448")) {
@@ -3475,7 +3475,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     } else if (mldsaVariantFromName(entry.upper_name) != 0) {
         const mv = mldsaVariantFromName(entry.upper_name);
         let ctx_bytes: []u8 = [];
-        defer if (ctx_bytes.len > 0) alloc.free(ctx_bytes);
+        defer if (ctx_bytes.len > 0) unsafe { alloc.free(ctx_bytes); }
         if (alg_val.tag == JS_TAG_OBJECT) {
             if (cb := extractPropBytesOpt(ctx, alg_val, "context")) {
                 ctx_bytes = cb;
@@ -3487,7 +3487,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         const sig = mldsaSign(mv, kdata.raw_bytes, data_bytes, ctx_bytes) orelse {
             return rejectDOMException(ctx, "ML-DSA sign failed.", "OperationError");
         };
-        defer alloc.free(sig);
+        defer unsafe { alloc.free(sig); }
         const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(sig.ptr), sig.len) };
         return makeResolvedPromise(ctx, ab);
     } else if (std.mem.eql(u8, entry.upper_name, "KMAC128") || std.mem.eql(u8, entry.upper_name, "KMAC256")) {
@@ -3496,7 +3496,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         const out_bits = extractKmacOutBits(ctx, alg_val, default_bits) orelse return rejectFromPendingException(ctx);
         const out_bytes = (out_bits + 7) / 8;
         let cust_bytes: []u8 = [];
-        defer if (cust_bytes.len > 0) alloc.free(cust_bytes);
+        defer if (cust_bytes.len > 0) unsafe { alloc.free(cust_bytes); }
         if (alg_val.tag == JS_TAG_OBJECT) {
             if (cb := extractPropBytesOpt(ctx, alg_val, "customization")) {
                 cust_bytes = cb;
@@ -3505,7 +3505,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         const mac = kmacSign(is_256, kdata.raw_bytes, data_bytes, cust_bytes, out_bytes) orelse {
             return rejectDOMException(ctx, "KMAC sign failed.", "OperationError");
         };
-        defer if (mac.len > 0) alloc.free(mac);
+        defer if (mac.len > 0) unsafe { alloc.free(mac); }
         const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(mac.ptr), mac.len) };
         return makeResolvedPromise(ctx, ab);
     }
@@ -3524,7 +3524,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     const data_val = unsafe { argv[3] };
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     const entry_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported verify algorithm.", "NotSupportedError");
     };
@@ -3551,14 +3551,14 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     const sig_opt = webidlExtractBytes(ctx, sig_val, alloc);
     const data_opt = webidlExtractBytes(ctx, data_val, alloc);
     if (sig_opt == null || data_opt == null) {
-        if (s := sig_opt) alloc.free(s);
-        if (d := data_opt) alloc.free(d);
+        if (s := sig_opt) unsafe { alloc.free(s); }
+        if (d := data_opt) unsafe { alloc.free(d); }
         return makeResolvedPromise(ctx, jsBool(false));
     }
     const sig_bytes = sig_opt.?;
     const data_bytes = data_opt.?;
-    defer alloc.free(sig_bytes);
-    defer alloc.free(data_bytes);
+    defer unsafe { alloc.free(sig_bytes); }
+    defer unsafe { alloc.free(data_bytes); }
 
     if (std.mem.eql(u8, entry.upper_name, "HMAC")) {
         let out: [64]u8 = [0; 64];
@@ -3652,7 +3652,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     } else if (mldsaVariantFromName(entry.upper_name) != 0) {
         const mv = mldsaVariantFromName(entry.upper_name);
         let ctx_bytes: []u8 = [];
-        defer if (ctx_bytes.len > 0) alloc.free(ctx_bytes);
+        defer if (ctx_bytes.len > 0) unsafe { alloc.free(ctx_bytes); }
         if (alg_val.tag == JS_TAG_OBJECT) {
             if (cb := extractPropBytesOpt(ctx, alg_val, "context")) {
                 ctx_bytes = cb;
@@ -3672,7 +3672,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
         }
         const out_bytes = (out_bits + 7) / 8;
         let cust_bytes: []u8 = [];
-        defer if (cust_bytes.len > 0) alloc.free(cust_bytes);
+        defer if (cust_bytes.len > 0) unsafe { alloc.free(cust_bytes); }
         if (alg_val.tag == JS_TAG_OBJECT) {
             if (cb := extractPropBytesOpt(ctx, alg_val, "customization")) {
                 cust_bytes = cb;
@@ -3697,7 +3697,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     const usages_mask = parseUsagesMask(ctx, unsafe { argv[4] });
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     const base_idx = lookupAlgEntry(raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported deriveKey algorithm.", "NotSupportedError");
     };
@@ -3716,7 +3716,7 @@ fn extractKmacOutBits(ctx: *JSContext, alg_val: JSValue, default_bits: usize): u
     }
 
     const derived_raw_name = extractAlgName(ctx, derived_alg) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(derived_raw_name);
+    defer unsafe { std.heap.c_allocator.free(derived_raw_name); }
     const derived_idx = lookupAlgEntry(derived_raw_name) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported derivedKeyType algorithm.", "NotSupportedError");
     };
@@ -4022,7 +4022,7 @@ fn subtleCipherBytesWithUsage(
     req_usage: u32,
 ): ([]u8)? {
     const raw_name = extractAlgName(ctx, alg_val) orelse return null;
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
     return subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, jsUndefined(), data_bytes, false, is_encrypt, req_usage);
 }
 
@@ -4064,7 +4064,7 @@ fn subtleCipherBytesWithAlg(
 
     if (std.mem.eql(u8, entry.upper_name, "RSA-OAEP")) {
         let label_bytes: []u8 = [];
-        defer if (label_bytes.len > 0) alloc.free(label_bytes);
+        defer if (label_bytes.len > 0) unsafe { alloc.free(label_bytes); }
         if (alg_val.tag == JS_TAG_OBJECT) {
             if (lb := extractPropBytesOpt(ctx, alg_val, "label")) {
                 label_bytes = lb;
@@ -4110,7 +4110,7 @@ fn subtleCipherBytesWithAlg(
                 return null;
             }
             const n: usize = data_bytes.len / 8;
-            const out = alloc.alloc(u8, data_bytes.len + 8) catch {
+            const out = unsafe { alloc.alloc(u8, data_bytes.len + 8) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4143,7 +4143,7 @@ fn subtleCipherBytesWithAlg(
                 return null;
             }
             const n: usize = (data_bytes.len / 8) - 1;
-            const out = alloc.alloc(u8, n * 8) catch {
+            const out = unsafe { alloc.alloc(u8, n * 8) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4177,7 +4177,7 @@ fn subtleCipherBytesWithAlg(
                 diff |= a_reg[k] ^ 0xA6;
             }
             if (diff != 0) {
-                alloc.free(out);
+                unsafe { alloc.free(out); }
                 * = webidlThrowDOMException(ctx, "AES-KW integrity check failed.", "OperationError");
                 return null;
             }
@@ -4233,7 +4233,7 @@ fn subtleCipherBytesWithAlg(
             let iv12: [12]u8 = [0; 12];
             @memcpy(&iv12, iv);
             if (is_encrypt) {
-                const out = alloc.alloc(u8, data_bytes.len + 16) catch {
+                const out = unsafe { alloc.alloc(u8, data_bytes.len + 16) } catch {
                     * = webidlThrowTypeError(ctx, "Out of memory");
                     return null;
                 };
@@ -4258,7 +4258,7 @@ fn subtleCipherBytesWithAlg(
                 const ct = data_bytes[0..pt_len];
                 let tag: [16]u8 = [0; 16];
                 @memcpy(&tag, data_bytes[pt_len .. pt_len + 16]);
-                const out = alloc.alloc(u8, pt_len) catch {
+                const out = unsafe { alloc.alloc(u8, pt_len) } catch {
                     * = webidlThrowTypeError(ctx, "Out of memory");
                     return null;
                 };
@@ -4266,7 +4266,7 @@ fn subtleCipherBytesWithAlg(
                     let k16: [16]u8 = [0; 16];
                     @memcpy(&k16, kdata.raw_bytes);
                     std.crypto.aead.aes_gcm.Aes128Gcm.decrypt(out, ct, tag, aad, iv12, k16) catch {
-                        alloc.free(out);
+                        unsafe { alloc.free(out); }
                         * = webidlThrowDOMException(ctx, "AES-GCM authentication failed.", "OperationError");
                         return null;
                     };
@@ -4274,7 +4274,7 @@ fn subtleCipherBytesWithAlg(
                     let k32: [32]u8 = [0; 32];
                     @memcpy(&k32, kdata.raw_bytes);
                     std.crypto.aead.aes_gcm.Aes256Gcm.decrypt(out, ct, tag, aad, iv12, k32) catch {
-                        alloc.free(out);
+                        unsafe { alloc.free(out); }
                         * = webidlThrowDOMException(ctx, "AES-GCM authentication failed.", "OperationError");
                         return null;
                     };
@@ -4290,7 +4290,7 @@ fn subtleCipherBytesWithAlg(
         const j0 = gcmDeriveJ0(h_sub, iv);
 
         if (is_encrypt) {
-            const out = alloc.alloc(u8, data_bytes.len + tag_bytes) catch {
+            const out = unsafe { alloc.alloc(u8, data_bytes.len + tag_bytes) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4322,7 +4322,7 @@ fn subtleCipherBytesWithAlg(
                 * = webidlThrowDOMException(ctx, "AES-GCM authentication failed.", "OperationError");
                 return null;
             }
-            const out = alloc.alloc(u8, pt_len) catch {
+            const out = unsafe { alloc.alloc(u8, pt_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4361,7 +4361,7 @@ fn subtleCipherBytesWithAlg(
         const data_bytes = rd.bytes;
 
         if (is_encrypt) {
-            const out = alloc.alloc(u8, data_bytes.len + 16) catch {
+            const out = unsafe { alloc.alloc(u8, data_bytes.len + 16) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4378,12 +4378,12 @@ fn subtleCipherBytesWithAlg(
             const ct = data_bytes[0..pt_len];
             let tag: [16]u8 = [0; 16];
             @memcpy(&tag, data_bytes[pt_len .. pt_len + 16]);
-            const out = alloc.alloc(u8, pt_len) catch {
+            const out = unsafe { alloc.alloc(u8, pt_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
             std.crypto.aead.chacha_poly.ChaCha20Poly1305.decrypt(out, ct, tag, aad, iv12, k32) catch {
-                alloc.free(out);
+                unsafe { alloc.free(out); }
                 * = webidlThrowDOMException(ctx, "ChaCha20-Poly1305 authentication failed.", "OperationError");
                 return null;
             };
@@ -4412,7 +4412,7 @@ fn subtleCipherBytesWithAlg(
         if (is_encrypt) {
             const pad_len: usize = @as(usize, 16) - (data_bytes.len % 16);
             const total_len: usize = data_bytes.len + pad_len;
-            const out = alloc.alloc(u8, total_len) catch {
+            const out = unsafe { alloc.alloc(u8, total_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4437,11 +4437,11 @@ fn subtleCipherBytesWithAlg(
                 * = webidlThrowDOMException(ctx, "AES-CBC ciphertext must be a non-empty multiple of 16 bytes.", "OperationError");
                 return null;
             }
-            let tmp = alloc.alloc(u8, data_bytes.len) catch {
+            let tmp = unsafe { alloc.alloc(u8, data_bytes.len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
-            defer alloc.free(tmp);
+            defer unsafe { alloc.free(tmp); }
 
             let offset: usize = 0;
             while (offset < data_bytes.len) : (offset += 16) {
@@ -4469,7 +4469,7 @@ fn subtleCipherBytesWithAlg(
                 }
             }
             const unpadded_len = tmp.len - pad_usize;
-            const out = alloc.alloc(u8, unpadded_len) catch {
+            const out = unsafe { alloc.alloc(u8, unpadded_len) } catch {
                 * = webidlThrowTypeError(ctx, "Out of memory");
                 return null;
             };
@@ -4506,7 +4506,7 @@ fn subtleCipherBytesWithAlg(
         const data_bytes = rd.bytes;
         let ctr16: [16]u8 = [0; 16];
         @memcpy(&ctr16, counter);
-        const out = alloc.alloc(u8, data_bytes.len) catch {
+        const out = unsafe { alloc.alloc(u8, data_bytes.len) } catch {
             * = webidlThrowTypeError(ctx, "Out of memory");
             return null;
         };
@@ -4573,7 +4573,7 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     const data_val = unsafe { argv[2] };
 
     const raw_name = extractAlgName(ctx, alg_val) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(raw_name);
+    defer unsafe { std.heap.c_allocator.free(raw_name); }
 
     const out_opt = subtleCipherBytesWithAlg(ctx, raw_name, alg_val, key_val, data_val, "", true, is_encrypt, req_usage);
     if (out_opt == null) {
@@ -4601,7 +4601,7 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
         return rejectTypeError(ctx, "Failed to execute 'wrapKey' on 'SubtleCrypto': 4 arguments required.");
     }
     const fmt = jsValToAllocString(ctx, unsafe { argv[0] }) orelse return rejectTypeError(ctx, "Invalid format.");
-    defer std.heap.c_allocator.free(fmt);
+    defer unsafe { std.heap.c_allocator.free(fmt); }
     const key_val = unsafe { argv[1] };
     const wrapping_key_val = unsafe { argv[2] };
     const wrap_alg_val = unsafe { argv[3] };
@@ -4668,7 +4668,7 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
         return rejectTypeError(ctx, "Failed to execute 'unwrapKey' on 'SubtleCrypto': 7 arguments required.");
     }
     const fmt = jsValToAllocString(ctx, unsafe { argv[0] }) orelse return rejectTypeError(ctx, "Invalid format.");
-    defer std.heap.c_allocator.free(fmt);
+    defer unsafe { std.heap.c_allocator.free(fmt); }
     if (!isValidKeyFormat(fmt)) {
         return rejectTypeError(ctx, "Invalid key format.");
     }
@@ -4690,8 +4690,8 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 
     let key_data_val = jsUndefined();
     if (std.mem.eql(u8, fmt, "jwk")) {
-        let zbuf = alloc.alloc(u8, unwrapped.len + 1) catch return rejectTypeError(ctx, "Out of memory");
-        defer alloc.free(zbuf);
+        let zbuf = unsafe { alloc.alloc(u8, unwrapped.len + 1) } catch return rejectTypeError(ctx, "Out of memory");
+        defer unsafe { alloc.free(zbuf); }
         if (unwrapped.len > 0) @memcpy(zbuf[0..unwrapped.len], unwrapped);
         zbuf[unwrapped.len] = 0;
         const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.ptr), unwrapped.len, "jwk") };
@@ -4756,7 +4756,7 @@ fn subtleCipherCoreWithUsage(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 
     let pub_raw: []const u8 = "";
     let alloc_pub: []u8 = [];
-    defer if (alloc_pub.len > 0) std.heap.c_allocator.free(alloc_pub);
+    defer if (alloc_pub.len > 0) unsafe { std.heap.c_allocator.free(alloc_pub); }
     let ed_pub_buf: [32]u8 = [0; 32];
     let ed448_pub_buf: [57]u8 = [0; 57];
     let x448_pub_buf: [56]u8 = [0; 56];
@@ -4873,7 +4873,7 @@ fn importSharedSecretKey(
     usages_val: JSValue,
 ): JSValue {
     const alg_name_raw = extractAlgName(ctx, alg_val) orelse return jsException();
-    defer std.heap.c_allocator.free(alg_name_raw);
+    defer unsafe { std.heap.c_allocator.free(alg_name_raw); }
     const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
         * = webidlThrowDOMException(ctx, "Unrecognized or unsupported sharedKeyAlgorithm.", "NotSupportedError");
         return jsException();
@@ -4954,7 +4954,7 @@ fn importSharedSecretKey(
         return rejectTypeError(ctx, "Failed to execute 'encapsulateBits' on 'SubtleCrypto': 2 arguments required.");
     }
     const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(alg_name_raw);
+    defer unsafe { std.heap.c_allocator.free(alg_name_raw); }
     const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported encapsulation algorithm.", "NotSupportedError");
     };
@@ -4976,8 +4976,8 @@ fn importSharedSecretKey(
     const enc = mlkemEncapsulate(kv, kdata.raw_bytes) orelse {
         return rejectDOMException(ctx, "ML-KEM encapsulation failed.", "OperationError");
     };
-    defer std.heap.c_allocator.free(enc.shared_secret);
-    defer std.heap.c_allocator.free(enc.ciphertext);
+    defer unsafe { std.heap.c_allocator.free(enc.shared_secret); }
+    defer unsafe { std.heap.c_allocator.free(enc.ciphertext); }
 
     const out = JS_NewObject(ctx);
     const ss_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(enc.shared_secret.ptr), enc.shared_secret.len) };
@@ -4995,7 +4995,7 @@ fn importSharedSecretKey(
         return rejectTypeError(ctx, "Failed to execute 'decapsulateBits' on 'SubtleCrypto': 3 arguments required.");
     }
     const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(alg_name_raw);
+    defer unsafe { std.heap.c_allocator.free(alg_name_raw); }
     const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported decapsulation algorithm.", "NotSupportedError");
     };
@@ -5017,11 +5017,11 @@ fn importSharedSecretKey(
     const ct = webidlExtractBytes(ctx, unsafe { argv[2] }, std.heap.c_allocator) orelse {
         return rejectTypeError(ctx, "Failed to execute 'decapsulateBits' on 'SubtleCrypto': parameter 3 is not a BufferSource.");
     };
-    defer std.heap.c_allocator.free(ct);
+    defer unsafe { std.heap.c_allocator.free(ct); }
     const ss = mlkemDecapsulate(kv, kdata.raw_bytes, ct) orelse {
         return rejectDOMException(ctx, "ML-KEM decapsulation failed.", "OperationError");
     };
-    defer std.heap.c_allocator.free(ss);
+    defer unsafe { std.heap.c_allocator.free(ss); }
     const ss_ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(ss.ptr), ss.len) };
     return makeResolvedPromise(ctx, ss_ab);
 }
@@ -5032,7 +5032,7 @@ fn importSharedSecretKey(
         return rejectTypeError(ctx, "Failed to execute 'encapsulateKey' on 'SubtleCrypto': 5 arguments required.");
     }
     const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(alg_name_raw);
+    defer unsafe { std.heap.c_allocator.free(alg_name_raw); }
     const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported encapsulation algorithm.", "NotSupportedError");
     };
@@ -5054,8 +5054,8 @@ fn importSharedSecretKey(
     const enc = mlkemEncapsulate(kv, kdata.raw_bytes) orelse {
         return rejectDOMException(ctx, "ML-KEM encapsulation failed.", "OperationError");
     };
-    defer std.heap.c_allocator.free(enc.shared_secret);
-    defer std.heap.c_allocator.free(enc.ciphertext);
+    defer unsafe { std.heap.c_allocator.free(enc.shared_secret); }
+    defer unsafe { std.heap.c_allocator.free(enc.ciphertext); }
 
     const extractable = jsToBool(ctx, unsafe { argv[3] });
     const sk_obj = importSharedSecretKey(ctx, enc.shared_secret, unsafe { argv[2] }, extractable, unsafe { argv[4] });
@@ -5076,7 +5076,7 @@ fn importSharedSecretKey(
         return rejectTypeError(ctx, "Failed to execute 'decapsulateKey' on 'SubtleCrypto': 6 arguments required.");
     }
     const alg_name_raw = extractAlgName(ctx, unsafe { argv[0] }) orelse return rejectFromPendingException(ctx);
-    defer std.heap.c_allocator.free(alg_name_raw);
+    defer unsafe { std.heap.c_allocator.free(alg_name_raw); }
     const entry_idx = lookupAlgEntry(alg_name_raw) orelse {
         return rejectDOMException(ctx, "Unrecognized or unsupported decapsulation algorithm.", "NotSupportedError");
     };
@@ -5098,11 +5098,11 @@ fn importSharedSecretKey(
     const ct = webidlExtractBytes(ctx, unsafe { argv[2] }, std.heap.c_allocator) orelse {
         return rejectTypeError(ctx, "Failed to execute 'decapsulateKey' on 'SubtleCrypto': parameter 3 is not a BufferSource.");
     };
-    defer std.heap.c_allocator.free(ct);
+    defer unsafe { std.heap.c_allocator.free(ct); }
     const ss = mlkemDecapsulate(kv, kdata.raw_bytes, ct) orelse {
         return rejectDOMException(ctx, "ML-KEM decapsulation failed.", "OperationError");
     };
-    defer std.heap.c_allocator.free(ss);
+    defer unsafe { std.heap.c_allocator.free(ss); }
 
     const extractable = jsToBool(ctx, unsafe { argv[4] });
     const sk_obj = importSharedSecretKey(ctx, ss, unsafe { argv[3] }, extractable, unsafe { argv[5] });
@@ -5225,7 +5225,7 @@ fn supportsPropByteLen(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8!): i64
         return -1;
     };
     const blen: i64 = @as(i64, @intCast(bytes.len));
-    std.heap.c_allocator.free(bytes);
+    unsafe { std.heap.c_allocator.free(bytes); }
     return blen;
 }
 
@@ -5706,7 +5706,7 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     // Instantiate global crypto + subtle (crypto exposed as readonly getter on global)
     const subtle_inst = JS_NewObjectClass(ctx, g_subtle_crypto_class_id);
     const crypto_inst = JS_NewObjectClass(ctx, g_crypto_class_id);
-    if (cdata := std.heap.c_allocator.create(CryptoData) catch null) {
+    if (cdata := unsafe { std.heap.c_allocator.create(CryptoData) } catch null) {
         cdata.* = CryptoData { subtle: subtle_inst };
         * = JS_SetOpaque(crypto_inst, cdata);
     } else {

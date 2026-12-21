@@ -11,6 +11,7 @@
 // 5. Complete caption layout, structural track geometry, and unified `layoutDeepTable` entry.
 
 import * as stylo from "cap:css/stylo";
+import { ManagedVec } from "cap:col";
 import { LayoutRect, EdgeSizes } from "./layout_model.cp";
 import {
     TableBorderEdge,
@@ -858,9 +859,9 @@ pub struct CollapsedBorderGrid {
     allocator: std.mem.Allocator,
     row_count: usize = 0,
     col_count: usize = 0,
-    horizontal: std.ArrayListUnmanaged(CollapsedEdgeSlot) = std.ArrayListUnmanaged(CollapsedEdgeSlot).empty,
-    vertical: std.ArrayListUnmanaged(CollapsedEdgeSlot) = std.ArrayListUnmanaged(CollapsedEdgeSlot).empty,
-    segments: std.ArrayListUnmanaged(CollapsedBorderSegment) = std.ArrayListUnmanaged(CollapsedBorderSegment).empty,
+    horizontal: ManagedVec<CollapsedEdgeSlot>,
+    vertical: ManagedVec<CollapsedEdgeSlot>,
+    segments: ManagedVec<CollapsedBorderSegment>,
     outer_half_widths: EdgeSizes = EdgeSizes{},
 
     static fn initEmpty(allocator: std.mem.Allocator): CollapsedBorderGrid {
@@ -868,9 +869,9 @@ pub struct CollapsedBorderGrid {
             allocator: allocator,
             row_count: 0,
             col_count: 0,
-            horizontal: std.ArrayListUnmanaged(CollapsedEdgeSlot).empty,
-            vertical: std.ArrayListUnmanaged(CollapsedEdgeSlot).empty,
-            segments: std.ArrayListUnmanaged(CollapsedBorderSegment).empty,
+            horizontal: ManagedVec<CollapsedEdgeSlot>.init(allocator),
+            vertical: ManagedVec<CollapsedEdgeSlot>.init(allocator),
+            segments: ManagedVec<CollapsedBorderSegment>.init(allocator),
             outer_half_widths: EdgeSizes.zero(),
         };
     }
@@ -881,8 +882,8 @@ pub struct CollapsedBorderGrid {
         grid.col_count = col_count;
         const h_len = (row_count + 1) * col_count;
         const v_len = row_count * (col_count + 1);
-        grid.horizontal.ensureTotalCapacity(allocator, h_len)?;
-        grid.vertical.ensureTotalCapacity(allocator, v_len)?;
+        grid.horizontal.reserve(h_len)?;
+        grid.vertical.reserve(v_len)?;
         let i: usize = 0;
         while (i < h_len) : (i += 1) {
             grid.horizontal.appendAssumeCapacity(CollapsedEdgeSlot.empty());
@@ -895,9 +896,9 @@ pub struct CollapsedBorderGrid {
     }
 
     fn deinit(*_) {
-        _.horizontal.deinit(_.allocator);
-        _.vertical.deinit(_.allocator);
-        _.segments.deinit(_.allocator);
+        _.horizontal.deinit();
+        _.vertical.deinit();
+        _.segments.deinit();
     }
 
     fn horizontalIndex(row: usize, col: usize): usize? {
@@ -1189,7 +1190,7 @@ pub struct CollapsedBorderGrid {
                             }
                             if (end_y > start_y) {
                                 const w = edge.width();
-                                _.segments.append(_.allocator, CollapsedBorderSegment{
+                                _.segments.push(CollapsedBorderSegment{
                                     rect: LayoutRect.new(col_lines[c] - w * 0.5, start_y, w, end_y - start_y),
                                     color: edge.edge.color,
                                     style: edge.edge.style,
@@ -1222,7 +1223,7 @@ pub struct CollapsedBorderGrid {
                                 const w = edge.width();
                                 const rx = tdMinF32(start_x, end_x);
                                 const rw = @abs(end_x - start_x);
-                                _.segments.append(_.allocator, CollapsedBorderSegment{
+                                _.segments.push(CollapsedBorderSegment{
                                     rect: LayoutRect.new(rx, row_lines[r] - w * 0.5, rw, w),
                                     color: edge.edge.color,
                                     style: edge.edge.style,
@@ -1371,16 +1372,16 @@ pub struct DeepTableColumnLayout {
 /// Complete pass-owned output of `layoutDeepTable`.
 pub struct DeepTableResult {
     allocator: std.mem.Allocator,
-    col_widths: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    col_positions: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    row_heights: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    row_positions: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    row_baselines: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    cells: std.ArrayListUnmanaged(DeepTableCellLayout) = std.ArrayListUnmanaged(DeepTableCellLayout).empty,
-    captions: std.ArrayListUnmanaged(DeepTableCaptionLayout) = std.ArrayListUnmanaged(DeepTableCaptionLayout).empty,
-    rows: std.ArrayListUnmanaged(DeepTableRowLayout) = std.ArrayListUnmanaged(DeepTableRowLayout).empty,
-    sections: std.ArrayListUnmanaged(DeepTableSectionLayout) = std.ArrayListUnmanaged(DeepTableSectionLayout).empty,
-    columns: std.ArrayListUnmanaged(DeepTableColumnLayout) = std.ArrayListUnmanaged(DeepTableColumnLayout).empty,
+    col_widths: ManagedVec<f32>,
+    col_positions: ManagedVec<f32>,
+    row_heights: ManagedVec<f32>,
+    row_positions: ManagedVec<f32>,
+    row_baselines: ManagedVec<f32>,
+    cells: ManagedVec<DeepTableCellLayout>,
+    captions: ManagedVec<DeepTableCaptionLayout>,
+    rows: ManagedVec<DeepTableRowLayout>,
+    sections: ManagedVec<DeepTableSectionLayout>,
+    columns: ManagedVec<DeepTableColumnLayout>,
     collapsed_grid: CollapsedBorderGrid,
     outer_border_half_widths: EdgeSizes = EdgeSizes{},
     grid_rect: LayoutRect = LayoutRect{},
@@ -1397,16 +1398,16 @@ pub struct DeepTableResult {
     num_cols: u32 = 0,
 
     fn deinit(*_) {
-        _.col_widths.deinit(_.allocator);
-        _.col_positions.deinit(_.allocator);
-        _.row_heights.deinit(_.allocator);
-        _.row_positions.deinit(_.allocator);
-        _.row_baselines.deinit(_.allocator);
-        _.cells.deinit(_.allocator);
-        _.captions.deinit(_.allocator);
-        _.rows.deinit(_.allocator);
-        _.sections.deinit(_.allocator);
-        _.columns.deinit(_.allocator);
+        _.col_widths.deinit();
+        _.col_positions.deinit();
+        _.row_heights.deinit();
+        _.row_positions.deinit();
+        _.row_baselines.deinit();
+        _.cells.deinit();
+        _.captions.deinit();
+        _.rows.deinit();
+        _.sections.deinit();
+        _.columns.deinit();
         _.collapsed_grid.deinit();
     }
 
@@ -1646,31 +1647,31 @@ pub struct ColumnGroupRange {
 /// visual sections, visual rows, placed cells, resolved columns, and column groups.
 pub struct DeepTableStructure {
     allocator: std.mem.Allocator,
-    sections: std.ArrayListUnmanaged(VisualSection) = std.ArrayListUnmanaged(VisualSection).empty,
-    rows: std.ArrayListUnmanaged(VisualRow) = std.ArrayListUnmanaged(VisualRow).empty,
-    cells: std.ArrayListUnmanaged(PlacedDeepCell) = std.ArrayListUnmanaged(PlacedDeepCell).empty,
-    columns: std.ArrayListUnmanaged(ResolvedColumnBox) = std.ArrayListUnmanaged(ResolvedColumnBox).empty,
-    column_groups: std.ArrayListUnmanaged(ColumnGroupRange) = std.ArrayListUnmanaged(ColumnGroupRange).empty,
+    sections: ManagedVec<VisualSection>,
+    rows: ManagedVec<VisualRow>,
+    cells: ManagedVec<PlacedDeepCell>,
+    columns: ManagedVec<ResolvedColumnBox>,
+    column_groups: ManagedVec<ColumnGroupRange>,
     column_count: usize = 0,
 
     static fn initEmpty(allocator: std.mem.Allocator): DeepTableStructure {
         return DeepTableStructure{
             allocator: allocator,
-            sections: std.ArrayListUnmanaged(VisualSection).empty,
-            rows: std.ArrayListUnmanaged(VisualRow).empty,
-            cells: std.ArrayListUnmanaged(PlacedDeepCell).empty,
-            columns: std.ArrayListUnmanaged(ResolvedColumnBox).empty,
-            column_groups: std.ArrayListUnmanaged(ColumnGroupRange).empty,
+            sections: ManagedVec<VisualSection>.init(allocator),
+            rows: ManagedVec<VisualRow>.init(allocator),
+            cells: ManagedVec<PlacedDeepCell>.init(allocator),
+            columns: ManagedVec<ResolvedColumnBox>.init(allocator),
+            column_groups: ManagedVec<ColumnGroupRange>.init(allocator),
             column_count: 0,
         };
     }
 
     fn deinit(*_) {
-        _.sections.deinit(_.allocator);
-        _.rows.deinit(_.allocator);
-        _.cells.deinit(_.allocator);
-        _.columns.deinit(_.allocator);
-        _.column_groups.deinit(_.allocator);
+        _.sections.deinit();
+        _.rows.deinit();
+        _.cells.deinit();
+        _.columns.deinit();
+        _.column_groups.deinit();
     }
 
     fn rowCount(): usize {
@@ -1728,7 +1729,7 @@ pub fn buildDeepTableStructure(
         if (spec.is_colgroup && resolved_group_id == null) {
             resolved_group_id = spec.box_id;
         }
-        structure.columns.append(allocator, ResolvedColumnBox{
+        structure.columns.push(ResolvedColumnBox{
             source_index: ci,
             box_id: spec.box_id,
             col_group_id: resolved_group_id,
@@ -1743,8 +1744,8 @@ pub fn buildDeepTableStructure(
     collectColumnGroupRanges(allocator, structure.columns.items, *structure.column_groups)?;
 
     // Step 2: Partition source rows into contiguous section runs.
-    let runs = std.ArrayListUnmanaged(SourceSectionRun).empty;
-    defer runs.deinit(allocator);
+    let runs = ManagedVec<SourceSectionRun>.init(allocator);
+    defer runs.deinit();
 
     let ri: usize = 0;
     while (ri < source_rows.len) {
@@ -1756,7 +1757,7 @@ pub fn buildDeepTableStructure(
                 break;
             }
         }
-        runs.append(allocator, SourceSectionRun{
+        runs.push(SourceSectionRun{
             group_id: first_row.group_id,
             kind: first_row.group_kind,
             row_start: ri,
@@ -1769,8 +1770,8 @@ pub fn buildDeepTableStructure(
     // First HeaderGroup -> all bodies (plus extra headers/footers) -> First FooterGroup.
     let first_header_idx: usize? = null;
     let first_footer_idx: usize? = null;
-    let body_indices = std.ArrayListUnmanaged(usize).empty;
-    defer body_indices.deinit(allocator);
+    let body_indices = ManagedVec<usize>.init(allocator);
+    defer body_indices.deinit();
 
     let rni: usize = 0;
     while (rni < runs.items.len) : (rni += 1) {
@@ -1780,34 +1781,34 @@ pub fn buildDeepTableStructure(
                 if (first_header_idx == null) {
                     first_header_idx = rni;
                 } else {
-                    body_indices.append(allocator, rni)?;
+                    body_indices.push(rni)?;
                 }
             },
             .RowGroup => {
-                body_indices.append(allocator, rni)?;
+                body_indices.push(rni)?;
             },
             .FooterGroup => {
                 if (first_footer_idx == null) {
                     first_footer_idx = rni;
                 } else {
-                    body_indices.append(allocator, rni)?;
+                    body_indices.push(rni)?;
                 }
             },
         }
     }
 
-    let ordered_run_indices = std.ArrayListUnmanaged(usize).empty;
-    defer ordered_run_indices.deinit(allocator);
+    let ordered_run_indices = ManagedVec<usize>.init(allocator);
+    defer ordered_run_indices.deinit();
 
     if (h_idx := first_header_idx) {
-        ordered_run_indices.append(allocator, h_idx)?;
+        ordered_run_indices.push(h_idx)?;
     }
     let bi: usize = 0;
     while (bi < body_indices.items.len) : (bi += 1) {
-        ordered_run_indices.append(allocator, body_indices.items[bi])?;
+        ordered_run_indices.push(body_indices.items[bi])?;
     }
     if (f_idx := first_footer_idx) {
-        ordered_run_indices.append(allocator, f_idx)?;
+        ordered_run_indices.push(f_idx)?;
     }
 
     // Materialize visual sections, visual rows, and unplaced cells.
@@ -1843,7 +1844,7 @@ pub fn buildDeepTableStructure(
                 if (rspan > MAX_DEEP_TABLE_SPAN) {
                     rspan = MAX_DEEP_TABLE_SPAN;
                 }
-                structure.cells.append(allocator, PlacedDeepCell{
+                structure.cells.push(PlacedDeepCell{
                     source_row: sr,
                     source_cell: ci_cell,
                     visual_row: vis_row_idx,
@@ -1857,7 +1858,7 @@ pub fn buildDeepTableStructure(
                 })?;
             }
 
-            structure.rows.append(allocator, VisualRow{
+            structure.rows.push(VisualRow{
                 source_row: sr,
                 visual_row: vis_row_idx,
                 box_id: row_spec.box_id,
@@ -1874,7 +1875,7 @@ pub fn buildDeepTableStructure(
             })?;
         }
 
-        structure.sections.append(allocator, VisualSection{
+        structure.sections.push(VisualSection{
             group_id: run.group_id,
             kind: run.kind,
             row_start: vis_row_start,
@@ -1913,7 +1914,7 @@ pub fn buildDeepTableStructure(
 fn collectColumnGroupRanges(
     allocator: std.mem.Allocator,
     columns: []const ResolvedColumnBox,
-    out: *std.ArrayListUnmanaged(ColumnGroupRange),
+    out: *ManagedVec<ColumnGroupRange>,
 )! {
     let i: usize = 0;
     while (i < columns.len) {
@@ -1932,7 +1933,7 @@ fn collectColumnGroupRanges(
                 }
                 break;
             }
-            out.append(allocator, ColumnGroupRange{
+            out.push(ColumnGroupRange{
                 group_id: gid,
                 source_index: first_source,
                 start_col: start_col,
@@ -1954,11 +1955,11 @@ fn placeCellsWithinRowGroups(
     allocator: std.mem.Allocator,
     sections: []const VisualSection,
     rows: []const VisualRow,
-    cells: *std.ArrayListUnmanaged(PlacedDeepCell),
+    cells: *ManagedVec<PlacedDeepCell>,
     max_columns: *usize,
 )! {
-    let occupied_until = std.ArrayListUnmanaged(usize).empty;
-    defer occupied_until.deinit(allocator);
+    let occupied_until = ManagedVec<usize>.init(allocator);
+    defer occupied_until.deinit();
 
     let si: usize = 0;
     while (si < sections.len) : (si += 1) {
@@ -1982,7 +1983,7 @@ fn placeCellsWithinRowGroups(
                 while (true) {
                     const end_col = cursor + span;
                     while (occupied_until.items.len < end_col) {
-                        occupied_until.append(allocator, 0)?;
+                        occupied_until.push(0)?;
                     }
 
                     // Check whether all columns `[cursor, end_col)` are free at `row_idx`.
@@ -2029,11 +2030,11 @@ pub fn buildAuthoredColumnConstraints(
     allocator: std.mem.Allocator,
     structure: DeepTableStructure,
     source_cols: []const TableColSpec,
-): std.ArrayListUnmanaged(ColumnTrackConstraint)! {
-    let constraints = std.ArrayListUnmanaged(ColumnTrackConstraint).empty;
-    errdefer constraints.deinit(allocator);
+): ManagedVec<ColumnTrackConstraint>! {
+    let constraints = ManagedVec<ColumnTrackConstraint>.init(allocator);
+    errdefer constraints.deinit();
 
-    constraints.ensureTotalCapacity(allocator, structure.column_count)?;
+    constraints.reserve(structure.column_count)?;
     let i: usize = 0;
     while (i < structure.column_count) : (i += 1) {
         constraints.appendAssumeCapacity(ColumnTrackConstraint.auto());
@@ -2151,7 +2152,7 @@ struct OptionalCellConstraint {
 /// in `Automatic` mode), then merges them into `column_constraints`.
 pub fn applyCellConstraints(
     allocator: std.mem.Allocator,
-    column_constraints: *std.ArrayListUnmanaged(ColumnTrackConstraint),
+    column_constraints: *ManagedVec<ColumnTrackConstraint>,
     single_cells: []const CellInlineConstraint,
     single_present: []const bool,
     cell_spans: *[]CellSpanConstraint,
@@ -2159,7 +2160,7 @@ pub fn applyCellConstraints(
     mode: TableLayoutMode,
 )! {
     while (column_constraints.items.len < single_cells.len) {
-        column_constraints.append(allocator, ColumnTrackConstraint.auto())?;
+        column_constraints.push(ColumnTrackConstraint.auto())?;
     }
 
     let i: usize = 0;
@@ -2342,15 +2343,15 @@ pub fn distributeFixedColumns(
     allocator: std.mem.Allocator,
     assignable_inline_size: f32,
     constraints: []const ColumnTrackConstraint,
-): std.ArrayListUnmanaged(f32)! {
-    let sizes = std.ArrayListUnmanaged(f32).empty;
-    errdefer sizes.deinit(allocator);
+): ManagedVec<f32>! {
+    let sizes = ManagedVec<f32>.init(allocator);
+    errdefer sizes.deinit();
 
     if (constraints.len == 0) {
         return sizes;
     }
 
-    sizes.ensureTotalCapacity(allocator, constraints.len)?;
+    sizes.reserve(constraints.len)?;
     let init_i: usize = 0;
     while (init_i < constraints.len) : (init_i += 1) {
         sizes.appendAssumeCapacity(0.0);
@@ -2641,9 +2642,9 @@ pub fn distributeAutoColumns(
     target_inline_size: f32,
     constraints: []const ColumnTrackConstraint,
     sizing_target: AutomaticTableSizingTarget,
-): std.ArrayListUnmanaged(f32)! {
-    let sizes = std.ArrayListUnmanaged(f32).empty;
-    errdefer sizes.deinit(allocator);
+): ManagedVec<f32>! {
+    let sizes = ManagedVec<f32>.init(allocator);
+    errdefer sizes.deinit();
 
     if (constraints.len == 0) {
         return sizes;
@@ -2653,7 +2654,7 @@ pub fn distributeAutoColumns(
     const target = tdMaxF32(tdMaxF32(target_inline_size, guesses.minimum), 0.0);
     const phase = guesses.phaseFor(target);
 
-    sizes.ensureTotalCapacity(allocator, constraints.len)?;
+    sizes.reserve(constraints.len)?;
     let init_i: usize = 0;
     while (init_i < constraints.len) : (init_i += 1) {
         sizes.appendAssumeCapacity(constraints[init_i].minOrZero());
@@ -3046,7 +3047,7 @@ pub fn distributeAutoCellSpans(
 
         // Step 2: Distribute cell minimum width across spanned columns.
         let min_sizes = distributeAutoColumns(allocator, cell_min, col_span, .Constrained)?;
-        defer min_sizes.deinit(allocator);
+        defer min_sizes.deinit();
 
         let sum_min_after: f32 = 0.0;
         let mi: usize = 0;
@@ -3064,7 +3065,7 @@ pub fn distributeAutoCellSpans(
         // Step 3: Distribute cell maximum width across spanned columns.
         const max_target: AutomaticTableSizingTarget = if (sc.cell.is_constrained) .Constrained else .Intrinsic;
         let max_sizes = distributeAutoColumns(allocator, cell_max, col_span, max_target)?;
-        defer max_sizes.deinit(allocator);
+        defer max_sizes.deinit();
 
         let sum_max_after: f32 = 0.0;
         let xi: usize = 0;
@@ -3216,9 +3217,9 @@ fn tdComputeShares64(
     allocator: std.mem.Allocator,
     extra: f32,
     weights: []const f32,
-): std.ArrayListUnmanaged(f32)! {
-    let out = std.ArrayListUnmanaged(f32).empty;
-    errdefer out.deinit(allocator);
+): ManagedVec<f32>! {
+    let out = ManagedVec<f32>.init(allocator);
+    errdefer out.deinit();
 
     if (weights.len == 0) {
         return out;
@@ -3230,7 +3231,7 @@ fn tdComputeShares64(
         sum += tdSanitizeNonNegative(weights[i]);
     }
 
-    out.ensureTotalCapacity(allocator, weights.len)?;
+    out.reserve(weights.len)?;
     let remaining = extra;
     let j: usize = 0;
     while (j < weights.len) : (j += 1) {
@@ -3260,9 +3261,9 @@ fn tdGrowRows(
     if (indices.len == 0 || extra <= 0.0) {
         return;
     }
-    let weights = std.ArrayListUnmanaged(f32).empty;
-    defer weights.deinit(allocator);
-    weights.ensureTotalCapacity(allocator, indices.len)?;
+    let weights = ManagedVec<f32>.init(allocator);
+    defer weights.deinit();
+    weights.reserve(indices.len)?;
 
     let i: usize = 0;
     while (i < indices.len) : (i += 1) {
@@ -3272,7 +3273,7 @@ fn tdGrowRows(
     }
 
     let deltas = tdComputeShares64(allocator, extra, weights.items)?;
-    defer deltas.deinit(allocator);
+    defer deltas.deinit();
 
     let j: usize = 0;
     while (j < indices.len && j < deltas.items.len) : (j += 1) {
@@ -3309,10 +3310,10 @@ pub fn distributeRows(
 
     // Step 1: Resolve percentage deficits against `basis` if available.
     if (b := basis) {
-        let eligible = std.ArrayListUnmanaged(usize).empty;
-        defer eligible.deinit(allocator);
-        let weights = std.ArrayListUnmanaged(f32).empty;
-        defer weights.deinit(allocator);
+        let eligible = ManagedVec<usize>.init(allocator);
+        defer eligible.deinit();
+        let weights = ManagedVec<f32>.init(allocator);
+        defer weights.deinit();
 
         let total_deficit: f32 = 0.0;
         let i: usize = 0;
@@ -3320,8 +3321,8 @@ pub fn distributeRows(
             if (p := rows[i].percent) {
                 const def = tdMaxF32(p * b - rows[i].size, 0.0);
                 if (def > 0.0) {
-                    eligible.append(allocator, i)?;
-                    weights.append(allocator, def)?;
+                    eligible.push(i)?;
+                    weights.push(def)?;
                     total_deficit += def;
                 }
             }
@@ -3330,7 +3331,7 @@ pub fn distributeRows(
         if (total_deficit > 0.0) {
             const amount = tdMinF32(extra, total_deficit);
             let deltas = tdComputeShares64(allocator, amount, weights.items)?;
-            defer deltas.deinit(allocator);
+            defer deltas.deinit();
             let k: usize = 0;
             while (k < eligible.items.len && k < deltas.items.len) : (k += 1) {
                 rows[eligible.items[k]].size += deltas.items[k];
@@ -3345,12 +3346,12 @@ pub fn distributeRows(
 
     // Step 2: During rowspan distribution, prefer rows that start another rowspan.
     if (is_rowspan && rows.len > 1) {
-        let origins = std.ArrayListUnmanaged(usize).empty;
-        defer origins.deinit(allocator);
+        let origins = ManagedVec<usize>.init(allocator);
+        defer origins.deinit();
         let i: usize = 1;
         while (i < rows.len) : (i += 1) {
             if (rows[i].has_rowspan_start) {
-                origins.append(allocator, i)?;
+                origins.push(i)?;
             }
         }
         if (origins.items.len > 0) {
@@ -3360,12 +3361,12 @@ pub fn distributeRows(
     }
 
     // Step 3: Unconstrained non-empty rows grow proportionally.
-    let auto_nonempty = std.ArrayListUnmanaged(usize).empty;
-    defer auto_nonempty.deinit(allocator);
+    let auto_nonempty = ManagedVec<usize>.init(allocator);
+    defer auto_nonempty.deinit();
     let i_an: usize = 0;
     while (i_an < rows.len) : (i_an += 1) {
         if (rows[i_an].size > 0.0 && !tdRowIsConstrained(rows[i_an], basis)) {
-            auto_nonempty.append(allocator, i_an)?;
+            auto_nonempty.push(i_an)?;
         }
     }
     if (auto_nonempty.items.len > 0) {
@@ -3374,12 +3375,12 @@ pub fn distributeRows(
     }
 
     // Step 4: Empty rows.
-    let empty_rows = std.ArrayListUnmanaged(usize).empty;
-    defer empty_rows.deinit(allocator);
+    let empty_rows = ManagedVec<usize>.init(allocator);
+    defer empty_rows.deinit();
     let i_em: usize = 0;
     while (i_em < rows.len) : (i_em += 1) {
         if (rows[i_em].size == 0.0) {
-            empty_rows.append(allocator, i_em)?;
+            empty_rows.push(i_em)?;
         }
     }
     if (empty_rows.items.len > 0) {
@@ -3389,13 +3390,13 @@ pub fn distributeRows(
             return;
         }
         if (!is_rowspan) {
-            let auto_empty = std.ArrayListUnmanaged(usize).empty;
-            defer auto_empty.deinit(allocator);
+            let auto_empty = ManagedVec<usize>.init(allocator);
+            defer auto_empty.deinit();
             let ei: usize = 0;
             while (ei < empty_rows.items.len) : (ei += 1) {
                 const r_idx = empty_rows.items[ei];
                 if (!tdRowIsConstrained(rows[r_idx], basis)) {
-                    auto_empty.append(allocator, r_idx)?;
+                    auto_empty.push(r_idx)?;
                 }
             }
             if (auto_empty.items.len > 0) {
@@ -3408,12 +3409,12 @@ pub fn distributeRows(
     }
 
     // Step 5: Fallback to all non-empty rows proportionally.
-    let nonempty = std.ArrayListUnmanaged(usize).empty;
-    defer nonempty.deinit(allocator);
+    let nonempty = ManagedVec<usize>.init(allocator);
+    defer nonempty.deinit();
     let i_ne: usize = 0;
     while (i_ne < rows.len) : (i_ne += 1) {
         if (rows[i_ne].size > 0.0) {
-            nonempty.append(allocator, i_ne)?;
+            nonempty.push(i_ne)?;
         }
     }
     if (nonempty.items.len > 0) {
@@ -3577,9 +3578,9 @@ pub fn distributeTableHeight(
     const net_target = tdMaxF32(target - inter_section_gaps, 0.0);
 
     let current_sum: f32 = 0.0;
-    let original_sizes = std.ArrayListUnmanaged(f32).empty;
-    defer original_sizes.deinit(allocator);
-    original_sizes.ensureTotalCapacity(allocator, sections.len)?;
+    let original_sizes = ManagedVec<f32>.init(allocator);
+    defer original_sizes.deinit();
+    original_sizes.reserve(sections.len)?;
 
     let i: usize = 0;
     while (i < sections.len) : (i += 1) {
@@ -3593,10 +3594,10 @@ pub fn distributeTableHeight(
     }
 
     // Step 1: Satisfy section percentage deficits first.
-    let pct_eligible = std.ArrayListUnmanaged(usize).empty;
-    defer pct_eligible.deinit(allocator);
-    let pct_weights = std.ArrayListUnmanaged(f32).empty;
-    defer pct_weights.deinit(allocator);
+    let pct_eligible = ManagedVec<usize>.init(allocator);
+    defer pct_eligible.deinit();
+    let pct_weights = ManagedVec<f32>.init(allocator);
+    defer pct_weights.deinit();
 
     let total_deficit: f32 = 0.0;
     let di: usize = 0;
@@ -3604,8 +3605,8 @@ pub fn distributeTableHeight(
         if (p := sections[di].percent) {
             const def = tdMaxF32(p * net_target - sections[di].size, 0.0);
             if (def > 0.0) {
-                pct_eligible.append(allocator, di)?;
-                pct_weights.append(allocator, def)?;
+                pct_eligible.push(di)?;
+                pct_weights.push(def)?;
                 total_deficit += def;
             }
         }
@@ -3613,7 +3614,7 @@ pub fn distributeTableHeight(
     if (total_deficit > 0.0) {
         const amount = tdMinF32(extra, total_deficit);
         let deltas = tdComputeShares64(allocator, amount, pct_weights.items)?;
-        defer deltas.deinit(allocator);
+        defer deltas.deinit();
         let k: usize = 0;
         while (k < pct_eligible.items.len && k < deltas.items.len) : (k += 1) {
             sections[pct_eligible.items[k]].size += deltas.items[k];
@@ -3644,22 +3645,22 @@ pub fn distributeTableHeight(
             }
         }
 
-        let eligible = std.ArrayListUnmanaged(usize).empty;
-        defer eligible.deinit(allocator);
-        let weights = std.ArrayListUnmanaged(f32).empty;
-        defer weights.deinit(allocator);
+        let eligible = ManagedVec<usize>.init(allocator);
+        defer eligible.deinit();
+        let weights = ManagedVec<f32>.init(allocator);
+        defer weights.deinit();
 
         let ei: usize = 0;
         while (ei < sections.len) : (ei += 1) {
             if ((!has_body || sections[ei].is_body) && tdSectionPriorityRank(sections[ei]) == best_rank) {
-                eligible.append(allocator, ei)?;
-                weights.append(allocator, sections[ei].size)?;
+                eligible.push(ei)?;
+                weights.push(sections[ei].size)?;
             }
         }
 
         if (eligible.items.len > 0) {
             let deltas = tdComputeShares64(allocator, extra, weights.items)?;
-            defer deltas.deinit(allocator);
+            defer deltas.deinit();
             let k: usize = 0;
             while (k < eligible.items.len && k < deltas.items.len) : (k += 1) {
                 sections[eligible.items[k]].size += deltas.items[k];
@@ -4111,7 +4112,7 @@ fn tdLayoutCaptionsSide(
     side: TableCaptionSide,
     table_width: f32,
     start_y: f32,
-    out: *std.ArrayListUnmanaged(DeepTableCaptionLayout),
+    out: *ManagedVec<DeepTableCaptionLayout>,
 ): f32! {
     let y = start_y;
     let i: usize = 0;
@@ -4128,7 +4129,7 @@ fn tdLayoutCaptionsSide(
         y += m_top;
         const cap_w = tdMaxF32(table_width - m_left - m_right, 0.0);
         const cap_h = cap.outerHeight();
-        out.append(allocator, DeepTableCaptionLayout{
+        out.push(DeepTableCaptionLayout{
             box_id: cap.box_id,
             dom_node: cap.dom_node,
             side: cap.side,
@@ -4205,21 +4206,21 @@ pub fn computeDeepTableIntrinsicInlineSizes(
     }
 
     let col_constraints = buildAuthoredColumnConstraints(allocator, structure, cols)?;
-    defer col_constraints.deinit(allocator);
+    defer col_constraints.deinit();
 
     const num_cols = structure.column_count;
     const mode = cfg.layoutMode();
     const spacing_x = cfg.effectiveSpacingX();
 
-    let single_cells = std.ArrayListUnmanaged(CellInlineConstraint).empty;
-    defer single_cells.deinit(allocator);
-    let single_present = std.ArrayListUnmanaged(bool).empty;
-    defer single_present.deinit(allocator);
-    let cell_spans = std.ArrayListUnmanaged(CellSpanConstraint).empty;
-    defer cell_spans.deinit(allocator);
+    let single_cells = ManagedVec<CellInlineConstraint>.init(allocator);
+    defer single_cells.deinit();
+    let single_present = ManagedVec<bool>.init(allocator);
+    defer single_present.deinit();
+    let cell_spans = ManagedVec<CellSpanConstraint>.init(allocator);
+    defer cell_spans.deinit();
 
-    single_cells.ensureTotalCapacity(allocator, num_cols)?;
-    single_present.ensureTotalCapacity(allocator, num_cols)?;
+    single_cells.reserve(num_cols)?;
+    single_present.reserve(num_cols)?;
     let init_c: usize = 0;
     while (init_c < num_cols) : (init_c += 1) {
         single_cells.appendAssumeCapacity(CellInlineConstraint.auto());
@@ -4258,7 +4259,7 @@ pub fn computeDeepTableIntrinsicInlineSizes(
                 }
             }
         } else {
-            cell_spans.append(allocator, CellSpanConstraint{
+            cell_spans.push(CellSpanConstraint{
                 start_col: placed.col,
                 span: placed.col_span,
                 cell: cc,
@@ -4295,11 +4296,11 @@ fn tdBuildCollapsedColumnMask(
     allocator: std.mem.Allocator,
     structure: DeepTableStructure,
     source_cols: []const TableColSpec,
-): std.ArrayListUnmanaged(bool)! {
-    let mask = std.ArrayListUnmanaged(bool).empty;
-    errdefer mask.deinit(allocator);
+): ManagedVec<bool>! {
+    let mask = ManagedVec<bool>.init(allocator);
+    errdefer mask.deinit();
 
-    mask.ensureTotalCapacity(allocator, structure.column_count)?;
+    mask.reserve(structure.column_count)?;
     let i: usize = 0;
     while (i < structure.column_count) : (i += 1) {
         mask.appendAssumeCapacity(false);
@@ -4344,6 +4345,16 @@ pub fn layoutDeepTable(
 ): DeepTableResult! {
     let result = DeepTableResult{
         allocator: allocator,
+        col_widths: ManagedVec<f32>.init(allocator),
+        col_positions: ManagedVec<f32>.init(allocator),
+        row_heights: ManagedVec<f32>.init(allocator),
+        row_positions: ManagedVec<f32>.init(allocator),
+        row_baselines: ManagedVec<f32>.init(allocator),
+        cells: ManagedVec<DeepTableCellLayout>.init(allocator),
+        captions: ManagedVec<DeepTableCaptionLayout>.init(allocator),
+        rows: ManagedVec<DeepTableRowLayout>.init(allocator),
+        sections: ManagedVec<DeepTableSectionLayout>.init(allocator),
+        columns: ManagedVec<DeepTableColumnLayout>.init(allocator),
         collapsed_grid: CollapsedBorderGrid.initEmpty(allocator),
     };
     errdefer result.deinit();
@@ -4378,17 +4389,17 @@ pub fn layoutDeepTable(
     const spacing_y = cfg.effectiveSpacingY();
 
     let col_constraints = buildAuthoredColumnConstraints(allocator, structure, cols)?;
-    defer col_constraints.deinit(allocator);
+    defer col_constraints.deinit();
 
-    let single_cells = std.ArrayListUnmanaged(CellInlineConstraint).empty;
-    defer single_cells.deinit(allocator);
-    let single_present = std.ArrayListUnmanaged(bool).empty;
-    defer single_present.deinit(allocator);
-    let cell_spans = std.ArrayListUnmanaged(CellSpanConstraint).empty;
-    defer cell_spans.deinit(allocator);
+    let single_cells = ManagedVec<CellInlineConstraint>.init(allocator);
+    defer single_cells.deinit();
+    let single_present = ManagedVec<bool>.init(allocator);
+    defer single_present.deinit();
+    let cell_spans = ManagedVec<CellSpanConstraint>.init(allocator);
+    defer cell_spans.deinit();
 
-    single_cells.ensureTotalCapacity(allocator, num_cols)?;
-    single_present.ensureTotalCapacity(allocator, num_cols)?;
+    single_cells.reserve(num_cols)?;
+    single_present.reserve(num_cols)?;
     let init_c: usize = 0;
     while (init_c < num_cols) : (init_c += 1) {
         single_cells.appendAssumeCapacity(CellInlineConstraint.auto());
@@ -4427,7 +4438,7 @@ pub fn layoutDeepTable(
                 }
             }
         } else {
-            cell_spans.append(allocator, CellSpanConstraint{
+            cell_spans.push(CellSpanConstraint{
                 start_col: placed.col,
                 span: placed.col_span,
                 cell: cc,
@@ -4471,17 +4482,17 @@ pub fn layoutDeepTable(
     // ------------------------------------------------------------------------
     if (mode.isFixed()) {
         let fixed_widths = distributeFixedColumns(allocator, assignable_w, col_constraints.items)?;
-        result.col_widths.deinit(allocator);
+        result.col_widths.deinit();
         result.col_widths = fixed_widths;
     } else {
         let auto_widths = distributeAutoColumns(allocator, assignable_w, col_constraints.items, .Constrained)?;
-        result.col_widths.deinit(allocator);
+        result.col_widths.deinit();
         result.col_widths = auto_widths;
     }
 
     // Apply `visibility: collapse` on columns (CSS 2.1 §17.5.5: zero width after sizing).
     let collapsed_cols = tdBuildCollapsedColumnMask(allocator, structure, cols)?;
-    defer collapsed_cols.deinit(allocator);
+    defer collapsed_cols.deinit();
 
     let sum_col_w: f32 = 0.0;
     let cw_i: usize = 0;
@@ -4499,7 +4510,7 @@ pub fn layoutDeepTable(
     // Build column grid lines (length `num_cols + 1`).
     // In collapsed-border mode, line 0 sits at `outer_border_insets.left` (center of outer left border).
     // In separate-border mode, line 0 sits at `border.left + padding.left + spacing_x`.
-    result.col_positions.ensureTotalCapacity(allocator, num_cols + 1)?;
+    result.col_positions.reserve(num_cols + 1)?;
     const grid_content_start_x = if (cfg.border_collapse)
         outer_border_insets.left
     else
@@ -4537,9 +4548,9 @@ pub fn layoutDeepTable(
     // ------------------------------------------------------------------------
     // Stage 6: Row, Section, Rowspan & Baseline Block Constraint Collection
     // ------------------------------------------------------------------------
-    let row_constraints = std.ArrayListUnmanaged(RowTrackConstraint).empty;
-    defer row_constraints.deinit(allocator);
-    row_constraints.ensureTotalCapacity(allocator, num_rows)?;
+    let row_constraints = ManagedVec<RowTrackConstraint>.init(allocator);
+    defer row_constraints.deinit();
+    row_constraints.reserve(num_rows)?;
 
     let r_init: usize = 0;
     while (r_init < num_rows) : (r_init += 1) {
@@ -4565,9 +4576,9 @@ pub fn layoutDeepTable(
         });
     }
 
-    let section_constraints = std.ArrayListUnmanaged(SectionTrackConstraint).empty;
-    defer section_constraints.deinit(allocator);
-    section_constraints.ensureTotalCapacity(allocator, structure.sections.items.len)?;
+    let section_constraints = ManagedVec<SectionTrackConstraint>.init(allocator);
+    defer section_constraints.deinit();
+    section_constraints.reserve(structure.sections.items.len)?;
 
     let s_init: usize = 0;
     while (s_init < structure.sections.items.len) : (s_init += 1) {
@@ -4592,8 +4603,8 @@ pub fn layoutDeepTable(
         });
     }
 
-    let rowspan_constraints = std.ArrayListUnmanaged(RowspanTrackConstraint).empty;
-    defer rowspan_constraints.deinit(allocator);
+    let rowspan_constraints = ManagedVec<RowspanTrackConstraint>.init(allocator);
+    defer rowspan_constraints.deinit();
 
     // Accumulate cell block constraints and single-row baseline ascent/descent.
     let cell_idx: usize = 0;
@@ -4676,7 +4687,7 @@ pub fn layoutDeepTable(
                 if (end_r > num_rows) {
                     end_r = num_rows;
                 }
-                rowspan_constraints.append(allocator, RowspanTrackConstraint{
+                rowspan_constraints.push(RowspanTrackConstraint{
                     row_start: placed.visual_row,
                     row_end: end_r,
                     size: min_cell_h,
@@ -4728,7 +4739,7 @@ pub fn layoutDeepTable(
     )?;
 
     // Collect final `row_heights` (honoring `visibility: collapse` rows).
-    result.row_heights.ensureTotalCapacity(allocator, num_rows)?;
+    result.row_heights.reserve(num_rows)?;
     let sum_row_h: f32 = 0.0;
     let rh_i: usize = 0;
     while (rh_i < num_rows) : (rh_i += 1) {
@@ -4770,7 +4781,7 @@ pub fn layoutDeepTable(
     result.table_height = top_cap_h + final_grid_h + bottom_cap_h;
 
     // Build row grid lines (length `num_rows + 1`) in table-wrapper coordinates.
-    result.row_positions.ensureTotalCapacity(allocator, num_rows + 1)?;
+    result.row_positions.reserve(num_rows + 1)?;
     const grid_content_start_y = top_cap_h + (if (cfg.border_collapse)
         outer_border_insets.top
     else
@@ -4790,7 +4801,7 @@ pub fn layoutDeepTable(
     // ------------------------------------------------------------------------
     // Stage 9: Shared Row Baselines & Cell Vertical Alignment Offsets
     // ------------------------------------------------------------------------
-    result.row_baselines.ensureTotalCapacity(allocator, num_rows)?;
+    result.row_baselines.reserve(num_rows)?;
     let rb_i: usize = 0;
     while (rb_i < num_rows) : (rb_i += 1) {
         const rc = row_constraints.items[rb_i];
@@ -4828,7 +4839,7 @@ pub fn layoutDeepTable(
     const rel_cb_h_definite = (cfg.explicit_height != null);
 
     // Materialize every cell's resolved geometry, content_y_offset, and 4 borders.
-    result.cells.ensureTotalCapacity(allocator, structure.cells.items.len)?;
+    result.cells.reserve(structure.cells.items.len)?;
     let ci_out: usize = 0;
     while (ci_out < structure.cells.items.len) : (ci_out += 1) {
         const placed = structure.cells.items[ci_out];
@@ -4984,7 +4995,7 @@ pub fn layoutDeepTable(
     // Stage 10: Structural Geometry Projection & Collapsed Border Segments
     // ------------------------------------------------------------------------
     // Project visual rows (inheriting section relative offset + row relative offset).
-    result.rows.ensureTotalCapacity(allocator, num_rows)?;
+    result.rows.reserve(num_rows)?;
     let r_out: usize = 0;
     while (r_out < num_rows) : (r_out += 1) {
         const vrow = structure.rows.items[r_out];
@@ -5020,7 +5031,7 @@ pub fn layoutDeepTable(
     }
 
     // Project visual sections (`<thead>`, `<tbody>`, `<tfoot>`) with section relative offset.
-    result.sections.ensureTotalCapacity(allocator, structure.sections.items.len)?;
+    result.sections.reserve(structure.sections.items.len)?;
     let s_out: usize = 0;
     while (s_out < structure.sections.items.len) : (s_out += 1) {
         const sec = structure.sections.items[s_out];
@@ -5048,7 +5059,7 @@ pub fn layoutDeepTable(
 
     // Project `<col>` / `<colgroup>` boxes.
 
-    result.columns.ensureTotalCapacity(allocator, structure.columns.items.len)?;
+    result.columns.reserve(structure.columns.items.len)?;
     let col_out: usize = 0;
     while (col_out < structure.columns.items.len) : (col_out += 1) {
         const cbox = structure.columns.items[col_out];

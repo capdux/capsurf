@@ -3,6 +3,7 @@
 // - 13. HTML5 Lifecycle Events Dispatcher & Window scroll / viewport globals
 // - 10.5. DocumentType, Document constructor & WHATWG Document members
 
+import { OwnedBytes } from "cap:col";
 import { eucKrEncodePtr, jis0208EncodePtr, big5EncodePtr, gb18030EncodePtr, gb18030RangesPtr, ISO2022JP_KATAKANA } from "./cjk_tables.cp";
 import {
     JSContext,
@@ -93,9 +94,9 @@ fn wldIsNum(v: JSValue): bool {
 fn wldToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) return unsafe { alloc.dupe(u8, "") catch unreachable };
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    const out = unsafe { alloc.alloc(u8, len) } catch return unsafe { alloc.dupe(u8, "") catch unreachable };
     if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
     return out;
 }
@@ -379,14 +380,14 @@ fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloca
         if (!is_comp_false) continue;
 
         const load_v = wldGetAttr(ctx, im, "loading");
-        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
         JS_FreeValue(ctx, load_v);
         const is_lazy = std.mem.eql(u8, la, "lazy");
-        alloc.free(la);
+        unsafe { alloc.free(la); }
         if (is_lazy) continue;
 
         const src_v = wldGetAttr(ctx, im, "src");
-        const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else alloc.dupe(u8, "") catch unreachable;
+        const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
         JS_FreeValue(ctx, src_v);
 
         let has_srcset = false;
@@ -395,7 +396,7 @@ fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloca
             if (!jsIsNull(ss_v) && !jsIsUndefined(ss_v)) {
                 const ss = wldToSlice(ctx, alloc, ss_v);
                 has_srcset = ss.len > 0;
-                alloc.free(ss);
+                unsafe { alloc.free(ss); }
             }
             JS_FreeValue(ctx, ss_v);
             if (!has_srcset) {
@@ -403,7 +404,7 @@ fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloca
                 if (!jsIsNull(ss_v2) && !jsIsUndefined(ss_v2)) {
                     const ss2 = wldToSlice(ctx, alloc, ss_v2);
                     has_srcset = ss2.len > 0;
-                    alloc.free(ss2);
+                    unsafe { alloc.free(ss2); }
                 }
                 JS_FreeValue(ctx, ss_v2);
             }
@@ -411,7 +412,7 @@ fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloca
 
         const is_slow = rs.len > 0 && (std.mem.indexOf(u8, rs, "dripping-") != null || std.mem.indexOf(u8, rs, "ms=45000") != null);
         const has_url = rs.len > 0 || has_srcset;
-        alloc.free(rs);
+        unsafe { alloc.free(rs); }
 
         if (has_url && !is_slow) return true;
     }
@@ -433,10 +434,10 @@ fn wldHasPendingEagerIframes(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloc
         if (!wldIsObj(f)) continue;
 
         const load_v = wldGetAttr(ctx, f, "loading");
-        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
         JS_FreeValue(ctx, load_v);
         const is_lazy = std.mem.eql(u8, la, "lazy");
-        alloc.free(la);
+        unsafe { alloc.free(la); }
         if (is_lazy) continue;
 
         if (wldGetPropBool(ctx, f, "_navSeq") && !wldGetPropBool(ctx, f, "_hasLoadedDocument")) {
@@ -631,7 +632,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
             if (onload_attr.tag == JS_TAG_STRING) {
                 const s = wldToSlice(ctx, alloc, onload_attr);
                 const has_str = s.len > 0;
-                alloc.free(s);
+                unsafe { alloc.free(s); }
                 if (has_str) {
                     const cur_onload = unsafe { JS_GetPropertyStr(ctx, g, "onload") };
                     const is_fn = JS_IsFunction(ctx, cur_onload);
@@ -672,7 +673,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         const ts = wldToSliceLower(ctx, alloc, type_v);
                         const trimmed = wldTrimWs(ts);
                         if (trimmed.len > 0 && !std.mem.eql(u8, trimmed, "text/css")) ok_type = false;
-                        alloc.free(ts);
+                        unsafe { alloc.free(ts); }
                     }
                     JS_FreeValue(ctx, type_v);
                     if (ok_type) {
@@ -681,7 +682,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         if (onload_attr.tag == JS_TAG_STRING) {
                             const s = wldToSlice(ctx, alloc, onload_attr);
                             const has_str = s.len > 0;
-                            alloc.free(s);
+                            unsafe { alloc.free(s); }
                             if (has_str) {
                                 const cur = unsafe { JS_GetPropertyStr(ctx, st_el, "onload") };
                                 const is_fn = JS_IsFunction(ctx, cur);
@@ -728,7 +729,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                                 break;
                             }
                         }
-                        alloc.free(rs);
+                        unsafe { alloc.free(rs); }
                     }
                     JS_FreeValue(ctx, rel_v);
 
@@ -737,7 +738,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                     if (!jsIsNull(href_v) && !jsIsUndefined(href_v)) {
                         const hs = wldToSlice(ctx, alloc, href_v);
                         has_href = hs.len > 0;
-                        alloc.free(hs);
+                        unsafe { alloc.free(hs); }
                     }
                     JS_FreeValue(ctx, href_v);
 
@@ -757,7 +758,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                             const lhref_v = wldGetAttr(ctx, lk, "href");
                             if (!jsIsNull(lhref_v) && !jsIsUndefined(lhref_v)) {
                                 const lhs = wldToSlice(ctx, alloc, lhref_v);
-                                defer alloc.free(lhs);
+                                defer unsafe { alloc.free(lhs); }
                                 let path_part = lhs;
                                 if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];
                                 if (std.mem.endsWith(u8, path_part, ".asis")) {
@@ -772,7 +773,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                                         } else {
                                             if (bv.tag == JS_TAG_STRING) {
                                                 const bs = wldToSlice(ctx, alloc, bv);
-                                                defer alloc.free(bs);
+                                                defer unsafe { alloc.free(bs); }
                                                 if (std.mem.startsWith(u8, bs, "HTTP/")) {
                                                     if (sp := std.mem.indexOfScalar(u8, bs, ' ')) {
                                                         let rest = bs[sp + 1 ..];
@@ -831,7 +832,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         if (fn_attr.tag == JS_TAG_STRING) {
                             const fs = wldToSlice(ctx, alloc, fn_attr);
                             const has_str = fs.len > 0;
-                            alloc.free(fs);
+                            unsafe { alloc.free(fs); }
                             if (has_str) {
                                 const cur = if (is_err) unsafe { JS_GetPropertyStr(ctx, lk, "onerror") } else unsafe { JS_GetPropertyStr(ctx, lk, "onload") };
                                 const is_fn = JS_IsFunction(ctx, cur);
@@ -895,16 +896,16 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                                 }
                             }
                             const load_v = wldGetAttr(ctx, im, "loading");
-                            const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else alloc.dupe(u8, "") catch unreachable;
-                            const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+                            const rs = if (!jsIsNull(src_v) && !jsIsUndefined(src_v)) wldToSlice(ctx, alloc, src_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
+                            const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
                             JS_FreeValue(ctx, load_v);
                             if (rs.len > 0 && !std.mem.eql(u8, la, "lazy") && std.mem.indexOf(u8, rs, "dripping-") == null && std.mem.indexOf(u8, rs, "ms=45000") == null) {
                                 let args: [3]JSValue = [im, src_v, jsBool(false)];
                                 const r = unsafe { JS_Call(ctx, load_img, g, 3, @ptrCast(&args[0])) };
                                 if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
                             }
-                            alloc.free(rs);
-                            alloc.free(la);
+                            unsafe { alloc.free(rs); }
+                            unsafe { alloc.free(la); }
                             JS_FreeValue(ctx, src_v);
                         }
                     }
@@ -931,7 +932,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                     const f = JS_GetPropertyUint32(ctx, iframes, i);
                     if (wldIsObj(f)) {
                         const load_v = wldGetAttr(ctx, f, "loading");
-                        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+                        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
                         JS_FreeValue(ctx, load_v);
                         if (std.mem.eql(u8, la, "lazy")) {
                             if (!wldGetPropBool(ctx, f, "_lazyDeferred") && !wldGetPropBool(ctx, f, "_contentWindow") && !wldGetPropBool(ctx, f, "_navSeq")) {
@@ -944,7 +945,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                             const r = unsafe { JS_Call(ctx, on_iframe, g, 1, @ptrCast(&args[0])) };
                             if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
                         }
-                        alloc.free(la);
+                        unsafe { alloc.free(la); }
                     }
                     JS_FreeValue(ctx, f);
                 }
@@ -1131,7 +1132,7 @@ fn wldValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): b
             if (!jsIsUndefined(bv)) {
                 const alloc = std.heap.c_allocator;
                 const bs = wldToSlice(ctx, alloc, bv);
-                defer alloc.free(bs);
+                defer unsafe { alloc.free(bs); }
                 if (!std.mem.eql(u8, bs, "auto") && !std.mem.eql(u8, bs, "instant") && !std.mem.eql(u8, bs, "smooth")) {
                     * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
                     return false;
@@ -1424,7 +1425,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     if (nn.tag == JS_TAG_STRING) {
         const s = wldToSlice(ctx, std.heap.c_allocator, nn);
         is_doc_name = std.mem.eql(u8, s, "#document");
-        std.heap.c_allocator.free(s);
+        unsafe { std.heap.c_allocator.free(s); }
     }
     JS_FreeValue(ctx, nn);
     if (!is_doc_name) unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "nodeName", jsNewString(ctx, "#document"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
@@ -1563,7 +1564,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
             if (!jsIsUndefined(tn) && !jsIsNull(tn)) {
                 const ts = wldToSliceLower(ctx, std.heap.c_allocator, tn);
                 is_html_doc = std.mem.eql(u8, ts, "html");
-                std.heap.c_allocator.free(ts);
+                unsafe { std.heap.c_allocator.free(ts); }
             }
             JS_FreeValue(ctx, tn);
         }
@@ -1576,7 +1577,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         if (cm.tag == JS_TAG_STRING) {
             const cms = wldToSlice(ctx, std.heap.c_allocator, cm);
             is_back = std.mem.eql(u8, cms, "BackCompat");
-            std.heap.c_allocator.free(cms);
+            unsafe { std.heap.c_allocator.free(cms); }
         }
         JS_FreeValue(ctx, cm);
         if (is_back) {
@@ -1628,13 +1629,13 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         const alloc = std.heap.c_allocator;
         const vs = wldToSlice(ctx, alloc, val);
         const is_inter = std.mem.eql(u8, vs, "interactive");
-        alloc.free(vs);
+        unsafe { alloc.free(vs); }
         if (is_inter) {
             let prev_inter = false;
             if (prev.tag == JS_TAG_STRING) {
                 const ps = wldToSlice(ctx, alloc, prev);
                 prev_inter = std.mem.eql(u8, ps, "interactive");
-                alloc.free(ps);
+                unsafe { alloc.free(ps); }
             }
             if (!prev_inter) {
                 const g = JS_GetGlobalObject(ctx);
@@ -1735,7 +1736,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     if (!jsIsUndefined(ct) && !jsIsNull(ct) && jsToBool(ctx, ct)) {
         const cts = wldToSliceLower(ctx, alloc, ct);
         const not_html = !std.mem.eql(u8, cts, "text/html");
-        alloc.free(cts);
+        unsafe { alloc.free(cts); }
         if (not_html) {
             JS_FreeValue(ctx, ct);
             return jsNewString(ctx, "CSS1Compat");
@@ -1752,7 +1753,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     if (!jsIsUndefined(dname) && !jsIsNull(dname)) {
         const dns = wldToSliceLower(ctx, alloc, dname);
         is_html = std.mem.eql(u8, dns, "html");
-        alloc.free(dns);
+        unsafe { alloc.free(dns); }
     }
     JS_FreeValue(ctx, dname);
     return jsNewString(ctx, if (is_html) "CSS1Compat" else "BackCompat");
@@ -2188,11 +2189,11 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
         JS_FreeValue(ctx, exp);
         if (s.len > 0) {
             if (canon := wldResolveEncodingLabelSlice(s)) {
-                alloc.free(s);
+                unsafe { alloc.free(s); }
                 return canon;
             }
         }
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     } else {
         JS_FreeValue(ctx, exp);
     }
@@ -2215,7 +2216,7 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
             if (!jsIsNull(cs_attr) && !jsIsUndefined(cs_attr)) {
                 const cs_s = wldToSlice(ctx, alloc, cs_attr);
                 const res = wldResolveEncodingLabelSlice(cs_s);
-                alloc.free(cs_s);
+                unsafe { alloc.free(cs_s); }
                 if (r := res) {
                     JS_FreeValue(ctx, cs_attr);
                     JS_FreeValue(ctx, meta);
@@ -2229,13 +2230,13 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
             if (!jsIsNull(he_attr) && !jsIsUndefined(he_attr)) {
                 const he_s = wldToSlice(ctx, alloc, he_attr);
                 const is_ct = std.ascii.eqlIgnoreCase(wldTrimWs(he_s), "content-type");
-                alloc.free(he_s);
+                unsafe { alloc.free(he_s); }
                 if (is_ct) {
                     const ct_attr = wldGetAttr(ctx, meta, "content");
                     if (!jsIsNull(ct_attr) && !jsIsUndefined(ct_attr)) {
                         const ct_s = wldToSlice(ctx, alloc, ct_attr);
                         const res = wldExtractCharsetFromContentTypeSlice(ct_s);
-                        alloc.free(ct_s);
+                        unsafe { alloc.free(ct_s); }
                         if (r := res) {
                             JS_FreeValue(ctx, ct_attr);
                             JS_FreeValue(ctx, he_attr);
@@ -2254,11 +2255,12 @@ fn wldDetectDocumentCharsetSlice(ctx: *JSContext, doc: JSValue): []const u8 {
     return "UTF-8";
 }
 
-fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, b: u8) {
+fn wldAppendHexByte(list: *OwnedBytes, alloc: std.mem.Allocator, b: u8) {
+    * = alloc;
     const hex = "0123456789ABCDEF";
-    list.append(alloc, '%') catch return;
-    list.append(alloc, hex[(b >> 4) & 0x0F]) catch return;
-    list.append(alloc, hex[b & 0x0F]) catch return;
+    list.appendByte('%') catch return;
+    list.appendByte(hex[(b >> 4) & 0x0F]) catch return;
+    list.appendByte(hex[b & 0x0F]) catch return;
 }
 
 @c fn qjs_wld_resolve_encoding_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2268,7 +2270,7 @@ fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator,
     if (jsIsNull(a0) || jsIsUndefined(a0)) return jsNull();
     const alloc = std.heap.c_allocator;
     const s = wldToSlice(ctx, alloc, a0);
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     if (canon := wldResolveEncodingLabelSlice(s)) return jsNewString(ctx, canon);
     return jsNull();
 }
@@ -2280,7 +2282,7 @@ fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator,
     if (jsIsNull(a0) || jsIsUndefined(a0) || !jsToBool(ctx, a0)) return jsNull();
     const alloc = std.heap.c_allocator;
     const s = wldToSlice(ctx, alloc, a0);
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     if (canon := wldExtractCharsetFromContentTypeSlice(s)) return jsNewString(ctx, canon);
     return jsNull();
 }
@@ -2292,7 +2294,7 @@ fn wldAppendHexByte(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator,
     if (a0.tag != JS_TAG_STRING) return jsNull();
     const alloc = std.heap.c_allocator;
     const s = wldToSlice(ctx, alloc, a0);
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     if (canon := wldDetectCharsetFromHtmlSlice(s)) return jsNewString(ctx, canon);
     return jsNull();
 }
@@ -2346,12 +2348,12 @@ fn wldFindSingleByte(tbl: []const u16, cp: u21): u8? {
     return null;
 }
 
-fn wldAppendEncodedByte(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, b: u8, for_form: bool) {
+fn wldAppendEncodedByte(out: *OwnedBytes, alloc: std.mem.Allocator, b: u8, for_form: bool) {
     if (for_form) {
         if (b == 0x20) {
-            out.append(alloc, '+') catch {};
+            out.appendByte('+') catch {};
         } else if ((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '*' || b == '-' || b == '.' || b == '_') {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
         } else {
             wldAppendHexByte(out, alloc, b);
         }
@@ -2359,19 +2361,19 @@ fn wldAppendEncodedByte(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocat
         if (b <= 0x20 || b == 0x22 || b == 0x23 || b == 0x27 || b == 0x3C || b == 0x3E || b >= 0x7F) {
             wldAppendHexByte(out, alloc, b);
         } else {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
         }
     }
 }
 
-fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u21) {
+fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
     let buf: [32]u8 = undefined;
     const ent = std.fmt.bufPrint(&buf, "&#{d};", .{ cp }) catch "";
     for (eb of ent) {
         if (eb == 0x26 || eb == 0x23 || eb == 0x3B) {
             wldAppendHexByte(out, alloc, eb);
         } else {
-            out.append(alloc, eb) catch {};
+            out.appendByte(eb) catch {};
         }
     }
 }
@@ -2379,10 +2381,10 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
 @c fn qjs_wld_encode_query_in_charset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const raw_q = if (argc >= 1) wldToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(raw_q);
-    const cs_raw = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) wldToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "UTF-8") catch unreachable;
-    defer alloc.free(cs_raw);
+    const raw_q = if (argc >= 1) wldToSlice(ctx, alloc, unsafe { argv[0] }) else unsafe { alloc.dupe(u8, "") catch unreachable };
+    defer unsafe { alloc.free(raw_q); }
+    const cs_raw = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) wldToSlice(ctx, alloc, unsafe { argv[1] }) else unsafe { alloc.dupe(u8, "UTF-8") catch unreachable };
+    defer unsafe { alloc.free(cs_raw); }
     const cs = wldResolveEncodingLabelSlice(cs_raw) orelse "UTF-8";
     const is_utf8 = std.mem.eql(u8, cs, "UTF-8") || std.mem.eql(u8, cs, "UTF-16LE") || std.mem.eql(u8, cs, "UTF-16BE");
     const is_euc_kr = std.mem.eql(u8, cs, "EUC-KR");
@@ -2397,8 +2399,7 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     const is_win1252 = std.mem.eql(u8, cs, "windows-1252");
     const for_form = if (argc >= 3) jsToBool(ctx, unsafe { argv[2] }) else false;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
 
     // ISO-2022-JP encoder state: 0=ascii, 1=roman, 2=jis0208
     let iso_state: u8 = 0;
@@ -2414,9 +2415,9 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
                 iso_state = 0;
             }
             if (is_utf8) {
-                out.appendSlice(alloc, "%EF%BF%BD") catch {};
+                out.appendSlice("%EF%BF%BD") catch {};
             } else {
-                out.appendSlice(alloc, "%26%2365533%3B") catch {};
+                out.appendSlice("%26%2365533%3B") catch {};
             }
             i += 3;
             continue;
@@ -2624,22 +2625,21 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
         wldAppendEncodedByte(&out, alloc, 0x28, for_form);
         wldAppendEncodedByte(&out, alloc, 0x42, for_form);
     }
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_wld_encode_utf8_non_ascii(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) wldToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(s);
+    const s = if (argc >= 1) wldToSlice(ctx, alloc, unsafe { argv[0] }) else unsafe { alloc.dupe(u8, "") catch unreachable };
+    defer unsafe { alloc.free(s); }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const b = s[i];
         if (b < 0x80) {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
             i += 1;
             continue;
         }
@@ -2656,14 +2656,14 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "%EF%BF%BD") catch {};
+            out.appendSlice("%EF%BF%BD") catch {};
             i += 3;
             continue;
         }
         wldAppendHexByte(&out, alloc, b);
         i += 1;
     }
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 // ============================================================================
@@ -2686,7 +2686,7 @@ fn wldHostnameFromUrlVal(ctx: *JSContext, alloc: std.mem.Allocator, url_ctor: JS
             const hs = wldToSliceLower(ctx, alloc, hn);
             JS_FreeValue(ctx, hn);
             if (hs.len > 0) return hs;
-            alloc.free(hs);
+            unsafe { alloc.free(hs); }
             return null;
         }
         JS_FreeValue(ctx, hn);
@@ -2717,7 +2717,7 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
         }
         JS_FreeValue(ctx, cur_d);
         if (wldGetPropBool(ctx, doc, "_opaqueSandbox")) {
-            return alloc.dupe(u8, "") catch unreachable;
+            return unsafe { alloc.dupe(u8, "") catch unreachable };
         }
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
@@ -2793,14 +2793,14 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
             JS_FreeValue(ctx, dv);
         }
     }
-    return alloc.dupe(u8, "") catch unreachable;
+    return unsafe { alloc.dupe(u8, "") catch unreachable };
 }
 
 @c fn qjs_wld_doc_domain_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const alloc = std.heap.c_allocator;
     const d = wldDocBaseDomainSlice(ctx, alloc, this_val);
-    defer alloc.free(d);
+    defer unsafe { alloc.free(d); }
     return jsNewString(ctx, d);
 }
 
@@ -2808,9 +2808,9 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
     if (!wldIsObj(this_val) || argc < 1) return jsUndefined();
     const alloc = std.heap.c_allocator;
     const raw = wldToSliceLower(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     const cur = wldDocBaseDomainSlice(ctx, alloc, this_val);
-    defer alloc.free(cur);
+    defer unsafe { alloc.free(cur); }
     if (cur.len == 0 || raw.len == 0) {
         return webidlThrowTypeError(ctx, "Failed to set the 'domain' property on 'Document': assignment is not allowed.");
     }
@@ -2957,9 +2957,9 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
     defer JS_FreeValue(ctx, ox_v);
     defer JS_FreeValue(ctx, oy_v);
     const ox = wldToSliceLower(ctx, alloc, ox_v);
-    defer alloc.free(ox);
+    defer unsafe { alloc.free(ox); }
     const oy = wldToSliceLower(ctx, alloc, oy_v);
-    defer alloc.free(oy);
+    defer unsafe { alloc.free(oy); }
     const ox_t = wldTrimWs(ox);
     const oy_t = wldTrimWs(oy);
     const ox_non_vis = ox_t.len > 0 && !std.mem.eql(u8, ox_t, "visible");
@@ -2979,7 +2979,7 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
     const cm = wldToSlice(ctx, alloc, cm_v);
     JS_FreeValue(ctx, cm_v);
     const is_quirks = std.mem.eql(u8, cm, "BackCompat");
-    alloc.free(cm);
+    unsafe { alloc.free(cm); }
 
     if (is_quirks) {
         const body = unsafe { JS_GetPropertyStr(ctx, this_val, "body") };

@@ -2,6 +2,7 @@
 // CapSurf W3C HTML5 High-Performance Parser Driver
 // Connects streaming Tokenizer and TreeBuilder via the decoupled feedback loop.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document } from "../dom/dom.cp";
 import { Tokenizer } from "./tokenizer.cp";
 import { TreeBuilder } from "./tree_builder.cp";
@@ -20,7 +21,7 @@ fn isXmlSpace(c: u8): bool {
 fn expandXhtmlInternalEntities(
     alloc: std.mem.Allocator,
     input: []const u8,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 ): !bool {
     let i: usize = 0;
     if (input.len >= 3 && input[0] == 0xef && input[1] == 0xbb && input[2] == 0xbf) {
@@ -94,8 +95,8 @@ fn expandXhtmlInternalEntities(
     if (!found_subset || dt_end <= sub_end || sub_end <= sub_start) return false;
 
     const subset = input[sub_start + 1 .. sub_end];
-    let entities: std.ArrayListUnmanaged(XhtmlEntityDef) = .empty;
-    defer entities.deinit(alloc);
+    let entities = ManagedVec<XhtmlEntityDef>.init(alloc);
+    defer entities.deinit();
 
     let p: usize = 0;
     while (p + 8 < subset.len) {
@@ -119,7 +120,7 @@ fn expandXhtmlInternalEntities(
             if (q < subset.len && subset[q] == delim) {
                 const eval = subset[vstart..q];
                 q += 1;
-                entities.append(alloc, XhtmlEntityDef{ name: ename, value: eval }) catch return error.OutOfMemory;
+                entities.push(XhtmlEntityDef{ name: ename, value: eval }) catch return error.OutOfMemory;
             }
         }
         p = q;
@@ -127,8 +128,8 @@ fn expandXhtmlInternalEntities(
 
     if (entities.items.len == 0) return false;
 
-    out.appendSlice(alloc, input[0..sub_start]) catch return error.OutOfMemory;
-    out.appendSlice(alloc, input[sub_end + 1 .. dt_end + 1]) catch return error.OutOfMemory;
+    out.appendSlice(input[0..sub_start]) catch return error.OutOfMemory;
+    out.appendSlice(input[sub_end + 1 .. dt_end + 1]) catch return error.OutOfMemory;
 
     let pos: usize = dt_end + 1;
     while (pos < input.len) {
@@ -144,7 +145,7 @@ fn expandXhtmlInternalEntities(
                     }
                 }
                 if (pos > input.len) pos = input.len;
-                out.appendSlice(alloc, input[start..pos]) catch return error.OutOfMemory;
+                out.appendSlice(input[start..pos]) catch return error.OutOfMemory;
                 continue;
             }
             if (pos + 4 <= input.len && std.mem.eql(u8, input[pos .. pos + 4], "<!--")) {
@@ -157,7 +158,7 @@ fn expandXhtmlInternalEntities(
                     }
                 }
                 if (pos > input.len) pos = input.len;
-                out.appendSlice(alloc, input[start..pos]) catch return error.OutOfMemory;
+                out.appendSlice(input[start..pos]) catch return error.OutOfMemory;
                 continue;
             }
             if (pos + 2 <= input.len && input[pos + 1] == '?') {
@@ -170,7 +171,7 @@ fn expandXhtmlInternalEntities(
                     }
                 }
                 if (pos > input.len) pos = input.len;
-                out.appendSlice(alloc, input[start..pos]) catch return error.OutOfMemory;
+                out.appendSlice(input[start..pos]) catch return error.OutOfMemory;
                 continue;
             }
         }
@@ -186,7 +187,7 @@ fn expandXhtmlInternalEntities(
                 let matched = false;
                 for (ent of entities.items) {
                     if (std.mem.eql(u8, ent.name, ename)) {
-                        out.appendSlice(alloc, ent.value) catch return error.OutOfMemory;
+                        out.appendSlice(ent.value) catch return error.OutOfMemory;
                         pos = s + 1;
                         matched = true;
                         break;
@@ -195,7 +196,7 @@ fn expandXhtmlInternalEntities(
                 if (matched) continue;
             }
         }
-        out.append(alloc, c) catch return error.OutOfMemory;
+        out.appendByte(c) catch return error.OutOfMemory;
         pos += 1;
     }
 
@@ -204,8 +205,8 @@ fn expandXhtmlInternalEntities(
 
 pub struct HtmlParser {
     static fn parse(doc: *Document, html: []const u8)! {
-        let expanded_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer expanded_buf.deinit(std.heap.c_allocator);
+        let expanded_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer expanded_buf.deinit();
         let effective_html = html;
         if (Tokenizer.sniffXhtml(html) && std.mem.indexOf(u8, html, "<!ENTITY") != null) {
             if (expandXhtmlInternalEntities(std.heap.c_allocator, html, &expanded_buf) catch false) {
@@ -214,8 +215,9 @@ pub struct HtmlParser {
         }
 
         let tok = Tokenizer.init(effective_html);
-        let tb = std.heap.c_allocator.create(TreeBuilder) catch return error.OutOfMemory;
-        defer std.heap.c_allocator.destroy(tb);
+        // TreeBuilder exceeds stack comfort size; allocate on heap with deterministic defer cleanup.
+        let tb = unsafe { std.heap.c_allocator.create(TreeBuilder) } catch return error.OutOfMemory;
+        defer unsafe { std.heap.c_allocator.destroy(tb); }
         TreeBuilder.initInPlace(tb, doc);
         tb.is_xhtml = tok.is_xhtml;
 
@@ -227,8 +229,9 @@ pub struct HtmlParser {
 
     static fn parseFragment(doc: *Document, context_tag: []const u8, context_is_svg: bool, context_is_math: bool, html: []const u8)! {
         let tok = Tokenizer.init(html);
-        let tb = std.heap.c_allocator.create(TreeBuilder) catch return error.OutOfMemory;
-        defer std.heap.c_allocator.destroy(tb);
+        // TreeBuilder exceeds stack comfort size; allocate on heap with deterministic defer cleanup.
+        let tb = unsafe { std.heap.c_allocator.create(TreeBuilder) } catch return error.OutOfMemory;
+        defer unsafe { std.heap.c_allocator.destroy(tb); }
         TreeBuilder.initInPlace(tb, doc);
         tb.is_xhtml = tok.is_xhtml;
 

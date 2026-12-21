@@ -5,6 +5,7 @@
 import {
     isCrossOrigin,
 } from "../../net/redirect_walk.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -166,7 +167,7 @@ fn dupSliceAlloc(s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = alloc.alloc(u8, s.len) catch {
+    const out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -176,7 +177,7 @@ fn dupSliceAlloc(s: []const u8): []u8 {
 
 fn freeSliceAlloc(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
@@ -255,7 +256,7 @@ fn getGlobalHelperFn(ctx: *JSContext, name: [*:0]const u8): JSValue {
 // ============================================================================
 
 struct MediaListData {
-    items: std.ArrayListUnmanaged([]u8);
+    items: ManagedVec<[]u8>;
     on_mutate: JSValue;
 }
 
@@ -266,9 +267,9 @@ fn freeMediaListData(rt: *JSRuntime, ptr: *!?) {
         for (item of data.items.items) {
             freeSliceAlloc(item);
         }
-        data.items.deinit(alloc);
+        data.items.deinit();
         JS_FreeValueRT(rt, data.on_mutate);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -304,7 +305,7 @@ fn mediaListSetTextInternal(data: *MediaListData, text: []const u8) {
         if (i == text.len || (text[i] == ',' && p_depth == 0)) {
             const trimmed = trimAscii(text[start..i]);
             if (trimmed.len > 0) {
-                data.items.append(alloc, dupSliceAlloc(trimmed)) catch {};
+                data.items.push(dupSliceAlloc(trimmed)) catch {};
             }
             start = i + 1;
         }
@@ -323,12 +324,12 @@ fn createMediaListInstance(ctx: *JSContext, initial_text: []const u8, on_mutate:
     if (jsIsException(obj)) return obj;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(MediaListData) catch {
+    let data = unsafe { alloc.create(MediaListData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = MediaListData {
-        items: .empty,
+        items: ManagedVec<[]u8>.init(std.heap.c_allocator),
         on_mutate: JS_DupValue(ctx, on_mutate),
     };
     if (initial_text.len > 0) {
@@ -428,12 +429,12 @@ let MEDIA_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const data = unsafe { @as(*const MediaListData, @ptrCast(ptr)) };
     if (data.items.items.len == 0) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
-    let joined: std.ArrayListUnmanaged(u8) = .empty;
-    defer joined.deinit(alloc);
+    let joined: OwnedBytes = OwnedBytes.init(alloc);
+    defer joined.deinit();
     let i: usize = 0;
     while (i < data.items.items.len) : (i += 1) {
-        if (i > 0) joined.appendSlice(alloc, ", ") catch {};
-        joined.appendSlice(alloc, data.items.items[i]) catch {};
+        if (i > 0) joined.appendSlice(", ") catch {};
+        joined.appendSlice(data.items.items[i]) catch {};
     }
     return jsNewString(ctx, joined.items);
 }
@@ -474,7 +475,7 @@ let MEDIA_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     for (existing of data.items.items) {
         if (std.mem.eql(u8, existing, trimmed)) return jsUndefined();
     }
-    data.items.append(std.heap.c_allocator, dupSliceAlloc(trimmed)) catch return jsException();
+    data.items.push(dupSliceAlloc(trimmed)) catch return jsException();
     mediaListNotify(ctx, data);
     return jsUndefined();
 }
@@ -489,7 +490,7 @@ let MEDIA_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let i: usize = 0;
     while (i < data.items.items.len) : (i += 1) {
         if (std.mem.eql(u8, data.items.items[i], trimmed)) {
-            const removed = data.items.orderedRemove(i);
+            const removed = data.items.orderedRemove(i).?;
             freeSliceAlloc(removed);
             mediaListNotify(ctx, data);
             return jsUndefined();
@@ -528,7 +529,7 @@ let MEDIA_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 // ============================================================================
 
 struct CSSRuleListData {
-    rules: std.ArrayListUnmanaged(JSValue);
+    rules: ManagedVec<JSValue>;
 }
 
 fn freeCSSRuleListData(rt: *JSRuntime, ptr: *!?) {
@@ -537,8 +538,8 @@ fn freeCSSRuleListData(rt: *JSRuntime, ptr: *!?) {
         for (r of data.rules.items) {
             JS_FreeValueRT(rt, r);
         }
-        data.rules.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.rules.deinit();
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -559,12 +560,12 @@ fn createCSSRuleListInstance(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_css_rule_list_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CSSRuleListData) catch {
+    let data = unsafe { alloc.create(CSSRuleListData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = CSSRuleListData {
-        rules: .empty,
+        rules: ManagedVec<JSValue>.init(std.heap.c_allocator),
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
@@ -579,7 +580,7 @@ fn ruleListGetData(val: JSValue): *CSSRuleListData!? {
 
 fn ruleListAppendRule(ctx: *JSContext, list_val: JSValue, rule_val: JSValue) {
     if (data := ruleListGetData(list_val)) {
-        data.rules.append(std.heap.c_allocator, JS_DupValue(ctx, rule_val)) catch {};
+        data.rules.push(JS_DupValue(ctx, rule_val)) catch {};
     }
 }
 
@@ -795,7 +796,7 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.fpv_font_family);
         freeOptSliceAlloc(data.fpv_base_palette);
         freeOptSliceAlloc(data.fpv_override_colors);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -865,7 +866,7 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CSSRuleData) catch {
+    let data = unsafe { alloc.create(CSSRuleData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -949,17 +950,17 @@ fn getOptSliceOrEmpty(opt: ([]u8)?): []const u8 {
     return "";
 }
 
-fn serializeCssRuleListToBuf(ctx: *JSContext, list_val: JSValue, buf: *std.ArrayListUnmanaged(u8)) {
+fn serializeCssRuleListToBuf(ctx: *JSContext, list_val: JSValue, buf: *OwnedBytes) {
     const alloc = std.heap.c_allocator;
     if (rl := ruleListGetData(list_val)) {
         let i: usize = 0;
         while (i < rl.rules.items.len) : (i += 1) {
-            if (i > 0) buf.appendSlice(alloc, " ") catch {};
+            if (i > 0) buf.appendSlice(" ") catch {};
             const css_text_val = JS_GetPropertyStr(ctx, rl.rules.items[i], "cssText");
             let len: usize = 0;
             const cstr = JS_ToCStringLen2(ctx, &len, css_text_val, 0);
             if (cstr != null) {
-                buf.appendSlice(alloc, unsafe { cstr.?[0..len] }) catch {};
+                buf.appendSlice(unsafe { cstr.?[0..len] }) catch {};
                 JS_FreeCString(ctx, cstr);
             }
             JS_FreeValue(ctx, css_text_val);
@@ -967,14 +968,14 @@ fn serializeCssRuleListToBuf(ctx: *JSContext, list_val: JSValue, buf: *std.Array
     }
 }
 
-fn serializeStyleDeclToBuf(ctx: *JSContext, style_val: JSValue, buf: *std.ArrayListUnmanaged(u8)) {
+fn serializeStyleDeclToBuf(ctx: *JSContext, style_val: JSValue, buf: *OwnedBytes) {
     if (jsIsNull(style_val) || jsIsUndefined(style_val)) return;
     const css_text_val = JS_GetPropertyStr(ctx, style_val, "cssText");
     defer JS_FreeValue(ctx, css_text_val);
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, css_text_val, 0);
     if (cstr != null) {
-        buf.appendSlice(std.heap.c_allocator, unsafe { cstr.?[0..len] }) catch {};
+        buf.appendSlice(unsafe { cstr.?[0..len] }) catch {};
         JS_FreeCString(ctx, cstr);
     }
 }
@@ -984,67 +985,67 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         return callZeroArgFn(ctx, data.serializer, this_val);
     }
     const alloc = std.heap.c_allocator;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(alloc);
+    let buf: OwnedBytes = OwnedBytes.init(alloc);
+    defer buf.deinit();
 
     if (data.rule_type == CSS_STYLE_RULE) {
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.selector_text)) catch {};
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.selector_text)) catch {};
+        buf.appendSlice(" { ") catch {};
         const style_start = buf.items.len;
         serializeStyleDeclToBuf(ctx, data.style, &buf);
         const has_style = buf.items.len > style_start;
         if (rl := ruleListGetData(data.css_rules)) {
             if (rl.rules.items.len > 0) {
-                if (has_style) buf.appendSlice(alloc, " ") catch {};
+                if (has_style) buf.appendSlice(" ") catch {};
                 serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
             }
         }
         const end_len = buf.items.len;
         if (end_len > 0 && buf.items[end_len - 1] == ' ') {
-            buf.appendSlice(alloc, "}") catch {};
+            buf.appendSlice("}") catch {};
         } else {
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" }") catch {};
         }
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_MEDIA_RULE) {
-        buf.appendSlice(alloc, "@media ") catch {};
+        buf.appendSlice("@media ") catch {};
         const mt_val = JS_GetPropertyStr(ctx, data.media, "mediaText");
         let mt_len: usize = 0;
         const mt_cstr = JS_ToCStringLen2(ctx, &mt_len, mt_val, 0);
         if (mt_cstr != null) {
-            buf.appendSlice(alloc, unsafe { mt_cstr.?[0..mt_len] }) catch {};
+            buf.appendSlice(unsafe { mt_cstr.?[0..mt_len] }) catch {};
             JS_FreeCString(ctx, mt_cstr);
         } else {
-            buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
+            buf.appendSlice(getOptSliceOrEmpty(data.condition_text)) catch {};
         }
         JS_FreeValue(ctx, mt_val);
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice(" { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_LAYER_BLOCK_RULE) {
-        buf.appendSlice(alloc, "@layer") catch {};
+        buf.appendSlice("@layer") catch {};
         const lname = getOptSliceOrEmpty(data.name);
         if (lname.len > 0) {
-            buf.appendSlice(alloc, " ") catch {};
-            buf.appendSlice(alloc, lname) catch {};
+            buf.appendSlice(" ") catch {};
+            buf.appendSlice(lname) catch {};
         }
         const before_len = buf.items.len;
-        buf.appendSlice(alloc, " {\n") catch {};
+        buf.appendSlice(" {\n") catch {};
         const rules_start = buf.items.len;
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
         if (buf.items.len > rules_start) {
             buf.items[before_len + 2] = ' ';
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" }") catch {};
         } else {
-            buf.appendSlice(alloc, "}") catch {};
+            buf.appendSlice("}") catch {};
         }
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_LAYER_STATEMENT_RULE) {
-        buf.appendSlice(alloc, "@layer ") catch {};
+        buf.appendSlice("@layer ") catch {};
         if (!jsIsUndefined(data.name_list) && JS_IsArray(data.name_list)) {
             const len_val = JS_GetPropertyStr(ctx, data.name_list, "length");
             let n: i32 = 0;
@@ -1052,129 +1053,129 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
             JS_FreeValue(ctx, len_val);
             let i: i32 = 0;
             while (i < n) : (i += 1) {
-                if (i > 0) buf.appendSlice(alloc, ", ") catch {};
+                if (i > 0) buf.appendSlice(", ") catch {};
                 const item = JS_GetPropertyUint32(ctx, data.name_list, @as(u32, @intCast(i)));
                 if (s := jsValToSliceAlloc(ctx, item)) {
-                    buf.appendSlice(alloc, s) catch {};
+                    buf.appendSlice(s) catch {};
                     freeSliceAlloc(s);
                 }
                 JS_FreeValue(ctx, item);
             }
         }
-        buf.appendSlice(alloc, ";") catch {};
+        buf.appendSlice(";") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_PROPERTY_RULE) {
-        buf.appendSlice(alloc, "@property ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
-        buf.appendSlice(alloc, " { syntax: \"") catch {};
-        buf.appendSlice(alloc, data.syntax ?? "*") catch {};
-        buf.appendSlice(alloc, "\"; inherits: ") catch {};
-        buf.appendSlice(alloc, if (data.inherits) "true" else "false") catch {};
+        buf.appendSlice("@property ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(" { syntax: \"") catch {};
+        buf.appendSlice(data.syntax ?? "*") catch {};
+        buf.appendSlice("\"; inherits: ") catch {};
+        buf.appendSlice(if (data.inherits) "true" else "false") catch {};
         if (iv := data.initial_value) {
-            buf.appendSlice(alloc, "; initial-value: ") catch {};
-            buf.appendSlice(alloc, iv) catch {};
+            buf.appendSlice("; initial-value: ") catch {};
+            buf.appendSlice(iv) catch {};
         }
-        buf.appendSlice(alloc, "; }") catch {};
+        buf.appendSlice("; }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_SUPPORTS_RULE) {
-        buf.appendSlice(alloc, "@supports ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice("@supports ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.condition_text)) catch {};
+        buf.appendSlice(" { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_CONTAINER_RULE) {
-        buf.appendSlice(alloc, "@container ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.condition_text)) catch {};
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice("@container ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.condition_text)) catch {};
+        buf.appendSlice(" { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_KEYFRAMES_RULE) {
-        buf.appendSlice(alloc, "@keyframes ") catch {};
+        buf.appendSlice("@keyframes ") catch {};
         const kf_n = getOptSliceOrEmpty(data.name);
         if (crNeedsQuotedKeyframeName(kf_n)) {
-            buf.append(alloc, '"') catch {};
+            buf.appendByte('"') catch {};
             crAppendEscapedCssString(alloc, &buf, kf_n);
-            buf.append(alloc, '"') catch {};
+            buf.appendByte('"') catch {};
         } else {
-            buf.appendSlice(alloc, kf_n) catch {};
+            buf.appendSlice(kf_n) catch {};
         }
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice(" { ") catch {};
         serializeCssRuleListToBuf(ctx, data.css_rules, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_KEYFRAME_RULE) {
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.key_text)) catch {};
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.key_text)) catch {};
+        buf.appendSlice(" { ") catch {};
         serializeStyleDeclToBuf(ctx, data.style, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_POSITION_TRY_RULE) {
-        buf.appendSlice(alloc, "@position-try ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
-        let style_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer style_buf.deinit(alloc);
+        buf.appendSlice("@position-try ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.name)) catch {};
+        let style_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer style_buf.deinit();
         serializeStyleDeclToBuf(ctx, data.style, &style_buf);
         const st_trim = trimAscii(style_buf.items);
         if (st_trim.len == 0) {
-            buf.appendSlice(alloc, " { }") catch {};
+            buf.appendSlice(" { }") catch {};
         } else {
-            buf.appendSlice(alloc, " { ") catch {};
-            buf.appendSlice(alloc, st_trim) catch {};
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" { ") catch {};
+            buf.appendSlice(st_trim) catch {};
+            buf.appendSlice(" }") catch {};
         }
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_FONT_FACE_RULE) {
-        buf.appendSlice(alloc, "@font-face { ") catch {};
+        buf.appendSlice("@font-face { ") catch {};
         serializeStyleDeclToBuf(ctx, data.style, &buf);
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_FONT_FEATURE_VALUES_RULE) {
-        buf.appendSlice(alloc, "@font-feature-values ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.fpv_font_family)) catch {};
-        buf.appendSlice(alloc, " { ") catch {};
+        buf.appendSlice("@font-feature-values ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.fpv_font_family)) catch {};
+        buf.appendSlice(" { ") catch {};
         crAppendFFVMapToBuf(ctx, alloc, &buf, "annotation", data.ffv_annotation);
         crAppendFFVMapToBuf(ctx, alloc, &buf, "ornaments", data.ffv_ornaments);
         crAppendFFVMapToBuf(ctx, alloc, &buf, "stylistic", data.ffv_stylistic);
         crAppendFFVMapToBuf(ctx, alloc, &buf, "swash", data.ffv_swash);
         crAppendFFVMapToBuf(ctx, alloc, &buf, "character-variant", data.ffv_character_variant);
         crAppendFFVMapToBuf(ctx, alloc, &buf, "styleset", data.ffv_styleset);
-        buf.appendSlice(alloc, "}") catch {};
+        buf.appendSlice("}") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_IMPORT_RULE) {
-        buf.appendSlice(alloc, "@import url(\"") catch {};
+        buf.appendSlice("@import url(\"") catch {};
         crAppendEscapedCssString(alloc, &buf, getOptSliceOrEmpty(data.href));
-        buf.appendSlice(alloc, "\"") catch {};
+        buf.appendSlice("\"") catch {};
         if (um := data.url_modifiers) {
             if (um.len > 0) {
-                buf.appendSlice(alloc, " ") catch {};
-                buf.appendSlice(alloc, um) catch {};
+                buf.appendSlice(" ") catch {};
+                buf.appendSlice(um) catch {};
             }
         }
-        buf.appendSlice(alloc, ")") catch {};
+        buf.appendSlice(")") catch {};
         if (ln := data.layer_name) {
             if (ln.len > 0) {
-                buf.appendSlice(alloc, " layer(") catch {};
-                buf.appendSlice(alloc, ln) catch {};
-                buf.appendSlice(alloc, ")") catch {};
+                buf.appendSlice(" layer(") catch {};
+                buf.appendSlice(ln) catch {};
+                buf.appendSlice(")") catch {};
             } else {
-                buf.appendSlice(alloc, " layer") catch {};
+                buf.appendSlice(" layer") catch {};
             }
         }
         if (st := data.supports_text) {
-            buf.appendSlice(alloc, " supports(") catch {};
-            buf.appendSlice(alloc, st) catch {};
-            buf.appendSlice(alloc, ")") catch {};
+            buf.appendSlice(" supports(") catch {};
+            buf.appendSlice(st) catch {};
+            buf.appendSlice(")") catch {};
         }
         const mt_val = JS_GetPropertyStr(ctx, data.media, "mediaText");
         let mt_len: usize = 0;
@@ -1182,74 +1183,74 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         if (mt_cstr != null) {
             const mt_s = unsafe { mt_cstr.?[0..mt_len] };
             if (mt_s.len > 0) {
-                buf.appendSlice(alloc, " ") catch {};
-                buf.appendSlice(alloc, mt_s) catch {};
+                buf.appendSlice(" ") catch {};
+                buf.appendSlice(mt_s) catch {};
             }
             JS_FreeCString(ctx, mt_cstr);
         }
         JS_FreeValue(ctx, mt_val);
-        buf.appendSlice(alloc, ";") catch {};
+        buf.appendSlice(";") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_NAMESPACE_RULE) {
-        buf.appendSlice(alloc, "@namespace ") catch {};
+        buf.appendSlice("@namespace ") catch {};
         if (p := data.prefix) {
             if (p.len > 0) {
-                buf.appendSlice(alloc, p) catch {};
-                buf.appendSlice(alloc, " ") catch {};
+                buf.appendSlice(p) catch {};
+                buf.appendSlice(" ") catch {};
             }
         }
-        buf.appendSlice(alloc, "url(\"") catch {};
+        buf.appendSlice("url(\"") catch {};
         crAppendEscapedCssString(alloc, &buf, getOptSliceOrEmpty(data.namespace_uri));
-        buf.appendSlice(alloc, "\");") catch {};
+        buf.appendSlice("\");") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_PAGE_RULE) {
-        buf.appendSlice(alloc, "@page") catch {};
+        buf.appendSlice("@page") catch {};
         const sel = getOptSliceOrEmpty(data.selector_text);
         if (sel.len > 0) {
-            buf.appendSlice(alloc, " ") catch {};
-            buf.appendSlice(alloc, sel) catch {};
+            buf.appendSlice(" ") catch {};
+            buf.appendSlice(sel) catch {};
         }
-        buf.appendSlice(alloc, " {") catch {};
-        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer decl_buf.deinit(alloc);
+        buf.appendSlice(" {") catch {};
+        let decl_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer decl_buf.deinit();
         serializeStyleDeclToBuf(ctx, data.style, &decl_buf);
         const decl_trimmed = trimAscii(decl_buf.items);
-        let rules_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer rules_buf.deinit(alloc);
+        let rules_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer rules_buf.deinit();
         serializeCssRuleListToBuf(ctx, data.css_rules, &rules_buf);
         const rules_trimmed = trimAscii(rules_buf.items);
         if (decl_trimmed.len > 0) {
-            buf.appendSlice(alloc, " ") catch {};
-            buf.appendSlice(alloc, decl_trimmed) catch {};
+            buf.appendSlice(" ") catch {};
+            buf.appendSlice(decl_trimmed) catch {};
         }
         if (rules_trimmed.len > 0) {
-            buf.appendSlice(alloc, " ") catch {};
-            buf.appendSlice(alloc, rules_trimmed) catch {};
+            buf.appendSlice(" ") catch {};
+            buf.appendSlice(rules_trimmed) catch {};
         }
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_MARGIN_RULE) {
-        buf.appendSlice(alloc, "@") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
-        buf.appendSlice(alloc, " {") catch {};
-        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer decl_buf.deinit(alloc);
+        buf.appendSlice("@") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(" {") catch {};
+        let decl_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer decl_buf.deinit();
         serializeStyleDeclToBuf(ctx, data.style, &decl_buf);
         const decl_trimmed = trimAscii(decl_buf.items);
         if (decl_trimmed.len > 0) {
-            buf.appendSlice(alloc, " ") catch {};
-            buf.appendSlice(alloc, decl_trimmed) catch {};
+            buf.appendSlice(" ") catch {};
+            buf.appendSlice(decl_trimmed) catch {};
         }
-        buf.appendSlice(alloc, " }") catch {};
+        buf.appendSlice(" }") catch {};
         return jsNewString(ctx, buf.items);
     }
     if (data.rule_type == CSS_COUNTER_STYLE_RULE) {
-        buf.appendSlice(alloc, "@counter-style ") catch {};
-        buf.appendSlice(alloc, getOptSliceOrEmpty(data.name)) catch {};
-        buf.appendSlice(alloc, " {") catch {};
+        buf.appendSlice("@counter-style ") catch {};
+        buf.appendSlice(getOptSliceOrEmpty(data.name)) catch {};
+        buf.appendSlice(" {") catch {};
         let has_any = false;
         const ks: [10][]const u8 = [
             "system", "symbols", "additive-symbols", "negative", "prefix",
@@ -1263,48 +1264,48 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
         while (pi < 10) : (pi += 1) {
             if (val := vs[pi]) {
                 if (val.len > 0) {
-                    buf.appendSlice(alloc, " ") catch {};
-                    buf.appendSlice(alloc, ks[pi]) catch {};
-                    buf.appendSlice(alloc, ": ") catch {};
-                    buf.appendSlice(alloc, val) catch {};
-                    buf.appendSlice(alloc, ";") catch {};
+                    buf.appendSlice(" ") catch {};
+                    buf.appendSlice(ks[pi]) catch {};
+                    buf.appendSlice(": ") catch {};
+                    buf.appendSlice(val) catch {};
+                    buf.appendSlice(";") catch {};
                     has_any = true;
                 }
             }
         }
         if (has_any) {
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" }") catch {};
         } else {
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" }") catch {};
         }
         return jsNewString(ctx, buf.items);
     }
     if (data.is_font_palette_values) {
-        buf.appendSlice(alloc, "@font-palette-values ") catch {};
+        buf.appendSlice("@font-palette-values ") catch {};
         crAppendEscapedCssIdent(alloc, &buf, getOptSliceOrEmpty(data.name));
         const has_ff = (data.fpv_font_family != null);
         const has_bp = (data.fpv_base_palette != null);
         const has_oc = (data.fpv_override_colors != null);
         if (!has_ff && !has_bp && !has_oc) {
-            buf.appendSlice(alloc, " { }") catch {};
+            buf.appendSlice(" { }") catch {};
         } else {
-            buf.appendSlice(alloc, " {") catch {};
+            buf.appendSlice(" {") catch {};
             if (ff := data.fpv_font_family) {
-                buf.appendSlice(alloc, " font-family: ") catch {};
-                buf.appendSlice(alloc, ff) catch {};
-                buf.appendSlice(alloc, ";") catch {};
+                buf.appendSlice(" font-family: ") catch {};
+                buf.appendSlice(ff) catch {};
+                buf.appendSlice(";") catch {};
             }
             if (bp := data.fpv_base_palette) {
-                buf.appendSlice(alloc, " base-palette: ") catch {};
-                buf.appendSlice(alloc, bp) catch {};
-                buf.appendSlice(alloc, ";") catch {};
+                buf.appendSlice(" base-palette: ") catch {};
+                buf.appendSlice(bp) catch {};
+                buf.appendSlice(";") catch {};
             }
             if (oc := data.fpv_override_colors) {
-                buf.appendSlice(alloc, " override-colors: ") catch {};
-                buf.appendSlice(alloc, oc) catch {};
-                buf.appendSlice(alloc, ";") catch {};
+                buf.appendSlice(" override-colors: ") catch {};
+                buf.appendSlice(oc) catch {};
+                buf.appendSlice(";") catch {};
             }
-            buf.appendSlice(alloc, " }") catch {};
+            buf.appendSlice(" }") catch {};
         }
         return jsNewString(ctx, buf.items);
     }
@@ -1570,8 +1571,8 @@ fn crParseRuleListBody(
 fn crSplitStyleRuleBody(
     alloc: std.mem.Allocator,
     body: []const u8,
-    own_decls: *std.ArrayListUnmanaged(u8),
-    nested_rules: *std.ArrayListUnmanaged([]const u8),
+    own_decls: *OwnedBytes,
+    nested_rules: *ManagedVec<[]const u8>,
 ) {
     let pos: usize = 0;
     let start: usize = 0;
@@ -1616,7 +1617,7 @@ fn crSplitStyleRuleBody(
                 if (!block_is_custom_prop) {
                     const seg = trimAscii(body[start..(pos + 1)]);
                     if (seg.len > 0) {
-                        nested_rules.append(alloc, seg) catch {};
+                        nested_rules.push(seg) catch {};
                     }
                     start = pos + 1;
                 }
@@ -1625,8 +1626,8 @@ fn crSplitStyleRuleBody(
         } else if (ch == ';' && depth == 0 && paren_depth == 0 && bracket_depth == 0) {
             const seg = trimAscii(body[start..pos]);
             if (seg.len > 0) {
-                if (own_decls.items.len > 0) own_decls.appendSlice(alloc, "; ") catch {};
-                own_decls.appendSlice(alloc, seg) catch {};
+                if (own_decls.items.len > 0) own_decls.appendSlice("; ") catch {};
+                own_decls.appendSlice(seg) catch {};
             }
             start = pos + 1;
         }
@@ -1634,8 +1635,8 @@ fn crSplitStyleRuleBody(
     if (start < body.len) {
         const tail = trimAscii(body[start..body.len]);
         if (tail.len > 0) {
-            if (own_decls.items.len > 0) own_decls.appendSlice(alloc, "; ") catch {};
-            own_decls.appendSlice(alloc, tail) catch {};
+            if (own_decls.items.len > 0) own_decls.appendSlice("; ") catch {};
+            own_decls.appendSlice(tail) catch {};
         }
     }
 }
@@ -1706,9 +1707,9 @@ fn crParseImportUrlWithModifiers(alloc: std.mem.Allocator, raw_inner: []const u8
         if (rest.len == 0) return CrParsedUrlMods{ href: href_s, mods: null };
         let co_mod: []const u8 = "";
         let int_mod: ([]u8)? = null;
-        defer if (im := int_mod) { alloc.free(im); }
+        defer if (im := int_mod) { unsafe { alloc.free(im); } }
         let rp_mod: ([]u8)? = null;
-        defer if (rm := rp_mod) { alloc.free(rm); }
+        defer if (rm := rp_mod) { unsafe { alloc.free(rm); } }
         let p: usize = 0;
         while (p < rest.len) {
             while (p < rest.len && (rest[p] == ' ' || rest[p] == '\t' || rest[p] == '\n' || rest[p] == '\r')) : (p += 1) {}
@@ -1737,7 +1738,7 @@ fn crParseImportUrlWithModifiers(alloc: std.mem.Allocator, raw_inner: []const u8
                 } else if (std.ascii.eqlIgnoreCase(mname, "referrer-policy")) {
                     if (rp_mod != null) return null;
                     const rp_low = std.ascii.allocLowerString(alloc, arg) catch return null;
-                    defer alloc.free(rp_low);
+                    defer unsafe { alloc.free(rp_low); }
                     if (std.mem.eql(u8, rp_low, "no-referrer") ||
                         std.mem.eql(u8, rp_low, "no-referrer-when-downgrade") ||
                         std.mem.eql(u8, rp_low, "same-origin") ||
@@ -1758,20 +1759,20 @@ fn crParseImportUrlWithModifiers(alloc: std.mem.Allocator, raw_inner: []const u8
                 }
             }
         }
-        let mbuf: std.ArrayListUnmanaged(u8) = .empty;
-        defer mbuf.deinit(alloc);
+        let mbuf: OwnedBytes = OwnedBytes.init(alloc);
+        defer mbuf.deinit();
         if (co_mod.len > 0) {
-            mbuf.appendSlice(alloc, co_mod) catch return null;
+            mbuf.appendSlice(co_mod) catch return null;
         }
         if (im := int_mod) {
-            if (mbuf.items.len > 0) mbuf.append(alloc, ' ') catch return null;
-            mbuf.appendSlice(alloc, im) catch return null;
+            if (mbuf.items.len > 0) mbuf.appendByte(' ') catch return null;
+            mbuf.appendSlice(im) catch return null;
         }
         if (rm := rp_mod) {
-            if (mbuf.items.len > 0) mbuf.append(alloc, ' ') catch return null;
-            mbuf.appendSlice(alloc, rm) catch return null;
+            if (mbuf.items.len > 0) mbuf.appendByte(' ') catch return null;
+            mbuf.appendSlice(rm) catch return null;
         }
-        const mods_owned: ([]u8)? = if (mbuf.items.len > 0) (alloc.dupe(u8, mbuf.items) catch null) else null;
+        const mods_owned: ([]u8)? = if (mbuf.items.len > 0) (unsafe { alloc.dupe(u8, mbuf.items) } catch null) else null;
         return CrParsedUrlMods{ href: href_s, mods: mods_owned };
     }
     // Unquoted URL cannot contain whitespace or modifiers
@@ -1794,7 +1795,7 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
 
     let href_slice: []const u8 = "";
     let url_mods_alloc: ([]u8)? = null;
-    defer if (um := url_mods_alloc) { std.heap.c_allocator.free(um); }
+    defer if (um := url_mods_alloc) { unsafe { std.heap.c_allocator.free(um); } }
     if (std.ascii.startsWithIgnoreCase(rest, "url(")) {
         const close_p = crFindMatchingParen(rest, 3) orelse {
             return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
@@ -1880,19 +1881,19 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
     return rule;
 }
 
-fn crAppendEscapedCssString(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn crAppendEscapedCssString(alloc: std.mem.Allocator, buf: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (ch == '"' || ch == '\\') {
-            buf.append(alloc, '\\') catch {};
-            buf.append(alloc, ch) catch {};
+            buf.appendByte('\\') catch {};
+            buf.appendByte(ch) catch {};
         } else if (ch == '\n' || ch == '\r' || ch == 0x0C) {
             let hbuf: [8]u8 = undefined;
             const esc = std.fmt.bufPrint(&hbuf, "\\{x} ", .{ch}) catch "";
-            buf.appendSlice(alloc, esc) catch {};
+            buf.appendSlice(esc) catch {};
         } else {
-            buf.append(alloc, ch) catch {};
+            buf.appendByte(ch) catch {};
         }
     }
 }
@@ -1949,7 +1950,7 @@ fn crCreateImportChildSheet(ctx: *JSContext, import_rule: JSValue, parent_sheet:
     const obj = JS_NewObjectClass(ctx, g_css_style_sheet_class_id);
     if (jsIsException(obj)) return jsNull();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CSSStyleSheetData) catch {
+    let data = unsafe { alloc.create(CSSStyleSheetData) } catch {
         JS_FreeValue(ctx, obj);
         return jsNull();
     };
@@ -2053,14 +2054,14 @@ fn crParseNamespaceRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSVa
 }
 
 fn crResolveCssUrlsAgainstBase(ctx: *JSContext, alloc: std.mem.Allocator, css_text: []const u8, base_url: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: OwnedBytes = OwnedBytes.init(alloc);
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const url_ctor = JS_GetPropertyStr(ctx, g, "URL");
     defer JS_FreeValue(ctx, url_ctor);
     if (!JS_IsFunction(ctx, url_ctor)) {
-        out.appendSlice(alloc, css_text) catch {};
-        return out.toOwnedSlice(alloc) catch { return alloc.alloc(u8, 0) catch unreachable; };
+        out.appendSlice(css_text) catch {};
+        return out.toOwnedSlice() catch { return unsafe { alloc.alloc(u8, 0) } catch unreachable; };
     }
     const base_js = jsNewString(ctx, base_url);
     defer JS_FreeValue(ctx, base_js);
@@ -2079,9 +2080,9 @@ fn crResolveCssUrlsAgainstBase(ctx: *JSContext, alloc: std.mem.Allocator, css_te
                     if (!jsIsException(u_obj)) {
                         const href_v = JS_GetPropertyStr(ctx, u_obj, "href");
                         if (href_s := jsValToSliceAlloc(ctx, href_v)) {
-                            out.appendSlice(alloc, "url(\"") catch {};
+                            out.appendSlice("url(\"") catch {};
                             crAppendEscapedCssString(alloc, &out, href_s);
-                            out.appendSlice(alloc, "\")") catch {};
+                            out.appendSlice("\")") catch {};
                             freeSliceAlloc(href_s);
                             JS_FreeValue(ctx, href_v);
                             JS_FreeValue(ctx, u_obj);
@@ -2096,27 +2097,27 @@ fn crResolveCssUrlsAgainstBase(ctx: *JSContext, alloc: std.mem.Allocator, css_te
                 }
             }
         }
-        out.append(alloc, css_text[i]) catch {};
+        out.appendByte(css_text[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch { return alloc.alloc(u8, 0) catch unreachable; };
+    return out.toOwnedSlice() catch { return unsafe { alloc.alloc(u8, 0) } catch unreachable; };
 }
 
-fn crAppendEscapedCssIdent(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), ident: []const u8) {
+fn crAppendEscapedCssIdent(alloc: std.mem.Allocator, buf: *OwnedBytes, ident: []const u8) {
     let i: usize = 0;
     while (i < ident.len) : (i += 1) {
         const ch = ident[i];
         if (ch == 0) {
-            buf.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            buf.appendSlice("\xEF\xBF\xBD") catch {};
         } else if ((ch >= 0x01 && ch <= 0x1F) || ch == 0x7F) {
             let hbuf: [8]u8 = undefined;
             const s = std.fmt.bufPrint(&hbuf, "\\{x} ", .{ch}) catch "";
-            buf.appendSlice(alloc, s) catch {};
+            buf.appendSlice(s) catch {};
         } else if (ch >= 0x80 || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
-            buf.append(alloc, ch) catch {};
+            buf.appendByte(ch) catch {};
         } else {
-            buf.append(alloc, '\\') catch {};
-            buf.append(alloc, ch) catch {};
+            buf.appendByte('\\') catch {};
+            buf.appendByte(ch) catch {};
         }
     }
 }
@@ -2154,7 +2155,7 @@ fn crParseDashedIdentAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     }
     const unesc = crUnescapeIdentAlloc(alloc, t);
     if (unesc.len < 2 || !std.mem.startsWith(u8, unesc, "--")) {
-        alloc.free(unesc);
+        unsafe { alloc.free(unesc); }
         return null;
     }
     return unesc;
@@ -2207,8 +2208,8 @@ fn crFpvIsValidIdentToken(tok: []const u8): bool {
 fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const t = trimAscii(raw);
     if (t.len == 0) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    errdefer out.deinit();
 
     let pos: usize = 0;
     let item_start: usize = 0;
@@ -2229,7 +2230,7 @@ fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)?
             if (at_end && quote != 0) return null;
             const part = trimAscii(t[item_start..pos]);
             if (part.len == 0) return null;
-            if (count > 0) out.appendSlice(alloc, ", ") catch return null;
+            if (count > 0) out.appendSlice(", ") catch return null;
             count += 1;
 
             if (part[0] == '"' || part[0] == '\'') {
@@ -2240,9 +2241,9 @@ fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)?
                     if (part[qi] == q) break;
                 }
                 if (qi >= part.len || trimAscii(part[(qi + 1)..]).len != 0) return null;
-                out.append(alloc, '"') catch return null;
-                out.appendSlice(alloc, part[1..qi]) catch return null;
-                out.append(alloc, '"') catch return null;
+                out.appendByte('"') catch return null;
+                out.appendSlice(part[1..qi]) catch return null;
+                out.appendByte('"') catch return null;
             } else {
                 let tok_count: usize = 0;
                 let si: usize = 0;
@@ -2256,8 +2257,8 @@ fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)?
                     }
                     const tok = part[ts..si];
                     if (!crFpvIsValidIdentToken(tok)) return null;
-                    if (tok_count == 0) single_tok = tok else out.append(alloc, ' ') catch return null;
-                    out.appendSlice(alloc, tok) catch return null;
+                    if (tok_count == 0) single_tok = tok else out.appendByte(' ') catch return null;
+                    out.appendSlice(tok) catch return null;
                     tok_count += 1;
                 }
                 if (tok_count == 0) return null;
@@ -2269,7 +2270,7 @@ fn crFpvParseFontFamilyAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)?
         }
     }
     if (count == 0) return null;
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn crFpvParseNonNegInt(raw: []const u8): u64? {
@@ -2286,9 +2287,9 @@ fn crFpvParseNonNegInt(raw: []const u8): u64? {
 fn crFpvParseBasePaletteAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const t = trimAscii(raw);
     if (t.len == 0) return null;
-    if (std.ascii.eqlIgnoreCase(t, "normal")) return alloc.dupe(u8, "normal") catch null;
-    if (std.ascii.eqlIgnoreCase(t, "light")) return alloc.dupe(u8, "light") catch null;
-    if (std.ascii.eqlIgnoreCase(t, "dark")) return alloc.dupe(u8, "dark") catch null;
+    if (std.ascii.eqlIgnoreCase(t, "normal")) return unsafe { alloc.dupe(u8, "normal") } catch null;
+    if (std.ascii.eqlIgnoreCase(t, "light")) return unsafe { alloc.dupe(u8, "light") } catch null;
+    if (std.ascii.eqlIgnoreCase(t, "dark")) return unsafe { alloc.dupe(u8, "dark") } catch null;
     if (n := crFpvParseNonNegInt(t)) {
         return std.fmt.allocPrint(alloc, "{d}", .{n}) catch null;
     }
@@ -2352,8 +2353,8 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
     const parse_c4_fn = getGlobalHelperFn(ctx, "__capsurf_parse_color_css4");
     defer if (!jsIsUndefined(parse_c4_fn)) JS_FreeValue(ctx, parse_c4_fn);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    errdefer out.deinit();
 
     let pos: usize = 0;
     let item_start: usize = 0;
@@ -2402,7 +2403,7 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
             }
 
             let serialized_owned: ([]u8)? = null;
-            defer if (so := serialized_owned) alloc.free(so);
+            defer if (so := serialized_owned) unsafe { alloc.free(so); }
             let serialized: []const u8 = color_raw;
             let is_alpha_kw = color_raw.len > 0;
             for (ch of color_raw) {
@@ -2412,7 +2413,7 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
                 }
             }
             if (is_alpha_kw) {
-                let kw_buf = alloc.alloc(u8, color_raw.len) catch return null;
+                let kw_buf = unsafe { alloc.alloc(u8, color_raw.len) } catch return null;
                 let ki: usize = 0;
                 while (ki < color_raw.len) : (ki += 1) {
                     kw_buf[ki] = std.ascii.toLower(color_raw[ki]);
@@ -2431,18 +2432,18 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
             }
             JS_FreeValue(ctx, c_arg);
 
-            if (count > 0) out.appendSlice(alloc, ", ") catch return null;
+            if (count > 0) out.appendSlice(", ") catch return null;
             count += 1;
             const idx_str = std.fmt.allocPrint(alloc, "{d} ", .{idx_val}) catch return null;
-            defer alloc.free(idx_str);
-            out.appendSlice(alloc, idx_str) catch return null;
-            out.appendSlice(alloc, serialized) catch return null;
+            defer unsafe { alloc.free(idx_str); }
+            out.appendSlice(idx_str) catch return null;
+            out.appendSlice(serialized) catch return null;
 
             item_start = pos + 1;
         }
     }
     if (count == 0) return null;
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn crFindUnescapedOpenBrace(s: []const u8): (usize)? {
@@ -2497,7 +2498,7 @@ fn crHasTreeCountingFunc(s: []const u8): bool {
 }
 
 fn crStripTreeCountingDeclsAlloc(alloc: std.mem.Allocator, body: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: OwnedBytes = OwnedBytes.init(alloc);
     let pos: usize = 0;
     let start: usize = 0;
     let paren_depth: i32 = 0;
@@ -2517,13 +2518,13 @@ fn crStripTreeCountingDeclsAlloc(alloc: std.mem.Allocator, body: []const u8): []
             const seg = trimAscii(body[start..pos]);
             start = pos + 1;
             if (seg.len == 0 || crHasTreeCountingFunc(seg)) continue;
-            out.appendSlice(alloc, seg) catch {};
-            out.appendSlice(alloc, "; ") catch {};
+            out.appendSlice(seg) catch {};
+            out.appendSlice("; ") catch {};
         }
     }
     let empty_u8: [0]u8 = [];
-    const res = out.toOwnedSlice(alloc) catch {
-        return alloc.dupe(u8, body) catch empty_u8[0..0];
+    const res = out.toOwnedSlice() catch {
+        return unsafe { alloc.dupe(u8, body) } catch empty_u8[0..0];
     };
     return res;
 }
@@ -2543,7 +2544,7 @@ fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_she
     const name_canon = crParseDashedIdentAlloc(alloc, raw_name) orelse {
         return webidlThrowDOMException(ctx, "Invalid @font-palette-values name.", "SyntaxError");
     };
-    defer alloc.free(name_canon);
+    defer unsafe { alloc.free(name_canon); }
 
     const rule = createCSSRuleInstance(ctx, g_css_font_palette_values_rule_class_id, 0);
     if (jsIsException(rule)) return rule;
@@ -2583,17 +2584,17 @@ fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_she
                 if (dval.len == 0 || crHasTreeCountingFunc(dval)) continue;
                 if (std.ascii.eqlIgnoreCase(dname, "font-family")) {
                     if (ff := crFpvParseFontFamilyAlloc(alloc, dval)) {
-                        defer alloc.free(ff);
+                        defer unsafe { alloc.free(ff); }
                         setOptSlice(&rdata.fpv_font_family, ff);
                     }
                 } else if (std.ascii.eqlIgnoreCase(dname, "base-palette")) {
                     if (bp := crFpvParseBasePaletteAlloc(alloc, dval)) {
-                        defer alloc.free(bp);
+                        defer unsafe { alloc.free(bp); }
                         setOptSlice(&rdata.fpv_base_palette, bp);
                     }
                 } else if (std.ascii.eqlIgnoreCase(dname, "override-colors")) {
                     if (oc := crFpvParseOverrideColorsAlloc(ctx, alloc, dval)) {
-                        defer alloc.free(oc);
+                        defer unsafe { alloc.free(oc); }
                         setOptSlice(&rdata.fpv_override_colors, oc);
                     }
                 }
@@ -2804,17 +2805,17 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         }
         const alloc = std.heap.c_allocator;
         const norm_query = crNormalizeContainerQueryAlloc(query_raw, alloc);
-        defer alloc.free(norm_query);
-        let cond_buf = std.ArrayListUnmanaged(u8).empty;
-        defer cond_buf.deinit(alloc);
+        defer unsafe { alloc.free(norm_query); }
+        let cond_buf = OwnedBytes.init(alloc);
+        defer cond_buf.deinit();
         if (cname.len > 0) {
-            cond_buf.appendSlice(alloc, cname) catch {};
+            cond_buf.appendSlice(cname) catch {};
             if (norm_query.len > 0) {
-                cond_buf.append(alloc, ' ') catch {};
+                cond_buf.appendByte(' ') catch {};
             }
         }
         if (norm_query.len > 0) {
-            cond_buf.appendSlice(alloc, norm_query) catch {};
+            cond_buf.appendSlice(norm_query) catch {};
         }
         const rule = createCSSRuleInstance(ctx, g_css_container_rule_class_id, CSS_CONTAINER_RULE);
         if (jsIsException(rule)) return rule;
@@ -2874,7 +2875,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             decl_text_buf = crStripTreeCountingDeclsAlloc(std.heap.c_allocator, decl_text_raw);
         }
         defer {
-            if (dtb := decl_text_buf) std.heap.c_allocator.free(dtb);
+            if (dtb := decl_text_buf) unsafe { std.heap.c_allocator.free(dtb); }
         }
         const decl_text: []const u8 = decl_text_buf ?? decl_text_raw;
         const rule = createCSSRuleInstance(ctx, g_css_font_face_rule_class_id, CSS_FONT_FACE_RULE);
@@ -2981,10 +2982,10 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     }
     const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
     const alloc = std.heap.c_allocator;
-    let own_decls: std.ArrayListUnmanaged(u8) = .empty;
-    defer own_decls.deinit(alloc);
-    let nested_rules: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer nested_rules.deinit(alloc);
+    let own_decls = OwnedBytes.init(alloc);
+    defer own_decls.deinit();
+    let nested_rules = ManagedVec<[]const u8>.init(alloc);
+    defer nested_rules.deinit();
     if (std.mem.indexOfScalar(u8, decl_text, '{') != null) {
         crSplitStyleRuleBody(alloc, decl_text, &own_decls, &nested_rules);
     }
@@ -3064,7 +3065,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         }
     }
 
-    rl.rules.insert(std.heap.c_allocator, uidx, rule) catch {
+    rl.rules.insert(uidx, rule) catch {
         JS_FreeValue(ctx, rule);
         return jsException();
     };
@@ -3086,8 +3087,8 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
     if (uidx >= rl.rules.items.len) {
         return webidlThrowDOMException(ctx, "Index out of bounds", "IndexSizeError");
     }
-    const removed = rl.rules.orderedRemove(uidx);
-    if (rp := getCSSRuleOpaque(removed)) {
+    if (removed := rl.rules.orderedRemove(uidx)) {
+        if (rp := getCSSRuleOpaque(removed)) {
         let rdata = unsafe { @as(*CSSRuleData, @ptrCast(rp)) };
         JS_FreeValue(ctx, rdata.parent_rule);
         rdata.parent_rule = jsNull();
@@ -3097,8 +3098,9 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
             JS_FreeValue(ctx, rdata.style_sheet);
             rdata.style_sheet = jsNull();
         }
+        }
+        JS_FreeValue(ctx, removed);
     }
-    JS_FreeValue(ctx, removed);
     ruleNotifyMutate(ctx, data);
     return jsUndefined();
 }
@@ -3184,7 +3186,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
 // --- CSSContainerRule ---
 
 fn crNormalizeContainerQueryAlloc(raw: []const u8, alloc: std.mem.Allocator): []u8 {
-    let out = alloc.alloc(u8, raw.len) catch {
+    let out = unsafe { alloc.alloc(u8, raw.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -3616,10 +3618,11 @@ fn normalizeKeyframeKey(s: []const u8): ([]u8)? {
         if (rp := JS_GetOpaque(r, g_css_keyframe_rule_class_id)) {
             const kdata = unsafe { @as(*const CSSRuleData, @ptrCast(rp)) };
             if (std.mem.eql(u8, getOptSliceOrEmpty(kdata.key_text), norm)) {
-                const removed = rl.rules.orderedRemove(i);
+    if (removed := rl.rules.orderedRemove(i)) {
                 JS_FreeValue(ctx, removed);
                 ruleNotifyMutate(ctx, data);
                 return jsUndefined();
+            }
             }
         }
     }
@@ -3853,15 +3856,15 @@ fn crParseLayerRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue,
     if (header.len == 0) {
         return webidlThrowDOMException(ctx, "Empty @layer statement rule.", "SyntaxError");
     }
-    let names = std.ArrayListUnmanaged([]const u8).empty;
-    defer names.deinit(std.heap.c_allocator);
+    let names = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer names.deinit();
     let it = std.mem.splitScalar(u8, header, ',');
     while (part_raw := it.next()) {
         const part = trimAscii(part_raw);
         if (!crIsValidLayerName(part)) {
             return webidlThrowDOMException(ctx, "Invalid @layer name in statement.", "SyntaxError");
         }
-        names.append(std.heap.c_allocator, part) catch {};
+        names.push(part) catch {};
     }
     const rule = createCSSRuleInstance(ctx, g_css_layer_statement_rule_class_id, CSS_LAYER_STATEMENT_RULE);
     if (jsIsException(rule)) return rule;
@@ -3964,7 +3967,7 @@ fn crIsValidDashedIdentName(s: []const u8): bool {
 }
 
 fn crFilterPositionTryDecls(alloc: std.mem.Allocator, body: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: OwnedBytes = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < body.len) {
         while (i < body.len && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r' || body[i] == ';')) : (i += 1) {}
@@ -3998,14 +4001,14 @@ fn crFilterPositionTryDecls(alloc: std.mem.Allocator, body: []const u8): []u8 {
             if (k.len == 0 || v.len == 0) continue;
             if (!crIsAllowedPositionTryProp(k)) continue;
             if (crHasImportantFlag(v)) continue;
-            out.appendSlice(alloc, k) catch {};
-            out.appendSlice(alloc, ": ") catch {};
-            out.appendSlice(alloc, v) catch {};
-            out.appendSlice(alloc, "; ") catch {};
+            out.appendSlice(k) catch {};
+            out.appendSlice(": ") catch {};
+            out.appendSlice(v) catch {};
+            out.appendSlice("; ") catch {};
         }
     }
-    if (owned := out.toOwnedSlice(alloc) catch null) return owned;
-    return alloc.alloc(u8, 0) catch unreachable;
+    if (owned := out.toOwnedSlice() catch null) return owned;
+    return unsafe { alloc.alloc(u8, 0) } catch unreachable;
 }
 
 @c fn qjs_css_position_try_rule_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4098,7 +4101,7 @@ fn crHexVal(c: u8): u32 {
     return @as(u32, c - 'A' + 10);
 }
 
-fn crAppendUtf8(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), cp_in: u32) {
+fn crAppendUtf8(alloc: std.mem.Allocator, buf: *OwnedBytes, cp_in: u32) {
     let cp = cp_in;
     if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
         cp = 0xFFFD;
@@ -4106,12 +4109,12 @@ fn crAppendUtf8(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), cp_i
     let tmp: [4]u8 = [0; 4];
     const n = std.unicode.utf8Encode(@as(u21, @intCast(cp)), &tmp) catch 0;
     if (n > 0) {
-        buf.appendSlice(alloc, tmp[0..n]) catch {};
+        buf.appendSlice(tmp[0..n]) catch {};
     }
 }
 
 fn crUnescapeIdentAlloc(alloc: std.mem.Allocator, raw: []const u8): []u8 {
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let buf: OwnedBytes = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '\\') {
@@ -4132,16 +4135,16 @@ fn crUnescapeIdentAlloc(alloc: std.mem.Allocator, raw: []const u8): []u8 {
                 }
                 crAppendUtf8(alloc, &buf, cp);
             } else {
-                buf.append(alloc, raw[i]) catch {};
+                buf.appendByte(raw[i]) catch {};
                 i += 1;
             }
         } else {
-            buf.append(alloc, raw[i]) catch {};
+            buf.appendByte(raw[i]) catch {};
             i += 1;
         }
     }
-    return buf.toOwnedSlice(alloc) catch {
-        return alloc.alloc(u8, 0) catch unreachable;
+    return buf.toOwnedSlice() catch {
+        return unsafe { alloc.alloc(u8, 0) } catch unreachable;
     };
 }
 
@@ -4252,8 +4255,8 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
     if (trimmed.len == 0) {
         return dupSliceAlloc("");
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    errdefer out.deinit();
 
     let i: usize = 0;
     let comp_start: usize = 0;
@@ -4267,7 +4270,7 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
         if (at_end || trimmed[i] == ',') {
             const comp = trimAscii(trimmed[comp_start..i]);
             if (comp.len == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             // Validate single <page-selector>: optional <ident-token> followed by zero or more :pseudo
@@ -4279,7 +4282,7 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
                     continue;
                 }
                 if (comp[p] == ' ' || comp[p] == '\t' || comp[p] == '\n' || comp[p] == '\r') {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             }
@@ -4299,18 +4302,18 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
             const name_part = comp[0..first_colon];
             if (name_part.len > 0) {
                 if (!crIsValidPageIdent(name_part)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             }
-            if (comp_count > 0) out.appendSlice(alloc, ", ") catch {};
+            if (comp_count > 0) out.appendSlice(", ") catch {};
             if (name_part.len > 0) {
-                out.appendSlice(alloc, name_part) catch {};
+                out.appendSlice(name_part) catch {};
             }
             let cur = first_colon;
             while (cur < comp.len) {
                 if (comp[cur] != ':') {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 cur += 1;
@@ -4318,17 +4321,17 @@ fn crCanonicalizePageSelectorListAlloc(alloc: std.mem.Allocator, raw: []const u8
                 while (cur < comp.len && comp[cur] != ':') : (cur += 1) {}
                 const pseudo_raw = comp[pstart..cur];
                 const canon_pseudo = crIsValidPagePseudo(pseudo_raw) orelse {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 };
-                out.append(alloc, ':') catch {};
-                out.appendSlice(alloc, canon_pseudo) catch {};
+                out.appendByte(':') catch {};
+                out.appendSlice(canon_pseudo) catch {};
             }
             comp_count += 1;
             comp_start = i + 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn crMakeMarginRule(
@@ -4385,8 +4388,8 @@ fn crParseMarginRuleFromText(
     const hdr_unesc = crUnescapeIdentAlloc(std.heap.c_allocator, hdr_raw);
     defer freeSliceAlloc(hdr_unesc);
     if (!crIsValidMarginRuleName(hdr_unesc)) return null;
-    let lower = std.heap.c_allocator.alloc(u8, hdr_unesc.len) catch return null;
-    defer std.heap.c_allocator.free(lower);
+    let lower = unsafe { std.heap.c_allocator.alloc(u8, hdr_unesc.len) } catch return null;
+    defer unsafe { std.heap.c_allocator.free(lower); }
     let idx: usize = 0;
     while (idx < hdr_unesc.len) : (idx += 1) lower[idx] = std.ascii.toLower(hdr_unesc[idx]);
     const body = trimAscii(trimmed[(open_b + 1)..close_b]);
@@ -4432,7 +4435,7 @@ fn crParsePageRule(
     const sel_canon = crCanonicalizePageSelectorListAlloc(alloc, sel_raw) orelse {
         return webidlThrowDOMException(ctx, "Invalid @page selector.", "SyntaxError");
     };
-    defer alloc.free(sel_canon);
+    defer unsafe { alloc.free(sel_canon); }
 
     const rule = createCSSRuleInstance(ctx, g_css_page_rule_class_id, CSS_PAGE_RULE);
     if (jsIsException(rule)) return rule;
@@ -4445,8 +4448,8 @@ fn crParsePageRule(
         rdata.on_mutate = JS_DupValue(ctx, on_mutate);
 
         const body = trimmed[(actual_open + 1)..close_b];
-        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer decl_buf.deinit(alloc);
+        let decl_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer decl_buf.deinit();
 
         // Walk body: separate declarations from nested @-rules
         let pos: usize = 0;
@@ -4476,8 +4479,8 @@ fn crParsePageRule(
             } else if (ch == ';' && paren_depth == 0) {
                 const seg = trimAscii(body[stmt_start..pos]);
                 if (seg.len > 0 && seg[0] != '@' && !crHasTreeCountingFunc(seg)) {
-                    decl_buf.appendSlice(alloc, seg) catch {};
-                    decl_buf.appendSlice(alloc, "; ") catch {};
+                    decl_buf.appendSlice(seg) catch {};
+                    decl_buf.appendSlice("; ") catch {};
                 }
                 stmt_start = pos + 1;
             } else if (ch == '{') {
@@ -4497,7 +4500,7 @@ fn crParsePageRule(
         }
         const tail = trimAscii(body[stmt_start..]);
         if (tail.len > 0 && tail[0] != '@' && !crHasTreeCountingFunc(tail)) {
-            decl_buf.appendSlice(alloc, tail) catch {};
+            decl_buf.appendSlice(tail) catch {};
         }
 
         const make_decl = getGlobalHelperFn(ctx, "__capsurf_makeRuleStyleDeclaration");
@@ -4546,7 +4549,7 @@ fn crParseCounterStyleNameAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u
     }
     const unesc = crUnescapeIdentAlloc(alloc, t);
     if (unesc.len == 0 || crIsReservedCounterName(unesc)) {
-        alloc.free(unesc);
+        unsafe { alloc.free(unesc); }
         return null;
     }
     return unesc;
@@ -4591,11 +4594,11 @@ fn crCanonicalizeCounterSymbolSingleAlloc(alloc: std.mem.Allocator, raw: []const
             if (t[i] == q) break;
         }
         if (i >= t.len || trimAscii(t[(i + 1)..]).len != 0) return null;
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        out.append(alloc, '"') catch return null;
-        out.appendSlice(alloc, t[1..i]) catch { out.deinit(alloc); return null; };
-        out.append(alloc, '"') catch { out.deinit(alloc); return null; };
-        return out.toOwnedSlice(alloc) catch null;
+        let out: OwnedBytes = OwnedBytes.init(alloc);
+        out.appendByte('"') catch return null;
+        out.appendSlice(t[1..i]) catch { out.deinit(); return null; };
+        out.appendByte('"') catch { out.deinit(); return null; };
+        return out.toOwnedSlice() catch null;
     }
     // Single ident / escaped token
     let i: usize = 0;
@@ -4611,8 +4614,8 @@ fn crCanonicalizeCounterSymbolSingleAlloc(alloc: std.mem.Allocator, raw: []const
     return crUnescapeIdentAlloc(alloc, t);
 }
 
-fn crSplitTopWhitespaceTokensAlloc(alloc: std.mem.Allocator, raw: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let tokens: std.ArrayListUnmanaged([]const u8) = .empty;
+fn crSplitTopWhitespaceTokensAlloc(alloc: std.mem.Allocator, raw: []const u8): ManagedVec<[]const u8> {
+    let tokens = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         while (i < raw.len && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) : (i += 1) {}
@@ -4630,14 +4633,14 @@ fn crSplitTopWhitespaceTokensAlloc(alloc: std.mem.Allocator, raw: []const u8): s
                 if (raw[i] == '\\' && i + 1 < raw.len) i += 1;
             }
         }
-        tokens.append(alloc, raw[start..i]) catch {};
+        tokens.push(raw[start..i]) catch {};
     }
     return tokens;
 }
 
 fn crCanonicalizePadOrAdditivePairAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     let toks = crSplitTopWhitespaceTokensAlloc(alloc, raw);
-    defer toks.deinit(alloc);
+    defer toks.deinit();
     if (toks.items.len != 2) return null;
     let int_tok: []const u8 = "";
     let sym_tok: []const u8 = "";
@@ -4653,15 +4656,15 @@ fn crCanonicalizePadOrAdditivePairAlloc(alloc: std.mem.Allocator, raw: []const u
         return null;
     }
     const sym_canon = crCanonicalizeCounterSymbolSingleAlloc(alloc, sym_tok) orelse return null;
-    defer alloc.free(sym_canon);
+    defer unsafe { alloc.free(sym_canon); }
     return std.fmt.allocPrint(alloc, "{s} {s}", .{ int_tok, sym_canon }) catch null;
 }
 
 fn crCanonicalizeAdditiveSymbolsAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const t = trimAscii(raw);
     if (t.len == 0) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    errdefer out.deinit();
     let i: usize = 0;
     let start: usize = 0;
     let quote: u8 = 0;
@@ -4678,17 +4681,17 @@ fn crCanonicalizeAdditiveSymbolsAlloc(alloc: std.mem.Allocator, raw: []const u8)
         if (at_end || t[i] == ',') {
             const item = trimAscii(t[start..i]);
             const pair = crCanonicalizePadOrAdditivePairAlloc(alloc, item) orelse {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             };
-            defer alloc.free(pair);
-            if (count > 0) out.appendSlice(alloc, ", ") catch {};
-            out.appendSlice(alloc, pair) catch {};
+            defer unsafe { alloc.free(pair); }
+            if (count > 0) out.appendSlice(", ") catch {};
+            out.appendSlice(pair) catch {};
             count += 1;
             start = i + 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: []const u8, is_setter: bool) {
@@ -4710,12 +4713,12 @@ fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: 
         setOptSlice(&data.cs_symbols, t);
     } else if (std.mem.eql(u8, key_lower, "additive-symbols")) {
         if (canon := crCanonicalizeAdditiveSymbolsAlloc(alloc, t)) {
-            defer alloc.free(canon);
+            defer unsafe { alloc.free(canon); }
             setOptSlice(&data.cs_additive_symbols, canon);
         }
     } else if (std.mem.eql(u8, key_lower, "negative")) {
         let toks = crSplitTopWhitespaceTokensAlloc(alloc, t);
-        defer toks.deinit(alloc);
+        defer toks.deinit();
         if (toks.items.len < 1 || toks.items.len > 2) return;
         for (tok of toks.items) {
             if (std.mem.indexOfScalar(u8, tok, '(') != null) return;
@@ -4723,12 +4726,12 @@ fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: 
         setOptSlice(&data.cs_negative, t);
     } else if (std.mem.eql(u8, key_lower, "prefix")) {
         if (canon := crCanonicalizeCounterSymbolSingleAlloc(alloc, t)) {
-            defer alloc.free(canon);
+            defer unsafe { alloc.free(canon); }
             setOptSlice(&data.cs_prefix, canon);
         }
     } else if (std.mem.eql(u8, key_lower, "suffix")) {
         if (canon := crCanonicalizeCounterSymbolSingleAlloc(alloc, t)) {
-            defer alloc.free(canon);
+            defer unsafe { alloc.free(canon); }
             setOptSlice(&data.cs_suffix, canon);
         }
     } else if (std.mem.eql(u8, key_lower, "range")) {
@@ -4736,7 +4739,7 @@ fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: 
         setOptSlice(&data.cs_range, t);
     } else if (std.mem.eql(u8, key_lower, "pad")) {
         if (canon := crCanonicalizePadOrAdditivePairAlloc(alloc, t)) {
-            defer alloc.free(canon);
+            defer unsafe { alloc.free(canon); }
             setOptSlice(&data.cs_pad, canon);
         }
     } else if (std.mem.eql(u8, key_lower, "speak-as")) {
@@ -4744,7 +4747,7 @@ fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: 
         setOptSlice(&data.cs_speak_as, t);
     } else if (std.mem.eql(u8, key_lower, "fallback")) {
         if (canon := crParseCounterStyleNameAlloc(alloc, t)) {
-            defer alloc.free(canon);
+            defer unsafe { alloc.free(canon); }
             setOptSlice(&data.cs_fallback, canon);
         }
     }
@@ -4785,7 +4788,7 @@ fn crParseCounterStyleRule(
     const name_canon = crParseCounterStyleNameAlloc(alloc, raw_name) orelse {
         return webidlThrowDOMException(ctx, "Invalid @counter-style name.", "SyntaxError");
     };
-    defer alloc.free(name_canon);
+    defer unsafe { alloc.free(name_canon); }
 
     const body = trimmed[(open_b + 1)..close_b];
     // Reject dangling escape escaping ';' or '}' inside body
@@ -4836,10 +4839,10 @@ fn crParseCounterStyleRule(
                     if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
                         const k_raw = trimAscii(decl[0..colon]);
                         const v_raw = trimAscii(decl[(colon + 1)..]);
-                        const k_low = alloc.alloc(u8, k_raw.len) catch null;
+                        const k_low = unsafe { alloc.alloc(u8, k_raw.len) } catch null;
                         if (k_low != null) {
                             let kl = k_low.?;
-                            defer alloc.free(kl);
+                            defer unsafe { alloc.free(kl); }
                             let ki: usize = 0;
                             while (ki < k_raw.len) : (ki += 1) kl[ki] = std.ascii.toLower(k_raw[ki]);
                             crApplyCounterDescriptor(rdata, kl, v_raw, false);
@@ -4874,7 +4877,7 @@ fn crParseCounterStyleRule(
     const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
     defer freeSliceAlloc(s);
     const canon = crCanonicalizePageSelectorListAlloc(std.heap.c_allocator, s) orelse return jsUndefined();
-    defer std.heap.c_allocator.free(canon);
+    defer unsafe { std.heap.c_allocator.free(canon); }
     setOptSlice(&data.selector_text, canon);
     ruleNotifyMutate(ctx, data);
     return jsUndefined();
@@ -4923,7 +4926,7 @@ fn crParseCounterStyleRule(
     };
     if (jsIsException(mrule)) return mrule;
 
-    rl.rules.insert(std.heap.c_allocator, uidx, mrule) catch {
+    rl.rules.insert(uidx, mrule) catch {
         JS_FreeValue(ctx, mrule);
         return jsException();
     };
@@ -5154,12 +5157,12 @@ fn crParseFFVBlockDecls(ctx: *JSContext, map_obj: JSValue, decl_body: []const u8
         const name = trimAscii(item[0..colon]);
         const val_str = trimAscii(item[(colon + 1)..]);
         if (name.len == 0 || val_str.len == 0) continue;
-        let nums: std.ArrayListUnmanaged(i32) = .empty;
-        defer nums.deinit(alloc);
+        let nums = ManagedVec<i32>.init(alloc);
+        defer nums.deinit();
         let it = std.mem.tokenizeAny(u8, val_str, " \t\r\n");
         while (tok := it.next()) {
             const v = std.fmt.parseInt(i32, tok, 10) catch continue;
-            nums.append(alloc, v) catch {};
+            nums.push(v) catch {};
         }
         if (nums.items.len > 0) {
             ffvMapSetRaw(ctx, map_obj, name, nums.items);
@@ -5250,7 +5253,7 @@ fn crParseFontFeatureValuesRule(
 fn crAppendFFVMapToBuf(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
-    buf: *std.ArrayListUnmanaged(u8),
+    buf: *OwnedBytes,
     sec_name: []const u8,
     map_obj: JSValue,
 ) {
@@ -5287,9 +5290,9 @@ fn crAppendFFVMapToBuf(
     }
     defer JS_FreeValue(ctx, pairs);
 
-    buf.append(alloc, '@') catch {};
-    buf.appendSlice(alloc, sec_name) catch {};
-    buf.appendSlice(alloc, " { ") catch {};
+    buf.appendByte('@') catch {};
+    buf.appendSlice(sec_name) catch {};
+    buf.appendSlice(" { ") catch {};
     let pi: u32 = 0;
     const plen = @as(u32, @intCast(sz));
     while (pi < plen) : (pi += 1) {
@@ -5301,8 +5304,8 @@ fn crAppendFFVMapToBuf(
         defer JS_FreeValue(ctx, v_arr);
         if (k_s := jsValToSliceAlloc(ctx, k_val)) {
             defer freeSliceAlloc(k_s);
-            buf.appendSlice(alloc, k_s) catch {};
-            buf.appendSlice(alloc, ":") catch {};
+            buf.appendSlice(k_s) catch {};
+            buf.appendSlice(":") catch {};
             const vlen_v = JS_GetPropertyStr(ctx, v_arr, "length");
             let vlen: i32 = 0;
             * = JS_ToInt32(ctx, &vlen, vlen_v);
@@ -5315,12 +5318,12 @@ fn crAppendFFVMapToBuf(
                 JS_FreeValue(ctx, elem);
                 let num_buf: [24]u8 = undefined;
                 const num_s = std.fmt.bufPrint(&num_buf, " {d}", .{ iv }) catch "";
-                buf.appendSlice(alloc, num_s) catch {};
+                buf.appendSlice(num_s) catch {};
             }
-            buf.appendSlice(alloc, "; ") catch {};
+            buf.appendSlice("; ") catch {};
         }
     }
-    buf.appendSlice(alloc, "} ") catch {};
+    buf.appendSlice("} ") catch {};
 }
 
 fn crBuildSheetNsOpts(ctx: *JSContext, sheet_val: JSValue): JSValue {
@@ -5438,7 +5441,7 @@ fn crBuildSheetNsOpts(ctx: *JSContext, sheet_val: JSValue): JSValue {
     const s = jsValToSliceAlloc(ctx, unsafe { argv[0] }) orelse return jsException();
     defer freeSliceAlloc(s);
     const canon = crParseCounterStyleNameAlloc(std.heap.c_allocator, s) orelse return jsUndefined();
-    defer std.heap.c_allocator.free(canon);
+    defer unsafe { std.heap.c_allocator.free(canon); }
     setOptSlice(&data.name, canon);
     ruleNotifyMutate(ctx, data);
     return jsUndefined();
@@ -5531,7 +5534,7 @@ fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.loaded_href);
         freeOptSliceAlloc(data.final_url);
         freeOptSliceAlloc(data.cascade_css_text);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -5576,17 +5579,17 @@ fn bumpGlobalEpoch(ctx: *JSContext, g: JSValue, name: [*:0]const u8) {
 
 fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     const alloc = std.heap.c_allocator;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(alloc);
+    let buf: OwnedBytes = OwnedBytes.init(alloc);
+    defer buf.deinit();
     if (rl := ruleListGetData(data.rules_list)) {
         let i: usize = 0;
         while (i < rl.rules.items.len) : (i += 1) {
-            if (i > 0) buf.appendSlice(alloc, "\n") catch {};
+            if (i > 0) buf.appendSlice("\n") catch {};
             const ct = JS_GetPropertyStr(ctx, rl.rules.items[i], "cssText");
             let len: usize = 0;
             const cstr = JS_ToCStringLen2(ctx, &len, ct, 0);
             if (cstr != null) {
-                buf.appendSlice(alloc, unsafe { cstr.?[0..len] }) catch {};
+                buf.appendSlice(unsafe { cstr.?[0..len] }) catch {};
                 JS_FreeCString(ctx, cstr);
             }
             JS_FreeValue(ctx, ct);
@@ -5595,7 +5598,7 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
     if (bu := data.base_url) {
         if (bu.len > 0 && buf.items.len > 0) {
             const resolved = crResolveCssUrlsAgainstBase(ctx, alloc, buf.items, bu);
-            defer alloc.free(resolved);
+            defer unsafe { alloc.free(resolved); }
             setOptSlice(&data.cascade_css_text, resolved);
         } else {
             setOptSlice(&data.cascade_css_text, buf.items);
@@ -5725,7 +5728,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     setOptSlice(&data.last_parsed_text, text);
 
     const stripped = crStripCommentsAlloc(std.heap.c_allocator, text);
-    defer std.heap.c_allocator.free(stripped);
+    defer unsafe { std.heap.c_allocator.free(stripped); }
 
     const split_fn = getGlobalHelperFn(ctx, "__capsurf_splitStylesheetRules");
     const construct_fn = getGlobalHelperFn(ctx, "__capsurf_constructRule");
@@ -5871,15 +5874,15 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     if (depth > 0 && start < stripped.len) {
         const rem = trimAscii(stripped[start..]);
         if (rem.len > 0) {
-            let buf: std.ArrayListUnmanaged(u8) = .empty;
-            defer buf.deinit(std.heap.c_allocator);
-            buf.appendSlice(std.heap.c_allocator, rem) catch {};
+            let buf: OwnedBytes = OwnedBytes.init(std.heap.c_allocator);
+            defer buf.deinit();
+            buf.appendSlice(rem) catch {};
             if (quote != 0) {
-                buf.append(std.heap.c_allocator, quote) catch {};
+                buf.appendByte(quote) catch {};
             }
             let dd = depth;
             while (dd > 0) : (dd -= 1) {
-                buf.append(std.heap.c_allocator, '}') catch {};
+                buf.appendByte('}') catch {};
             }
             const seg_js = jsNewString(ctx, buf.items);
             const rule = parseAndConstructRule(ctx, seg_js, sheet_val, jsNull(), jsUndefined());
@@ -6060,21 +6063,21 @@ fn crContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 }
 
 fn crPercentDecodeAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: OwnedBytes = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '%' && i + 2 < s.len) {
             const hi = std.fmt.charToDigit(s[i + 1], 16) catch null;
             const lo = std.fmt.charToDigit(s[i + 2], 16) catch null;
             if (hi != null && lo != null) {
-                out.append(alloc, (hi.? << 4) | lo.?) catch {};
+                out.appendByte((hi.? << 4) | lo.?) catch {};
                 i += 2;
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
     }
-    return out.toOwnedSlice(alloc) catch { return alloc.alloc(u8, 0) catch unreachable; };
+    return out.toOwnedSlice() catch { return unsafe { alloc.alloc(u8, 0) } catch unreachable; };
 }
 
 fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
@@ -6156,7 +6159,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             }
         } else {
             const decoded_css = crPercentDecodeAlloc(alloc, payload);
-            defer alloc.free(decoded_css);
+            defer unsafe { alloc.free(decoded_css); }
             sheetReparseText(ctx, sheet_val, data, decoded_css);
         }
         return;
@@ -6453,7 +6456,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     }
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CSSStyleSheetData) catch {
+    let data = unsafe { alloc.create(CSSStyleSheetData) } catch {
         freeOptSliceAlloc(init_href);
         JS_FreeValue(ctx, init_owner);
         JS_FreeValue(ctx, obj);
@@ -6498,7 +6501,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             const ex = JS_GetException(ctx);
             JS_FreeValue(ctx, ex);
         } else if (tc_s := jsValToSliceAlloc(ctx, tc_val)) {
-            defer std.heap.c_allocator.free(tc_s);
+            defer unsafe { std.heap.c_allocator.free(tc_s); }
             sheetReparseText(ctx, obj, data, tc_s);
         }
         JS_FreeValue(ctx, tc_val);
@@ -6595,7 +6598,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             const ex = JS_GetException(ctx);
             JS_FreeValue(ctx, ex);
         } else if (tc_s := jsValToSliceAlloc(ctx, tc_val)) {
-            defer std.heap.c_allocator.free(tc_s);
+            defer unsafe { std.heap.c_allocator.free(tc_s); }
             sheetReparseText(ctx, this_val, data, tc_s);
         }
         JS_FreeValue(ctx, tc_val);
@@ -6673,7 +6676,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             }
         }
     }
-    rl.rules.insert(std.heap.c_allocator, uidx, rule) catch {
+    rl.rules.insert(uidx, rule) catch {
         JS_FreeValue(ctx, rule);
         return jsException();
     };
@@ -6701,8 +6704,8 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     if (uidx >= rl.rules.items.len) {
         return webidlThrowDOMException(ctx, "Index out of bounds", "IndexSizeError");
     }
-    const removed = rl.rules.orderedRemove(uidx);
-    if (rp := getCSSRuleOpaque(removed)) {
+    if (removed := rl.rules.orderedRemove(uidx)) {
+        if (rp := getCSSRuleOpaque(removed)) {
         let rdata = unsafe { @as(*CSSRuleData, @ptrCast(rp)) };
         JS_FreeValue(ctx, rdata.parent_rule);
         rdata.parent_rule = jsNull();
@@ -6712,8 +6715,9 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             JS_FreeValue(ctx, rdata.style_sheet);
             rdata.style_sheet = jsNull();
         }
+        }
+        JS_FreeValue(ctx, removed);
     }
-    JS_FreeValue(ctx, removed);
     sheetNotifyRemirror(ctx, this_val, data);
     return jsUndefined();
 }
@@ -6736,12 +6740,12 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     defer freeSliceAlloc(stl);
 
     const alloc = std.heap.c_allocator;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(alloc);
-    buf.appendSlice(alloc, sel) catch {};
-    buf.appendSlice(alloc, " { ") catch {};
-    buf.appendSlice(alloc, stl) catch {};
-    buf.appendSlice(alloc, " }") catch {};
+    let buf: OwnedBytes = OwnedBytes.init(alloc);
+    defer buf.deinit();
+    buf.appendSlice(sel) catch {};
+    buf.appendSlice(" { ") catch {};
+    buf.appendSlice(stl) catch {};
+    buf.appendSlice(" }") catch {};
 
     const rule_str = jsNewString(ctx, buf.items);
     defer JS_FreeValue(ctx, rule_str);
@@ -6808,7 +6812,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
 // ============================================================================
 
 struct StyleSheetListData {
-    sheets: std.ArrayListUnmanaged(JSValue);
+    sheets: ManagedVec<JSValue>;
     source_fn: JSValue;
 }
 
@@ -6818,9 +6822,9 @@ fn freeStyleSheetListData(rt: *JSRuntime, ptr: *!?) {
         for (s of data.sheets.items) {
             JS_FreeValueRT(rt, s);
         }
-        data.sheets.deinit(std.heap.c_allocator);
+        data.sheets.deinit();
         JS_FreeValueRT(rt, data.source_fn);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -6937,13 +6941,13 @@ let STYLE_SHEET_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const obj = JS_NewObjectClass(ctx, g_style_sheet_list_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(StyleSheetListData) catch {
+    let data = unsafe { alloc.create(StyleSheetListData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     const src_fn = if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsUndefined();
     data.* = StyleSheetListData {
-        sheets: .empty,
+        sheets: ManagedVec<JSValue>.init(std.heap.c_allocator),
         source_fn: src_fn,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
@@ -7425,7 +7429,7 @@ fn crTrim(s: []const u8): []const u8 {
 }
 
 fn crStripCommentsAlloc(alloc: std.mem.Allocator, src: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out: OwnedBytes = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < src.len) {
         if (i + 1 < src.len && src[i] == '/' && src[i + 1] == '*') {
@@ -7434,10 +7438,10 @@ fn crStripCommentsAlloc(alloc: std.mem.Allocator, src: []const u8): []const u8 {
             if (i + 1 < src.len) i += 2 else i = src.len;
             continue;
         }
-        * = out.append(alloc, src[i]) catch {};
+        * = out.appendByte(src[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, "") catch unreachable;
+    return out.toOwnedSlice() catch unsafe { alloc.dupe(u8, "") } catch unreachable;
 }
 
 fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
@@ -7455,11 +7459,11 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
     const raw = if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) blk_r: {
         let l: usize = 0;
         const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
-        if (p == null) break :blk_r alloc.dupe(u8, "") catch unreachable;
+        if (p == null) break :blk_r unsafe { alloc.dupe(u8, "") } catch unreachable;
         defer JS_FreeCString(ctx, p);
-        break :blk_r alloc.dupe(u8, crTrim(unsafe { p.?[0..l] })) catch unreachable;
-    } else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(raw);
+        break :blk_r unsafe { alloc.dupe(u8, crTrim(unsafe { p.?[0..l] })) } catch unreachable;
+    } else unsafe { alloc.dupe(u8, "") } catch unreachable;
+    defer unsafe { alloc.free(raw); }
 
     const out = JS_NewObject(ctx);
     if (raw.len == 0) {
@@ -7566,8 +7570,8 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
 }
 
 fn crIsValidCustomPropValue(alloc: std.mem.Allocator, val: []const u8): bool {
-    let stack: std.ArrayListUnmanaged(u8) = .empty;
-    defer stack.deinit(alloc);
+    let stack: OwnedBytes = OwnedBytes.init(alloc);
+    defer stack.deinit();
     let in_str: u8 = 0;
     let i: usize = 0;
     while (i < val.len) : (i += 1) {
@@ -7589,7 +7593,7 @@ fn crIsValidCustomPropValue(alloc: std.mem.Allocator, val: []const u8): bool {
             continue;
         }
         if (ch == '(' || ch == '[' || ch == '{') {
-            stack.append(alloc, ch) catch return false;
+            stack.appendByte(ch) catch return false;
             continue;
         }
         if (ch == ')' || ch == ']' || ch == '}') {
@@ -7605,8 +7609,8 @@ fn crIsValidCustomPropValue(alloc: std.mem.Allocator, val: []const u8): bool {
 
 fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): ([]u8)? {
     if (std.mem.indexOf(u8, decl, "--") == null) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    errdefer out.deinit();
     let dropped_any = false;
     let start: usize = 0;
     let i: usize = 0;
@@ -7668,18 +7672,18 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
                 }
             }
             if (keep && raw_seg.len > 0) {
-                if (out.items.len > 0) out.appendSlice(alloc, "; ") catch {};
-                out.appendSlice(alloc, raw_seg) catch {};
+                if (out.items.len > 0) out.appendSlice("; ") catch {};
+                out.appendSlice(raw_seg) catch {};
             }
             start = i + 1;
         }
     }
     if (!dropped_any) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -7690,14 +7694,14 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
     const src = if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) blk_s: {
         let l: usize = 0;
         const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
-        if (p == null) break :blk_s alloc.dupe(u8, "") catch unreachable;
+        if (p == null) break :blk_s unsafe { alloc.dupe(u8, "") } catch unreachable;
         defer JS_FreeCString(ctx, p);
-        break :blk_s alloc.dupe(u8, unsafe { p.?[0..l] }) catch unreachable;
-    } else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(src);
+        break :blk_s unsafe { alloc.dupe(u8, unsafe { p.?[0..l] }) } catch unreachable;
+    } else unsafe { alloc.dupe(u8, "") } catch unreachable;
+    defer unsafe { alloc.free(src); }
 
     const text = crStripCommentsAlloc(alloc, src);
-    defer alloc.free(text);
+    defer unsafe { alloc.free(text); }
     const out = JS_NewArray(ctx);
     let out_idx: u32 = 0;
     let i: usize = 0;
@@ -7732,17 +7736,17 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
                 const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
                 const raw_decl = crTrim(text[bo + 1 .. i]);
                 const san_opt = if (sel.len > 0 && sel[0] != '@') crSanitizeCustomPropDeclsAlloc(alloc, raw_decl) else null;
-                defer if (sd := san_opt) alloc.free(sd);
+                defer if (sd := san_opt) unsafe { alloc.free(sd); }
                 const decl = san_opt ?? raw_decl;
                 const css_t = if (sel.len > 0)
-                    (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
+                    (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch unsafe { alloc.dupe(u8, "") } catch unreachable)
                 else
-                    (alloc.dupe(u8, crTrim(text[chunk_start .. i + 1])) catch unreachable);
+                    (unsafe { alloc.dupe(u8, crTrim(text[chunk_start .. i + 1])) } catch unreachable);
                 const item = JS_NewObject(ctx);
                 * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, css_t)) };
                 * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, sel)) };
                 * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, decl)) };
-                alloc.free(css_t);
+                unsafe { alloc.free(css_t); }
                 * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
                 out_idx += 1;
                 chunk_start = i + 1;
@@ -7769,29 +7773,29 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
     if (depth > 0 && brace_open_at >= 0) {
         const bo = @as(usize, @intCast(brace_open_at));
         const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
-        let decl_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer decl_buf.deinit(alloc);
-        decl_buf.appendSlice(alloc, crTrim(text[bo + 1 ..])) catch {};
+        let decl_buf: OwnedBytes = OwnedBytes.init(alloc);
+        defer decl_buf.deinit();
+        decl_buf.appendSlice(crTrim(text[bo + 1 ..])) catch {};
         if (in_str != 0) {
-            decl_buf.append(alloc, in_str) catch {};
+            decl_buf.appendByte(in_str) catch {};
         }
         let pd: i32 = 0;
         while (pd < paren_depth) : (pd += 1) {
-            decl_buf.append(alloc, ')') catch {};
+            decl_buf.appendByte(')') catch {};
         }
         const raw_decl = crTrim(decl_buf.items);
         const san_opt = if (sel.len > 0 && sel[0] != '@') crSanitizeCustomPropDeclsAlloc(alloc, raw_decl) else null;
-        defer if (sd := san_opt) alloc.free(sd);
+        defer if (sd := san_opt) unsafe { alloc.free(sd); }
         const decl = san_opt ?? raw_decl;
         const css_t = if (sel.len > 0)
-            (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
+            (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch unsafe { alloc.dupe(u8, "") } catch unreachable)
         else
-            (alloc.dupe(u8, crTrim(text[chunk_start..])) catch unreachable);
+            (unsafe { alloc.dupe(u8, crTrim(text[chunk_start..])) } catch unreachable);
         const item = JS_NewObject(ctx);
         * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, css_t)) };
         * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, sel)) };
         * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, decl)) };
-        alloc.free(css_t);
+        unsafe { alloc.free(css_t); }
         * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
         * = unsafe { JS_SetPropertyStr(ctx, out, "trailingGarbage", jsNewString(ctx, "")) };
         * = unsafe { JS_SetPropertyStr(ctx, out, "unbalanced", jsBool(true)) };
@@ -7842,8 +7846,8 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
     const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
     defer JS_FreeValue(ctx, url_ctor);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out: OwnedBytes = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < css_s.len) {
         if (i + 4 <= css_s.len && std.ascii.eqlIgnoreCase(css_s[i .. i + 4], "url(")) {
@@ -7881,14 +7885,14 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
             if (ok) {
                 const raw = crTrim(css_s[raw_start..raw_end]);
                 if (raw.len == 0) {
-                    * = out.appendSlice(alloc, "url(\"\")") catch {};
+                    * = out.appendSlice("url(\"\")") catch {};
                     i = close_at;
                     continue;
                 }
                 if (raw[0] == '#') {
-                    * = out.appendSlice(alloc, "url(\"") catch {};
-                    * = out.appendSlice(alloc, raw) catch {};
-                    * = out.appendSlice(alloc, "\")") catch {};
+                    * = out.appendSlice("url(\"") catch {};
+                    * = out.appendSlice(raw) catch {};
+                    * = out.appendSlice("\")") catch {};
                     i = close_at;
                     continue;
                 }
@@ -7897,7 +7901,7 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
                     (raw.len >= 6 && std.ascii.eqlIgnoreCase(raw[0..6], "about:")) ||
                     (raw.len >= 11 && std.ascii.eqlIgnoreCase(raw[0..11], "javascript:")))
                 {
-                    * = out.appendSlice(alloc, css_s[i..close_at]) catch {};
+                    * = out.appendSlice(css_s[i..close_at]) catch {};
                     i = close_at;
                     continue;
                 }
@@ -7911,11 +7915,11 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
                         const hp = JS_ToCStringLen2(ctx, &hl, href_v, 0);
                         if (hp != null) {
                             const qch: u8 = if (q == '\'') '\'' else '"';
-                            * = out.appendSlice(alloc, "url(") catch {};
-                            * = out.append(alloc, qch) catch {};
-                            * = out.appendSlice(alloc, unsafe { hp.?[0..hl] }) catch {};
-                            * = out.append(alloc, qch) catch {};
-                            * = out.append(alloc, ')') catch {};
+                            * = out.appendSlice("url(") catch {};
+                            * = out.appendByte(qch) catch {};
+                            * = out.appendSlice(unsafe { hp.?[0..hl] }) catch {};
+                            * = out.appendByte(qch) catch {};
+                            * = out.appendByte(')') catch {};
                             JS_FreeCString(ctx, hp);
                             JS_FreeValue(ctx, href_v);
                             JS_FreeValue(ctx, u_obj);
@@ -7930,7 +7934,7 @@ fn crSanitizeCustomPropDeclsAlloc(alloc: std.mem.Allocator, decl: []const u8): (
                 }
             }
         }
-        * = out.append(alloc, css_s[i]) catch {};
+        * = out.appendByte(css_s[i]) catch {};
         i += 1;
     }
     return jsNewString(ctx, out.items);

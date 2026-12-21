@@ -5,6 +5,7 @@
 // powering element.getBoundingClientRect() and AI Agent vision/action automation.
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { ManagedVec } from "cap:col";
 import { computeMoliProjectedBoxes, computeMoliProjectedBoxesWithSticky } from "./moli_adapter.cp";
 import { decodeUtf8Next, isBidiFormatControl } from "../css/bidi.cp";
 import { sniffPng } from "../render/image_dims.cp";
@@ -227,7 +228,7 @@ pub struct InlineItem {
 
 pub struct LayoutTree {
     allocator: std.mem.Allocator;
-    boxes: std.ArrayListUnmanaged(LayoutBox) = std.ArrayListUnmanaged(LayoutBox).empty;
+    boxes: ManagedVec<LayoutBox>;
     viewport_width: f32 = 1280.0;
     viewport_height: f32 = 800.0;
     root_font_px: f32 = 16.0;
@@ -835,7 +836,7 @@ pub struct LayoutTree {
         }
         let tree = LayoutTree {
             allocator: allocator,
-            boxes: std.ArrayListUnmanaged(LayoutBox).empty,
+            boxes: ManagedVec<LayoutBox>.init(allocator),
             viewport_width: vw,
             viewport_height: vh,
             root_font_px: 16.0,
@@ -849,7 +850,7 @@ pub struct LayoutTree {
     }
 
     fn deinit(*_) {
-        _.boxes.deinit(_.allocator);
+        _.boxes.deinit();
     }
 
     fn getBoundingClientRect(node_id: NodeId): Rect {
@@ -1761,7 +1762,7 @@ pub struct LayoutTree {
             } else if (LayoutTree.isMonospaceFont(st)) {
                 w = base_sz * 0.60;
             } else {
-                w = base_sz * 0.28;
+                w = base_sz * 0.25;
             }
         }
         w += st.word_spacing_px;
@@ -1821,7 +1822,7 @@ pub struct LayoutTree {
     }
 
     static fn estimateCharWidth(ch: u8, font_size_px: f32): f32 {
-        if (ch == ' ' || ch == '\t') return font_size_px * 0.28;
+        if (ch == ' ' || ch == '\t') return font_size_px * 0.25;
         if (ch == 'i' || ch == 'l' || ch == 'I' || ch == 'j' || ch == 't' || ch == 'f' || ch == 'r' || ch == '.' || ch == ',' || ch == ':' || ch == ';' || ch == '!') {
             return font_size_px * 0.30;
         }
@@ -1841,7 +1842,7 @@ pub struct LayoutTree {
         let word_w: f32 = 0.0;
         let in_ws = true;
         let has_any = false;
-        const space_w = font_size_px * 0.28;
+        const space_w = font_size_px * 0.25;
 
         // Collect direct text children (and inline text descendants)
         let stack: [64]NodeId = [NULL_NODE; 64];
@@ -1927,7 +1928,7 @@ pub struct LayoutTree {
         doc: *const Document,
         alloc: std.mem.Allocator,
         slot_id: NodeId,
-        out: *std.ArrayListUnmanaged(NodeId),
+        out: *ManagedVec<NodeId>,
         depth: usize,
     ) {
         if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
@@ -1954,7 +1955,7 @@ pub struct LayoutTree {
                     if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
                         LayoutTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
                     } else {
-                        out.append(alloc, lc) catch {};
+                        out.push(lc) catch {};
                     }
                     matched += 1;
                 }
@@ -1974,7 +1975,7 @@ pub struct LayoutTree {
                         if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
                             LayoutTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
                         } else {
-                            out.append(alloc, lc) catch {};
+                            out.push(lc) catch {};
                         }
                         matched += 1;
                     }
@@ -1989,7 +1990,7 @@ pub struct LayoutTree {
                 if (fnode.node_type == NodeType.Element && fnode.hasTag("slot")) {
                     LayoutTree.appendSlottedOrFallback(doc, alloc, fc, out, depth + 1);
                 } else {
-                    out.append(alloc, fc) catch {};
+                    out.push(fc) catch {};
                 }
                 fc = fnode.next_sibling;
             }
@@ -2000,7 +2001,7 @@ pub struct LayoutTree {
         doc: *const Document,
         alloc: std.mem.Allocator,
         parent_id: NodeId,
-        out: *std.ArrayListUnmanaged(NodeId),
+        out: *ManagedVec<NodeId>,
     ) {
         const eff = LayoutTree.effectiveContentParent(doc, parent_id);
         if (eff == NULL_NODE || @as(usize, eff) >= doc.nodes.items.len) return;
@@ -2010,7 +2011,7 @@ pub struct LayoutTree {
             if (cnode.node_type == NodeType.Element && cnode.hasTag("slot")) {
                 LayoutTree.appendSlottedOrFallback(doc, alloc, ch, out, 0);
             } else {
-                out.append(alloc, ch) catch {};
+                out.push(ch) catch {};
             }
             ch = cnode.next_sibling;
         }
@@ -2136,7 +2137,10 @@ pub struct LayoutTree {
                 prev_ws.* = false;
             }
         }
-        if (st.has_before_content && st.before_content_len > 0) {
+        const b_is_zero_w_m1 = !st.before_width.is_auto && !st.before_width.is_none && !st.before_width.is_calc && st.before_width.length.value == 0.0;
+        const b_is_ib_m1 = if (bd := st.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+        const b_is_overflow_m1 = b_is_zero_w_m1 && (b_is_ib_m1 || st.before_direction != null);
+        if (st.has_before_content && st.before_content_len > 0 && !b_is_overflow_m1) {
             cur_w.* += LayoutTree.measureTextSegmentWithTabs(st.before_content_buf[0..st.before_content_len], st, cur_w.*);
             trailing_ws_w.* = 0.0;
             prev_ws.* = false;
@@ -2279,7 +2283,10 @@ pub struct LayoutTree {
                     trailing_ws_w = 0.0;
                 }
             }
-            if (st.has_before_content && st.before_content_len > 0) {
+            const b_is_zero_w_m2 = !st.before_width.is_auto && !st.before_width.is_none && !st.before_width.is_calc && st.before_width.length.value == 0.0;
+            const b_is_ib_m2 = if (bd := st.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+            const b_is_overflow_m2 = b_is_zero_w_m2 && (b_is_ib_m2 || st.before_direction != null);
+            if (st.has_before_content && st.before_content_len > 0 && !b_is_overflow_m2) {
                 cur_w += LayoutTree.measureTextSegmentWithTabs(st.before_content_buf[0..st.before_content_len], st, cur_w);
                 prev_ws = false;
                 trailing_ws_w = 0.0;
@@ -3170,7 +3177,7 @@ pub struct LayoutTree {
         const base_size = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
         let w: f32 = 0.0;
         let in_ws = false;
-        const space_w = base_size * 0.28;
+        const space_w = base_size * 0.25;
         let i: usize = 0;
         while (i < trimmed.len) : (i += 1) {
             const ch = trimmed[i];
@@ -3196,7 +3203,7 @@ pub struct LayoutTree {
         let in_ws = true;
         let has_any = false;
         const use_styled = st.hasFontFamily("ahem") || st.webfont.is_ahem || st.word_spacing_px != 0.0;
-        const space_w = if (use_styled) LayoutTree.spaceWidth(st) else (font_size_px * 0.28);
+        const space_w = if (use_styled) LayoutTree.spaceWidth(st) else (font_size_px * 0.25);
         let ti: usize = 0;
         while (ti < text.len) : (ti += 1) {
             const ch = text[ti];
@@ -3236,7 +3243,7 @@ pub struct LayoutTree {
         style_parent_id: NodeId,
         st: *const ComputedStyle,
         content_w: f32,
-        items: *std.ArrayListUnmanaged(InlineItem),
+        items: *ManagedVec<InlineItem>,
         prev_ws: *bool,
     ) {
         if (seg.len == 0) return;
@@ -3261,7 +3268,7 @@ pub struct LayoutTree {
             const ends_with_space = (seg.len > 0 && seg[seg.len - 1] == ' ');
             const starts_with_space = (seg.len > 0 && seg[0] == ' ');
             const wlines = if (allows_wrap && content_w > 0.0 && tw > content_w && !has_tabs) LayoutTree.estimateTextWrappedLines(seg, content_w, base_sz, st) else @as(usize, 1);
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.Text,
                 node_id: node_id,
                 style_node_id: style_parent_id,
@@ -3325,7 +3332,7 @@ pub struct LayoutTree {
 
         const trimmed = std.mem.trim(u8, seg, " \t\r\n");
         const wlines = if (allows_wrap && content_w > 0.0 && has_non_ws) LayoutTree.estimateTextWrappedLines(trimmed, content_w, base_sz, st) else @as(usize, 1);
-        items.append(_.allocator, InlineItem {
+        items.push(InlineItem {
             kind: InlineItemKind.Text,
             node_id: node_id,
             style_node_id: style_parent_id,
@@ -3350,8 +3357,8 @@ pub struct LayoutTree {
         content_w: f32,
         content_h: f32,
         child_h_definite: bool,
-        items: *std.ArrayListUnmanaged(InlineItem),
-        wrappers: *std.ArrayListUnmanaged(NodeId),
+        items: *ManagedVec<InlineItem>,
+        wrappers: *ManagedVec<NodeId>,
         prev_ws: *bool,
     ) {
         if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
@@ -3364,7 +3371,7 @@ pub struct LayoutTree {
                 while (ti < node.text_content.len) : (ti += 1) {
                     if (node.text_content[ti] == '\n') {
                         _.appendTextSegment(node.text_content[start..ti], node_id, style_parent_id, st, content_w, items, prev_ws);
-                        items.append(_.allocator, InlineItem {
+                        items.push(InlineItem {
                             kind: InlineItemKind.Break,
                             node_id: node_id,
                             style_node_id: style_parent_id,
@@ -3388,7 +3395,7 @@ pub struct LayoutTree {
             return;
         }
         if (cstyle.position == CssPosition.Absolute || cstyle.position == CssPosition.Fixed) {
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.AbsPos,
                 node_id: node_id,
                 style_node_id: node_id,
@@ -3396,7 +3403,7 @@ pub struct LayoutTree {
             return;
         }
         if (cstyle.float_mode != FloatMode.None) {
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.FloatItem,
                 node_id: node_id,
                 style_node_id: node_id,
@@ -3404,7 +3411,7 @@ pub struct LayoutTree {
             return;
         }
         if (node.hasTag("br")) {
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.Break,
                 node_id: node_id,
                 style_node_id: style_parent_id,
@@ -3416,7 +3423,7 @@ pub struct LayoutTree {
             _.layoutNodeEx(doc, styles, node_id, content_x, cursor_y, content_w, content_h, content_x, cursor_y, child_h_definite);
             const cbox = &_.boxes.items[@as(usize, node_id)];
             const is_rep = node.hasTag("svg") || LayoutTree.getReplacedSize(node) != null;
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.Atomic,
                 node_id: node_id,
                 style_node_id: node_id,
@@ -3431,8 +3438,7 @@ pub struct LayoutTree {
             return;
         }
         if (node.hasTag("slot")) {
-            let slot_kids: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-            defer slot_kids.deinit(_.allocator);
+            let slot_kids = ManagedVec<NodeId>.init(_.allocator);
             LayoutTree.appendSlottedOrFallback(doc, _.allocator, node_id, &slot_kids, 0);
             for (sk of slot_kids.items) {
                 _.collectInlineItems(doc, styles, sk, node_id, content_x, cursor_y, content_w, content_h, child_h_definite, items, wrappers, prev_ws);
@@ -3443,7 +3449,7 @@ pub struct LayoutTree {
             const single_run: [1]NodeId = [node_id];
             const dims = _.layoutTableCore(doc, styles, NULL_NODE, null, single_run[0..1], content_x, cursor_y, content_w);
             const cbox = &_.boxes.items[@as(usize, node_id)];
-            items.append(_.allocator, InlineItem {
+            items.push(InlineItem {
                 kind: InlineItemKind.Atomic,
                 node_id: node_id,
                 style_node_id: node_id,
@@ -3458,7 +3464,7 @@ pub struct LayoutTree {
             return;
         }
         // Non-replaced display: inline wrapper
-        wrappers.append(_.allocator, node_id) catch {};
+        wrappers.push(node_id) catch {};
         if (cstyle.display.isListItem()) {
             let mbuf: [128]u8 = undefined;
             const mstr = formatListMarker(doc, styles, node_id, &mbuf);
@@ -3479,6 +3485,9 @@ pub struct LayoutTree {
             if (bd := cstyle.before_display) {
                 if (bd.isNone()) show_before = false;
             }
+            const b_is_zero_w_ci = !cstyle.before_width.is_auto && !cstyle.before_width.is_none && !cstyle.before_width.is_calc && cstyle.before_width.length.value == 0.0;
+            const b_is_ib_ci = if (bd := cstyle.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+            if (b_is_zero_w_ci && (b_is_ib_ci || cstyle.before_direction != null)) show_before = false;
         }
         if (show_before) {
             _.appendTextSegment(cstyle.before_content_buf[0..cstyle.before_content_len], node_id, node_id, cstyle, content_w, items, prev_ws);
@@ -3900,8 +3909,7 @@ pub struct LayoutTree {
         let has_prev_block_mb: bool = false;
         let has_inflow_before_first_block: bool = false;
 
-        let eff_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-        defer eff_children.deinit(_.allocator);
+        let eff_children = ManagedVec<NodeId>.init(_.allocator);
         LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_children);
 
         let has_before_pseudo = pstyle_blk.has_before_content && pstyle_blk.before_content_len > 0;
@@ -3909,6 +3917,9 @@ pub struct LayoutTree {
             if (bd := pstyle_blk.before_display) {
                 if (bd.isNone()) has_before_pseudo = false;
             }
+            const b_is_zero_w_bp = !pstyle_blk.before_width.is_auto && !pstyle_blk.before_width.is_none && !pstyle_blk.before_width.is_calc && pstyle_blk.before_width.length.value == 0.0;
+            const b_is_ib_bp = if (bd := pstyle_blk.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+            if (b_is_zero_w_bp && (b_is_ib_bp || pstyle_blk.before_direction != null)) has_before_pseudo = false;
         }
         let has_after_pseudo = pstyle_blk.has_after_content && pstyle_blk.after_content_len > 0;
         if (has_after_pseudo) {
@@ -4015,7 +4026,7 @@ pub struct LayoutTree {
                         last_baseline_rel = (cursor_y + cbox.margin_top + cbox.baseline_offset) - parent_border_top_y;
                     }
                     cursor_y += cbox.outerHeight();
-                    const is_marker_list_item = (cstyle.display.isListItem() && cstyle.list_style_type != ListStyleType.None);
+                    const is_marker_list_item = (cstyle.display.isListItem() && cstyle.list_style_type != ListStyleType.None && !(cstyle.has_list_style_string && cstyle.list_style_string_len == 0));
                     const is_self_collapsing = (cbox.content_height == 0.0 && cbox.borderVertical() == 0.0 && cbox.paddingVertical() == 0.0 && !is_marker_list_item && cstyle.overflow_x == OverflowMode.Visible && cstyle.overflow_y == OverflowMode.Visible);
                     if (is_self_collapsing) {
                         const self_m = @max(cbox.margin_top, cbox.margin_bottom);
@@ -4035,10 +4046,8 @@ pub struct LayoutTree {
             }
 
             // Collect contiguous inline / float / out-of-flow run until next block-level in-flow element
-            let items: std.ArrayListUnmanaged(InlineItem) = std.ArrayListUnmanaged(InlineItem).empty;
-            defer items.deinit(_.allocator);
-            let wrappers: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-            defer wrappers.deinit(_.allocator);
+            let items = ManagedVec<InlineItem>.init(_.allocator);
+            let wrappers = ManagedVec<NodeId>.init(_.allocator);
 
             const run_start_y = cursor_y;
             let prev_ws = true;
@@ -4266,7 +4275,7 @@ pub struct LayoutTree {
             }
             if (!is_p_rep) {
                 let eff_auto_h = auto_h;
-                if (eff_auto_h == 0.0 && pstyle_blk.display.isListItem() && pstyle_blk.list_style_type != ListStyleType.None) {
+                if (eff_auto_h == 0.0 && pstyle_blk.display.isListItem() && pstyle_blk.list_style_type != ListStyleType.None && !(pstyle_blk.has_list_style_string && pstyle_blk.list_style_string_len == 0)) {
                     const default_lh = if (pstyle_blk.hasFontFamily("ahem") || pstyle_blk.webfont.is_ahem) pstyle_blk.font_size_px else (pstyle_blk.font_size_px * 1.2);
                     eff_auto_h = if (pstyle_blk.has_line_height && pstyle_blk.line_height_px > 0.0) pstyle_blk.line_height_px else default_lh;
                 } else if (eff_auto_h == 0.0 && parent_id != NULL_NODE && @as(usize, parent_id) < doc.nodes.items.len) {
@@ -4373,8 +4382,7 @@ pub struct LayoutTree {
         let abs_children: [32]NodeId = [NULL_NODE; 32];
         let abs_count: usize = 0;
 
-        let eff_grid_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-        defer eff_grid_children.deinit(_.allocator);
+        let eff_grid_children = ManagedVec<NodeId>.init(_.allocator);
         LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_grid_children);
 
         for (child of eff_grid_children.items) {
@@ -4683,8 +4691,7 @@ pub struct LayoutTree {
         let abs_children: [16]NodeId = [NULL_NODE; 16];
         let abs_count: usize = 0;
 
-        let eff_grid_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-        defer eff_grid_children.deinit(_.allocator);
+        let eff_grid_children = ManagedVec<NodeId>.init(_.allocator);
         LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_grid_children);
 
         for (child of eff_grid_children.items) {
@@ -5226,11 +5233,11 @@ pub struct LayoutTree {
             _.cq_sticky_sb,
             _.doc_url,
         )?;
-        defer projected.deinit(_.allocator);
+        defer projected.deinit();
 
         const total = doc.nodeCount();
-        _.boxes.clearRetainingCapacity();
-        _.boxes.ensureTotalCapacity(_.allocator, total)?;
+        _.boxes.clear();
+        _.boxes.reserve(total)?;
 
         let i: usize = 0;
         while (i < total) : (i += 1) {
@@ -5299,7 +5306,7 @@ pub struct LayoutTree {
                     lbox.sticky_right = st.right.resolvePx(_.viewport_width, font_px, _.root_font_px, _.viewport_width, _.viewport_height);
                 }
             }
-            _.boxes.append(_.allocator, lbox)?;
+            _.boxes.push(lbox)?;
         }
 
         let si: usize = 0;
@@ -5337,10 +5344,10 @@ pub struct LayoutTree {
         _.fixed_cb_w = _.viewport_width;
         _.fixed_cb_h = _.viewport_height;
         const total = doc.nodes.items.len;
-        _.boxes.clearRetainingCapacity();
+        _.boxes.clear();
         let i: usize = 0;
         while (i < total) : (i += 1) {
-            _.boxes.append(_.allocator, LayoutBox {
+            _.boxes.push(LayoutBox {
                 node_id: @intCast(i),
             })?;
         }

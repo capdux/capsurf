@@ -5,6 +5,7 @@
 // - Document.prototype.implementation wrapper (createHTMLDocument, createDocument, createDocumentType)
 // - markAllShimBuiltinsNative & __capsurf_install_index_tail dispatch
 
+import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import {
     JSContext,
@@ -115,7 +116,7 @@ fn deClearException(ctx: *JSContext, v: JSValue): JSValue {
 }
 
 fn deAsciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8! {
-    let out = alloc.alloc(u8, s.len)?;
+    let out = unsafe { alloc.alloc(u8, s.len) }?;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
@@ -183,7 +184,7 @@ fn deToOwnedSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8
     if (ptr == null) return error.JsException;
     defer JS_FreeCString(ctx, ptr);
     const src = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, len)?;
+    const out = unsafe { alloc.alloc(u8, len) }?;
     if (len > 0) {
         @memcpy(out, src);
     }
@@ -555,7 +556,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
     const arg0 = deGetArg(argc, argv, 0);
     const arena = std.heap.page_allocator;
     const str_slice = deToOwnedSlice(ctx, arena, arg0) catch return jsException();
-    defer arena.free(str_slice);
+    defer unsafe { arena.free(str_slice); }
     const str_val = jsNewString(ctx, str_slice);
     defer JS_FreeValue(ctx, str_val);
 
@@ -625,9 +626,9 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const raw = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(raw);
+    defer unsafe { arena.free(raw); }
     const key = deAsciiLowerAlloc(arena, raw) catch return jsException();
-    defer arena.free(key);
+    defer unsafe { arena.free(key); }
 
     if (std.mem.eql(u8, key, "touchevent")) {
         let has_touch = false;
@@ -711,7 +712,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const s = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(s);
+    defer unsafe { arena.free(s); }
 
     if (deIndexOfSubstr(s, "]]>") != null) {
         return deThrowDomEx(ctx, "String contains an invalid character", "InvalidCharacterError");
@@ -723,7 +724,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
         defer JS_FreeValue(ctx, ct);
         if (jsToBool(ctx, ct)) {
             const ct_str = deToOwnedSlice(ctx, arena, ct) catch return jsException();
-            defer arena.free(ct_str);
+            defer unsafe { arena.free(ct_str); }
             if (std.mem.eql(u8, ct_str, "text/html")) is_html = true;
         } else {
             const gdoc = JS_GetPropertyStr(ctx, global, "document");
@@ -800,9 +801,9 @@ fn deIsValidPiTarget(t: []const u8): bool {
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const t = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(t);
+    defer unsafe { arena.free(t); }
     const d = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 1)) catch return jsException();
-    defer arena.free(d);
+    defer unsafe { arena.free(d); }
 
     if (!deIsValidPiTarget(t) || deIndexOfSubstr(d, "?>") != null) {
         return deThrowDomEx(ctx, "String contains an invalid character", "InvalidCharacterError");
@@ -896,11 +897,11 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
         }
         const arena = std.heap.page_allocator;
         const tn = deToOwnedSlice(ctx, arena, tag_arg) catch return jsException();
-        defer arena.free(tn);
+        defer unsafe { arena.free(tn); }
         const lower = deAsciiLowerAlloc(arena, tn) catch return jsException();
-        defer arena.free(lower);
-        let upper = arena.alloc(u8, tn.len) catch return jsException();
-        defer arena.free(upper);
+        defer unsafe { arena.free(lower); }
+        let upper = unsafe { arena.alloc(u8, tn.len) } catch return jsException();
+        defer unsafe { arena.free(upper); }
         let i: usize = 0;
         while (i < tn.len) : (i += 1) {
             const ch = tn[i];
@@ -936,11 +937,11 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
             res.has_ns = true;
             res.ns_slice = s;
         } else {
-            arena.free(s);
+            unsafe { arena.free(s); }
         }
     }
     const qname = deToOwnedSlice(ctx, arena, tag_arg) catch {
-        if (res.has_ns) arena.free(res.ns_slice);
+        if (res.has_ns) unsafe { arena.free(res.ns_slice); }
         res.has_ns = false;
         return res;
     };
@@ -1003,8 +1004,8 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
     const arena = std.heap.page_allocator;
     const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
-    defer if (v.has_ns) arena.free(v.ns_slice);
-    defer if (v.qname.len > 0) arena.free(v.qname);
+    defer if (v.has_ns) unsafe { arena.free(v.ns_slice); }
+    defer if (v.qname.len > 0) unsafe { arena.free(v.qname); }
     if (!v.ok) return jsException();
 
     const has_ns = v.has_ns;
@@ -1050,7 +1051,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
         deDefineValuePropSafe(ctx, global, el, "namespaceURI", ns_val, true, true, true);
 
         const local_lower = deAsciiLowerAlloc(arena, local_slice) catch return jsException();
-        defer arena.free(local_lower);
+        defer unsafe { arena.free(local_lower); }
         const local_is_lower = std.mem.eql(u8, local_slice, local_lower);
 
         if (!is_html_ns || has_prefix || !local_is_lower) {
@@ -1206,8 +1207,8 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
     const arena = std.heap.page_allocator;
     const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
-    defer if (v.has_ns) arena.free(v.ns_slice);
-    defer if (v.qname.len > 0) arena.free(v.qname);
+    defer if (v.has_ns) unsafe { arena.free(v.ns_slice); }
+    defer if (v.qname.len > 0) unsafe { arena.free(v.qname); }
     if (!v.ok) return jsException();
 
     const ns_val = if (v.has_ns) jsNewString(ctx, v.ns_slice) else jsNull();
@@ -1236,10 +1237,52 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 // Section 4: adoptNode
 // ============================================================================
 
+fn deBumpCssomEpoch(ctx: *JSContext, global: JSValue) {
+    if (!deIsObj(global)) return;
+    const ep_v = JS_GetPropertyStr(ctx, global, "__capsurf_cssom_epoch");
+    let ep_n: f64 = 0.0;
+    if (deIsNum(ep_v)) {
+        * = JS_ToFloat64(ctx, &ep_n, ep_v);
+    }
+    JS_FreeValue(ctx, ep_v);
+    * = JS_SetPropertyStr(ctx, global, "__capsurf_cssom_epoch", jsFloat(ep_n + 1.0));
+}
+
 fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue, new_doc: JSValue) {
     if (!deIsObj(n)) return;
     deDefineValuePropSafe(ctx, global, n, "ownerDocument", new_doc, true, true, false);
     const nt = deGetNodeType(ctx, n);
+    if (nt == 11) {
+        const host = JS_GetPropertyStr(ctx, n, "host");
+        const has_host = jsToBool(ctx, host);
+        JS_FreeValue(ctx, host);
+        if (has_host) {
+            let eff_old = if (deIsObj(old_doc)) JS_GetPropertyStr(ctx, old_doc, "_hostDoc") else jsUndefined();
+            if (!jsToBool(ctx, eff_old)) {
+                JS_FreeValue(ctx, eff_old);
+                eff_old = JS_DupValue(ctx, old_doc);
+            }
+            let eff_new = if (deIsObj(new_doc)) JS_GetPropertyStr(ctx, new_doc, "_hostDoc") else jsUndefined();
+            if (!jsToBool(ctx, eff_new)) {
+                JS_FreeValue(ctx, eff_new);
+                eff_new = JS_DupValue(ctx, new_doc);
+            }
+            const same_doc_family = deIsObj(eff_old) && deIsObj(eff_new) && deSameObj(eff_old, eff_new);
+            if (deIsObj(eff_old) && deIsObj(eff_new) && !same_doc_family) {
+                const ass = JS_GetPropertyStr(ctx, n, "adoptedStyleSheets");
+                if (JS_IsArray(ass)) {
+                    const prev_len = deGetArrayLen(ctx, ass);
+                    * = JS_SetPropertyStr(ctx, ass, "length", jsInt(0));
+                    if (prev_len > 0) {
+                        deBumpCssomEpoch(ctx, global);
+                    }
+                }
+                JS_FreeValue(ctx, ass);
+            }
+            JS_FreeValue(ctx, eff_old);
+            JS_FreeValue(ctx, eff_new);
+        }
+    }
     if (nt == 1) {
         const attrs = JS_GetPropertyStr(ctx, n, "attributes");
         if (deIsObj(attrs)) {
@@ -1264,6 +1307,16 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
             JS_FreeValue(ctx, acb);
         }
     }
+
+    let sr = JS_GetPropertyStr(ctx, n, "_shadowRoot");
+    if (!deIsObj(sr)) {
+        JS_FreeValue(ctx, sr);
+        sr = JS_GetPropertyStr(ctx, n, "shadowRoot");
+    }
+    if (deIsObj(sr)) {
+        deAdoptSubtree(ctx, global, sr, old_doc, new_doc);
+    }
+    JS_FreeValue(ctx, sr);
 
     let kids = JS_GetPropertyStr(ctx, n, "childNodes");
     if (!deIsObj(kids)) {
@@ -1408,14 +1461,14 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
                 const s = deToOwnedSlice(ctx, arena, attr_id) catch "";
                 if (s.len > 0 || deIsStr(attr_id)) {
                     if (std.mem.eql(u8, s, target_id)) matched = true;
-                    arena.free(s);
+                    unsafe { arena.free(s); }
                 }
             } else if (jsIsUndefined(attr_id)) {
                 const kid = JS_GetPropertyStr(ctx, k, "id");
                 if (deIsStr(kid)) {
                     const ks = deToOwnedSlice(ctx, arena, kid) catch "";
                     if (std.mem.eql(u8, ks, target_id)) matched = true;
-                    arena.free(ks);
+                    unsafe { arena.free(ks); }
                 }
                 JS_FreeValue(ctx, kid);
             }
@@ -1425,7 +1478,7 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
             if (deIsStr(kid)) {
                 const ks = deToOwnedSlice(ctx, arena, kid) catch "";
                 if (std.mem.eql(u8, ks, target_id)) matched = true;
-                arena.free(ks);
+                unsafe { arena.free(ks); }
             }
             JS_FreeValue(ctx, kid);
         }
@@ -1448,7 +1501,7 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
 
     const arena = std.heap.page_allocator;
     const id_str = deToOwnedSlice(ctx, arena, id_arg) catch return jsException();
-    defer arena.free(id_str);
+    defer unsafe { arena.free(id_str); }
 
     let raw = jsNull();
     if (deIsJsDocument(ctx, this_val) || deHasTruthyProp(ctx, this_val, "_capsurfIdDirty")) {
@@ -1559,7 +1612,7 @@ fn deIsSimpleIdSelector(sel: []const u8): ([]const u8)? {
         sel_str = deToOwnedSlice(ctx, arena, sel_arg) catch return jsException();
         has_sel = true;
     }
-    defer if (has_sel) arena.free(sel_str);
+    defer if (has_sel) unsafe { arena.free(sel_str); }
 
     if (has_sel && !deCheckDirSelector(ctx, sel_str)) return jsException();
 
@@ -1688,7 +1741,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
         sel_str = deToOwnedSlice(ctx, arena, sel_arg) catch return jsException();
         has_sel = true;
     }
-    defer if (has_sel) arena.free(sel_str);
+    defer if (has_sel) unsafe { arena.free(sel_str); }
 
     if (has_sel && !deCheckDirSelector(ctx, sel_str)) return jsException();
 
@@ -1900,7 +1953,7 @@ fn deFlushWrittenQueue(ctx: *JSContext, global: JSValue, state: JSValue) {
     const arena = std.heap.page_allocator;
     const kind_s = deToOwnedSlice(ctx, arena, kind_v) catch "";
     JS_FreeValue(ctx, kind_v);
-    defer if (kind_s.len > 0) arena.free(kind_s);
+    defer if (kind_s.len > 0) unsafe { arena.free(kind_s); }
 
     const is_ext = std.mem.eql(u8, kind_s, "external");
     const is_inl = std.mem.eql(u8, kind_s, "inline");
@@ -2093,7 +2146,7 @@ fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, mar
         JS_FreeValue(ctx, kind_v);
         const is_inl = std.mem.eql(u8, kind_s, "inline");
         const is_ext = std.mem.eql(u8, kind_s, "external");
-        if (kind_s.len > 0) arena.free(kind_s);
+        if (kind_s.len > 0) unsafe { arena.free(kind_s); }
 
         if (is_inl && deGetArrayLen(ctx, queue) == 0) {
             const code = JS_GetPropertyStr(ctx, item, "code");
@@ -2155,8 +2208,7 @@ fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, mar
 }
 
 fn deStripScriptsAlloc(alloc: std.mem.Allocator, markup: []const u8): []u8! {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let pos: usize = 0;
     while (pos < markup.len) {
         let open_pos: usize? = null;
@@ -2171,14 +2223,14 @@ fn deStripScriptsAlloc(alloc: std.mem.Allocator, markup: []const u8): []u8! {
             }
         }
         if (open_pos == null) {
-            out.appendSlice(alloc, markup[pos..markup.len])?;
+            out.appendSlice(markup[pos..markup.len])?;
             break;
         }
         const op = open_pos.?;
         let gt_pos = op + 7;
         while (gt_pos < markup.len && markup[gt_pos] != '>') : (gt_pos += 1) {}
         if (gt_pos >= markup.len) {
-            out.appendSlice(alloc, markup[pos..markup.len])?;
+            out.appendSlice(markup[pos..markup.len])?;
             break;
         }
         let close_pos: usize? = null;
@@ -2190,13 +2242,13 @@ fn deStripScriptsAlloc(alloc: std.mem.Allocator, markup: []const u8): []u8! {
             }
         }
         if (close_pos == null) {
-            out.appendSlice(alloc, markup[pos..markup.len])?;
+            out.appendSlice(markup[pos..markup.len])?;
             break;
         }
-        out.appendSlice(alloc, markup[pos..op])?;
+        out.appendSlice(markup[pos..op])?;
         pos = close_pos.? + 9;
     }
-    return out.toOwnedSlice(alloc);
+    return out.toOwnedSlice();
 }
 
 fn deApplyBodyOpenAttrs(ctx: *JSContext, doc: JSValue, markup: []const u8) {
@@ -2552,6 +2604,40 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
     return false;
 }
 
+fn deIsHeadMetadataNode(ctx: *JSContext, arena: std.mem.Allocator, node: JSValue): bool {
+    const nt = deGetNodeType(ctx, node);
+    if (nt == 8) return true; // Comment
+    if (nt == 3) {
+        const tv = JS_GetPropertyStr(ctx, node, "nodeValue");
+        defer JS_FreeValue(ctx, tv);
+        if (jsIsNull(tv) || jsIsUndefined(tv)) return true;
+        const ts = deToOwnedSlice(ctx, arena, tv) catch return false;
+        defer unsafe { arena.free(ts); }
+        for (c of ts) {
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) return false;
+        }
+        return true;
+    }
+    if (nt != 1) return false;
+    const tn = JS_GetPropertyStr(ctx, node, "tagName");
+    defer JS_FreeValue(ctx, tn);
+    const ts = deToOwnedSlice(ctx, arena, tn) catch return false;
+    defer unsafe { arena.free(ts); }
+    return std.ascii.eqlIgnoreCase(ts, "style") ||
+        std.ascii.eqlIgnoreCase(ts, "meta") ||
+        std.ascii.eqlIgnoreCase(ts, "link") ||
+        std.ascii.eqlIgnoreCase(ts, "title") ||
+        std.ascii.eqlIgnoreCase(ts, "base") ||
+        std.ascii.eqlIgnoreCase(ts, "template");
+}
+
+fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
+    if (!deIsObj(body)) return false;
+    const fec = JS_GetPropertyStr(ctx, body, "firstElementChild");
+    defer JS_FreeValue(ctx, fec);
+    return deIsObj(fec);
+}
+
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (deIsDynamicMarkupBlocked(ctx)) {
@@ -2561,8 +2647,7 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
     const state = unsafe { func_data[1] };
 
     const arena = std.heap.page_allocator;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(arena);
+    let buf = OwnedBytes.init(arena);
 
     let was_buffering = false;
     if (deIsObj(this_val)) {
@@ -2571,12 +2656,12 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
             const prev = deToOwnedSlice(ctx, arena, pending_val) catch "";
             if (prev.len > 0) {
                 was_buffering = true;
-                buf.appendSlice(arena, prev) catch {
-                    arena.free(prev);
+                buf.appendSlice(prev) catch {
+                    unsafe { arena.free(prev); }
                     JS_FreeValue(ctx, pending_val);
                     return jsException();
                 };
-                arena.free(prev);
+                unsafe { arena.free(prev); }
             }
         }
         JS_FreeValue(ctx, pending_val);
@@ -2585,11 +2670,11 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
         const part = deToOwnedSlice(ctx, arena, unsafe { argv[i] }) catch return jsException();
-        buf.appendSlice(arena, part) catch {
-            arena.free(part);
+        buf.appendSlice(part) catch {
+            unsafe { arena.free(part); }
             return jsException();
         };
-        arena.free(part);
+        unsafe { arena.free(part); }
     }
     const markup = buf.items;
 
@@ -2605,7 +2690,7 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
 
     const had_scripts = deEnqueueWrittenScripts(ctx, global, state, markup);
     const non_script = if (had_scripts) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;
-    defer if (had_scripts) arena.free(non_script);
+    defer if (had_scripts) unsafe { arena.free(non_script); }
 
     if (non_script.len > 0) {
         deApplyBodyOpenAttrs(ctx, this_val, non_script);
@@ -2622,6 +2707,17 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
                 JS_FreeValue(ctx, div_s);
                 if (deIsObj(temp)) {
                     * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, non_script));
+                    const head = JS_GetPropertyStr(ctx, this_val, "head");
+                    defer JS_FreeValue(ctx, head);
+                    const body = JS_GetPropertyStr(ctx, this_val, "body");
+                    defer JS_FreeValue(ctx, body);
+                    let in_reopen_head = deHasTruthyProp(ctx, this_val, "_reopened") &&
+                        deIsObj(head) && deIsObj(body) &&
+                        deSameObj(host, body) && !deSameObj(head, body) &&
+                        jsIsNull(before) && !deBodyHasElementChild(ctx, body);
+                    const head_ac = if (in_reopen_head) JS_GetPropertyStr(ctx, head, "appendChild") else jsUndefined();
+                    defer JS_FreeValue(ctx, head_ac);
+                    let inserted_into_head = false;
                     const ib = JS_GetPropertyStr(ctx, host, "insertBefore");
                     const ac = JS_GetPropertyStr(ctx, host, "appendChild");
                     const rm = JS_GetPropertyStr(ctx, temp, "removeChild");
@@ -2636,14 +2732,24 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
                             let rargs: [1]JSValue = [fc];
                             JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, rm, temp, 1, &rargs)));
                         }
-                        if (JS_IsFunction(ctx, ib)) {
-                            let iargs: [2]JSValue = [fc, before];
-                            JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ib, host, 2, &iargs)));
-                        } else if (JS_IsFunction(ctx, ac)) {
-                            let aargs: [1]JSValue = [fc];
-                            JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, host, 1, &aargs)));
+                        if (in_reopen_head && JS_IsFunction(ctx, head_ac) && deIsHeadMetadataNode(ctx, arena, fc)) {
+                            let hargs: [1]JSValue = [fc];
+                            JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, head_ac, head, 1, &hargs)));
+                            inserted_into_head = true;
+                        } else {
+                            if (in_reopen_head) in_reopen_head = false;
+                            if (JS_IsFunction(ctx, ib)) {
+                                let iargs: [2]JSValue = [fc, before];
+                                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ib, host, 2, &iargs)));
+                            } else if (JS_IsFunction(ctx, ac)) {
+                                let aargs: [1]JSValue = [fc];
+                                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, host, 1, &aargs)));
+                            }
                         }
                         JS_FreeValue(ctx, fc);
+                    }
+                    if (inserted_into_head && deIsObj(this_val)) {
+                        * = JS_SetPropertyStr(ctx, this_val, "_capsurfIdDirty", jsBool(true));
                     }
                     JS_FreeValue(ctx, ib);
                     JS_FreeValue(ctx, ac);
@@ -2659,18 +2765,17 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
 
 @c fn qjs_de_doc_writeln(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const arena = std.heap.page_allocator;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(arena);
+    let buf = OwnedBytes.init(arena);
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
         const part = deToOwnedSlice(ctx, arena, unsafe { argv[i] }) catch return jsException();
-        buf.appendSlice(arena, part) catch {
-            arena.free(part);
+        buf.appendSlice(part) catch {
+            unsafe { arena.free(part); }
             return jsException();
         };
-        arena.free(part);
+        unsafe { arena.free(part); }
     }
-    buf.append(arena, '\n') catch return jsException();
+    buf.appendByte('\n') catch return jsException();
     const w_fn = JS_GetPropertyStr(ctx, this_val, "write");
     defer JS_FreeValue(ctx, w_fn);
     if (!JS_IsFunction(ctx, w_fn)) return jsUndefined();
@@ -2734,7 +2839,7 @@ fn deWriteBufNeedsMore(buf: []const u8, already_buffering: bool): bool {
                 const arena = std.heap.page_allocator;
                 const fid_s = deToOwnedSlice(ctx, arena, fid) catch "";
                 const fid_js = jsNewString(ctx, fid_s);
-                if (fid_s.len > 0) arena.free(fid_s);
+                if (fid_s.len > 0) unsafe { arena.free(fid_s); }
                 deArrayPush(ctx, arr, fid_js);
                 JS_FreeValue(ctx, fid_js);
                 JS_FreeValue(ctx, arr);
@@ -2770,11 +2875,11 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const name = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(name);
+    defer unsafe { arena.free(name); }
 
     if (deIsInvalidAttrName(name)) {
         const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttribute' on 'Document': The string provided ('{s}') is not a valid attribute name.", .{name}) catch return jsException();
-        defer arena.free(msg);
+        defer unsafe { arena.free(msg); }
         const ex = deThrowDomEx(ctx, msg, "InvalidCharacterError");
         const exc = JS_GetException(ctx);
         if (deIsObj(exc)) {
@@ -2790,14 +2895,14 @@ fn deIsInvalidAttrName(name: []const u8): bool {
             const cts = deToOwnedSlice(ctx, arena, ct) catch return jsException();
             const lower = deAsciiLowerAlloc(arena, cts) catch return jsException();
             is_html_doc = std.mem.eql(u8, lower, "text/html");
-            arena.free(lower);
-            arena.free(cts);
+            unsafe { arena.free(lower); }
+            unsafe { arena.free(cts); }
         }
         JS_FreeValue(ctx, ct);
     }
 
     const final_name = if (is_html_doc) (deAsciiLowerAlloc(arena, name) catch return jsException()) else name;
-    defer if (is_html_doc) arena.free(final_name);
+    defer if (is_html_doc) unsafe { arena.free(final_name); }
 
     const ctor = deGetGlobalOrFallback(ctx, global, "Attr");
     defer JS_FreeValue(ctx, ctor);
@@ -2823,7 +2928,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 
     const arena = std.heap.page_allocator;
     const qn = deToOwnedSlice(ctx, arena, qn_arg) catch return jsException();
-    defer arena.free(qn);
+    defer unsafe { arena.free(qn); }
 
     let ns_js = jsNull();
     let ns_slice: []u8 = de_empty_u8[0..0];
@@ -2833,7 +2938,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
         has_ns = true;
         ns_js = jsNewString(ctx, ns_slice);
     }
-    defer if (has_ns) arena.free(ns_slice);
+    defer if (has_ns) unsafe { arena.free(ns_slice); }
     defer JS_FreeValue(ctx, ns_js);
 
     const colon_opt = deIndexOfByte(qn, ':');
@@ -2844,7 +2949,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     if (has_prefix) {
         if (!deIsValidNamespacePrefix(prefix_slice) || deIsInvalidAttrName(local_slice) || deIndexOfByte(local_slice, ':') != null) {
             const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttributeNS' on 'Document': '{s}' is not a valid qualified name.", .{qn}) catch return jsException();
-            defer arena.free(msg);
+            defer unsafe { arena.free(msg); }
             * = deThrowDomEx(ctx, msg, "InvalidCharacterError");
             const exc = JS_GetException(ctx);
             if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(5), false, true, false);
@@ -2853,7 +2958,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     } else {
         if (deIsInvalidAttrName(qn)) {
             const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttributeNS' on 'Document': '{s}' is not a valid attribute name.", .{qn}) catch return jsException();
-            defer arena.free(msg);
+            defer unsafe { arena.free(msg); }
             * = deThrowDomEx(ctx, msg, "InvalidCharacterError");
             const exc = JS_GetException(ctx);
             if (deIsObj(exc)) deDefineValuePropSafe(ctx, global, exc, "code", jsInt(5), false, true, false);
@@ -3018,7 +3123,7 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
             const arena = std.heap.page_allocator;
             const s = deToOwnedSlice(ctx, arena, n) catch "";
             const s_js = jsNewString(ctx, s);
-            if (s.len > 0) arena.free(s);
+            if (s.len > 0) unsafe { arena.free(s); }
             let targs: [1]JSValue = [s_js];
             if (JS_IsFunction(ctx, ctn)) {
                 node = deClearException(ctx, JS_Call(ctx, ctn, gdoc, 1, &targs));
@@ -3399,7 +3504,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 
     const arena = std.heap.page_allocator;
     const k = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(k);
+    defer unsafe { arena.free(k); }
 
     const id_s = jsNewString(ctx, "id");
     const name_s = jsNewString(ctx, "name");
@@ -3418,7 +3523,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
             if (deIsStr(v1)) {
                 const s1 = deToOwnedSlice(ctx, arena, v1) catch "";
                 if (std.mem.eql(u8, s1, k)) m = true;
-                arena.free(s1);
+                unsafe { arena.free(s1); }
             }
             JS_FreeValue(ctx, v1);
             if (!m) {
@@ -3442,7 +3547,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
                     if (deIsStr(v2)) {
                         const s2 = deToOwnedSlice(ctx, arena, v2) catch "";
                         if (std.mem.eql(u8, s2, k)) m = true;
-                        arena.free(s2);
+                        unsafe { arena.free(s2); }
                     }
                     JS_FreeValue(ctx, v2);
                 }
@@ -3501,7 +3606,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     if (deIsStr(prop)) {
         const arena = std.heap.page_allocator;
         const pstr = deToOwnedSlice(ctx, arena, prop) catch return jsException();
-        defer arena.free(pstr);
+        defer unsafe { arena.free(pstr); }
 
         if (std.mem.eql(u8, pstr, "length")) {
             const qsa = JS_GetPropertyStr(ctx, doc_ref, "querySelectorAll");
@@ -3645,7 +3750,7 @@ fn deMatchElemTag(ctx: *JSContext, el: JSValue, tag: []const u8): bool {
     if (!deIsStr(tn)) return false;
     const arena = std.heap.page_allocator;
     const s = deToOwnedSlice(ctx, arena, tn) catch return false;
-    defer arena.free(s);
+    defer unsafe { arena.free(s); }
     return deAsciiEqlIgnoreCase(s, tag);
 }
 
@@ -3787,7 +3892,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     const arena = std.heap.page_allocator;
     const s = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
     const s_js = jsNewString(ctx, s);
-    arena.free(s);
+    unsafe { arena.free(s); }
     * = JS_SetPropertyStr(ctx, state, "title", JS_DupValue(ctx, s_js));
     if (JS_IsFunction(ctx, orig_set)) {
         let sargs: [1]JSValue = [s_js];
@@ -3860,7 +3965,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
     if (!deIsStr(v)) return false;
     const arena = std.heap.page_allocator;
     const s = deToOwnedSlice(ctx, arena, v) catch return false;
-    defer arena.free(s);
+    defer unsafe { arena.free(s); }
     return s.len > 0 && !std.mem.eql(u8, s, "about:blank");
 }
 
@@ -3944,7 +4049,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
             const arena = std.heap.page_allocator;
             const s = deToOwnedSlice(ctx, arena, v) catch return jsException();
             * = JS_SetPropertyStr(ctx, this_val, field.ptr, jsNewString(ctx, s));
-            arena.free(s);
+            unsafe { arena.free(s); }
         }
     }
     return jsUndefined();
@@ -4091,7 +4196,7 @@ fn deGetDocUrlAlloc(ctx: *JSContext, alloc: std.mem.Allocator, global: JSValue, 
     }
     JS_FreeValue(ctx, gtloc);
 
-    const fb = alloc.alloc(u8, 11)?;
+    const fb = unsafe { alloc.alloc(u8, 11) }?;
     @memcpy(fb, "about:blank");
     return fb;
 }
@@ -4106,7 +4211,7 @@ fn deGetDocUrlAlloc(ctx: *JSContext, alloc: std.mem.Allocator, global: JSValue, 
 
     const arena = std.heap.page_allocator;
     const doc_url = deGetDocUrlAlloc(ctx, arena, global, this_val) catch return jsException();
-    defer arena.free(doc_url);
+    defer unsafe { arena.free(doc_url); }
 
     const gt = JS_GetGlobalObject(ctx);
     const get_fn = JS_GetPropertyStr(ctx, gt, "__capsurf_get_cookie_header");
@@ -4122,7 +4227,7 @@ fn deGetDocUrlAlloc(ctx: *JSContext, alloc: std.mem.Allocator, global: JSValue, 
             const hs = deToOwnedSlice(ctx, arena, hdr) catch return jsException();
             JS_FreeValue(ctx, hdr);
             const r = jsNewString(ctx, hs);
-            arena.free(hs);
+            unsafe { arena.free(hs); }
             return r;
         }
         JS_FreeValue(ctx, hdr);
@@ -4154,18 +4259,18 @@ fn deHasCookieControlChars(s: []const u8): bool {
     const v = deGetArg(argc, argv, 0);
     const arena = std.heap.page_allocator;
     const raw: []u8 = if (jsIsUndefined(v)) blk: {
-        const tmp = arena.alloc(u8, 9) catch return jsException();
+        const tmp = unsafe { arena.alloc(u8, 9) } catch return jsException();
         @memcpy(tmp, "undefined");
         break :blk tmp;
     } else (deToOwnedSlice(ctx, arena, v) catch return jsException());
-    defer arena.free(raw);
+    defer unsafe { arena.free(raw); }
 
     if (deHasCookieControlChars(raw)) return jsUndefined();
     const str = deTrimAscii(raw);
     if (str.len == 0) return jsUndefined();
 
     const doc_url = deGetDocUrlAlloc(ctx, arena, global, this_val) catch return jsException();
-    defer arena.free(doc_url);
+    defer unsafe { arena.free(doc_url); }
 
     const gt = JS_GetGlobalObject(ctx);
     const set_fn = JS_GetPropertyStr(ctx, gt, "__capsurf_set_cookie");
@@ -4240,10 +4345,9 @@ fn deHasCookieControlChars(s: []const u8): bool {
         const cur_v = JS_GetPropertyStr(ctx, state, "docCookie");
         const cur_s = deToOwnedSlice(ctx, arena, cur_v) catch "";
         JS_FreeValue(ctx, cur_v);
-        defer if (cur_s.len > 0) arena.free(cur_s);
+        defer if (cur_s.len > 0) unsafe { arena.free(cur_s); }
 
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        defer out.deinit(arena);
+        let out = OwnedBytes.init(arena);
         if (cur_s.len > 0) {
             let cp: usize = 0;
             while (cp < cur_s.len) {
@@ -4254,17 +4358,17 @@ fn deHasCookieControlChars(s: []const u8): bool {
                 const entry = cur_s[cp..nsep];
                 const match_k = entry.len > k.len && std.mem.eql(u8, entry[0..k.len], k) && entry[k.len] == '=';
                 if (!match_k && entry.len > 0) {
-                    if (out.items.len > 0) out.appendSlice(arena, "; ") catch return jsException();
-                    out.appendSlice(arena, entry) catch return jsException();
+                    if (out.items.len > 0) out.appendSlice("; ") catch return jsException();
+                    out.appendSlice(entry) catch return jsException();
                 }
                 cp = if (nsep + 2 <= cur_s.len) nsep + 2 else cur_s.len;
             }
         }
         if (!expired) {
-            if (out.items.len > 0) out.appendSlice(arena, "; ") catch return jsException();
-            out.appendSlice(arena, k) catch return jsException();
-            out.append(arena, '=') catch return jsException();
-            out.appendSlice(arena, val) catch return jsException();
+            if (out.items.len > 0) out.appendSlice("; ") catch return jsException();
+            out.appendSlice(k) catch return jsException();
+            out.appendByte('=') catch return jsException();
+            out.appendSlice(val) catch return jsException();
         }
         * = JS_SetPropertyStr(ctx, state, "docCookie", jsNewString(ctx, out.items));
     }
@@ -4740,7 +4844,7 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     const root = unsafe { func_data[1] };
     const arena = std.heap.page_allocator;
     const target_id = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
-    defer arena.free(target_id);
+    defer unsafe { arena.free(target_id); }
     const start = if (deIsObj(root)) root else this_val;
     const raw = deFindLightElementById(ctx, global, start, target_id);
     if (deIsObj(raw)) {
@@ -4967,10 +5071,10 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             ns_slice = s;
             has_ns = true;
         } else {
-            arena.free(s);
+            unsafe { arena.free(s); }
         }
     }
-    defer if (has_ns) arena.free(ns_slice);
+    defer if (has_ns) unsafe { arena.free(ns_slice); }
 
     let qn_s: []u8 = de_empty_u8[0..0];
     let has_qn = false;
@@ -4980,10 +5084,10 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             qn_s = s;
             has_qn = true;
         } else {
-            arena.free(s);
+            unsafe { arena.free(s); }
         }
     }
-    defer if (has_qn) arena.free(qn_s);
+    defer if (has_qn) unsafe { arena.free(qn_s); }
 
     let doc = jsUndefined();
     if (JS_IsFunction(ctx, create_html_doc)) {
@@ -5139,11 +5243,11 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     const sid_v = deGetArg(argc, argv, 2);
 
     const qn_s = deToOwnedSlice(ctx, arena, qn_v) catch return jsException();
-    defer if (qn_s.len > 0) arena.free(qn_s);
+    defer if (qn_s.len > 0) unsafe { arena.free(qn_s); }
     const pid_s = deToOwnedSlice(ctx, arena, pid_v) catch return jsException();
-    defer if (pid_s.len > 0) arena.free(pid_s);
+    defer if (pid_s.len > 0) unsafe { arena.free(pid_s); }
     const sid_s = deToOwnedSlice(ctx, arena, sid_v) catch return jsException();
-    defer if (sid_s.len > 0) arena.free(sid_s);
+    defer if (sid_s.len > 0) unsafe { arena.free(sid_s); }
 
     for (ch of qn_s) {
         if (ch == 0 || ch == '>' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == 0x0c) {
@@ -5289,7 +5393,7 @@ fn deMarkObjMembers(ctx: *JSContext, global: JSValue, visited: JSValue, mark_fn:
             std.mem.eql(u8, k, "prototype") ||
             std.mem.eql(u8, k, "__proto__") ||
             deStartsWith(k, "__capsurf_")) {
-            arena.free(k);
+            unsafe { arena.free(k); }
             JS_FreeValue(ctx, k_js);
             continue;
         }
@@ -5334,7 +5438,7 @@ fn deMarkObjMembers(ctx: *JSContext, global: JSValue, visited: JSValue, mark_fn:
                         let margs: [2]JSValue = [getter, gn_js];
                         JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, mark_fn, jsUndefined(), 2, &margs)));
                         JS_FreeValue(ctx, gn_js);
-                        arena.free(gname);
+                        unsafe { arena.free(gname); }
                     }
                 }
             }
@@ -5356,14 +5460,14 @@ fn deMarkObjMembers(ctx: *JSContext, global: JSValue, visited: JSValue, mark_fn:
                         let margs: [2]JSValue = [setter, sn_js];
                         JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, mark_fn, jsUndefined(), 2, &margs)));
                         JS_FreeValue(ctx, sn_js);
-                        arena.free(sname);
+                        unsafe { arena.free(sname); }
                     }
                 }
             }
             JS_FreeValue(ctx, setter);
         }
         JS_FreeValue(ctx, desc);
-        arena.free(k);
+        unsafe { arena.free(k); }
         JS_FreeValue(ctx, k_js);
     }
 }

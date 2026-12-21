@@ -2,6 +2,7 @@
 // CapSurf Multi-Frame / IFrame Isolation & CDP Frame Management
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/frames.ts
 
+import { OwnedBytes } from "cap:col";
 import { isIpHost, isPublicSuffix, siteKey } from "../net/public_suffix.cp";
 
 pub const MAX_IFRAME_DEPTH: usize = 8;
@@ -176,19 +177,19 @@ let g_frame_seq: u64 = 1;
 let g_loader_seq: u64 = 1;
 
 pub fn mintFrameId(): []const u8 {
-    let buf: [48]u8 = undefined;
     const n = g_frame_seq;
     g_frame_seq += 1;
-    const s = std.fmt.bufPrint(buf[0..], "capsurf-frame-{d:0>4}", .{ n }) catch "capsurf-frame-0001";
-    return std.heap.c_allocator.dupe(u8, s) catch "capsurf-frame-0001";
+    let out = OwnedBytes.init(std.heap.c_allocator);
+    out.appendFmt("capsurf-frame-{d:0>4}", .{ n }) catch return "capsurf-frame-0001";
+    return out.toOwnedSlice() catch "capsurf-frame-0001";
 }
 
 pub fn mintLoaderId(): []const u8 {
-    let buf: [48]u8 = undefined;
     const n = g_loader_seq;
     g_loader_seq += 1;
-    const s = std.fmt.bufPrint(buf[0..], "capsurf-loader-{d:0>4}", .{ n }) catch "capsurf-loader-0001";
-    return std.heap.c_allocator.dupe(u8, s) catch "capsurf-loader-0001";
+    let out = OwnedBytes.init(std.heap.c_allocator);
+    out.appendFmt("capsurf-loader-{d:0>4}", .{ n }) catch return "capsurf-loader-0001";
+    return out.toOwnedSlice() catch "capsurf-loader-0001";
 }
 
 pub fn matchesAboutBlank(url: []const u8): bool {
@@ -212,9 +213,9 @@ pub fn originOf(url: []const u8): []const u8 {
         const authority = rest[0..end];
         if (at_idx := std.mem.indexOfScalar(u8, authority, '@')) {
             const host_with_port = authority[at_idx + 1 ..];
-            let buf: [256]u8 = undefined;
-            const s = std.fmt.bufPrint(buf[0..], "{s}{s}", .{ proto, host_with_port }) catch "://";
-            return std.heap.c_allocator.dupe(u8, s) catch "://";
+            let out = OwnedBytes.init(std.heap.c_allocator);
+            out.appendFmt("{s}{s}", .{ proto, host_with_port }) catch return "://";
+            return out.toOwnedSlice() catch "://";
         }
         return url[0 .. p_idx + 3 + end];
     }
@@ -346,9 +347,14 @@ pub fn frameOriginOf(frame: *const FrameState): FrameOrigin {
     const reg_domain = domainAndRegistryOf(serialized);
     const site_domain = if (reg_domain.len > 0) reg_domain else hostname;
 
-    let site_buf: [256]u8 = undefined;
-    const site_str = std.fmt.bufPrint(site_buf[0..], "{s}//{s}", .{ proto, site_domain }) catch serialized;
-    const site_dupe = std.heap.c_allocator.dupe(u8, site_str) catch site_str;
+    let site_owned = OwnedBytes.init(std.heap.c_allocator);
+    site_owned.appendFmt("{s}//{s}", .{ proto, site_domain }) catch return FrameOrigin{
+        serialized: serialized,
+        trustworthy: is_trustworthy,
+        localhost: is_lh,
+        site: serialized,
+    };
+    const site_dupe = site_owned.toOwnedSlice() catch serialized;
 
     return FrameOrigin{
         serialized: serialized,
@@ -469,9 +475,13 @@ pub fn frameContextOf(frame: *const FrameState, all_frames: []const FrameState):
 }
 
 pub fn opaqueCommittedOrigin(frame: *const FrameState): CommittedOrigin {
-    let buf: [128]u8 = undefined;
-    const s = std.fmt.bufPrint(buf[0..], "{s}:{s}", .{ frame.frame_id, frame.loader_id }) catch "opaque";
-    const dupe = std.heap.c_allocator.dupe(u8, s) catch "opaque";
+    let out = OwnedBytes.init(std.heap.c_allocator);
+    out.appendFmt("{s}:{s}", .{ frame.frame_id, frame.loader_id }) catch return CommittedOrigin{
+        kind: "opaque",
+        id: "opaque",
+        origin: "",
+    };
+    const dupe = out.toOwnedSlice() catch "opaque";
     return CommittedOrigin{
         kind: "opaque",
         id: dupe,

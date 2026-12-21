@@ -2,6 +2,7 @@
 // Native CP implementation for FormData & FileReader (WHATWG XHR / HTML / File API)
 
 import { Base64, standard } from "cap:encoding";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -83,7 +84,7 @@ struct FormDataEntry {
 }
 
 struct FormDataData {
-    entries: std.ArrayListUnmanaged(FormDataEntry),
+    entries: ManagedVec<FormDataEntry>,
 }
 
 struct FormDataIterData {
@@ -127,14 +128,16 @@ fn ffDupSlice(s: []const u8): ([]u8)? {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const buf = alloc.alloc(u8, s.len) catch return null;
+    // Owned byte copy stored in QuickJS opaque FormDataEntry / released via ffFreeSlice
+    const buf = unsafe { alloc.alloc(u8, s.len) } catch return null;
     @memcpy(buf, s);
     return buf;
 }
 
 fn ffFreeSlice(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        // Matches ffDupSlice / OwnedBytes.toOwnedSlice() allocation
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
@@ -187,35 +190,29 @@ fn ffHasCesu8Surrogate(s: []const u8): bool {
 fn ffSanitizeUSVSlice(s: []const u8): ([]u8)? {
     if (!ffHasCesu8Surrogate(s)) return ffDupSlice(s);
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 2 < s.len && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
+                out.appendSlice(s[i .. i + 6]) catch {
                     return null;
                 };
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
+            out.appendSlice("\xEF\xBF\xBD") catch {
                 return null;
             };
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(s[i]) catch {
             return null;
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out.toOwnedSlice() catch null;
 }
 
 fn ffToUSVSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
@@ -272,13 +269,13 @@ fn ffGetPropUSVSlice(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): ([]u8)?
 @c fn qjs_formdata_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_formdata_class_id)) {
         const data = unsafe { @as(*FormDataData, @ptrCast(ptr)) };
-        const alloc = std.heap.c_allocator;
         for (entry of data.entries.items) {
             ffFreeSlice(entry.name);
             JS_FreeValueRT(rt, entry.value);
         }
-        data.entries.deinit(alloc);
-        alloc.destroy(data);
+        data.entries.deinit();
+        // QuickJS opaque FormDataData destroyed in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -376,8 +373,6 @@ fn fdNormalizeValue(ctx: *JSContext, value: JSValue, has_filename: bool, filenam
 }
 
 fn fdAppendRaw(ctx: *JSContext, data: *FormDataData, name_val: JSValue, value_val: JSValue, has_filename: bool, filename_val: JSValue): bool {
-    const alloc = std.heap.c_allocator;
-    data.entries.ensureUnusedCapacity(alloc, 1) catch return false;
     const name_slice = ffToUSVSlice(ctx, name_val) ?? return false;
     let norm_val = jsUndefined();
     if (!fdNormalizeValue(ctx, value_val, has_filename, filename_val, &norm_val)) {
@@ -388,13 +383,15 @@ fn fdAppendRaw(ctx: *JSContext, data: *FormDataData, name_val: JSValue, value_va
         name: name_slice,
         value: norm_val,
     };
-    data.entries.appendAssumeCapacity(entry);
+    data.entries.push(entry) catch {
+        ffFreeSlice(name_slice);
+        JS_FreeValue(ctx, norm_val);
+        return false;
+    };
     return true;
 }
 
 fn fdAppendSlice(ctx: *JSContext, data: *FormDataData, name: []const u8, value_val: JSValue): bool {
-    const alloc = std.heap.c_allocator;
-    data.entries.ensureUnusedCapacity(alloc, 1) catch return false;
     const name_slice = ffDupSlice(name) ?? return false;
     let norm_val = jsUndefined();
     if (!fdNormalizeValue(ctx, value_val, false, jsUndefined(), &norm_val)) {
@@ -405,7 +402,11 @@ fn fdAppendSlice(ctx: *JSContext, data: *FormDataData, name: []const u8, value_v
         name: name_slice,
         value: norm_val,
     };
-    data.entries.appendAssumeCapacity(entry);
+    data.entries.push(entry) catch {
+        ffFreeSlice(name_slice);
+        JS_FreeValue(ctx, norm_val);
+        return false;
+    };
     return true;
 }
 
@@ -686,15 +687,13 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
                         if (ffEqAsciiIgnoreCase(ctype, "image")) {
                             const alloc = std.heap.c_allocator;
                             if (cname.len > 0) {
-                                if (px_buf := alloc.alloc(u8, cname.len + 2) catch null) {
-                                    let px = px_buf;
-                                    @memcpy(px[0..cname.len], cname);
-                                    px[cname.len] = '.';
-                                    px[cname.len + 1] = 'x';
-                                    * = fdAppendStrPair(ctx, data, px, "0");
-                                    px[cname.len + 1] = 'y';
-                                    * = fdAppendStrPair(ctx, data, px, "0");
-                                    alloc.free(px);
+                                let px = OwnedBytes.init(alloc);
+                                if ((px.appendSlice(cname) catch null) != null) {
+                                    * = px.appendSlice(".x") catch {};
+                                    * = fdAppendStrPair(ctx, data, px.asSlice(), "0");
+                                    px.truncate(cname.len + 1);
+                                    * = px.appendByte('y') catch {};
+                                    * = fdAppendStrPair(ctx, data, px.asSlice(), "0");
                                 }
                             } else {
                                 * = fdAppendStrPair(ctx, data, "x", "0");
@@ -819,15 +818,13 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
         if (ffEqAsciiIgnoreCase(stype, "image")) {
             const alloc = std.heap.c_allocator;
             if (sname.len > 0) {
-                if (px_buf := alloc.alloc(u8, sname.len + 2) catch null) {
-                    let px = px_buf;
-                    @memcpy(px[0..sname.len], sname);
-                    px[sname.len] = '.';
-                    px[sname.len + 1] = 'x';
-                    * = fdAppendStrPair(ctx, data, px, "0");
-                    px[sname.len + 1] = 'y';
-                    * = fdAppendStrPair(ctx, data, px, "0");
-                    alloc.free(px);
+                let px = OwnedBytes.init(alloc);
+                if ((px.appendSlice(sname) catch null) != null) {
+                    * = px.appendSlice(".x") catch {};
+                    * = fdAppendStrPair(ctx, data, px.asSlice(), "0");
+                    px.truncate(sname.len + 1);
+                    * = px.appendByte('y') catch {};
+                    * = fdAppendStrPair(ctx, data, px.asSlice(), "0");
                 }
             } else {
                 * = fdAppendStrPair(ctx, data, "x", "0");
@@ -853,10 +850,9 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
         if (!jsIsException(event_fd)) {
             if (eptr := JS_GetOpaque(event_fd, g_formdata_class_id)) {
                 const edata = unsafe { @as(*FormDataData, @ptrCast(eptr)) };
-                const alloc = std.heap.c_allocator;
                 for (entry of data.entries.items) {
                     if (ncopy := ffDupSlice(entry.name)) {
-                        edata.entries.append(alloc, FormDataEntry{
+                        edata.entries.push(FormDataEntry{
                             name: ncopy,
                             value: JS_DupValue(ctx, entry.value),
                         }) catch {
@@ -900,7 +896,7 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
                 data.entries.clearRetainingCapacity();
                 for (new_entry of edata.entries.items) {
                     if (ncopy := ffDupSlice(new_entry.name)) {
-                        data.entries.append(alloc, FormDataEntry{
+                        data.entries.push(FormDataEntry{
                             name: ncopy,
                             value: JS_DupValue(ctx, new_entry.value),
                         }) catch {
@@ -924,16 +920,17 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
         return webidlThrowTypeError(ctx, "Failed to construct 'FormData': Please use the 'new' operator.");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(FormDataData) catch return jsException();
+    // QuickJS opaque FormDataData allocated for GC finalizer lifetime
+    let data = unsafe { alloc.create(FormDataData) } catch return jsException();
     data.* = FormDataData{
-        entries: std.ArrayListUnmanaged(FormDataEntry).empty,
+        entries: ManagedVec<FormDataEntry>.init(alloc),
     };
 
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
     const obj = JS_NewObjectClass(ctx, g_formdata_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, proto);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     if (proto.tag == JS_TAG_OBJECT) {
@@ -993,7 +990,7 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
             write_idx += 1;
         }
     }
-    data.entries.items.len = write_idx;
+    data.entries.truncate(write_idx);
     return jsUndefined();
 }
 
@@ -1064,8 +1061,6 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
         fn_arg = unsafe { argv[2] };
     }
 
-    const alloc = std.heap.c_allocator;
-    data.entries.ensureUnusedCapacity(alloc, 1) catch return jsException();
     const n = ffToUSVSlice(ctx, name_arg) ?? return jsException();
     let norm_val = jsUndefined();
     if (!fdNormalizeValue(ctx, val_arg, has_filename, fn_arg, &norm_val)) {
@@ -1091,17 +1086,21 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
             write_idx += 1;
         }
     }
-    data.entries.items.len = write_idx;
+    data.entries.truncate(write_idx);
 
     if (idx := first_idx) {
         JS_FreeValue(ctx, data.entries.items[idx].value);
         data.entries.items[idx].value = norm_val;
         ffFreeSlice(n);
     } else {
-        data.entries.appendAssumeCapacity(FormDataEntry{
+        data.entries.push(FormDataEntry{
             name: n,
             value: norm_val,
-        });
+        }) catch {
+            ffFreeSlice(n);
+            JS_FreeValue(ctx, norm_val);
+            return jsException();
+        };
     }
     return jsUndefined();
 }
@@ -1134,7 +1133,8 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
     if (ptr := JS_GetOpaque(val, g_formdata_iter_class_id)) {
         const iter = unsafe { @as(*FormDataIterData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, iter.fd_obj);
-        std.heap.c_allocator.destroy(iter);
+        // QuickJS opaque FormDataIterData destroyed in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(iter); }
     }
 }
 
@@ -1186,7 +1186,8 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
 fn makeFormDataIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     * = webidlCheckBrand(ctx, this_val, g_formdata_class_id) ?? return jsException();
     const alloc = std.heap.c_allocator;
-    let iter = alloc.create(FormDataIterData) catch return jsException();
+    // QuickJS opaque FormDataIterData allocated for GC finalizer lifetime
+    let iter = unsafe { alloc.create(FormDataIterData) } catch return jsException();
     iter.* = FormDataIterData{
         fd_obj: JS_DupValue(ctx, this_val),
         index: 0,
@@ -1195,7 +1196,7 @@ fn makeFormDataIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_formdata_iter_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, iter.fd_obj);
-        alloc.destroy(iter);
+        unsafe { alloc.destroy(iter); }
         return obj;
     }
     unsafe { JS_SetOpaque(obj, @ptrCast(iter)); }
@@ -1232,7 +1233,8 @@ fn makeFormDataIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
         JS_FreeValueRT(rt, data.onabort);
         JS_FreeValueRT(rt, data.onerror);
         JS_FreeValueRT(rt, data.onloadend);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque FileReaderData destroyed in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1256,7 +1258,8 @@ fn makeFormDataIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
         return webidlThrowTypeError(ctx, "Failed to construct 'FileReader': Please use the 'new' operator.");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(FileReaderData) catch return jsException();
+    // QuickJS opaque FileReaderData allocated for GC finalizer lifetime
+    let data = unsafe { alloc.create(FileReaderData) } catch return jsException();
     data.* = FileReaderData{
         gen: 0,
         ready_state: 0,
@@ -1274,7 +1277,7 @@ fn makeFormDataIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_filereader_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, proto);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     if (proto.tag == JS_TAG_OBJECT) {
@@ -1584,20 +1587,17 @@ fn frDecodeTextBytes(ctx: *JSContext, bytes: []const u8, blob: JSValue, encoding
 fn frEncodeBinaryString(ctx: *JSContext, bytes: []const u8): JSValue {
     if (bytes.len == 0) return ffNewJsStr(ctx, "");
     const alloc = std.heap.c_allocator;
-    let out = alloc.alloc(u8, bytes.len * 2) catch return jsException();
-    defer alloc.free(out);
-    let pos: usize = 0;
+    let out = OwnedBytes.init(alloc);
+    out.reserve(bytes.len * 2) catch return jsException();
     for (b of bytes) {
         if (b < 0x80) {
-            out[pos] = b;
-            pos += 1;
+            out.appendByte(b) catch return jsException();
         } else {
-            out[pos] = 0xC0 | (b >> 6);
-            out[pos + 1] = 0x80 | (b & 0x3F);
-            pos += 2;
+            out.appendByte(0xC0 | (b >> 6)) catch return jsException();
+            out.appendByte(0x80 | (b & 0x3F)) catch return jsException();
         }
     }
-    return ffNewJsStr(ctx, out[0..pos]);
+    return ffNewJsStr(ctx, out.asSlice());
 }
 
 fn frEncodeDataURL(ctx: *JSContext, bytes: []const u8, blob: JSValue): JSValue {
@@ -1617,21 +1617,24 @@ fn frEncodeDataURL(ctx: *JSContext, bytes: []const u8, blob: JSValue): JSValue {
     const mid = ";base64,";
     const total_len = prefix.len + media_type.len + mid.len + b64_len;
     const alloc = std.heap.c_allocator;
-    const out = alloc.alloc(u8, total_len) catch return jsException();
-    defer alloc.free(out);
+    let out = OwnedBytes.init(alloc);
+    out.reserve(total_len) catch return jsException();
+    out.len = total_len;
+    out.items = out.buf[0..total_len];
+    let dst = out.asMutSlice();
 
     let pos: usize = 0;
-    @memcpy(out[pos..pos + prefix.len], prefix);
+    @memcpy(dst[pos..pos + prefix.len], prefix);
     pos += prefix.len;
-    @memcpy(out[pos..pos + media_type.len], media_type);
+    @memcpy(dst[pos..pos + media_type.len], media_type);
     pos += media_type.len;
-    @memcpy(out[pos..pos + mid.len], mid);
+    @memcpy(dst[pos..pos + mid.len], mid);
     pos += mid.len;
     if (bytes.len > 0) {
-        const enc_written = standard.Encoder.encode(out[pos..pos + b64_len], bytes);
+        const enc_written = standard.Encoder.encode(dst[pos..pos + b64_len], bytes);
         pos += enc_written;
     }
-    return ffNewJsStr(ctx, out[0..pos]);
+    return ffNewJsStr(ctx, dst[0..pos]);
 }
 
 @c fn qjs_fr_progress_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

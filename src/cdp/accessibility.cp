@@ -3,6 +3,7 @@
 // CDP Accessibility Domain Handler for CapSurf
 // Builds AXTree (Accessibility Tree) and handles CDP Accessibility protocol commands.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool, MAX_CDP_EVENTS } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 import { NodeId, NULL_NODE, NodeData, NodeType, Document } from "../dom/dom.cp";
@@ -733,9 +734,8 @@ pub struct AXTree {
 
     static fn appendSlottedOrFallback(
         doc: *const Document,
-        alloc: std.mem.Allocator,
         slot_id: NodeId,
-        out: *std.ArrayListUnmanaged(NodeId),
+        out: *ManagedVec<NodeId>,
         depth: usize,
     ) {
         if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
@@ -756,9 +756,9 @@ pub struct AXTree {
                 }
                 if (matches) {
                     if (lnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(lnode.tag_name, "slot")) {
-                        AXTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
+                        AXTree.appendSlottedOrFallback(doc, lc, out, depth + 1);
                     } else {
-                        out.append(alloc, lc) catch {};
+                        out.push(lc) catch {};
                     }
                     matched += 1;
                 }
@@ -770,9 +770,9 @@ pub struct AXTree {
             while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
                 const fnode = &doc.nodes.items[@as(usize, fc)];
                 if (fnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(fnode.tag_name, "slot")) {
-                    AXTree.appendSlottedOrFallback(doc, alloc, fc, out, depth + 1);
+                    AXTree.appendSlottedOrFallback(doc, fc, out, depth + 1);
                 } else {
-                    out.append(alloc, fc) catch {};
+                    out.push(fc) catch {};
                 }
                 fc = fnode.next_sibling;
             }
@@ -781,9 +781,8 @@ pub struct AXTree {
 
     static fn collectEffectiveChildren(
         doc: *const Document,
-        alloc: std.mem.Allocator,
         parent_id: NodeId,
-        out: *std.ArrayListUnmanaged(NodeId),
+        out: *ManagedVec<NodeId>,
     ) {
         const eff = AXTree.effectiveContentParent(doc, parent_id);
         if (eff == NULL_NODE || @as(usize, eff) >= doc.nodes.items.len) return;
@@ -791,9 +790,9 @@ pub struct AXTree {
         while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
             const cnode = &doc.nodes.items[@as(usize, ch)];
             if (cnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cnode.tag_name, "slot")) {
-                AXTree.appendSlottedOrFallback(doc, alloc, ch, out, 0);
+                AXTree.appendSlottedOrFallback(doc, ch, out, 0);
             } else {
-                out.append(alloc, ch) catch {};
+                out.push(ch) catch {};
             }
             ch = cnode.next_sibling;
         }
@@ -891,9 +890,8 @@ pub struct AXTree {
         }
 
         let seen_summary = false;
-        let eff_kids: std.ArrayListUnmanaged(NodeId) = .empty;
-        defer eff_kids.deinit(std.heap.page_allocator);
-        AXTree.collectEffectiveChildren(doc, std.heap.page_allocator, node_id, &eff_kids);
+        let eff_kids = ManagedVec<NodeId>.init(std.heap.page_allocator);
+        AXTree.collectEffectiveChildren(doc, node_id, &eff_kids);
         for (curr of eff_kids.items) {
             if (offset >= out.len) break;
             if (n := doc.getNode(curr)) {
@@ -1854,9 +1852,8 @@ pub struct AXTree {
             const is_closed_details = std.ascii.eqlIgnoreCase(node.tag_name, "details") && node.getAttribute("open") == null;
             const is_textarea = std.ascii.eqlIgnoreCase(node.tag_name, "textarea");
             let seen_summary = false;
-            let eff_kids: std.ArrayListUnmanaged(NodeId) = .empty;
-            defer eff_kids.deinit(std.heap.page_allocator);
-            AXTree.collectEffectiveChildren(doc, std.heap.page_allocator, dom_id, &eff_kids);
+            let eff_kids = ManagedVec<NodeId>.init(std.heap.page_allocator);
+            AXTree.collectEffectiveChildren(doc, dom_id, &eff_kids);
             for (child_id of eff_kids.items) {
                 if (c_node := doc.getNode(child_id)) {
                     let skip_child = false;
@@ -2000,20 +1997,19 @@ pub struct AXTree {
         _.has_live_state = false;
         _.styles = null;
 
-        let css_buf: ([]u8)? = null;
-        let styles_buf: ([]ComputedStyle)? = null;
+        let css_buf = OwnedBytes.init(session.allocator);
+        let styles_vec = ManagedVec<ComputedStyle>.init(session.allocator);
         defer {
             _.styles = null;
-            if (sb := styles_buf) session.allocator.free(sb);
-            if (cb := css_buf) session.allocator.free(cb);
         }
 
         if (session.has_document) {
             _.fetchLiveState(session);
 
-            css_buf = session.allocator.alloc(u8, 65536) catch null;
-            if (css_buf != null) {
-                let cb = css_buf.?;
+            if ((css_buf.reserve(65536) catch null) != null) {
+                css_buf.len = 65536;
+                css_buf.items = css_buf.buf[0..65536];
+                let cb = css_buf.asMutSlice();
                 let css_len: usize = 0;
                 let snid: usize = 0;
                 while (snid < session.doc.nodes.items.len) : (snid += 1) {
@@ -2037,8 +2033,11 @@ pub struct AXTree {
                         const rel_a = sn.getAttribute("rel") ?? "";
                         const href_a = sn.getAttribute("href") ?? "";
                         if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0 && css_len + 2 < cb.len) {
-                            if (ext_buf := (session.allocator.alloc(u8, 65536) catch null)) {
-                                defer session.allocator.free(ext_buf);
+                            let ext_buf_vec = OwnedBytes.init(session.allocator);
+                            if ((ext_buf_vec.reserve(65536) catch null) != null) {
+                                ext_buf_vec.len = 65536;
+                                ext_buf_vec.items = ext_buf_vec.buf[0..65536];
+                                const ext_buf = ext_buf_vec.asMutSlice();
                                 const ext_text = fetchExternalStylesheet(session, href_a, ext_buf);
                                 if (ext_text.len > 0) {
                                     const copy_len = @min(ext_text.len, cb.len - css_len);
@@ -2070,14 +2069,23 @@ pub struct AXTree {
                         }
                     }
                 }
-                let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
-                defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
+                // StyleSheet is a large struct; heap-allocate to avoid stack overflow
+                let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+                defer {
+                    if (sheet_ptr != null) {
+                        unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+                    }
+                }
                 if (sheet_ptr != null) {
                     sheet_ptr.?.* = StyleSheet{};
                     StyleSheet.parseInto(sheet_ptr.?, cb[0..css_len], session.viewport_width, session.dark_color_scheme);
                     const count = @max(@as(usize, 1), session.doc.nodeCount());
-                    styles_buf = session.allocator.alloc(ComputedStyle, count) catch null;
-                    if (sb := styles_buf) {
+                    if ((styles_vec.reserve(count) catch null) != null) {
+                        let si: usize = 0;
+                        while (si < count) : (si += 1) {
+                            styles_vec.push(ComputedStyle{}) catch break;
+                        }
+                        const sb = styles_vec.asMutSlice();
                         Cascade.computeStyles(&session.doc, sheet_ptr.?, sb, 16.0);
                         _.styles = sb;
                     }
@@ -2114,8 +2122,9 @@ fn findDocumentTitle(doc: *const Document): []const u8 {
 }
 
 pub fn buildAXTree(doc: *Document, out_buf: []u8): []const u8 {
-    let tree = std.heap.c_allocator.create(AXTree) catch return "{\"nodes\":[]}";
-    defer std.heap.c_allocator.destroy(tree);
+    // AXTree is a large struct; heap-allocate to avoid stack overflow
+    let tree = unsafe { std.heap.c_allocator.create(AXTree) } catch return "{\"nodes\":[]}";
+    defer { unsafe { std.heap.c_allocator.destroy(tree); } }
     tree.* = AXTree{};
 
     let doc_title = findDocumentTitle(doc);
@@ -2182,10 +2191,11 @@ pub struct AccessibilityHandler {
             return CdpResponse.ok(req.id, "{}");
         }
 
-        let builder = std.heap.c_allocator.create(AXTree) catch {
+        // AXTree is a large struct; heap-allocate to avoid stack overflow
+        let builder = unsafe { std.heap.c_allocator.create(AXTree) } catch {
             return CdpResponse.err(req.id, -32000, "Out of memory");
         };
-        defer std.heap.c_allocator.destroy(builder);
+        defer { unsafe { std.heap.c_allocator.destroy(builder); } }
         builder.* = AXTree{};
 
         builder.buildFromSession(session);
@@ -2221,9 +2231,11 @@ pub struct AccessibilityHandler {
         if (std.mem.eql(u8, req.method, "Accessibility.getFullAXTree")) {
             let full_tmp_doc_ptr: (*Document)? = null;
             defer {
-                if (td := full_tmp_doc_ptr) {
+                if (full_tmp_doc_ptr != null) {
+                    let td = full_tmp_doc_ptr.?;
                     td.deinit();
-                    std.heap.c_allocator.destroy(td);
+                    // Temporary iframe Document heap-allocated to avoid stack overflow
+                    unsafe { std.heap.c_allocator.destroy(td); }
                 }
             }
             if (req_fid := extractJsonString(req.params_raw, "frameId")) {
@@ -2256,17 +2268,18 @@ pub struct AccessibilityHandler {
                     defer session.ctx.freeValue(fdoc_val);
                     const fhtml = session.ctx.toCString(fdoc_val);
                     if (fhtml.len > 0) {
-                        if (td_init := Document.init(std.heap.c_allocator) catch null) {
-                            if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
-                                td_alloc.* = td_init;
+                        let td_opt = Document.init(std.heap.c_allocator) catch null;
+                        if (*td_init := td_opt) {
+                            // Temporary iframe Document heap-allocated to avoid stack overflow
+                            if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
+                                td_alloc.* = td_init.*;
                                 full_tmp_doc_ptr = td_alloc;
                                 td_alloc.parseHtml(fhtml) catch {};
                                 builder.* = AXTree{};
                                 const doc_title = findDocumentTitle(td_alloc);
                                 builder.buildFromDoc(td_alloc, doc_title, "", req_fid);
                             } else {
-                                let td_tmp = td_init;
-                                td_tmp.deinit();
+                                td_init.deinit();
                             }
                         }
                     }
@@ -2364,9 +2377,11 @@ pub struct AccessibilityHandler {
             let has_explicit_ref = false;
             let tmp_doc_ptr: (*Document)? = null;
             defer {
-                if (td := tmp_doc_ptr) {
+                if (tmp_doc_ptr != null) {
+                    let td = tmp_doc_ptr.?;
                     td.deinit();
-                    std.heap.c_allocator.destroy(td);
+                    // Temporary partial-tree Document heap-allocated to avoid stack overflow
+                    unsafe { std.heap.c_allocator.destroy(td); }
                 }
             }
 
@@ -2402,9 +2417,11 @@ pub struct AccessibilityHandler {
                             const tag = after_prefix[0..colon];
                             const html = after_prefix[colon + 1 ..];
                             if (html.len > 0) {
-                                if (td_init := Document.init(std.heap.c_allocator) catch null) {
-                                    if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
-                                        td_alloc.* = td_init;
+                                let td_opt = Document.init(std.heap.c_allocator) catch null;
+                                if (*td_init := td_opt) {
+                                    // Temporary partial-tree Document heap-allocated to avoid stack overflow
+                                    if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
+                                        td_alloc.* = td_init.*;
                                         tmp_doc_ptr = td_alloc;
                                         const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
                                         if (want_nid != NULL_NODE) {
@@ -2413,8 +2430,7 @@ pub struct AccessibilityHandler {
                                             target_idx = 0;
                                         }
                                     } else {
-                                        let td_tmp = td_init;
-                                        td_tmp.deinit();
+                                        td_init.deinit();
                                     }
                                 }
                             }
@@ -2461,9 +2477,11 @@ pub struct AccessibilityHandler {
                             const tag = after_prefix[0..colon];
                             const html = after_prefix[colon + 1 ..];
                             if (html.len > 0) {
-                                if (td_init := Document.init(std.heap.c_allocator) catch null) {
-                                    if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
-                                        td_alloc.* = td_init;
+                                let td_opt = Document.init(std.heap.c_allocator) catch null;
+                                if (*td_init := td_opt) {
+                                    // Temporary partial-tree Document heap-allocated to avoid stack overflow
+                                    if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
+                                        td_alloc.* = td_init.*;
                                         tmp_doc_ptr = td_alloc;
                                         const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
                                         if (want_nid != NULL_NODE) {
@@ -2472,8 +2490,7 @@ pub struct AccessibilityHandler {
                                             target_idx = 0;
                                         }
                                     } else {
-                                        let td_tmp = td_init;
-                                        td_tmp.deinit();
+                                        td_init.deinit();
                                     }
                                 }
                             }

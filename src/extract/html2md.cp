@@ -2,6 +2,7 @@
 // CapSurf HTML-to-Markdown Extractor (ported from Moli moli-html2md)
 // Converts an Arena DOM Document/NodeId subtree into clean GitHub Flavored Markdown.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 
 pub struct Html2MdOptions {
@@ -14,7 +15,7 @@ pub struct Html2MdOptions {
 
 pub struct MdWriter {
     allocator: std.mem.Allocator;
-    buf: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty;
+    buf: OwnedBytes;
     pending_newlines: u8 = 0;
     pending_space: bool = false;
     has_content: bool = false;
@@ -22,7 +23,7 @@ pub struct MdWriter {
     static fn init(allocator: std.mem.Allocator): MdWriter {
         return MdWriter{
             allocator: allocator,
-            buf: std.ArrayListUnmanaged(u8).empty,
+            buf: OwnedBytes.init(allocator),
             pending_newlines: 0,
             pending_space: false,
             has_content: false,
@@ -30,7 +31,7 @@ pub struct MdWriter {
     }
 
     fn deinit(*_) {
-        _.buf.deinit(_.allocator);
+        _.buf.deinit();
     }
 
     fn requestNewlines(*_, count: u8) {
@@ -49,7 +50,7 @@ pub struct MdWriter {
 
     fn trimTrailingLineSpaces(*_) {
         while (_.buf.items.len > 0 && (_.buf.items[_.buf.items.len - 1] == ' ' || _.buf.items[_.buf.items.len - 1] == '\t')) {
-            _.buf.items.len -= 1;
+            _.buf.truncate(_.buf.items.len - 1);
         }
     }
 
@@ -58,7 +59,7 @@ pub struct MdWriter {
             _.trimTrailingLineSpaces();
             let i: u8 = 0;
             while (i < _.pending_newlines) : (i += 1) {
-                _.buf.append(_.allocator, '\n')?;
+                _.buf.appendByte('\n')?;
             }
             _.pending_newlines = 0;
             _.pending_space = false;
@@ -70,7 +71,7 @@ pub struct MdWriter {
         if (_.pending_space && _.has_content) {
             const len = _.buf.items.len;
             if (len > 0 && _.buf.items[len - 1] != '\n' && _.buf.items[len - 1] != ' ') {
-                _.buf.append(_.allocator, ' ')?;
+                _.buf.appendByte(' ')?;
             }
         }
         _.pending_space = false;
@@ -86,7 +87,7 @@ pub struct MdWriter {
                 }
             } else {
                 _.flushPending()?;
-                _.buf.append(_.allocator, ch)?;
+                _.buf.appendByte(ch)?;
                 _.has_content = true;
             }
         }
@@ -97,7 +98,7 @@ pub struct MdWriter {
             return;
         }
         _.flushPending()?;
-        _.buf.appendSlice(_.allocator, text)?;
+        _.buf.appendSlice(text)?;
         _.has_content = true;
     }
 
@@ -117,18 +118,18 @@ pub struct MdWriter {
         }
         _.requestNewlines(before);
         _.flushBreaks()?;
-        _.buf.appendSlice(_.allocator, block)?;
+        _.buf.appendSlice(block)?;
         _.has_content = true;
         _.pending_space = false;
         _.pending_newlines = 0;
         _.requestNewlines(after);
     }
 
-    fn toOwnedTrimmed(*_): []u8! {
+    fn trimInPlace(*_) {
         _.trimTrailingLineSpaces();
         // Trim trailing newlines
         while (_.buf.items.len > 0 && _.buf.items[_.buf.items.len - 1] == '\n') {
-            _.buf.items.len -= 1;
+            _.buf.truncate(_.buf.items.len - 1);
         }
         // Trim leading whitespace
         let start: usize = 0;
@@ -139,9 +140,20 @@ pub struct MdWriter {
             while (k < remaining) : (k += 1) {
                 _.buf.items[k] = _.buf.items[start + k];
             }
-            _.buf.items.len = remaining;
+            _.buf.truncate(remaining);
         }
-        return _.buf.toOwnedSlice(_.allocator);
+    }
+
+    fn toOwnedTrimmed(*_): []u8! {
+        _.trimInPlace();
+        return _.buf.toOwnedSlice();
+    }
+
+    fn takeTrimmed(*_): OwnedBytes! {
+        _.trimInPlace();
+        const out = OwnedBytes.fromSlice(_.allocator, _.buf.asSlice())?;
+        _.buf.clear();
+        return out;
     }
 }
 
@@ -376,14 +388,14 @@ fn h2m_collectRawText(
     node_id: NodeId,
     depth: usize,
     max_depth: usize,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 )! {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth >= max_depth) {
         return;
     }
     const node = &doc.nodes.items[@as(usize, node_id)];
     if (node.node_type == NodeType.Text) {
-        out.appendSlice(allocator, node.text_content)?;
+        out.appendSlice(node.text_content)?;
         return;
     }
     if (node.node_type != NodeType.Element) {
@@ -393,7 +405,7 @@ fn h2m_collectRawText(
         return;
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "br")) {
-        out.append(allocator, '\n')?;
+        out.appendByte('\n')?;
         return;
     }
     let child = node.first_child;
@@ -403,38 +415,40 @@ fn h2m_collectRawText(
     }
 }
 
-fn h2m_appendEscapedUrl(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), url: []const u8)! {
+fn h2m_appendEscapedUrl(allocator: std.mem.Allocator, out: *OwnedBytes, url: []const u8)! {
+    * = allocator;
     let i: usize = 0;
     while (i < url.len) : (i += 1) {
         const ch = url[i];
         if (ch == '(' || ch == ')' || ch == '\\') {
-            out.append(allocator, '\\')?;
-            out.append(allocator, ch)?;
+            out.appendByte('\\')?;
+            out.appendByte(ch)?;
         } else if (ch == ' ') {
-            out.appendSlice(allocator, "%20")?;
+            out.appendSlice("%20")?;
         } else if (ch == '\t') {
-            out.appendSlice(allocator, "%09")?;
+            out.appendSlice("%09")?;
         } else if (ch == '\r') {
-            out.appendSlice(allocator, "%0D")?;
+            out.appendSlice("%0D")?;
         } else if (ch == '\n') {
-            out.appendSlice(allocator, "%0A")?;
+            out.appendSlice("%0A")?;
         } else {
-            out.append(allocator, ch)?;
+            out.appendByte(ch)?;
         }
     }
 }
 
-fn h2m_appendEscapedAlt(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), alt: []const u8)! {
+fn h2m_appendEscapedAlt(allocator: std.mem.Allocator, out: *OwnedBytes, alt: []const u8)! {
+    * = allocator;
     let i: usize = 0;
     while (i < alt.len) : (i += 1) {
         const ch = alt[i];
         if (ch == '[' || ch == ']') {
-            out.append(allocator, '\\')?;
-            out.append(allocator, ch)?;
+            out.appendByte('\\')?;
+            out.appendByte(ch)?;
         } else if (ch == '\r' || ch == '\n') {
-            out.append(allocator, ' ')?;
+            out.appendByte(' ')?;
         } else {
-            out.append(allocator, ch)?;
+            out.appendByte(ch)?;
         }
     }
 }
@@ -521,7 +535,7 @@ fn h2m_renderChildrenToOwned(
     depth: usize,
     opts: Html2MdOptions,
     list_depth: usize,
-): []u8! {
+): OwnedBytes! {
     let sub = MdWriter.init(allocator);
     defer sub.deinit();
     if (node_id != NULL_NODE && @as(usize, node_id) < doc.nodes.items.len) {
@@ -532,7 +546,7 @@ fn h2m_renderChildrenToOwned(
             child = doc.nodes.items[@as(usize, child)].next_sibling;
         }
     }
-    return sub.toOwnedTrimmed();
+    return sub.takeTrimmed();
 }
 
 fn h2m_renderWrappedInline(
@@ -545,16 +559,15 @@ fn h2m_renderWrappedInline(
     list_depth: usize,
     marker: []const u8,
 )! {
-    const inner = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
-    defer allocator.free(inner);
+    let inner_buf = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
+    const inner = inner_buf.asSlice();
     if (inner.len == 0) {
         return;
     }
-    let wrapped = std.ArrayListUnmanaged(u8).empty;
-    defer wrapped.deinit(allocator);
-    wrapped.appendSlice(allocator, marker)?;
-    wrapped.appendSlice(allocator, inner)?;
-    wrapped.appendSlice(allocator, marker)?;
+    let wrapped = OwnedBytes.init(allocator);
+    wrapped.appendSlice(marker)?;
+    wrapped.appendSlice(inner)?;
+    wrapped.appendSlice(marker)?;
     writer.writeInlineRaw(wrapped.items)?;
 }
 
@@ -593,8 +606,7 @@ fn h2m_renderSvgFallback(
         while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
             const cnode = &doc.nodes.items[@as(usize, child)];
             if (cnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cnode.tag_name, "title")) {
-                let raw = std.ArrayListUnmanaged(u8).empty;
-                defer raw.deinit(allocator);
+                let raw = OwnedBytes.init(allocator);
                 h2m_collectRawText(allocator, doc, child, depth + 1, opts.max_depth, &raw)?;
                 const trimmed = h2m_trimAscii(raw.items);
                 if (trimmed.len > 0) {
@@ -615,8 +627,7 @@ fn h2m_renderPre(
     opts: Html2MdOptions,
     writer: *MdWriter,
 )! {
-    let raw = std.ArrayListUnmanaged(u8).empty;
-    defer raw.deinit(allocator);
+    let raw = OwnedBytes.init(allocator);
     const node = &doc.nodes.items[@as(usize, node_id)];
     let child = node.first_child;
     while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
@@ -629,17 +640,16 @@ fn h2m_renderPre(
     }
 
     // Normalize CRLF/CR to LF
-    let norm = std.ArrayListUnmanaged(u8).empty;
-    defer norm.deinit(allocator);
+    let norm = OwnedBytes.init(allocator);
     let i: usize = 0;
     while (i < raw.items.len) : (i += 1) {
         if (raw.items[i] == '\r') {
-            norm.append(allocator, '\n')?;
+            norm.appendByte('\n')?;
             if (i + 1 < raw.items.len && raw.items[i + 1] == '\n') {
                 i += 1;
             }
         } else {
-            norm.append(allocator, raw.items[i])?;
+            norm.appendByte(raw.items[i])?;
         }
     }
 
@@ -669,22 +679,21 @@ fn h2m_renderPre(
         fence_len = longest + 1;
     }
 
-    let block = std.ArrayListUnmanaged(u8).empty;
-    defer block.deinit(allocator);
+    let block = OwnedBytes.init(allocator);
 
     let f: usize = 0;
     while (f < fence_len) : (f += 1) {
-        block.append(allocator, marker)?;
+        block.appendByte(marker)?;
     }
-    block.appendSlice(allocator, lang)?;
-    block.append(allocator, '\n')?;
-    block.appendSlice(allocator, code_slice)?;
+    block.appendSlice(lang)?;
+    block.appendByte('\n')?;
+    block.appendSlice(code_slice)?;
     if (code_slice.len > 0 && code_slice[code_slice.len - 1] != '\n') {
-        block.append(allocator, '\n')?;
+        block.appendByte('\n')?;
     }
     f = 0;
     while (f < fence_len) : (f += 1) {
-        block.append(allocator, marker)?;
+        block.appendByte(marker)?;
     }
 
     writer.writeBlock(block.items, 2, 2)?;
@@ -698,8 +707,7 @@ fn h2m_renderInlineCode(
     opts: Html2MdOptions,
     writer: *MdWriter,
 )! {
-    let raw = std.ArrayListUnmanaged(u8).empty;
-    defer raw.deinit(allocator);
+    let raw = OwnedBytes.init(allocator);
     const node = &doc.nodes.items[@as(usize, node_id)];
     let child = node.first_child;
     while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
@@ -711,20 +719,19 @@ fn h2m_renderInlineCode(
     }
 
     // Preserve spaces inside inline code; normalize line endings to single space
-    let norm = std.ArrayListUnmanaged(u8).empty;
-    defer norm.deinit(allocator);
+    let norm = OwnedBytes.init(allocator);
     let i: usize = 0;
     while (i < raw.items.len) : (i += 1) {
         const ch = raw.items[i];
         if (ch == '\r') {
-            norm.append(allocator, ' ')?;
+            norm.appendByte(' ')?;
             if (i + 1 < raw.items.len && raw.items[i + 1] == '\n') {
                 i += 1;
             }
         } else if (ch == '\n') {
-            norm.append(allocator, ' ')?;
+            norm.appendByte(' ')?;
         } else {
-            norm.append(allocator, ch)?;
+            norm.appendByte(ch)?;
         }
     }
 
@@ -739,22 +746,21 @@ fn h2m_renderInlineCode(
         }
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
     let f: usize = 0;
     while (f < fence_len) : (f += 1) {
-        out.append(allocator, '`')?;
+        out.appendByte('`')?;
     }
     if (needs_pad) {
-        out.append(allocator, ' ')?;
+        out.appendByte(' ')?;
     }
-    out.appendSlice(allocator, code)?;
+    out.appendSlice(code)?;
     if (needs_pad) {
-        out.append(allocator, ' ')?;
+        out.appendByte(' ')?;
     }
     f = 0;
     while (f < fence_len) : (f += 1) {
-        out.append(allocator, '`')?;
+        out.appendByte('`')?;
     }
 
     writer.writeInlineRaw(out.items)?;
@@ -769,14 +775,13 @@ fn h2m_renderBlockquote(
     writer: *MdWriter,
     list_depth: usize,
 )! {
-    const inner = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
-    defer allocator.free(inner);
+    let inner_buf = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
+    const inner = inner_buf.asSlice();
     if (inner.len == 0) {
         return;
     }
 
-    let quoted = std.ArrayListUnmanaged(u8).empty;
-    defer quoted.deinit(allocator);
+    let quoted = OwnedBytes.init(allocator);
 
     let pos: usize = 0;
     while (pos <= inner.len) {
@@ -784,13 +789,13 @@ fn h2m_renderBlockquote(
         while (nl < inner.len && inner[nl] != '\n') : (nl += 1) {}
         const line = inner[pos..nl];
         if (pos > 0) {
-            quoted.append(allocator, '\n')?;
+            quoted.appendByte('\n')?;
         }
         if (line.len == 0) {
-            quoted.append(allocator, '>')?;
+            quoted.appendByte('>')?;
         } else {
-            quoted.appendSlice(allocator, "> ")?;
-            quoted.appendSlice(allocator, line)?;
+            quoted.appendSlice("> ")?;
+            quoted.appendSlice(line)?;
         }
         if (nl >= inner.len) {
             break;
@@ -821,8 +826,7 @@ fn h2m_renderList(
         }
     }
 
-    let list_buf = std.ArrayListUnmanaged(u8).empty;
-    defer list_buf.deinit(allocator);
+    let list_buf = OwnedBytes.init(allocator);
     let item_count: usize = 0;
 
     let child = node.first_child;
@@ -830,8 +834,8 @@ fn h2m_renderList(
         const cnode = &doc.nodes.items[@as(usize, child)];
         if (cnode.node_type == NodeType.Element && !h2m_isHiddenNode(cnode)) {
             if (std.ascii.eqlIgnoreCase(cnode.tag_name, "li")) {
-                const item_body = h2m_renderChildrenToOwned(allocator, doc, child, depth + 1, opts, list_depth + 1)?;
-                defer allocator.free(item_body);
+                let item_body_buf = h2m_renderChildrenToOwned(allocator, doc, child, depth + 1, opts, list_depth + 1)?;
+                const item_body = item_body_buf.asSlice();
 
                 let marker_buf: [32]u8 = [0; 32];
                 let marker: []const u8 = "- ";
@@ -841,12 +845,12 @@ fn h2m_renderList(
                 }
 
                 if (item_count > 0) {
-                    list_buf.append(allocator, '\n')?;
+                    list_buf.appendByte('\n')?;
                 }
                 item_count += 1;
 
                 if (item_body.len == 0) {
-                    list_buf.appendSlice(allocator, h2m_trimAscii(marker))?;
+                    list_buf.appendSlice(h2m_trimAscii(marker))?;
                 } else {
                     let pos: usize = 0;
                     let first_line = true;
@@ -855,18 +859,18 @@ fn h2m_renderList(
                         while (nl < item_body.len && item_body[nl] != '\n') : (nl += 1) {}
                         const line = item_body[pos..nl];
                         if (!first_line) {
-                            list_buf.append(allocator, '\n')?;
+                            list_buf.appendByte('\n')?;
                         }
                         if (first_line) {
-                            list_buf.appendSlice(allocator, marker)?;
-                            list_buf.appendSlice(allocator, line)?;
+                            list_buf.appendSlice(marker)?;
+                            list_buf.appendSlice(line)?;
                             first_line = false;
                         } else if (line.len > 0) {
                             let sp: usize = 0;
                             while (sp < marker.len) : (sp += 1) {
-                                list_buf.append(allocator, ' ')?;
+                                list_buf.appendByte(' ')?;
                             }
-                            list_buf.appendSlice(allocator, line)?;
+                            list_buf.appendSlice(line)?;
                         }
                         if (nl >= item_body.len) {
                             break;
@@ -906,15 +910,16 @@ fn h2m_collectTableRows(
     allocator: std.mem.Allocator,
     doc: *const Document,
     table_id: NodeId,
-    rows: *std.ArrayListUnmanaged(TableRowInfo),
+    rows: *ManagedVec<TableRowInfo>,
 )! {
+    * = allocator;
     const tnode = &doc.nodes.items[@as(usize, table_id)];
     let child = tnode.first_child;
     while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
         const cnode = &doc.nodes.items[@as(usize, child)];
         if (cnode.node_type == NodeType.Element && !h2m_isHiddenNode(cnode)) {
             if (std.ascii.eqlIgnoreCase(cnode.tag_name, "tr")) {
-                rows.append(allocator, TableRowInfo{
+                rows.push(TableRowInfo{
                     node_id: child,
                     in_thead: false,
                     in_tfoot: false,
@@ -929,7 +934,7 @@ fn h2m_collectTableRows(
                 while (rchild != NULL_NODE && @as(usize, rchild) < doc.nodes.items.len) {
                     const rnode = &doc.nodes.items[@as(usize, rchild)];
                     if (rnode.node_type == NodeType.Element && !h2m_isHiddenNode(rnode) && std.ascii.eqlIgnoreCase(rnode.tag_name, "tr")) {
-                        rows.append(allocator, TableRowInfo{
+                        rows.push(TableRowInfo{
                             node_id: rchild,
                             in_thead: is_thead,
                             in_tfoot: is_tfoot,
@@ -943,22 +948,23 @@ fn h2m_collectTableRows(
     }
 }
 
-fn h2m_appendTableCellText(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), cell_text: []const u8)! {
+fn h2m_appendTableCellText(allocator: std.mem.Allocator, out: *OwnedBytes, cell_text: []const u8)! {
+    * = allocator;
     let pos: usize = 0;
     let line_idx: usize = 0;
     while (pos <= cell_text.len) {
         let nl = pos;
         while (nl < cell_text.len && cell_text[nl] != '\n') : (nl += 1) {}
         if (line_idx > 0) {
-            out.appendSlice(allocator, "<br>")?;
+            out.appendSlice("<br>")?;
         }
         const line = h2m_trimAscii(cell_text[pos..nl]);
         let i: usize = 0;
         while (i < line.len) : (i += 1) {
             if (line[i] == '|') {
-                out.appendSlice(allocator, "\\|")?;
+                out.appendSlice("\\|")?;
             } else {
-                out.append(allocator, line[i])?;
+                out.appendByte(line[i])?;
             }
         }
         line_idx += 1;
@@ -996,8 +1002,8 @@ fn h2m_renderTable(
     while (cap_child != NULL_NODE && @as(usize, cap_child) < doc.nodes.items.len) {
         const cnode = &doc.nodes.items[@as(usize, cap_child)];
         if (cnode.node_type == NodeType.Element && !h2m_isHiddenNode(cnode) && std.ascii.eqlIgnoreCase(cnode.tag_name, "caption")) {
-            const cap_text = h2m_renderChildrenToOwned(allocator, doc, cap_child, depth + 1, opts, list_depth)?;
-            defer allocator.free(cap_text);
+            let cap_buf = h2m_renderChildrenToOwned(allocator, doc, cap_child, depth + 1, opts, list_depth)?;
+            const cap_text = cap_buf.asSlice();
             if (cap_text.len > 0) {
                 writer.writeBlock(cap_text, 2, 2)?;
             }
@@ -1006,8 +1012,7 @@ fn h2m_renderTable(
         cap_child = cnode.next_sibling;
     }
 
-    let rows = std.ArrayListUnmanaged(TableRowInfo).empty;
-    defer rows.deinit(allocator);
+    let rows = ManagedVec<TableRowInfo>.init(allocator);
     h2m_collectTableRows(allocator, doc, table_id, &rows)?;
     if (rows.items.len == 0) {
         return;
@@ -1015,8 +1020,7 @@ fn h2m_renderTable(
 
     // Determine column count, separators, and whether first row is a header
     let max_cols: usize = 0;
-    let separators = std.ArrayListUnmanaged([]const u8).empty;
-    defer separators.deinit(allocator);
+    let separators = ManagedVec<[]const u8>.init(allocator);
     let has_header = false;
 
     let r_idx: usize = 0;
@@ -1036,7 +1040,7 @@ fn h2m_renderTable(
                         all_th = false;
                     }
                     if (col_count >= separators.items.len) {
-                        separators.append(allocator, h2m_tableCellSeparator(cnode))?;
+                        separators.push(h2m_tableCellSeparator(cnode))?;
                     }
                     col_count += 1;
                 }
@@ -1055,23 +1059,22 @@ fn h2m_renderTable(
         return;
     }
 
-    let table_buf = std.ArrayListUnmanaged(u8).empty;
-    defer table_buf.deinit(allocator);
+    let table_buf = OwnedBytes.init(allocator);
 
     if (!has_header) {
         // Synthesize empty header row + separator
-        table_buf.append(allocator, '|')?;
+        table_buf.appendByte('|')?;
         let c: usize = 0;
         while (c < max_cols) : (c += 1) {
-            table_buf.appendSlice(allocator, "  |")?;
+            table_buf.appendSlice("  |")?;
         }
-        table_buf.appendSlice(allocator, "\n|")?;
+        table_buf.appendSlice("\n|")?;
         c = 0;
         while (c < max_cols) : (c += 1) {
-            table_buf.append(allocator, ' ')?;
+            table_buf.appendByte(' ')?;
             const sep = if (c < separators.items.len) separators.items[c] else "---";
-            table_buf.appendSlice(allocator, sep)?;
-            table_buf.appendSlice(allocator, " |")?;
+            table_buf.appendSlice(sep)?;
+            table_buf.appendSlice(" |")?;
         }
     }
 
@@ -1080,8 +1083,7 @@ fn h2m_renderTable(
     while (r_idx < rows.items.len) : (r_idx += 1) {
         const rinfo = rows.items[r_idx];
         const rnode = &doc.nodes.items[@as(usize, rinfo.node_id)];
-        let cells = std.ArrayListUnmanaged(TableCellInfo).empty;
-        defer cells.deinit(allocator);
+        let cells = ManagedVec<TableCellInfo>.init(allocator);
 
         let cell = rnode.first_child;
         while (cell != NULL_NODE && @as(usize, cell) < doc.nodes.items.len) {
@@ -1090,7 +1092,7 @@ fn h2m_renderTable(
                 const is_th = std.ascii.eqlIgnoreCase(cnode.tag_name, "th");
                 const is_td = std.ascii.eqlIgnoreCase(cnode.tag_name, "td");
                 if (is_th || is_td) {
-                    cells.append(allocator, TableCellInfo{
+                    cells.push(TableCellInfo{
                         node_id: cell,
                         is_th: is_th,
                     })?;
@@ -1103,28 +1105,27 @@ fn h2m_renderTable(
         }
 
         if (table_buf.items.len > 0) {
-            table_buf.append(allocator, '\n')?;
+            table_buf.appendByte('\n')?;
         }
-        table_buf.append(allocator, '|')?;
+        table_buf.appendByte('|')?;
         let c: usize = 0;
         while (c < max_cols) : (c += 1) {
-            table_buf.append(allocator, ' ')?;
+            table_buf.appendByte(' ')?;
             if (c < cells.items.len) {
-                const cell_md = h2m_renderChildrenToOwned(allocator, doc, cells.items[c].node_id, depth + 2, opts, 0)?;
-                defer allocator.free(cell_md);
-                h2m_appendTableCellText(allocator, &table_buf, cell_md)?;
+                let cell_md_buf = h2m_renderChildrenToOwned(allocator, doc, cells.items[c].node_id, depth + 2, opts, 0)?;
+                h2m_appendTableCellText(allocator, &table_buf, cell_md_buf.asSlice())?;
             }
-            table_buf.appendSlice(allocator, " |")?;
+            table_buf.appendSlice(" |")?;
         }
 
         if (emitted_rows == 0 && has_header) {
-            table_buf.appendSlice(allocator, "\n|")?;
+            table_buf.appendSlice("\n|")?;
             c = 0;
             while (c < max_cols) : (c += 1) {
-                table_buf.append(allocator, ' ')?;
+                table_buf.appendByte(' ')?;
                 const sep = if (c < separators.items.len) separators.items[c] else "---";
-                table_buf.appendSlice(allocator, sep)?;
-                table_buf.appendSlice(allocator, " |")?;
+                table_buf.appendSlice(sep)?;
+                table_buf.appendSlice(" |")?;
             }
         }
         emitted_rows += 1;
@@ -1181,22 +1182,21 @@ fn h2m_convertNode(
     // Headings h1..h6
     const hlevel = h2m_headingLevel(tag);
     if (hlevel > 0) {
-        const inner = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, 0)?;
-        defer allocator.free(inner);
+        let inner_buf = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, 0)?;
+        const inner = inner_buf.asSlice();
         if (inner.len > 0) {
-            let hbuf = std.ArrayListUnmanaged(u8).empty;
-            defer hbuf.deinit(allocator);
+            let hbuf = OwnedBytes.init(allocator);
             let k: u8 = 0;
             while (k < hlevel) : (k += 1) {
-                hbuf.append(allocator, '#')?;
+                hbuf.appendByte('#')?;
             }
-            hbuf.append(allocator, ' ')?;
+            hbuf.appendByte(' ')?;
             let i: usize = 0;
             while (i < inner.len) : (i += 1) {
                 if (inner[i] == '\n' || inner[i] == '\r') {
-                    hbuf.append(allocator, ' ')?;
+                    hbuf.appendByte(' ')?;
                 } else {
-                    hbuf.append(allocator, inner[i])?;
+                    hbuf.appendByte(inner[i])?;
                 }
             }
             writer.writeBlock(hbuf.items, 2, 2)?;
@@ -1266,8 +1266,8 @@ fn h2m_convertNode(
 
     // Links
     if (std.ascii.eqlIgnoreCase(tag, "a")) {
-        const inner = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
-        defer allocator.free(inner);
+        let inner_buf = h2m_renderChildrenToOwned(allocator, doc, node_id, depth, opts, list_depth)?;
+        const inner = inner_buf.asSlice();
 
         const opt_aria = node.getAttribute("aria-label");
         const opt_title = node.getAttribute("title");
@@ -1284,13 +1284,12 @@ fn h2m_convertNode(
             if (raw_href := node.getAttribute("href")) {
                 const href = h2m_trimAscii(raw_href);
                 if (h2m_isSafeHref(href) && label.len > 0) {
-                    let link_buf = std.ArrayListUnmanaged(u8).empty;
-                    defer link_buf.deinit(allocator);
-                    link_buf.append(allocator, '[')?;
-                    link_buf.appendSlice(allocator, label)?;
-                    link_buf.appendSlice(allocator, "](")?;
+                    let link_buf = OwnedBytes.init(allocator);
+                    link_buf.appendByte('[')?;
+                    link_buf.appendSlice(label)?;
+                    link_buf.appendSlice("](")?;
                     h2m_appendEscapedUrl(allocator, &link_buf, href)?;
-                    link_buf.append(allocator, ')')?;
+                    link_buf.appendByte(')')?;
                     writer.writeInlineRaw(link_buf.items)?;
                     return;
                 }
@@ -1310,13 +1309,12 @@ fn h2m_convertNode(
         }
         const alt = h2m_getImageAlt(node);
         if (src := h2m_getImageSrc(node)) {
-            let img_buf = std.ArrayListUnmanaged(u8).empty;
-            defer img_buf.deinit(allocator);
-            img_buf.appendSlice(allocator, "![")?;
+            let img_buf = OwnedBytes.init(allocator);
+            img_buf.appendSlice("![")?;
             h2m_appendEscapedAlt(allocator, &img_buf, alt)?;
-            img_buf.appendSlice(allocator, "](")?;
+            img_buf.appendSlice("](")?;
             h2m_appendEscapedUrl(allocator, &img_buf, src)?;
-            img_buf.append(allocator, ')')?;
+            img_buf.appendByte(')')?;
             writer.writeInlineRaw(img_buf.items)?;
         } else if (alt.len > 0) {
             writer.writeInlineText(alt)?;

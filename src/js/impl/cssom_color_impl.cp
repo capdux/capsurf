@@ -4,6 +4,7 @@
 // resolveRelativeColor, normalizeCssColor and _c4 helpers).
 
 import { CssColor } from "cap:css";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -51,12 +52,14 @@ fn toLowerAscii(c: u8): u8 {
 }
 
 fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return s;
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = toLowerAscii(s[i]);
+        out.appendByte(toLowerAscii(s[i])) catch return s;
     }
-    return out;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn startsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
@@ -225,18 +228,18 @@ fn fmtNum(alloc: std.mem.Allocator, n: f64?): []const u8 {
 let empty_strs: [0][]const u8 = [];
 
 fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list : std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur : std.ArrayListUnmanaged(u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
+    let cur = OwnedBytes.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                cur.append(alloc, s[i]) catch {};
+                cur.appendByte(s[i]) catch {};
                 continue;
             }
             if (ch == quote) quote = 0;
@@ -244,13 +247,13 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (ch == '\\' && i + 1 < s.len) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             i += 1;
-            cur.append(alloc, s[i]) catch {};
+            cur.appendByte(s[i]) catch {};
             continue;
         }
         if (ch == '(') {
@@ -260,20 +263,20 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (depth == 0 && isCssWs(ch)) {
             if (cur.items.len > 0) {
-                list.append(alloc, cur.toOwnedSlice(alloc) catch "") catch {};
+                list.push(cur.toOwnedSlice() catch "") catch {};
             }
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
     if (cur.items.len > 0) {
-        list.append(alloc, cur.toOwnedSlice(alloc) catch "") catch {};
+        list.push(cur.toOwnedSlice() catch "") catch {};
     }
-    return list.toOwnedSlice(alloc) catch empty_strs[0..0];
+    return list.toOwnedSlice() catch empty_strs[0..0];
 }
 
 fn splitTopSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list : std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let i: usize = 0;
@@ -285,12 +288,12 @@ fn splitTopSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             depth -= 1;
         }
         if (depth == 0 && ch == '/') {
-            list.append(alloc, trimCss(s[start..i])) catch {};
+            list.push(trimCss(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    list.append(alloc, trimCss(s[start..])) catch {};
-    return list.toOwnedSlice(alloc) catch empty_strs[0..0];
+    list.push(trimCss(s[start..])) catch {};
+    return list.toOwnedSlice() catch empty_strs[0..0];
 }
 
 fn hasTopLevelComma(s: []const u8): bool {
@@ -309,7 +312,7 @@ fn hasTopLevelComma(s: []const u8): bool {
 
 fn splitColorCh(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
     if (std.mem.indexOfScalar(u8, s, ',') != null) {
-        let list : std.ArrayListUnmanaged([]const u8) = .empty;
+        let list = ManagedVec<[]const u8>.init(alloc);
         let start: usize = 0;
         let depth: i32 = 0;
         let i: usize = 0;
@@ -322,25 +325,25 @@ fn splitColorCh(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             }
             if (depth == 0 && ch == ',') {
                 const part = trimCss(s[start..i]);
-                if (part.len > 0) list.append(alloc, part) catch {};
+                if (part.len > 0) list.push(part) catch {};
                 start = i + 1;
             }
         }
         const tail = trimCss(s[start..]);
-        if (tail.len > 0) list.append(alloc, tail) catch {};
-        return list.toOwnedSlice(alloc) catch empty_strs[0..0];
+        if (tail.len > 0) list.push(tail) catch {};
+        return list.toOwnedSlice() catch empty_strs[0..0];
     }
     return splitCssTokens(alloc, s);
 }
 
 fn joinSpace(alloc: std.mem.Allocator, items: [][]const u8): []const u8 {
-    let buf : std.ArrayListUnmanaged(u8) = .empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < items.len) : (i += 1) {
-        if (i > 0) buf.append(alloc, ' ') catch {};
-        buf.appendSlice(alloc, items[i]) catch {};
+        if (i > 0) buf.appendByte(' ') catch {};
+        buf.appendSlice(items[i]) catch {};
     }
-    return buf.toOwnedSlice(alloc) catch "";
+    return buf.toOwnedSlice() catch "";
 }
 
 // =========================================================================
@@ -979,7 +982,7 @@ fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
 
 fn canonCalcColor(alloc: std.mem.Allocator, t: []const u8): []const u8 {
     // Replace (\s*(sign\([^()]+\))\s*\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|deg|rad|grad|turn)?)\s*) with ($2 * $1)
-    let out : std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < t.len) {
         if (t[i] == '(') {
@@ -1019,11 +1022,11 @@ fn canonCalcColor(alloc: std.mem.Allocator, t: []const u8): []const u8 {
                             const num_end = m;
                             while (m < t.len && isCssWs(t[m])) : (m += 1) {}
                             if (m < t.len && t[m] == ')') {
-                                out.append(alloc, '(') catch {};
-                                out.appendSlice(alloc, t[num_start..num_end]) catch {};
-                                out.appendSlice(alloc, " * ") catch {};
-                                out.appendSlice(alloc, t[sign_start..sign_end]) catch {};
-                                out.append(alloc, ')') catch {};
+                                out.appendByte('(') catch {};
+                                out.appendSlice(t[num_start..num_end]) catch {};
+                                out.appendSlice(" * ") catch {};
+                                out.appendSlice(t[sign_start..sign_end]) catch {};
+                                out.appendByte(')') catch {};
                                 i = m + 1;
                                 continue;
                             }
@@ -1032,10 +1035,11 @@ fn canonCalcColor(alloc: std.mem.Allocator, t: []const u8): []const u8 {
                 }
             }
         }
-        out.append(alloc, t[i]) catch {};
+        out.appendByte(t[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch t;
+    const owned = out.toOwnedSlice() catch return t;
+    return owned;
 }
 
 fn isCalcResultPlainNumber(ev: []const u8): bool {
@@ -1212,7 +1216,8 @@ fn parseColorCss4Native(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)
     let out_buf: [160]u8 = [0; 160];
     if (formatted := CssColor.parseColorToCssomString(trimmed, &out_buf)) {
         if (formatted.len > 0) {
-            return alloc.dupe(u8, formatted) catch null;
+            let ob = OwnedBytes.fromSlice(alloc, formatted) catch return null;
+            return ob.toOwnedSlice() catch null;
         }
     }
     return null;
@@ -1847,8 +1852,8 @@ fn mixManyColorsWithCC(
     const space = if (std.mem.eql(u8, rawSpace, "xyz")) "xyz-d65" else rawSpace;
     const cats = getSpaceCats(space) orelse return null;
 
-    let convs: std.ArrayListUnmanaged([4](f64?)) = .empty;
-    let pcts: std.ArrayListUnmanaged(f64?) = .empty;
+    let convs = ManagedVec<[4](f64?)>.init(alloc);
+    let pcts = ManagedVec<f64?>.init(alloc);
     let spec_sum: f64 = 0.0;
     let unspec_cnt: usize = 0;
 
@@ -1856,8 +1861,8 @@ fn mixManyColorsWithCC(
         const mi = parseMixItem(alloc, raw_item);
         const parsed = parseAnyColorWithCC(alloc, mi.col, currentColorStr, depth + 1) orelse return null;
         const conv = convertColor(parsed, space) orelse return null;
-        convs.append(alloc, conv) catch return null;
-        pcts.append(alloc, mi.pct) catch return null;
+        convs.push(conv) catch return null;
+        pcts.push(mi.pct) catch return null;
         if (pv := mi.pct) {
             if (pv < 0.0) return null;
             spec_sum += pv;
@@ -1866,7 +1871,7 @@ fn mixManyColorsWithCC(
         }
     }
 
-    let resolved_pcts: std.ArrayListUnmanaged(f64) = .empty;
+    let resolved_pcts = ManagedVec<f64>.init(alloc);
     let total_sum: f64 = 0.0;
     for (p_opt of pcts.items) {
         let pv: f64 = 0.0;
@@ -1878,16 +1883,16 @@ fn mixManyColorsWithCC(
             pv = (100.0 - spec_sum) / @as(f64, @floatFromInt(unspec_cnt));
         }
         if (pv < 0.0) return null;
-        resolved_pcts.append(alloc, pv) catch return null;
+        resolved_pcts.push(pv) catch return null;
         total_sum += pv;
     }
 
     const alphaMult = if (total_sum < 100.0) total_sum / 100.0 else 1.0;
-    let weights: std.ArrayListUnmanaged(f64) = .empty;
+    let weights = ManagedVec<f64>.init(alloc);
     const n_f = @as(f64, @floatFromInt(item_strs.len));
     for (pv of resolved_pcts.items) {
         const w = if (total_sum > 0.0) pv / total_sum else 1.0 / n_f;
-        weights.append(alloc, w) catch return null;
+        weights.push(w) catch return null;
     }
 
     let a_sum: f64 = 0.0;
@@ -2392,12 +2397,12 @@ fn normalizeCurrentColorRelative(alloc: std.mem.Allocator, val: []const u8): []c
     if (slash.len == 0 || slash.len > 2) return toLowerAlloc(alloc, trimmed);
 
     const main_toks = splitCssTokens(alloc, slash[0]);
-    let norm_toks = std.ArrayListUnmanaged([]const u8).empty;
+    let norm_toks = ManagedVec<[]const u8>.init(alloc);
     for (tok of main_toks) {
         if (startsWithIgnoreCase(tok, "calc(") && tok[tok.len - 1] == ')') {
-            norm_toks.append(alloc, canonRelCalc(alloc, tok)) catch {};
+            norm_toks.push(canonRelCalc(alloc, tok)) catch {};
         } else {
-            norm_toks.append(alloc, toLowerAlloc(alloc, tok)) catch {};
+            norm_toks.push(toLowerAlloc(alloc, tok)) catch {};
         }
     }
     const main_str = joinSpace(alloc, norm_toks.items);
@@ -2612,9 +2617,19 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                     std.ascii.eqlIgnoreCase(ev2, "none") ||
                     (evA.len > 0 && std.ascii.eqlIgnoreCase(evA, "none"))))
                 {
-                    if (out := formatRgbWithNoneAsSrgb(alloc, ev0, ev1, ev2, evA)) {
-                        return out;
-                    }
+                    const hStr = normHueDeg(alloc, ev0);
+                    const sRaw = fmtSl(alloc, ev1, true);
+                    const sStr = if (!std.mem.eql(u8, sRaw, "none") && !startsWithIgnoreCase(sRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{sRaw}) catch sRaw)
+                    else
+                        sRaw;
+                    const lRaw = fmtSl(alloc, ev2, false);
+                    const lStr = if (!std.mem.eql(u8, lRaw, "none") && !startsWithIgnoreCase(lRaw, "calc("))
+                        (std.fmt.allocPrint(alloc, "{s}%", .{lRaw}) catch lRaw)
+                    else
+                        lRaw;
+                    const aOut = if (evA.len > 0) normAlphaOut(alloc, if (slash.len == 2) slash[1] else chParts[3]) else "";
+                    return std.fmt.allocPrint(alloc, "hsl({s} {s} {s}{s})", .{ hStr, sStr, lStr, aOut }) catch val;
                 }
                 if (startsWithIgnoreCase(ev0, "calc(") ||
                     startsWithIgnoreCase(ev1, "calc(") ||
@@ -2816,7 +2831,7 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
         // color-mix()
         if (std.mem.eql(u8, fb.fn_name, "color-mix")) {
             const inner = body;
-            let parts : std.ArrayListUnmanaged([]const u8) = .empty;
+            let parts = ManagedVec<[]const u8>.init(alloc);
             let start: usize = 0;
             let d: i32 = 0;
             let idx: usize = 0;
@@ -2825,12 +2840,12 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                 if (ch == '(') d += 1;
                 else if (ch == ')' && d > 0) d -= 1;
                 if (d == 0 && ch == ',') {
-                    parts.append(alloc, trimCss(inner[start..idx])) catch {};
+                    parts.push(trimCss(inner[start..idx])) catch {};
                     start = idx + 1;
                 }
             }
             const last_p = trimCss(inner[start..]);
-            if (last_p.len > 0) parts.append(alloc, last_p) catch {};
+            if (last_p.len > 0) parts.push(last_p) catch {};
 
             let space: ([]const u8)? = null;
             let hueMethod: []const u8 = "shorter hue";
@@ -2921,7 +2936,7 @@ fn isMissingCat(parsed: ParsedColor, targetCat: u8): bool {
 }
 
 fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const RelVar, pctScale: f64): []const u8 {
-    let out : std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inner.len) {
         const ch = inner[i];
@@ -2933,7 +2948,7 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
             if (j < inner.len && inner[j] == '%') {
                 const n = std.fmt.parseFloat(f64, numStr) catch 0.0;
                 const s = std.fmt.allocPrint(alloc, "({s})", .{fmtNumPlain(alloc, (n / 100.0) * pctScale)}) catch "0";
-                out.appendSlice(alloc, s) catch {};
+                out.appendSlice(s) catch {};
                 i = j + 1;
                 continue;
             }
@@ -2954,11 +2969,11 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
                 mult = 360.0;
             }
             if (matched_unit > 0) {
-                out.appendSlice(alloc, inner[i .. j + matched_unit]) catch {};
+                out.appendSlice(inner[i .. j + matched_unit]) catch {};
                 i = j + matched_unit;
                 continue;
             }
-            out.appendSlice(alloc, numStr) catch {};
+            out.appendSlice(numStr) catch {};
             i = j;
             continue;
         }
@@ -2973,29 +2988,30 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
                 if (rv := lookupRelVar(vars, word)) {
                     const v_num = rv.val ?? 0.0;
                     const s = std.fmt.allocPrint(alloc, "({s})", .{fmtNumPlain(alloc, v_num)}) catch "0";
-                    out.appendSlice(alloc, s) catch {};
+                    out.appendSlice(s) catch {};
                     i = j;
                     continue;
                 }
                 if (std.mem.eql(u8, word, "pi")) {
-                    out.appendSlice(alloc, fmtNumPlain(alloc, std.math.pi)) catch {};
+                    out.appendSlice(fmtNumPlain(alloc, std.math.pi)) catch {};
                     i = j;
                     continue;
                 }
                 if (std.mem.eql(u8, word, "e")) {
-                    out.appendSlice(alloc, fmtNumPlain(alloc, std.math.e)) catch {};
+                    out.appendSlice(fmtNumPlain(alloc, std.math.e)) catch {};
                     i = j;
                     continue;
                 }
             }
-            out.appendSlice(alloc, inner[i..j]) catch {};
+            out.appendSlice(inner[i..j]) catch {};
             i = j;
             continue;
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch inner;
+    const owned = out.toOwnedSlice() catch return inner;
+    return owned;
 }
 
 fn evalRelExpr(alloc: std.mem.Allocator, expr: []const u8, vars: []const RelVar, pctScale: f64, isAngle: bool): f64? {
@@ -3181,6 +3197,10 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
             if (maxv == or_v) oh = ((og_v - ob_v) / diff + (if (og_v < ob_v) @as(f64, 6.0) else @as(f64, 0.0))) * 60.0;
             else if (maxv == og_v) oh = ((ob_v - or_v) / diff + 2.0) * 60.0;
             else oh = ((or_v - og_v) / diff + 4.0) * 60.0;
+            if (os < 0.0) {
+                oh = @mod(oh + 180.0, 360.0);
+                os = -os;
+            }
         }
         const oh_opt: f64? = if (std.mem.eql(u8, parsedOrigin.space, "hsl"))
             parsedOrigin.ch[0]
@@ -3515,24 +3535,25 @@ fn isFastCanonicalRgbNoAlloc(s: []const u8): bool {
 }
 
 fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out : std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 1 < s.len && s[i] == '/' && s[i + 1] == '*') {
             if (end_idx := std.mem.indexOfPos(u8, s, i + 2, "*/")) {
-                out.append(alloc, ' ') catch {};
+                out.appendByte(' ') catch {};
                 i = end_idx + 2;
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return trimCss(out.toOwnedSlice(alloc) catch s);
+    const trimmed_s = trimCss(out.asSlice());
+    return unsafe { alloc.dupe(u8, trimmed_s) } catch trimCss(s);
 }
 
 fn unescapeCssStr(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out : std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\\' && i + 1 < s.len) {
@@ -3546,17 +3567,18 @@ fn unescapeCssStr(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                 const valid_cp: u21 = if (cp > 0 && cp <= 0x10FFFF) cp else 0xFFFD;
                 let utf8_buf: [4]u8 = [0; 4];
                 const n = std.unicode.utf8Encode(valid_cp, &utf8_buf) catch 0;
-                if (n > 0) out.appendSlice(alloc, utf8_buf[0..n]) catch {};
+                if (n > 0) out.appendSlice(utf8_buf[0..n]) catch {};
             } else {
-                out.append(alloc, s[i]) catch {};
+                out.appendByte(s[i]) catch {};
                 i += 1;
             }
         } else {
-            out.append(alloc, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch s;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn isRgbCompToken(tok: []const u8): bool {
@@ -3583,7 +3605,7 @@ fn parseEmbeddedRgbComp(p: []const u8): i32 {
 }
 
 fn normalizeEmbeddedRgbCalls(alloc: std.mem.Allocator, res: []const u8): []const u8 {
-    let out : std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < res.len) {
         let is_rgba = false;
@@ -3633,20 +3655,21 @@ fn normalizeEmbeddedRgbCalls(alloc: std.mem.Allocator, res: []const u8): []const
                     }
                     if (a >= 1.0) {
                         const s = std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ r, g, b }) catch "";
-                        out.appendSlice(alloc, s) catch {};
+                        out.appendSlice(s) catch {};
                     } else {
                         const s = std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ r, g, b, fmtFixed(alloc, a, 3) }) catch "";
-                        out.appendSlice(alloc, s) catch {};
+                        out.appendSlice(s) catch {};
                     }
                     i = close_idx + 1;
                     continue;
                 }
             }
         }
-        out.append(alloc, res[i]) catch {};
+        out.appendByte(res[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch res;
+    const owned = out.toOwnedSlice() catch return res;
+    return owned;
 }
 
 fn normalizeSingleColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32): []const u8 {
@@ -3692,7 +3715,7 @@ fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32):
     const s = unsafe { ptr.?[0..len] };
     if (s.len == 0) return JS_DupValue(ctx, arg0);
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const out = normalizeSingleColorImpl(arena.allocator(), s, 0);
     return jsNewString(ctx, out);
@@ -3710,7 +3733,7 @@ fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32):
     const s = unsafe { ptr.?[0..len] };
     if (s.len == 0) return JS_DupValue(ctx, arg0);
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const out = normalizeCssColorImpl(arena.allocator(), s, 0);
     return jsNewString(ctx, out);
@@ -3724,7 +3747,7 @@ fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32):
     if (ptr == null) return jsNull();
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     if (res := lookupNamedColorRgb(arena.allocator(), s)) {
         return jsNewString(ctx, res);
@@ -3752,7 +3775,7 @@ fn normalizeCssColorImpl(alloc: std.mem.Allocator, val: []const u8, depth: u32):
     }
     defer if (ptr1 != null) JS_FreeCString(ctx, ptr1);
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const out = resolveRelativeColorImpl(arena.allocator(), val, cur, 0);
     return jsNewString(ctx, out);

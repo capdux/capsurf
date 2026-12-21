@@ -1,6 +1,8 @@
 // src/js/impl/css_typed_om_impl.cp
 // Native CP implementation for CSS Typed OM & DOMMatrix
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -131,7 +133,7 @@ fn dupStr(s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = std.heap.c_allocator.alloc(u8, s.len) catch {
+    const out = unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -141,7 +143,7 @@ fn dupStr(s: []const u8): []u8 {
 
 fn freeStr(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
@@ -155,7 +157,7 @@ fn jsValToOwnedStr(ctx: *JSContext, val: JSValue): ([]u8)? {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = std.heap.c_allocator.alloc(u8, s.len) catch return null;
+    const out = unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch return null;
     @memcpy(out, s);
     return out;
 }
@@ -330,11 +332,11 @@ struct DomMatrixData {
 @c fn qjs_dommatrix_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_dommatrixro_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomMatrixData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*DomMatrixData, @ptrCast(ptr)) }); }
         return;
     }
     if (ptr := JS_GetOpaque(val, g_dommatrix_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomMatrixData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*DomMatrixData, @ptrCast(ptr)) }); }
     }
 }
 
@@ -368,11 +370,11 @@ fn identity4x4(): [16]f64 {
 
 fn makeMatrixInstance(ctx: *JSContext, cid: u32, values: [16]f64, is2D: bool): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomMatrixData) catch return jsException();
+    let data = unsafe { alloc.create(DomMatrixData) } catch return jsException();
     data.* = DomMatrixData { values: values, is2D: is2D };
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -515,7 +517,7 @@ fn parseAngleDeg(s: []const u8): f64? {
 }
 
 fn stripCssComments(raw: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         if (i + 1 < raw.len && raw[i] == '/' && raw[i + 1] == '*') {
@@ -523,15 +525,15 @@ fn stripCssComments(raw: []const u8, alloc: std.mem.Allocator): ([]u8)? {
             while (i + 1 < raw.len && !(raw[i] == '*' && raw[i + 1] == '/')) : (i += 1) {}
             if (i + 1 < raw.len) i += 2 else i = raw.len;
         } else {
-            out.append(alloc, raw[i]) catch {
-                out.deinit(alloc);
+            out.appendByte(raw[i]) catch {
+                out.deinit();
                 return null;
             };
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -562,7 +564,7 @@ fn parseMatrixString(raw: []const u8): DomMatrixData? {
         return DomMatrixData { values: identity4x4(), is2D: true };
     }
     const stripped = stripCssComments(raw, std.heap.c_allocator) orelse return null;
-    defer std.heap.c_allocator.free(stripped);
+    defer unsafe { std.heap.c_allocator.free(stripped); }
     const text = trimAscii(stripped);
     if (text.len == 0) return null;
     if (std.ascii.eqlIgnoreCase(text, "none")) {
@@ -1311,33 +1313,33 @@ fn matComputeRotateAxisAngle(m: DomMatrixData, x: f64, y: f64, z: f64, deg: f64)
     * = argc; * = argv;
     const m = getMatrixPtr(ctx, this_val, false) orelse return jsException();
     const v = m.values;
-    let out = std.ArrayListUnmanaged(u8).empty;
     const alloc = std.heap.c_allocator;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let nb: [64]u8 = undefined;
     if (m.is2D) {
         const vals2d: [6]f64 = [v[0], v[1], v[4], v[5], v[12], v[13]];
         for (x of vals2d) {
             if (!std.math.isFinite(x)) return webidlThrowDOMException(ctx, "Failed to execute 'toString' on 'DOMMatrixReadOnly': Matrix contains non-finite values.", "InvalidStateError");
         }
-        out.appendSlice(alloc, "matrix(") catch return jsException();
+        out.appendSlice("matrix(") catch return jsException();
         let i: usize = 0;
         while (i < 6) : (i += 1) {
-            if (i > 0) out.appendSlice(alloc, ", ") catch return jsException();
-            out.appendSlice(alloc, formatJsNumber(vals2d[i], &nb)) catch return jsException();
+            if (i > 0) out.appendSlice(", ") catch return jsException();
+            out.appendSlice(formatJsNumber(vals2d[i], &nb)) catch return jsException();
         }
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice(")") catch return jsException();
     } else {
         for (x of v) {
             if (!std.math.isFinite(x)) return webidlThrowDOMException(ctx, "Failed to execute 'toString' on 'DOMMatrixReadOnly': Matrix contains non-finite values.", "InvalidStateError");
         }
-        out.appendSlice(alloc, "matrix3d(") catch return jsException();
+        out.appendSlice("matrix3d(") catch return jsException();
         let i: usize = 0;
         while (i < 16) : (i += 1) {
-            if (i > 0) out.appendSlice(alloc, ", ") catch return jsException();
-            out.appendSlice(alloc, formatJsNumber(v[i], &nb)) catch return jsException();
+            if (i > 0) out.appendSlice(", ") catch return jsException();
+            out.appendSlice(formatJsNumber(v[i], &nb)) catch return jsException();
         }
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice(")") catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -1645,7 +1647,7 @@ struct CssMathClampData {
         const d = unsafe { @as(*CssStyleValueData, @ptrCast(ptr.?)) };
         freeStr(d.css_text);
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1655,7 +1657,7 @@ struct CssMathClampData {
         const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) };
         freeStr(d.unit);
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1663,8 +1665,8 @@ struct CssMathClampData {
     if (ptr := JS_GetOpaque(val, g_css_numeric_array_class_id)) {
         const d = unsafe { @as(*CssNumericArrayData, @ptrCast(ptr)) };
         for (it of d.items) JS_FreeValueRT(rt, it);
-        if (d.items.len > 0) std.heap.c_allocator.free(d.items);
-        std.heap.c_allocator.destroy(d);
+        if (d.items.len > 0) unsafe { std.heap.c_allocator.free(d.items); }
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1684,7 +1686,7 @@ struct CssMathClampData {
         const d = unsafe { @as(*CssMathVariadicData, @ptrCast(ptr.?)) };
         JS_FreeValueRT(rt, d.values_obj);
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1706,7 +1708,7 @@ struct CssMathClampData {
         const d = unsafe { @as(*CssMathUnaryData, @ptrCast(ptr.?)) };
         JS_FreeValueRT(rt, d.value_obj);
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1726,7 +1728,7 @@ struct CssMathClampData {
         JS_FreeValueRT(rt, d.value_obj);
         JS_FreeValueRT(rt, d.upper_obj);
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1743,7 +1745,7 @@ struct CssMathClampData {
 
 fn makeStyleValueInstance(ctx: *JSContext, cid: u32, css_text: []const u8, assoc_prop: ([]const u8)?): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssStyleValueData) catch return jsException();
+    let d = unsafe { alloc.create(CssStyleValueData) } catch return jsException();
     d.* = CssStyleValueData {
         css_text: dupStr(css_text),
         associated_property: if (ap := assoc_prop) dupStr(ap) else dupStr(""),
@@ -1753,7 +1755,7 @@ fn makeStyleValueInstance(ctx: *JSContext, cid: u32, css_text: []const u8, assoc
     if (jsIsException(obj)) {
         freeStr(d.css_text);
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -1762,7 +1764,7 @@ fn makeStyleValueInstance(ctx: *JSContext, cid: u32, css_text: []const u8, assoc
 
 fn makeUnitValueInstance(ctx: *JSContext, value: f64, unit: []const u8): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssUnitValueData) catch return jsException();
+    let d = unsafe { alloc.create(CssUnitValueData) } catch return jsException();
     d.* = CssUnitValueData {
         value: value,
         unit: dupStr(unit),
@@ -1773,7 +1775,7 @@ fn makeUnitValueInstance(ctx: *JSContext, value: f64, unit: []const u8): JSValue
     if (jsIsException(obj)) {
         freeStr(d.unit);
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -1782,14 +1784,14 @@ fn makeUnitValueInstance(ctx: *JSContext, value: f64, unit: []const u8): JSValue
 
 fn makeNumericArrayInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssNumericArrayData) catch return jsException();
+    let d = unsafe { alloc.create(CssNumericArrayData) } catch return jsException();
     let arr: []JSValue = undefined;
     if (items.len == 0) {
         let empty: [0]JSValue = [];
         arr = empty[0..0];
     } else {
-        arr = alloc.alloc(JSValue, items.len) catch {
-            alloc.destroy(d);
+        arr = unsafe { alloc.alloc(JSValue, items.len) } catch {
+            unsafe { alloc.destroy(d); }
             return jsException();
         };
         let i: usize = 0;
@@ -1801,8 +1803,8 @@ fn makeNumericArrayInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_css_numeric_array_class_id);
     if (jsIsException(obj)) {
         for (it of arr) JS_FreeValue(ctx, it);
-        if (arr.len > 0) alloc.free(arr);
-        alloc.destroy(d);
+        if (arr.len > 0) unsafe { alloc.free(arr); }
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -1898,15 +1900,15 @@ fn makeMathVariadicInstance(ctx: *JSContext, cid: u32, op: []const u8, items: []
         return webidlThrowDOMException(ctx, "At least one value is required", "SyntaxError");
     }
     const alloc = std.heap.c_allocator;
-    let num_list = std.ArrayListUnmanaged(JSValue).empty;
+    let num_list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of num_list.items) JS_FreeValue(ctx, it);
-        num_list.deinit(alloc);
+        num_list.deinit();
     }
     for (it of items) {
         const nv = toNumericValueObj(ctx, it);
         if (jsIsException(nv)) return nv;
-        num_list.append(alloc, nv) catch return jsException();
+        num_list.push(nv) catch return jsException();
     }
     // Validate types
     let acc = computeNumericType(num_list.items[0]) orelse return webidlThrowTypeError(ctx, "Incompatible numeric types");
@@ -1922,7 +1924,7 @@ fn makeMathVariadicInstance(ctx: *JSContext, cid: u32, op: []const u8, items: []
     const arr_obj = makeNumericArrayInstance(ctx, num_list.items);
     if (jsIsException(arr_obj)) return arr_obj;
 
-    let d = alloc.create(CssMathVariadicData) catch {
+    let d = unsafe { alloc.create(CssMathVariadicData) } catch {
         JS_FreeValue(ctx, arr_obj);
         return jsException();
     };
@@ -1936,7 +1938,7 @@ fn makeMathVariadicInstance(ctx: *JSContext, cid: u32, op: []const u8, items: []
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, arr_obj);
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -1948,7 +1950,7 @@ fn makeMathUnaryInstance(ctx: *JSContext, cid: u32, op: []const u8, val: JSValue
     const nv = toNumericValueObj(ctx, val);
     if (jsIsException(nv)) return nv;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssMathUnaryData) catch {
+    let d = unsafe { alloc.create(CssMathUnaryData) } catch {
         JS_FreeValue(ctx, nv);
         return jsException();
     };
@@ -1962,7 +1964,7 @@ fn makeMathUnaryInstance(ctx: *JSContext, cid: u32, op: []const u8, val: JSValue
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, nv);
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -1992,7 +1994,7 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     }
 
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssMathClampData) catch {
+    let d = unsafe { alloc.create(CssMathClampData) } catch {
         JS_FreeValue(ctx, lo); JS_FreeValue(ctx, mi); JS_FreeValue(ctx, up);
         return jsException();
     };
@@ -2007,7 +2009,7 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, lo); JS_FreeValue(ctx, mi); JS_FreeValue(ctx, up);
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -2141,11 +2143,11 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     let nb: [64]u8 = undefined;
     const nstr = formatJsNumber(d.value, &nb);
     const suffix: []const u8 = if (std.mem.eql(u8, d.unit, "number")) "" else if (std.mem.eql(u8, d.unit, "percent")) "%" else d.unit;
-    let out = std.ArrayListUnmanaged(u8).empty;
     const alloc = std.heap.c_allocator;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, nstr) catch return jsException();
-    out.appendSlice(alloc, suffix) catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice(nstr) catch return jsException();
+    out.appendSlice(suffix) catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2164,15 +2166,15 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
         return makeNumericArrayInstance(ctx, empty[0..0]);
     }
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, arg, i);
-        list.append(alloc, el) catch return jsException();
+        list.push(el) catch return jsException();
     }
     return makeNumericArrayInstance(ctx, list.items);
 }
@@ -2394,32 +2396,32 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const arr_ptr = JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id) orelse return jsNewString(ctx, "calc(0)");
     const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(arr_ptr)) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "calc(") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("calc(") catch return jsException();
     let i: usize = 0;
     while (i < arr.items.len) : (i += 1) {
         const item = arr.items[i];
         if (i == 0) {
             const s = callToString(ctx, item) orelse return jsException();
             defer freeStr(s);
-            out.appendSlice(alloc, s) catch return jsException();
+            out.appendSlice(s) catch return jsException();
         } else {
             if (nptr := JS_GetOpaque(item, g_css_math_negate_class_id)) {
                 const nd = unsafe { @as(*CssMathUnaryData, @ptrCast(nptr)) };
                 const s = callToString(ctx, nd.value_obj) orelse return jsException();
                 defer freeStr(s);
-                out.appendSlice(alloc, " - ") catch return jsException();
-                out.appendSlice(alloc, s) catch return jsException();
+                out.appendSlice(" - ") catch return jsException();
+                out.appendSlice(s) catch return jsException();
             } else {
                 const s = callToString(ctx, item) orelse return jsException();
                 defer freeStr(s);
-                out.appendSlice(alloc, " + ") catch return jsException();
-                out.appendSlice(alloc, s) catch return jsException();
+                out.appendSlice(" + ") catch return jsException();
+                out.appendSlice(s) catch return jsException();
             }
         }
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2430,17 +2432,17 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const arr_ptr = JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id) orelse return jsNewString(ctx, "calc(1)");
     const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(arr_ptr)) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "calc(") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("calc(") catch return jsException();
     let i: usize = 0;
     while (i < arr.items.len) : (i += 1) {
-        if (i > 0) out.appendSlice(alloc, " * ") catch return jsException();
+        if (i > 0) out.appendSlice(" * ") catch return jsException();
         const s = callToString(ctx, arr.items[i]) orelse return jsException();
         defer freeStr(s);
-        out.appendSlice(alloc, s) catch return jsException();
+        out.appendSlice(s) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2453,18 +2455,18 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const arr_ptr = JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id) orelse return jsNewString(ctx, "");
     const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(arr_ptr)) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, d.operator) catch return jsException();
-    out.appendSlice(alloc, "(") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice(d.operator) catch return jsException();
+    out.appendSlice("(") catch return jsException();
     let i: usize = 0;
     while (i < arr.items.len) : (i += 1) {
-        if (i > 0) out.appendSlice(alloc, ", ") catch return jsException();
+        if (i > 0) out.appendSlice(", ") catch return jsException();
         const s = callToString(ctx, arr.items[i]) orelse return jsException();
         defer freeStr(s);
-        out.appendSlice(alloc, s) catch return jsException();
+        out.appendSlice(s) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2475,11 +2477,11 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const s = callToString(ctx, d.value_obj) orelse return jsException();
     defer freeStr(s);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "calc(-1 * ") catch return jsException();
-    out.appendSlice(alloc, s) catch return jsException();
-    out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("calc(-1 * ") catch return jsException();
+    out.appendSlice(s) catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2490,11 +2492,11 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const s = callToString(ctx, d.value_obj) orelse return jsException();
     defer freeStr(s);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "calc(1 / ") catch return jsException();
-    out.appendSlice(alloc, s) catch return jsException();
-    out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("calc(1 / ") catch return jsException();
+    out.appendSlice(s) catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2509,15 +2511,15 @@ fn makeMathClampInstance(ctx: *JSContext, lower: JSValue, val: JSValue, upper: J
     const us = callToString(ctx, d.upper_obj) orelse return jsException();
     defer freeStr(us);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "clamp(") catch return jsException();
-    out.appendSlice(alloc, ls) catch return jsException();
-    out.appendSlice(alloc, ", ") catch return jsException();
-    out.appendSlice(alloc, vs) catch return jsException();
-    out.appendSlice(alloc, ", ") catch return jsException();
-    out.appendSlice(alloc, us) catch return jsException();
-    out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("clamp(") catch return jsException();
+    out.appendSlice(ls) catch return jsException();
+    out.appendSlice(", ") catch return jsException();
+    out.appendSlice(vs) catch return jsException();
+    out.appendSlice(", ") catch return jsException();
+    out.appendSlice(us) catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -2558,10 +2560,10 @@ fn invertForArithmetic(ctx: *JSContext, val: JSValue): JSValue {
 
 fn simplifyAddLike(ctx: *JSContext, inputs: []const JSValue, op: []const u8): JSValue {
     const alloc = std.heap.c_allocator;
-    let flat = std.ArrayListUnmanaged(JSValue).empty;
+    let flat = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of flat.items) JS_FreeValue(ctx, it);
-        flat.deinit(alloc);
+        flat.deinit();
     }
     const target_cid: u32 = if (std.mem.eql(u8, op, "sum")) g_css_math_sum_class_id
         else if (std.mem.eql(u8, op, "min")) g_css_math_min_class_id
@@ -2573,12 +2575,12 @@ fn simplifyAddLike(ctx: *JSContext, inputs: []const JSValue, op: []const u8): JS
             if (ap := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
                 const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(ap)) };
                 for (sub_v of arr.items) {
-                    flat.append(alloc, JS_DupValue(ctx, sub_v)) catch return jsException();
+                    flat.push(JS_DupValue(ctx, sub_v)) catch return jsException();
                 }
                 continue;
             }
         }
-        flat.append(alloc, JS_DupValue(ctx, v)) catch return jsException();
+        flat.push(JS_DupValue(ctx, v)) catch return jsException();
     }
 
     const res_obj = makeMathVariadicInstance(ctx, target_cid, op, flat.items, false);
@@ -2619,10 +2621,10 @@ fn simplifyAddLike(ctx: *JSContext, inputs: []const JSValue, op: []const u8): JS
 
 fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let flat = std.ArrayListUnmanaged(JSValue).empty;
+    let flat = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of flat.items) JS_FreeValue(ctx, it);
-        flat.deinit(alloc);
+        flat.deinit();
     }
     for (v of inputs) {
         if (ptr := JS_GetOpaque(v, g_css_math_product_class_id)) {
@@ -2630,12 +2632,12 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
             if (ap := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
                 const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(ap)) };
                 for (sub_v of arr.items) {
-                    flat.append(alloc, JS_DupValue(ctx, sub_v)) catch return jsException();
+                    flat.push(JS_DupValue(ctx, sub_v)) catch return jsException();
                 }
                 continue;
             }
         }
-        flat.append(alloc, JS_DupValue(ctx, v)) catch return jsException();
+        flat.push(JS_DupValue(ctx, v)) catch return jsException();
     }
 
     const res_obj = makeMathVariadicInstance(ctx, g_css_math_product_class_id, "product", flat.items, true);
@@ -2668,17 +2670,17 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_add(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
         if (jsIsException(nv)) return nv;
-        list.append(alloc, nv) catch return jsException();
+        list.push(nv) catch return jsException();
     }
     return simplifyAddLike(ctx, list.items, "sum");
 }
@@ -2686,12 +2688,12 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_sub(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
@@ -2699,7 +2701,7 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
         const neg = negateForArithmetic(ctx, nv);
         JS_FreeValue(ctx, nv);
         if (jsIsException(neg)) return neg;
-        list.append(alloc, neg) catch return jsException();
+        list.push(neg) catch return jsException();
     }
     return simplifyAddLike(ctx, list.items, "sum");
 }
@@ -2707,17 +2709,17 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_mul(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
         if (jsIsException(nv)) return nv;
-        list.append(alloc, nv) catch return jsException();
+        list.push(nv) catch return jsException();
     }
     return simplifyProduct(ctx, list.items);
 }
@@ -2725,12 +2727,12 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_div(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
@@ -2738,7 +2740,7 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
         const inv = invertForArithmetic(ctx, nv);
         JS_FreeValue(ctx, nv);
         if (jsIsException(inv)) return inv;
-        list.append(alloc, inv) catch return jsException();
+        list.push(inv) catch return jsException();
     }
     return simplifyProduct(ctx, list.items);
 }
@@ -2746,17 +2748,17 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_min(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
         if (jsIsException(nv)) return nv;
-        list.append(alloc, nv) catch return jsException();
+        list.push(nv) catch return jsException();
     }
     return simplifyAddLike(ctx, list.items, "min");
 }
@@ -2764,17 +2766,17 @@ fn simplifyProduct(ctx: *JSContext, inputs: []const JSValue): JSValue {
 @c fn qjs_css_numeric_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return JS_DupValue(ctx, this_val);
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
-    list.append(alloc, JS_DupValue(ctx, this_val)) catch return jsException();
+    list.push(JS_DupValue(ctx, this_val)) catch return jsException();
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const nv = toNumericValueObj(ctx, unsafe { argv[i] });
         if (jsIsException(nv)) return nv;
-        list.append(alloc, nv) catch return jsException();
+        list.push(nv) catch return jsException();
     }
     return simplifyAddLike(ctx, list.items, "max");
 }
@@ -2969,10 +2971,10 @@ fn evaluateNumericVal(val: JSValue): EvalNumericResult? {
     }
 }
 
-fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData), alloc: std.mem.Allocator): bool {
+fn collectSumTerms(val: JSValue, out: *ManagedVec<CssUnitValueData>, alloc: std.mem.Allocator): bool {
     if (ptr := JS_GetOpaque(val, g_css_unit_value_class_id)) {
         const d = unsafe { @as(*CssUnitValueData, @ptrCast(ptr)) };
-        out.append(alloc, CssUnitValueData { value: d.value, unit: dupStr(d.unit), associated_property: dupStr(""), has_assoc: false }) catch return false;
+        out.push(CssUnitValueData { value: d.value, unit: dupStr(d.unit), associated_property: dupStr(""), has_assoc: false }) catch return false;
         return true;
     }
     if (ptr := JS_GetOpaque(val, g_css_math_sum_class_id)) {
@@ -2997,7 +2999,7 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
     // Evaluate to single unit
     const ev = evaluateNumericVal(val) orelse return false;
     if (ev.atom_exp == 1 && ev.atom_unit.len > 0) {
-        out.append(alloc, CssUnitValueData { value: ev.value, unit: dupStr(ev.atom_unit), associated_property: dupStr(""), has_assoc: false }) catch return false;
+        out.push(CssUnitValueData { value: ev.value, unit: dupStr(ev.atom_unit), associated_property: dupStr(""), has_assoc: false }) catch return false;
         return true;
     }
     if (ev.atom_exp == 0) {
@@ -3012,7 +3014,7 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
         else if (numTypeEq(ev.nt, numericTypeForUnit("dppx"))) unit_name = "dppx"
         else if (numTypeEq(ev.nt, numericTypeForUnit("fr"))) unit_name = "fr"
         else return false;
-        out.append(alloc, CssUnitValueData { value: ev.value, unit: dupStr(unit_name), associated_property: dupStr(""), has_assoc: false }) catch return false;
+        out.push(CssUnitValueData { value: ev.value, unit: dupStr(unit_name), associated_property: dupStr(""), has_assoc: false }) catch return false;
         return true;
     }
     return false;
@@ -3020,47 +3022,47 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
 
 @c fn qjs_css_numeric_to_sum(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const alloc = std.heap.c_allocator;
-    let units = std.ArrayListUnmanaged([]const u8).empty;
-    defer units.deinit(alloc);
-    let owned_units = std.ArrayListUnmanaged([]u8).empty;
+    let units = ManagedVec<[]const u8>.init(alloc);
+    defer units.deinit();
+    let owned_units = ManagedVec<[]u8>.init(alloc);
     defer {
         for (u of owned_units.items) freeStr(u);
-        owned_units.deinit(alloc);
+        owned_units.deinit();
     }
 
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const u_raw = jsValToOwnedStr(ctx, unsafe { argv[i] }) orelse return jsException();
-        owned_units.append(alloc, u_raw) catch { freeStr(u_raw); return jsException(); };
+        owned_units.push(u_raw) catch { freeStr(u_raw); return jsException(); };
         const info = lookupUnit(u_raw) orelse return webidlThrowDOMException(ctx, "Invalid unit", "SyntaxError");
         for (prev of units.items) {
             if (std.mem.eql(u8, prev, info.name)) {
                 return webidlThrowDOMException(ctx, "Duplicate units", "SyntaxError");
             }
         }
-        units.append(alloc, info.name) catch return jsException();
+        units.push(info.name) catch return jsException();
     }
 
-    let terms = std.ArrayListUnmanaged(CssUnitValueData).empty;
+    let terms = ManagedVec<CssUnitValueData>.init(alloc);
     defer {
         for (t of terms.items) freeStr(t.unit);
-        terms.deinit(alloc);
+        terms.deinit();
     }
     if (!collectSumTerms(this_val, &terms, alloc)) {
         return webidlThrowTypeError(ctx, "Value cannot be represented as a sum");
     }
 
-    let js_items = std.ArrayListUnmanaged(JSValue).empty;
+    let js_items = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of js_items.items) JS_FreeValue(ctx, it);
-        js_items.deinit(alloc);
+        js_items.deinit();
     }
 
     if (units.items.len == 0) {
-        let grouped_units = std.ArrayListUnmanaged([]const u8).empty;
-        let grouped_vals = std.ArrayListUnmanaged(f64).empty;
-        defer grouped_units.deinit(alloc);
-        defer grouped_vals.deinit(alloc);
+        let grouped_units = ManagedVec<[]const u8>.init(alloc);
+        let grouped_vals = ManagedVec<f64>.init(alloc);
+        defer grouped_units.deinit();
+        defer grouped_vals.deinit();
         for (t of terms.items) {
             const cu = canonicalUnitName(t.unit);
             const info = lookupUnit(t.unit) orelse return webidlThrowTypeError(ctx, "Incompatible units");
@@ -3076,8 +3078,8 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
                 }
             }
             if (!found) {
-                grouped_units.append(alloc, cu) catch return jsException();
-                grouped_vals.append(alloc, conv) catch return jsException();
+                grouped_units.push(cu) catch return jsException();
+                grouped_vals.push(conv) catch return jsException();
             }
         }
         // Sort alphabetically by unit name
@@ -3099,7 +3101,7 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
         while (k < grouped_units.items.len) : (k += 1) {
             const uv = makeUnitValueInstance(ctx, grouped_vals.items[k], grouped_units.items[k]);
             if (jsIsException(uv)) return uv;
-            js_items.append(alloc, uv) catch return jsException();
+            js_items.push(uv) catch return jsException();
         }
         return makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", js_items.items, false);
     }
@@ -3111,8 +3113,8 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
         acc_t = addNumericTypes(acc_t, numericTypeForUnit(units.items[ui])) orelse return webidlThrowTypeError(ctx, "Incompatible units");
     }
 
-    let totals = alloc.alloc(f64, units.items.len) catch return jsException();
-    defer alloc.free(totals);
+    let totals = unsafe { alloc.alloc(f64, units.items.len) } catch return jsException();
+    defer unsafe { alloc.free(totals); }
     @memset(totals, 0.0);
 
     for (t of terms.items) {
@@ -3142,7 +3144,7 @@ fn collectSumTerms(val: JSValue, out: *std.ArrayListUnmanaged(CssUnitValueData),
     while (k < units.items.len) : (k += 1) {
         const uv = makeUnitValueInstance(ctx, totals[k], units.items[k]);
         if (jsIsException(uv)) return uv;
-        js_items.append(alloc, uv) catch return jsException();
+        js_items.push(uv) catch return jsException();
     }
     return makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", js_items.items, false);
 }
@@ -3227,15 +3229,15 @@ struct MathExprParser {
         if (jsIsException(first)) return first;
 
         const alloc = std.heap.c_allocator;
-        let raw_items = std.ArrayListUnmanaged(JSValue).empty;
-        let raw_neg = std.ArrayListUnmanaged(bool).empty;
+        let raw_items = ManagedVec<JSValue>.init(alloc);
+        let raw_neg = ManagedVec<bool>.init(alloc);
         defer {
             for (it of raw_items.items) JS_FreeValue(_.ctx, it);
-            raw_items.deinit(alloc);
-            raw_neg.deinit(alloc);
+            raw_items.deinit();
+            raw_neg.deinit();
         }
-        raw_items.append(alloc, first) catch return jsException();
-        raw_neg.append(alloc, false) catch return jsException();
+        raw_items.push(first) catch return jsException();
+        raw_neg.push(false) catch return jsException();
 
         while (true) {
             const p_before = _.pos;
@@ -3257,8 +3259,8 @@ struct MathExprParser {
             _.skipWs();
             const rhs = _.parseProduct();
             if (jsIsException(rhs)) return rhs;
-            raw_items.append(alloc, rhs) catch return jsException();
-            raw_neg.append(alloc, op == '-') catch return jsException();
+            raw_items.push(rhs) catch return jsException();
+            raw_neg.push(op == '-') catch return jsException();
         }
 
         if (raw_items.items.len == 1) {
@@ -3266,12 +3268,12 @@ struct MathExprParser {
             return out;
         }
 
-        let slots = std.ArrayListUnmanaged(SumSlot).empty;
+        let slots = ManagedVec<SumSlot>.init(alloc);
         defer {
             for (sl of slots.items) {
                 if (!sl.is_unit) JS_FreeValue(_.ctx, sl.js_val);
             }
-            slots.deinit(alloc);
+            slots.deinit();
         }
 
         let i: usize = 0;
@@ -3308,30 +3310,30 @@ struct MathExprParser {
                     if (neg) {
                         const neg_obj = makeMathUnaryInstance(_.ctx, g_css_math_negate_class_id, "negate", it);
                         if (jsIsException(neg_obj)) return neg_obj;
-                        slots.append(alloc, SumSlot { is_unit: false, val: 0.0, unit: "", js_val: neg_obj }) catch return jsException();
+                        slots.push(SumSlot { is_unit: false, val: 0.0, unit: "", js_val: neg_obj }) catch return jsException();
                     } else {
-                        slots.append(alloc, SumSlot { is_unit: true, val: ud.value, unit: ud.unit, js_val: jsUndefined() }) catch return jsException();
+                        slots.push(SumSlot { is_unit: true, val: ud.value, unit: ud.unit, js_val: jsUndefined() }) catch return jsException();
                     }
                 }
             } else {
                 const elem = if (neg) makeMathUnaryInstance(_.ctx, g_css_math_negate_class_id, "negate", it) else JS_DupValue(_.ctx, it);
                 if (jsIsException(elem)) return elem;
-                slots.append(alloc, SumSlot { is_unit: false, val: 0.0, unit: "", js_val: elem }) catch return jsException();
+                slots.push(SumSlot { is_unit: false, val: 0.0, unit: "", js_val: elem }) catch return jsException();
             }
         }
 
-        let final_items = std.ArrayListUnmanaged(JSValue).empty;
+        let final_items = ManagedVec<JSValue>.init(alloc);
         defer {
             for (fi of final_items.items) JS_FreeValue(_.ctx, fi);
-            final_items.deinit(alloc);
+            final_items.deinit();
         }
         for (sl of slots.items) {
             if (sl.is_unit) {
                 const uv = makeUnitValueInstance(_.ctx, sl.val, sl.unit);
                 if (jsIsException(uv)) return uv;
-                final_items.append(alloc, uv) catch return jsException();
+                final_items.push(uv) catch return jsException();
             } else {
-                final_items.append(alloc, JS_DupValue(_.ctx, sl.js_val)) catch return jsException();
+                final_items.push(JS_DupValue(_.ctx, sl.js_val)) catch return jsException();
             }
         }
         if (final_items.items.len == 1) {
@@ -3345,12 +3347,12 @@ struct MathExprParser {
         if (jsIsException(cur)) return cur;
 
         const alloc = std.heap.c_allocator;
-        let items = std.ArrayListUnmanaged(JSValue).empty;
+        let items = ManagedVec<JSValue>.init(alloc);
         defer {
             for (it of items.items) JS_FreeValue(_.ctx, it);
-            items.deinit(alloc);
+            items.deinit();
         }
-        items.append(alloc, cur) catch return jsException();
+        items.push(cur) catch return jsException();
 
         while (true) {
             const p_before = _.pos;
@@ -3419,9 +3421,9 @@ struct MathExprParser {
                     const inv = makeMathUnaryInstance(_.ctx, g_css_math_invert_class_id, "invert", rhs);
                     JS_FreeValue(_.ctx, rhs);
                     if (jsIsException(inv)) return inv;
-                    items.append(alloc, inv) catch return jsException();
+                    items.push(inv) catch return jsException();
                 } else {
-                    items.append(alloc, rhs) catch return jsException();
+                    items.push(rhs) catch return jsException();
                 }
             }
         }
@@ -3482,16 +3484,16 @@ struct MathExprParser {
                 return inner;
             } else if (std.mem.eql(u8, lower, "min") || std.mem.eql(u8, lower, "max") || std.mem.eql(u8, lower, "clamp")) {
                 const alloc = std.heap.c_allocator;
-                let args = std.ArrayListUnmanaged(JSValue).empty;
+                let args = ManagedVec<JSValue>.init(alloc);
                 defer {
                     for (a of args.items) JS_FreeValue(_.ctx, a);
-                    args.deinit(alloc);
+                    args.deinit();
                 }
                 while (true) {
                     _.skipWs();
                     const arg = _.parseSum();
                     if (jsIsException(arg)) return arg;
-                    args.append(alloc, arg) catch return jsException();
+                    args.push(arg) catch return jsException();
                     _.skipWs();
                     if (_.pos >= _.src.len) {
                         return webidlThrowDOMException(_.ctx, "Expected ')'", "SyntaxError");
@@ -3616,7 +3618,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
     if (ptr := JS_GetOpaque(val, g_css_rgb_class_id)) {
         const d = unsafe { @as(*CssRgbData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.r); JS_FreeValueRT(rt, d.g); JS_FreeValueRT(rt, d.b); JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_rgb_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3631,7 +3633,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
     if (ptr := JS_GetOpaque(val, g_css_hsl_class_id)) {
         const d = unsafe { @as(*CssHslData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.h); JS_FreeValueRT(rt, d.s); JS_FreeValueRT(rt, d.l); JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_hsl_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3646,7 +3648,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
     if (ptr := JS_GetOpaque(val, g_css_hwb_class_id)) {
         const d = unsafe { @as(*CssHwbData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.h); JS_FreeValueRT(rt, d.w); JS_FreeValueRT(rt, d.b); JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_hwb_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3663,7 +3665,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
     if (ptr != null) {
         const d = unsafe { @as(*CssLabData, @ptrCast(ptr.?)) };
         JS_FreeValueRT(rt, d.l); JS_FreeValueRT(rt, d.a); JS_FreeValueRT(rt, d.b); JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_lab_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3682,7 +3684,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
     if (ptr != null) {
         const d = unsafe { @as(*CssLchData, @ptrCast(ptr.?)) };
         JS_FreeValueRT(rt, d.l); JS_FreeValueRT(rt, d.c); JS_FreeValueRT(rt, d.h); JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_lch_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3701,7 +3703,7 @@ struct CssColorData { color_space: JSValue; channels: JSValue; alpha: JSValue; }
         JS_FreeValueRT(rt, d.color_space);
         JS_FreeValueRT(rt, d.channels);
         JS_FreeValueRT(rt, d.alpha);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_color_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -3802,21 +3804,21 @@ fn colorAngle(ctx: *JSContext, val: JSValue, allow_undef: bool): JSValue {
 
 fn serializeColorFn(ctx: *JSContext, name: []const u8, c0: JSValue, c1: JSValue, c2: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, name) catch return jsException();
-    out.appendSlice(alloc, "(") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice(name) catch return jsException();
+    out.appendSlice("(") catch return jsException();
     const s0 = callToString(ctx, c0) orelse return jsException();
     defer freeStr(s0);
     const s1 = callToString(ctx, c1) orelse return jsException();
     defer freeStr(s1);
     const s2 = callToString(ctx, c2) orelse return jsException();
     defer freeStr(s2);
-    out.appendSlice(alloc, s0) catch return jsException();
-    out.appendSlice(alloc, " ") catch return jsException();
-    out.appendSlice(alloc, s1) catch return jsException();
-    out.appendSlice(alloc, " ") catch return jsException();
-    out.appendSlice(alloc, s2) catch return jsException();
+    out.appendSlice(s0) catch return jsException();
+    out.appendSlice(" ") catch return jsException();
+    out.appendSlice(s1) catch return jsException();
+    out.appendSlice(" ") catch return jsException();
+    out.appendSlice(s2) catch return jsException();
 
     let is_opaque_100 = false;
     if (aptr := JS_GetOpaque(alpha, g_css_unit_value_class_id)) {
@@ -3826,21 +3828,21 @@ fn serializeColorFn(ctx: *JSContext, name: []const u8, c0: JSValue, c1: JSValue,
     if (!is_opaque_100) {
         const sa = callToString(ctx, alpha) orelse return jsException();
         defer freeStr(sa);
-        out.appendSlice(alloc, " / ") catch return jsException();
-        out.appendSlice(alloc, sa) catch return jsException();
+        out.appendSlice(" / ") catch return jsException();
+        out.appendSlice(sa) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
 fn makeRgbInstance(ctx: *JSContext, r: JSValue, g: JSValue, b: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssRgbData) catch return jsException();
+    let d = unsafe { alloc.create(CssRgbData) } catch return jsException();
     d.* = CssRgbData { r: r, g: g, b: b, alpha: alpha };
     const obj = JS_NewObjectClass(ctx, g_css_rgb_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, r); JS_FreeValue(ctx, g); JS_FreeValue(ctx, b); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -3900,12 +3902,12 @@ fn makeRgbInstance(ctx: *JSContext, r: JSValue, g: JSValue, b: JSValue, alpha: J
 // CSSHSL
 fn makeHslInstance(ctx: *JSContext, h: JSValue, s: JSValue, l: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssHslData) catch return jsException();
+    let d = unsafe { alloc.create(CssHslData) } catch return jsException();
     d.* = CssHslData { h: h, s: s, l: l, alpha: alpha };
     const obj = JS_NewObjectClass(ctx, g_css_hsl_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, h); JS_FreeValue(ctx, s); JS_FreeValue(ctx, l); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -3964,12 +3966,12 @@ fn makeHslInstance(ctx: *JSContext, h: JSValue, s: JSValue, l: JSValue, alpha: J
 // CSSHWB
 fn makeHwbInstance(ctx: *JSContext, h: JSValue, w: JSValue, b: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssHwbData) catch return jsException();
+    let d = unsafe { alloc.create(CssHwbData) } catch return jsException();
     d.* = CssHwbData { h: h, w: w, b: b, alpha: alpha };
     const obj = JS_NewObjectClass(ctx, g_css_hwb_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, h); JS_FreeValue(ctx, w); JS_FreeValue(ctx, b); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -4033,12 +4035,12 @@ fn makeHwbInstance(ctx: *JSContext, h: JSValue, w: JSValue, b: JSValue, alpha: J
 // CSSLab / CSSOKLab
 fn makeLabInstance(ctx: *JSContext, cid: u32, is_ok: bool, l: JSValue, a: JSValue, b: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssLabData) catch return jsException();
+    let d = unsafe { alloc.create(CssLabData) } catch return jsException();
     d.* = CssLabData { l: l, a: a, b: b, alpha: alpha, is_ok: is_ok };
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, l); JS_FreeValue(ctx, a); JS_FreeValue(ctx, b); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -4108,12 +4110,12 @@ fn getLabPtr(ctx: *JSContext, val: JSValue): (*CssLabData)? {
 // CSSLCH / CSSOKLCH
 fn makeLchInstance(ctx: *JSContext, cid: u32, is_ok: bool, l: JSValue, c: JSValue, h: JSValue, alpha: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssLchData) catch return jsException();
+    let d = unsafe { alloc.create(CssLchData) } catch return jsException();
     d.* = CssLchData { l: l, c: c, h: h, alpha: alpha, is_ok: is_ok };
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, l); JS_FreeValue(ctx, c); JS_FreeValue(ctx, h); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -4293,7 +4295,7 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
         return alpha;
     }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssColorData) catch {
+    let d = unsafe { alloc.create(CssColorData) } catch {
         JS_FreeValue(ctx, cs); JS_FreeValue(ctx, ch_arr); JS_FreeValue(ctx, alpha);
         return jsException();
     };
@@ -4301,7 +4303,7 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_css_color_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, cs); JS_FreeValue(ctx, ch_arr); JS_FreeValue(ctx, alpha);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -4327,15 +4329,15 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
     * = JS_ToInt32(ctx, &len_i, len_v);
     if (len_i < 0) return webidlThrowTypeError(ctx, "channels must be a sequence");
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
-    defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
+    let list = ManagedVec<JSValue>.init(alloc);
+    defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(); }
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, ch_arg, i);
         const cp = colorPercent(ctx, el, "channel");
         JS_FreeValue(ctx, el);
         if (jsIsException(cp)) return cp;
-        list.append(alloc, cp) catch return jsException();
+        list.push(cp) catch return jsException();
     }
     * = unsafe { JS_SetPropertyStr(ctx, d.channels, "length", jsInt(len_i)) };
     i = 0;
@@ -4355,12 +4357,12 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
     * = argc; * = argv;
     const d = unsafe { @as(*CssColorData, @ptrCast(JS_GetOpaque(this_val, g_css_color_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "color(") catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("color(") catch return jsException();
     const cs_s = callToString(ctx, d.color_space) orelse return jsException();
     defer freeStr(cs_s);
-    out.appendSlice(alloc, cs_s) catch return jsException();
+    out.appendSlice(cs_s) catch return jsException();
     const len_v = unsafe { JS_GetPropertyStr(ctx, d.channels, "length") };
     defer JS_FreeValue(ctx, len_v);
     let len_i: i32 = 0;
@@ -4371,8 +4373,8 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
         defer JS_FreeValue(ctx, el);
         const es = callToString(ctx, el) orelse return jsException();
         defer freeStr(es);
-        out.appendSlice(alloc, " ") catch return jsException();
-        out.appendSlice(alloc, es) catch return jsException();
+        out.appendSlice(" ") catch return jsException();
+        out.appendSlice(es) catch return jsException();
     }
     let is_one = false;
     if (aptr := JS_GetOpaque(d.alpha, g_css_unit_value_class_id)) {
@@ -4382,10 +4384,10 @@ fn wrapColorChannelsProxy(ctx: *JSContext, arr: JSValue): JSValue {
     if (!is_one) {
         const as_s = callToString(ctx, d.alpha) orelse return jsException();
         defer freeStr(as_s);
-        out.appendSlice(alloc, " / ") catch return jsException();
-        out.appendSlice(alloc, as_s) catch return jsException();
+        out.appendSlice(" / ") catch return jsException();
+        out.appendSlice(as_s) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -4586,7 +4588,7 @@ struct CssUnparsedData {
         const d = unsafe { @as(*CssVarRefData, @ptrCast(ptr)) };
         freeStr(d.variable);
         JS_FreeValueRT(rt, d.fallback);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_var_ref_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4600,9 +4602,9 @@ struct CssUnparsedData {
     if (ptr := JS_GetOpaque(val, g_css_unparsed_value_class_id)) {
         const d = unsafe { @as(*CssUnparsedData, @ptrCast(ptr)) };
         for (it of d.items) JS_FreeValueRT(rt, it);
-        if (d.items.len > 0) std.heap.c_allocator.free(d.items);
+        if (d.items.len > 0) unsafe { std.heap.c_allocator.free(d.items); }
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_unparsed_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4638,13 +4640,13 @@ fn isValidCustomPropName(s: []const u8): bool {
         fb = JS_DupValue(ctx, fb_arg);
     }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssVarRefData) catch {
+    let d = unsafe { alloc.create(CssVarRefData) } catch {
         freeStr(name); JS_FreeValue(ctx, fb); return jsException();
     };
     d.* = CssVarRefData { variable: name, fallback: fb };
     const obj = JS_NewObjectClass(ctx, g_css_var_ref_class_id);
     if (jsIsException(obj)) {
-        freeStr(name); JS_FreeValue(ctx, fb); alloc.destroy(d); return obj;
+        freeStr(name); JS_FreeValue(ctx, fb); unsafe { alloc.destroy(d); } return obj;
     }
     * = JS_SetOpaque(obj, d);
     return obj;
@@ -4676,30 +4678,30 @@ fn isValidCustomPropName(s: []const u8): bool {
     * = argc; * = argv;
     const d = unsafe { @as(*CssVarRefData, @ptrCast(JS_GetOpaque(this_val, g_css_var_ref_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "var(") catch return jsException();
-    out.appendSlice(alloc, d.variable) catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("var(") catch return jsException();
+    out.appendSlice(d.variable) catch return jsException();
     if (!jsIsNull(d.fallback)) {
         const fs = callToString(ctx, d.fallback) orelse return jsException();
         defer freeStr(fs);
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, fs) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(fs) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
 fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssUnparsedData) catch return jsException();
+    let d = unsafe { alloc.create(CssUnparsedData) } catch return jsException();
     let arr: []JSValue = undefined;
     if (items.len == 0) {
         let empty: [0]JSValue = [];
         arr = empty[0..0];
     } else {
-        arr = alloc.alloc(JSValue, items.len) catch {
-            alloc.destroy(d);
+        arr = unsafe { alloc.alloc(JSValue, items.len) } catch {
+            unsafe { alloc.destroy(d); }
             return jsException();
         };
         let i: usize = 0;
@@ -4709,9 +4711,9 @@ fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_css_unparsed_value_class_id);
     if (jsIsException(obj)) {
         for (it of arr) JS_FreeValue(ctx, it);
-        if (arr.len > 0) alloc.free(arr);
+        if (arr.len > 0) unsafe { alloc.free(arr); }
         freeStr(d.associated_property);
-        alloc.destroy(d);
+        unsafe { alloc.destroy(d); }
         return obj;
     }
     * = JS_SetOpaque(obj, d);
@@ -4732,10 +4734,10 @@ fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     * = JS_ToInt32(ctx, &len_i, len_v);
     if (len_i < 0) return webidlThrowTypeError(ctx, "CSSUnparsedValue requires sequence");
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of list.items) JS_FreeValue(ctx, it);
-        list.deinit(alloc);
+        list.deinit();
     }
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
@@ -4744,7 +4746,7 @@ fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
             JS_FreeValue(ctx, el);
             return webidlThrowTypeError(ctx, "Invalid CSSUnparsedValue member");
         }
-        list.append(alloc, el) catch return jsException();
+        list.push(el) catch return jsException();
     }
     return makeUnparsedInstance(ctx, list.items);
 }
@@ -4759,12 +4761,12 @@ fn makeUnparsedInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     * = argc; * = argv;
     const d = unsafe { @as(*CssUnparsedData, @ptrCast(JS_GetOpaque(this_val, g_css_unparsed_value_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     for (it of d.items) {
         const s = callToString(ctx, it) orelse return jsException();
         defer freeStr(s);
-        out.appendSlice(alloc, s) catch return jsException();
+        out.appendSlice(s) catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -4824,7 +4826,7 @@ struct CssTransformValueData {
 @c fn qjs_transform_base_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_css_transform_comp_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*CssTransformBaseData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*CssTransformBaseData, @ptrCast(ptr)) }); }
     }
 }
 
@@ -4832,7 +4834,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_translate_class_id)) {
         const d = unsafe { @as(*CssTranslateData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.x); JS_FreeValueRT(rt, d.y); JS_FreeValueRT(rt, d.z);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_translate_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4846,7 +4848,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_rotate_class_id)) {
         const d = unsafe { @as(*CssRotateData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.x); JS_FreeValueRT(rt, d.y); JS_FreeValueRT(rt, d.z); JS_FreeValueRT(rt, d.angle);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_rotate_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4861,7 +4863,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_scale_class_id)) {
         const d = unsafe { @as(*CssScaleData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.x); JS_FreeValueRT(rt, d.y); JS_FreeValueRT(rt, d.z);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_scale_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4875,7 +4877,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_skew_class_id)) {
         const d = unsafe { @as(*CssSkewData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.ax); JS_FreeValueRT(rt, d.ay);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_skew_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4891,7 +4893,7 @@ struct CssTransformValueData {
     if (ptr != null) {
         const d = unsafe { @as(*CssSkew1Data, @ptrCast(ptr.?)) };
         JS_FreeValueRT(rt, d.a);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_skew1_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4907,7 +4909,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_perspective_class_id)) {
         const d = unsafe { @as(*CssPerspectiveData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.length);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_perspective_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4921,7 +4923,7 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_matrix_comp_class_id)) {
         const d = unsafe { @as(*CssMatrixCompData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.matrix);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_matrix_comp_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4935,9 +4937,9 @@ struct CssTransformValueData {
     if (ptr := JS_GetOpaque(val, g_css_transform_value_class_id)) {
         const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
         for (it of d.items) JS_FreeValueRT(rt, it);
-        if (d.items.len > 0) std.heap.c_allocator.free(d.items);
+        if (d.items.len > 0) unsafe { std.heap.c_allocator.free(d.items); }
         freeStr(d.associated_property);
-        std.heap.c_allocator.destroy(d);
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 @c fn qjs_transform_value_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -5038,10 +5040,10 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         const nstr = formatJsNumber(conv, &nb);
         const suffix: []const u8 = if (std.mem.eql(u8, cu, "number")) "" else if (std.mem.eql(u8, cu, "percent")) "%" else cu;
         const alloc = std.heap.c_allocator;
-        let out = std.ArrayListUnmanaged(u8).empty;
-        out.appendSlice(alloc, nstr) catch return null;
-        out.appendSlice(alloc, suffix) catch return null;
-        return out.toOwnedSlice(alloc) catch null;
+        let out = OwnedBytes.init(alloc);
+        out.appendSlice(nstr) catch return null;
+        out.appendSlice(suffix) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     const is_sum = JS_GetOpaque(val, g_css_math_sum_class_id) != null;
     const is_prod = JS_GetOpaque(val, g_css_math_product_class_id) != null;
@@ -5051,10 +5053,10 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         if (arr_ptr := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
             const arr = unsafe { @as(*CssNumericArrayData, @ptrCast(arr_ptr)) };
             const alloc = std.heap.c_allocator;
-            let terms = std.ArrayListUnmanaged(TransformTerm).empty;
+            let terms = ManagedVec<TransformTerm>.init(alloc);
             defer {
                 for (t of terms.items) freeStr(t.str);
-                terms.deinit(alloc);
+                terms.deinit();
             }
             for (item of arr.items) {
                 let is_inv = false;
@@ -5071,7 +5073,7 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
                     s = serializeTransformNumeric(ctx, item) orelse return null;
                 }
                 const uk = transformTermUnitKey(item);
-                terms.append(alloc, TransformTerm{ str: s, unit: uk, is_invert: is_inv }) catch {
+                terms.push(TransformTerm{ str: s, unit: uk, is_invert: is_inv }) catch {
                     freeStr(s);
                     return null;
                 };
@@ -5086,26 +5088,26 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
                 }
                 terms.items[j] = key;
             }
-            let out = std.ArrayListUnmanaged(u8).empty;
-            defer out.deinit(alloc);
-            out.appendSlice(alloc, "calc(") catch return null;
+            let out = OwnedBytes.init(alloc);
+            defer out.deinit();
+            out.appendSlice("calc(") catch return null;
             const sep: []const u8 = if (is_sum) " + " else " * ";
             let k: usize = 0;
             while (k < terms.items.len) : (k += 1) {
                 if (is_prod && terms.items[k].is_invert) {
                     if (k == 0) {
-                        out.appendSlice(alloc, "1 / ") catch return null;
+                        out.appendSlice("1 / ") catch return null;
                     } else {
-                        out.appendSlice(alloc, " / ") catch return null;
+                        out.appendSlice(" / ") catch return null;
                     }
-                    out.appendSlice(alloc, terms.items[k].str) catch return null;
+                    out.appendSlice(terms.items[k].str) catch return null;
                 } else {
-                    if (k > 0) out.appendSlice(alloc, sep) catch return null;
-                    out.appendSlice(alloc, terms.items[k].str) catch return null;
+                    if (k > 0) out.appendSlice(sep) catch return null;
+                    out.appendSlice(terms.items[k].str) catch return null;
                 }
             }
-            out.appendSlice(alloc, ")") catch return null;
-            return out.toOwnedSlice(alloc) catch null;
+            out.appendSlice(")") catch return null;
+            return out.toOwnedSlice() catch null;
         }
     }
     return callToString(ctx, val);
@@ -5116,10 +5118,10 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssTransformBaseData) catch return jsException();
+    let d = unsafe { alloc.create(CssTransformBaseData) } catch return jsException();
     d.* = CssTransformBaseData { is2D: true };
     const obj = JS_NewObjectClass(ctx, g_css_transform_comp_class_id);
-    if (jsIsException(obj)) { alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -5187,13 +5189,13 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         if (jsIsException(z)) { JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); return z; }
     }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssTranslateData) catch {
+    let d = unsafe { alloc.create(CssTranslateData) } catch {
         JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); return jsException();
     };
     d.* = CssTranslateData { is2D: argc < 3, x: x, y: y, z: z };
     const obj = JS_NewObjectClass(ctx, g_css_translate_class_id);
     if (jsIsException(obj)) {
-        JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); alloc.destroy(d); return obj;
+        JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); unsafe { alloc.destroy(d); } return obj;
     }
     * = JS_SetOpaque(obj, d);
     return obj;
@@ -5240,24 +5242,24 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const sy = serializeTransformNumeric(ctx, d.y) orelse return jsException();
     defer freeStr(sy);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     if (d.is2D) {
-        out.appendSlice(alloc, "translate(") catch return jsException();
-        out.appendSlice(alloc, sx) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("translate(") catch return jsException();
+        out.appendSlice(sx) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     } else {
         const sz = serializeTransformNumeric(ctx, d.z) orelse return jsException();
         defer freeStr(sz);
-        out.appendSlice(alloc, "translate3d(") catch return jsException();
-        out.appendSlice(alloc, sx) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sz) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("translate3d(") catch return jsException();
+        out.appendSlice(sx) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sz) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -5272,12 +5274,12 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         const y = makeUnitValueInstance(ctx, 0.0, "number");
         const z = makeUnitValueInstance(ctx, 1.0, "number");
         const alloc = std.heap.c_allocator;
-        let d = alloc.create(CssRotateData) catch return jsException();
+        let d = unsafe { alloc.create(CssRotateData) } catch return jsException();
         d.* = CssRotateData { is2D: true, x: x, y: y, z: z, angle: angle };
         const obj = JS_NewObjectClass(ctx, g_css_rotate_class_id);
         if (jsIsException(obj)) {
             JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); JS_FreeValue(ctx, angle);
-            alloc.destroy(d); return obj;
+            unsafe { alloc.destroy(d); } return obj;
         }
         * = JS_SetOpaque(obj, d);
         return obj;
@@ -5288,12 +5290,12 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const z = asNumberish(ctx, unsafe { argv[2] }); if (jsIsException(z)) { JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); return z; }
     const angle = asAngle(ctx, unsafe { argv[3] }); if (jsIsException(angle)) { JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); return angle; }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssRotateData) catch return jsException();
+    let d = unsafe { alloc.create(CssRotateData) } catch return jsException();
     d.* = CssRotateData { is2D: false, x: x, y: y, z: z, angle: angle };
     const obj = JS_NewObjectClass(ctx, g_css_rotate_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); JS_FreeValue(ctx, angle);
-        alloc.destroy(d); return obj;
+        unsafe { alloc.destroy(d); } return obj;
     }
     * = JS_SetOpaque(obj, d);
     return obj;
@@ -5350,25 +5352,25 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const sa = serializeTransformNumeric(ctx, d.angle) orelse return jsException();
     defer freeStr(sa);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     if (d.is2D) {
-        out.appendSlice(alloc, "rotate(") catch return jsException();
-        out.appendSlice(alloc, sa) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("rotate(") catch return jsException();
+        out.appendSlice(sa) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     } else {
         const sx = serializeTransformNumeric(ctx, d.x) orelse return jsException(); defer freeStr(sx);
         const sy = serializeTransformNumeric(ctx, d.y) orelse return jsException(); defer freeStr(sy);
         const sz = serializeTransformNumeric(ctx, d.z) orelse return jsException(); defer freeStr(sz);
-        out.appendSlice(alloc, "rotate3d(") catch return jsException();
-        out.appendSlice(alloc, sx) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sz) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sa) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("rotate3d(") catch return jsException();
+        out.appendSlice(sx) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sz) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sa) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -5387,11 +5389,11 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
         z = makeUnitValueInstance(ctx, 1.0, "number");
     }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssScaleData) catch return jsException();
+    let d = unsafe { alloc.create(CssScaleData) } catch return jsException();
     d.* = CssScaleData { is2D: argc < 3, x: x, y: y, z: z };
     const obj = JS_NewObjectClass(ctx, g_css_scale_class_id);
     if (jsIsException(obj)) {
-        JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); alloc.destroy(d); return obj;
+        JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z); unsafe { alloc.destroy(d); } return obj;
     }
     * = JS_SetOpaque(obj, d);
     return obj;
@@ -5436,23 +5438,23 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const sx = serializeTransformNumeric(ctx, d.x) orelse return jsException(); defer freeStr(sx);
     const sy = serializeTransformNumeric(ctx, d.y) orelse return jsException(); defer freeStr(sy);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     if (d.is2D) {
-        out.appendSlice(alloc, "scale(") catch return jsException();
-        out.appendSlice(alloc, sx) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("scale(") catch return jsException();
+        out.appendSlice(sx) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     } else {
         const sz = serializeTransformNumeric(ctx, d.z) orelse return jsException(); defer freeStr(sz);
-        out.appendSlice(alloc, "scale3d(") catch return jsException();
-        out.appendSlice(alloc, sx) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sz) catch return jsException();
-        out.appendSlice(alloc, ")") catch return jsException();
+        out.appendSlice("scale3d(") catch return jsException();
+        out.appendSlice(sx) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sz) catch return jsException();
+        out.appendSlice(")") catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -5464,10 +5466,10 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const ax = asAngle(ctx, unsafe { argv[0] }); if (jsIsException(ax)) return ax;
     const ay = asAngle(ctx, unsafe { argv[1] }); if (jsIsException(ay)) { JS_FreeValue(ctx, ax); return ay; }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssSkewData) catch return jsException();
+    let d = unsafe { alloc.create(CssSkewData) } catch return jsException();
     d.* = CssSkewData { ax: ax, ay: ay };
     const obj = JS_NewObjectClass(ctx, g_css_skew_class_id);
-    if (jsIsException(obj)) { JS_FreeValue(ctx, ax); JS_FreeValue(ctx, ay); alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { JS_FreeValue(ctx, ax); JS_FreeValue(ctx, ay); unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -5499,16 +5501,16 @@ fn serializeTransformNumeric(ctx: *JSContext, val: JSValue): ([]u8)? {
     const sx = serializeTransformNumeric(ctx, d.ax) orelse return jsException(); defer freeStr(sx);
     const deg_y = numericInUnit(ctx, d.ay, "deg") orelse return jsException();
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, "skew(") catch return jsException();
-    out.appendSlice(alloc, sx) catch return jsException();
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("skew(") catch return jsException();
+    out.appendSlice(sx) catch return jsException();
     if (deg_y != 0.0) {
         const sy = serializeTransformNumeric(ctx, d.ay) orelse return jsException(); defer freeStr(sy);
-        out.appendSlice(alloc, ", ") catch return jsException();
-        out.appendSlice(alloc, sy) catch return jsException();
+        out.appendSlice(", ") catch return jsException();
+        out.appendSlice(sy) catch return jsException();
     }
-    out.appendSlice(alloc, ")") catch return jsException();
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -5517,10 +5519,10 @@ fn skew1Ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSV
     if (argc < 1) return webidlThrowTypeError(ctx, "Requires angle argument");
     const a = asAngle(ctx, unsafe { argv[0] }); if (jsIsException(a)) return a;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssSkew1Data) catch return jsException();
+    let d = unsafe { alloc.create(CssSkew1Data) } catch return jsException();
     d.* = CssSkew1Data { a: a };
     const obj = JS_NewObjectClass(ctx, cid);
-    if (jsIsException(obj)) { JS_FreeValue(ctx, a); alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { JS_FreeValue(ctx, a); unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -5556,8 +5558,8 @@ fn skew1Ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSV
     const d = unsafe { @as(*CssSkew1Data, @ptrCast(JS_GetOpaque(this_val, g_css_skew_x_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const s = serializeTransformNumeric(ctx, d.a) orelse return jsException(); defer freeStr(s);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty; defer out.deinit(alloc);
-    out.appendSlice(alloc, "skewX(") catch return jsException(); out.appendSlice(alloc, s) catch return jsException(); out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc); defer out.deinit();
+    out.appendSlice("skewX(") catch return jsException(); out.appendSlice(s) catch return jsException(); out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 @c fn qjs_skew_y_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5565,8 +5567,8 @@ fn skew1Ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSV
     const d = unsafe { @as(*CssSkew1Data, @ptrCast(JS_GetOpaque(this_val, g_css_skew_y_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const s = serializeTransformNumeric(ctx, d.a) orelse return jsException(); defer freeStr(s);
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty; defer out.deinit(alloc);
-    out.appendSlice(alloc, "skewY(") catch return jsException(); out.appendSlice(alloc, s) catch return jsException(); out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc); defer out.deinit();
+    out.appendSlice("skewY(") catch return jsException(); out.appendSlice(s) catch return jsException(); out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -5589,10 +5591,10 @@ fn validatePerspectiveLen(ctx: *JSContext, val: JSValue): JSValue {
     if (argc < 1) return webidlThrowTypeError(ctx, "CSSPerspective requires length");
     const len = validatePerspectiveLen(ctx, unsafe { argv[0] }); if (jsIsException(len)) return len;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssPerspectiveData) catch return jsException();
+    let d = unsafe { alloc.create(CssPerspectiveData) } catch return jsException();
     d.* = CssPerspectiveData { length: len };
     const obj = JS_NewObjectClass(ctx, g_css_perspective_class_id);
-    if (jsIsException(obj)) { JS_FreeValue(ctx, len); alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { JS_FreeValue(ctx, len); unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -5621,11 +5623,11 @@ fn validatePerspectiveLen(ctx: *JSContext, val: JSValue): JSValue {
         if (unsafe { @as(*CssUnitValueData, @ptrCast(uptr)) }.value < 0.0) is_neg_unit = true;
     }
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty; defer out.deinit(alloc);
-    out.appendSlice(alloc, "perspective(") catch return jsException();
-    if (is_neg_unit) { out.appendSlice(alloc, "calc(") catch return jsException(); out.appendSlice(alloc, s) catch return jsException(); out.appendSlice(alloc, ")") catch return jsException(); }
-    else { out.appendSlice(alloc, s) catch return jsException(); }
-    out.appendSlice(alloc, ")") catch return jsException();
+    let out = OwnedBytes.init(alloc); defer out.deinit();
+    out.appendSlice("perspective(") catch return jsException();
+    if (is_neg_unit) { out.appendSlice("calc(") catch return jsException(); out.appendSlice(s) catch return jsException(); out.appendSlice(")") catch return jsException(); }
+    else { out.appendSlice(s) catch return jsException(); }
+    out.appendSlice(")") catch return jsException();
     return jsNewString(ctx, out.items);
 }
 
@@ -5643,10 +5645,10 @@ fn validatePerspectiveLen(ctx: *JSContext, val: JSValue): JSValue {
         if (!jsIsUndefined(opt_val)) is2D = jsToBool(ctx, opt_val);
     }
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssMatrixCompData) catch { JS_FreeValue(ctx, mat_copy); return jsException(); };
+    let d = unsafe { alloc.create(CssMatrixCompData) } catch { JS_FreeValue(ctx, mat_copy); return jsException(); };
     d.* = CssMatrixCompData { is2D: is2D, matrix: mat_copy };
     const obj = JS_NewObjectClass(ctx, g_css_matrix_comp_class_id);
-    if (jsIsException(obj)) { JS_FreeValue(ctx, mat_copy); alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { JS_FreeValue(ctx, mat_copy); unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -5758,11 +5760,11 @@ fn getTransformValuePtr(ctx: *JSContext, val: JSValue): (*CssTransformValueData)
             return jsBool(true);
         } else if (idx == d.items.len) {
             const alloc = std.heap.c_allocator;
-            let new_arr = alloc.alloc(JSValue, d.items.len + 1) catch return jsException();
+            let new_arr = unsafe { alloc.alloc(JSValue, d.items.len + 1) } catch return jsException();
             let i: usize = 0;
             while (i < d.items.len) : (i += 1) new_arr[i] = d.items[i];
             new_arr[d.items.len] = JS_DupValue(ctx, value);
-            if (d.items.len > 0) alloc.free(d.items);
+            if (d.items.len > 0) unsafe { alloc.free(d.items); }
             d.items = new_arr;
             * = defineIndexProp(ctx, target, idx, JS_DupValue(ctx, value), JS_PROP_C_W_E);
             return jsBool(true);
@@ -5807,15 +5809,15 @@ fn getTransformValuePtr(ctx: *JSContext, val: JSValue): (*CssTransformValueData)
 
 fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(CssTransformValueData) catch return jsException();
-    let arr = alloc.alloc(JSValue, items.len) catch { alloc.destroy(d); return jsException(); };
+    let d = unsafe { alloc.create(CssTransformValueData) } catch return jsException();
+    let arr = unsafe { alloc.alloc(JSValue, items.len) } catch { unsafe { alloc.destroy(d); } return jsException(); };
     let i: usize = 0;
     while (i < items.len) : (i += 1) arr[i] = JS_DupValue(ctx, items[i]);
     d.* = CssTransformValueData { items: arr, associated_property: dupStr(""), has_assoc: false };
     const obj = JS_NewObjectClass(ctx, g_css_transform_value_class_id);
     if (jsIsException(obj)) {
         for (it of arr) JS_FreeValue(ctx, it);
-        alloc.free(arr); freeStr(d.associated_property); alloc.destroy(d); return obj;
+        unsafe { alloc.free(arr); } freeStr(d.associated_property); unsafe { alloc.destroy(d); } return obj;
     }
     * = JS_SetOpaque(obj, d);
     let idx: u32 = 0;
@@ -5843,13 +5845,13 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
     * = JS_ToInt32(ctx, &len_i, len_v);
     if (len_i <= 0) return webidlThrowTypeError(ctx, "CSSTransformValue requires transform components");
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
-    defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
+    let list = ManagedVec<JSValue>.init(alloc);
+    defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(); }
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, arg, i);
         if (!isTransformCompObj(el)) { JS_FreeValue(ctx, el); return webidlThrowTypeError(ctx, "CSSTransformValue requires transform components"); }
-        list.append(alloc, el) catch return jsException();
+        list.push(el) catch return jsException();
     }
     return makeTransformValueInstance(ctx, list.items);
 }
@@ -5895,12 +5897,12 @@ fn makeTransformValueInstance(ctx: *JSContext, items: []const JSValue): JSValue 
     * = argc; * = argv;
     const d = getTransformValuePtr(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
-    let out = std.ArrayListUnmanaged(u8).empty; defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc); defer out.deinit();
     let i: usize = 0;
     while (i < d.items.len) : (i += 1) {
-        if (i > 0) out.appendSlice(alloc, " ") catch return jsException();
+        if (i > 0) out.appendSlice(" ") catch return jsException();
         const s = callToString(ctx, d.items[i]) orelse return jsException(); defer freeStr(s);
-        out.appendSlice(alloc, s) catch return jsException();
+        out.appendSlice(s) catch return jsException();
     }
     return jsNewString(ctx, out.items);
 }
@@ -6367,8 +6369,8 @@ fn hasTopLevelImportant(text: []const u8): bool {
     return std.ascii.eqlIgnoreCase(tail, "important");
 }
 
-fn splitTopLevelCommas(text: []const u8, alloc: std.mem.Allocator): std.ArrayListUnmanaged([]const u8) {
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+fn splitTopLevelCommas(text: []const u8, alloc: std.mem.Allocator): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let quote: u8 = 0;
@@ -6385,11 +6387,11 @@ fn splitTopLevelCommas(text: []const u8, alloc: std.mem.Allocator): std.ArrayLis
         } else if (c == ')') {
             depth -= 1;
         } else if (c == ',' && depth == 0) {
-            out.append(alloc, trimAscii(text[start..i])) catch {};
+            out.push(trimAscii(text[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, trimAscii(text[start..])) catch {};
+    out.push(trimAscii(text[start..])) catch {};
     return out;
 }
 
@@ -6511,7 +6513,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_translate_class_id)) {
         const d = unsafe { @as(*CssTranslateData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssTranslateData) catch return jsException();
+        let nd = unsafe { alloc.create(CssTranslateData) } catch return jsException();
         nd.* = CssTranslateData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z) };
         const obj = JS_NewObjectClass(ctx, g_css_translate_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6520,7 +6522,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_rotate_class_id)) {
         const d = unsafe { @as(*CssRotateData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssRotateData) catch return jsException();
+        let nd = unsafe { alloc.create(CssRotateData) } catch return jsException();
         nd.* = CssRotateData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z), angle: cloneCssStyleValue(ctx, d.angle) };
         const obj = JS_NewObjectClass(ctx, g_css_rotate_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6529,7 +6531,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_scale_class_id)) {
         const d = unsafe { @as(*CssScaleData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssScaleData) catch return jsException();
+        let nd = unsafe { alloc.create(CssScaleData) } catch return jsException();
         nd.* = CssScaleData { is2D: d.is2D, x: cloneCssStyleValue(ctx, d.x), y: cloneCssStyleValue(ctx, d.y), z: cloneCssStyleValue(ctx, d.z) };
         const obj = JS_NewObjectClass(ctx, g_css_scale_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6538,7 +6540,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_skew_class_id)) {
         const d = unsafe { @as(*CssSkewData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssSkewData) catch return jsException();
+        let nd = unsafe { alloc.create(CssSkewData) } catch return jsException();
         nd.* = CssSkewData { ax: cloneCssStyleValue(ctx, d.ax), ay: cloneCssStyleValue(ctx, d.ay) };
         const obj = JS_NewObjectClass(ctx, g_css_skew_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6547,7 +6549,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_skew_x_class_id)) {
         const d = unsafe { @as(*CssSkew1Data, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssSkew1Data) catch return jsException();
+        let nd = unsafe { alloc.create(CssSkew1Data) } catch return jsException();
         nd.* = CssSkew1Data { a: cloneCssStyleValue(ctx, d.a) };
         const obj = JS_NewObjectClass(ctx, g_css_skew_x_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6556,7 +6558,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_skew_y_class_id)) {
         const d = unsafe { @as(*CssSkew1Data, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssSkew1Data) catch return jsException();
+        let nd = unsafe { alloc.create(CssSkew1Data) } catch return jsException();
         nd.* = CssSkew1Data { a: cloneCssStyleValue(ctx, d.a) };
         const obj = JS_NewObjectClass(ctx, g_css_skew_y_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6565,7 +6567,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_perspective_class_id)) {
         const d = unsafe { @as(*CssPerspectiveData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let nd = alloc.create(CssPerspectiveData) catch return jsException();
+        let nd = unsafe { alloc.create(CssPerspectiveData) } catch return jsException();
         nd.* = CssPerspectiveData { length: cloneCssStyleValue(ctx, d.length) };
         const obj = JS_NewObjectClass(ctx, g_css_perspective_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6575,7 +6577,7 @@ fn cloneTransformComponent(ctx: *JSContext, val: JSValue): JSValue {
         const d = unsafe { @as(*CssMatrixCompData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
         const m_clone = if (mp := tryGetMatrixPtr(d.matrix)) makeMatrixInstance(ctx, g_dommatrix_class_id, mp.values, mp.is2D) else JS_DupValue(ctx, d.matrix);
-        let nd = alloc.create(CssMatrixCompData) catch return jsException();
+        let nd = unsafe { alloc.create(CssMatrixCompData) } catch return jsException();
         nd.* = CssMatrixCompData { is2D: d.is2D, matrix: m_clone };
         const obj = JS_NewObjectClass(ctx, g_css_matrix_comp_class_id);
         * = JS_SetOpaque(obj, nd);
@@ -6609,9 +6611,9 @@ fn cloneCssStyleValue(ctx: *JSContext, val: JSValue): JSValue {
             if (aptr := JS_GetOpaque(d.values_obj, g_css_numeric_array_class_id)) {
                 const ad = unsafe { @as(*CssNumericArrayData, @ptrCast(aptr)) };
                 const alloc = std.heap.c_allocator;
-                let list = std.ArrayListUnmanaged(JSValue).empty;
-                defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
-                for (it of ad.items) list.append(alloc, cloneCssStyleValue(ctx, it)) catch return jsException();
+                let list = ManagedVec<JSValue>.init(alloc);
+                defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(); }
+                for (it of ad.items) list.push(cloneCssStyleValue(ctx, it)) catch return jsException();
                 return makeMathVariadicInstance(ctx, vcid, d.operator, list.items, vcid == g_css_math_product_class_id);
             }
         }
@@ -6635,9 +6637,9 @@ fn cloneCssStyleValue(ctx: *JSContext, val: JSValue): JSValue {
     if (ptr := JS_GetOpaque(val, g_css_unparsed_value_class_id)) {
         const d = unsafe { @as(*CssUnparsedData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        let list = std.ArrayListUnmanaged(JSValue).empty;
-        defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
-        for (it of d.items) list.append(alloc, cloneCssStyleValue(ctx, it)) catch return jsException();
+        let list = ManagedVec<JSValue>.init(alloc);
+        defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(); }
+        for (it of d.items) list.push(cloneCssStyleValue(ctx, it)) catch return jsException();
         return makeUnparsedInstance(ctx, list.items);
     }
     if (ptr := JS_GetOpaque(val, g_css_color_class_id)) {
@@ -6657,7 +6659,7 @@ fn cloneCssStyleValue(ctx: *JSContext, val: JSValue): JSValue {
         }
         const ch_arr = wrapColorChannelsProxy(ctx, ch_raw);
         JS_FreeValue(ctx, ch_raw);
-        let nd = alloc.create(CssColorData) catch return jsException();
+        let nd = unsafe { alloc.create(CssColorData) } catch return jsException();
         nd.* = CssColorData {
             color_space: cloneCssStyleValue(ctx, d.color_space),
             channels: ch_arr,
@@ -6673,9 +6675,9 @@ fn cloneCssStyleValue(ctx: *JSContext, val: JSValue): JSValue {
         const res = if (ptr := JS_GetOpaque(tv_raw, g_css_transform_value_class_id)) ctv_blk: {
             const d = unsafe { @as(*CssTransformValueData, @ptrCast(ptr)) };
             const alloc = std.heap.c_allocator;
-            let list = std.ArrayListUnmanaged(JSValue).empty;
-            defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(alloc); }
-            for (it of d.items) list.append(alloc, cloneTransformComponent(ctx, it)) catch break :ctv_blk JS_DupValue(ctx, val);
+            let list = ManagedVec<JSValue>.init(alloc);
+            defer { for (it of list.items) JS_FreeValue(ctx, it); list.deinit(); }
+            for (it of d.items) list.push(cloneTransformComponent(ctx, it)) catch break :ctv_blk JS_DupValue(ctx, val);
             break :ctv_blk makeTransformValueInstance(ctx, list.items);
         } else JS_DupValue(ctx, val);
         if (tv_raw.u.uint64 != val.u.uint64) JS_FreeValue(ctx, tv_raw);
@@ -6732,10 +6734,10 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
 
-    let comps = std.ArrayListUnmanaged(JSValue).empty;
+    let comps = ManagedVec<JSValue>.init(alloc);
     defer {
         for (c of comps.items) JS_FreeValue(ctx, c);
-        comps.deinit(alloc);
+        comps.deinit();
     }
 
     let pos: usize = 0;
@@ -6759,17 +6761,17 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
         const args_str = text[args_start .. pos - 1];
 
         let raw_parts = splitTopLevelCommas(args_str, alloc);
-        defer raw_parts.deinit(alloc);
+        defer raw_parts.deinit();
 
-        let args_js = std.ArrayListUnmanaged(JSValue).empty;
+        let args_js = ManagedVec<JSValue>.init(alloc);
         defer {
             for (a of args_js.items) JS_FreeValue(ctx, a);
-            args_js.deinit(alloc);
+            args_js.deinit();
         }
         for (p of raw_parts.items) {
             const av = parseTransformArgVal(ctx, p);
             if (jsIsUndefined(av)) return jsUndefined();
-            args_js.append(alloc, av) catch return jsUndefined();
+            args_js.push(av) catch return jsUndefined();
         }
 
         let name_buf: [32]u8 = undefined;
@@ -6878,7 +6880,7 @@ fn parseTransformCssValue(ctx: *JSContext, prop: []const u8, text: []const u8): 
         }
 
         if (jsIsUndefined(comp)) return jsUndefined();
-        comps.append(alloc, comp) catch {
+        comps.push(comp) catch {
             JS_FreeValue(ctx, comp);
             return jsUndefined();
         };
@@ -6955,7 +6957,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8, is_comput
             }
             if (isValidCustomPropName(vname)) {
                 const alloc = std.heap.c_allocator;
-                let vd = alloc.create(CssVarRefData) catch { JS_FreeValue(ctx, fb_val); return jsException(); };
+                let vd = unsafe { alloc.create(CssVarRefData) } catch { JS_FreeValue(ctx, fb_val); return jsException(); };
                 vd.* = CssVarRefData { variable: dupStr(vname), fallback: fb_val };
                 const vobj = JS_NewObjectClass(ctx, g_css_var_ref_class_id);
                 if (!jsIsException(vobj)) {
@@ -6966,7 +6968,7 @@ fn reifyValue(ctx: *JSContext, prop: []const u8, css_text: []const u8, is_comput
                     setAssociatedProperty(ctx, u, prop);
                     return u;
                 }
-                freeStr(vd.variable); JS_FreeValue(ctx, vd.fallback); alloc.destroy(vd);
+                freeStr(vd.variable); JS_FreeValue(ctx, vd.fallback); unsafe { alloc.destroy(vd); }
             } else {
                 JS_FreeValue(ctx, fb_val);
             }
@@ -7116,7 +7118,7 @@ fn checkCssSupports(ctx: *JSContext, prop: []const u8): bool {
     const arr = JS_NewArray(ctx);
     if (isListValuedProperty(prop) && !std.mem.eql(u8, prop, "transition-property")) {
         let parts = splitTopLevelCommas(text, alloc);
-        defer parts.deinit(alloc);
+        defer parts.deinit();
         let i: u32 = 0;
         for (p of parts.items) {
             const rv = reifyValue(ctx, prop, p, false);
@@ -7147,7 +7149,7 @@ struct AssocEntry {
 
 struct StylePropMapData {
     decl_fn: JSValue;
-    assoc: std.ArrayListUnmanaged(AssocEntry);
+    assoc: ManagedVec<AssocEntry>;
 }
 
 @c fn qjs_style_prop_map_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -7161,8 +7163,8 @@ struct StylePropMapData {
             freeStr(e.decl_val);
             JS_FreeValueRT(rt, e.val);
         }
-        d.assoc.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(d);
+        d.assoc.deinit();
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -7207,10 +7209,10 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
     const decl_fn = if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(StylePropMapData) catch { JS_FreeValue(ctx, decl_fn); return jsException(); };
-    d.* = StylePropMapData { decl_fn: decl_fn, assoc: std.ArrayListUnmanaged(AssocEntry).empty };
+    let d = unsafe { alloc.create(StylePropMapData) } catch { JS_FreeValue(ctx, decl_fn); return jsException(); };
+    d.* = StylePropMapData { decl_fn: decl_fn, assoc: ManagedVec<AssocEntry>.init(alloc) };
     const obj = JS_NewObjectClass(ctx, cid);
-    if (jsIsException(obj)) { JS_FreeValue(ctx, decl_fn); alloc.destroy(d); return obj; }
+    if (jsIsException(obj)) { JS_FreeValue(ctx, decl_fn); unsafe { alloc.destroy(d); } return obj; }
     * = JS_SetOpaque(obj, d);
     return obj;
 }
@@ -7239,7 +7241,7 @@ fn spmCtorHelper(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const
     if (text.len == 0) return arr;
     if (isListValuedProperty(prop) && !std.mem.eql(u8, prop, "transition-property")) {
         let parts = splitTopLevelCommas(text, alloc);
-        defer parts.deinit(alloc);
+        defer parts.deinit();
         let i: u32 = 0;
         for (p of parts.items) {
             const rv = reifyValue(ctx, prop, p, is_computed);
@@ -7324,8 +7326,8 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     if (!JS_IsFunction(ctx, item_fn)) return arr;
 
     const alloc = std.heap.c_allocator;
-    let seen = std.ArrayListUnmanaged([]u8).empty;
-    defer { for (s of seen.items) freeStr(s); seen.deinit(alloc); }
+    let seen = ManagedVec<[]u8>.init(alloc);
+    defer { for (s of seen.items) freeStr(s); seen.deinit(); }
 
     let out_idx: u32 = 0;
     let i: i32 = 0;
@@ -7339,7 +7341,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         let dup = false;
         for (prev of seen.items) { if (std.mem.eql(u8, prev, pname)) { dup = true; break; } }
         if (dup) { freeStr(pname); continue; }
-        seen.append(alloc, pname) catch { freeStr(pname); continue; };
+        seen.push(pname) catch { freeStr(pname); continue; };
 
         let gargs: [1]JSValue = [pname_v];
         const vals = qjs_spm_get_all(ctx, this_val, 1, unsafe { @ptrCast(&gargs[0]) });
@@ -7478,8 +7480,8 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     if (!checkCssSupports(ctx, prop)) return webidlThrowTypeError(ctx, "Unsupported property");
     if (argc > 2 && !isListValuedProperty(prop)) return webidlThrowTypeError(ctx, "Expected one CSSStyleValue or string");
 
-    let text_out = std.ArrayListUnmanaged(u8).empty;
-    defer text_out.deinit(alloc);
+    let text_out = OwnedBytes.init(alloc);
+    defer text_out.deinit();
     const is_custom = std.mem.startsWith(u8, prop, "--");
     const non_neg = !is_custom && isNonNegativeProperty(prop);
     let i: usize = 1;
@@ -7491,7 +7493,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         if (ap := getAssociatedProperty(ctx, v)) {
             if (!std.mem.eql(u8, ap, prop)) return webidlThrowTypeError(ctx, "CSSStyleValue is associated with another property");
         }
-        if (i > 1) text_out.appendSlice(alloc, ", ") catch return jsException();
+        if (i > 1) text_out.appendSlice(", ") catch return jsException();
         const s = callToString(ctx, v) orelse return jsException();
         defer freeStr(s);
         if (!is_custom) {
@@ -7501,7 +7503,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
             if (argc == 2 && isListValuedProperty(prop) && containsVarRef(s)) {
                 let vparts = splitTopLevelCommas(s, alloc);
                 const multi = vparts.items.len > 1;
-                vparts.deinit(alloc);
+                vparts.deinit();
                 if (multi) return webidlThrowTypeError(ctx, "Cannot mix var() with other values in list-valued property");
             }
             if (isLengthOrPercentOnlyProperty(prop)) {
@@ -7566,11 +7568,11 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
             }
         }
         if (wrap_calc) {
-            text_out.appendSlice(alloc, "calc(") catch return jsException();
-            text_out.appendSlice(alloc, s) catch return jsException();
-            text_out.appendSlice(alloc, ")") catch return jsException();
+            text_out.appendSlice("calc(") catch return jsException();
+            text_out.appendSlice(s) catch return jsException();
+            text_out.appendSlice(")") catch return jsException();
         } else {
-            text_out.appendSlice(alloc, s) catch return jsException();
+            text_out.appendSlice(s) catch return jsException();
         }
     }
     if (text_out.items.len == 0 || hasTopLevelSemicolon(text_out.items) || hasTopLevelImportant(text_out.items)) {
@@ -7644,17 +7646,17 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
                             }
                         }
                         if (has_ms) {
-                            let citems = std.ArrayListUnmanaged(JSValue).empty;
-                            defer { for (it of citems.items) JS_FreeValue(ctx, it); citems.deinit(alloc); }
+                            let citems = ManagedVec<JSValue>.init(alloc);
+                            defer { for (it of citems.items) JS_FreeValue(ctx, it); citems.deinit(); }
                             for (it of arr.items) {
                                 if (iu := JS_GetOpaque(it, g_css_unit_value_class_id)) {
                                     const id = unsafe { @as(*CssUnitValueData, @ptrCast(iu)) };
                                     if (std.ascii.eqlIgnoreCase(id.unit, "ms")) {
-                                        citems.append(alloc, makeUnitValueInstance(ctx, id.value / 1000.0, "s")) catch {};
+                                        citems.push(makeUnitValueInstance(ctx, id.value / 1000.0, "s")) catch {};
                                         continue;
                                     }
                                 }
-                                citems.append(alloc, JS_DupValue(ctx, it)) catch {};
+                                citems.push(JS_DupValue(ctx, it)) catch {};
                             }
                             const canon_sum = makeMathVariadicInstance(ctx, g_css_math_sum_class_id, "sum", citems.items, false);
                             if (!jsIsException(canon_sum)) {
@@ -7672,7 +7674,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         * = non_neg;
         if (!jsIsUndefined(cached)) {
             setAssociatedProperty(ctx, cached, prop);
-            d.assoc.append(alloc, AssocEntry { prop: dupStr(prop), decl_val: written, val: cached }) catch {
+            d.assoc.push(AssocEntry { prop: dupStr(prop), decl_val: written, val: cached }) catch {
                 freeStr(written); JS_FreeValue(ctx, cached);
             };
         } else {
@@ -7701,9 +7703,9 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
     const cur = declGetPropertyValue(ctx, decl, prop) orelse return jsException();
     defer freeStr(cur);
 
-    let text_out = std.ArrayListUnmanaged(u8).empty;
-    defer text_out.deinit(alloc);
-    if (cur.len > 0) text_out.appendSlice(alloc, cur) catch return jsException();
+    let text_out = OwnedBytes.init(alloc);
+    defer text_out.deinit();
+    if (cur.len > 0) text_out.appendSlice(cur) catch return jsException();
     const is_custom = std.mem.startsWith(u8, prop, "--");
     if (!is_custom) {
         if (containsVarRef(cur)) {
@@ -7736,8 +7738,8 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         if (!is_custom && (containsVarRef(s) || !checkCssSupportsValue(ctx, prop, s))) {
             return webidlThrowTypeError(ctx, "Invalid property value");
         }
-        if (text_out.items.len > 0) text_out.appendSlice(alloc, ", ") catch return jsException();
-        text_out.appendSlice(alloc, s) catch return jsException();
+        if (text_out.items.len > 0) text_out.appendSlice(", ") catch return jsException();
+        text_out.appendSlice(s) catch return jsException();
     }
     if (!is_custom && !checkCssSupportsValue(ctx, prop, text_out.items)) {
         return webidlThrowTypeError(ctx, "Invalid property value");

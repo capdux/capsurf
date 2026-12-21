@@ -71,6 +71,7 @@ import {
     jsIsUndefined,
     jsIsException,
 } from "../qjs_engine.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     webidlThrowTypeError,
     webidlThrowDOMException,
@@ -139,7 +140,8 @@ struct HtmlItsRealmState {
         JS_FreeValueRT(rt, s.signal_slots);
         JS_FreeValueRT(rt, s.html_element_ctor);
         JS_FreeValueRT(rt, s.html_element_proto);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS opaque realm state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -245,6 +247,24 @@ fn itsNewNullProtoObject(ctx: *JSContext): JSValue {
     return JS_NewObjectProto(ctx, jsNull());
 }
 
+// Low-level byte slice helpers for RenderedItem owned buffers and C-FFI string bridging.
+fn itsFreeBytes(alloc: std.mem.Allocator, s: []u8) {
+    if (s.len > 0) {
+        unsafe { alloc.free(s); }
+    }
+}
+
+fn itsAllocBytes(alloc: std.mem.Allocator, n: usize): ([]u8)? {
+    return unsafe { alloc.alloc(u8, n) } catch return null;
+}
+
+fn itsOwnedToSlice(ob: *OwnedBytes): []u8 {
+    return ob.toOwnedSlice() catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+}
+
 fn itsClearException(ctx: *JSContext) {
     const ex = JS_GetException(ctx);
     JS_FreeValue(ctx, ex);
@@ -259,7 +279,7 @@ fn itsToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]
     }
     const cstr = cstr_opt.?;
     defer JS_FreeCString(ctx, cstr);
-    const buf = alloc.alloc(u8, len) catch return null;
+    const buf = itsAllocBytes(alloc, len) orelse return null;
     if (len > 0) {
         const src = unsafe { cstr[0..len] };
         std.mem.copyForwards(u8, buf, src);
@@ -305,7 +325,7 @@ fn itsTrimSlice(s: []const u8): []const u8 {
 
 fn itsTrimLowerDup(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const t = itsTrimSlice(raw);
-    const out = alloc.alloc(u8, t.len) catch return null;
+    const out = itsAllocBytes(alloc, t.len) orelse return null;
     std.mem.copyForwards(u8, out, t);
     itsAsciiLowerInPlace(out);
     return out;
@@ -1217,7 +1237,7 @@ fn itsIsTextNodeOnlyWs(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator)
     if (!jsIsUndefined(tc) && !jsIsNull(tc) && !jsIsException(tc)) {
         defer JS_FreeValue(ctx, tc);
         if (s := itsToSliceAlloc(ctx, tc, alloc)) {
-            defer alloc.free(s);
+            defer itsFreeBytes(alloc, s);
             return itsIsOnlyAsciiWs(s);
         }
     } else {
@@ -1228,7 +1248,7 @@ fn itsIsTextNodeOnlyWs(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator)
     if (!jsIsUndefined(nv) && !jsIsNull(nv) && !jsIsException(nv)) {
         defer JS_FreeValue(ctx, nv);
         if (s := itsToSliceAlloc(ctx, nv, alloc)) {
-            defer alloc.free(s);
+            defer itsFreeBytes(alloc, s);
             return itsIsOnlyAsciiWs(s);
         }
     } else {
@@ -1239,7 +1259,7 @@ fn itsIsTextNodeOnlyWs(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator)
     defer JS_FreeValue(ctx, d);
     if (!jsIsUndefined(d) && !jsIsNull(d) && !jsIsException(d)) {
         if (s := itsToSliceAlloc(ctx, d, alloc)) {
-            defer alloc.free(s);
+            defer itsFreeBytes(alloc, s);
             return itsIsOnlyAsciiWs(s);
         }
     } else if (jsIsException(d)) {
@@ -1271,51 +1291,51 @@ fn itsIsBlockTag(tag: []const u8): bool {
 
 fn itsGetLowerTagAlloc(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     if (ln := itsGetPropStrAlloc(ctx, el, "localName", alloc)) {
-        defer alloc.free(ln);
+        defer itsFreeBytes(alloc, ln);
         if (ln.len > 0) return itsTrimLowerDup(alloc, ln);
     }
     if (tn := itsGetPropStrAlloc(ctx, el, "tagName", alloc)) {
-        defer alloc.free(tn);
+        defer itsFreeBytes(alloc, tn);
         return itsTrimLowerDup(alloc, tn);
     }
-    return alloc.alloc(u8, 0) catch null;
+    return itsAllocBytes(alloc, 0);
 }
 
 fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     const tag = itsGetLowerTagAlloc(ctx, el, alloc) orelse return null;
-    defer alloc.free(tag);
+    defer itsFreeBytes(alloc, tag);
 
     const style = unsafe { JS_GetPropertyStr(ctx, el, "style") };
     defer JS_FreeValue(ctx, style);
     if (itsIsObject(style)) {
         if (d := itsGetPropStrAlloc(ctx, style, "display", alloc)) {
-            defer alloc.free(d);
+            defer itsFreeBytes(alloc, d);
             const tl = itsTrimLowerDup(alloc, d) orelse return null;
             if (tl.len > 0) return tl;
-            alloc.free(tl);
+            itsFreeBytes(alloc, tl);
         }
     }
 
     if (std.mem.eql(u8, tag, "rp")) {
-        const out = alloc.alloc(u8, 4) catch return null;
+        const out = itsAllocBytes(alloc, 4) orelse return null;
         std.mem.copyForwards(u8, out, "none");
         return out;
     }
 
     if (itsIsObject(cs)) {
         if (d := itsGetPropStrAlloc(ctx, cs, "display", alloc)) {
-            defer alloc.free(d);
+            defer itsFreeBytes(alloc, d);
             const tl = itsTrimLowerDup(alloc, d) orelse return null;
             if (tl.len > 0) {
                 if (std.mem.eql(u8, tl, "block") && !itsIsBlockTag(tag)) {
                     let keep_block = false;
                     if (fl := itsGetStylePropTrimLower(ctx, cs, el, "float", "float", alloc)) {
-                        defer alloc.free(fl);
+                        defer itsFreeBytes(alloc, fl);
                         if (fl.len > 0 && !std.mem.eql(u8, fl, "none")) keep_block = true;
                     }
                     if (!keep_block) {
                         if (pos := itsGetStylePropTrimLower(ctx, cs, el, "position", "position", alloc)) {
-                            defer alloc.free(pos);
+                            defer itsFreeBytes(alloc, pos);
                             if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) keep_block = true;
                         }
                     }
@@ -1327,9 +1347,9 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
                             defer JS_FreeValue(ctx, pcs);
                             if (itsIsObject(pcs)) {
                                 if (pd := itsGetPropStrAlloc(ctx, pcs, "display", alloc)) {
-                                    defer alloc.free(pd);
+                                    defer itsFreeBytes(alloc, pd);
                                     if (pdl := itsTrimLowerDup(alloc, pd)) {
-                                        defer alloc.free(pdl);
+                                        defer itsFreeBytes(alloc, pdl);
                                         if (std.mem.eql(u8, pdl, "flex") || std.mem.eql(u8, pdl, "inline-flex") ||
                                             std.mem.eql(u8, pdl, "grid") || std.mem.eql(u8, pdl, "inline-grid")) {
                                             keep_block = true;
@@ -1340,15 +1360,15 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
                         }
                     }
                     if (!keep_block) {
-                        alloc.free(tl);
-                        const inl = alloc.alloc(u8, 6) catch return null;
+                        itsFreeBytes(alloc, tl);
+                        const inl = itsAllocBytes(alloc, 6) orelse return null;
                         std.mem.copyForwards(u8, inl, "inline");
                         return inl;
                     }
                 }
                 return tl;
             }
-            alloc.free(tl);
+            itsFreeBytes(alloc, tl);
         }
     }
 
@@ -1362,7 +1382,7 @@ fn itsGetElDisplayWithCs(ctx: *JSContext, el: JSValue, cs: JSValue, alloc: std.m
     else if (std.mem.eql(u8, tag, "tfoot")) lit = "table-footer-group"
     else if (itsIsBlockTag(tag)) lit = "block";
 
-    const out = alloc.alloc(u8, lit.len) catch return null;
+    const out = itsAllocBytes(alloc, lit.len) orelse return null;
     std.mem.copyForwards(u8, out, lit);
     return out;
 }
@@ -1379,9 +1399,9 @@ fn itsIsContentVisibilitySkipped(ctx: *JSContext, el: JSValue, cs_opt: JSValue):
 
     if (itsIsObject(c)) {
         if (raw_cv := itsGetPropStrAlloc(ctx, c, "contentVisibility", alloc)) {
-            defer alloc.free(raw_cv);
+            defer itsFreeBytes(alloc, raw_cv);
             if (cv := itsTrimLowerDup(alloc, raw_cv)) {
-                defer alloc.free(cv);
+                defer itsFreeBytes(alloc, cv);
                 if (std.mem.eql(u8, cv, "hidden")) return true;
                 if (std.mem.eql(u8, cv, "auto") && itsIsObject(el)) {
                     const gbr = unsafe { JS_GetPropertyStr(ctx, el, "getBoundingClientRect") };
@@ -1464,7 +1484,7 @@ fn itsIsElementBeingRendered(ctx: *JSContext, el: JSValue): bool {
         JS_FreeValue(ctx, cs);
         if (d := disp) {
             const is_none = std.mem.eql(u8, d, "none");
-            alloc.free(d);
+            itsFreeBytes(alloc, d);
             if (is_none) {
                 JS_FreeValue(ctx, cur);
                 return false;
@@ -1498,13 +1518,13 @@ struct RenderedItem {
     count: usize,
 }
 
-fn itsFreeRenderedItems(alloc: std.mem.Allocator, items: *std.ArrayList(RenderedItem)) {
+fn itsFreeRenderedItems(alloc: std.mem.Allocator, items: *ManagedVec<RenderedItem>) {
     for (it of items.items) {
         if (it.kind == .Text && it.text.len > 0) {
-            alloc.free(it.text);
+            itsFreeBytes(alloc, it.text);
         }
     }
-    items.deinit(alloc);
+    items.deinit();
 }
 
 fn itsHasNextRenderedSiblingWithDisplay(ctx: *JSContext, el: JSValue, target_disp: []const u8): bool {
@@ -1529,7 +1549,7 @@ fn itsHasNextRenderedSiblingWithDisplay(ctx: *JSContext, el: JSValue, target_dis
                 const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
                 JS_FreeValue(ctx, cs);
                 if (d := d_opt) {
-                    defer alloc.free(d);
+                    defer itsFreeBytes(alloc, d);
                     if (!std.mem.eql(u8, d, "none")) {
                         return std.mem.eql(u8, d, target_disp);
                     }
@@ -1546,7 +1566,7 @@ fn itsHasNextRenderedSiblingWithDisplay(ctx: *JSContext, el: JSValue, target_dis
             const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
             JS_FreeValue(ctx, cs);
             if (d := d_opt) {
-                defer alloc.free(d);
+                defer itsFreeBytes(alloc, d);
                 if (!std.mem.eql(u8, d, "none")) {
                     JS_FreeValue(ctx, sib);
                     return std.mem.eql(u8, d, target_disp);
@@ -1575,7 +1595,7 @@ fn itsHasRenderedRow(ctx: *JSContext, group: JSValue, alloc: std.mem.Allocator):
                 const d_opt = itsGetElDisplayWithCs(ctx, ch, cs, alloc);
                 JS_FreeValue(ctx, cs);
                 if (d := d_opt) {
-                    defer alloc.free(d);
+                    defer itsFreeBytes(alloc, d);
                     if (std.mem.eql(u8, d, "table-row")) return true;
                 }
             }
@@ -1589,7 +1609,7 @@ fn itsHasRenderedRow(ctx: *JSContext, group: JSValue, alloc: std.mem.Allocator):
             const d_opt = itsGetElDisplayWithCs(ctx, ch, cs, alloc);
             JS_FreeValue(ctx, cs);
             if (d := d_opt) {
-                defer alloc.free(d);
+                defer itsFreeBytes(alloc, d);
                 if (std.mem.eql(u8, d, "table-row")) {
                     JS_FreeValue(ctx, ch);
                     return true;
@@ -1625,7 +1645,7 @@ fn itsHasNextRenderedRowGroupWithRow(ctx: *JSContext, el: JSValue, alloc: std.me
                 const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
                 JS_FreeValue(ctx, cs);
                 if (d := d_opt) {
-                    defer alloc.free(d);
+                    defer itsFreeBytes(alloc, d);
                     if (std.mem.eql(u8, d, "none")) continue;
                     if (std.mem.eql(u8, d, "table-row")) return true;
                     if (itsIsTableRowGroupDisplay(d) && itsHasRenderedRow(ctx, sib, alloc)) return true;
@@ -1641,7 +1661,7 @@ fn itsHasNextRenderedRowGroupWithRow(ctx: *JSContext, el: JSValue, alloc: std.me
             const d_opt = itsGetElDisplayWithCs(ctx, sib, cs, alloc);
             JS_FreeValue(ctx, cs);
             if (d := d_opt) {
-                defer alloc.free(d);
+                defer itsFreeBytes(alloc, d);
                 if (!std.mem.eql(u8, d, "none")) {
                     if (std.mem.eql(u8, d, "table-row") ||
                         (itsIsTableRowGroupDisplay(d) && itsHasRenderedRow(ctx, sib, alloc))) {
@@ -1668,17 +1688,17 @@ fn itsGetCsPropTrimLower(
 ): ([]u8)? {
     if (!itsIsObject(cs)) return null;
     if (v1 := itsGetPropStrAlloc(ctx, cs, camel, alloc)) {
-        defer alloc.free(v1);
+        defer itsFreeBytes(alloc, v1);
         if (tl := itsTrimLowerDup(alloc, v1)) {
             if (tl.len > 0) return tl;
-            alloc.free(tl);
+            itsFreeBytes(alloc, tl);
         }
     }
     if (v2 := itsGetPropStrAlloc(ctx, cs, kebab, alloc)) {
-        defer alloc.free(v2);
+        defer itsFreeBytes(alloc, v2);
         if (tl := itsTrimLowerDup(alloc, v2)) {
             if (tl.len > 0) return tl;
-            alloc.free(tl);
+            itsFreeBytes(alloc, tl);
         }
     }
     return null;
@@ -1699,10 +1719,10 @@ fn itsGetStylePropTrimLower(
     defer JS_FreeValue(ctx, style);
     if (itsIsObject(style)) {
         if (v3 := itsGetPropStrAlloc(ctx, style, camel, alloc)) {
-            defer alloc.free(v3);
+            defer itsFreeBytes(alloc, v3);
             if (tl := itsTrimLowerDup(alloc, v3)) {
                 if (tl.len > 0) return tl;
-                alloc.free(tl);
+                itsFreeBytes(alloc, tl);
             }
         }
     }
@@ -1744,16 +1764,16 @@ fn itsIsZeroLength(s: []const u8): bool {
 
 fn itsHasZeroWidth(ctx: *JSContext, cs: JSValue, node: JSValue, alloc: std.mem.Allocator): bool {
     if (cw := itsGetCsPropTrimLower(ctx, cs, "width", "width", alloc)) {
-        defer alloc.free(cw);
+        defer itsFreeBytes(alloc, cw);
         if (itsIsZeroLength(cw)) return true;
     }
     const style = unsafe { JS_GetPropertyStr(ctx, node, "style") };
     defer JS_FreeValue(ctx, style);
     if (itsIsObject(style)) {
         if (sw := itsGetPropStrAlloc(ctx, style, "width", alloc)) {
-            defer alloc.free(sw);
+            defer itsFreeBytes(alloc, sw);
             if (tl := itsTrimLowerDup(alloc, sw)) {
-                defer alloc.free(tl);
+                defer itsFreeBytes(alloc, tl);
                 if (itsIsZeroLength(tl)) return true;
             }
         }
@@ -1771,7 +1791,7 @@ fn itsGetLangAttrTrimLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
         defer JS_FreeValue(ctx, v);
         if (!jsIsException(v) && !jsIsNull(v) && !jsIsUndefined(v)) {
             if (raw := itsToSliceAlloc(ctx, v, alloc)) {
-                defer alloc.free(raw);
+                defer itsFreeBytes(alloc, raw);
                 return itsTrimLowerDup(alloc, raw);
             }
         } else if (jsIsException(v)) {
@@ -1782,10 +1802,10 @@ fn itsGetLangAttrTrimLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
     defer JS_FreeValue(ctx, lang_prop);
     if (!jsIsException(lang_prop) && !jsIsNull(lang_prop) && !jsIsUndefined(lang_prop)) {
         if (raw := itsToSliceAlloc(ctx, lang_prop, alloc)) {
-            defer alloc.free(raw);
+            defer itsFreeBytes(alloc, raw);
             if (tl := itsTrimLowerDup(alloc, raw)) {
                 if (tl.len > 0) return tl;
-                alloc.free(tl);
+                itsFreeBytes(alloc, tl);
             }
         }
     } else if (jsIsException(lang_prop)) {
@@ -1805,7 +1825,7 @@ fn itsIsTurkishOrAzeriLang(lang: []const u8): bool {
 fn itsApplyFirstLineTransform(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
-    items: *std.ArrayList(RenderedItem),
+    items: *ManagedVec<RenderedItem>,
     items_start: usize,
     node: JSValue,
     cs: JSValue,
@@ -1817,7 +1837,7 @@ fn itsApplyFirstLineTransform(
     if (!itsIsObject(fl_cs)) return;
 
     const fl_tt = itsGetCsPropTrimLower(ctx, fl_cs, "textTransform", "text-transform", alloc) orelse return;
-    defer alloc.free(fl_tt);
+    defer itsFreeBytes(alloc, fl_tt);
 
     if (std.mem.eql(u8, fl_tt, base_tt)) return;
     if (!std.mem.eql(u8, fl_tt, "uppercase") && !std.mem.eql(u8, fl_tt, "lowercase")) return;
@@ -1855,15 +1875,15 @@ fn itsApplyFirstLineTransform(
             }
             if (split_idx < cur_txt.len) {
                 if (split_idx > 0) {
-                    const prefix_dup = alloc.alloc(u8, split_idx) catch break;
+                    const prefix_dup = itsAllocBytes(alloc, split_idx) orelse break;
                     std.mem.copyForwards(u8, prefix_dup, cur_txt[0..split_idx]);
                     const prefix_tt = itsApplyTextTransform(ctx, alloc, prefix_dup, fl_tt, lang);
-                    defer alloc.free(prefix_tt);
+                    defer itsFreeBytes(alloc, prefix_tt);
                     const rest = cur_txt[split_idx..];
-                    const joined = alloc.alloc(u8, prefix_tt.len + rest.len) catch break;
+                    const joined = itsAllocBytes(alloc, prefix_tt.len + rest.len) orelse break;
                     std.mem.copyForwards(u8, joined[0..prefix_tt.len], prefix_tt);
                     std.mem.copyForwards(u8, joined[prefix_tt.len..], rest);
-                    alloc.free(cur_txt);
+                    itsFreeBytes(alloc, cur_txt);
                     items.items[idx].text = joined;
                 }
                 break;
@@ -1881,7 +1901,7 @@ fn itsApplyFirstLineTransform(
 fn itsApplyFirstLetterTransform(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
-    items: *std.ArrayList(RenderedItem),
+    items: *ManagedVec<RenderedItem>,
     items_start: usize,
     node: JSValue,
     lang: []const u8,
@@ -1891,7 +1911,7 @@ fn itsApplyFirstLetterTransform(
     if (!itsIsObject(fl_cs)) return;
 
     const fl_tt = itsGetCsPropTrimLower(ctx, fl_cs, "textTransform", "text-transform", alloc) orelse return;
-    defer alloc.free(fl_tt);
+    defer itsFreeBytes(alloc, fl_tt);
 
     const eff_tt: []const u8 = if (std.mem.eql(u8, fl_tt, "capitalize"))
         "uppercase"
@@ -1944,18 +1964,18 @@ fn itsApplyFirstLetterTransform(
         if (end <= pos) break;
 
         const mid_len = end - pos;
-        const mid_dup = alloc.alloc(u8, mid_len) catch break;
+        const mid_dup = itsAllocBytes(alloc, mid_len) orelse break;
         std.mem.copyForwards(u8, mid_dup, cur_txt[pos..end]);
         const mid_tt = itsApplyTextTransform(ctx, alloc, mid_dup, eff_tt, lang);
-        defer alloc.free(mid_tt);
+        defer itsFreeBytes(alloc, mid_tt);
 
         const prefix = cur_txt[0..pos];
         const suffix = cur_txt[end..];
-        const joined = alloc.alloc(u8, prefix.len + mid_tt.len + suffix.len) catch break;
+        const joined = itsAllocBytes(alloc, prefix.len + mid_tt.len + suffix.len) orelse break;
         if (prefix.len > 0) std.mem.copyForwards(u8, joined[0..prefix.len], prefix);
         if (mid_tt.len > 0) std.mem.copyForwards(u8, joined[prefix.len..prefix.len + mid_tt.len], mid_tt);
         if (suffix.len > 0) std.mem.copyForwards(u8, joined[prefix.len + mid_tt.len..], suffix);
-        alloc.free(cur_txt);
+        itsFreeBytes(alloc, cur_txt);
         items.items[idx].text = joined;
         break;
     }
@@ -1978,84 +1998,84 @@ fn itsApplyTextTransform(
     let has_non_ascii = false;
 
     if (is_tr_az) {
-        let out: std.ArrayList(u8) = .empty;
+        let out = OwnedBytes.init(alloc);
         let i: usize = 0;
         let ok = true;
         while (i < raw.len) {
             const c = raw[i];
             if (is_upper && c == 'i') {
-                out.append(alloc, 0xC4) catch {
+                out.appendByte(0xC4) catch {
                     ok = false;
                     break;
                 };
-                out.append(alloc, 0xB0) catch {
+                out.appendByte(0xB0) catch {
                     ok = false;
                     break;
                 };
                 i += 1;
             } else if (is_upper && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB1) {
-                out.append(alloc, 'I') catch {
+                out.appendByte('I') catch {
                     ok = false;
                     break;
                 };
                 i += 2;
             } else if (is_upper && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB0) {
-                out.append(alloc, 0xC4) catch {
+                out.appendByte(0xC4) catch {
                     ok = false;
                     break;
                 };
-                out.append(alloc, 0xB0) catch {
+                out.appendByte(0xB0) catch {
                     ok = false;
                     break;
                 };
                 i += 2;
             } else if (is_lower && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB0) {
-                out.append(alloc, 'i') catch {
+                out.appendByte('i') catch {
                     ok = false;
                     break;
                 };
                 i += 2;
             } else if (is_lower && c == 0xC4 && i + 1 < raw.len && raw[i + 1] == 0xB1) {
-                out.append(alloc, 0xC4) catch {
+                out.appendByte(0xC4) catch {
                     ok = false;
                     break;
                 };
-                out.append(alloc, 0xB1) catch {
+                out.appendByte(0xB1) catch {
                     ok = false;
                     break;
                 };
                 i += 2;
             } else if (is_lower && c == 'I' && i + 2 < raw.len && raw[i + 1] == 0xCC && raw[i + 2] == 0x87) {
-                out.append(alloc, 'i') catch {
+                out.appendByte('i') catch {
                     ok = false;
                     break;
                 };
                 i += 3;
             } else if (is_lower && c == 'I') {
-                out.append(alloc, 0xC4) catch {
+                out.appendByte(0xC4) catch {
                     ok = false;
                     break;
                 };
-                out.append(alloc, 0xB1) catch {
+                out.appendByte(0xB1) catch {
                     ok = false;
                     break;
                 };
                 i += 1;
             } else if (is_upper && c >= 'a' && c <= 'z') {
-                out.append(alloc, c - 32) catch {
+                out.appendByte(c - 32) catch {
                     ok = false;
                     break;
                 };
                 i += 1;
             } else if (is_lower && c >= 'A' && c <= 'Z') {
-                out.append(alloc, c + 32) catch {
+                out.appendByte(c + 32) catch {
                     ok = false;
                     break;
                 };
                 i += 1;
             } else {
                 if (c >= 0x80) has_non_ascii = true;
-                out.append(alloc, c) catch {
+                out.appendByte(c) catch {
                     ok = false;
                     break;
                 };
@@ -2063,12 +2083,12 @@ fn itsApplyTextTransform(
             }
         }
         if (ok) {
-            if (owned := out.toOwnedSlice(alloc) catch null) {
-                alloc.free(raw);
+            if (owned := out.toOwnedSlice() catch null) {
+                itsFreeBytes(alloc, raw);
                 if (!has_non_ascii) return owned;
                 src = owned;
             } else {
-                out.deinit(alloc);
+                out.deinit();
                 for (b of raw) {
                     if (b >= 0x80) {
                         has_non_ascii = true;
@@ -2077,7 +2097,7 @@ fn itsApplyTextTransform(
                 }
             }
         } else {
-            out.deinit(alloc);
+            out.deinit();
             for (b of raw) {
                 if (b >= 0x80) {
                     has_non_ascii = true;
@@ -2109,7 +2129,7 @@ fn itsApplyTextTransform(
     defer JS_FreeValue(ctx, out_js);
     if (!jsIsException(out_js)) {
         if (out_buf := itsToSliceAlloc(ctx, out_js, alloc)) {
-            alloc.free(src);
+            itsFreeBytes(alloc, src);
             return out_buf;
         }
     } else {
@@ -2119,28 +2139,28 @@ fn itsApplyTextTransform(
 }
 
 fn itsNormalizeCrLf(alloc: std.mem.Allocator, src: []const u8): ([]u8)? {
-    let out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    errdefer out.deinit();
     let i: usize = 0;
     while (i < src.len) {
         if (src[i] == '\r') {
-            out.append(alloc, '\n') catch return null;
+            out.appendByte('\n') catch return null;
             if (i + 1 < src.len && src[i + 1] == '\n') {
                 i += 2;
             } else {
                 i += 1;
             }
         } else {
-            out.append(alloc, src[i]) catch return null;
+            out.appendByte(src[i]) catch return null;
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn itsCollapseSpaces(alloc: std.mem.Allocator, src: []const u8, include_newlines: bool): ([]u8)? {
-    let out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    errdefer out.deinit();
     let in_ws = false;
     for (c of src) {
         const is_ws = if (include_newlines)
@@ -2149,15 +2169,15 @@ fn itsCollapseSpaces(alloc: std.mem.Allocator, src: []const u8, include_newlines
             (c == ' ' || c == '\t' || c == 0x0C);
         if (is_ws) {
             if (!in_ws) {
-                out.append(alloc, ' ') catch return null;
+                out.appendByte(' ') catch return null;
                 in_ws = true;
             }
         } else {
-            out.append(alloc, c) catch return null;
+            out.appendByte(c) catch return null;
             in_ws = false;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn itsIsSelectOptionHidden(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): bool {
@@ -2181,7 +2201,7 @@ fn itsIsSelectOptionHidden(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
     const cs = itsGetComputedStyleSafe(ctx, el);
     defer JS_FreeValue(ctx, cs);
     if (disp := itsGetElDisplayWithCs(ctx, el, cs, alloc)) {
-        defer alloc.free(disp);
+        defer itsFreeBytes(alloc, disp);
         if (std.mem.eql(u8, disp, "none")) return true;
     }
     if (itsIsContentVisibilitySkipped(ctx, el, cs)) return true;
@@ -2191,7 +2211,7 @@ fn itsIsSelectOptionHidden(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
 fn itsWalkSelectContents(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
-    items: *std.ArrayList(RenderedItem),
+    items: *ManagedVec<RenderedItem>,
     node: JSValue,
     inherited_vis: []const u8,
     inherited_ws: []const u8,
@@ -2210,18 +2230,18 @@ fn itsWalkSelectContents(
             defer JS_FreeValue(ctx, child);
             if (!itsIsObject(child) || itsGetNodeType(ctx, child) != 1) continue;
             const ctag = itsGetLowerTagAlloc(ctx, child, alloc) orelse continue;
-            defer alloc.free(ctag);
+            defer itsFreeBytes(alloc, ctag);
             if (std.mem.eql(u8, ctag, "optgroup")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
-                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                 seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
-                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             } else if (std.mem.eql(u8, ctag, "option")) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
-                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                 seen = true;
                 itsWalkRenderedText(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, false, false, false);
-                * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
             } else if (!itsIsHiddenTag(ctag)) {
                 if (itsIsSelectOptionHidden(ctx, child, alloc)) continue;
                 seen = itsWalkSelectContents(ctx, alloc, items, child, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
@@ -2233,19 +2253,19 @@ fn itsWalkSelectContents(
             const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
             if (itsGetNodeType(ctx, ch) == 1) {
                 if (ctag := itsGetLowerTagAlloc(ctx, ch, alloc)) {
-                    defer alloc.free(ctag);
+                    defer itsFreeBytes(alloc, ctag);
                     if (std.mem.eql(u8, ctag, "optgroup")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
-                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                             seen = itsWalkSelectContents(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, inherited_lang, seen);
-                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     } else if (std.mem.eql(u8, ctag, "option")) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
-                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                             seen = true;
                             itsWalkRenderedText(ctx, alloc, items, ch, inherited_vis, inherited_ws, inherited_tt, inherited_lang, false, false, false);
-                            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+                            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
                         }
                     } else if (!itsIsHiddenTag(ctag)) {
                         if (!itsIsSelectOptionHidden(ctx, ch, alloc)) {
@@ -2265,7 +2285,7 @@ fn itsWalkSelectContents(
 fn itsWalkRenderedText(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
-    items: *std.ArrayList(RenderedItem),
+    items: *ManagedVec<RenderedItem>,
     node: JSValue,
     inherited_vis: []const u8,
     inherited_ws: []const u8,
@@ -2285,7 +2305,7 @@ fn itsWalkRenderedText(
         const tc = unsafe { JS_GetPropertyStr(ctx, node, "textContent") };
         if (!jsIsUndefined(tc) && !jsIsNull(tc) && !jsIsException(tc)) {
             if (s := itsToSliceAlloc(ctx, tc, alloc)) {
-                if (s.len > 0) raw_opt = s else alloc.free(s);
+                if (s.len > 0) raw_opt = s else itsFreeBytes(alloc, s);
             }
         } else if (jsIsException(tc)) {
             itsClearException(ctx);
@@ -2311,11 +2331,11 @@ fn itsWalkRenderedText(
 
         const raw0 = raw_opt orelse return;
         if (raw0.len == 0) {
-            alloc.free(raw0);
+            itsFreeBytes(alloc, raw0);
             return;
         }
         const raw = itsApplyTextTransform(ctx, alloc, raw0, inherited_tt, inherited_lang);
-        defer alloc.free(raw);
+        defer itsFreeBytes(alloc, raw);
 
         const preserve = std.mem.eql(u8, inherited_ws, "pre") ||
             std.mem.eql(u8, inherited_ws, "pre-wrap") ||
@@ -2323,29 +2343,29 @@ fn itsWalkRenderedText(
 
         if (preserve) {
             if (norm := itsNormalizeCrLf(alloc, raw)) {
-                items.append(alloc, RenderedItem{
+                items.push(RenderedItem{
                     .kind: .Text,
                     .text: norm,
                     .preserve_ws: true,
                     .count: 0,
-                }) catch alloc.free(norm);
+                }) catch itsFreeBytes(alloc, norm);
             }
         } else if (std.mem.eql(u8, inherited_ws, "pre-line")) {
             if (norm := itsNormalizeCrLf(alloc, raw)) {
-                defer alloc.free(norm);
+                defer itsFreeBytes(alloc, norm);
                 let start: usize = 0;
                 let part_idx: usize = 0;
                 let pos: usize = 0;
                 while (pos <= norm.len) : (pos += 1) {
                     if (pos == norm.len || norm[pos] == '\n') {
                         if (part_idx > 0) {
-                            * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+                            * = items.push(RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
                         }
                         if (col := itsCollapseSpaces(alloc, norm[start..pos], false)) {
                             if (col.len > 0) {
-                                items.append(alloc, RenderedItem{ .kind: .Text, .text: col, .preserve_ws: false, .count: 0 }) catch alloc.free(col);
+                                items.push(RenderedItem{ .kind: .Text, .text: col, .preserve_ws: false, .count: 0 }) catch itsFreeBytes(alloc, col);
                             } else {
-                                alloc.free(col);
+                                itsFreeBytes(alloc, col);
                             }
                         }
                         start = pos + 1;
@@ -2356,9 +2376,9 @@ fn itsWalkRenderedText(
         } else {
             if (col := itsCollapseSpaces(alloc, raw, true)) {
                 if (col.len > 0) {
-                    items.append(alloc, RenderedItem{ .kind: .Text, .text: col, .preserve_ws: false, .count: 0 }) catch alloc.free(col);
+                    items.push(RenderedItem{ .kind: .Text, .text: col, .preserve_ws: false, .count: 0 }) catch itsFreeBytes(alloc, col);
                 } else {
-                    alloc.free(col);
+                    itsFreeBytes(alloc, col);
                 }
             }
         }
@@ -2368,7 +2388,7 @@ fn itsWalkRenderedText(
     if (nt != 1) return;
 
     const tag = itsGetLowerTagAlloc(ctx, node, alloc) orelse return;
-    defer alloc.free(tag);
+    defer itsFreeBytes(alloc, tag);
 
     if (!is_root && std.mem.eql(u8, tag, "noscript")) return;
     if (!is_root && (std.mem.eql(u8, tag, "noembed") || std.mem.eql(u8, tag, "noframes"))) {
@@ -2376,7 +2396,7 @@ fn itsWalkRenderedText(
         const st = unsafe { JS_GetPropertyStr(ctx, node, "style") };
         if (itsIsObject(st)) {
             if (d := itsGetPropStrAlloc(ctx, st, "display", alloc)) {
-                defer alloc.free(d);
+                defer itsFreeBytes(alloc, d);
                 if (itsTrimSlice(d).len > 0) has_override = true;
             }
         }
@@ -2406,32 +2426,32 @@ fn itsWalkRenderedText(
     const cs = itsGetComputedStyleSafe(ctx, node);
     defer JS_FreeValue(ctx, cs);
     const disp = itsGetElDisplayWithCs(ctx, node, cs, alloc) orelse return;
-    defer alloc.free(disp);
+    defer itsFreeBytes(alloc, disp);
 
     if (!is_root && std.mem.eql(u8, disp, "none")) return;
     if (!is_root && itsIsContentVisibilitySkipped(ctx, node, cs)) return;
 
     let vis_owned: ([]u8)? = itsGetStylePropTrimLower(ctx, cs, node, "visibility", "visibility", alloc);
-    defer if (v := vis_owned) alloc.free(v);
+    defer if (v := vis_owned) itsFreeBytes(alloc, v);
     const vis: []const u8 = vis_owned ?? inherited_vis;
 
     let ws_owned: ([]u8)? = itsGetStylePropTrimLower(ctx, cs, node, "whiteSpace", "white-space", alloc);
-    defer if (w := ws_owned) alloc.free(w);
+    defer if (w := ws_owned) itsFreeBytes(alloc, w);
     const ws: []const u8 = if (ws_owned != null) ws_owned.? else if (std.mem.eql(u8, tag, "pre") || std.mem.eql(u8, tag, "textarea")) "pre" else inherited_ws;
 
     let tt_owned: ([]u8)? = itsGetStylePropTrimLower(ctx, cs, node, "textTransform", "text-transform", alloc);
-    defer if (t := tt_owned) alloc.free(t);
+    defer if (t := tt_owned) itsFreeBytes(alloc, t);
     const tt: []const u8 = tt_owned ?? inherited_tt;
 
     let lang_owned: ([]u8)? = itsGetLangAttrTrimLower(ctx, node, alloc);
-    defer if (l := lang_owned) alloc.free(l);
+    defer if (l := lang_owned) itsFreeBytes(alloc, l);
     const lang: []const u8 = lang_owned ?? inherited_lang;
 
     const vis_hidden = std.mem.eql(u8, vis, "hidden") || std.mem.eql(u8, vis, "collapse");
 
     if (std.mem.eql(u8, tag, "br")) {
         if (!is_root && !vis_hidden) {
-            * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+            * = items.push(RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;
     }
@@ -2452,34 +2472,34 @@ fn itsWalkRenderedText(
         std.mem.eql(u8, disp, "inline-grid")
     );
     if (is_atomic_inline && !vis_hidden) {
-        * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicStart, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+        * = items.push(RenderedItem{ .kind: .InlineAtomicStart, .text: "", .preserve_ws: false, .count: 0 }) catch {};
     }
     if (is_block) {
-        * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
+        * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
     }
     if (std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "canvas") ||
         std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "audio") ||
         std.mem.eql(u8, tag, "video") || std.mem.eql(u8, tag, "object")) {
         if (is_atomic_inline && !vis_hidden) {
-            * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+            * = items.push(RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;
     }
 
     if (own_cv := itsGetStylePropTrimLower(ctx, cs, node, "contentVisibility", "content-visibility", alloc)) {
         const skip_cv = std.mem.eql(u8, own_cv, "hidden");
-        alloc.free(own_cv);
+        itsFreeBytes(alloc, own_cv);
         if (skip_cv) return;
     }
 
     if (std.mem.eql(u8, tag, "select")) {
         * = itsWalkSelectContents(ctx, alloc, items, node, vis, ws, tt, lang, false);
         if (!is_root && is_block) {
-            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
+            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: 1 }) catch {};
         }
         if (is_atomic_inline && !vis_hidden) {
-            * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+            * = items.push(RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
         }
         return;
     }
@@ -2538,7 +2558,7 @@ fn itsWalkRenderedText(
                 if (itsGetNodeType(ctx, child) == 1) {
                     if (ctag := itsGetLowerTagAlloc(ctx, child, alloc)) {
                         is_summary = std.mem.eql(u8, ctag, "summary");
-                        alloc.free(ctag);
+                        itsFreeBytes(alloc, ctag);
                     }
                 }
                 if (is_summary) {
@@ -2562,7 +2582,7 @@ fn itsWalkRenderedText(
                 if (itsGetNodeType(ctx, ch) == 1) {
                     if (ctag := itsGetLowerTagAlloc(ctx, ch, alloc)) {
                         is_summary = std.mem.eql(u8, ctag, "summary");
-                        alloc.free(ctag);
+                        itsFreeBytes(alloc, ctag);
                     }
                 }
                 if (is_summary) {
@@ -2594,28 +2614,28 @@ fn itsWalkRenderedText(
     if (!is_root) {
         if (std.mem.eql(u8, disp, "table-cell")) {
             if (itsHasNextRenderedSiblingWithDisplay(ctx, node, "table-cell")) {
-                * = items.append(alloc, RenderedItem{ .kind: .Tab, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Tab, .text: "", .preserve_ws: false, .count: 0 }) catch {};
             }
         } else if (std.mem.eql(u8, disp, "table-row")) {
             if (itsHasNextRenderedSiblingWithDisplay(ctx, node, "table-row")) {
-                * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
             }
         } else if (itsIsTableRowGroupDisplay(disp)) {
             if (itsHasRenderedRow(ctx, node, alloc) && itsHasNextRenderedRowGroupWithRow(ctx, node, alloc)) {
-                * = items.append(alloc, RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+                * = items.push(RenderedItem{ .kind: .Br, .text: "", .preserve_ws: false, .count: 0 }) catch {};
             }
         } else if (is_block) {
-            * = items.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
+            * = items.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: if (is_p && !vis_hidden) 2 else 1 }) catch {};
         }
     }
     if (is_atomic_inline && !vis_hidden) {
-        * = items.append(alloc, RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
+        * = items.push(RenderedItem{ .kind: .InlineAtomicEnd, .text: "", .preserve_ws: false, .count: 0 }) catch {};
     }
 }
 
 fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let items: std.ArrayList(RenderedItem) = .empty;
+    let items = ManagedVec<RenderedItem>.init(alloc);
     defer itsFreeRenderedItems(alloc, &items);
 
     const root_cs = itsGetComputedStyleSafe(ctx, root);
@@ -2624,36 +2644,36 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     let root_vis_owned: ([]u8)? = null;
     if (itsIsObject(root_cs)) {
         if (v := itsGetPropStrAlloc(ctx, root_cs, "visibility", alloc)) {
-            defer alloc.free(v);
+            defer itsFreeBytes(alloc, v);
             if (tl := itsTrimLowerDup(alloc, v)) {
-                if (tl.len > 0) root_vis_owned = tl else alloc.free(tl);
+                if (tl.len > 0) root_vis_owned = tl else itsFreeBytes(alloc, tl);
             }
         }
     }
-    defer if (v := root_vis_owned) alloc.free(v);
+    defer if (v := root_vis_owned) itsFreeBytes(alloc, v);
     const root_vis: []const u8 = root_vis_owned ?? "visible";
 
     const root_tag = itsGetLowerTagAlloc(ctx, root, alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(root_tag);
+    defer itsFreeBytes(alloc, root_tag);
 
     let root_ws_owned: ([]u8)? = null;
     if (itsIsObject(root_cs)) {
         if (v1 := itsGetPropStrAlloc(ctx, root_cs, "whiteSpace", alloc)) {
-            defer alloc.free(v1);
+            defer itsFreeBytes(alloc, v1);
             if (tl := itsTrimLowerDup(alloc, v1)) {
-                if (tl.len > 0) root_ws_owned = tl else alloc.free(tl);
+                if (tl.len > 0) root_ws_owned = tl else itsFreeBytes(alloc, tl);
             }
         }
         if (root_ws_owned == null) {
             if (v2 := itsGetPropStrAlloc(ctx, root_cs, "white-space", alloc)) {
-                defer alloc.free(v2);
+                defer itsFreeBytes(alloc, v2);
                 if (tl := itsTrimLowerDup(alloc, v2)) {
-                    if (tl.len > 0) root_ws_owned = tl else alloc.free(tl);
+                    if (tl.len > 0) root_ws_owned = tl else itsFreeBytes(alloc, tl);
                 }
             }
         }
     }
-    defer if (w := root_ws_owned) alloc.free(w);
+    defer if (w := root_ws_owned) itsFreeBytes(alloc, w);
     const root_ws: []const u8 = if (root_ws_owned != null) root_ws_owned.? else if (std.mem.eql(u8, root_tag, "pre")) "pre" else "normal";
 
     let root_tt_owned: ([]u8)? = null;
@@ -2680,15 +2700,15 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
         cur = next;
     }
     JS_FreeValue(ctx, cur);
-    defer if (t := root_tt_owned) alloc.free(t);
+    defer if (t := root_tt_owned) itsFreeBytes(alloc, t);
     const root_tt: []const u8 = root_tt_owned ?? "none";
-    defer if (l := root_lang_owned) alloc.free(l);
+    defer if (l := root_lang_owned) itsFreeBytes(alloc, l);
     const root_lang: []const u8 = root_lang_owned ?? "";
 
     itsWalkRenderedText(ctx, alloc, &items, root, root_vis, root_ws, root_tt, root_lang, true, false, false);
 
     // 1. Merge consecutive collapsible text items and collapse adjacent spaces
-    let merged: std.ArrayList(RenderedItem) = .empty;
+    let merged = ManagedVec<RenderedItem>.init(alloc);
     defer itsFreeRenderedItems(alloc, &merged);
 
     for (it of items.items) {
@@ -2697,37 +2717,37 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
                 const prev_cnt = merged.items[merged.items.len - 1].count;
                 if (it.count > prev_cnt) merged.items[merged.items.len - 1].count = it.count;
             } else {
-                * = merged.append(alloc, RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: it.count }) catch {};
+                * = merged.push(RenderedItem{ .kind: .Rb, .text: "", .preserve_ws: false, .count: it.count }) catch {};
             }
         } else if (it.kind == .Text && !it.preserve_ws) {
             if (merged.items.len > 0 && merged.items[merged.items.len - 1].kind == .Text && !merged.items[merged.items.len - 1].preserve_ws) {
                 const prev_txt = merged.items[merged.items.len - 1].text;
-                let joined: std.ArrayList(u8) = .empty;
-                * = joined.appendSlice(alloc, prev_txt) catch {};
-                * = joined.appendSlice(alloc, it.text) catch {};
-                const joined_slice = joined.toOwnedSlice(alloc) catch "";
+                let joined = OwnedBytes.init(alloc);
+                * = joined.appendSlice(prev_txt) catch {};
+                * = joined.appendSlice(it.text) catch {};
+                const joined_slice = joined.toOwnedSlice() catch "";
                 const collapsed = itsCollapseSpaces(alloc, joined_slice, false) orelse joined_slice;
                 const diff_ptr = unsafe { @intFromPtr(collapsed.ptr) != @intFromPtr(joined_slice.ptr) };
-                if (diff_ptr && joined_slice.len > 0) alloc.free(joined_slice);
-                if (prev_txt.len > 0) alloc.free(prev_txt);
-                const col_owned = alloc.alloc(u8, collapsed.len) catch {
-                    if (diff_ptr && collapsed.len > 0) alloc.free(collapsed);
+                if (diff_ptr && joined_slice.len > 0) itsFreeBytes(alloc, joined_slice);
+                if (prev_txt.len > 0) itsFreeBytes(alloc, prev_txt);
+                const col_owned = itsAllocBytes(alloc, collapsed.len) orelse {
+                    if (diff_ptr && collapsed.len > 0) itsFreeBytes(alloc, collapsed);
                     continue;
                 };
                 if (col_owned.len > 0) std.mem.copyForwards(u8, col_owned, collapsed);
-                if (diff_ptr && collapsed.len > 0) alloc.free(collapsed);
+                if (diff_ptr && collapsed.len > 0) itsFreeBytes(alloc, collapsed);
                 merged.items[merged.items.len - 1].text = col_owned;
             } else {
-                const dup = alloc.alloc(u8, it.text.len) catch continue;
+                const dup = itsAllocBytes(alloc, it.text.len) orelse continue;
                 std.mem.copyForwards(u8, dup, it.text);
-                merged.append(alloc, RenderedItem{ .kind: .Text, .text: dup, .preserve_ws: false, .count: 0 }) catch alloc.free(dup);
+                merged.push(RenderedItem{ .kind: .Text, .text: dup, .preserve_ws: false, .count: 0 }) catch itsFreeBytes(alloc, dup);
             }
         } else if (it.kind == .Text) {
-            const dup = alloc.alloc(u8, it.text.len) catch continue;
+            const dup = itsAllocBytes(alloc, it.text.len) orelse continue;
             std.mem.copyForwards(u8, dup, it.text);
-            merged.append(alloc, RenderedItem{ .kind: .Text, .text: dup, .preserve_ws: true, .count: 0 }) catch alloc.free(dup);
+            merged.push(RenderedItem{ .kind: .Text, .text: dup, .preserve_ws: true, .count: 0 }) catch itsFreeBytes(alloc, dup);
         } else {
-            * = merged.append(alloc, RenderedItem{ .kind: it.kind, .text: "", .preserve_ws: false, .count: it.count }) catch {};
+            * = merged.push(RenderedItem{ .kind: it.kind, .text: "", .preserve_ws: false, .count: it.count }) catch {};
         }
     }
 
@@ -2754,17 +2774,17 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
                 while (s.len > 0 && s[s.len - 1] == ' ') s = s[0 .. s.len - 1];
             }
             if (s.len != merged.items[mi].text.len) {
-                const trimmed = alloc.alloc(u8, s.len) catch continue;
+                const trimmed = itsAllocBytes(alloc, s.len) orelse continue;
                 std.mem.copyForwards(u8, trimmed, s);
-                if (merged.items[mi].text.len > 0) alloc.free(merged.items[mi].text);
+                if (merged.items[mi].text.len > 0) itsFreeBytes(alloc, merged.items[mi].text);
                 merged.items[mi].text = trimmed;
             }
         }
     }
 
     // 3. Remove empty text items and re-merge adjacent rb items
-    let cleaned: std.ArrayList(RenderedItem) = .empty;
-    defer cleaned.deinit(alloc);
+    let cleaned = ManagedVec<RenderedItem>.init(alloc);
+    defer cleaned.deinit();
 
     for (it of merged.items) {
         if (it.kind == .Text && it.text.len == 0) continue;
@@ -2777,7 +2797,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
                 continue;
             }
         }
-        * = cleaned.append(alloc, it) catch {};
+        * = cleaned.push(it) catch {};
     }
 
     // 4. Drop leading and trailing required line breaks
@@ -2787,21 +2807,21 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     while (end_idx > start_idx && cleaned.items[end_idx - 1].kind == .Rb) : (end_idx -= 1) {}
 
     // 5. Serialize
-    let out: std.ArrayList(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let ci = start_idx;
     while (ci < end_idx) : (ci += 1) {
         const it = cleaned.items[ci];
         if (it.kind == .Text) {
-            * = out.appendSlice(alloc, it.text) catch {};
+            * = out.appendSlice(it.text) catch {};
         } else if (it.kind == .Br) {
-            * = out.append(alloc, '\n') catch {};
+            * = out.appendByte('\n') catch {};
         } else if (it.kind == .Tab) {
-            * = out.append(alloc, '\t') catch {};
+            * = out.appendByte('\t') catch {};
         } else if (it.kind == .Rb) {
             let k: usize = 0;
             while (k < it.count) : (k += 1) {
-                * = out.append(alloc, '\n') catch {};
+                * = out.appendByte('\n') catch {};
             }
         }
     }
@@ -2893,7 +2913,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
         if (jsIsException(attr)) return jsException();
         if (attr.tag == JS_TAG_STRING) {
             if (s := itsToSliceAlloc(ctx, attr, alloc)) {
-                defer alloc.free(s);
+                defer itsFreeBytes(alloc, s);
                 itsAsciiLowerInPlace(s);
                 if (std.mem.eql(u8, s, "true")) return jsBool(true);
                 if (std.mem.eql(u8, s, "false")) return jsBool(false);
@@ -2901,7 +2921,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
         }
     }
     if (tag := itsGetLowerTagAlloc(ctx, this_val, alloc)) {
-        defer alloc.free(tag);
+        defer itsFreeBytes(alloc, tag);
         if (std.mem.eql(u8, tag, "img")) return jsBool(true);
         if (std.mem.eql(u8, tag, "a")) {
             const has_attr = unsafe { JS_GetPropertyStr(ctx, this_val, "hasAttribute") };
@@ -2946,22 +2966,22 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
 
 fn itsMergeAdjacentTextNodes(ctx: *JSContext, parent: JSValue, a: JSValue, b: JSValue) {
     const alloc = std.heap.c_allocator;
-    let buf: std.ArrayList(u8) = .empty;
-    defer buf.deinit(alloc);
+    let buf = OwnedBytes.init(alloc);
+    defer buf.deinit();
 
     const a_data = unsafe { JS_GetPropertyStr(ctx, a, "data") };
     if (!jsIsUndefined(a_data) && !jsIsException(a_data)) {
         if (s := itsToSliceAlloc(ctx, a_data, alloc)) {
-            * = buf.appendSlice(alloc, s) catch {};
-            alloc.free(s);
+            * = buf.appendSlice(s) catch {};
+            itsFreeBytes(alloc, s);
         }
     } else {
         if (jsIsException(a_data)) itsClearException(ctx);
         const a_tc = unsafe { JS_GetPropertyStr(ctx, a, "textContent") };
         if (!jsIsUndefined(a_tc) && !jsIsNull(a_tc) && !jsIsException(a_tc)) {
             if (s := itsToSliceAlloc(ctx, a_tc, alloc)) {
-                * = buf.appendSlice(alloc, s) catch {};
-                alloc.free(s);
+                * = buf.appendSlice(s) catch {};
+                itsFreeBytes(alloc, s);
             }
         } else if (jsIsException(a_tc)) itsClearException(ctx);
         JS_FreeValue(ctx, a_tc);
@@ -2971,16 +2991,16 @@ fn itsMergeAdjacentTextNodes(ctx: *JSContext, parent: JSValue, a: JSValue, b: JS
     const b_data = unsafe { JS_GetPropertyStr(ctx, b, "data") };
     if (!jsIsUndefined(b_data) && !jsIsException(b_data)) {
         if (s := itsToSliceAlloc(ctx, b_data, alloc)) {
-            * = buf.appendSlice(alloc, s) catch {};
-            alloc.free(s);
+            * = buf.appendSlice(s) catch {};
+            itsFreeBytes(alloc, s);
         }
     } else {
         if (jsIsException(b_data)) itsClearException(ctx);
         const b_tc = unsafe { JS_GetPropertyStr(ctx, b, "textContent") };
         if (!jsIsUndefined(b_tc) && !jsIsNull(b_tc) && !jsIsException(b_tc)) {
             if (s := itsToSliceAlloc(ctx, b_tc, alloc)) {
-                * = buf.appendSlice(alloc, s) catch {};
-                alloc.free(s);
+                * = buf.appendSlice(s) catch {};
+                itsFreeBytes(alloc, s);
             }
         } else if (jsIsException(b_tc)) itsClearException(ctx);
         JS_FreeValue(ctx, b_tc);
@@ -3068,28 +3088,28 @@ fn itsMergeAdjacentTextNodes(ctx: *JSContext, parent: JSValue, a: JSValue, b: JS
         defer JS_FreeValue(ctx, fdata);
         const alloc = std.heap.c_allocator;
         const txt_slice = if (!jsIsNull(fdata) && !jsIsUndefined(fdata))
-            (itsToSliceAlloc(ctx, fdata, alloc) orelse (alloc.alloc(u8, 0) catch return jsUndefined()))
+            (itsToSliceAlloc(ctx, fdata, alloc) orelse (itsAllocBytes(alloc, 0) orelse return jsUndefined()))
         else
-            (alloc.alloc(u8, 0) catch return jsUndefined());
-        defer alloc.free(txt_slice);
+            (itsAllocBytes(alloc, 0) orelse return jsUndefined());
+        defer itsFreeBytes(alloc, txt_slice);
 
         if (prev_is_text && next_is_text) {
-            let merged: std.ArrayList(u8) = .empty;
-            defer merged.deinit(alloc);
+            let merged = OwnedBytes.init(alloc);
+            defer merged.deinit();
             const pd = unsafe { JS_GetPropertyStr(ctx, prev, "data") };
             if (!jsIsNull(pd) && !jsIsUndefined(pd)) {
                 if (s := itsToSliceAlloc(ctx, pd, alloc)) {
-                    * = merged.appendSlice(alloc, s) catch {};
-                    alloc.free(s);
+                    * = merged.appendSlice(s) catch {};
+                    itsFreeBytes(alloc, s);
                 }
             }
             JS_FreeValue(ctx, pd);
-            * = merged.appendSlice(alloc, txt_slice) catch {};
+            * = merged.appendSlice(txt_slice) catch {};
             const nd = unsafe { JS_GetPropertyStr(ctx, next, "data") };
             if (!jsIsNull(nd) && !jsIsUndefined(nd)) {
                 if (s := itsToSliceAlloc(ctx, nd, alloc)) {
-                    * = merged.appendSlice(alloc, s) catch {};
-                    alloc.free(s);
+                    * = merged.appendSlice(s) catch {};
+                    itsFreeBytes(alloc, s);
                 }
             }
             JS_FreeValue(ctx, nd);
@@ -3099,30 +3119,30 @@ fn itsMergeAdjacentTextNodes(ctx: *JSContext, parent: JSValue, a: JSValue, b: JS
             return jsUndefined();
         }
         if (prev_is_text) {
-            let merged: std.ArrayList(u8) = .empty;
-            defer merged.deinit(alloc);
+            let merged = OwnedBytes.init(alloc);
+            defer merged.deinit();
             const pd = unsafe { JS_GetPropertyStr(ctx, prev, "data") };
             if (!jsIsNull(pd) && !jsIsUndefined(pd)) {
                 if (s := itsToSliceAlloc(ctx, pd, alloc)) {
-                    * = merged.appendSlice(alloc, s) catch {};
-                    alloc.free(s);
+                    * = merged.appendSlice(s) catch {};
+                    itsFreeBytes(alloc, s);
                 }
             }
             JS_FreeValue(ctx, pd);
-            * = merged.appendSlice(alloc, txt_slice) catch {};
+            * = merged.appendSlice(txt_slice) catch {};
             unsafe { * = JS_SetPropertyStr(ctx, prev, "data", JS_NewStringLen(ctx, merged.items.ptr, merged.items.len)); }
             JS_FreeValue(ctx, itsCallMethod1(ctx, parent, "removeChild", this_val));
             return jsUndefined();
         }
         if (next_is_text) {
-            let merged: std.ArrayList(u8) = .empty;
-            defer merged.deinit(alloc);
-            * = merged.appendSlice(alloc, txt_slice) catch {};
+            let merged = OwnedBytes.init(alloc);
+            defer merged.deinit();
+            * = merged.appendSlice(txt_slice) catch {};
             const nd = unsafe { JS_GetPropertyStr(ctx, next, "data") };
             if (!jsIsNull(nd) && !jsIsUndefined(nd)) {
                 if (s := itsToSliceAlloc(ctx, nd, alloc)) {
-                    * = merged.appendSlice(alloc, s) catch {};
-                    alloc.free(s);
+                    * = merged.appendSlice(s) catch {};
+                    itsFreeBytes(alloc, s);
                 }
             }
             JS_FreeValue(ctx, nd);
@@ -3189,7 +3209,7 @@ fn itsCollectSlotsWalk(ctx: *JSContext, node: JSValue, slots: JSValue, upgrade_f
         if (itsGetNodeType(ctx, c) == 1) {
             if (tag := itsGetLowerTagAlloc(ctx, c, alloc)) {
                 const is_slot = std.mem.eql(u8, tag, "slot");
-                alloc.free(tag);
+                itsFreeBytes(alloc, tag);
                 if (is_slot) {
                     if (has_upgrade) {
                         const up = itsCall1(ctx, upgrade_fn, jsUndefined(), c);
@@ -3241,7 +3261,7 @@ fn itsGetAttrOrEmptyAlloc(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8
             itsClearException(ctx);
         }
     }
-    return alloc.alloc(u8, 0) catch "";
+    return itsAllocBytes(alloc, 0) orelse return @as([]u8, unsafe { @constCast("") });
 }
 
 fn itsFindAssignedSlotForNodeImpl(ctx: *JSContext, node: JSValue, include_closed: bool): JSValue {
@@ -3258,13 +3278,13 @@ fn itsFindAssignedSlotForNodeImpl(ctx: *JSContext, node: JSValue, include_closed
     const alloc = std.heap.c_allocator;
     if (!include_closed) {
         const mode = itsGetPropStrAlloc(ctx, root, "mode", alloc);
-        defer if (m := mode) alloc.free(m);
+        defer if (m := mode) itsFreeBytes(alloc, m);
         if (mode == null || !std.mem.eql(u8, mode.?, "open")) return jsNull();
     }
 
     if (sa := itsGetPropStrAlloc(ctx, root, "slotAssignment", alloc)) {
         const is_manual = std.mem.eql(u8, sa, "manual");
-        alloc.free(sa);
+        itsFreeBytes(alloc, sa);
         if (is_manual) {
             const ms = unsafe { JS_GetPropertyStr(ctx, node, "_manualSlot") };
             if (itsIsObject(ms)) {
@@ -3278,8 +3298,8 @@ fn itsFindAssignedSlotForNodeImpl(ctx: *JSContext, node: JSValue, include_closed
         }
     }
 
-    const target_name = if (nt == 1) itsGetAttrOrEmptyAlloc(ctx, node, "slot", alloc) else (alloc.alloc(u8, 0) catch "");
-    defer if (target_name.len > 0) alloc.free(target_name);
+    const target_name = if (nt == 1) itsGetAttrOrEmptyAlloc(ctx, node, "slot", alloc) else (itsAllocBytes(alloc, 0) orelse "");
+    defer if (target_name.len > 0) itsFreeBytes(alloc, unsafe { @constCast(target_name) });
 
     const slots = itsCollectSlotsInShadowRootImpl(ctx, root);
     defer JS_FreeValue(ctx, slots);
@@ -3289,7 +3309,7 @@ fn itsFindAssignedSlotForNodeImpl(ctx: *JSContext, node: JSValue, include_closed
         const s = JS_GetPropertyUint32(ctx, slots, i);
         const sname = itsGetAttrOrEmptyAlloc(ctx, s, "name", alloc);
         const eq = std.mem.eql(u8, sname, target_name);
-        if (sname.len > 0) alloc.free(sname);
+        if (sname.len > 0) itsFreeBytes(alloc, sname);
         if (eq) return s;
         JS_FreeValue(ctx, s);
     }
@@ -3330,7 +3350,7 @@ fn itsComputeAssignedNodesForSlotImpl(ctx: *JSContext, slot: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     if (sa := itsGetPropStrAlloc(ctx, root, "slotAssignment", alloc)) {
         const is_manual = std.mem.eql(u8, sa, "manual");
-        alloc.free(sa);
+        itsFreeBytes(alloc, sa);
         if (is_manual) {
             const out = JS_NewArray(ctx);
             const manual = unsafe { JS_GetPropertyStr(ctx, slot, "_manualAssignedNodes") };
@@ -3355,7 +3375,7 @@ fn itsComputeAssignedNodesForSlotImpl(ctx: *JSContext, slot: JSValue): JSValue {
     }
 
     const slot_name = itsGetAttrOrEmptyAlloc(ctx, slot, "name", alloc);
-    defer if (slot_name.len > 0) alloc.free(slot_name);
+    defer if (slot_name.len > 0) itsFreeBytes(alloc, slot_name);
 
     const slots = itsCollectSlotsInShadowRootImpl(ctx, root);
     defer JS_FreeValue(ctx, slots);
@@ -3366,7 +3386,7 @@ fn itsComputeAssignedNodesForSlotImpl(ctx: *JSContext, slot: JSValue): JSValue {
         const s = JS_GetPropertyUint32(ctx, slots, si);
         const sn = itsGetAttrOrEmptyAlloc(ctx, s, "name", alloc);
         const eq = std.mem.eql(u8, sn, slot_name);
-        if (sn.len > 0) alloc.free(sn);
+        if (sn.len > 0) itsFreeBytes(alloc, sn);
         if (eq) {
             first_match = s;
             break;
@@ -3390,7 +3410,7 @@ fn itsComputeAssignedNodesForSlotImpl(ctx: *JSContext, slot: JSValue): JSValue {
         if (cnt == 1) {
             const cs = itsGetAttrOrEmptyAlloc(ctx, child, "slot", alloc);
             const eq = std.mem.eql(u8, cs, slot_name);
-            if (cs.len > 0) alloc.free(cs);
+            if (cs.len > 0) itsFreeBytes(alloc, cs);
             if (eq) JS_FreeValue(ctx, itsCallMethod1(ctx, assigned, "push", child));
         } else if (cnt == 3) {
             if (slot_name.len == 0) JS_FreeValue(ctx, itsCallMethod1(ctx, assigned, "push", child));
@@ -3646,33 +3666,33 @@ fn itsHasCesu8Surrogate(s: []const u8): bool {
 }
 
 fn itsSanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
+                out.appendSlice(s[i .. i + 6]) catch {
+                    out.deinit();
                     return null;
                 };
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
+            out.appendSlice("\xEF\xBF\xBD") catch {
+                out.deinit();
                 return null;
             };
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(s[i]) catch {
+            out.deinit();
             return null;
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -3680,10 +3700,10 @@ fn itsSanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
 fn itsToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const raw_s = itsToSliceAlloc(ctx, val, alloc) orelse return JS_DupValue(ctx, val);
-    defer alloc.free(raw_s);
+    defer itsFreeBytes(alloc, raw_s);
     if (!itsHasCesu8Surrogate(raw_s)) return JS_DupValue(ctx, val);
     const san = itsSanitizeUSVAlloc(raw_s, alloc) orelse return JS_DupValue(ctx, val);
-    defer alloc.free(san);
+    defer itsFreeBytes(alloc, san);
     return unsafe { JS_NewStringLen(ctx, san.ptr, san.len) };
 }
 
@@ -3724,8 +3744,8 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
     defer JS_FreeValue(ctx, parsed);
 
     const alloc = std.heap.c_allocator;
-    const proto_s = itsGetPropStrAlloc(ctx, parsed, "protocol", alloc) orelse (alloc.alloc(u8, 0) catch return JS_DupValue(ctx, raw_val));
-    defer alloc.free(proto_s);
+    const proto_s = itsGetPropStrAlloc(ctx, parsed, "protocol", alloc) orelse (itsAllocBytes(alloc, 0) orelse return JS_DupValue(ctx, raw_val));
+    defer itsFreeBytes(alloc, proto_s);
     itsAsciiLowerInPlace(proto_s);
 
     const is_ws = std.mem.eql(u8, proto_s, "ws:") || std.mem.eql(u8, proto_s, "wss:");
@@ -3759,9 +3779,9 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
     defer JS_FreeValue(ctx, parsed_href);
 
     const raw_s = itsToSliceAlloc(ctx, raw_val, alloc) orelse return JS_DupValue(ctx, parsed_href);
-    defer alloc.free(raw_s);
+    defer itsFreeBytes(alloc, raw_s);
     const href_s = itsToSliceAlloc(ctx, parsed_href, alloc) orelse return JS_DupValue(ctx, parsed_href);
-    defer alloc.free(href_s);
+    defer itsFreeBytes(alloc, href_s);
 
     let raw_no_hash: []const u8 = raw_s;
     let raw_hash: []const u8 = "";
@@ -3791,11 +3811,11 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
     defer JS_FreeValue(ctx, enc_base);
     if (jsIsException(enc_base)) return jsException();
 
-    let out: std.ArrayList(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     if (bs := itsToSliceAlloc(ctx, enc_base, alloc)) {
-        * = out.appendSlice(alloc, bs) catch {};
-        alloc.free(bs);
+        * = out.appendSlice(bs) catch {};
+        itsFreeBytes(alloc, bs);
     }
 
     if (has_raw_query) {
@@ -3804,10 +3824,10 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
         JS_FreeValue(ctx, rq_js);
         defer JS_FreeValue(ctx, eq_res);
         if (jsIsException(eq_res)) return jsException();
-        * = out.append(alloc, '?') catch {};
+        * = out.appendByte('?') catch {};
         if (qs := itsToSliceAlloc(ctx, eq_res, alloc)) {
-            * = out.appendSlice(alloc, qs) catch {};
-            alloc.free(qs);
+            * = out.appendSlice(qs) catch {};
+            itsFreeBytes(alloc, qs);
         }
     } else if (qp := qpos_opt) {
         const hq = href_no_hash[qp + 1 ..];
@@ -3816,10 +3836,10 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
         JS_FreeValue(ctx, hq_js);
         defer JS_FreeValue(ctx, eq_res);
         if (jsIsException(eq_res)) return jsException();
-        * = out.append(alloc, '?') catch {};
+        * = out.appendByte('?') catch {};
         if (qs := itsToSliceAlloc(ctx, eq_res, alloc)) {
-            * = out.appendSlice(alloc, qs) catch {};
-            alloc.free(qs);
+            * = out.appendSlice(qs) catch {};
+            itsFreeBytes(alloc, qs);
         }
     }
 
@@ -3831,8 +3851,8 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
         defer JS_FreeValue(ctx, eh_res);
         if (jsIsException(eh_res)) return jsException();
         if (hs := itsToSliceAlloc(ctx, eh_res, alloc)) {
-            * = out.appendSlice(alloc, hs) catch {};
-            alloc.free(hs);
+            * = out.appendSlice(hs) catch {};
+            itsFreeBytes(alloc, hs);
         }
     }
 
@@ -3865,13 +3885,13 @@ const URL_PROP_NAMES: [8]cstring = [
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = itsToSliceAlloc(ctx, v, alloc) orelse return jsException();
-    defer alloc.free(s);
+    defer itsFreeBytes(alloc, s);
     const k = jsNewString(ctx, "href");
     defer JS_FreeValue(ctx, k);
     let sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     if (itsHasCesu8Surrogate(s)) {
         if (san := itsSanitizeUSVAlloc(s, alloc)) {
-            defer alloc.free(san);
+            defer itsFreeBytes(alloc, san);
             JS_FreeValue(ctx, sv);
             sv = unsafe { JS_NewStringLen(ctx, san.ptr, san.len) };
         }
@@ -3919,7 +3939,7 @@ const URL_PROP_NAMES: [8]cstring = [
     const alloc = std.heap.c_allocator;
     if (std.mem.eql(u8, prop_s, "search")) {
         const rs = itsToSliceAlloc(ctx, resolved, alloc) orelse return jsNewString(ctx, "");
-        defer alloc.free(rs);
+        defer itsFreeBytes(alloc, rs);
         const no_hash: []const u8 = if (hi := std.mem.indexOfScalar(u8, rs, '#')) rs[0..hi] else rs;
         if (qi := std.mem.indexOfScalar(u8, no_hash, '?')) {
             if (qi + 1 < no_hash.len) {
@@ -3930,7 +3950,7 @@ const URL_PROP_NAMES: [8]cstring = [
     }
     if (std.mem.eql(u8, prop_s, "hash")) {
         const rs = itsToSliceAlloc(ctx, resolved, alloc) orelse return jsNewString(ctx, "");
-        defer alloc.free(rs);
+        defer itsFreeBytes(alloc, rs);
         if (hi := std.mem.indexOfScalar(u8, rs, '#')) {
             if (hi + 1 < rs.len) {
                 return unsafe { JS_NewStringLen(ctx, rs[hi..].ptr, rs.len - hi) };
@@ -4012,7 +4032,7 @@ const URL_PROP_NAMES: [8]cstring = [
 @c fn qjs_its_link_target_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = itsToSliceAlloc(ctx, v, std.heap.c_allocator) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    defer itsFreeBytes(std.heap.c_allocator, s);
     const k = jsNewString(ctx, "target");
     const sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     defer JS_FreeValue(ctx, k);
@@ -4040,7 +4060,7 @@ const URL_PROP_NAMES: [8]cstring = [
 @c fn qjs_its_link_rel_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = itsToSliceAlloc(ctx, v, std.heap.c_allocator) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    defer itsFreeBytes(std.heap.c_allocator, s);
     const k = jsNewString(ctx, "rel");
     const sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     defer JS_FreeValue(ctx, k);
@@ -4122,7 +4142,7 @@ fn itsInstallHyperlinkDecompositionImpl(ctx: *JSContext, proto: JSValue) {
     const attr_name = unsafe { func_data[1] };
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = itsToSliceAlloc(ctx, val, std.heap.c_allocator) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    defer itsFreeBytes(std.heap.c_allocator, s);
     const sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     defer JS_FreeValue(ctx, sv);
     const res = itsCallMethod2(ctx, owner, "setAttribute", attr_name, sv);
@@ -4184,7 +4204,7 @@ fn itsInstallHyperlinkDecompositionImpl(ctx: *JSContext, proto: JSValue) {
     const attr_name = unsafe { func_data[1] };
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = itsToSliceAlloc(ctx, v, std.heap.c_allocator) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    defer itsFreeBytes(std.heap.c_allocator, s);
     const sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     defer JS_FreeValue(ctx, sv);
     const res = itsCallMethod2(ctx, this_val, "setAttribute", attr_name, sv);
@@ -4204,12 +4224,12 @@ fn itsInstallHyperlinkDecompositionImpl(ctx: *JSContext, proto: JSValue) {
 
     const alloc = std.heap.c_allocator;
     const ps = itsToSliceAlloc(ctx, prop_name, alloc) orelse return jsUndefined();
-    defer alloc.free(ps);
+    defer itsFreeBytes(alloc, ps);
 
-    let slot_buf: std.ArrayList(u8) = .empty;
-    defer slot_buf.deinit(alloc);
-    * = slot_buf.appendSlice(alloc, "_dtl_") catch {};
-    * = slot_buf.appendSlice(alloc, ps) catch {};
+    let slot_buf = OwnedBytes.init(alloc);
+    defer slot_buf.deinit();
+    * = slot_buf.appendSlice("_dtl_") catch {};
+    * = slot_buf.appendSlice(ps) catch {};
     const slot_js = unsafe { JS_NewStringLen(ctx, slot_buf.items.ptr, slot_buf.items.len) };
     defer JS_FreeValue(ctx, slot_js);
 
@@ -4240,7 +4260,8 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     * = JS_NewClass(rt, g_html_its_realm_state_class_id, &state_def);
 
     const alloc = std.heap.c_allocator;
-    let state = alloc.create(HtmlItsRealmState) catch return;
+    // QuickJS opaque realm state freed by qjs_its_realm_state_finalizer.
+    let state = unsafe { alloc.create(HtmlItsRealmState) } catch return;
 
     const el_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Element") };
     defer JS_FreeValue(ctx, el_ctor);
@@ -4320,7 +4341,7 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
         unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_html_its_realm_state", holder, 0); }
     } else {
         JS_FreeValue(ctx, holder);
-        alloc.destroy(state);
+        unsafe { alloc.destroy(state); }
     }
 
     unsafe {

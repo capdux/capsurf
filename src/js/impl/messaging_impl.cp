@@ -1,6 +1,7 @@
 // src/js/impl/messaging_impl.cp
 // Native CP implementation for structuredClone, MessagePort, MessageChannel, and BroadcastChannel.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -121,7 +122,10 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
 }
 
 fn freeOptSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    // Owned slices stored inside QuickJS opaque BroadcastChannelData (freed in finalizer).
+    if (s.len > 0) {
+        unsafe { alloc.free(s); }
+    }
 }
 
 fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
@@ -129,7 +133,7 @@ fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = alloc.alloc(u8, s.len) catch {
+    const out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -363,7 +367,7 @@ struct MessagePortData {
     onmessage: JSValue,
     onclose: JSValue,
     peer_port: JSValue,
-    queue: std.ArrayListUnmanaged(QueuedPortMessage),
+    queue: ManagedVec<QueuedPortMessage>,
 }
 
 struct PortSlot {
@@ -373,13 +377,12 @@ struct PortSlot {
     data_ptr: (*MessagePortData)?,
 }
 
-let g_port_slots: std.ArrayListUnmanaged(PortSlot) = std.ArrayListUnmanaged(PortSlot).empty;
+let g_port_slots: ManagedVec<PortSlot> = ManagedVec<PortSlot>.init(std.heap.c_allocator);
 
 fn allocPortSlot(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData): u32 {
-    const alloc = std.heap.c_allocator;
     if (g_port_slots.items.len == 0) {
         // Slot 0 is reserved sentinel
-        g_port_slots.append(alloc, PortSlot{
+        g_port_slots.push(PortSlot{
             active: false,
             ctx: null,
             port_obj: jsUndefined(),
@@ -399,7 +402,7 @@ fn allocPortSlot(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData): u3
         }
     }
     const id: u32 = @intCast(g_port_slots.items.len);
-    g_port_slots.append(alloc, PortSlot{
+    g_port_slots.push(PortSlot{
         active: true,
         ctx: ctx,
         port_obj: port_obj,
@@ -427,7 +430,8 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_messageport_class_id);
     if (jsIsException(obj)) return obj;
 
-    let data = alloc.create(MessagePortData) catch {
+    // QuickJS opaque MessagePortData owned by JS GC finalizer.
+    let data = unsafe { alloc.create(MessagePortData) } catch {
         JS_FreeValue(ctx, obj);
         return webidlThrowTypeError(ctx, "Out of memory");
     };
@@ -441,7 +445,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         onmessage: jsNull(),
         onclose: jsNull(),
         peer_port: jsNull(),
-        queue: std.ArrayListUnmanaged(QueuedPortMessage).empty,
+        queue: ManagedVec<QueuedPortMessage>.init(alloc),
     };
     data.slot_id = allocPortSlot(ctx, obj, data);
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
@@ -463,8 +467,9 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
             JS_FreeValueRT(rt, item.data);
             JS_FreeValueRT(rt, item.ports);
         }
-        data.queue.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.queue.deinit();
+        // QuickJS opaque MessagePortData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -493,7 +498,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
     data.flush_scheduled = false;
 
     if (data.started && !data.closed && data.queue.items.len > 0) {
-        const item = data.queue.orderedRemove(0);
+        const item = data.queue.orderedRemove(0).?;
         const evt = createMessageEventObj(ctx, "message", item.data, item.ports, "", item.include_ua);
         JS_FreeValue(ctx, item.data);
         JS_FreeValue(ctx, item.ports);
@@ -705,7 +710,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     if (slot := getPortSlot(data.entangled_slot)) {
         if (peer_data := slot.data_ptr) {
             if (!peer_data.closed) {
-                peer_data.queue.append(std.heap.c_allocator, QueuedPortMessage{
+                peer_data.queue.push(QueuedPortMessage{
                     data: clone_res.data,
                     ports: clone_res.ports,
                     include_ua: include_ua,
@@ -796,13 +801,13 @@ struct CloneResult {
 
 struct CloneState {
     ctx: *JSContext,
-    memo: std.ArrayListUnmanaged(ClonePair),
-    transfer_map: std.ArrayListUnmanaged(ClonePair),
-    transferred_ports: std.ArrayListUnmanaged(JSValue),
-    port_transfers: std.ArrayListUnmanaged(PortTransferPair),
+    memo: ManagedVec<ClonePair>,
+    transfer_map: ManagedVec<ClonePair>,
+    transferred_ports: ManagedVec<JSValue>,
+    port_transfers: ManagedVec<PortTransferPair>,
 }
 
-fn findClonePair(list: *std.ArrayListUnmanaged(ClonePair), key_ptr: u64): (*ClonePair)? {
+fn findClonePair(list: *ManagedVec<ClonePair>, key_ptr: u64): (*ClonePair)? {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
         if (list.items[i].key_ptr == key_ptr) return &list.items[i];
@@ -811,24 +816,23 @@ fn findClonePair(list: *std.ArrayListUnmanaged(ClonePair), key_ptr: u64): (*Clon
 }
 
 fn freeCloneState(state: *CloneState) {
-    const alloc = std.heap.c_allocator;
     for (entry of state.memo.items) {
         JS_FreeValue(state.ctx, entry.val);
     }
-    state.memo.deinit(alloc);
+    state.memo.deinit();
     for (entry of state.transfer_map.items) {
         JS_FreeValue(state.ctx, entry.val);
     }
-    state.transfer_map.deinit(alloc);
+    state.transfer_map.deinit();
     for (p of state.transferred_ports.items) {
         JS_FreeValue(state.ctx, p);
     }
-    state.transferred_ports.deinit(alloc);
+    state.transferred_ports.deinit();
     for (pt of state.port_transfers.items) {
         JS_FreeValue(state.ctx, pt.orig);
         JS_FreeValue(state.ctx, pt.cloned);
     }
-    state.port_transfers.deinit(alloc);
+    state.port_transfers.deinit();
 }
 
 fn copyArrayBufferPreservingResizable(ctx: *JSContext, ab: JSValue, ab_ptr: [*]u8!, ab_len: usize): JSValue {
@@ -994,7 +998,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         }
         const copy = copyArrayBufferPreservingResizable(ctx, v, ab_ptr.?, ab_len);
         if (jsIsException(copy)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, copy) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, copy) }) catch {};
         return copy;
     }
 
@@ -1055,7 +1059,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 3, @ptrCast(&args)) };
         }
         if (jsIsException(dv)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, dv) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, dv) }) catch {};
         return dv;
     }
 
@@ -1098,7 +1102,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             ta = unsafe { JS_CallConstructor(ctx, ctor, 3, @ptrCast(&args)) };
         }
         if (jsIsException(ta)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ta) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ta) }) catch {};
         return ta;
     }
 
@@ -1114,7 +1118,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         JS_FreeValue(ctx, ts_val);
         const d = JS_NewDate(ctx, ms);
         if (jsIsException(d)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, d) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, d) }) catch {};
         return d;
     }
 
@@ -1134,7 +1138,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             return jsException();
         }
         * = unsafe { JS_SetPropertyStr(ctx, re, "lastIndex", jsInt(0)) };
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, re) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, re) }) catch {};
         return re;
     }
 
@@ -1147,7 +1151,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         let empty_args: [0]JSValue = [];
         const m = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&empty_args)) };
         if (jsIsException(m)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, m) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, m) }) catch {};
 
         const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
         defer JS_FreeValue(ctx, arr_ctor);
@@ -1219,7 +1223,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         let empty_args: [0]JSValue = [];
         const s = unsafe { JS_CallConstructor(ctx, set_ctor, 0, @ptrCast(&empty_args)) };
         if (jsIsException(s)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, s) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, s) }) catch {};
 
         const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
         defer JS_FreeValue(ctx, arr_ctor);
@@ -1276,7 +1280,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         if (jsIsException(arr)) return jsException();
         const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
         * = unsafe { JS_SetPropertyStr(ctx, arr, "length", len_val) };
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, arr) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, arr) }) catch {};
 
         let ptab: [*]JSPropertyEnum!? = null;
         let plen: u32 = 0;
@@ -1309,7 +1313,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     const cloned_blob = cloneBlobOrFileJS(ctx, v);
     if (!jsIsUndefined(cloned_blob)) {
         if (jsIsException(cloned_blob)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, cloned_blob) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, cloned_blob) }) catch {};
         return cloned_blob;
     }
 
@@ -1319,12 +1323,11 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         let fl_len: i32 = 0;
         * = JS_ToInt32(ctx, &fl_len, len_val);
         JS_FreeValue(ctx, len_val);
-        let cloned_files = std.ArrayListUnmanaged(JSValue).empty;
+        let cloned_files = ManagedVec<JSValue>.init(alloc);
         defer {
             for (cf of cloned_files.items) {
                 JS_FreeValue(ctx, cf);
             }
-            cloned_files.deinit(alloc);
         }
         let fi: i32 = 0;
         while (fi < fl_len) : (fi += 1) {
@@ -1332,13 +1335,13 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             const cfv = cloneValueRec(state, fv, depth + 1);
             JS_FreeValue(ctx, fv);
             if (jsIsException(cfv)) return jsException();
-            cloned_files.append(alloc, cfv) catch {
+            cloned_files.push(cfv) catch {
                 JS_FreeValue(ctx, cfv);
             };
         }
         const fl = createFileListJS(ctx, cloned_files.items);
         if (jsIsException(fl)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, fl) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, fl) }) catch {};
         return fl;
     }
 
@@ -1347,7 +1350,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     if (ib_cid != 0 && JS_GetOpaque(v, ib_cid) != null) {
         const ib_clone = cloneImageBitmapJS(ctx, v);
         if (jsIsException(ib_clone)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ib_clone) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ib_clone) }) catch {};
         return ib_clone;
     }
 
@@ -1372,7 +1375,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             JS_FreeValue(ctx, w_val);
             JS_FreeValue(ctx, h_val);
             if (jsIsException(img)) return jsException();
-            state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, img) }) catch {};
+            state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, img) }) catch {};
             return img;
         }
     }
@@ -1390,7 +1393,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         JS_FreeValue(ctx, msg);
         JS_FreeValue(ctx, name);
         if (jsIsException(de)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, de) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, de) }) catch {};
         return de;
     }
 
@@ -1462,7 +1465,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         }
         JS_FreeValue(ctx, err_ctor);
         if (jsIsException(err_obj)) return jsException();
-        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, err_obj) }) catch {};
+        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, err_obj) }) catch {};
 
         if (has_cause) {
             const cause_val = unsafe { JS_GetPropertyStr(ctx, v, "cause") };
@@ -1510,7 +1513,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
                         const boxed = unsafe { JS_Call(ctx, obj_ctor, jsUndefined(), 1, @ptrCast(&oargs)) };
                         JS_FreeValue(ctx, prim);
                         if (jsIsException(boxed)) return jsException();
-                        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, boxed) }) catch {};
+                        state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, boxed) }) catch {};
                         return boxed;
                     }
                     clearPendingException(ctx);
@@ -1526,7 +1529,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     // Plain object (own enumerable string properties)
     const out = JS_NewObject(ctx);
     if (jsIsException(out)) return jsException();
-    state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, out) }) catch {};
+    state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, out) }) catch {};
 
     let ptab: [*]JSPropertyEnum!? = null;
     let plen: u32 = 0;
@@ -1559,19 +1562,18 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
     const alloc = std.heap.c_allocator;
     let state = CloneState{
         ctx: ctx,
-        memo: std.ArrayListUnmanaged(ClonePair).empty,
-        transfer_map: std.ArrayListUnmanaged(ClonePair).empty,
-        transferred_ports: std.ArrayListUnmanaged(JSValue).empty,
-        port_transfers: std.ArrayListUnmanaged(PortTransferPair).empty,
+        memo: ManagedVec<ClonePair>.init(alloc),
+        transfer_map: ManagedVec<ClonePair>.init(alloc),
+        transferred_ports: ManagedVec<JSValue>.init(alloc),
+        port_transfers: ManagedVec<PortTransferPair>.init(alloc),
     };
     defer freeCloneState(&state);
 
-    let ab_transfers = std.ArrayListUnmanaged(JSValue).empty;
+    let ab_transfers = ManagedVec<JSValue>.init(alloc);
     defer {
         for (ab of ab_transfers.items) {
             JS_FreeValue(ctx, ab);
         }
-        ab_transfers.deinit(alloc);
     }
 
     if (!jsIsUndefined(transfer_list)) {
@@ -1654,12 +1656,12 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                     JS_FreeValue(ctx, item);
                     return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
                 }
-                state.port_transfers.append(alloc, PortTransferPair{
+                state.port_transfers.push(PortTransferPair{
                     orig: JS_DupValue(ctx, item),
                     cloned: JS_DupValue(ctx, cloned_port),
                 }) catch {};
-                state.transferred_ports.append(alloc, JS_DupValue(ctx, cloned_port)) catch {};
-                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_port }) catch {};
+                state.transferred_ports.push(JS_DupValue(ctx, cloned_port)) catch {};
+                state.transfer_map.push(ClonePair{ key_ptr: key, val: cloned_port }) catch {};
                 JS_FreeValue(ctx, item);
             } else if (JS_IsArrayBuffer(item)) {
                 let ab_len: usize = 0;
@@ -1669,8 +1671,8 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                     * = webidlThrowDOMException(ctx, "ArrayBuffer in transfer list is already detached.", "DataCloneError");
                     return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
                 }
-                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: jsNull() }) catch {};
-                ab_transfers.append(alloc, item) catch {
+                state.transfer_map.push(ClonePair{ key_ptr: key, val: jsNull() }) catch {};
+                ab_transfers.push(item) catch {
                     JS_FreeValue(ctx, item);
                 };
             } else if (getImageBitmapClassId() != 0 && JS_GetOpaque(item, getImageBitmapClassId()) != null) {
@@ -1679,7 +1681,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 if (jsIsException(cloned_ib)) {
                     return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
                 }
-                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_ib }) catch {
+                state.transfer_map.push(ClonePair{ key_ptr: key, val: cloned_ib }) catch {
                     JS_FreeValue(ctx, cloned_ib);
                 };
             } else if (isInstanceOfGlobal(ctx, item, "OffscreenCanvas")) {
@@ -1697,7 +1699,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 if (jsIsException(cloned_oc)) {
                     return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
                 }
-                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_oc }) catch {
+                state.transfer_map.push(ClonePair{ key_ptr: key, val: cloned_oc }) catch {
                     JS_FreeValue(ctx, cloned_oc);
                 };
             } else {
@@ -1735,7 +1737,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
             const odata = unsafe { @as(*MessagePortData, @ptrCast(optr.?)) };
             const cdata = unsafe { @as(*MessagePortData, @ptrCast(cptr.?)) };
             for (qitem of odata.queue.items) {
-                cdata.queue.append(alloc, qitem) catch {};
+                cdata.queue.push(qitem) catch {};
             }
             odata.queue.clearRetainingCapacity();
             const peer_slot_id = odata.entangled_slot;
@@ -1826,13 +1828,12 @@ struct BcSlot {
     data_ptr: (*BroadcastChannelData)?,
 }
 
-@tls let g_bc_slots: std.ArrayListUnmanaged(BcSlot) = std.ArrayListUnmanaged(BcSlot).empty;
+@tls let g_bc_slots: ManagedVec<BcSlot> = ManagedVec<BcSlot>.init(std.heap.c_allocator);
 @tls let g_bc_next_seq: u64 = 1;
 
 fn allocBcSlot(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData): u32 {
-    const alloc = std.heap.c_allocator;
     if (g_bc_slots.items.len == 0) {
-        g_bc_slots.append(alloc, BcSlot{
+        g_bc_slots.push(BcSlot{
             active: false,
             ctx: null,
             bc_obj: jsUndefined(),
@@ -1852,7 +1853,7 @@ fn allocBcSlot(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData): u
         }
     }
     const id: u32 = @intCast(g_bc_slots.items.len);
-    g_bc_slots.append(alloc, BcSlot{
+    g_bc_slots.push(BcSlot{
         active: true,
         ctx: ctx,
         bc_obj: bc_obj,
@@ -1880,7 +1881,8 @@ fn freeBcSlot(slot_id: u32) {
         freeOptSlice(alloc, data.name);
         freeOptSlice(alloc, data.origin);
         freeOptSlice(alloc, data.partition_key);
-        alloc.destroy(data);
+        // QuickJS opaque BroadcastChannelData freed by GC finalizer.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -2106,14 +2108,18 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
         return std.fmt.allocPrint(alloc, "opaque:ctx:{x}", .{ctx_addr}) catch dupeSlice(alloc, "opaque:ctx:0");
     }
     const my_site = computeSchemefulSite(alloc, origin);
-    defer alloc.free(my_site);
+    defer {
+        unsafe { alloc.free(my_site); }
+    }
 
     if (owner_win.tag != JS_TAG_OBJECT || jsIsNull(owner_win)) {
         return std.fmt.allocPrint(alloc, "{s}|{s}|0", .{ origin, my_site }) catch dupeSlice(alloc, origin);
     }
 
     let top_site = dupeSlice(alloc, my_site);
-    defer alloc.free(top_site);
+    defer {
+        unsafe { alloc.free(top_site); }
+    }
     let has_cross_site = false;
 
     let cur = JS_DupValue(ctx, owner_win);
@@ -2134,7 +2140,7 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
         if (!std.mem.eql(u8, anc_site, my_site)) {
             has_cross_site = true;
         }
-        alloc.free(top_site);
+        unsafe { alloc.free(top_site); }
         top_site = anc_site;
         JS_FreeValue(ctx, cur);
         cur = parent;
@@ -2206,7 +2212,8 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
     }
     JS_FreeValue(ctx, nt_proto);
 
-    let data = alloc.create(BroadcastChannelData) catch {
+    // QuickJS opaque BroadcastChannelData owned by JS GC finalizer.
+    let data = unsafe { alloc.create(BroadcastChannelData) } catch {
         freeOptSlice(alloc, name_owned);
         freeOptSlice(alloc, origin_owned);
         freeOptSlice(alloc, part_key_owned);
@@ -2542,27 +2549,27 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
                         JS_FreeValue(ctx, lval);
                     }
                     const alloc = std.heap.c_allocator;
-                    let bytes: []u8 = [];
+                    let bytes = OwnedBytes.init(alloc);
                     if (blen > 0) {
-                        bytes = alloc.alloc(u8, blen) catch [];
-                        if (bytes.len == blen) {
+                        let reserved = true;
+                        bytes.reserve(blen) catch { reserved = false; };
+                        if (reserved) {
                             let bi: u32 = 0;
                             while (bi < blen) : (bi += 1) {
                                 const bv = JS_GetPropertyUint32(ctx, d_val, bi);
                                 let bnum: i32 = 0;
                                 if (JS_ToInt32(ctx, &bnum, bv) < 0) clearPendingException(ctx);
                                 JS_FreeValue(ctx, bv);
-                                bytes[bi] = @intCast(bnum & 0xff);
+                                bytes.appendByte(@intCast(bnum & 0xff)) catch break;
                             }
                         }
                     }
                     JS_FreeValue(ctx, d_val);
                     let empty_byte: [1]u8 = [0];
-                    const ab = if (bytes.len > 0)
-                        JS_NewArrayBufferCopy(ctx, bytes.ptr, bytes.len)
+                    const ab = if (bytes.items.len > 0)
+                        JS_NewArrayBufferCopy(ctx, bytes.items.ptr, bytes.items.len)
                     else
                         unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty_byte), 0) };
-                    if (bytes.len > 0) alloc.free(bytes);
 
                     const mime_val = unsafe { JS_GetPropertyStr(ctx, v, "t") };
                     const opts = JS_NewObject(ctx);
@@ -2620,27 +2627,27 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
                         JS_FreeValue(ctx, lval);
                     }
                     const alloc = std.heap.c_allocator;
-                    let bytes: []u8 = [];
+                    let bytes = OwnedBytes.init(alloc);
                     if (blen > 0) {
-                        bytes = alloc.alloc(u8, blen) catch [];
-                        if (bytes.len == blen) {
+                        let reserved = true;
+                        bytes.reserve(blen) catch { reserved = false; };
+                        if (reserved) {
                             let bi: u32 = 0;
                             while (bi < blen) : (bi += 1) {
                                 const bv = JS_GetPropertyUint32(ctx, d_val, bi);
                                 let bnum: i32 = 0;
                                 if (JS_ToInt32(ctx, &bnum, bv) < 0) clearPendingException(ctx);
                                 JS_FreeValue(ctx, bv);
-                                bytes[bi] = @intCast(bnum & 0xff);
+                                bytes.appendByte(@intCast(bnum & 0xff)) catch break;
                             }
                         }
                     }
                     JS_FreeValue(ctx, d_val);
                     let empty_byte: [1]u8 = [0];
-                    const ab = if (bytes.len > 0)
-                        JS_NewArrayBufferCopy(ctx, bytes.ptr, bytes.len)
+                    const ab = if (bytes.items.len > 0)
+                        JS_NewArrayBufferCopy(ctx, bytes.items.ptr, bytes.items.len)
                     else
                         unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty_byte), 0) };
-                    if (bytes.len > 0) alloc.free(bytes);
                     return ab;
                 }
                 if (std.mem.eql(u8, tslice, "date")) {
@@ -2755,8 +2762,7 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
     const origin_val = newJsStr(ctx, data.origin);
     defer JS_FreeValue(ctx, origin_val);
 
-    let peer_indices: std.ArrayListUnmanaged(usize) = std.ArrayListUnmanaged(usize).empty;
-    defer peer_indices.deinit(std.heap.c_allocator);
+    let peer_indices = ManagedVec<usize>.init(std.heap.c_allocator);
     let si: usize = 0;
     while (si < g_bc_slots.items.len) : (si += 1) {
         const slot = g_bc_slots.items[si];
@@ -2771,7 +2777,7 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
             if (isBcOwnerDetached(ctx, pdata)) continue;
             if (!std.mem.eql(u8, pdata.partition_key, data.partition_key)) continue;
             if (!std.mem.eql(u8, pdata.name, data.name)) continue;
-            peer_indices.append(std.heap.c_allocator, si) catch {};
+            peer_indices.push(si) catch {};
         }
     }
     // Insertion sort by creation seq ascending (peer count is typically tiny)

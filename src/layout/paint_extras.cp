@@ -13,6 +13,7 @@
 //  10. mask.rs          — CSS Masking layer specs, composite mode mapping & mask layer emission
 //  11. links.rs         — Hyperlink hit-region collection & reverse-order hit-testing for AI Agents / PDF / a11y
 
+import { ManagedVec } from "cap:col";
 import * as stylo from "cap:css/stylo";
 import {
     LayoutPoint,
@@ -888,24 +889,22 @@ pub struct PaintPathElement {
 
 /// Owned 2D vector path with cached bounding box (`PaintPath`).
 pub struct PaintPath {
-    allocator: std.mem.Allocator;
-    elements: std.ArrayListUnmanaged(PaintPathElement) = std.ArrayListUnmanaged(PaintPathElement).empty;
+    elements: ManagedVec<PaintPathElement>;
     bounds: LayoutRect = LayoutRect{};
 
     static fn init(allocator: std.mem.Allocator): PaintPath {
         return PaintPath{
-            allocator: allocator,
-            elements: std.ArrayListUnmanaged(PaintPathElement).empty,
+            elements: ManagedVec<PaintPathElement>.init(allocator),
             bounds: LayoutRect.zero(),
         };
     }
 
     fn deinit(*_) {
-        _.elements.deinit(_.allocator);
+        _.elements.deinit();
     }
 
     fn push(*_, el: PaintPathElement)! {
-        _.elements.append(_.allocator, el)?;
+        _.elements.push(el)?;
     }
 
     fn recomputeBounds(*_) {
@@ -3166,8 +3165,8 @@ pub fn buildInlineBoxPaintSlices(
     frags: []const InlineFragmentInput,
     span_style: InlineSpanStyle,
     box_decoration_break_clone: bool,
-): std.ArrayListUnmanaged(InlineBoxPaintSlice)! {
-    let out = std.ArrayListUnmanaged(InlineBoxPaintSlice).empty;
+): ManagedVec<InlineBoxPaintSlice>! {
+    let out = ManagedVec<InlineBoxPaintSlice>.init(allocator);
     if (!span_style.is_visible || frags.len == 0) {
         return out;
     }
@@ -3266,7 +3265,7 @@ pub fn buildInlineBoxPaintSlices(
             left: border_widths.left + padding_widths.left,
         };
 
-        out.append(allocator, InlineBoxPaintSlice{
+        out.push(InlineBoxPaintSlice{
             box_id: frag.box_id,
             dom_node: frag.dom_node,
             line_index: frag.line_index,
@@ -4584,8 +4583,9 @@ pub fn collectLinkRegions(
     link_entries: []const LinkTargetEntry,
     viewport_transform: LayoutTransform2D,
     viewport_rect: LayoutRect,
-    out_regions: *std.ArrayListUnmanaged(LinkHitRegion),
+    out_regions: *ManagedVec<LinkHitRegion>,
 )! {
+    * = allocator;
     if (link_entries.len == 0 || tree.boxes.items.len <= 1) {
         return;
     }
@@ -4607,7 +4607,7 @@ pub fn collectLinkRegions(
                 continue;
             }
             const dest_pt = lnk_resolveDestinationPoint(tree, entry.destination_node, viewport_transform);
-            out_regions.append(allocator, LinkHitRegion{
+            out_regions.push(LinkHitRegion{
                 dom_node: entry.dom_node,
                 box_id: box_id,
                 href: entry.href,

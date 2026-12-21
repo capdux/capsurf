@@ -4,6 +4,7 @@
 // - __treeSeq, __capsurf_find_node_by_id, __capsurf_setControlValueJson
 // - HTML*Element constructor prototype chain & HTMLDocument subclass
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JS_GetRuntime,
@@ -100,24 +101,25 @@ fn poInheritsFrom(ctx: *JSContext, obj: JSValue, target_proto: JSValue): bool {
     return false;
 }
 
-fn poToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
+fn poToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): OwnedBytes {
+    let out = OwnedBytes.init(alloc);
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) return out;
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
-    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
+    if (len > 0) unsafe { * = out.appendSlice(ptr.?[0..len]) catch {}; }
     return out;
 }
 
-fn poGetPropStrLower(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): []u8 {
+fn poGetPropStrLower(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): OwnedBytes {
     const alloc = std.heap.c_allocator;
     const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
     defer JS_FreeValue(ctx, v);
-    if (jsIsUndefined(v) || jsIsNull(v)) return alloc.dupe(u8, "") catch unreachable;
+    if (jsIsUndefined(v) || jsIsNull(v)) return OwnedBytes.init(alloc);
     let s = poToSlice(ctx, alloc, v);
+    let ms = s.asMutSlice();
     let i: usize = 0;
-    while (i < s.len) : (i += 1) s[i] = std.ascii.toLower(s[i]);
+    while (i < ms.len) : (i += 1) ms[i] = std.ascii.toLower(ms[i]);
     return s;
 }
 
@@ -378,14 +380,14 @@ fn poIsNoUserValueType(t: []const u8): bool {
     defer JS_FreeValue(ctx, control);
 
     const alloc = std.heap.c_allocator;
-    let tag = poGetPropStrLower(ctx, control, "localName");
-    if (tag.len == 0) {
-        alloc.free(tag);
-        tag = poGetPropStrLower(ctx, control, "tagName");
+    let tag_ob = poGetPropStrLower(ctx, control, "localName");
+    if (tag_ob.len == 0) {
+        tag_ob.deinit();
+        tag_ob = poGetPropStrLower(ctx, control, "tagName");
     }
-    defer alloc.free(tag);
-    const ctype = poGetPropStrLower(ctx, control, "type");
-    defer alloc.free(ctype);
+    const tag = tag_ob.asSlice();
+    const ctype_ob = poGetPropStrLower(ctx, control, "type");
+    const ctype = ctype_ob.asSlice();
 
     const toggle = std.mem.eql(u8, tag, "input") && (std.mem.eql(u8, ctype, "checkbox") || std.mem.eql(u8, ctype, "radio"));
     const entry = std.mem.eql(u8, tag, "textarea") || (std.mem.eql(u8, tag, "input") && !toggle && !poIsNoUserValueType(ctype));
@@ -416,10 +418,10 @@ fn poIsNoUserValueType(t: []const u8): bool {
         * = JS_ToInt32(ctx, &olen, olen_v);
         JS_FreeValue(ctx, olen_v);
 
-        let offered: std.ArrayListUnmanaged([]u8) = .empty;
+        let offered = ManagedVec<OwnedBytes>.init(alloc);
         defer {
-            for (os of offered.items) alloc.free(os);
-            offered.deinit(alloc);
+            for (*os of offered.items) os.deinit();
+            offered.deinit();
         }
         let oi: u32 = 0;
         while (oi < @as(u32, @intCast(if (olen > 0) olen else 0))) : (oi += 1) {
@@ -429,25 +431,25 @@ fn poIsNoUserValueType(t: []const u8): bool {
                 const grp = unsafe { JS_GetPropertyStr(ctx, opt, "parentNode") };
                 if (poIsObj(grp)) {
                     let gtag = poGetPropStrLower(ctx, grp, "localName");
-                    if (gtag.len == 0) { alloc.free(gtag); gtag = poGetPropStrLower(ctx, grp, "tagName"); }
-                    if (std.mem.eql(u8, gtag, "optgroup") && (poGetPropBool(ctx, grp, "disabled") || poHasAttr(ctx, grp, "disabled"))) en = false;
-                    alloc.free(gtag);
+                    if (gtag.len == 0) { gtag.deinit(); gtag = poGetPropStrLower(ctx, grp, "tagName"); }
+                    if (std.mem.eql(u8, gtag.asSlice(), "optgroup") && (poGetPropBool(ctx, grp, "disabled") || poHasAttr(ctx, grp, "disabled"))) en = false;
+                    gtag.deinit();
                 }
                 JS_FreeValue(ctx, grp);
             }
             if (en) {
                 const ov = unsafe { JS_GetPropertyStr(ctx, opt, "value") };
-                const os = if (jsIsUndefined(ov) || jsIsNull(ov)) alloc.dupe(u8, "") catch unreachable else poToSlice(ctx, alloc, ov);
+                let os = if (jsIsUndefined(ov) || jsIsNull(ov)) OwnedBytes.init(alloc) else poToSlice(ctx, alloc, ov);
                 JS_FreeValue(ctx, ov);
-                offered.append(alloc, os) catch alloc.free(os);
+                offered.push(move os) catch {};
             }
             JS_FreeValue(ctx, opt);
         }
 
-        let wanted: std.ArrayListUnmanaged([]u8) = .empty;
+        let wanted = ManagedVec<OwnedBytes>.init(alloc);
         defer {
-            for (ws of wanted.items) alloc.free(ws);
-            wanted.deinit(alloc);
+            for (*ws of wanted.items) ws.deinit();
+            wanted.deinit();
         }
         if (is_mult && JS_IsArray(val_v)) {
             const wlen_v = unsafe { JS_GetPropertyStr(ctx, val_v, "length") };
@@ -457,18 +459,19 @@ fn poIsNoUserValueType(t: []const u8): bool {
             let wi: u32 = 0;
             while (wi < @as(u32, @intCast(if (wlen > 0) wlen else 0))) : (wi += 1) {
                 const wv = JS_GetPropertyUint32(ctx, val_v, wi);
-                wanted.append(alloc, poToSlice(ctx, alloc, wv)) catch {};
+                let ws_item = poToSlice(ctx, alloc, wv);
+                wanted.push(move ws_item) catch {};
                 JS_FreeValue(ctx, wv);
             }
         } else {
-            const ws = if (jsIsUndefined(val_v) || jsIsNull(val_v)) alloc.dupe(u8, "") catch unreachable else poToSlice(ctx, alloc, val_v);
-            wanted.append(alloc, ws) catch alloc.free(ws);
+            let ws = if (jsIsUndefined(val_v) || jsIsNull(val_v)) OwnedBytes.init(alloc) else poToSlice(ctx, alloc, val_v);
+            wanted.push(move ws) catch {};
         }
 
         for (w of wanted.items) {
             let found = false;
             for (o of offered.items) {
-                if (std.mem.eql(u8, w, o)) { found = true; break; }
+                if (std.mem.eql(u8, w.asSlice(), o.asSlice())) { found = true; break; }
             }
             if (!found) return poMakeErrorJson(ctx, "no such option");
         }
@@ -483,12 +486,10 @@ fn poIsNoUserValueType(t: []const u8): bool {
         }
     } else if (std.mem.eql(u8, ctype, "radio")) {
         const cv_v = unsafe { JS_GetPropertyStr(ctx, control, "value") };
-        const cv_s = if (jsIsUndefined(cv_v) || jsIsNull(cv_v) || !jsToBool(ctx, cv_v)) alloc.dupe(u8, "on") catch unreachable else poToSlice(ctx, alloc, cv_v);
+        const cv_s = if (jsIsUndefined(cv_v) || jsIsNull(cv_v) || !jsToBool(ctx, cv_v)) (OwnedBytes.fromSlice(alloc, "on") catch OwnedBytes.init(alloc)) else poToSlice(ctx, alloc, cv_v);
         JS_FreeValue(ctx, cv_v);
-        defer alloc.free(cv_s);
         const ws = poToSlice(ctx, alloc, val_v);
-        defer alloc.free(ws);
-        const want = std.mem.eql(u8, cv_s, ws);
+        const want = std.mem.eql(u8, cv_s.asSlice(), ws.asSlice());
         if (poGetPropBool(ctx, control, "checked") != want) {
             * = unsafe { JS_SetPropertyStr(ctx, control, "checked", jsBool(want)) };
             changed = true;
@@ -498,15 +499,16 @@ fn poIsNoUserValueType(t: []const u8): bool {
         let wlen: i32 = 0;
         * = JS_ToInt32(ctx, &wlen, wlen_v);
         JS_FreeValue(ctx, wlen_v);
-        let wanted: std.ArrayListUnmanaged([]u8) = .empty;
+        let wanted = ManagedVec<OwnedBytes>.init(alloc);
         defer {
-            for (ws of wanted.items) alloc.free(ws);
-            wanted.deinit(alloc);
+            for (*ws of wanted.items) ws.deinit();
+            wanted.deinit();
         }
         let wi: u32 = 0;
         while (wi < @as(u32, @intCast(if (wlen > 0) wlen else 0))) : (wi += 1) {
             const wv = JS_GetPropertyUint32(ctx, val_v, wi);
-            wanted.append(alloc, poToSlice(ctx, alloc, wv)) catch {};
+            let ws_item = poToSlice(ctx, alloc, wv);
+            wanted.push(move ws_item) catch {};
             JS_FreeValue(ctx, wv);
         }
         const opts = unsafe { JS_GetPropertyStr(ctx, control, "options") };
@@ -522,8 +524,7 @@ fn poIsNoUserValueType(t: []const u8): bool {
             const os = poToSlice(ctx, alloc, ov);
             JS_FreeValue(ctx, ov);
             let want = false;
-            for (w of wanted.items) { if (std.mem.eql(u8, os, w)) { want = true; break; } }
-            alloc.free(os);
+            for (w of wanted.items) { if (std.mem.eql(u8, os.asSlice(), w.asSlice())) { want = true; break; } }
             if (poGetPropBool(ctx, opt, "selected") != want) {
                 * = unsafe { JS_SetPropertyStr(ctx, opt, "selected", jsBool(want)) };
                 changed = true;
@@ -531,14 +532,12 @@ fn poIsNoUserValueType(t: []const u8): bool {
             JS_FreeValue(ctx, opt);
         }
     } else {
-        const want = if (jsIsUndefined(val_v) || jsIsNull(val_v)) alloc.dupe(u8, "") catch unreachable else poToSlice(ctx, alloc, val_v);
-        defer alloc.free(want);
+        const want = if (jsIsUndefined(val_v) || jsIsNull(val_v)) OwnedBytes.init(alloc) else poToSlice(ctx, alloc, val_v);
         const cur_v = unsafe { JS_GetPropertyStr(ctx, control, "value") };
-        const cur_s = if (jsIsUndefined(cur_v) || jsIsNull(cur_v)) alloc.dupe(u8, "") catch unreachable else poToSlice(ctx, alloc, cur_v);
+        const cur_s = if (jsIsUndefined(cur_v) || jsIsNull(cur_v)) OwnedBytes.init(alloc) else poToSlice(ctx, alloc, cur_v);
         JS_FreeValue(ctx, cur_v);
-        defer alloc.free(cur_s);
-        if (!std.mem.eql(u8, cur_s, want)) {
-            * = unsafe { JS_SetPropertyStr(ctx, control, "value", jsNewString(ctx, want)) };
+        if (!std.mem.eql(u8, cur_s.asSlice(), want.asSlice())) {
+            * = unsafe { JS_SetPropertyStr(ctx, control, "value", jsNewString(ctx, want.asSlice())) };
             changed = true;
         }
     }
@@ -669,17 +668,17 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
                 let ki: u32 = 0;
                 while (ki < @as(u32, @intCast(if (klen > 0) klen else 0))) : (ki += 1) {
                     const kv = JS_GetPropertyUint32(ctx, keys, ki);
-                    const ks = poToSlice(ctx, alloc, kv);
+                    const ks_ob = poToSlice(ctx, alloc, kv);
+                    const ks = ks_ob.asSlice();
                     JS_FreeValue(ctx, kv);
                     if (!std.mem.eql(u8, ks, "HTMLElement") &&
                         std.mem.startsWith(u8, ks, "HTML") &&
                         std.mem.endsWith(u8, ks, "Element") &&
                         ks.len > 11)
                     {
-                        const kz = alloc.allocSentinel(u8, ks.len, 0) catch { alloc.free(ks); continue; };
-                        unsafe { @memcpy(kz[0..ks.len], ks); }
-                        const ctor = unsafe { JS_GetPropertyStr(ctx, g, kz.ptr) };
-                        alloc.free(kz);
+                        let kz = OwnedBytes.fromSlice(alloc, ks) catch { continue; };
+                        kz.appendByte(0) catch { continue; };
+                        const ctor = unsafe { JS_GetPropertyStr(ctx, g, @as([*:0]const u8, @ptrCast(kz.asSlice().ptr))) };
                         if (JS_IsFunction(ctx, ctor)) {
                             const cproto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
                             if (poIsObj(cproto)) {
@@ -698,7 +697,6 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
                         }
                         JS_FreeValue(ctx, ctor);
                     }
-                    alloc.free(ks);
                 }
                 JS_FreeValue(ctx, keys);
             } else {
@@ -795,10 +793,10 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const alloc = std.heap.c_allocator;
-    const spec = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(spec);
-    const msg = std.fmt.allocPrint(alloc, "Dynamic import not supported: {s}", .{spec}) catch "Dynamic import not supported";
-    defer if (msg.len > 28) alloc.free(msg);
+    const spec = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
+    let msg_ob = OwnedBytes.init(alloc);
+    msg_ob.appendFmt("Dynamic import not supported: {s}", .{spec.asSlice()}) catch {};
+    const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "Dynamic import not supported";
     const te_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TypeError") };
     defer JS_FreeValue(ctx, te_ctor);
     let targs: [1]JSValue = [jsNewString(ctx, msg)];
@@ -1027,7 +1025,8 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
         let ki: u32 = 0;
         while (ki < @as(u32, @intCast(if (klen > 0) klen else 0))) : (ki += 1) {
             const kv = JS_GetPropertyUint32(ctx, keys, ki);
-            const ks = poToSlice(ctx, alloc, kv);
+            const ks_ob = poToSlice(ctx, alloc, kv);
+            const ks = ks_ob.asSlice();
             if (ks.len > 0 && ks[0] >= 'A' && ks[0] <= 'Z') {
                 let gargs: [2]JSValue = [g, kv];
                 const d = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&gargs[0])) };
@@ -1051,7 +1050,6 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
                 }
                 JS_FreeValue(ctx, d);
             }
-            alloc.free(ks);
             JS_FreeValue(ctx, kv);
         }
         JS_FreeValue(ctx, keys);
@@ -1075,8 +1073,8 @@ fn poGetOwnerDocHtmlFlag(ctx: *JSContext, root: JSValue): bool {
     if (jsIsUndefined(ct_v) || jsIsNull(ct_v)) return true;
     const alloc = std.heap.c_allocator;
     const ct = poToSlice(ctx, alloc, ct_v);
-    defer alloc.free(ct);
-    return !std.mem.eql(u8, ct, "application/xml") && !std.mem.eql(u8, ct, "text/xml") && !std.mem.eql(u8, ct, "application/xhtml+xml") && !std.mem.eql(u8, ct, "image/svg+xml");
+    const cts = ct.asSlice();
+    return !std.mem.eql(u8, cts, "application/xml") && !std.mem.eql(u8, cts, "text/xml") && !std.mem.eql(u8, cts, "application/xhtml+xml") && !std.mem.eql(u8, cts, "image/svg+xml");
 }
 
 fn poGetOwnerDocQuirksFlag(ctx: *JSContext, root: JSValue): bool {
@@ -1089,8 +1087,7 @@ fn poGetOwnerDocQuirksFlag(ctx: *JSContext, root: JSValue): bool {
     if (jsIsUndefined(cm_v) || jsIsNull(cm_v)) return false;
     const alloc = std.heap.c_allocator;
     const cm = poToSlice(ctx, alloc, cm_v);
-    defer alloc.free(cm);
-    return std.mem.eql(u8, cm, "BackCompat");
+    return std.mem.eql(u8, cm.asSlice(), "BackCompat");
 }
 
 fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValue, idx: *u32, mode: i32, q: []const u8, ns: []const u8, has_ns: bool, cls_tokens: []const []const u8, is_html_doc: bool) {
@@ -1099,20 +1096,19 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
     const up_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_upgradeElement") };
     defer JS_FreeValue(ctx, up_fn);
 
-    let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+    let stack = ManagedVec<JSValue>.init(alloc);
     defer {
         for (sv of stack.items) JS_FreeValue(ctx, sv);
-        stack.deinit(alloc);
+        stack.deinit();
     }
-    let q_lower_buf: ([]u8)? = null;
-    defer if (qb := q_lower_buf) alloc.free(qb);
+    let q_lower_buf = OwnedBytes.init(alloc);
     let q_lower: []const u8 = q;
     if (mode == 0 && is_html_doc && !std.mem.eql(u8, q, "*")) {
-        let qb = alloc.dupe(u8, q) catch unreachable;
+        q_lower_buf.appendSlice(q) catch {};
+        let qbs = q_lower_buf.asMutSlice();
         let qi: usize = 0;
-        while (qi < qb.len) : (qi += 1) qb[qi] = std.ascii.toLower(qb[qi]);
-        q_lower_buf = qb;
-        q_lower = qb;
+        while (qi < qbs.len) : (qi += 1) qbs[qi] = std.ascii.toLower(qbs[qi]);
+        q_lower = q_lower_buf.asSlice();
     }
     let cur = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
     if (jsIsException(cur)) { poClearExc(ctx); cur = jsNull(); }
@@ -1136,19 +1132,20 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     let is_html_el = jsIsUndefined(ns_v);
                     if (!is_html_el && !jsIsNull(ns_v)) {
                         const nss = poToSlice(ctx, alloc, ns_v);
-                        is_html_el = std.mem.eql(u8, nss, "http://www.w3.org/1999/xhtml");
-                        alloc.free(nss);
+                        is_html_el = std.mem.eql(u8, nss.asSlice(), "http://www.w3.org/1999/xhtml");
                     }
                     JS_FreeValue(ctx, ns_v);
                     if (is_html_doc && is_html_el) {
                         let ln_v = unsafe { JS_GetPropertyStr(ctx, cur, "localName") };
                         if (jsIsException(ln_v)) { poClearExc(ctx); ln_v = jsUndefined(); }
                         if (!jsIsUndefined(ln_v) && !jsIsNull(ln_v) && jsToBool(ctx, ln_v)) {
-                            const lns = poToSlice(ctx, alloc, ln_v);
+                            const lns_ob = poToSlice(ctx, alloc, ln_v);
+                            const lns = lns_ob.asSlice();
                             let px_v = unsafe { JS_GetPropertyStr(ctx, cur, "prefix") };
                             if (jsIsException(px_v)) { poClearExc(ctx); px_v = jsUndefined(); }
                             if (!jsIsUndefined(px_v) && !jsIsNull(px_v) && jsToBool(ctx, px_v)) {
-                                const pxs = poToSlice(ctx, alloc, px_v);
+                                const pxs_ob = poToSlice(ctx, alloc, px_v);
+                                const pxs = pxs_ob.asSlice();
                                 if (pxs.len > 0) {
                                     if (q_lower.len == pxs.len + 1 + lns.len && q_lower[pxs.len] == ':') {
                                         matched = std.mem.eql(u8, q_lower[0..pxs.len], pxs) && std.mem.eql(u8, q_lower[pxs.len + 1 ..], lns);
@@ -1156,12 +1153,10 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                                 } else {
                                     matched = std.mem.eql(u8, lns, q_lower);
                                 }
-                                alloc.free(pxs);
                             } else {
                                 matched = std.mem.eql(u8, lns, q_lower);
                             }
                             JS_FreeValue(ctx, px_v);
-                            alloc.free(lns);
                         } else {
                             let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
                             if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
@@ -1170,12 +1165,12 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                                 tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") };
                                 if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
                             }
-                            let ts = poToSlice(ctx, alloc, tn);
+                            let ts_ob = poToSlice(ctx, alloc, tn);
                             JS_FreeValue(ctx, tn);
+                            let ts = ts_ob.asMutSlice();
                             let li: usize = 0;
                             while (li < ts.len) : (li += 1) ts[li] = std.ascii.toLower(ts[li]);
                             matched = std.mem.eql(u8, ts, q_lower);
-                            alloc.free(ts);
                         }
                         JS_FreeValue(ctx, ln_v);
                     } else {
@@ -1188,8 +1183,7 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                         }
                         const ts = poToSlice(ctx, alloc, tn);
                         JS_FreeValue(ctx, tn);
-                        matched = std.mem.eql(u8, ts, q);
-                        alloc.free(ts);
+                        matched = std.mem.eql(u8, ts.asSlice(), q);
                     }
                 }
             } else if (mode == 1) {
@@ -1204,8 +1198,7 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     ns_match = std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
                 } else if (!jsIsNull(ns_v)) {
                     const nss = poToSlice(ctx, alloc, ns_v);
-                    ns_match = std.mem.eql(u8, nss, ns);
-                    alloc.free(nss);
+                    ns_match = std.mem.eql(u8, nss.asSlice(), ns);
                 }
                 JS_FreeValue(ctx, ns_v);
                 if (ns_match) {
@@ -1214,9 +1207,9 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                     } else {
                         let ln_v = unsafe { JS_GetPropertyStr(ctx, cur, "localName") };
                         if (jsIsException(ln_v)) { poClearExc(ctx); ln_v = jsUndefined(); }
-                        let lns: []u8 = undefined;
+                        let lns_ob = OwnedBytes.init(alloc);
                         if (!jsIsUndefined(ln_v) && !jsIsNull(ln_v) && jsToBool(ctx, ln_v)) {
-                            lns = poToSlice(ctx, alloc, ln_v);
+                            lns_ob = poToSlice(ctx, alloc, ln_v);
                         } else {
                             let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
                             if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
@@ -1225,14 +1218,14 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                                 tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") };
                                 if (jsIsException(tn)) { poClearExc(ctx); tn = jsUndefined(); }
                             }
-                            lns = poToSlice(ctx, alloc, tn);
+                            lns_ob = poToSlice(ctx, alloc, tn);
                             JS_FreeValue(ctx, tn);
+                            let lms = lns_ob.asMutSlice();
                             let li: usize = 0;
-                            while (li < lns.len) : (li += 1) lns[li] = std.ascii.toLower(lns[li]);
+                            while (li < lms.len) : (li += 1) lms[li] = std.ascii.toLower(lms[li]);
                         }
                         JS_FreeValue(ctx, ln_v);
-                        matched = std.mem.eql(u8, lns, q);
-                        alloc.free(lns);
+                        matched = std.mem.eql(u8, lns_ob.asSlice(), q);
                     }
                 }
             } else {
@@ -1251,7 +1244,8 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                 }
                 JS_FreeValue(ctx, ga);
                 if (!jsIsUndefined(cv) && !jsIsNull(cv)) {
-                    const cs = poToSlice(ctx, alloc, cv);
+                    const cs_ob = poToSlice(ctx, alloc, cv);
+                    const cs = cs_ob.asSlice();
                     if (cs.len > 0) {
                         matched = true;
                         for (tok of cls_tokens) {
@@ -1264,7 +1258,6 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
                             if (!found_t) { matched = false; break; }
                         }
                     }
-                    alloc.free(cs);
                 }
                 JS_FreeValue(ctx, cv);
             }
@@ -1296,7 +1289,7 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
         JS_FreeValue(ctx, cur);
         if (poIsObj(fc)) {
             if (poIsObj(nsib)) {
-                stack.append(alloc, nsib) catch JS_FreeValue(ctx, nsib);
+                stack.push(nsib) catch JS_FreeValue(ctx, nsib);
             } else {
                 JS_FreeValue(ctx, nsib);
             }
@@ -1337,24 +1330,19 @@ fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValu
     const empty_toks: [0][]const u8 = [];
     if (magic == 0) {
         const q = poToSlice(ctx, alloc, arg1);
-        defer alloc.free(q);
         const is_html_doc = poGetOwnerDocHtmlFlag(ctx, root);
-        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 0, q, "", false, empty_toks[0..], is_html_doc);
+        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 0, q.asSlice(), "", false, empty_toks[0..], is_html_doc);
     } else if (magic == 1) {
         const has_ns = !jsIsNull(arg1) && !jsIsUndefined(arg1) && jsToBool(ctx, arg1);
-        const ns = if (has_ns) poToSlice(ctx, alloc, arg1) else alloc.dupe(u8, "") catch unreachable;
-        defer alloc.free(ns);
+        const ns = if (has_ns) poToSlice(ctx, alloc, arg1) else OwnedBytes.init(alloc);
         const ln = poToSlice(ctx, alloc, arg2);
-        defer alloc.free(ln);
-        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 1, ln, ns, has_ns, empty_toks[0..], false);
+        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 1, ln.asSlice(), ns.asSlice(), has_ns, empty_toks[0..], false);
     } else {
         const cs = poToSlice(ctx, alloc, arg1);
-        defer alloc.free(cs);
-        let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-        defer toks.deinit(alloc);
-        let it = std.mem.tokenizeAny(u8, cs, " \t\r\n\x0c");
+        let toks = ManagedVec<[]const u8>.init(alloc);
+        let it = std.mem.tokenizeAny(u8, cs.asSlice(), " \t\r\n\x0c");
         while (t := it.next()) {
-            toks.append(alloc, t) catch {};
+            toks.push(t) catch {};
         }
         if (toks.items.len > 0) {
             const is_quirks = poGetOwnerDocQuirksFlag(ctx, root);
@@ -1498,13 +1486,13 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
             }
             JS_FreeValue(ctx, get_fn);
             const alloc = std.heap.c_allocator;
-            let tname = alloc.dupe(u8, "Object") catch unreachable;
+            let tname = OwnedBytes.fromSlice(alloc, "Object") catch OwnedBytes.init(alloc);
             if (poIsObj(tgt)) {
                 const ctor = unsafe { JS_GetPropertyStr(ctx, tgt, "constructor") };
                 if (JS_IsFunction(ctx, ctor) || poIsObj(ctor)) {
                     const nm = unsafe { JS_GetPropertyStr(ctx, ctor, "name") };
                     if (!jsIsUndefined(nm) && !jsIsNull(nm) && jsToBool(ctx, nm)) {
-                        alloc.free(tname);
+                        tname.deinit();
                         tname = poToSlice(ctx, alloc, nm);
                     }
                     JS_FreeValue(ctx, nm);
@@ -1512,10 +1500,10 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
                 JS_FreeValue(ctx, ctor);
             }
             JS_FreeValue(ctx, tgt);
-            const desc = std.fmt.allocPrint(alloc, "Proxy({s})", .{tname}) catch "Proxy(Object)";
+            let desc_ob = OwnedBytes.init(alloc);
+            desc_ob.appendFmt("Proxy({s})", .{tname.asSlice()}) catch {};
+            const desc = if (desc_ob.len > 0) desc_ob.asSlice() else "Proxy(Object)";
             * = unsafe { JS_SetPropertyStr(ctx, obj, "description", jsNewString(ctx, desc)) };
-            if (desc.len > 13) alloc.free(desc);
-            alloc.free(tname);
             const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") };
             const del_p = unsafe { JS_GetPropertyStr(ctx, refl, "deleteProperty") };
             if (JS_IsFunction(ctx, del_p)) {
@@ -1534,18 +1522,19 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
 
     const alloc = std.heap.c_allocator;
     const sub_v = unsafe { JS_GetPropertyStr(ctx, obj, "subtype") };
-    const sub_s = if (jsIsUndefined(sub_v) || jsIsNull(sub_v)) alloc.dupe(u8, "") catch unreachable else poToSlice(ctx, alloc, sub_v);
+    const sub_ob = if (jsIsUndefined(sub_v) || jsIsNull(sub_v)) OwnedBytes.init(alloc) else poToSlice(ctx, alloc, sub_v);
+    const sub_s = sub_ob.asSlice();
     JS_FreeValue(ctx, sub_v);
-    defer alloc.free(sub_s);
 
     if (std.mem.eql(u8, sub_s, "array") && JS_IsArray(val)) {
         const lv = unsafe { JS_GetPropertyStr(ctx, val, "length") };
         let alen: i32 = 0;
         * = JS_ToInt32(ctx, &alen, lv);
         JS_FreeValue(ctx, lv);
-        const adesc = std.fmt.allocPrint(alloc, "Array({d})", .{alen}) catch "Array(0)";
+        let adesc_ob = OwnedBytes.init(alloc);
+        adesc_ob.appendFmt("Array({d})", .{alen}) catch {};
+        const adesc = if (adesc_ob.len > 0) adesc_ob.asSlice() else "Array(0)";
         * = unsafe { JS_SetPropertyStr(ctx, obj, "description", jsNewString(ctx, adesc)) };
-        alloc.free(adesc);
         if (alen == 0) return JS_DupValue(ctx, obj);
     }
 
@@ -1566,11 +1555,9 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
                 while (pi < limit) : (pi += 1) {
                     const pk = JS_GetPropertyUint32(ctx, keys, pi);
                     const pks = poToSlice(ctx, alloc, pk);
-                    const pkz = alloc.allocSentinel(u8, pks.len, 0) catch { alloc.free(pks); JS_FreeValue(ctx, pk); continue; };
-                    unsafe { @memcpy(pkz[0..pks.len], pks); }
-                    const pv = unsafe { JS_GetPropertyStr(ctx, val, pkz.ptr) };
-                    alloc.free(pkz);
-                    alloc.free(pks);
+                    let pkz = OwnedBytes.fromSlice(alloc, pks.asSlice()) catch { JS_FreeValue(ctx, pk); continue; };
+                    pkz.appendByte(0) catch { JS_FreeValue(ctx, pk); continue; };
+                    const pv = unsafe { JS_GetPropertyStr(ctx, val, @as([*:0]const u8, @ptrCast(pkz.asSlice().ptr))) };
                     const item = JS_NewObject(ctx);
                     * = unsafe { JS_SetPropertyStr(ctx, item, "name", pk) };
                     if (jsIsNull(pv)) {
@@ -1586,13 +1573,11 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
                     } else if (pv.tag == 0 || pv.tag == 7) {
                         * = unsafe { JS_SetPropertyStr(ctx, item, "type", jsNewString(ctx, "number")) };
                         const nvs = poToSlice(ctx, alloc, pv);
-                        * = unsafe { JS_SetPropertyStr(ctx, item, "value", jsNewString(ctx, nvs)) };
-                        alloc.free(nvs);
+                        * = unsafe { JS_SetPropertyStr(ctx, item, "value", jsNewString(ctx, nvs.asSlice())) };
                     } else if (pv.tag == JS_TAG_STRING) {
                         * = unsafe { JS_SetPropertyStr(ctx, item, "type", jsNewString(ctx, "string")) };
                         const svs = poToSlice(ctx, alloc, pv);
-                        * = unsafe { JS_SetPropertyStr(ctx, item, "value", jsNewString(ctx, svs)) };
-                        alloc.free(svs);
+                        * = unsafe { JS_SetPropertyStr(ctx, item, "value", jsNewString(ctx, svs.asSlice())) };
                     } else if (JS_IsFunction(ctx, pv)) {
                         * = unsafe { JS_SetPropertyStr(ctx, item, "type", jsNewString(ctx, "function")) };
                         * = unsafe { JS_SetPropertyStr(ctx, item, "value", jsNewString(ctx, "\u{0192}")) };
@@ -1655,55 +1640,50 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
 @c fn qjs_po_escape_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(s);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
-    for (c of s) {
-        if (c == '&') * = out.appendSlice(alloc, "&amp;") catch {}
-        else if (c == '<') * = out.appendSlice(alloc, "&lt;") catch {}
-        else if (c == '>') * = out.appendSlice(alloc, "&gt;") catch {}
-        else if (c == '"') * = out.appendSlice(alloc, "&quot;") catch {}
-        else if (c == '\'') * = out.appendSlice(alloc, "&#39;") catch {}
-        else * = out.append(alloc, c) catch {};
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
+    let out = OwnedBytes.init(alloc);
+    for (c of s.asSlice()) {
+        if (c == '&') * = out.appendSlice("&amp;") catch {}
+        else if (c == '<') * = out.appendSlice("&lt;") catch {}
+        else if (c == '>') * = out.appendSlice("&gt;") catch {}
+        else if (c == '"') * = out.appendSlice("&quot;") catch {}
+        else if (c == '\'') * = out.appendSlice("&#39;") catch {}
+        else * = out.appendByte(c) catch {};
     }
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_po_unescape_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(s);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    const s_ob = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
+    const s = s_ob.asSlice();
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
-        if (i + 6 <= s.len && std.mem.eql(u8, s[i .. i + 6], "&quot;")) { * = out.append(alloc, '"') catch {}; i += 6; }
-        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&#39;")) { * = out.append(alloc, '\'') catch {}; i += 5; }
-        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&lt;")) { * = out.append(alloc, '<') catch {}; i += 4; }
-        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&gt;")) { * = out.append(alloc, '>') catch {}; i += 4; }
-        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&amp;")) { * = out.append(alloc, '&') catch {}; i += 5; }
-        else { * = out.append(alloc, s[i]) catch {}; i += 1; }
+        if (i + 6 <= s.len && std.mem.eql(u8, s[i .. i + 6], "&quot;")) { * = out.appendByte('"') catch {}; i += 6; }
+        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&#39;")) { * = out.appendByte('\'') catch {}; i += 5; }
+        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&lt;")) { * = out.appendByte('<') catch {}; i += 4; }
+        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&gt;")) { * = out.appendByte('>') catch {}; i += 4; }
+        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&amp;")) { * = out.appendByte('&') catch {}; i += 5; }
+        else { * = out.appendByte(s[i]) catch {}; i += 1; }
     }
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_po_norm_attr_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(s);
-    const tr = std.mem.trim(u8, s, " \t\r\n\x0c");
-    let out = alloc.alloc(u8, tr.len) catch return jsNewString(ctx, "");
-    defer alloc.free(out);
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
+    const tr = std.mem.trim(u8, s.asSlice(), " \t\r\n\x0c");
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
-    while (i < tr.len) : (i += 1) out[i] = std.ascii.toLower(tr[i]);
-    return jsNewString(ctx, out);
+    while (i < tr.len) : (i += 1) out.appendByte(std.ascii.toLower(tr[i])) catch return jsNewString(ctx, "");
+    return jsNewString(ctx, out.asSlice());
 }
 
-fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): OwnedBytes {
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const is_read_lo = i + 22 <= s.len && std.mem.eql(u8, s[i .. i + 22], "cannot read property '");
@@ -1726,23 +1706,23 @@ fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                 }
                 if (tgt_len > 0) {
                     const prop_name = s[p_start..q_idx];
-                    if (is_read_lo) * = out.appendSlice(alloc, "cannot read properties of ") catch {}
-                    else if (is_read_hi) * = out.appendSlice(alloc, "Cannot read properties of ") catch {}
-                    else if (is_set_lo) * = out.appendSlice(alloc, "cannot set properties of ") catch {}
-                    else * = out.appendSlice(alloc, "Cannot set properties of ") catch {};
-                    * = out.appendSlice(alloc, tgt_str) catch {};
-                    * = out.appendSlice(alloc, if (is_read_lo || is_read_hi) " (reading '" else " (setting '") catch {};
-                    * = out.appendSlice(alloc, prop_name) catch {};
-                    * = out.appendSlice(alloc, "')") catch {};
+                    if (is_read_lo) * = out.appendSlice("cannot read properties of ") catch {}
+                    else if (is_read_hi) * = out.appendSlice("Cannot read properties of ") catch {}
+                    else if (is_set_lo) * = out.appendSlice("cannot set properties of ") catch {}
+                    else * = out.appendSlice("Cannot set properties of ") catch {};
+                    * = out.appendSlice(tgt_str) catch {};
+                    * = out.appendSlice(if (is_read_lo || is_read_hi) " (reading '" else " (setting '") catch {};
+                    * = out.appendSlice(prop_name) catch {};
+                    * = out.appendSlice("')") catch {};
                     i = q_idx + 1 + tgt_len;
                     continue;
                 }
             }
         }
-        * = out.append(alloc, s[i]) catch {};
+        * = out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, s) catch unreachable;
+    return out;
 }
 
 @c fn qjs_po_norm_err_msg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1752,10 +1732,8 @@ fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (v.tag != JS_TAG_STRING) return JS_DupValue(ctx, v);
     const alloc = std.heap.c_allocator;
     const s = poToSlice(ctx, alloc, v);
-    defer alloc.free(s);
-    const out = poNormErrMsgAlloc(alloc, s);
-    defer alloc.free(out);
-    return jsNewString(ctx, out);
+    const out = poNormErrMsgAlloc(alloc, s.asSlice());
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_po_err_tostr_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -1766,10 +1744,8 @@ fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "message") };
         if (mv.tag == JS_TAG_STRING) {
             const ms = poToSlice(ctx, alloc, mv);
-            const nm = poNormErrMsgAlloc(alloc, ms);
-            * = unsafe { JS_SetPropertyStr(ctx, this_val, "message", jsNewString(ctx, nm)) };
-            alloc.free(nm);
-            alloc.free(ms);
+            const nm = poNormErrMsgAlloc(alloc, ms.asSlice());
+            * = unsafe { JS_SetPropertyStr(ctx, this_val, "message", jsNewString(ctx, nm.asSlice())) };
         }
         JS_FreeValue(ctx, mv);
     }
@@ -1785,19 +1761,15 @@ fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         const ms = poToSlice(ctx, alloc, mv);
         JS_FreeValue(ctx, nv);
         JS_FreeValue(ctx, mv);
-        const comb = std.fmt.allocPrint(alloc, "{s}: {s}", .{ ns, ms }) catch "";
-        res = jsNewString(ctx, comb);
-        if (comb.len > 0) alloc.free(comb);
-        alloc.free(ns);
-        alloc.free(ms);
+        let comb = OwnedBytes.init(alloc);
+        comb.appendFmt("{s}: {s}", .{ ns.asSlice(), ms.asSlice() }) catch {};
+        res = jsNewString(ctx, comb.asSlice());
     }
     if (res.tag == JS_TAG_STRING) {
         const rs = poToSlice(ctx, alloc, res);
-        const nr = poNormErrMsgAlloc(alloc, rs);
+        const nr = poNormErrMsgAlloc(alloc, rs.asSlice());
         JS_FreeValue(ctx, res);
-        res = jsNewString(ctx, nr);
-        alloc.free(nr);
-        alloc.free(rs);
+        res = jsNewString(ctx, nr.asSlice());
     }
     return res;
 }
@@ -2058,8 +2030,7 @@ fn poIsValidElementLocalName(s: []const u8): bool {
     if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING }) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const s = poToSlice(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(s);
-    return jsBool(poCheckXmlName(s));
+    return jsBool(poCheckXmlName(s.asSlice()));
 }
 
 fn poThrowErrorMsg(ctx: *JSContext, msg: []const u8): JSValue {
@@ -2076,11 +2047,11 @@ fn poThrowErrorMsg(ctx: *JSContext, msg: []const u8): JSValue {
 @c fn qjs_po_validate_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(s);
-    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING } || !poCheckXmlName(s)) {
-        const msg = std.fmt.allocPrint(alloc, "InvalidCharacterError: '{s}' is not a valid XML name.", .{s}) catch "InvalidCharacterError";
-        defer if (msg.len > 21) alloc.free(msg);
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING } || !poCheckXmlName(s.asSlice())) {
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("InvalidCharacterError: '{s}' is not a valid XML name.", .{s.asSlice()}) catch {};
+        const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "InvalidCharacterError";
         return poThrowErrorMsg(ctx, msg);
     }
     return jsUndefined();
@@ -2093,11 +2064,11 @@ fn poThrowErrorMsg(ctx: *JSContext, msg: []const u8): JSValue {
     }
     const alloc = std.heap.c_allocator;
     const s = poToSlice(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(s);
     if (s.len == 0) return poThrowErrorMsg(ctx, "InvalidCharacterError: Empty attribute name.");
-    if (!poCheckXmlName(s)) {
-        const msg = std.fmt.allocPrint(alloc, "InvalidCharacterError: '{s}' is not a valid attribute name.", .{s}) catch "InvalidCharacterError";
-        defer if (msg.len > 21) alloc.free(msg);
+    if (!poCheckXmlName(s.asSlice())) {
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("InvalidCharacterError: '{s}' is not a valid attribute name.", .{s.asSlice()}) catch {};
+        const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "InvalidCharacterError";
         return poThrowErrorMsg(ctx, msg);
     }
     return jsUndefined();
@@ -2117,8 +2088,7 @@ fn poFindByIdInSubtree(ctx: *JSContext, node: JSValue, target_id: []const u8): J
             let is_match = false;
             if (id_v.tag == JS_TAG_STRING) {
                 const ids = poToSlice(ctx, alloc, id_v);
-                is_match = std.mem.eql(u8, ids, target_id);
-                alloc.free(ids);
+                is_match = std.mem.eql(u8, ids.asSlice(), target_id);
             }
             JS_FreeValue(ctx, id_v);
             if (!is_match) {
@@ -2129,8 +2099,7 @@ fn poFindByIdInSubtree(ctx: *JSContext, node: JSValue, target_id: []const u8): J
                     JS_FreeValue(ctx, gargs[0]);
                     if (!jsIsException(av) && av.tag == JS_TAG_STRING) {
                         const avs = poToSlice(ctx, alloc, av);
-                        is_match = std.mem.eql(u8, avs, target_id);
-                        alloc.free(avs);
+                        is_match = std.mem.eql(u8, avs.asSlice(), target_id);
                     } else if (jsIsException(av)) poClearExc(ctx);
                     JS_FreeValue(ctx, av);
                 }
@@ -2154,10 +2123,9 @@ fn poFindByIdInSubtree(ctx: *JSContext, node: JSValue, target_id: []const u8): J
 
 @c fn qjs_po_df_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const alloc = std.heap.c_allocator;
-    const tid = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(tid);
+    const tid = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else (OwnedBytes.fromSlice(alloc, "undefined") catch OwnedBytes.init(alloc));
     if (tid.len == 0) return jsNull();
-    const found = poFindByIdInSubtree(ctx, this_val, tid);
+    const found = poFindByIdInSubtree(ctx, this_val, tid.asSlice());
     if (!poIsObj(found)) return found;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);

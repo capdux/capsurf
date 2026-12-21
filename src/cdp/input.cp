@@ -2,6 +2,7 @@
 // CDP Input Domain Handler for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/input.ts
 
+import { OwnedBytes } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, MAX_CDP_EVENTS, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonBool, extractJsonArray, unescapeJsonString } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
 import { NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
@@ -1117,8 +1118,7 @@ pub struct InputHandler {
                 const items_json = extractJsonArray(req.params_raw, "items") ?? "[]";
                 const files_json = extractJsonArray(req.params_raw, "files") ?? "";
 
-                let js_list = std.ArrayListUnmanaged(u8).empty;
-                defer js_list.deinit(session.allocator);
+                let js_list = OwnedBytes.init(session.allocator);
 
                 let hdr_buf: [512]u8 = undefined;
                 const hdr = std.fmt.bufPrint(
@@ -1127,26 +1127,27 @@ pub struct InputHandler {
                     .{ @as(i64, @intFromFloat(x)), @as(i64, @intFromFloat(y)) },
                 ) catch "";
                 if (hdr.len > 0) {
-                    js_list.appendSlice(session.allocator, hdr) catch {};
+                    js_list.appendSlice(hdr) catch {};
 
                     if (items_json.len > 2) {
-                        js_list.appendSlice(session.allocator, "try{var arr=JSON.parse('") catch {};
+                        js_list.appendSlice("try{var arr=JSON.parse('") catch {};
                         let ii: usize = 0;
                         while (ii < items_json.len) : (ii += 1) {
                             const ch = items_json[ii];
                             if (ch == '\\' || ch == '\'') {
-                                js_list.append(session.allocator, '\\') catch break;
-                                js_list.append(session.allocator, ch) catch break;
+                                js_list.appendByte('\\') catch break;
+                                js_list.appendByte(ch) catch break;
                             } else if (ch >= 0x20) {
-                                js_list.append(session.allocator, ch) catch break;
+                                js_list.appendByte(ch) catch break;
                             }
                         }
-                        js_list.appendSlice(session.allocator, "');for(var i=0;i<arr.length;i++){var it=arr[i];if(it&&it.mimeType&&typeof it.data==='string')dt.items.add(it.data,it.mimeType);}}catch(e){}") catch {};
+                        js_list.appendSlice("');for(var i=0;i<arr.length;i++){var it=arr[i];if(it&&it.mimeType&&typeof it.data==='string')dt.items.add(it.data,it.mimeType);}}catch(e){}") catch {};
                     }
 
                     if (files_json.len > 2) {
-                        let f_alloc: ([]u8)? = session.allocator.alloc(u8, 262144) catch null;
-                        defer if (f_alloc != null) session.allocator.free(f_alloc.?);
+                        let f_owned = OwnedBytes.init(session.allocator);
+                        let f_ok = true;
+                        f_owned.reserve(262144) catch { f_ok = false; };
 
                         let pos: usize = 1;
                         while (pos < files_json.len) {
@@ -1177,7 +1178,8 @@ pub struct InputHandler {
                             }
 
                             let fbytes_opt: ([]const u8)? = null;
-                            if (fb_buf := f_alloc) {
+                            if (f_ok && f_owned.buf.len >= 262144) {
+                                const fb_buf = f_owned.buf[0..262144];
                                 fbytes_opt = MockFixtures.readFileContent(file_path, fb_buf);
                                 if (fbytes_opt == null) {
                                     let pw_path_buf: [1024]u8 = [0; 1024];
@@ -1188,13 +1190,15 @@ pub struct InputHandler {
                             }
 
                             if (fb_raw := fbytes_opt) {
-                                js_list.appendSlice(session.allocator, "{var b=atob('") catch break;
+                                js_list.appendSlice("{var b=atob('") catch break;
                                 const fb = if (fb_raw.len > 262144) fb_raw[0..262144] else fb_raw;
                                 const enc_len = std.base64.standard.Encoder.calcSize(fb.len);
-                                if (b64_buf := session.allocator.alloc(u8, enc_len) catch null) {
-                                    defer session.allocator.free(b64_buf);
-                                    const b64 = std.base64.standard.Encoder.encode(b64_buf, fb);
-                                    js_list.appendSlice(session.allocator, b64) catch break;
+                                let b64_owned = OwnedBytes.init(session.allocator);
+                                let b64_ok = true;
+                                b64_owned.reserve(enc_len) catch { b64_ok = false; };
+                                if (b64_ok && b64_owned.buf.len >= enc_len) {
+                                    const b64 = std.base64.standard.Encoder.encode(b64_owned.buf[0..enc_len], fb);
+                                    js_list.appendSlice(b64) catch break;
                                 }
                                 let mime_type: []const u8 = "";
                                 if (dot := std.mem.lastIndexOfScalar(u8, base_name, '.')) {
@@ -1229,11 +1233,11 @@ pub struct InputHandler {
                                 }
                                 let bn_esc_buf: [512]u8 = [0; 512];
                                 const bn_esc = escapeJsonString(base_name, &bn_esc_buf);
-                                js_list.appendSlice(session.allocator, "');var u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);dt.items.add(new File([u],\"") catch break;
-                                js_list.appendSlice(session.allocator, bn_esc) catch break;
-                                js_list.appendSlice(session.allocator, "\",{type:\"") catch break;
-                                js_list.appendSlice(session.allocator, mime_type) catch break;
-                                js_list.appendSlice(session.allocator, "\"}));}") catch break;
+                                js_list.appendSlice("');var u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);dt.items.add(new File([u],\"") catch break;
+                                js_list.appendSlice(bn_esc) catch break;
+                                js_list.appendSlice("\",{type:\"") catch break;
+                                js_list.appendSlice(mime_type) catch break;
+                                js_list.appendSlice("\"}));}") catch break;
                             }
                         }
                     }
@@ -1245,8 +1249,8 @@ pub struct InputHandler {
                         .{ dom_type, @as(i64, @intFromFloat(x)), @as(i64, @intFromFloat(y)) },
                     ) catch "";
                     if (tail.len > 0) {
-                        js_list.appendSlice(session.allocator, tail) catch {};
-                        const dv = session.ctx.eval(js_list.items);
+                        js_list.appendSlice(tail) catch {};
+                        const dv = session.ctx.eval(js_list.asSlice());
                         if (is_drag_over && !jsIsException(dv)) {
                             const res_str = session.ctx.toCString(dv);
                             drag_state.drag_over_default_prevented = std.mem.eql(u8, res_str, "1");
@@ -1288,8 +1292,7 @@ pub struct InputHandler {
                     }
                 }
 
-                let js_list = std.ArrayListUnmanaged(u8).empty;
-                defer js_list.deinit(session.allocator);
+                let js_list = OwnedBytes.init(session.allocator);
 
                 let hdr_buf: [256]u8 = undefined;
                 const hdr = std.fmt.bufPrint(
@@ -1298,15 +1301,15 @@ pub struct InputHandler {
                     .{},
                 ) catch "";
                 if (hdr.len > 0) {
-                    js_list.appendSlice(session.allocator, hdr) catch {};
+                    js_list.appendSlice(hdr) catch {};
                     let ti: usize = 0;
                     while (ti < points_json.len) : (ti += 1) {
                         const ch = points_json[ti];
                         if (ch == '\\' || ch == '\'') {
-                            js_list.append(session.allocator, '\\') catch break;
-                            js_list.append(session.allocator, ch) catch break;
+                            js_list.appendByte('\\') catch break;
+                            js_list.appendByte(ch) catch break;
                         } else if (ch >= 0x20) {
-                            js_list.append(session.allocator, ch) catch break;
+                            js_list.appendByte(ch) catch break;
                         }
                     }
                     let tail_buf: [256]u8 = undefined;
@@ -1316,8 +1319,8 @@ pub struct InputHandler {
                         .{ type_str, modifiers },
                     ) catch "";
                     if (tail.len > 0) {
-                        js_list.appendSlice(session.allocator, tail) catch {};
-                        const tv = session.ctx.eval(js_list.items);
+                        js_list.appendSlice(tail) catch {};
+                        const tv = session.ctx.eval(js_list.asSlice());
                         session.ctx.freeValue(tv);
                         session.ctx.drainJobs();
                     }

@@ -2,6 +2,8 @@
 // Pure CP native implementation of CSS specified value normalization, shorthand expansion,
 // and shorthand serialization (migrated from src/js/shim/cssom.js lines 5676-10134).
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSContext,
     JSRuntime,
@@ -61,7 +63,7 @@ fn trimEndCss(s: []const u8): []const u8 {
 }
 
 fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let buf = alloc.alloc(u8, s.len) catch return "";
+    let buf = unsafe { alloc.alloc(u8, s.len) } catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         buf[i] = std.ascii.toLower(s[i]);
@@ -188,7 +190,7 @@ fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn callGlobalBool1(nctx: NormCtx, fn_name: [*c]const u8, arg0: []const u8): bool {
@@ -242,7 +244,7 @@ fn joinSlices(alloc: std.mem.Allocator, items: []const []const u8, sep: []const 
     if (items.len == 0) return "";
     let total: usize = sep.len * (items.len - 1);
     for (it of items) total += it.len;
-    let buf = alloc.alloc(u8, total) catch return "";
+    let buf = unsafe { alloc.alloc(u8, total) } catch return "";
     let pos: usize = 0;
     let idx: usize = 0;
     while (idx < items.len) : (idx += 1) {
@@ -258,26 +260,26 @@ fn joinSlices(alloc: std.mem.Allocator, items: []const []const u8, sep: []const 
 }
 
 fn joinNonEmpty(alloc: std.mem.Allocator, items: []const []const u8, sep: []const u8): []const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     for (it of items) {
-        if (it.len > 0) list.append(alloc, it) catch {}
+        if (it.len > 0) list.push(it) catch {}
     }
     return joinSlices(alloc, list.items, sep);
 }
 
 fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    let cur = OwnedBytes.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                cur.append(alloc, s[i]) catch {};
+                cur.appendByte(s[i]) catch {};
                 continue;
             }
             if (ch == quote) quote = 0;
@@ -285,25 +287,25 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (ch == '\\' && i + 1 < s.len) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (isHexDigit(s[i + 1])) {
                 let hex_count: usize = 0;
                 while (i + 1 < s.len && hex_count < 6 && isHexDigit(s[i + 1])) {
                     i += 1;
-                    cur.append(alloc, s[i]) catch {};
+                    cur.appendByte(s[i]) catch {};
                     hex_count += 1;
                 }
                 if (i + 1 < s.len && isCssWs(s[i + 1])) {
                     i += 1;
-                    cur.append(alloc, s[i]) catch {};
+                    cur.appendByte(s[i]) catch {};
                 }
             } else {
                 i += 1;
-                cur.append(alloc, s[i]) catch {};
+                cur.appendByte(s[i]) catch {};
             }
             continue;
         }
@@ -314,21 +316,20 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
         }
         if (depth == 0 && isCssWs(ch)) {
             if (cur.items.len > 0) {
-                out.append(alloc, cur.items) catch {};
-                cur = .empty;
+                out.push(cur.toOwnedSlice() catch &.{}) catch {};
             }
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
     if (cur.items.len > 0) {
-        out.append(alloc, cur.items) catch {};
+        out.push(cur.items) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch [];
 }
 
 fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let quote: u8 = 0;
@@ -345,16 +346,16 @@ fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): []const []const 
         if (ch == '(' || ch == '[' || ch == '{') depth += 1
         else if ((ch == ')' || ch == ']' || ch == '}') && depth > 0) depth -= 1
         else if (ch == ',' && depth == 0) {
-            out.append(alloc, trimCss(s[start..i])) catch {};
+            out.push(trimCss(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, trimCss(s[start..])) catch {};
-    return out.items;
+    out.push(trimCss(s[start..])) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let quote: u8 = 0;
@@ -371,12 +372,12 @@ fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         if (ch == '(') depth += 1
         else if (ch == ')' && depth > 0) depth -= 1
         else if (ch == '/' && depth == 0) {
-            out.append(alloc, trimCss(s[start..i])) catch {};
+            out.push(trimCss(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, trimCss(s[start..])) catch {};
-    return out.items;
+    out.push(trimCss(s[start..])) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn collapse4Join(alloc: std.mem.Allocator, in_toks: []const []const u8): []const u8 {
@@ -384,13 +385,13 @@ fn collapse4Join(alloc: std.mem.Allocator, in_toks: []const []const u8): []const
     if (n == 4 && std.mem.eql(u8, in_toks[1], in_toks[3])) n = 3;
     if (n == 3 && std.mem.eql(u8, in_toks[0], in_toks[2])) n = 2;
     if (n == 2 && std.mem.eql(u8, in_toks[0], in_toks[1])) n = 1;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < n) : (i += 1) {
-        if (i > 0) buf.append(alloc, ' ') catch {};
-        buf.appendSlice(alloc, in_toks[i]) catch {};
+        if (i > 0) buf.appendByte(' ') catch {};
+        buf.appendSlice(in_toks[i]) catch {};
     }
-    return buf.items;
+    return buf.toOwnedSlice() catch "";
 }
 
 // ============================================================================
@@ -612,8 +613,8 @@ fn isMathTopPrefix(s: []const u8): bool {
 }
 
 fn addLinearMaps(alloc: std.mem.Allocator, a: []const UnitEntry, b: []const UnitEntry, sgn: f64): []const UnitEntry {
-    let res: std.ArrayListUnmanaged(UnitEntry) = .empty;
-    for (ea of a) res.append(alloc, ea) catch {};
+    let res = ManagedVec<UnitEntry>.init(alloc);
+    for (ea of a) res.push(ea) catch {};
     for (eb of b) {
         let found = false;
         for (*er of res.items) {
@@ -624,18 +625,18 @@ fn addLinearMaps(alloc: std.mem.Allocator, a: []const UnitEntry, b: []const Unit
             }
         }
         if (!found) {
-            res.append(alloc, UnitEntry{ unit: eb.unit, val: sgn * eb.val }) catch {};
+            res.push(UnitEntry{ unit: eb.unit, val: sgn * eb.val }) catch {};
         }
     }
-    return res.items;
+    return res.toOwnedSlice() catch [];
 }
 
 fn scaleLinearMap(alloc: std.mem.Allocator, m: []const UnitEntry, k: f64): []const UnitEntry {
-    let res: std.ArrayListUnmanaged(UnitEntry) = .empty;
+    let res = ManagedVec<UnitEntry>.init(alloc);
     for (e of m) {
-        res.append(alloc, UnitEntry{ unit: e.unit, val: e.val * k }) catch {};
+        res.push(UnitEntry{ unit: e.unit, val: e.val * k }) catch {};
     }
-    return res.items;
+    return res.toOwnedSlice() catch [];
 }
 
 fn mulLinearMaps(alloc: std.mem.Allocator, a: []const UnitEntry, b: []const UnitEntry): ([]const UnitEntry)? {
@@ -650,7 +651,7 @@ fn getSingleUnitEntry(m: []const UnitEntry): UnitEntry? {
 }
 
 fn makeSingleUnitList(alloc: std.mem.Allocator, u: []const u8, v: f64): ([]const UnitEntry)? {
-    let arr = alloc.alloc(UnitEntry, 1) catch return null;
+    let arr = unsafe { alloc.alloc(UnitEntry, 1) } catch return null;
     arr[0] = UnitEntry{ unit: u, val: v };
     return arr;
 }
@@ -668,22 +669,22 @@ struct FmtEntry {
 }
 
 fn formatLinearMap(alloc: std.mem.Allocator, combined: []const UnitEntry, wrap_calc: bool): []const u8 {
-    let entries: std.ArrayListUnmanaged(FmtEntry) = .empty;
+    let entries = ManagedVec<FmtEntry>.init(alloc);
     let has_px = false;
     for (e of combined) {
         if (std.mem.eql(u8, e.unit, "px")) has_px = true;
         if (!std.math.isFinite(e.val)) {
-            entries.append(alloc, FmtEntry{ unit: e.unit, val: e.val, non_finite: true }) catch {};
+            entries.push(FmtEntry{ unit: e.unit, val: e.val, non_finite: true }) catch {};
         } else {
             let r = @round(e.val * 1000000.0) / 1000000.0;
             if (r == 0.0) r = 0.0;
             if (r != 0.0 || combined.len == 1 || std.mem.eql(u8, e.unit, "%") || std.mem.eql(u8, e.unit, "px") || std.mem.eql(u8, e.unit, "deg")) {
-                entries.append(alloc, FmtEntry{ unit: e.unit, val: r, non_finite: false }) catch {};
+                entries.push(FmtEntry{ unit: e.unit, val: r, non_finite: false }) catch {};
             }
         }
     }
     if (entries.items.len == 0) {
-        entries.append(alloc, FmtEntry{ unit: if (has_px) "px" else "", val: 0.0, non_finite: false }) catch {};
+        entries.push(FmtEntry{ unit: if (has_px) "px" else "", val: 0.0, non_finite: false }) catch {};
     }
     let i: usize = 0;
     while (i < entries.items.len) : (i += 1) {
@@ -700,38 +701,38 @@ fn formatLinearMap(alloc: std.mem.Allocator, combined: []const UnitEntry, wrap_c
             }
         }
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let idx: usize = 0;
     while (idx < entries.items.len) : (idx += 1) {
         const e = entries.items[idx];
         if (e.non_finite) {
             const nf = formatNonFiniteUnit(alloc, e.val, e.unit);
             if (idx == 0) {
-                out.appendSlice(alloc, nf) catch {};
+                out.appendSlice(nf) catch {};
             } else if (nf.len > 0 && nf[0] == '-') {
-                out.appendSlice(alloc, " - ") catch {};
-                out.appendSlice(alloc, nf[1..]) catch {};
+                out.appendSlice(" - ") catch {};
+                out.appendSlice(nf[1..]) catch {};
             } else {
-                out.appendSlice(alloc, " + ") catch {};
-                out.appendSlice(alloc, nf) catch {};
+                out.appendSlice(" + ") catch {};
+                out.appendSlice(nf) catch {};
             }
         } else {
             const abs_str = formatFixedTrim(alloc, @abs(e.val), 6);
             if (idx == 0) {
-                if (e.val < 0.0) out.append(alloc, '-') catch {};
-                out.appendSlice(alloc, abs_str) catch {};
-                out.appendSlice(alloc, e.unit) catch {};
+                if (e.val < 0.0) out.appendByte('-') catch {};
+                out.appendSlice(abs_str) catch {};
+                out.appendSlice(e.unit) catch {};
             } else {
-                out.appendSlice(alloc, if (e.val < 0.0) " - " else " + ") catch {};
-                out.appendSlice(alloc, abs_str) catch {};
-                out.appendSlice(alloc, e.unit) catch {};
+                out.appendSlice(if (e.val < 0.0) " - " else " + ") catch {};
+                out.appendSlice(abs_str) catch {};
+                out.appendSlice(e.unit) catch {};
             }
         }
     }
     if (wrap_calc) {
         return std.fmt.allocPrint(alloc, "calc({s})", .{ out.items }) catch out.items;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 struct CalcParser {
@@ -815,10 +816,10 @@ struct CalcParser {
                     }
                 }
             }
-            let args: std.ArrayListUnmanaged([]const UnitEntry) = .empty;
+            let args = ManagedVec<[]const UnitEntry>.init(_.alloc);
             while (_.pos < _.src.len) {
                 const arg = (_.parseExpr() ?? return null).items;
-                args.append(_.alloc, arg) catch {};
+                args.push(arg) catch {};
                 _.skipWs();
                 if (_.pos < _.src.len && _.src[_.pos] == ',') { _.pos += 1; continue; }
                 if (_.pos < _.src.len && _.src[_.pos] == ')') { _.pos += 1; break; }
@@ -1024,7 +1025,7 @@ fn padCalcClosingParens(alloc: std.mem.Allocator, raw_t: []const u8): []const u8
     }
     if (bal <= 0) return raw_t;
     const extra = @as(usize, @intCast(bal));
-    let buf = alloc.alloc(u8, raw_t.len + extra) catch return raw_t;
+    let buf = unsafe { alloc.alloc(u8, raw_t.len + extra) } catch return raw_t;
     std.mem.copyForwards(u8, buf[0..raw_t.len], raw_t);
     let k: usize = 0;
     while (k < extra) : (k += 1) buf[raw_t.len + k] = ')';
@@ -1077,7 +1078,7 @@ fn hasTopLevelAddSub(s: []const u8): bool {
 }
 
 fn splitTopLevelAddSub(alloc: std.mem.Allocator, s: []const u8): []const CalcSumTerm {
-    let out: std.ArrayListUnmanaged(CalcSumTerm) = .empty;
+    let out = ManagedVec<CalcSumTerm>.init(alloc);
     let d: i32 = 0;
     let start: usize = 0;
     let cur_neg = false;
@@ -1087,18 +1088,18 @@ fn splitTopLevelAddSub(alloc: std.mem.Allocator, s: []const u8): []const CalcSum
         else if (s[i] == ')' && d > 0) d -= 1
         else if (d == 0 && (s[i] == '+' || s[i] == '-') && i > 0 && isCssWs(s[i - 1]) && i + 1 < s.len && isCssWs(s[i + 1])) {
             const part = trimCss(s[start..i]);
-            if (part.len > 0) out.append(alloc, CalcSumTerm{ neg: cur_neg, src: part }) catch {};
+            if (part.len > 0) out.push(CalcSumTerm{ neg: cur_neg, src: part }) catch {};
             cur_neg = s[i] == '-';
             start = i + 1;
         }
     }
     const last = trimCss(s[start..]);
-    if (last.len > 0) out.append(alloc, CalcSumTerm{ neg: cur_neg, src: last }) catch {};
-    return out.items;
+    if (last.len > 0) out.push(CalcSumTerm{ neg: cur_neg, src: last }) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcProdFactor {
-    let out: std.ArrayListUnmanaged(CalcProdFactor) = .empty;
+    let out = ManagedVec<CalcProdFactor>.init(alloc);
     let d: i32 = 0;
     let start: usize = 0;
     let cur_div = false;
@@ -1108,14 +1109,14 @@ fn splitTopLevelMulDiv(alloc: std.mem.Allocator, s: []const u8): []const CalcPro
         else if (s[i] == ')' && d > 0) d -= 1
         else if (d == 0 && (s[i] == '*' || s[i] == '/')) {
             const part = trimCss(s[start..i]);
-            if (part.len > 0) out.append(alloc, CalcProdFactor{ is_div: cur_div, src: part }) catch {};
+            if (part.len > 0) out.push(CalcProdFactor{ is_div: cur_div, src: part }) catch {};
             cur_div = s[i] == '/';
             start = i + 1;
         }
     }
     const last = trimCss(s[start..]);
-    if (last.len > 0) out.append(alloc, CalcProdFactor{ is_div: cur_div, src: last }) catch {};
-    return out.items;
+    if (last.len > 0) out.push(CalcProdFactor{ is_div: cur_div, src: last }) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn cssMinF64(a: f64, b: f64): f64 {
@@ -1157,7 +1158,7 @@ fn normalizeSiblingFnCall(s: []const u8): ([]const u8)? {
     return null;
 }
 
-fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, has_num_factor: *bool, unit_factors: *std.ArrayListUnmanaged(UnitEntry), non_num: *std.ArrayListUnmanaged([]const u8), ok: *bool) {
+fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, has_num_factor: *bool, unit_factors: *ManagedVec<UnitEntry>, non_num: *ManagedVec<[]const u8>, ok: *bool) {
     if (!ok.*) return;
     const factors = splitTopLevelMulDiv(alloc, trimCss(raw));
     if (factors.len == 0) {
@@ -1182,7 +1183,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
         const tr = trimCss(fac.src);
         const stripped = stripOuterCalcParens(tr);
         if (sib := normalizeSiblingFnCall(stripped)) {
-            non_num.append(alloc, sib) catch {};
+            non_num.push(sib) catch {};
             continue;
         }
         if (pm := parseLinearSrc(alloc, stripped)) {
@@ -1192,7 +1193,7 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
                     has_num_factor.* = true;
                     continue;
                 }
-                unit_factors.append(alloc, su) catch {};
+                unit_factors.push(su) catch {};
                 continue;
             }
         }
@@ -1205,9 +1206,9 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
             const norm = canonicalizeCalcToken(alloc, wrapped);
             if (startsWithIgnoreCase(norm, "calc(") && norm.len > 6 && norm[norm.len - 1] == ')') {
                 const inner = trimCss(norm[5 .. norm.len - 1]);
-                non_num.append(alloc, std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch tr) catch {};
+                non_num.push(std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch tr) catch {};
             } else {
-                non_num.append(alloc, tr) catch {};
+                non_num.push(tr) catch {};
             }
             continue;
         }
@@ -1216,23 +1217,23 @@ fn collectProdFactors(alloc: std.mem.Allocator, raw: []const u8, coeff: *f64, ha
             if (startsWithIgnoreCase(sub, "calc(") && sub.len > 6 && sub[sub.len - 1] == ')') {
                 const inner = trimCss(sub[5 .. sub.len - 1]);
                 if (hasTopLevelAddSub(inner)) {
-                    non_num.append(alloc, std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch sub) catch {};
+                    non_num.push(std.fmt.allocPrint(alloc, "({s})", .{ inner }) catch sub) catch {};
                 } else {
-                    non_num.append(alloc, inner) catch {};
+                    non_num.push(inner) catch {};
                 }
             } else {
-                non_num.append(alloc, sub) catch {};
+                non_num.push(sub) catch {};
             }
         } else {
-            non_num.append(alloc, stripped) catch {};
+            non_num.push(stripped) catch {};
         }
     }
 }
 
-fn mergeLinearSum(alloc: std.mem.Allocator, sum_list: *std.ArrayListUnmanaged(UnitEntry), items: []const UnitEntry, sgn: f64) {
+fn mergeLinearSum(alloc: std.mem.Allocator, sum_list: *ManagedVec<UnitEntry>, items: []const UnitEntry, sgn: f64) {
     const merged = addLinearMaps(alloc, sum_list.items, items, sgn);
     sum_list.clearRetainingCapacity();
-    sum_list.appendSlice(alloc, merged) catch {};
+    sum_list.appendSlice(merged) catch {};
 }
 
 fn hasTopLevelMul(s: []const u8): bool {
@@ -1248,8 +1249,8 @@ fn hasTopLevelMul(s: []const u8): bool {
 fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     let coeff: f64 = 1.0;
     let has_num_factor = false;
-    let unit_factors: std.ArrayListUnmanaged(UnitEntry) = .empty;
-    let non_num: std.ArrayListUnmanaged([]const u8) = .empty;
+    let unit_factors = ManagedVec<UnitEntry>.init(alloc);
+    let non_num = ManagedVec<[]const u8>.init(alloc);
     let ok = true;
     collectProdFactors(alloc, raw, &coeff, &has_num_factor, &unit_factors, &non_num, &ok);
     if (!ok || (unit_factors.items.len == 0 && non_num.items.len == 0)) return null;
@@ -1258,26 +1259,26 @@ fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)?
         coeff = 1.0;
         has_num_factor = false;
     }
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let buf = OwnedBytes.init(alloc);
     const preserve_one = has_num_factor && hasTopLevelMul(stripOuterCalcParens(raw)) && unit_factors.items.len == 0 && non_num.items.len > 0;
     const has_coeff = @abs(coeff - 1.0) > 1e-12 || std.math.isNan(coeff) || std.math.isInf(coeff) || preserve_one;
     let wrote = false;
     if (has_coeff) {
-        buf.appendSlice(alloc, formatFixedTrim(alloc, coeff, 6)) catch {};
+        buf.appendSlice(formatFixedTrim(alloc, coeff, 6)) catch {};
         wrote = true;
     }
     for (uf of unit_factors.items) {
-        if (wrote) buf.appendSlice(alloc, " * ") catch {};
+        if (wrote) buf.appendSlice(" * ") catch {};
         let one_entry: [1]UnitEntry = [ uf ];
-        buf.appendSlice(alloc, formatLinearMap(alloc, one_entry[0..], false)) catch {};
+        buf.appendSlice(formatLinearMap(alloc, one_entry[0..], false)) catch {};
         wrote = true;
     }
     for (nn of non_num.items) {
-        if (wrote) buf.appendSlice(alloc, " * ") catch {};
-        buf.appendSlice(alloc, nn) catch {};
+        if (wrote) buf.appendSlice(" * ") catch {};
+        buf.appendSlice(nn) catch {};
         wrote = true;
     }
-    return buf.items;
+    return buf.toOwnedSlice() catch null;
 }
 
 fn isRandomOptToken(raw_tok: []const u8): bool {
@@ -1327,7 +1328,7 @@ fn normRandomArgExpr(alloc: std.mem.Allocator, raw_arg: []const u8): []const u8 
 }
 
 fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside: []const u8, rand_idx: *usize): []const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
     let in_q: u8 = 0;
@@ -1346,11 +1347,11 @@ fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside:
         else if (ch == '{') { b_depth += 1; }
         else if (ch == '}') { if (b_depth > 0) b_depth -= 1; }
         else if (ch == ',' && p_depth == 0 && b_depth == 0) {
-            parts.append(alloc, inside[seg_start..i]) catch {};
+            parts.push(inside[seg_start..i]) catch {};
             seg_start = i + 1;
         }
     }
-    parts.append(alloc, inside[seg_start..]) catch {};
+    parts.push(inside[seg_start..]) catch {};
     if (parts.items.len < 2 || parts.items.len > 4) {
         return std.fmt.allocPrint(alloc, "random({s})", .{inside}) catch inside;
     }
@@ -1422,24 +1423,24 @@ fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside:
                 ua = tok;
             }
         }
-        let ob: std.ArrayListUnmanaged(u8) = .empty;
+        let ob = OwnedBytes.init(alloc);
         if (dashed.len > 0) {
-            ob.appendSlice(alloc, dashed) catch {};
+            ob.appendSlice(dashed) catch {};
         }
         if (has_el) {
-            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
-            ob.appendSlice(alloc, "element-scoped") catch {};
+            if (ob.items.len > 0) ob.appendByte(' ') catch {};
+            ob.appendSlice("element-scoped") catch {};
         }
         if (ua.len > 0) {
-            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
-            ob.appendSlice(alloc, ua) catch {};
+            if (ob.items.len > 0) ob.appendByte(' ') catch {};
+            ob.appendSlice(ua) catch {};
         } else if (has_idx) {
             rand_idx.* += 1;
-            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
-            ob.appendSlice(alloc, std.fmt.allocPrint(alloc, "ua-{s}-{d}", .{ prop, rand_idx.* }) catch "") catch {};
+            if (ob.items.len > 0) ob.appendByte(' ') catch {};
+            ob.appendSlice(std.fmt.allocPrint(alloc, "ua-{s}-{d}", .{ prop, rand_idx.* }) catch "") catch {};
         } else if (has_prop) {
-            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
-            ob.appendSlice(alloc, std.fmt.allocPrint(alloc, "ua-{s}", .{prop}) catch "") catch {};
+            if (ob.items.len > 0) ob.appendByte(' ') catch {};
+            ob.appendSlice(std.fmt.allocPrint(alloc, "ua-{s}", .{prop}) catch "") catch {};
         }
         opt_out = ob.items;
     }
@@ -1454,17 +1455,17 @@ fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside:
 }
 
 fn normalizeRandomCallsInValue(alloc: std.mem.Allocator, prop: []const u8, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let rand_idx: usize = 0;
     let i: usize = 0;
     let in_q: u8 = 0;
     while (i < s.len) {
         const ch = s[i];
         if (in_q != 0) {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                out.append(alloc, s[i]) catch {};
+                out.appendByte(s[i]) catch {};
             } else if (ch == in_q) {
                 in_q = 0;
             }
@@ -1472,14 +1473,14 @@ fn normalizeRandomCallsInValue(alloc: std.mem.Allocator, prop: []const u8, s: []
             continue;
         }
         if (ch == '\\' && i + 1 < s.len) {
-            out.append(alloc, ch) catch {};
-            out.append(alloc, s[i + 1]) catch {};
+            out.appendByte(ch) catch {};
+            out.appendByte(s[i + 1]) catch {};
             i += 2;
             continue;
         }
         if (ch == '"' || ch == '\'') {
             in_q = ch;
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             i += 1;
             continue;
         }
@@ -1501,15 +1502,16 @@ fn normalizeRandomCallsInValue(alloc: std.mem.Allocator, prop: []const u8, s: []
             }
             if (d == 0) {
                 const inner = s[i + 7 .. j - 1];
-                out.appendSlice(alloc, normalizeSingleRandomCall(alloc, prop, inner, &rand_idx)) catch {};
+                out.appendSlice(normalizeSingleRandomCall(alloc, prop, inner, &rand_idx)) catch {};
                 i = j;
                 continue;
             }
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn canonicalizeCalcToken(alloc: std.mem.Allocator, raw_t: []const u8): []const u8 {
@@ -1549,9 +1551,9 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             }
             const sum_terms = splitTopLevelAddSub(alloc, top_src);
             if (sum_terms.len > 0) {
-                let linear_sum: std.ArrayListUnmanaged(UnitEntry) = .empty;
+                let linear_sum = ManagedVec<UnitEntry>.init(alloc);
                 let has_linear = false;
-                let other_terms: std.ArrayListUnmanaged(CalcSumTerm) = .empty;
+                let other_terms = ManagedVec<CalcSumTerm>.init(alloc);
                 let changed = false;
                 for (term of sum_terms) {
                     if (pm := parseLinearSrc(alloc, term.src)) {
@@ -1576,30 +1578,30 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
                             }
                             if (!std.mem.eql(u8, norm_term, term.src)) changed = true;
                         }
-                        other_terms.append(alloc, CalcSumTerm{ neg: term.neg, src: norm_term }) catch {};
+                        other_terms.push(CalcSumTerm{ neg: term.neg, src: norm_term }) catch {};
                     }
                 }
                 if (changed && (has_linear || other_terms.items.len > 0)) {
                     if (other_terms.items.len == 0 && has_linear) {
                         return formatLinearMap(alloc, linear_sum.items, true);
                     }
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let out = OwnedBytes.init(alloc);
                     let wrote_first = false;
                     if (has_linear && linear_sum.items.len > 0) {
                         const lin_str = formatLinearMap(alloc, linear_sum.items, false);
                         if (lin_str.len > 0) {
-                            out.appendSlice(alloc, lin_str) catch {};
+                            out.appendSlice(lin_str) catch {};
                             wrote_first = true;
                         }
                     }
                     for (ot of other_terms.items) {
                         if (!wrote_first) {
-                            if (ot.neg) out.append(alloc, '-') catch {};
-                            out.appendSlice(alloc, ot.src) catch {};
+                            if (ot.neg) out.appendByte('-') catch {};
+                            out.appendSlice(ot.src) catch {};
                             wrote_first = true;
                         } else {
-                            out.appendSlice(alloc, if (ot.neg) " - " else " + ") catch {};
-                            out.appendSlice(alloc, ot.src) catch {};
+                            out.appendSlice(if (ot.neg) " - " else " + ") catch {};
+                            out.appendSlice(ot.src) catch {};
                         }
                     }
                     if (out.items.len > 0) {
@@ -1653,7 +1655,7 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
             return std.fmt.allocPrint(alloc, "{s}", .{ sub_res }) catch t;
         }
     }
-    let parsed_args = alloc.alloc(([]const UnitEntry)?, args.len) catch return t;
+    let parsed_args = unsafe { alloc.alloc(([]const UnitEntry)?, args.len) } catch return t;
     let all_same_single = true;
     let common_unit: ([]const u8)? = null;
     let ai: usize = 0;
@@ -1694,7 +1696,7 @@ fn canonicalizeCalcTokenInner(alloc: std.mem.Allocator, t: []const u8): []const 
         let res_arr: [1]UnitEntry = [UnitEntry{ unit: cu, val: r }];
         return formatLinearMap(alloc, res_arr[0..], true);
     }
-    let norm_args = alloc.alloc([]const u8, args.len) catch return t;
+    let norm_args = unsafe { alloc.alloc([]const u8, args.len) } catch return t;
     let idx: usize = 0;
     while (idx < args.len) : (idx += 1) {
         const tr = trimCss(args[idx]);
@@ -1859,7 +1861,7 @@ struct ColorExprParser {
             right = _.parseTerm() ?? return null;
             left = ColorExprVal{
                 val: if (op == '+') (left.val + right.val) else (left.val - right.val),
-                unit: if (left.unit.len > 0) left.unit else (std.heap.c_allocator.dupe(u8, right.unit) catch ""),
+                unit: if (left.unit.len > 0) left.unit else (unsafe { std.heap.c_allocator.dupe(u8, right.unit) } catch ""),
             };
         }
         const out_res = left;
@@ -1877,7 +1879,7 @@ struct ColorExprParser {
             _.pos += 1;
             right = _.parseFactor() ?? return null;
             if (op == '*') {
-                left = ColorExprVal{ val: left.val * right.val, unit: if (left.unit.len > 0) left.unit else (std.heap.c_allocator.dupe(u8, right.unit) catch "") };
+                left = ColorExprVal{ val: left.val * right.val, unit: if (left.unit.len > 0) left.unit else (unsafe { std.heap.c_allocator.dupe(u8, right.unit) } catch "") };
             } else {
                 left = ColorExprVal{ val: left.val / right.val, unit: left.unit };
             }
@@ -2023,25 +2025,25 @@ fn stripCssCommentsAndUnescapeNormAlloc(alloc: std.mem.Allocator, raw: []const u
     if (std.mem.indexOf(u8, trimmed, "/*") == null && std.mem.indexOfScalar(u8, trimmed, '\\') == null) {
         return null;
     }
-    let no_comments: std.ArrayListUnmanaged(u8) = .empty;
-    defer no_comments.deinit(alloc);
+    let no_comments = OwnedBytes.init(alloc);
+    defer no_comments.deinit();
     let i: usize = 0;
     while (i < trimmed.len) {
         if (trimmed[i] == '/' && i + 1 < trimmed.len && trimmed[i + 1] == '*') {
             if (end_rel := std.mem.indexOf(u8, trimmed[i + 2 ..], "*/")) {
-                no_comments.append(alloc, ' ') catch return null;
+                no_comments.appendByte(' ') catch return null;
                 i = i + 2 + end_rel + 2;
                 continue;
             }
         }
-        no_comments.append(alloc, trimmed[i]) catch return null;
+        no_comments.appendByte(trimmed[i]) catch return null;
         i += 1;
     }
     const clean = trimCss(no_comments.items);
     if (std.mem.indexOfScalar(u8, clean, '\\') == null) {
-        return alloc.dupe(u8, clean) catch null;
+        return unsafe { alloc.dupe(u8, clean) } catch null;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let j: usize = 0;
     while (j < clean.len) {
         if (clean[j] == '\\' && j + 1 < clean.len) {
@@ -2061,38 +2063,38 @@ fn stripCssCommentsAndUnescapeNormAlloc(alloc: std.mem.Allocator, raw: []const u
                     let utf8_buf: [4]u8 = undefined;
                     const n = std.unicode.utf8Encode(@intCast(cp), &utf8_buf) catch 0;
                     if (n > 0) {
-                        out.appendSlice(alloc, utf8_buf[0..n]) catch {
-                            out.deinit(alloc);
+                        out.appendSlice(utf8_buf[0..n]) catch {
+                            out.deinit();
                             return null;
                         };
                     } else {
-                        out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                            out.deinit(alloc);
+                        out.appendSlice("\xEF\xBF\xBD") catch {
+                            out.deinit();
                             return null;
                         };
                     }
                 } else {
-                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                        out.deinit(alloc);
+                    out.appendSlice("\xEF\xBF\xBD") catch {
+                        out.deinit();
                         return null;
                     };
                 }
             } else {
-                out.append(alloc, clean[j]) catch {
-                    out.deinit(alloc);
+                out.appendByte(clean[j]) catch {
+                    out.deinit();
                     return null;
                 };
                 j += 1;
             }
         } else {
-            out.append(alloc, clean[j]) catch {
-                out.deinit(alloc);
+            out.appendByte(clean[j]) catch {
+                out.deinit();
                 return null;
             };
             j += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn fmtRgbModernCh(alloc: std.mem.Allocator, ev: []const u8): []const u8 {
@@ -2139,7 +2141,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
             }
         }
     }
-    if (is_canon_srgb_none8) return nctx.alloc.dupe(u8, s) catch val;
+    if (is_canon_srgb_none8) return unsafe { nctx.alloc.dupe(u8, s) } catch val;
     if (!is_rgb_none && !is_color_calc) {
         if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     }
@@ -2348,7 +2350,7 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
                     let cj = ci + 1;
                     while (cj < s.len - 1 && s[cj] >= '0' && s[cj] <= '9') : (cj += 1) {}
                     const frac_len = cj - (ci + 1);
-                    if ((frac_len == 7 || frac_len == 8) && s[cj - 1] != '0') return nctx.alloc.dupe(u8, s) catch val;
+                    if ((frac_len == 7 || frac_len == 8) && s[cj - 1] != '0') return unsafe { nctx.alloc.dupe(u8, s) } catch val;
                     ci = cj;
                 }
             }
@@ -2527,11 +2529,11 @@ fn isPosX(x: []const u8): bool {
 fn normalizePositionLayer(alloc: std.mem.Allocator, layer_str: []const u8, allow_z: bool): []const u8 {
     const raw_parts = splitCssTokens(alloc, layer_str);
     if (raw_parts.len == 0) return "";
-    let np: std.ArrayListUnmanaged([]const u8) = .empty;
+    let np = ManagedVec<[]const u8>.init(alloc);
     for (pt of raw_parts) {
-        if (isZeroToken(pt)) np.append(alloc, "0px") catch {}
-        else if (startsWithIgnoreCase(pt, "calc(")) np.append(alloc, canonicalizeCalcToken(alloc, pt)) catch {}
-        else np.append(alloc, addLeadingZeroStr(alloc, pt)) catch {};
+        if (isZeroToken(pt)) np.push("0px") catch {}
+        else if (startsWithIgnoreCase(pt, "calc(")) np.push(canonicalizeCalcToken(alloc, pt)) catch {}
+        else np.push(addLeadingZeroStr(alloc, pt)) catch {};
     }
     if (np.items.len == 1) {
         if (isPosY(np.items[0])) {
@@ -2578,7 +2580,7 @@ fn normShapeLenTok(alloc: std.mem.Allocator, t: []const u8): []const u8 {
 }
 
 fn splitShapeSegTokens(alloc: std.mem.Allocator, seg: []const u8): []const []const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     const raw = splitCssTokens(alloc, seg);
     for (tk of raw) {
         let depth: i32 = 0;
@@ -2589,14 +2591,14 @@ fn splitShapeSegTokens(alloc: std.mem.Allocator, seg: []const u8): []const []con
             if (c == '(') depth += 1
             else if (c == ')' && depth > 0) depth -= 1
             else if (c == '/' && depth == 0) {
-                if (i > start) out.append(alloc, tk[start..i]) catch {};
-                out.append(alloc, "/") catch {};
+                if (i > start) out.push(tk[start..i]) catch {};
+                out.push("/") catch {};
                 start = i + 1;
             }
         }
-        if (start < tk.len) out.append(alloc, tk[start..]) catch {};
+        if (start < tk.len) out.push(tk[start..]) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch [];
 }
 
 fn normShapeToken(alloc: std.mem.Allocator, t: []const u8): []const u8 {
@@ -2634,9 +2636,9 @@ fn normShapeControlPoint(alloc: std.mem.Allocator, toks: []const []const u8, is_
 }
 
 fn normShapeTokens(alloc: std.mem.Allocator, raw: []const []const u8): []const []const u8 {
-    let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-    for (rt of raw) toks.append(alloc, normShapeToken(alloc, rt)) catch {};
-    return toks.items;
+    let toks = ManagedVec<[]const u8>.init(alloc);
+    for (rt of raw) toks.push(normShapeToken(alloc, rt)) catch {};
+    return toks.toOwnedSlice() catch [];
 }
 
 fn normalizeShapeCommandSeg(alloc: std.mem.Allocator, seg: []const u8, seg_idx: usize): []const u8 {
@@ -2710,7 +2712,7 @@ fn normalizeShapeCommandSeg(alloc: std.mem.Allocator, seg: []const u8, seg_idx: 
                 joinSlices(alloc, end_toks, " ")
             else
                 normalizePositionLayer(alloc, joinSlices(alloc, end_toks, " "), false);
-            let radii: std.ArrayListUnmanaged([]const u8) = .empty;
+            let radii = ManagedVec<[]const u8>.init(alloc);
             let has_cw = false;
             let has_large = false;
             let rot_tok: []const u8 = "";
@@ -2739,20 +2741,20 @@ fn normalizeShapeCommandSeg(alloc: std.mem.Allocator, seg: []const u8, seg_idx: 
                     if (!is_zero_rot) rot_tok = nxt;
                     ai += 1;
                 } else {
-                    radii.append(alloc, t) catch {};
+                    radii.push(t) catch {};
                 }
             }
-            let out: std.ArrayListUnmanaged([]const u8) = .empty;
-            out.append(alloc, "arc") catch {};
-            out.append(alloc, mode) catch {};
-            out.append(alloc, end_str) catch {};
-            out.append(alloc, "of") catch {};
-            for (r of radii.items) out.append(alloc, r) catch {};
-            if (has_cw) out.append(alloc, "cw") catch {};
-            if (has_large) out.append(alloc, "large") catch {};
+            let out = ManagedVec<[]const u8>.init(alloc);
+            out.push("arc") catch {};
+            out.push(mode) catch {};
+            out.push(end_str) catch {};
+            out.push("of") catch {};
+            for (r of radii.items) out.push(r) catch {};
+            if (has_cw) out.push("cw") catch {};
+            if (has_large) out.push("large") catch {};
             if (rot_tok.len > 0) {
-                out.append(alloc, "rotate") catch {};
-                out.append(alloc, rot_tok) catch {};
+                out.push("rotate") catch {};
+                out.push(rot_tok) catch {};
             }
             return joinSlices(alloc, out.items, " ");
         }
@@ -2775,12 +2777,12 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
         } else if (std.mem.eql(u8, fn_name, "ellipse") && pre_toks.len == 2 && eqlIgnoreCase(pre_toks[0], "closest-side") && eqlIgnoreCase(pre_toks[1], "closest-side")) {
             pre_toks = EMPTY_STR_LIST[0..0];
         }
-        let norm_pre: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (pt of pre_toks) norm_pre.append(alloc, normShapeLenTok(alloc, pt)) catch {};
+        let norm_pre = ManagedVec<[]const u8>.init(alloc);
+        for (pt of pre_toks) norm_pre.push(normShapeLenTok(alloc, pt)) catch {};
         const pre_str = joinSlices(alloc, norm_pre.items, " ");
         if (at_idx != null && at_idx.? + 1 < toks.len) {
-            let pos_toks: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (pt of toks[at_idx.? + 1 ..]) pos_toks.append(alloc, normShapeLenTok(alloc, pt)) catch {};
+            let pos_toks = ManagedVec<[]const u8>.init(alloc);
+            for (pt of toks[at_idx.? + 1 ..]) pos_toks.push(normShapeLenTok(alloc, pt)) catch {};
             const pos = normalizePositionLayer(alloc, joinSlices(alloc, pos_toks.items, " "), false);
             if (pre_str.len > 0) return std.fmt.allocPrint(alloc, "{s}({s} at {s})", .{ fn_name, pre_str, pos }) catch "";
             return std.fmt.allocPrint(alloc, "{s}(at {s})", .{ fn_name, pos }) catch "";
@@ -2789,8 +2791,8 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
     }
     if (std.mem.eql(u8, fn_name, "inset") || std.mem.eql(u8, fn_name, "xywh") || std.mem.eql(u8, fn_name, "rect")) {
         const raw_toks = splitCssTokens(alloc, inner);
-        let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (rt of raw_toks) toks.append(alloc, normShapeLenTok(alloc, rt)) catch {};
+        let toks = ManagedVec<[]const u8>.init(alloc);
+        for (rt of raw_toks) toks.push(normShapeLenTok(alloc, rt)) catch {};
         let r_idx: usize? = null;
         let ti: usize = 0;
         while (ti < toks.items.len) : (ti += 1) {
@@ -2844,15 +2846,15 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
     }
     if (std.mem.eql(u8, fn_name, "polygon")) {
         const raw_segs = splitTopLevelComma(alloc, inner);
-        let segs: std.ArrayListUnmanaged([]const []const u8) = .empty;
+        let segs = ManagedVec<[]const []const u8>.init(alloc);
         for (seg of raw_segs) {
             const st = splitCssTokens(alloc, seg);
-            let nt: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (t of st) nt.append(alloc, normShapeLenTok(alloc, t)) catch {};
-            segs.append(alloc, nt.items) catch {};
+            let nt = ManagedVec<[]const u8>.init(alloc);
+            for (t of st) nt.push(normShapeLenTok(alloc, t)) catch {};
+            segs.push(nt.items) catch {};
         }
         if (segs.items.len > 1) {
-            let s0: std.ArrayListUnmanaged([]const u8) = .empty;
+            let s0 = ManagedVec<[]const u8>.init(alloc);
             let skip_next = false;
             let i: usize = 0;
             while (i < segs.items[0].len) : (i += 1) {
@@ -2863,7 +2865,7 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
                     skip_next = true;
                     continue;
                 }
-                s0.append(alloc, t) catch {};
+                s0.push(t) catch {};
             }
             if (s0.items.len == 0) {
                 segs.items = segs.items[1..];
@@ -2871,8 +2873,8 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
                 segs.items[0] = s0.items;
             }
         }
-        let seg_strs: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (sg of segs.items) seg_strs.append(alloc, joinSlices(alloc, sg, " ")) catch {};
+        let seg_strs = ManagedVec<[]const u8>.init(alloc);
+        for (sg of segs.items) seg_strs.push(joinSlices(alloc, sg, " ")) catch {};
         return std.fmt.allocPrint(alloc, "polygon({s})", .{ joinSlices(alloc, seg_strs.items, ", ") }) catch "";
     }
     if (std.mem.eql(u8, fn_name, "path")) {
@@ -2884,7 +2886,7 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
             str_tok = trimCss(parts[1]);
         }
         const raw_path = if (str_tok.len >= 2) trimCss(str_tok[1 .. str_tok.len - 1]) else "";
-        let p_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let p_toks = ManagedVec<[]const u8>.init(alloc);
         let i: usize = 0;
         while (i < raw_path.len) {
             const ch = raw_path[i];
@@ -2893,12 +2895,12 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
                 else => false,
             };
             if (is_cmd) {
-                p_toks.append(alloc, if (ch == 'z') "Z" else raw_path[i .. i + 1]) catch {};
+                p_toks.push(if (ch == 'z') "Z" else raw_path[i .. i + 1]) catch {};
                 i += 1;
                 continue;
             }
             if (pn := parseNumberPrefix(raw_path[i..])) {
-                p_toks.append(alloc, raw_path[i .. i + pn.end]) catch {};
+                p_toks.push(raw_path[i .. i + pn.end]) catch {};
                 i += pn.end;
                 continue;
             }
@@ -2909,11 +2911,11 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
         return std.fmt.allocPrint(alloc, "path({s}\"{s}\")", .{ fr_pfx, norm_path }) catch "";
     }
     const raw_segs = splitTopLevelComma(alloc, inner);
-    let seg_strs: std.ArrayListUnmanaged([]const u8) = .empty;
+    let seg_strs = ManagedVec<[]const u8>.init(alloc);
     let seg_idx: usize = 0;
     while (seg_idx < raw_segs.len) : (seg_idx += 1) {
         const norm_seg = normalizeShapeCommandSeg(alloc, raw_segs[seg_idx], seg_idx);
-        if (norm_seg.len > 0) seg_strs.append(alloc, norm_seg) catch {};
+        if (norm_seg.len > 0) seg_strs.push(norm_seg) catch {};
     }
     return std.fmt.allocPrint(alloc, "shape({s})", .{ joinSlices(alloc, seg_strs.items, ", ") }) catch "";
 }
@@ -2965,38 +2967,39 @@ struct GridLineRes {
 }
 
 fn serializeCssIdent(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     const hex_chars = "0123456789abcdef";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const b = s[i];
         if (b >= 0x80) {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
             continue;
         }
         if (b == 0) {
-            out.appendSlice(alloc, "\u{FFFD}") catch {};
+            out.appendSlice("\u{FFFD}") catch {};
             continue;
         }
         if ((b >= 0x01 && b <= 0x1f) || b == 0x7f || (i == 0 && b >= '0' && b <= '9') || (i == 1 && b >= '0' && b <= '9' && s[0] == '-')) {
-            out.append(alloc, '\\') catch {};
-            if (b >= 16) out.append(alloc, hex_chars[b >> 4]) catch {};
-            out.append(alloc, hex_chars[b & 0x0f]) catch {};
-            out.append(alloc, ' ') catch {};
+            out.appendByte('\\') catch {};
+            if (b >= 16) out.appendByte(hex_chars[b >> 4]) catch {};
+            out.appendByte(hex_chars[b & 0x0f]) catch {};
+            out.appendByte(' ') catch {};
             continue;
         }
         if (i == 0 && b == '-' && s.len == 1) {
-            out.appendSlice(alloc, "\\-") catch {};
+            out.appendSlice("\\-") catch {};
             continue;
         }
         if (b == '-' || b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')) {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
         } else {
-            out.append(alloc, '\\') catch {};
-            out.append(alloc, b) catch {};
+            out.appendByte('\\') catch {};
+            out.appendByte(b) catch {};
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn normalizeGridIdent(alloc: std.mem.Allocator, raw_ident: []const u8): []const u8 {
@@ -3081,10 +3084,10 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
     }
     if (si := span_idx) {
         if (si != 0 && si != toks.len - 1) return null;
-        let rest: std.ArrayListUnmanaged([]const u8) = .empty;
+        let rest = ManagedVec<[]const u8>.init(alloc);
         let j: usize = 0;
         while (j < toks.len) : (j += 1) {
-            if (j != si) rest.append(alloc, toks[j]) catch {};
+            if (j != si) rest.push(toks[j]) catch {};
         }
         if (rest.items.len == 0 || rest.items.len > 2) return null;
         let int_str: ([]const u8)? = null;
@@ -3105,10 +3108,10 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
         if (int_str != null && std.mem.eql(u8, int_str.?, "1") && ident_str != null) {
             int_str = null;
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        out.append(alloc, "span") catch {};
-        if (is := int_str) out.append(alloc, is) catch {};
-        if (ids := ident_str) out.append(alloc, ids) catch {};
+        let out = ManagedVec<[]const u8>.init(alloc);
+        out.push("span") catch {};
+        if (is := int_str) out.push(is) catch {};
+        if (ids := ident_str) out.push(ids) catch {};
         return GridLineRes{ canon: joinSlices(alloc, out.items, " "), is_pure_ident: false };
     }
     if (toks.len == 1) {
@@ -3145,34 +3148,34 @@ fn parseGridLine(alloc: std.mem.Allocator, raw: []const u8): GridLineRes? {
     return null;
 }
 
-fn splitGridSlashParts(alloc: std.mem.Allocator, str: []const u8, parts: *std.ArrayListUnmanaged([]const u8)): bool {
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+fn splitGridSlashParts(alloc: std.mem.Allocator, str: []const u8, parts: *ManagedVec<[]const u8>): bool {
+    let cur = OwnedBytes.init(alloc);
     let paren: i32 = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const ch = str[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
-            if (ch == '\\' && i + 1 < str.len) { i += 1; cur.append(alloc, str[i]) catch {}; }
+            cur.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < str.len) { i += 1; cur.appendByte(str[i]) catch {}; }
             else if (ch == quote) quote = 0;
             continue;
         }
-        if (ch == '"' || ch == '\'') { quote = ch; cur.append(alloc, ch) catch {}; continue; }
-        if (ch == '(') { paren += 1; cur.append(alloc, ch) catch {}; continue; }
-        if (ch == ')') { if (paren > 0) paren -= 1; cur.append(alloc, ch) catch {}; continue; }
+        if (ch == '"' || ch == '\'') { quote = ch; cur.appendByte(ch) catch {}; continue; }
+        if (ch == '(') { paren += 1; cur.appendByte(ch) catch {}; continue; }
+        if (ch == ')') { if (paren > 0) paren -= 1; cur.appendByte(ch) catch {}; continue; }
         if (ch == '/' && paren == 0) {
             const t = trimCss(cur.items);
             if (t.len == 0) return false;
-            parts.append(alloc, t) catch {};
-            cur = .empty;
+            parts.push(t) catch {};
+            cur.clear();
             continue;
         }
-        cur.append(alloc, ch) catch {};
+        cur.appendByte(ch) catch {};
     }
     const tail = trimCss(cur.items);
     if (tail.len == 0) return false;
-    parts.append(alloc, tail) catch {};
+    parts.push(tail) catch {};
     return true;
 }
 
@@ -3218,29 +3221,29 @@ fn normalizePositionTryFallbacks(alloc: std.mem.Allocator, val: []const u8): ([]
     if (eqlIgnoreCase(s, "none")) return "none";
     const items = splitTopLevelComma(alloc, s);
     if (items.len == 0) return null;
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     for (item of items) {
         const toks = splitCssTokens(alloc, item);
         if (toks.len == 0) return null;
         const t0l = toLowerAlloc(alloc, toks[0]);
         if (isTryArea(t0l)) {
-            if (toks.len == 1) { out.append(alloc, t0l) catch {}; continue; }
+            if (toks.len == 1) { out.push(t0l) catch {}; continue; }
             if (toks.len == 2) {
                 const t1l = toLowerAlloc(alloc, toks[1]);
                 if (!isTryArea(t1l)) return null;
                 if ((isAreaH(t0l) && isAreaH(t1l)) || (isAreaV(t0l) && isAreaV(t1l))) return null;
-                if (std.mem.eql(u8, t0l, t1l) && isAreaBoth(t0l)) { out.append(alloc, t0l) catch {}; continue; }
+                if (std.mem.eql(u8, t0l, t1l) && isAreaBoth(t0l)) { out.push(t0l) catch {}; continue; }
                 if (isAreaV(t0l) || isAreaH(t1l)) {
-                    out.append(alloc, std.fmt.allocPrint(alloc, "{s} {s}", .{ t1l, t0l }) catch t0l) catch {};
+                    out.push(std.fmt.allocPrint(alloc, "{s} {s}", .{ t1l, t0l }) catch t0l) catch {};
                 } else {
-                    out.append(alloc, std.fmt.allocPrint(alloc, "{s} {s}", .{ t0l, t1l }) catch t0l) catch {};
+                    out.push(std.fmt.allocPrint(alloc, "{s} {s}", .{ t0l, t1l }) catch t0l) catch {};
                 }
                 continue;
             }
             return null;
         }
         let dashed: ([]const u8)? = null;
-        let tactics: std.ArrayListUnmanaged([]const u8) = .empty;
+        let tactics = ManagedVec<[]const u8>.init(alloc);
         let j: usize = 0;
         while (j < toks.len) : (j += 1) {
             if (toks[j].len > 2 && toks[j][0] == '-' && toks[j][1] == '-') {
@@ -3252,17 +3255,17 @@ fn normalizePositionTryFallbacks(alloc: std.mem.Allocator, val: []const u8): ([]
                     for (prev of tactics.items) {
                         if (std.mem.eql(u8, prev, tkl)) return null;
                     }
-                    tactics.append(alloc, tkl) catch {};
+                    tactics.push(tkl) catch {};
                 } else {
                     return null;
                 }
             }
         }
         if (dashed == null && tactics.items.len == 0) return null;
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (d := dashed) parts.append(alloc, d) catch {};
-        for (tac of tactics.items) parts.append(alloc, tac) catch {};
-        out.append(alloc, joinSlices(alloc, parts.items, " ")) catch {};
+        let parts = ManagedVec<[]const u8>.init(alloc);
+        if (d := dashed) parts.push(d) catch {};
+        for (tac of tactics.items) parts.push(tac) catch {};
+        out.push(joinSlices(alloc, parts.items, " ")) catch {};
     }
     return joinSlices(alloc, out.items, ", ");
 }
@@ -3276,11 +3279,11 @@ struct GridAreaInfo {
     count: usize,
 }
 
-fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *std.ArrayListUnmanaged([][]const u8)): bool {
+fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *ManagedVec<[][]const u8>): bool {
     const s = trimCss(str);
     if (s.len == 0) return false;
     if (eqlIgnoreCase(s, "none")) return true;
-    let str_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let str_toks = ManagedVec<[]const u8>.init(alloc);
     let idx: usize = 0;
     while (idx < s.len) {
         while (idx < s.len && isCssWs(s[idx])) idx += 1;
@@ -3288,36 +3291,36 @@ fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *
         const q = s[idx];
         if (q != '"' && q != '\'') return false;
         idx += 1;
-        let inner: std.ArrayListUnmanaged(u8) = .empty;
+        let inner = OwnedBytes.init(alloc);
         let closed = false;
         while (idx < s.len) {
             const ch = s[idx];
             idx += 1;
-            if (ch == '\\' && idx < s.len) { inner.append(alloc, s[idx]) catch {}; idx += 1; continue; }
+            if (ch == '\\' && idx < s.len) { inner.appendByte(s[idx]) catch {}; idx += 1; continue; }
             if (ch == q) { closed = true; break; }
-            inner.append(alloc, ch) catch {};
+            inner.appendByte(ch) catch {};
         }
         if (!closed) return false;
-        str_toks.append(alloc, inner.items) catch {};
+        str_toks.push(inner.items) catch {};
     }
     if (str_toks.items.len == 0) return false;
     let cols: usize? = null;
-    let areas: std.ArrayListUnmanaged(GridAreaInfo) = .empty;
+    let areas = ManagedVec<GridAreaInfo>.init(alloc);
     let r: usize = 0;
     while (r < str_toks.items.len) : (r += 1) {
         const inner = str_toks.items[r];
-        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let cells = ManagedVec<[]const u8>.init(alloc);
         let ci: usize = 0;
         while (ci < inner.len) {
             while (ci < inner.len && isCssWs(inner[ci])) ci += 1;
             if (ci >= inner.len) break;
             if (inner[ci] == '.') {
                 while (ci < inner.len && inner[ci] == '.') ci += 1;
-                cells.append(alloc, ".") catch {};
+                cells.push(".") catch {};
             } else if (isIdentChar(inner[ci]) || inner[ci] >= 0x80) {
                 const start = ci;
                 while (ci < inner.len && (isIdentChar(inner[ci]) || inner[ci] >= 0x80)) ci += 1;
-                cells.append(alloc, inner[start..ci]) catch {};
+                cells.push(inner[start..ci]) catch {};
             } else {
                 return false;
             }
@@ -3345,10 +3348,10 @@ fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *
                 }
             }
             if (!found) {
-                areas.append(alloc, GridAreaInfo{ name: cell, min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch {};
+                areas.push(GridAreaInfo{ name: cell, min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch {};
             }
         }
-        rows.append(alloc, cells.items) catch {};
+        rows.push(cells.items) catch {};
     }
     for (info of areas.items) {
         const rect_sz = (info.max_r - info.min_r + 1) * (info.max_c - info.min_c + 1);
@@ -3457,7 +3460,7 @@ fn parseNormalizeImageSet(nctx: NormCtx, raw: []const u8): ([]const u8)? {
     const items = splitTopLevelComma(nctx.alloc, inner_raw);
     if (items.len == 0) return null;
 
-    let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_items = ManagedVec<[]const u8>.init(nctx.alloc);
     for (it_raw of items) {
         const it = trimCss(it_raw);
         if (it.len == 0) return null;
@@ -3514,11 +3517,11 @@ fn parseNormalizeImageSet(nctx: NormCtx, raw: []const u8): ([]const u8)? {
             }
             return null;
         }
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        parts.append(nctx.alloc, img_norm) catch {};
-        parts.append(nctx.alloc, if (res_norm.len > 0) res_norm else "1x") catch {};
-        if (type_norm.len > 0) parts.append(nctx.alloc, type_norm) catch {};
-        out_items.append(nctx.alloc, joinSlices(nctx.alloc, parts.items, " ")) catch {};
+        let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        parts.push(img_norm) catch {};
+        parts.push(if (res_norm.len > 0) res_norm else "1x") catch {};
+        if (type_norm.len > 0) parts.push(type_norm) catch {};
+        out_items.push(joinSlices(nctx.alloc, parts.items, " ")) catch {};
     }
     return std.fmt.allocPrint(nctx.alloc, "image-set({s})", .{ joinSlices(nctx.alloc, out_items.items, ", ") }) catch null;
 }
@@ -3567,34 +3570,34 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
     for (sf of sys_fonts) {
         if (std.mem.eql(u8, low, sf)) return sf;
     }
-    let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let toks = ManagedVec<[]const u8>.init(nctx.alloc);
+    let cur = OwnedBytes.init(nctx.alloc);
     let d: i32 = 0;
     let q: u8 = 0;
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
         const ch = trimmed[i];
         if (q != 0) {
-            cur.append(nctx.alloc, ch) catch {};
-            if (ch == '\\' && i + 1 < trimmed.len) { i += 1; cur.append(nctx.alloc, trimmed[i]) catch {}; }
+            cur.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < trimmed.len) { i += 1; cur.appendByte(trimmed[i]) catch {}; }
             else if (ch == q) q = 0;
             continue;
         }
-        if (ch == '"' || ch == '\'') { q = ch; cur.append(nctx.alloc, ch) catch {}; continue; }
-        if (ch == '(') { d += 1; cur.append(nctx.alloc, ch) catch {}; continue; }
-        if (ch == ')' && d > 0) { d -= 1; cur.append(nctx.alloc, ch) catch {}; continue; }
+        if (ch == '"' || ch == '\'') { q = ch; cur.appendByte(ch) catch {}; continue; }
+        if (ch == '(') { d += 1; cur.appendByte(ch) catch {}; continue; }
+        if (ch == ')' && d > 0) { d -= 1; cur.appendByte(ch) catch {}; continue; }
         if (d == 0 && isCssWs(ch)) {
-            if (cur.items.len > 0) { toks.append(nctx.alloc, cur.items) catch {}; cur = .empty; }
+            if (cur.items.len > 0) { toks.push(cur.toOwnedSlice() catch &.{}) catch {}; }
             continue;
         }
         if (d == 0 && ch == '/') {
-            if (cur.items.len > 0) { toks.append(nctx.alloc, cur.items) catch {}; cur = .empty; }
-            toks.append(nctx.alloc, "/") catch {};
+            if (cur.items.len > 0) { toks.push(cur.toOwnedSlice() catch &.{}) catch {}; }
+            toks.push("/") catch {};
             continue;
         }
-        cur.append(nctx.alloc, ch) catch {};
+        cur.appendByte(ch) catch {};
     }
-    if (cur.items.len > 0) toks.append(nctx.alloc, cur.items) catch {};
+    if (cur.items.len > 0) toks.push(cur.items) catch {};
     if (q != 0 || d != 0 || toks.items.len < 2) return null;
 
     let idx: usize = 0;
@@ -3699,21 +3702,21 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
     }
     const fam_str = joinSlices(nctx.alloc, toks.items[idx..], " ");
     if (!callIsValidCssValue(nctx, "font-family", fam_str)) return null;
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    if (style_val.len > 0) out.append(nctx.alloc, style_val) catch {};
-    if (variant_val.len > 0) out.append(nctx.alloc, variant_val) catch {};
-    if (weight_val.len > 0) out.append(nctx.alloc, weight_val) catch {};
-    if (stretch_val.len > 0) out.append(nctx.alloc, stretch_val) catch {};
-    out.append(nctx.alloc, if (startsWithIgnoreCase(size_tok, "calc(")) canonicalizeCalcToken(nctx.alloc, size_tok) else toLowerAlloc(nctx.alloc, size_tok)) catch {};
+    let out = ManagedVec<[]const u8>.init(nctx.alloc);
+    if (style_val.len > 0) out.push(style_val) catch {};
+    if (variant_val.len > 0) out.push(variant_val) catch {};
+    if (weight_val.len > 0) out.push(weight_val) catch {};
+    if (stretch_val.len > 0) out.push(stretch_val) catch {};
+    out.push(if (startsWithIgnoreCase(size_tok, "calc(")) canonicalizeCalcToken(nctx.alloc, size_tok) else toLowerAlloc(nctx.alloc, size_tok)) catch {};
     if (lh_tok.len > 0) {
-        out.append(nctx.alloc, "/") catch {};
-        out.append(nctx.alloc, if (startsWithIgnoreCase(lh_tok, "calc(")) canonicalizeCalcToken(nctx.alloc, lh_tok) else toLowerAlloc(nctx.alloc, lh_tok)) catch {};
+        out.push("/") catch {};
+        out.push(if (startsWithIgnoreCase(lh_tok, "calc(")) canonicalizeCalcToken(nctx.alloc, lh_tok) else toLowerAlloc(nctx.alloc, lh_tok)) catch {};
     }
     for (tk of toks.items[idx..]) {
         if (tk.len >= 2 && ((tk[0] == '"' && tk[tk.len - 1] == '"') || (tk[0] == '\'' && tk[tk.len - 1] == '\''))) {
-            out.append(nctx.alloc, escapeCssQuotedInner(nctx.alloc, tk[1 .. tk.len - 1])) catch {};
+            out.push(escapeCssQuotedInner(nctx.alloc, tk[1 .. tk.len - 1])) catch {};
         } else {
-            out.append(nctx.alloc, tk) catch {};
+            out.push(tk) catch {};
         }
     }
     return joinSlices(nctx.alloc, out.items, " ");
@@ -3745,8 +3748,8 @@ struct GridRes {
 }
 
 fn tokGridTemplate(alloc: std.mem.Allocator, str: []const u8): []const []const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let c: std.ArrayListUnmanaged(u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    let c = OwnedBytes.init(alloc);
     let p: i32 = 0;
     let b: i32 = 0;
     let qt: u8 = 0;
@@ -3754,40 +3757,40 @@ fn tokGridTemplate(alloc: std.mem.Allocator, str: []const u8): []const []const u
     while (i < str.len) : (i += 1) {
         const ch = str[i];
         if (qt != 0) {
-            c.append(alloc, ch) catch {};
-            if (ch == '\\' && i + 1 < str.len) { i += 1; c.append(alloc, str[i]) catch {}; }
-            else if (ch == qt) { qt = 0; out.append(alloc, c.items) catch {}; c = .empty; }
+            c.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < str.len) { i += 1; c.appendByte(str[i]) catch {}; }
+            else if (ch == qt) { qt = 0; out.push(c.toOwnedSlice() catch &.{}) catch {}; }
             continue;
         }
         if (ch == '"' || ch == '\'') {
-            if (c.items.len > 0) { out.append(alloc, c.items) catch {}; c = .empty; }
+            if (c.items.len > 0) { out.push(c.toOwnedSlice() catch &.{}) catch {}; }
             qt = ch;
-            c.append(alloc, ch) catch {};
+            c.appendByte(ch) catch {};
             continue;
         }
         if (ch == '(') p += 1
         else if (ch == ')' && p > 0) p -= 1
         else if (ch == '[' && p == 0) {
-            if (c.items.len > 0) { out.append(alloc, c.items) catch {}; c = .empty; }
+            if (c.items.len > 0) { out.push(c.toOwnedSlice() catch &.{}) catch {}; }
             b += 1;
         } else if (ch == ']' && p == 0 && b > 0) {
             b -= 1;
-            c.append(alloc, ch) catch {};
-            if (b == 0) { out.append(alloc, c.items) catch {}; c = .empty; }
+            c.appendByte(ch) catch {};
+            if (b == 0) { out.push(c.toOwnedSlice() catch &.{}) catch {}; }
             continue;
         }
         if (p == 0 && b == 0 && isCssWs(ch)) {
-            if (c.items.len > 0) { out.append(alloc, c.items) catch {}; c = .empty; }
+            if (c.items.len > 0) { out.push(c.toOwnedSlice() catch &.{}) catch {}; }
         } else {
-            c.append(alloc, ch) catch {};
+            c.appendByte(ch) catch {};
         }
     }
-    if (c.items.len > 0) out.append(alloc, c.items) catch {};
-    return out.items;
+    if (c.items.len > 0) out.push(c.items) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
-fn splitGridBracketSlash(alloc: std.mem.Allocator, trimmed: []const u8, parts: *std.ArrayListUnmanaged([]const u8)): bool {
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+fn splitGridBracketSlash(alloc: std.mem.Allocator, trimmed: []const u8, parts: *ManagedVec<[]const u8>): bool {
+    let cur = OwnedBytes.init(alloc);
     let pd: i32 = 0;
     let bd: i32 = 0;
     let q: u8 = 0;
@@ -3795,24 +3798,23 @@ fn splitGridBracketSlash(alloc: std.mem.Allocator, trimmed: []const u8, parts: *
     while (i < trimmed.len) : (i += 1) {
         const ch = trimmed[i];
         if (q != 0) {
-            cur.append(alloc, ch) catch {};
-            if (ch == '\\' && i + 1 < trimmed.len) { i += 1; cur.append(alloc, trimmed[i]) catch {}; }
+            cur.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < trimmed.len) { i += 1; cur.appendByte(trimmed[i]) catch {}; }
             else if (ch == q) q = 0;
             continue;
         }
-        if (ch == '"' || ch == '\'') { q = ch; cur.append(alloc, ch) catch {}; continue; }
+        if (ch == '"' || ch == '\'') { q = ch; cur.appendByte(ch) catch {}; continue; }
         if (ch == '(') pd += 1
         else if (ch == ')' && pd > 0) pd -= 1
         else if (ch == '[' && pd == 0) bd += 1
         else if (ch == ']' && pd == 0 && bd > 0) bd -= 1;
         if (pd == 0 && bd == 0 && ch == '/') {
-            parts.append(alloc, trimCss(cur.items)) catch {};
-            cur = .empty;
+            parts.push(trimCss(cur.toOwnedSlice() catch &.{})) catch {};
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
-    parts.append(alloc, trimCss(cur.items)) catch {};
+    parts.push(trimCss(cur.items)) catch {};
     return q == 0 && pd == 0 && bd == 0;
 }
 
@@ -3839,7 +3841,7 @@ fn parseGridLanesShorthand(nctx: NormCtx, trimmed: []const u8): GridLanesRes? {
     let first_rev_fill = false;
     let dir_done = false;
     let in_dir = false;
-    let track_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let track_toks = ManagedVec<[]const u8>.init(nctx.alloc);
     for (tk of toks) {
         const tl = toLowerAlloc(nctx.alloc, tk);
         if (isGridStrTok(tk)) {
@@ -3868,27 +3870,27 @@ fn parseGridLanesShorthand(nctx: NormCtx, trimmed: []const u8): GridLanesRes? {
             in_dir = true;
         } else {
             if (in_dir) { dir_done = true; in_dir = false; }
-            track_toks.append(nctx.alloc, tk) catch return null;
+            track_toks.push(tk) catch return null;
         }
     }
     let dir: []const u8 = "column";
     if (has_normal) {
         dir = "normal";
     } else if (axis.len > 0) {
-        let d_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        d_parts.append(nctx.alloc, axis) catch {};
+        let d_parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        d_parts.push(axis) catch {};
         if (has_fill_rev && has_track_rev) {
             if (first_rev_fill) {
-                d_parts.append(nctx.alloc, "fill-reverse") catch {};
-                d_parts.append(nctx.alloc, "track-reverse") catch {};
+                d_parts.push("fill-reverse") catch {};
+                d_parts.push("track-reverse") catch {};
             } else {
-                d_parts.append(nctx.alloc, "track-reverse") catch {};
-                d_parts.append(nctx.alloc, "fill-reverse") catch {};
+                d_parts.push("track-reverse") catch {};
+                d_parts.push("fill-reverse") catch {};
             }
         } else if (has_fill_rev) {
-            d_parts.append(nctx.alloc, "fill-reverse") catch {};
+            d_parts.push("fill-reverse") catch {};
         } else if (has_track_rev) {
-            d_parts.append(nctx.alloc, "track-reverse") catch {};
+            d_parts.push("track-reverse") catch {};
         }
         dir = joinSlices(nctx.alloc, d_parts.items, " ");
     }
@@ -3911,22 +3913,22 @@ fn parseGridLanesShorthand(nctx: NormCtx, trimmed: []const u8): GridLanesRes? {
     let area_canon: []const u8 = "";
     if (has_area) {
         const cells = splitCssTokens(nctx.alloc, area_raw);
-        let norm_cells: std.ArrayListUnmanaged([]const u8) = .empty;
-        let row_areas: std.ArrayListUnmanaged([]const u8) = .empty;
+        let norm_cells = ManagedVec<[]const u8>.init(nctx.alloc);
+        let row_areas = ManagedVec<[]const u8>.init(nctx.alloc);
         for (c of cells) {
             let all_dots = c.len > 0;
             for (ch of c) if (ch != '.') { all_dots = false; break; }
             const nc = if (all_dots) "." else c;
-            norm_cells.append(nctx.alloc, nc) catch {};
-            row_areas.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ nc }) catch nc) catch {};
+            norm_cells.push(nc) catch {};
+            row_areas.push(std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ nc }) catch nc) catch {};
         }
         area_canon = std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ joinSlices(nctx.alloc, norm_cells.items, " ") }) catch "";
         areas_n = if (is_row) joinSlices(nctx.alloc, row_areas.items, " ") else area_canon;
     }
-    let canon_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-    if (area_canon.len > 0) canon_parts.append(nctx.alloc, area_canon) catch {};
-    if (!std.mem.eql(u8, tracks_n, "none")) canon_parts.append(nctx.alloc, tracks_n) catch {};
-    canon_parts.append(nctx.alloc, dir) catch {};
+    let canon_parts = ManagedVec<[]const u8>.init(nctx.alloc);
+    if (area_canon.len > 0) canon_parts.push(area_canon) catch {};
+    if (!std.mem.eql(u8, tracks_n, "none")) canon_parts.push(tracks_n) catch {};
+    canon_parts.push(dir) catch {};
     return GridLanesRes{
         rows: if (is_row) tracks_n else "none",
         columns: if (is_row) "none" else tracks_n,
@@ -3939,26 +3941,26 @@ fn parseGridLanesShorthand(nctx: NormCtx, trimmed: []const u8): GridLanesRes? {
 fn serializeGridLanesFromLonghands(alloc: std.mem.Allocator, r: []const u8, c: []const u8, a: []const u8, d: []const u8): []const u8 {
     const is_row = std.mem.eql(u8, d, "row") || std.mem.startsWith(u8, d, "row ");
     const tracks = if (is_row) r else c;
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     if (a.len > 0 && !std.mem.eql(u8, a, "none")) {
         const a_toks = tokGridTemplate(alloc, a);
-        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let cells = ManagedVec<[]const u8>.init(alloc);
         for (at of a_toks) {
             if (isGridStrTok(at)) {
                 const inner = trimCss(at[1 .. at.len - 1]);
                 for (cell of splitCssTokens(alloc, inner)) {
-                    cells.append(alloc, cell) catch {};
+                    cells.push(cell) catch {};
                 }
             }
         }
         if (cells.items.len > 0) {
-            parts.append(alloc, std.fmt.allocPrint(alloc, "\"{s}\"", .{ joinSlices(alloc, cells.items, " ") }) catch a) catch {};
+            parts.push(std.fmt.allocPrint(alloc, "\"{s}\"", .{ joinSlices(alloc, cells.items, " ") }) catch a) catch {};
         }
     }
     if (tracks.len > 0 && !std.mem.eql(u8, tracks, "none")) {
-        parts.append(alloc, tracks) catch {};
+        parts.push(tracks) catch {};
     }
-    if (d.len > 0) parts.append(alloc, d) catch {};
+    if (d.len > 0) parts.push(d) catch {};
     return joinSlices(alloc, parts.items, " ");
 }
 
@@ -3974,7 +3976,7 @@ fn parseGridTemplateShorthand(nctx: NormCtx, trimmed: []const u8): GridTemplateR
     if (std.mem.eql(u8, low, "none")) {
         return GridTemplateRes{ rows: "none", columns: "none", areas: "none", canonical: "none" };
     }
-    let slash_list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let slash_list = ManagedVec<[]const u8>.init(nctx.alloc);
     if (!splitGridBracketSlash(nctx.alloc, trimmed, &slash_list)) return null;
     const slash_parts = slash_list.items;
     if (slash_parts.len > 2) return null;
@@ -4005,9 +4007,9 @@ fn parseGridTemplateShorthand(nctx: NormCtx, trimmed: []const u8): GridTemplateR
     }
     const toks = tokGridTemplate(nctx.alloc, slash_parts[0]);
     if (toks.len == 0) return null;
-    let area_toks: std.ArrayListUnmanaged([]const u8) = .empty;
-    let row_out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let canon_out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let area_toks = ManagedVec<[]const u8>.init(nctx.alloc);
+    let row_out = ManagedVec<[]const u8>.init(nctx.alloc);
+    let canon_out = ManagedVec<[]const u8>.init(nctx.alloc);
     let ti: usize = 0;
     let prev_trailing: []const []const u8 = EMPTY_STR_LIST[0..0];
     while (ti < toks.len) {
@@ -4019,28 +4021,28 @@ fn parseGridTemplateShorthand(nctx: NormCtx, trimmed: []const u8): GridTemplateR
             ti += 1;
         }
         if (ti >= toks.len || !isGridStrTok(toks[ti])) return null;
-        let merged: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (pt of prev_trailing) merged.append(nctx.alloc, pt) catch {};
-        for (lt of leading) merged.append(nctx.alloc, lt) catch {};
+        let merged = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (pt of prev_trailing) merged.push(pt) catch {};
+        for (lt of leading) merged.push(lt) catch {};
         prev_trailing = EMPTY_STR_LIST[0..0];
         if (merged.items.len > 0) {
             const ln_str = std.fmt.allocPrint(nctx.alloc, "[{s}]", .{ joinSlices(nctx.alloc, merged.items, " ") }) catch "";
-            row_out.append(nctx.alloc, ln_str) catch {};
-            canon_out.append(nctx.alloc, ln_str) catch {};
+            row_out.push(ln_str) catch {};
+            canon_out.push(ln_str) catch {};
         }
         const str_raw = toks[ti];
         ti += 1;
         const inner_area = trimCss(str_raw[1 .. str_raw.len - 1]);
         if (inner_area.len == 0) return null;
         const cells = splitCssTokens(nctx.alloc, inner_area);
-        let norm_cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let norm_cells = ManagedVec<[]const u8>.init(nctx.alloc);
         for (c of cells) {
             let all_dots = c.len > 0;
             for (ch of c) if (ch != '.') { all_dots = false; break; }
-            norm_cells.append(nctx.alloc, if (all_dots) "." else c) catch {};
+            norm_cells.push(if (all_dots) "." else c) catch {};
         }
         const norm_area = std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ joinSlices(nctx.alloc, norm_cells.items, " ") }) catch "";
-        area_toks.append(nctx.alloc, norm_area) catch {};
+        area_toks.push(norm_area) catch {};
 
         let track_sz: []const u8 = "auto";
         if (ti < toks.len && !isGridLineTok(toks[ti]) && !isGridStrTok(toks[ti])) {
@@ -4050,9 +4052,9 @@ fn parseGridTemplateShorthand(nctx: NormCtx, trimmed: []const u8): GridTemplateR
             if (!callIsValidCssValue(nctx, "grid-template-rows", cand)) return null;
             track_sz = if (isZeroToken(cand)) "0px" else if (startsWithIgnoreCase(cand, "calc(")) canonicalizeCalcToken(nctx.alloc, cand) else cand;
         }
-        row_out.append(nctx.alloc, track_sz) catch {};
-        canon_out.append(nctx.alloc, norm_area) catch {};
-        if (!eqlIgnoreCase(track_sz, "auto")) canon_out.append(nctx.alloc, track_sz) catch {};
+        row_out.push(track_sz) catch {};
+        canon_out.push(norm_area) catch {};
+        if (!eqlIgnoreCase(track_sz, "auto")) canon_out.push(track_sz) catch {};
 
         if (ti < toks.len && isGridLineTok(toks[ti])) {
             const probe = std.fmt.allocPrint(nctx.alloc, "{s} 10px", .{ toks[ti] }) catch "";
@@ -4064,8 +4066,8 @@ fn parseGridTemplateShorthand(nctx: NormCtx, trimmed: []const u8): GridTemplateR
     if (area_toks.items.len == 0) return null;
     if (prev_trailing.len > 0) {
         const ln_str = std.fmt.allocPrint(nctx.alloc, "[{s}]", .{ joinSlices(nctx.alloc, prev_trailing, " ") }) catch "";
-        row_out.append(nctx.alloc, ln_str) catch {};
-        canon_out.append(nctx.alloc, ln_str) catch {};
+        row_out.push(ln_str) catch {};
+        canon_out.push(ln_str) catch {};
     }
     const areas_str = joinSlices(nctx.alloc, area_toks.items, " ");
     const rows_str = joinSlices(nctx.alloc, row_out.items, " ");
@@ -4105,7 +4107,7 @@ fn parseGridShorthand(nctx: NormCtx, trimmed: []const u8): GridRes? {
         return GridRes{ rows: trimmed, columns: trimmed, areas: trimmed, auto_flow: trimmed, auto_rows: trimmed, auto_columns: trimmed, canonical: trimmed };
     }
     if (containsIgnoreCase(low, "auto-flow")) {
-        let slash_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let slash_list = ManagedVec<[]const u8>.init(nctx.alloc);
     if (!splitGridBracketSlash(nctx.alloc, trimmed, &slash_list)) return null;
     const slash_parts = slash_list.items;
         if (slash_parts.len != 2 || slash_parts[0].len == 0 || slash_parts[1].len == 0) return null;
@@ -4265,11 +4267,11 @@ fn parseMaskLayerTokens(nc: NormCtx, toks: []const []const u8, start_idx: usize,
             ps.st.mode = tl;
         } else if (isMaskPosTok(nc, t)) {
             if (ps.seen_pos) return false;
-            let p_toks: std.ArrayListUnmanaged([]const u8) = .empty;
-            p_toks.append(nc.alloc, t) catch {};
+            let p_toks = ManagedVec<[]const u8>.init(nc.alloc);
+            p_toks.push(t) catch {};
             while (ti + 1 < toks.len && isMaskPosTok(nc, toks[ti + 1])) {
                 ti += 1;
-                p_toks.append(nc.alloc, toks[ti]) catch {};
+                p_toks.push(toks[ti]) catch {};
             }
             const p_str = joinSlices(nc.alloc, p_toks.items, " ");
             if (!callIsValidCssValue(nc, "mask-position", p_str)) return false;
@@ -4282,7 +4284,7 @@ fn parseMaskLayerTokens(nc: NormCtx, toks: []const []const u8, start_idx: usize,
     return true;
 }
 
-fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnmanaged(MaskLayer)): bool {
+fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *ManagedVec<MaskLayer>): bool {
     let s = trimCss(raw);
     if (s.len == 0) return false;
     {
@@ -4301,10 +4303,10 @@ fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnmanaged(
             else if (ch == ')' && pd > 0) pd -= 1;
         }
         if (pd > 0) {
-            let buf: std.ArrayListUnmanaged(u8) = .empty;
-            buf.appendSlice(nctx.alloc, s) catch {};
+            let buf = OwnedBytes.init(nctx.alloc);
+            buf.appendSlice(s) catch {};
             let k: i32 = 0;
-            while (k < pd) : (k += 1) buf.append(nctx.alloc, ')') catch {};
+            while (k < pd) : (k += 1) buf.appendByte(')') catch {};
             s = buf.items;
         }
     }
@@ -4362,7 +4364,7 @@ fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnmanaged(
             }
             if (!parseMaskLayerTokens(nctx, right_toks, sz_used, &ps)) return false;
         }
-        out.append(nctx.alloc, ps.st) catch {};
+        out.push(ps.st) catch {};
     }
     return true;
 }
@@ -4442,11 +4444,11 @@ fn parseBgLayerTokens(nc: NormCtx, toks: []const []const u8, start_idx: usize, l
         } else if (isBgPosTok(nc, t)) {
             if (ps.seen_pos) return false;
             ps.seen_pos = true;
-            let p_toks: std.ArrayListUnmanaged([]const u8) = .empty;
-            p_toks.append(nc.alloc, t) catch {};
+            let p_toks = ManagedVec<[]const u8>.init(nc.alloc);
+            p_toks.push(t) catch {};
             while (p_toks.items.len < 4 && i + 1 < toks.len && isBgPosTok(nc, toks[i + 1])) {
                 i += 1;
-                p_toks.append(nc.alloc, toks[i]) catch {};
+                p_toks.push(toks[i]) catch {};
             }
             const p_str = joinSlices(nc.alloc, p_toks.items, " ");
             if (!callIsValidCssValue(nc, "background-position", p_str)) return false;
@@ -4462,7 +4464,7 @@ fn parseBgLayerTokens(nc: NormCtx, toks: []const []const u8, start_idx: usize, l
     return true;
 }
 
-fn parseBackgroundLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnmanaged(BgLayer)): bool {
+fn parseBackgroundLayers(nctx: NormCtx, raw: []const u8, out: *ManagedVec<BgLayer>): bool {
     const layers = splitTopLevelComma(nctx.alloc, trimCss(raw));
     if (layers.len == 0) return false;
 
@@ -4517,7 +4519,7 @@ fn parseBackgroundLayers(nctx: NormCtx, raw: []const u8, out: *std.ArrayListUnma
             }
             if (!parseBgLayerTokens(nctx, right_toks, sz_used, li, layers.len, &ps)) return false;
         }
-        out.append(nctx.alloc, ps.st) catch {};
+        out.push(ps.st) catch {};
     }
     return true;
 }
@@ -4635,7 +4637,7 @@ fn hasUnitOutsideUnitlessFuncsNorm(s: []const u8): bool {
 }
 
 fn addLeadingZeroEverywhere(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '.' && i + 1 < s.len && isDigitAscii(s[i + 1])) {
@@ -4645,18 +4647,19 @@ fn addLeadingZeroEverywhere(alloc: std.mem.Allocator, s: []const u8): []const u8
             }
             const at_boundary = (prev_idx == 0) || isCssWs(s[prev_idx - 1]) || s[prev_idx - 1] == ',' || s[prev_idx - 1] == '(' || s[prev_idx - 1] == '/';
             if (at_boundary) {
-                out.appendSlice(alloc, "0.") catch {};
+                out.appendSlice("0.") catch {};
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn decodeCssEscapes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (indexOfChar(s, '\\') == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\\' && i + 1 < s.len) {
@@ -4670,26 +4673,27 @@ fn decodeCssEscapes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                 if (cp > 0 && cp <= 0x10FFFF) {
                     let utf8_buf: [4]u8 = undefined;
                     const n = std.unicode.utf8Encode(cp, &utf8_buf) catch 0;
-                    if (n > 0) out.appendSlice(alloc, utf8_buf[0..n]) catch {}
-                    else out.appendSlice(alloc, "\u{FFFD}") catch {};
+                    if (n > 0) out.appendSlice(utf8_buf[0..n]) catch {}
+                    else out.appendSlice("\u{FFFD}") catch {};
                 } else {
-                    out.appendSlice(alloc, "\u{FFFD}") catch {};
+                    out.appendSlice("\u{FFFD}") catch {};
                 }
             } else {
-                out.append(alloc, s[i]) catch {};
+                out.appendByte(s[i]) catch {};
                 i += 1;
             }
         } else {
-            out.append(alloc, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
             i += 1;
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn escapeCssQuotedInner(alloc: std.mem.Allocator, inner: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.append(alloc, '"') catch {};
+    let out = OwnedBytes.init(alloc);
+    out.appendByte('"') catch {};
     let i: usize = 0;
     while (i < inner.len) : (i += 1) {
         let ch = inner[i];
@@ -4697,11 +4701,12 @@ fn escapeCssQuotedInner(alloc: std.mem.Allocator, inner: []const u8): []const u8
             i += 1;
             ch = inner[i];
         }
-        if (ch == '\\' || ch == '"') out.append(alloc, '\\') catch {};
-        out.append(alloc, ch) catch {};
+        if (ch == '\\' || ch == '"') out.appendByte('\\') catch {};
+        out.appendByte(ch) catch {};
     }
-    out.append(alloc, '"') catch {};
-    return out.items;
+    out.appendByte('"') catch {};
+    const owned = out.toOwnedSlice() catch return inner;
+    return owned;
 }
 
 fn reorderSignMulInCalc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
@@ -4722,11 +4727,11 @@ fn reorderSignMulInCalc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn filterOrderedKeywords(alloc: std.mem.Allocator, toks: []const []const u8, order: []const []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     for (kw of order) {
         for (tk of toks) {
             if (std.mem.eql(u8, tk, kw)) {
-                out.append(alloc, kw) catch {};
+                out.push(kw) catch {};
                 break;
             }
         }
@@ -4752,17 +4757,17 @@ fn normAlignPart(alloc: std.mem.Allocator, arr: []const []const u8): []const u8 
 
 fn stripComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (indexOfStr(s, "/*") == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 1 < s.len && s[i] == '/' && s[i + 1] == '*') {
             if (end_rel := indexOfStr(s[i + 2 ..], "*/")) {
-                out.append(alloc, ' ') catch {};
+                out.appendByte(' ') catch {};
                 i += 2 + end_rel + 2;
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
     return trimCss(out.items);
@@ -5004,7 +5009,7 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 "color-dodge", "color-burn", "hard-light", "soft-light",
                 "difference", "exclusion", "hue", "saturation", "color", "luminosity",
             ];
-            let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_items = ManagedVec<[]const u8>.init(nctx.alloc);
             let start_idx: usize = 0;
             const p0l = toLowerAlloc(nctx.alloc, trimCss(parts[0]));
             let is_bm = false;
@@ -5013,13 +5018,13 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
             }
             if (is_bm && parts.len >= 2) {
                 if (!std.mem.eql(u8, p0l, "normal")) {
-                    out_items.append(nctx.alloc, p0l) catch {};
+                    out_items.push(p0l) catch {};
                 }
                 start_idx = 1;
             }
             let idx: usize = start_idx;
             while (idx < parts.len) : (idx += 1) {
-                out_items.append(nctx.alloc, normalizeSpecifiedColor(nctx, parts[idx])) catch {};
+                out_items.push(normalizeSpecifiedColor(nctx, parts[idx])) catch {};
             }
             return std.fmt.allocPrint(nctx.alloc, "color-layers({s})", .{ joinSlices(nctx.alloc, out_items.items, ", ") }) catch c;
         }
@@ -5045,7 +5050,7 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
         }
         const n_items = if (parts.len > start_idx) parts.len - start_idx else 0;
         if (n_items >= 1 && parts.len >= 2) {
-            let items_list = std.ArrayListUnmanaged(ColorMixItem).empty;
+            let items_list = ManagedVec<ColorMixItem>.init(nctx.alloc);
             let idx: usize = start_idx;
             let all_pct_null = true;
             let all_spec_lit = true;
@@ -5053,7 +5058,7 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
             let unspec_cnt: usize = 0;
             while (idx < parts.len) : (idx += 1) {
                 const mi = parseSpecMixItem(nctx.alloc, parts[idx]);
-                items_list.append(nctx.alloc, mi) catch break;
+                items_list.push(mi) catch break;
                 if (mi.pct != null) {
                     all_pct_null = false;
                     if (pn := mi.pct_num) {
@@ -5066,16 +5071,16 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 }
             }
             const items = items_list.items;
-            let pct_outs = std.ArrayListUnmanaged([]const u8).empty;
-            let resolved_nums = std.ArrayListUnmanaged(f64?).empty;
+            let pct_outs = ManagedVec<[]const u8>.init(nctx.alloc);
+            let resolved_nums = ManagedVec<f64?>.init(nctx.alloc);
             for (mi of items) {
                 if (pn := mi.pct_num) {
-                    resolved_nums.append(nctx.alloc, pn) catch {};
+                    resolved_nums.push(pn) catch {};
                 } else if (mi.pct == null && !all_pct_null && all_spec_lit && unspec_cnt > 0 && items.len >= 2) {
                     const fill_v = @round(((100.0 - spec_sum) / @as(f64, @floatFromInt(unspec_cnt))) * 1000000.0) / 1000000.0;
-                    resolved_nums.append(nctx.alloc, fill_v) catch {};
+                    resolved_nums.push(fill_v) catch {};
                 } else {
-                    resolved_nums.append(nctx.alloc, null) catch {};
+                    resolved_nums.push(null) catch {};
                 }
             }
             const omit_both_50 = items.len == 2 && resolved_nums.items.len == 2 &&
@@ -5100,13 +5105,13 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 } else if (p := mi.pct) {
                     pout = std.fmt.allocPrint(nctx.alloc, " {s}", .{ p }) catch "";
                 }
-                pct_outs.append(nctx.alloc, pout) catch {};
+                pct_outs.push(pout) catch {};
             }
-            let out_items = std.ArrayListUnmanaged([]const u8).empty;
+            let out_items = ManagedVec<[]const u8>.init(nctx.alloc);
             let oi: usize = 0;
             while (oi < items.len) : (oi += 1) {
                 const s_item = std.fmt.allocPrint(nctx.alloc, "{s}{s}", .{ normalizeSpecifiedColor(nctx, items[oi].col), pct_outs.items[oi] }) catch items[oi].col;
-                out_items.append(nctx.alloc, s_item) catch {};
+                out_items.push(s_item) catch {};
             }
             const m_pfx = if (ms := method_str) (std.fmt.allocPrint(nctx.alloc, "{s}, ", .{ ms }) catch "") else "";
             return std.fmt.allocPrint(nctx.alloc, "color-mix({s}{s})", .{ m_pfx, joinSlices(nctx.alloc, out_items.items, ", ") }) catch c;
@@ -5124,15 +5129,15 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
                 const r_toks = splitCssTokens(nctx.alloc, slash[0]);
                 if (r_toks.len >= 4) {
                     const norm_orig = normalizeSpecifiedColor(nctx, r_toks[0]);
-                    let rest_norm: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let rest_norm = ManagedVec<[]const u8>.init(nctx.alloc);
                     let r_idx: usize = 0;
                     for (rt of r_toks[1..]) {
                         if (r_idx == 0 && std.mem.eql(u8, fn_out, "color") && r_toks.len >= 5 && std.ascii.eqlIgnoreCase(rt, "xyz")) {
-                            rest_norm.append(nctx.alloc, "xyz-d65") catch {};
+                            rest_norm.push("xyz-d65") catch {};
                         } else if (startsWithIgnoreCase(rt, "calc(") && rt[rt.len - 1] == ')') {
-                            rest_norm.append(nctx.alloc, normCanonRelCalc(nctx.alloc, rt)) catch {};
+                            rest_norm.push(normCanonRelCalc(nctx.alloc, rt)) catch {};
                         } else {
-                            rest_norm.append(nctx.alloc, addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, rt))) catch {};
+                            rest_norm.push(addLeadingZeroStr(nctx.alloc, toLowerAlloc(nctx.alloc, rt))) catch {};
                         }
                         r_idx += 1;
                     }
@@ -5160,28 +5165,28 @@ fn normalizeSpecifiedColor(nctx: NormCtx, raw_col: []const u8): []const u8 {
 
 fn canonGridTrackExpr(alloc: std.mem.Allocator, str: []const u8): []const u8 {
     const toks = tokGridTemplate(alloc, str);
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     for (tk of toks) {
         if (isCalcMinMaxClampPrefix(tk)) {
-            out.append(alloc, canonicalizeCalcToken(alloc, tk)) catch {};
+            out.push(canonicalizeCalcToken(alloc, tk)) catch {};
         } else if ((startsWithIgnoreCase(tk, "minmax(") || startsWithIgnoreCase(tk, "fit-content(")) && tk[tk.len - 1] == ')') {
             const op = indexOfChar(tk, '(').?;
             const fn_pfx = tk[0 .. op + 1];
             const parts = splitTopLevelComma(alloc, tk[op + 1 .. tk.len - 1]);
-            let np: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (pt of parts) np.append(alloc, canonGridTrackExpr(alloc, trimCss(pt))) catch {};
-            out.append(alloc, std.fmt.allocPrint(alloc, "{s}{s})", .{ fn_pfx, joinSlices(alloc, np.items, ", ") }) catch "") catch {};
+            let np = ManagedVec<[]const u8>.init(alloc);
+            for (pt of parts) np.push(canonGridTrackExpr(alloc, trimCss(pt))) catch {};
+            out.push(std.fmt.allocPrint(alloc, "{s}{s})", .{ fn_pfx, joinSlices(alloc, np.items, ", ") }) catch "") catch {};
         } else if (startsWithIgnoreCase(tk, "repeat(") && tk[tk.len - 1] == ')') {
             const inn = tk[7 .. tk.len - 1];
             if (cm := indexOfChar(inn, ',')) {
                 const arg0 = trimCss(inn[0..cm]);
                 const arg1 = trimCss(inn[cm + 1 ..]);
-                out.append(alloc, std.fmt.allocPrint(alloc, "repeat({s}, {s})", .{ arg0, canonGridTrackExpr(alloc, arg1) }) catch "") catch {};
+                out.push(std.fmt.allocPrint(alloc, "repeat({s}, {s})", .{ arg0, canonGridTrackExpr(alloc, arg1) }) catch "") catch {};
             } else {
-                out.append(alloc, tk) catch {};
+                out.push(tk) catch {};
             }
         } else {
-            out.append(alloc, tk) catch {};
+            out.push(tk) catch {};
         }
     }
     return joinSlices(alloc, out.items, " ");
@@ -5207,13 +5212,14 @@ fn isCoordBoxKw(tl: []const u8): bool {
 }
 
 fn escAnimIdent(alloc: std.mem.Allocator, str: []const u8): []const u8 {
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let buf = OwnedBytes.init(alloc);
     for (ch of str) {
         const is_ident_char = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch >= 0x80;
-        if (!is_ident_char) buf.append(alloc, '\\') catch {};
-        buf.append(alloc, ch) catch {};
+        if (!is_ident_char) buf.appendByte('\\') catch {};
+        buf.appendByte(ch) catch {};
     }
-    return buf.items;
+    const owned = buf.toOwnedSlice() catch return str;
+    return owned;
 }
 
 fn normOverscrollToks(alloc: std.mem.Allocator, toks: []const []const u8): []const u8 {
@@ -5234,12 +5240,12 @@ fn normBoxShadowColor(nctx: NormCtx, s: []const u8): []const u8 {
     if (layers.len == 1) {
         return normBoxShadowColor1(nctx, trimCss(layers[0]));
     }
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(nctx.alloc);
     let li: usize = 0;
     while (li < layers.len) : (li += 1) {
         const t = trimCss(layers[li]);
-        if (eqlIgnoreCase(t, "currentcolor")) out.append(nctx.alloc, "currentcolor") catch {}
-        else out.append(nctx.alloc, normalizeSingleColor(nctx, t)) catch {};
+        if (eqlIgnoreCase(t, "currentcolor")) out.push("currentcolor") catch {}
+        else out.push(normalizeSingleColor(nctx, t)) catch {};
     }
     return joinSlices(nctx.alloc, out.items, ", ");
 }
@@ -5262,15 +5268,15 @@ fn normColorListProp(nctx: NormCtx, cs: []const u8): []const u8 {
         startsWithIgnoreCase(cs, "color-layers(") || startsWithIgnoreCase(cs, "contrast-color(") || startsWithIgnoreCase(cs, "alpha("))) {
         return normalizeSpecifiedColor(nctx, cs);
     }
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(nctx.alloc);
     for (t of toks) {
         const tl = toLowerAlloc(nctx.alloc, t);
         if (std.mem.eql(u8, tl, "auto") || std.mem.eql(u8, tl, "currentcolor") || std.mem.eql(u8, tl, "transparent")) {
-            out.append(nctx.alloc, tl) catch {};
+            out.push(tl) catch {};
         } else if (isColorFuncToken(tl)) {
-            out.append(nctx.alloc, normalizeSpecifiedColor(nctx, t)) catch {};
+            out.push(normalizeSpecifiedColor(nctx, t)) catch {};
         } else {
-            out.append(nctx.alloc, tl) catch {};
+            out.push(tl) catch {};
         }
     }
     return joinSlices(nctx.alloc, out.items, " ");
@@ -5336,7 +5342,7 @@ fn normPairEq2(alloc: std.mem.Allocator, s: []const u8, eq2_val: []const u8): []
 fn normTextDecInset(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     const raw_p_low = toLowerAlloc(alloc, s);
     const raw_p = splitCssTokens(alloc, raw_p_low);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     for (pt of raw_p) {
         let val = pt;
         if (isZeroDecimalToken(val)) {
@@ -5358,7 +5364,7 @@ fn normTextDecInset(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                 }
             }
         }
-        list.append(alloc, val) catch {};
+        list.push(val) catch {};
     }
     if (list.items.len == 2 && std.mem.eql(u8, list.items[0], list.items[1])) return list.items[0];
     return joinSlices(alloc, list.items, " ");
@@ -5391,21 +5397,21 @@ fn normMarginTrim(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 
 fn normLenTokens(alloc: std.mem.Allocator, s: []const u8, do_len: bool): []const []const u8 {
     const raw_parts = splitCssTokens(alloc, s);
-    let plist: std.ArrayListUnmanaged([]const u8) = .empty;
+    let plist = ManagedVec<[]const u8>.init(alloc);
     for (pt of raw_parts) {
         let v = pt;
         if (do_len) {
             if (isZeroToken(pt)) v = "0px"
             else if (startsWithIgnoreCase(pt, "calc(")) v = canonicalizeCalcToken(alloc, pt);
         }
-        plist.append(alloc, v) catch {};
+        plist.push(v) catch {};
     }
-    return plist.toOwnedSlice(alloc) catch EMPTY_STR_LIST[0..0];
+    return plist.toOwnedSlice() catch EMPTY_STR_LIST[0..0];
 }
 
 fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
     const raw_parts = splitCssTokens(alloc, s);
-    let plist: std.ArrayListUnmanaged([]const u8) = .empty;
+    let plist = ManagedVec<[]const u8>.init(alloc);
     for (pt of raw_parts) {
         let v = pt;
         if (n := parseFullNumber(pt)) {
@@ -5417,9 +5423,9 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
         } else if (isMathTopPrefix(pt)) {
             v = canonicalizeCalcToken(alloc, pt);
         }
-        plist.append(alloc, v) catch {};
+        plist.push(v) catch {};
     }
-    return plist.toOwnedSlice(alloc) catch EMPTY_STR_LIST[0..0];
+    return plist.toOwnedSlice() catch EMPTY_STR_LIST[0..0];
 }
 
 fn isGradNonLegacyColorTok(tk: []const u8): bool {
@@ -5479,12 +5485,12 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
         if (has_non_legacy) break;
     }
 
-    let p_out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let p_out = ManagedVec<[]const u8>.init(nctx.alloc);
     if (has_prelude) {
-        let spec_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let spec_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         let in_cs: []const u8 = "";
         let in_hue: []const u8 = "";
-        let at_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let at_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         let in_at = false;
         let ti: usize = 0;
         while (ti < first_toks.len) {
@@ -5509,11 +5515,11 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
                 continue;
             }
             if (in_at) {
-                at_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                at_toks.push(toLowerAlloc(nctx.alloc, tk)) catch {};
             } else if (isCalcLikePrefix(tk)) {
-                spec_toks.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {};
+                spec_toks.push(canonicalizeCalcToken(nctx.alloc, tk)) catch {};
             } else {
-                spec_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                spec_toks.push(toLowerAlloc(nctx.alloc, tk)) catch {};
             }
             ti += 1;
         }
@@ -5521,12 +5527,12 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
         if (is_radial && spec_toks.items.len == 3 && std.mem.eql(u8, spec_toks.items[0], "ellipse")) {
             spec_toks.items = spec_toks.items[1..];
         }
-        let prelude_out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (st of spec_toks.items) prelude_out.append(nctx.alloc, st) catch {};
+        let prelude_out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (st of spec_toks.items) prelude_out.push(st) catch {};
         if (at_toks.items.len > 0) {
-            prelude_out.append(nctx.alloc, "at") catch {};
+            prelude_out.push("at") catch {};
             const norm_pos = normalizePositionLayer(nctx.alloc, joinSlices(nctx.alloc, at_toks.items, " "), false);
-            prelude_out.append(nctx.alloc, norm_pos) catch {};
+            prelude_out.push(norm_pos) catch {};
         }
         // Determine whether `in <method>` should be emitted (omit default).
         let emit_in = in_cs.len > 0;
@@ -5535,37 +5541,37 @@ fn normalizeGradientFn(nctx: NormCtx, s: []const u8): []const u8 {
             if (has_non_legacy && std.mem.eql(u8, in_cs, "oklab")) emit_in = false;
         }
         if (emit_in) {
-            prelude_out.append(nctx.alloc, "in") catch {};
-            prelude_out.append(nctx.alloc, in_cs) catch {};
+            prelude_out.push("in") catch {};
+            prelude_out.push(in_cs) catch {};
             if (in_hue.len > 0) {
-                prelude_out.append(nctx.alloc, in_hue) catch {};
-                prelude_out.append(nctx.alloc, "hue") catch {};
+                prelude_out.push(in_hue) catch {};
+                prelude_out.push("hue") catch {};
             }
         }
         if (prelude_out.items.len > 0) {
-            p_out.append(nctx.alloc, joinSlices(nctx.alloc, prelude_out.items, " ")) catch {};
+            p_out.push(joinSlices(nctx.alloc, prelude_out.items, " ")) catch {};
         }
     }
 
     let pi: usize = stop_start;
     while (pi < parts.len) : (pi += 1) {
         const toks = splitCssTokens(nctx.alloc, trimCss(parts[pi]));
-        let t_out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let t_out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (tk of toks) {
             if (tk.len > 0 && (tk[0] == '#' ||
                 startsWithIgnoreCase(tk, "rgb(") || startsWithIgnoreCase(tk, "rgba(") ||
                 startsWithIgnoreCase(tk, "hsl(") || startsWithIgnoreCase(tk, "hsla(") ||
                 startsWithIgnoreCase(tk, "hwb("))) {
-                t_out.append(nctx.alloc, normalizeSingleColor(nctx, tk)) catch {};
+                t_out.push(normalizeSingleColor(nctx, tk)) catch {};
             } else if (isCalcLikePrefix(tk)) {
-                t_out.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {};
+                t_out.push(canonicalizeCalcToken(nctx.alloc, tk)) catch {};
             } else if (startsWithIgnoreCase(tk, "var(")) {
-                t_out.append(nctx.alloc, tk) catch {};
+                t_out.push(tk) catch {};
             } else {
-                t_out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                t_out.push(toLowerAlloc(nctx.alloc, tk)) catch {};
             }
         }
-        p_out.append(nctx.alloc, joinSlices(nctx.alloc, t_out.items, " ")) catch {};
+        p_out.push(joinSlices(nctx.alloc, t_out.items, " ")) catch {};
     }
     return std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_lower, joinSlices(nctx.alloc, p_out.items, ", ") }) catch s;
 }
@@ -5675,7 +5681,7 @@ fn normalizeSingleAnchorCall(alloc: std.mem.Allocator, call: []const u8): []cons
 }
 
 fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const at_boundary = (i == 0 || !((raw[i - 1] >= 'a' && raw[i - 1] <= 'z') || (raw[i - 1] >= 'A' && raw[i - 1] <= 'Z') || (raw[i - 1] >= '0' && raw[i - 1] <= '9') || raw[i - 1] == '-' || raw[i - 1] == '_'));
@@ -5695,13 +5701,13 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
                 }
                 if (pd == 0) {
                     const norm_call = normalizeSingleAnchorCall(alloc, raw[i..j]);
-                    out.appendSlice(alloc, norm_call) catch {};
+                    out.appendSlice(norm_call) catch {};
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(alloc, raw[i]) catch {};
+        out.appendByte(raw[i]) catch {};
         i += 1;
     }
     let res = trimCss(out.items);
@@ -5958,28 +5964,28 @@ fn csParseLinearAtom(s_raw: []const u8): CsLinVal {
 }
 
 fn csFormatLinearExpr(alloc: std.mem.Allocator, v: CsLinVal): []const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     const emit_size = v.has_size && @abs(v.size_coeff) >= 1e-9;
     const emit_pct = v.has_pct;
     const emit_px = v.has_px || (!emit_pct && !emit_size);
     if (emit_pct) {
         const ps = std.fmt.allocPrint(alloc, "{s}%", .{ csFmtNum(alloc, v.pct) }) catch "0%";
-        parts.append(alloc, ps) catch {};
+        parts.push(ps) catch {};
     }
     if (emit_px) {
         const ls = std.fmt.allocPrint(alloc, "{s}px", .{ csFmtNum(alloc, v.px) }) catch "0px";
-        parts.append(alloc, ls) catch {};
+        parts.push(ls) catch {};
     }
     if (emit_size) {
         const is_one = @abs(v.size_coeff - 1.0) < 1e-6;
         if (is_one) {
-            parts.append(alloc, "size") catch {};
+            parts.push("size") catch {};
         } else if (parts.items.len > 0) {
             const ss = std.fmt.allocPrint(alloc, "({s} * size)", .{ csFmtNum(alloc, v.size_coeff) }) catch "size";
-            parts.append(alloc, ss) catch {};
+            parts.push(ss) catch {};
         } else {
             const ss = std.fmt.allocPrint(alloc, "{s} * size", .{ csFmtNum(alloc, v.size_coeff) }) catch "size";
-            parts.append(alloc, ss) catch {};
+            parts.push(ss) catch {};
         }
     }
     return joinSlices(alloc, parts.items, " + ");
@@ -6074,11 +6080,11 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "animation-duration") || std.mem.eql(u8, key, "transition-duration") || std.mem.eql(u8, key, "animation-delay") || std.mem.eql(u8, key, "transition-delay")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const t = trimCss(layers[li]);
-            out.append(nctx.alloc, if (isCalcLikePrefix(t)) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
+            out.push(if (isCalcLikePrefix(t)) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -6119,7 +6125,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             const fn_name = toLowerAlloc(nctx.alloc, s[0..open]);
             const args = splitTopLevelComma(nctx.alloc, s[open + 1 .. s.len - 1]);
             let unit: ([]const u8)? = null;
-            let vals: std.ArrayListUnmanaged(f64) = .empty;
+            let vals = ManagedVec<f64>.init(nctx.alloc);
             let ok = true;
             for (a of args) {
                 const tr = trimCss(a);
@@ -6131,7 +6137,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 if (cu := unit) {
                     if (!std.mem.eql(u8, cu, u)) { ok = false; break; }
                 } else unit = u;
-                vals.append(nctx.alloc, nv) catch {};
+                vals.push(nv) catch {};
             }
             if (ok && vals.items.len > 0) {
                 let r: f64? = null;
@@ -6181,15 +6187,15 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         if (fsa_toks.len == 2 && eqlIgnoreCase(fsa_toks[0], "ex-height")) {
             fsa_i = 1;
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         while (fsa_i < fsa_toks.len) : (fsa_i += 1) {
             const tk = fsa_toks[fsa_i];
             if (startsWithIgnoreCase(tk, "calc(")) {
-                out.append(nctx.alloc, reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk))) catch {};
+                out.push(reorderSignMulInCalc(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk))) catch {};
             } else if (isPureAlphaHyphen(tk)) {
-                out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                out.push(toLowerAlloc(nctx.alloc, tk)) catch {};
             } else {
-                out.append(nctx.alloc, tk) catch {};
+                out.push(tk) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, " ");
@@ -6203,53 +6209,53 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "background-position")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (l of layers) out.append(nctx.alloc, normalizePositionLayer(nctx.alloc, trimCss(l), false)) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (l of layers) out.push(normalizePositionLayer(nctx.alloc, trimCss(l), false)) catch {};
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "background-position-x") || std.mem.eql(u8, key, "background-position-y")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (l of layers) {
             const toks = splitCssTokens(nctx.alloc, l);
-            let lt: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lt = ManagedVec<[]const u8>.init(nctx.alloc);
             for (tk of toks) {
-                if (isZeroToken(tk)) lt.append(nctx.alloc, "0px") catch {}
-                else if (startsWithIgnoreCase(tk, "calc(")) lt.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {}
-                else lt.append(nctx.alloc, tk) catch {};
+                if (isZeroToken(tk)) lt.push("0px") catch {}
+                else if (startsWithIgnoreCase(tk, "calc(")) lt.push(canonicalizeCalcToken(nctx.alloc, tk)) catch {}
+                else lt.push(tk) catch {};
             }
-            out.append(nctx.alloc, joinSlices(nctx.alloc, lt.items, " ")) catch {};
+            out.push(joinSlices(nctx.alloc, lt.items, " ")) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "font-family")) {
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (it of items) {
             const tr = trimCss(it);
-            if (isGenericFontFamily(tr)) { out.append(nctx.alloc, toLowerAlloc(nctx.alloc, tr)) catch {}; continue; }
+            if (isGenericFontFamily(tr)) { out.push(toLowerAlloc(nctx.alloc, tr)) catch {}; continue; }
             if (tr.len >= 2 && ((tr[0] == '"' && tr[tr.len - 1] == '"') || (tr[0] == '\'' && tr[tr.len - 1] == '\''))) {
                 const inner = tr[1 .. tr.len - 1];
                 const words = splitCssTokens(nctx.alloc, trimCss(inner));
                 let all_simple = words.len > 0;
                 for (w of words) if (!isSimpleFontIdent(w)) { all_simple = false; break; }
                 if (all_simple) {
-                    out.append(nctx.alloc, joinSlices(nctx.alloc, words, " ")) catch {};
+                    out.push(joinSlices(nctx.alloc, words, " ")) catch {};
                 } else {
-                    out.append(nctx.alloc, escapeCssQuotedInner(nctx.alloc, inner)) catch {};
+                    out.push(escapeCssQuotedInner(nctx.alloc, inner)) catch {};
                 }
             } else {
-                out.append(nctx.alloc, tr) catch {};
+                out.push(tr) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "transform")) {
         const toks = splitCssTokens(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (tk of toks) {
             const open_opt = indexOfChar(tk, '(');
-            if (open_opt == null || tk[tk.len - 1] != ')') { out.append(nctx.alloc, tk) catch {}; continue; }
+            if (open_opt == null || tk[tk.len - 1] != ')') { out.push(tk) catch {}; continue; }
             const open = open_opt.?;
             const fn_low = toLowerAlloc(nctx.alloc, tk[0..open]);
             const fn_out = if (std.mem.eql(u8, fn_low, "translatex")) "translateX"
@@ -6257,7 +6263,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 else if (std.mem.eql(u8, fn_low, "translatez")) "translateZ"
                 else fn_low;
             const args = splitTopLevelComma(nctx.alloc, tk[open + 1 .. tk.len - 1]);
-            let norm_args: std.ArrayListUnmanaged([]const u8) = .empty;
+            let norm_args = ManagedVec<[]const u8>.init(nctx.alloc);
             const is_scale = startsWithIgnoreCase(fn_low, "scale");
             const is_rot_skew = std.mem.eql(u8, fn_low, "rotate") || std.mem.eql(u8, fn_low, "rotatez") ||
                 std.mem.eql(u8, fn_low, "rotatex") || std.mem.eql(u8, fn_low, "rotatey") ||
@@ -6266,18 +6272,18 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 const ta = trimCss(a);
                 if (is_scale && ta.len > 1 && ta[ta.len - 1] == '%') {
                     if (pv := parseFullNumber(ta[0 .. ta.len - 1])) {
-                        norm_args.append(nctx.alloc, formatJsNumber(nctx.alloc, pv / 100.0)) catch {};
+                        norm_args.push(formatJsNumber(nctx.alloc, pv / 100.0)) catch {};
                         continue;
                     }
                 }
                 const ca = canonicalizeCalcToken(nctx.alloc, ta);
                 if (is_rot_skew && isZeroToken(ca)) {
-                    norm_args.append(nctx.alloc, "0deg") catch {};
+                    norm_args.push("0deg") catch {};
                 } else {
-                    norm_args.append(nctx.alloc, ca) catch {};
+                    norm_args.push(ca) catch {};
                 }
             }
-            out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_out, joinSlices(nctx.alloc, norm_args.items, ", ") }) catch "") catch {};
+            out.push(std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_out, joinSlices(nctx.alloc, norm_args.items, ", ") }) catch "") catch {};
         }
         return joinSlices(nctx.alloc, out.items, " ");
     }
@@ -6314,7 +6320,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "font-feature-settings")) {
         if (eqlIgnoreCase(s, "normal")) return "normal";
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (it of items) {
             const toks = splitCssTokens(nctx.alloc, trimCss(it));
             if (toks.len == 0 || toks.len > 2) return s;
@@ -6323,12 +6329,12 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 tag = escapeCssQuotedInner(nctx.alloc, decodeCssEscapes(nctx.alloc, tag[1 .. tag.len - 1]));
             }
             if (toks.len == 1) {
-                out.append(nctx.alloc, tag) catch {};
+                out.push(tag) catch {};
             } else {
                 const vl = toLowerAlloc(nctx.alloc, toks[1]);
-                if (std.mem.eql(u8, vl, "1") || std.mem.eql(u8, vl, "on")) out.append(nctx.alloc, tag) catch {}
-                else if (std.mem.eql(u8, vl, "off")) out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} 0", .{ tag }) catch tag) catch {}
-                else out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ tag, toks[1] }) catch tag) catch {};
+                if (std.mem.eql(u8, vl, "1") || std.mem.eql(u8, vl, "on")) out.push(tag) catch {}
+                else if (std.mem.eql(u8, vl, "off")) out.push(std.fmt.allocPrint(nctx.alloc, "{s} 0", .{ tag }) catch tag) catch {}
+                else out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ tag, toks[1] }) catch tag) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -6357,27 +6363,27 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 has_track_rev = true;
             }
         }
-        let all: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (axis.len > 0) all.append(nctx.alloc, axis) catch {};
+        let all = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (axis.len > 0) all.push(axis) catch {};
         if (has_fill_rev && has_track_rev) {
             if (fill_first) {
-                all.append(nctx.alloc, "fill-reverse") catch {};
-                all.append(nctx.alloc, "track-reverse") catch {};
+                all.push("fill-reverse") catch {};
+                all.push("track-reverse") catch {};
             } else {
-                all.append(nctx.alloc, "track-reverse") catch {};
-                all.append(nctx.alloc, "fill-reverse") catch {};
+                all.push("track-reverse") catch {};
+                all.push("fill-reverse") catch {};
             }
         } else if (has_fill_rev) {
-            all.append(nctx.alloc, "fill-reverse") catch {};
+            all.push("fill-reverse") catch {};
         } else if (has_track_rev) {
-            all.append(nctx.alloc, "track-reverse") catch {};
+            all.push("track-reverse") catch {};
         }
         return joinSlices(nctx.alloc, all.items, " ");
     }
     if (std.mem.eql(u8, key, "font-variation-settings")) {
         if (eqlIgnoreCase(s, "normal")) return "normal";
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (it of items) {
             const toks = splitCssTokens(nctx.alloc, trimCss(it));
             if (toks.len != 2) return s;
@@ -6389,18 +6395,18 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             if (nv := parseFullNumber(num)) {
                 if (std.math.isFinite(nv)) num = formatJsNumber(nctx.alloc, nv);
             }
-            out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ tag, num }) catch tag) catch {};
+            out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ tag, num }) catch tag) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "font-variant-alternates")) {
         const order: [7][]const u8 = [ "stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation" ];
         const raw_toks = splitCssTokens(nctx.alloc, s);
-        let fva_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let fva_list = ManagedVec<[]const u8>.init(nctx.alloc);
         let idx: usize = 0;
         while (idx < raw_toks.len) : (idx += 1) {
             const v = if (isPureAlphaHyphen(raw_toks[idx])) toLowerAlloc(nctx.alloc, raw_toks[idx]) else raw_toks[idx];
-            fva_list.append(nctx.alloc, v) catch {};
+            fva_list.push(v) catch {};
         }
         let i: usize = 0;
         while (i < fva_list.items.len) : (i += 1) {
@@ -6420,14 +6426,14 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "background-clip")) {
         const layers = splitTopLevelComma(nctx.alloc, toLowerAlloc(nctx.alloc, s));
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = splitCssTokens(nctx.alloc, trimCss(layers[li]));
             if (p.len == 2 && ((std.mem.eql(u8, p[0], "border-area") && std.mem.eql(u8, p[1], "text")) || (std.mem.eql(u8, p[0], "text") && std.mem.eql(u8, p[1], "border-area")))) {
-                out.append(nctx.alloc, "border-area text") catch {};
+                out.push("border-area text") catch {};
             } else {
-                out.append(nctx.alloc, joinSlices(nctx.alloc, p, " ")) catch {};
+                out.push(joinSlices(nctx.alloc, p, " ")) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -6435,7 +6441,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (isTwoSideProp(key)) {
         const is_len_prop = !startsWithIgnoreCase(key, "overflow") && !startsWithIgnoreCase(key, "place-");
         const parts = normLenTokens(nctx.alloc, s, is_len_prop);
-        if (parts.len == 2 && std.mem.eql(u8, parts[0], parts[1])) return nctx.alloc.dupe(u8, parts[0]) catch "";
+        if (parts.len == 2 && std.mem.eql(u8, parts[0], parts[1])) return unsafe { nctx.alloc.dupe(u8, parts[0]) } catch "";
         return joinSlices(nctx.alloc, parts, " ");
     }
     if (std.mem.eql(u8, key, "margin") || std.mem.eql(u8, key, "padding") || std.mem.eql(u8, key, "inset") || std.mem.eql(u8, key, "border-width")) {
@@ -6449,10 +6455,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         const p_low = toLowerAlloc(nctx.alloc, s);
         const p = splitCssTokens(nctx.alloc, p_low);
         let has_fill = false;
-        let nums: std.ArrayListUnmanaged([]const u8) = .empty;
+        let nums = ManagedVec<[]const u8>.init(nctx.alloc);
         for (t of p) {
             if (std.mem.eql(u8, t, "fill")) has_fill = true
-            else nums.append(nctx.alloc, t) catch {};
+            else nums.push(t) catch {};
         }
         const col_str = collapse4Join(nctx.alloc, nums.items);
         if (!has_fill) return col_str;
@@ -6461,9 +6467,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "border-image-outset") || std.mem.eql(u8, key, "border-image-width") || std.mem.eql(u8, key, "mask-border-outset") || std.mem.eql(u8, key, "mask-border-width")) {
         const raw_bi_low = toLowerAlloc(nctx.alloc, s);
         const raw_bi = splitCssTokens(nctx.alloc, raw_bi_low);
-        let bi_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let bi_list = ManagedVec<[]const u8>.init(nctx.alloc);
         for (pt of raw_bi) {
-            bi_list.append(nctx.alloc, if (startsWithIgnoreCase(pt, "calc(")) canonicalizeCalcToken(nctx.alloc, pt) else pt) catch {};
+            bi_list.push(if (startsWithIgnoreCase(pt, "calc(")) canonicalizeCalcToken(nctx.alloc, pt) else pt) catch {};
         }
         return collapse4Join(nctx.alloc, bi_list.items);
     }
@@ -6494,8 +6500,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         if (parts.len == 2) {
             const p0 = toLowerAlloc(nctx.alloc, parts[0]);
             const p1 = toLowerAlloc(nctx.alloc, parts[1]);
-            if (std.mem.eql(u8, p0, "z")) return nctx.alloc.dupe(u8, parts[1]) catch "";
-            if (std.mem.eql(u8, p1, "z")) return nctx.alloc.dupe(u8, parts[0]) catch "";
+            if (std.mem.eql(u8, p0, "z")) return unsafe { nctx.alloc.dupe(u8, parts[1]) } catch "";
+            if (std.mem.eql(u8, p1, "z")) return unsafe { nctx.alloc.dupe(u8, parts[0]) } catch "";
             if (std.mem.eql(u8, p1, "x") || std.mem.eql(u8, p1, "y")) {
                 return std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ p1, parts[0] }) catch s;
             }
@@ -6533,18 +6539,18 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "border-radius") || std.mem.eql(u8, key, "-webkit-border-radius")) {
         if (si := indexOfChar(s, '/')) {
             const raw_pl = splitCssTokens(nctx.alloc, s[0..si]);
-            let pl_list: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (pt of raw_pl) pl_list.append(nctx.alloc, if (isZeroToken(pt)) "0px" else pt) catch {};
+            let pl_list = ManagedVec<[]const u8>.init(nctx.alloc);
+            for (pt of raw_pl) pl_list.push(if (isZeroToken(pt)) "0px" else pt) catch {};
             const raw_pr = splitCssTokens(nctx.alloc, s[si + 1 ..]);
-            let pr_list: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (pt of raw_pr) pr_list.append(nctx.alloc, if (isZeroToken(pt)) "0px" else pt) catch {};
+            let pr_list = ManagedVec<[]const u8>.init(nctx.alloc);
+            for (pt of raw_pr) pr_list.push(if (isZeroToken(pt)) "0px" else pt) catch {};
             const l = collapse4Join(nctx.alloc, pl_list.items);
             const r = collapse4Join(nctx.alloc, pr_list.items);
             return if (std.mem.eql(u8, l, r)) l else (std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ l, r }) catch l);
         }
         const raw_br = splitCssTokens(nctx.alloc, s);
-        let br_list: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (pt of raw_br) br_list.append(nctx.alloc, if (isZeroToken(pt)) "0px" else pt) catch {};
+        let br_list = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (pt of raw_br) br_list.push(if (isZeroToken(pt)) "0px" else pt) catch {};
         return collapse4Join(nctx.alloc, br_list.items);
     }
     if (std.mem.eql(u8, key, "flex-flow")) {
@@ -6591,20 +6597,20 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "flex")) {
         const raw_parts = splitCssTokens(nctx.alloc, s);
-        let plist: std.ArrayListUnmanaged([]const u8) = .empty;
+        let plist = ManagedVec<[]const u8>.init(nctx.alloc);
         for (pt of raw_parts) {
             if (startsWithIgnoreCase(pt, "calc(") && pt[pt.len - 1] == ')') {
                 const reordered = reorderSignMulInCalc(nctx.alloc, pt);
                 const inn = trimCss(reordered[5 .. reordered.len - 1]);
                 if (v := evalSimpleArith(inn)) {
                     if (std.math.isFinite(v)) {
-                        plist.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch reordered) catch {};
+                        plist.push(std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch reordered) catch {};
                         continue;
                     }
                 }
-                plist.append(nctx.alloc, reordered) catch {};
+                plist.push(reordered) catch {};
             } else {
-                plist.append(nctx.alloc, pt) catch {};
+                plist.push(pt) catch {};
             }
         }
         const parts = plist.items;
@@ -6625,7 +6631,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         let grow: []const u8 = "1";
         let shrink: []const u8 = "1";
         let basis: []const u8 = "0%";
-        let nums: std.ArrayListUnmanaged([]const u8) = .empty;
+        let nums = ManagedVec<[]const u8>.init(nctx.alloc);
         let b_raw: []const u8 = "";
         for (pt of parts) {
             let is_flex_num = (pt.len > 0 && pt[0] != '-' && parseFullNumber(pt) != null);
@@ -6634,10 +6640,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             }
             if (is_flex_num && nums.items.len < 2) {
                 if (isCalcMinMaxClampPrefix(pt)) {
-                    nums.append(nctx.alloc, pt) catch {};
+                    nums.push(pt) catch {};
                 } else {
                     const nv = parseFullNumber(pt) ?? 0.0;
-                    nums.append(nctx.alloc, formatJsNumber(nctx.alloc, nv)) catch {};
+                    nums.push(formatJsNumber(nctx.alloc, nv)) catch {};
                 }
             } else {
                 b_raw = pt;
@@ -6660,16 +6666,17 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             else if (std.mem.eql(u8, pl, "each-line")) each = true
             else len_v = if (isCalcLikePrefix(parts[pi])) canonicalizeCalcToken(nctx.alloc, parts[pi]) else normZeroPx(parts[pi]);
         }
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        out.appendSlice(nctx.alloc, len_v) catch {};
-        if (hang) out.appendSlice(nctx.alloc, " hanging") catch {};
-        if (each) out.appendSlice(nctx.alloc, " each-line") catch {};
-        return out.items;
+        let out = OwnedBytes.init(nctx.alloc);
+        out.appendSlice(len_v) catch {};
+        if (hang) out.appendSlice(" hanging") catch {};
+        if (each) out.appendSlice(" each-line") catch {};
+        const owned = out.toOwnedSlice() catch return raw;
+        return owned;
     }
     if (std.mem.eql(u8, key, "text-decoration")) {
         const parts = splitCssTokens(nctx.alloc, s);
         const line_order: [4][]const u8 = [ "underline", "overline", "line-through", "blink" ];
-        let lines: std.ArrayListUnmanaged([]const u8) = .empty;
+        let lines = ManagedVec<[]const u8>.init(nctx.alloc);
         let st: []const u8 = "";
         let th: []const u8 = "";
         let col: []const u8 = "";
@@ -6679,7 +6686,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             if (std.mem.eql(u8, tl, "none")) continue;
             if (std.mem.eql(u8, tl, "spelling-error") || std.mem.eql(u8, tl, "grammar-error") ||
                 std.mem.eql(u8, tl, "underline") || std.mem.eql(u8, tl, "overline") || std.mem.eql(u8, tl, "line-through") || std.mem.eql(u8, tl, "blink")) {
-                lines.append(nctx.alloc, tl) catch {};
+                lines.push(tl) catch {};
             } else if (std.mem.eql(u8, tl, "solid") || std.mem.eql(u8, tl, "double") || std.mem.eql(u8, tl, "dotted") || std.mem.eql(u8, tl, "dashed") || std.mem.eql(u8, tl, "wavy")) {
                 st = tl;
             } else if (std.mem.eql(u8, tl, "auto") || std.mem.eql(u8, tl, "from-font") || startsWithNumOrDot(tl) || isCalcMinMaxClampPrefix(tl)) {
@@ -6725,22 +6732,22 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "color-scheme")) {
         const toks = splitCssTokens(nctx.alloc, s);
         if (toks.len == 1 && eqlIgnoreCase(toks[0], "normal")) return "normal";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         if (toks.len > 1 && eqlIgnoreCase(toks[0], "only")) {
-            for (tk of toks[1..]) out.append(nctx.alloc, if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
-            out.append(nctx.alloc, "only") catch {};
+            for (tk of toks[1..]) out.push(if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
+            out.push("only") catch {};
         } else if (toks.len > 1 && eqlIgnoreCase(toks[toks.len - 1], "only")) {
-            for (tk of toks[0 .. toks.len - 1]) out.append(nctx.alloc, if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
-            out.append(nctx.alloc, "only") catch {};
+            for (tk of toks[0 .. toks.len - 1]) out.push(if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
+            out.push("only") catch {};
         } else {
-            for (tk of toks) out.append(nctx.alloc, if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
+            for (tk of toks) out.push(if (eqlIgnoreCase(tk, "light") || eqlIgnoreCase(tk, "dark")) toLowerAlloc(nctx.alloc, tk) else tk) catch {};
         }
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "mask-position")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (l of layers) out.append(nctx.alloc, normalizePositionLayer(nctx.alloc, trimCss(l), false)) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (l of layers) out.push(normalizePositionLayer(nctx.alloc, trimCss(l), false)) catch {};
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "initial-letter")) {
@@ -6804,10 +6811,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "border-shape")) {
         if (eqlIgnoreCase(s, "none")) return "none";
         const toks = splitCssTokens(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (t of toks) {
-            if (matchShapeFnPrefix(t) != null) out.append(nctx.alloc, normalizeBasicShapeTok(nctx.alloc, t)) catch {}
-            else out.append(nctx.alloc, toLowerAlloc(nctx.alloc, t)) catch {};
+            if (matchShapeFnPrefix(t) != null) out.push(normalizeBasicShapeTok(nctx.alloc, t)) catch {}
+            else out.push(toLowerAlloc(nctx.alloc, t)) catch {};
         }
         return joinSlices(nctx.alloc, out.items, " ");
     }
@@ -6828,7 +6835,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             while (rti < r_toks.len) : (rti += 1) {
                 if (eqlIgnoreCase(r_toks[rti], "at")) { at_idx = rti; break; }
             }
-            let main_ray: std.ArrayListUnmanaged([]const u8) = .empty;
+            let main_ray = ManagedVec<[]const u8>.init(nctx.alloc);
             let pos_ray: []const []const u8 = EMPTY_STR_LIST[0..0];
             if (ai := at_idx) {
                 let pos_end = r_toks.len;
@@ -6838,10 +6845,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                     else break;
                 }
                 pos_ray = r_toks[ai + 1 .. pos_end];
-                for (rt of r_toks[0..ai]) main_ray.append(nctx.alloc, rt) catch {};
-                for (rt of r_toks[pos_end..]) main_ray.append(nctx.alloc, rt) catch {};
+                for (rt of r_toks[0..ai]) main_ray.push(rt) catch {};
+                for (rt of r_toks[pos_end..]) main_ray.push(rt) catch {};
             } else {
-                for (rt of r_toks) main_ray.append(nctx.alloc, rt) catch {};
+                for (rt of r_toks) main_ray.push(rt) catch {};
             }
             let ang: []const u8 = "";
             let sz: []const u8 = "";
@@ -6872,21 +6879,21 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "border-spacing")) {
         const parts = normLenTokens(nctx.alloc, s, true);
-        if (parts.len == 2 && std.mem.eql(u8, parts[0], parts[1])) return nctx.alloc.dupe(u8, parts[0]) catch "";
+        if (parts.len == 2 && std.mem.eql(u8, parts[0], parts[1])) return unsafe { nctx.alloc.dupe(u8, parts[0]) } catch "";
         return joinSlices(nctx.alloc, parts, " ");
     }
     if (std.mem.eql(u8, key, "background-size") || std.mem.eql(u8, key, "mask-size")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = normLenTokens(nctx.alloc, trimCss(layers[li]), true);
             if (p.len == 2 && eqlIgnoreCase(p[0], "auto") && eqlIgnoreCase(p[1], "auto")) {
-                out.append(nctx.alloc, p[0]) catch {};
+                out.push(p[0]) catch {};
             } else if (p.len == 1 && !eqlIgnoreCase(p[0], "auto") && !eqlIgnoreCase(p[0], "contain") && !eqlIgnoreCase(p[0], "cover") && !isCssWideKeyword(p[0])) {
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} auto", .{ p[0] }) catch p[0]) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "{s} auto", .{ p[0] }) catch p[0]) catch {};
             } else {
-                out.append(nctx.alloc, joinSlices(nctx.alloc, p, " ")) catch {};
+                out.push(joinSlices(nctx.alloc, p, " ")) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -6901,33 +6908,33 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 if (eqlIgnoreCase(seg0[si], "fill")) { fill_idx = si; break; }
             }
             if (fi := fill_idx) {
-                let reordered: std.ArrayListUnmanaged([]const u8) = .empty;
+                let reordered = ManagedVec<[]const u8>.init(nctx.alloc);
                 let sj: usize = 0;
                 while (sj < seg0.len) : (sj += 1) {
-                    if (sj != fi) reordered.append(nctx.alloc, seg0[sj]) catch {};
+                    if (sj != fi) reordered.push(seg0[sj]) catch {};
                 }
-                reordered.append(nctx.alloc, "fill") catch {};
-                let new_slashes: std.ArrayListUnmanaged([]const u8) = .empty;
-                new_slashes.append(nctx.alloc, joinSlices(nctx.alloc, reordered.items, " ")) catch {};
+                reordered.push("fill") catch {};
+                let new_slashes = ManagedVec<[]const u8>.init(nctx.alloc);
+                new_slashes.push(joinSlices(nctx.alloc, reordered.items, " ")) catch {};
                 let nsi: usize = 1;
-                while (nsi < slashes.len) : (nsi += 1) new_slashes.append(nctx.alloc, slashes[nsi]) catch {};
+                while (nsi < slashes.len) : (nsi += 1) new_slashes.push(slashes[nsi]) catch {};
                 return joinSlices(nctx.alloc, new_slashes.items, " / ");
             }
         }
     }
     if (std.mem.eql(u8, key, "background-repeat") || std.mem.eql(u8, key, "mask-repeat")) {
         const layers = splitTopLevelComma(nctx.alloc, toLowerAlloc(nctx.alloc, s));
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = splitCssTokens(nctx.alloc, trimCss(layers[li]));
             if (p.len == 2) {
-                if (std.mem.eql(u8, p[0], "repeat") && std.mem.eql(u8, p[1], "no-repeat")) out.append(nctx.alloc, "repeat-x") catch {}
-                else if (std.mem.eql(u8, p[0], "no-repeat") && std.mem.eql(u8, p[1], "repeat")) out.append(nctx.alloc, "repeat-y") catch {}
-                else if (std.mem.eql(u8, p[0], p[1])) out.append(nctx.alloc, p[0]) catch {}
-                else out.append(nctx.alloc, joinSlices(nctx.alloc, p, " ")) catch {};
+                if (std.mem.eql(u8, p[0], "repeat") && std.mem.eql(u8, p[1], "no-repeat")) out.push("repeat-x") catch {}
+                else if (std.mem.eql(u8, p[0], "no-repeat") && std.mem.eql(u8, p[1], "repeat")) out.push("repeat-y") catch {}
+                else if (std.mem.eql(u8, p[0], p[1])) out.push(p[0]) catch {}
+                else out.push(joinSlices(nctx.alloc, p, " ")) catch {};
             } else {
-                out.append(nctx.alloc, joinSlices(nctx.alloc, p, " ")) catch {};
+                out.push(joinSlices(nctx.alloc, p, " ")) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -6946,22 +6953,22 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         }
     }
     if (std.mem.eql(u8, key, "aspect-ratio")) {
-        let spaced: std.ArrayListUnmanaged(u8) = .empty;
+        let spaced = OwnedBytes.init(nctx.alloc);
         for (ch of s) {
-            if (ch == '/') spaced.appendSlice(nctx.alloc, " / ") catch {}
-            else spaced.append(nctx.alloc, std.ascii.toLower(ch)) catch {};
+            if (ch == '/') spaced.appendSlice(" / ") catch {}
+            else spaced.appendByte(std.ascii.toLower(ch)) catch {};
         }
         const p = splitCssTokens(nctx.alloc, spaced.items);
         if (p.len == 1 && std.mem.eql(u8, p[0], "auto")) return "auto";
         let has_auto = false;
-        let rem: std.ArrayListUnmanaged([]const u8) = .empty;
+        let rem = ManagedVec<[]const u8>.init(nctx.alloc);
         for (t of p) {
             if (std.mem.eql(u8, t, "auto")) has_auto = true
-            else rem.append(nctx.alloc, t) catch {};
+            else rem.push(t) catch {};
         }
         if (rem.items.len == 1) {
-            rem.append(nctx.alloc, "/") catch {};
-            rem.append(nctx.alloc, "1") catch {};
+            rem.push("/") catch {};
+            rem.push("1") catch {};
         }
         const out_s = joinSlices(nctx.alloc, rem.items, " ");
         return if (has_auto) (std.fmt.allocPrint(nctx.alloc, "auto {s}", .{ out_s }) catch out_s) else out_s;
@@ -7012,60 +7019,60 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "filter") || std.mem.eql(u8, key, "backdrop-filter")) {
         if (eqlIgnoreCase(s, "none")) return "none";
         const toks = splitCssTokens(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (tk of toks) {
             const open_opt = indexOfChar(tk, '(');
-            if (open_opt == null || tk[tk.len - 1] != ')') { out.append(nctx.alloc, tk) catch {}; continue; }
+            if (open_opt == null || tk[tk.len - 1] != ')') { out.push(tk) catch {}; continue; }
             const open = open_opt.?;
             const fn_name = toLowerAlloc(nctx.alloc, tk[0..open]);
             const body = trimCss(tk[open + 1 .. tk.len - 1]);
             if (std.mem.eql(u8, fn_name, "url")) {
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "url({s})", .{ body }) catch "") catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "url({s})", .{ body }) catch "") catch {};
                 continue;
             }
             const args = if (body.len > 0) splitCssTokens(nctx.alloc, body) else EMPTY_STR_LIST[0..0];
             if (std.mem.eql(u8, fn_name, "blur")) {
-                let na: std.ArrayListUnmanaged([]const u8) = .empty;
-                for (a of args) na.append(nctx.alloc, normZeroPx(a)) catch {};
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "blur({s})", .{ joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
+                let na = ManagedVec<[]const u8>.init(nctx.alloc);
+                for (a of args) na.push(normZeroPx(a)) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "blur({s})", .{ joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
             } else if (std.mem.eql(u8, fn_name, "hue-rotate")) {
-                let na: std.ArrayListUnmanaged([]const u8) = .empty;
-                for (a of args) na.append(nctx.alloc, normZeroDeg(a)) catch {};
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "hue-rotate({s})", .{ joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
+                let na = ManagedVec<[]const u8>.init(nctx.alloc);
+                for (a of args) na.push(normZeroDeg(a)) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "hue-rotate({s})", .{ joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
             } else if (std.mem.eql(u8, fn_name, "drop-shadow")) {
-                let cols: std.ArrayListUnmanaged([]const u8) = .empty;
-                let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+                let cols = ManagedVec<[]const u8>.init(nctx.alloc);
+                let lens = ManagedVec<[]const u8>.init(nctx.alloc);
                 for (a of args) {
-                    if (isZeroToken(a)) lens.append(nctx.alloc, "0px") catch {}
-                    else if (startsWithNumOrDot(a) || isCalcMinMaxClampPrefix(a)) lens.append(nctx.alloc, a) catch {}
+                    if (isZeroToken(a)) lens.push("0px") catch {}
+                    else if (startsWithNumOrDot(a) || isCalcMinMaxClampPrefix(a)) lens.push(a) catch {}
                     else if (a[0] == '#' || startsWithIgnoreCase(a, "rgb(") || startsWithIgnoreCase(a, "rgba(") || startsWithIgnoreCase(a, "hsl(") || startsWithIgnoreCase(a, "hsla(")) {
-                        cols.append(nctx.alloc, normalizeSingleColor(nctx, a)) catch {};
+                        cols.push(normalizeSingleColor(nctx, a)) catch {};
                     } else {
-                        cols.append(nctx.alloc, toLowerAlloc(nctx.alloc, a)) catch {};
+                        cols.push(toLowerAlloc(nctx.alloc, a)) catch {};
                     }
                 }
-                for (l of lens.items) cols.append(nctx.alloc, l) catch {};
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "drop-shadow({s})", .{ joinSlices(nctx.alloc, cols.items, " ") }) catch "") catch {};
+                for (l of lens.items) cols.push(l) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "drop-shadow({s})", .{ joinSlices(nctx.alloc, cols.items, " ") }) catch "") catch {};
             } else if (std.mem.eql(u8, fn_name, "grayscale") || std.mem.eql(u8, fn_name, "invert") || std.mem.eql(u8, fn_name, "opacity") || std.mem.eql(u8, fn_name, "sepia")) {
-                let na: std.ArrayListUnmanaged([]const u8) = .empty;
+                let na = ManagedVec<[]const u8>.init(nctx.alloc);
                 for (a of args) {
                     const is_pct = a.len > 0 && a[a.len - 1] == '%';
                     const num_s = if (is_pct) a[0 .. a.len - 1] else a;
                     if (v := parseFullNumber(num_s)) {
                         if (is_pct) {
                             const cv = @min(100.0, @max(0.0, v));
-                            na.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s}%", .{ formatJsNumber(nctx.alloc, cv) }) catch a) catch {};
+                            na.push(std.fmt.allocPrint(nctx.alloc, "{s}%", .{ formatJsNumber(nctx.alloc, cv) }) catch a) catch {};
                         } else {
                             const cv = @min(1.0, @max(0.0, v));
-                            na.append(nctx.alloc, formatJsNumber(nctx.alloc, cv)) catch {};
+                            na.push(formatJsNumber(nctx.alloc, cv)) catch {};
                         }
                     } else {
-                        na.append(nctx.alloc, a) catch {};
+                        na.push(a) catch {};
                     }
                 }
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, na.items, " ") }) catch "") catch {};
             } else {
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, args, " ") }) catch "") catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, args, " ") }) catch "") catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, " ");
@@ -7087,11 +7094,11 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             if (ns := parseNormalizeImageSet(nctx, s)) return ns;
         }
         const toks = splitCssTokens(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (tk of toks) {
             const is_c = startsWithIgnoreCase(tk, "counter(") && tk[tk.len - 1] == ')';
             const is_cs = startsWithIgnoreCase(tk, "counters(") && tk[tk.len - 1] == ')';
-            if (!is_c && !is_cs) { out.append(nctx.alloc, tk) catch {}; continue; }
+            if (!is_c && !is_cs) { out.push(tk) catch {}; continue; }
             const open = indexOfChar(tk, '(').?;
             const fn_name = if (is_cs) "counters" else "counter";
             const parts = splitTopLevelComma(nctx.alloc, tk[open + 1 .. tk.len - 1]);
@@ -7104,8 +7111,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         ns = std.fmt.allocPrint(nctx.alloc, "symbols({s}", .{ trimCss(body[8..]) }) catch ns;
                     }
                 }
-                if (ns.len > 0) out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "counter({s}, {s})", .{ parts[0], ns }) catch "") catch {}
-                else out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "counter({s})", .{ parts[0] }) catch "") catch {};
+                if (ns.len > 0) out.push(std.fmt.allocPrint(nctx.alloc, "counter({s}, {s})", .{ parts[0], ns }) catch "") catch {}
+                else out.push(std.fmt.allocPrint(nctx.alloc, "counter({s})", .{ parts[0] }) catch "") catch {};
             } else if (is_cs && parts.len == 3) {
                 let ns = parts[2];
                 if (eqlIgnoreCase(ns, "decimal")) ns = ""
@@ -7115,10 +7122,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         ns = std.fmt.allocPrint(nctx.alloc, "symbols({s}", .{ trimCss(body[8..]) }) catch ns;
                     }
                 }
-                if (ns.len > 0) out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "counters({s}, {s}, {s})", .{ parts[0], parts[1], ns }) catch "") catch {}
-                else out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "counters({s}, {s})", .{ parts[0], parts[1] }) catch "") catch {};
+                if (ns.len > 0) out.push(std.fmt.allocPrint(nctx.alloc, "counters({s}, {s}, {s})", .{ parts[0], parts[1], ns }) catch "") catch {}
+                else out.push(std.fmt.allocPrint(nctx.alloc, "counters({s}, {s})", .{ parts[0], parts[1] }) catch "") catch {};
             } else {
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, parts, ", ") }) catch "") catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "{s}({s})", .{ fn_name, joinSlices(nctx.alloc, parts, ", ") }) catch "") catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, " ");
@@ -7135,10 +7142,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             else if (std.mem.eql(u8, t, "full-width")) fw = true
             else if (std.mem.eql(u8, t, "full-size-kana")) fsk = true;
         }
-        let tt_out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (c.len > 0) tt_out.append(nctx.alloc, c) catch {};
-        if (fw) tt_out.append(nctx.alloc, "full-width") catch {};
-        if (fsk) tt_out.append(nctx.alloc, "full-size-kana") catch {};
+        let tt_out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (c.len > 0) tt_out.push(c) catch {};
+        if (fw) tt_out.push("full-width") catch {};
+        if (fsk) tt_out.push("full-size-kana") catch {};
         return joinSlices(nctx.alloc, tt_out.items, " ");
     }
     if (std.mem.eql(u8, key, "white-space")) {
@@ -7215,13 +7222,13 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "grid-template-areas")) {
         if (eqlIgnoreCase(s, "none")) return "none";
-        let rows_list: std.ArrayListUnmanaged([][]const u8) = .empty;
+        let rows_list = ManagedVec<[][]const u8>.init(nctx.alloc);
         if (!parseGridTemplateAreasRows(nctx.alloc, s, &rows_list)) return "none";
         const rows = rows_list.items;
         if (rows.len == 0) return "none";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (cells of rows) {
-            out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ joinSlices(nctx.alloc, cells, " ") }) catch "") catch {};
+            out.push(std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ joinSlices(nctx.alloc, cells, " ") }) catch "") catch {};
         }
         return joinSlices(nctx.alloc, out.items, " ");
     }
@@ -7230,7 +7237,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         const trimmed_res = trimCss(res);
         const is_subgrid = trimmed_res.len >= 7 && startsWithIgnoreCase(trimmed_res, "subgrid") && (trimmed_res.len == 7 || isCssWs(trimmed_res[7]));
         if (!is_subgrid && indexOfChar(res, '[') != null) {
-            let cleaned: std.ArrayListUnmanaged(u8) = .empty;
+            let cleaned = OwnedBytes.init(nctx.alloc);
             let ci: usize = 0;
             while (ci < res.len) {
                 if (res[ci] == '[') {
@@ -7241,7 +7248,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         continue;
                     }
                 }
-                cleaned.append(nctx.alloc, res[ci]) catch {};
+                cleaned.appendByte(res[ci]) catch {};
                 ci += 1;
             }
             res = joinSlices(nctx.alloc, splitCssTokens(nctx.alloc, cleaned.items), " ");
@@ -7283,7 +7290,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "animation")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = splitCssTokens(nctx.alloc, layers[li]);
@@ -7319,27 +7326,27 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             }
             let items: [8][]const u8 = [du, tf, dl, it, dr, fl, pl, nm];
             const res = joinNonEmpty(nctx.alloc, items[0..], " ");
-            out.append(nctx.alloc, if (res.len > 0) res else "none") catch {};
+            out.push(if (res.len > 0) res else "none") catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "animation-name")) {
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let ii: usize = 0;
         while (ii < items.len) : (ii += 1) {
             if (items[ii].len >= 2 && ((items[ii][0] == '"' && items[ii][items[ii].len - 1] == '"') || (items[ii][0] == '\'' && items[ii][items[ii].len - 1] == '\''))) {
                 const inner = decodeCssEscapes(nctx.alloc, items[ii][1 .. items[ii].len - 1]);
                 if (eqlIgnoreCase(inner, "none") || isCssWideKeyword(inner) || eqlIgnoreCase(inner, "default")) {
-                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ inner }) catch items[ii]) catch {};
+                    out.push(std.fmt.allocPrint(nctx.alloc, "\"{s}\"", .{ inner }) catch items[ii]) catch {};
                 } else {
-                    out.append(nctx.alloc, escAnimIdent(nctx.alloc, inner)) catch {};
+                    out.push(escAnimIdent(nctx.alloc, inner)) catch {};
                 }
             } else if (eqlIgnoreCase(items[ii], "none")) {
-                out.append(nctx.alloc, "none") catch {};
+                out.push("none") catch {};
             } else {
                 const unesc = decodeCssEscapes(nctx.alloc, items[ii]);
-                out.append(nctx.alloc, escAnimIdent(nctx.alloc, unesc)) catch {};
+                out.push(escAnimIdent(nctx.alloc, unesc)) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -7347,16 +7354,16 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "animation-range-start") || std.mem.eql(u8, key, "animation-range-end")) {
         const is_end = std.mem.eql(u8, key, "animation-range-end");
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let ii: usize = 0;
         while (ii < items.len) : (ii += 1) {
             const toks = splitCssTokens(nctx.alloc, items[ii]);
             if (toks.len == 1) {
                 const tl = toLowerAlloc(nctx.alloc, toks[0]);
                 if (std.mem.eql(u8, tl, "normal") || std.mem.eql(u8, tl, "cover") || std.mem.eql(u8, tl, "contain") || std.mem.eql(u8, tl, "entry") || std.mem.eql(u8, tl, "exit") || std.mem.eql(u8, tl, "entry-crossing") || std.mem.eql(u8, tl, "exit-crossing")) {
-                    out.append(nctx.alloc, tl) catch {};
+                    out.push(tl) catch {};
                 } else {
-                    out.append(nctx.alloc, if (isZeroDecimalToken(toks[0])) "0px" else canonicalizeCalcToken(nctx.alloc, toks[0])) catch {};
+                    out.push(if (isZeroDecimalToken(toks[0])) "0px" else canonicalizeCalcToken(nctx.alloc, toks[0])) catch {};
                 }
             } else if (toks.len == 2) {
                 const name = toLowerAlloc(nctx.alloc, toks[0]);
@@ -7367,23 +7374,23 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         is_def_pct = if (is_end) (pv == 100.0) else (pv == 0.0);
                     }
                 }
-                if (is_def_pct) out.append(nctx.alloc, name) catch {}
-                else out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ name, off }) catch items[ii]) catch {};
+                if (is_def_pct) out.push(name) catch {}
+                else out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ name, off }) catch items[ii]) catch {};
             } else {
-                out.append(nctx.alloc, items[ii]) catch {};
+                out.push(items[ii]) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "transition-timing-function") || std.mem.eql(u8, key, "animation-timing-function")) {
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let ii: usize = 0;
         while (ii < items.len) : (ii += 1) {
             const p = trimCss(items[ii]);
             const pl = toLowerAlloc(nctx.alloc, p);
-            if (std.mem.eql(u8, pl, "step-start")) { out.append(nctx.alloc, "steps(1, start)") catch {}; continue; }
-            if (std.mem.eql(u8, pl, "step-end")) { out.append(nctx.alloc, "steps(1)") catch {}; continue; }
+            if (std.mem.eql(u8, pl, "step-start")) { out.push("steps(1, start)") catch {}; continue; }
+            if (std.mem.eql(u8, pl, "step-end")) { out.push("steps(1)") catch {}; continue; }
             if (startsWithIgnoreCase(pl, "steps(") && pl[pl.len - 1] == ')') {
                 const args = splitTopLevelComma(nctx.alloc, p[6 .. p.len - 1]);
                 if (args.len >= 1 && args.len <= 2) {
@@ -7395,9 +7402,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                     }
                     const pos = if (args.len == 2) toLowerAlloc(nctx.alloc, trimCss(args[1])) else "";
                     if (pos.len == 0 || std.mem.eql(u8, pos, "end") || std.mem.eql(u8, pos, "jump-end")) {
-                        out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "steps({s})", .{ n_arg }) catch p) catch {};
+                        out.push(std.fmt.allocPrint(nctx.alloc, "steps({s})", .{ n_arg }) catch p) catch {};
                     } else {
-                        out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "steps({s}, {s})", .{ n_arg, pos }) catch p) catch {};
+                        out.push(std.fmt.allocPrint(nctx.alloc, "steps({s}, {s})", .{ n_arg, pos }) catch p) catch {};
                     }
                     continue;
                 }
@@ -7413,17 +7420,17 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         else if (nv := parseFullNumber(ta)) na[idx] = formatJsNumber(nctx.alloc, nv)
                         else na[idx] = ta;
                     }
-                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "cubic-bezier({s})", .{ joinSlices(nctx.alloc, na[0..], ", ") }) catch p) catch {};
+                    out.push(std.fmt.allocPrint(nctx.alloc, "cubic-bezier({s})", .{ joinSlices(nctx.alloc, na[0..], ", ") }) catch p) catch {};
                     continue;
                 }
             }
             if (startsWithIgnoreCase(pl, "linear(") && pl[pl.len - 1] == ')') {
                 const stops = splitTopLevelComma(nctx.alloc, trimCss(p[7 .. p.len - 1]));
                 let has_zero_div = false;
-                let norm_stops: std.ArrayListUnmanaged([]const u8) = .empty;
+                let norm_stops = ManagedVec<[]const u8>.init(nctx.alloc);
                 for (st of stops) {
                     const toks = splitCssTokens(nctx.alloc, st);
-                    let nt: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let nt = ManagedVec<[]const u8>.init(nctx.alloc);
                     let idx: usize = 0;
                     while (idx < toks.len) : (idx += 1) {
                         const tk = toks[idx];
@@ -7433,42 +7440,42 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                                 if (v := evalSimpleArith(inn)) {
                                     if (!std.math.isFinite(v)) {
                                         has_zero_div = true;
-                                        nt.append(nctx.alloc, "0") catch {};
+                                        nt.push("0") catch {};
                                         continue;
                                     }
                                 }
-                                nt.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, tk)) catch {};
+                                nt.push(canonicalizeCalcToken(nctx.alloc, tk)) catch {};
                             } else if (nv := parseFullNumber(tk)) {
-                                nt.append(nctx.alloc, formatJsNumber(nctx.alloc, nv)) catch {};
+                                nt.push(formatJsNumber(nctx.alloc, nv)) catch {};
                             } else {
-                                nt.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                                nt.push(toLowerAlloc(nctx.alloc, tk)) catch {};
                             }
                         } else {
-                            nt.append(nctx.alloc, toLowerAlloc(nctx.alloc, tk)) catch {};
+                            nt.push(toLowerAlloc(nctx.alloc, tk)) catch {};
                         }
                     }
-                    norm_stops.append(nctx.alloc, joinSlices(nctx.alloc, nt.items, " ")) catch {};
+                    norm_stops.push(joinSlices(nctx.alloc, nt.items, " ")) catch {};
                 }
                 if (has_zero_div && norm_stops.items.len == 2 && std.mem.eql(u8, norm_stops.items[0], "0") && std.mem.eql(u8, norm_stops.items[1], "1")) {
-                    out.append(nctx.alloc, "linear(0 0%, 1 100%)") catch {};
+                    out.push("linear(0 0%, 1 100%)") catch {};
                 } else {
-                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "linear({s})", .{ joinSlices(nctx.alloc, norm_stops.items, ", ") }) catch p) catch {};
+                    out.push(std.fmt.allocPrint(nctx.alloc, "linear({s})", .{ joinSlices(nctx.alloc, norm_stops.items, ", ") }) catch p) catch {};
                 }
                 continue;
             }
-            out.append(nctx.alloc, pl) catch {};
+            out.push(pl) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "transition-property")) {
         const parts = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let pi: usize = 0;
         while (pi < parts.len) : (pi += 1) {
             const t = trimCss(parts[pi]);
-            if (eqlIgnoreCase(t, "all")) out.append(nctx.alloc, "all") catch {}
-            else if (eqlIgnoreCase(t, "none")) out.append(nctx.alloc, "none") catch {}
-            else out.append(nctx.alloc, t) catch {};
+            if (eqlIgnoreCase(t, "all")) out.push("all") catch {}
+            else if (eqlIgnoreCase(t, "none")) out.push("none") catch {}
+            else out.push(t) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -7481,10 +7488,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 else if (ch == ')') bal -= 1;
             }
             if (bal > 0) {
-                let buf: std.ArrayListUnmanaged(u8) = .empty;
-                buf.appendSlice(nctx.alloc, sl) catch {};
+                let buf = OwnedBytes.init(nctx.alloc);
+                buf.appendSlice(sl) catch {};
                 let k: i32 = 0;
-                while (k < bal) : (k += 1) buf.append(nctx.alloc, ')') catch {};
+                while (k < bal) : (k += 1) buf.appendByte(')') catch {};
                 sl = buf.items;
             }
         }
@@ -7504,15 +7511,15 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "hyphenate-limit-chars")) {
         const raw_p_low = toLowerAlloc(nctx.alloc, s);
         const raw_p = splitCssTokens(nctx.alloc, raw_p_low);
-        let hlc_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let hlc_list = ManagedVec<[]const u8>.init(nctx.alloc);
         let idx: usize = 0;
         while (idx < raw_p.len) : (idx += 1) {
             const t = raw_p[idx];
-            if (std.mem.eql(u8, t, "auto")) hlc_list.append(nctx.alloc, "auto") catch {}
+            if (std.mem.eql(u8, t, "auto")) hlc_list.push("auto") catch {}
             else if (iv := std.fmt.parseInt(i64, t, 10) catch null) {
-                hlc_list.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{d}", .{ iv }) catch t) catch {};
+                hlc_list.push(std.fmt.allocPrint(nctx.alloc, "{d}", .{ iv }) catch t) catch {};
             } else {
-                hlc_list.append(nctx.alloc, t) catch {};
+                hlc_list.push(t) catch {};
             }
         }
         const hlc = hlc_list.items;
@@ -7545,10 +7552,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             else if (std.mem.eql(u8, t, "scroll-state")) has_ss = true
             else if (std.mem.eql(u8, t, "anchored")) has_anc = true;
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (sz_kw.len > 0) out.append(nctx.alloc, sz_kw) catch {};
-        if (has_ss) out.append(nctx.alloc, "scroll-state") catch {};
-        if (has_anc) out.append(nctx.alloc, "anchored") catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (sz_kw.len > 0) out.push(sz_kw) catch {};
+        if (has_ss) out.push("scroll-state") catch {};
+        if (has_anc) out.push("anchored") catch {};
         if (out.items.len > 0) return joinSlices(nctx.alloc, out.items, " ");
         return toLowerAlloc(nctx.alloc, s);
     }
@@ -7568,12 +7575,12 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             else if (std.mem.eql(u8, t, "insert")) has_ins = true
             else if (std.mem.eql(u8, t, "replace")) has_rep = true;
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (has_ia) out.append(nctx.alloc, "ideograph-alpha") catch {};
-        if (has_in) out.append(nctx.alloc, "ideograph-numeric") catch {};
-        if (has_punc) out.append(nctx.alloc, "punctuation") catch {};
-        if (has_ins) out.append(nctx.alloc, "insert") catch {}
-        else if (has_rep) out.append(nctx.alloc, "replace") catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (has_ia) out.push("ideograph-alpha") catch {};
+        if (has_in) out.push("ideograph-numeric") catch {};
+        if (has_punc) out.push("punctuation") catch {};
+        if (has_ins) out.push("insert") catch {}
+        else if (has_rep) out.push("replace") catch {};
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "text-spacing")) {
@@ -7582,20 +7589,20 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         if (p.len == 1 && (std.mem.eql(u8, p[0], "none") || std.mem.eql(u8, p[0], "auto") || std.mem.eql(u8, p[0], "normal"))) return p[0];
         if (p.len == 2 && std.mem.eql(u8, p[0], "auto") && std.mem.eql(u8, p[1], "auto")) return "auto";
         let trim_v: []const u8 = "normal";
-        let auto_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let auto_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         for (t of p) {
             if (std.mem.eql(u8, t, "space-all") || std.mem.eql(u8, t, "trim-both") || std.mem.eql(u8, t, "trim-all") || std.mem.eql(u8, t, "trim-start") || std.mem.eql(u8, t, "space-first")) {
                 trim_v = t;
             } else if (!std.mem.eql(u8, t, "normal")) {
-                auto_toks.append(nctx.alloc, t) catch {};
+                auto_toks.push(t) catch {};
             }
         }
         const auto_v = if (auto_toks.items.len > 0) normalizeCssSpecifiedValue(nctx, "text-autospace", joinSlices(nctx.alloc, auto_toks.items, " ")) else "normal";
         if (std.mem.eql(u8, trim_v, "space-all") && std.mem.eql(u8, auto_v, "no-autospace")) return "none";
         if (std.mem.eql(u8, trim_v, "auto") && std.mem.eql(u8, auto_v, "auto")) return "auto";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (!std.mem.eql(u8, trim_v, "normal")) out.append(nctx.alloc, trim_v) catch {};
-        if (!std.mem.eql(u8, auto_v, "normal")) out.append(nctx.alloc, auto_v) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (!std.mem.eql(u8, trim_v, "normal")) out.push(trim_v) catch {};
+        if (!std.mem.eql(u8, auto_v, "normal")) out.push(auto_v) catch {};
         return if (out.items.len > 0) joinSlices(nctx.alloc, out.items, " ") else "normal";
     }
     if (std.mem.eql(u8, key, "hanging-punctuation")) {
@@ -7634,10 +7641,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 ellipsis = if (eqlIgnoreCase(items[1], "ellipsis")) "" else items[1];
             }
         }
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (count.len > 0) parts.append(nctx.alloc, count) catch {};
-        if (ellipsis.len > 0) parts.append(nctx.alloc, ellipsis) catch {};
-        if (has_legacy) parts.append(nctx.alloc, "-webkit-legacy") catch {};
+        let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (count.len > 0) parts.push(count) catch {};
+        if (ellipsis.len > 0) parts.push(ellipsis) catch {};
+        if (has_legacy) parts.push("-webkit-legacy") catch {};
         return joinSlices(nctx.alloc, parts.items, " ");
     }
     if (std.mem.eql(u8, key, "max-lines")) {
@@ -7687,12 +7694,12 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             else if (std.mem.eql(u8, t, "style")) has_style = true
             else if (std.mem.eql(u8, t, "paint")) has_paint = true;
         }
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (has_size) parts.append(nctx.alloc, "size") catch {}
-        else if (has_inline_size) parts.append(nctx.alloc, "inline-size") catch {};
-        if (has_layout) parts.append(nctx.alloc, "layout") catch {};
-        if (has_style) parts.append(nctx.alloc, "style") catch {};
-        if (has_paint) parts.append(nctx.alloc, "paint") catch {};
+        let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (has_size) parts.push("size") catch {}
+        else if (has_inline_size) parts.push("inline-size") catch {};
+        if (has_layout) parts.push("layout") catch {};
+        if (has_style) parts.push("style") catch {};
+        if (has_paint) parts.push("paint") catch {};
         return if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else s;
     }
     if (std.mem.eql(u8, key, "contain-intrinsic-size")) {
@@ -7748,9 +7755,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         std.mem.eql(u8, key, "padding-block-start") || std.mem.eql(u8, key, "padding-block-end") || std.mem.eql(u8, key, "padding-inline-start") || std.mem.eql(u8, key, "padding-inline-end") ||
         std.mem.eql(u8, key, "border-block-width") || std.mem.eql(u8, key, "border-inline-width") || std.mem.eql(u8, key, "border-block-start-width") || std.mem.eql(u8, key, "border-block-end-width") || std.mem.eql(u8, key, "border-inline-start-width") || std.mem.eql(u8, key, "border-inline-end-width")) {
         const raw_toks = splitCssTokens(nctx.alloc, s);
-        let tok_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let tok_list = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
-        while (i < raw_toks.len) : (i += 1) tok_list.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, normZeroPx(raw_toks[i]))) catch {};
+        while (i < raw_toks.len) : (i += 1) tok_list.push(canonicalizeCalcToken(nctx.alloc, normZeroPx(raw_toks[i]))) catch {};
         return collapse4Join(nctx.alloc, tok_list.items);
     }
     if (std.mem.eql(u8, key, "border-block-style") || std.mem.eql(u8, key, "border-inline-style")) {
@@ -7762,12 +7769,12 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         std.mem.eql(u8, key, "border-block-start-color") || std.mem.eql(u8, key, "border-block-end-color") ||
         std.mem.eql(u8, key, "border-inline-start-color") || std.mem.eql(u8, key, "border-inline-end-color")) {
         const raw_toks = splitCssTokens(nctx.alloc, s);
-        let tok_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let tok_list = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < raw_toks.len) : (i += 1) {
             const tk = raw_toks[i];
             const v = if (tk.len > 0 && tk[0] == '#') normalizeSingleColor(nctx, tk) else toLowerAlloc(nctx.alloc, tk);
-            tok_list.append(nctx.alloc, v) catch {};
+            tok_list.push(v) catch {};
         }
         return collapse4Join(nctx.alloc, tok_list.items);
     }
@@ -7801,26 +7808,26 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "text-shadow")) {
         if (eqlIgnoreCase(s, "none")) return "none";
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const toks = splitCssTokens(nctx.alloc, layers[li]);
             let col: []const u8 = "";
-            let items: std.ArrayListUnmanaged([]const u8) = .empty;
+            let items = ManagedVec<[]const u8>.init(nctx.alloc);
             let ti: usize = 0;
             while (ti < toks.len) : (ti += 1) {
-                if (isZeroToken(toks[ti])) items.append(nctx.alloc, "0px") catch {}
-                else if (startsWithIgnoreCase(toks[ti], "calc(")) items.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, toks[ti])) catch {}
-                else if (startsWithNumOrDot(toks[ti]) && toks[ti][0] != '#') items.append(nctx.alloc, toks[ti]) catch {}
+                if (isZeroToken(toks[ti])) items.push("0px") catch {}
+                else if (startsWithIgnoreCase(toks[ti], "calc(")) items.push(canonicalizeCalcToken(nctx.alloc, toks[ti])) catch {}
+                else if (startsWithNumOrDot(toks[ti]) && toks[ti][0] != '#') items.push(toks[ti]) catch {}
                 else col = toks[ti];
             }
             if (col.len > 0) {
-                let with_col: std.ArrayListUnmanaged([]const u8) = .empty;
-                with_col.append(nctx.alloc, col) catch {};
-                for (it of items.items) with_col.append(nctx.alloc, it) catch {};
-                out.append(nctx.alloc, joinSlices(nctx.alloc, with_col.items, " ")) catch {};
+                let with_col = ManagedVec<[]const u8>.init(nctx.alloc);
+                with_col.push(col) catch {};
+                for (it of items.items) with_col.push(it) catch {};
+                out.push(joinSlices(nctx.alloc, with_col.items, " ")) catch {};
             } else {
-                out.append(nctx.alloc, joinSlices(nctx.alloc, items.items, " ")) catch {};
+                out.push(joinSlices(nctx.alloc, items.items, " ")) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -7828,37 +7835,37 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "box-shadow")) {
         if (eqlIgnoreCase(s, "none")) return "none";
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const toks = splitCssTokens(nctx.alloc, layers[li]);
             let col: []const u8 = "";
             let is_inset = false;
-            let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lens = ManagedVec<[]const u8>.init(nctx.alloc);
             let ti: usize = 0;
             while (ti < toks.len) : (ti += 1) {
                 const tl = toLowerAlloc(nctx.alloc, toks[ti]);
                 if (std.mem.eql(u8, tl, "inset")) is_inset = true
-                else if (isZeroToken(toks[ti])) lens.append(nctx.alloc, "0px") catch {}
-                else if (startsWithIgnoreCase(toks[ti], "calc(")) lens.append(nctx.alloc, canonicalizeCalcToken(nctx.alloc, toks[ti])) catch {}
-                else if (startsWithNumOrDot(toks[ti]) && toks[ti][0] != '#') lens.append(nctx.alloc, toks[ti]) catch {}
+                else if (isZeroToken(toks[ti])) lens.push("0px") catch {}
+                else if (startsWithIgnoreCase(toks[ti], "calc(")) lens.push(canonicalizeCalcToken(nctx.alloc, toks[ti])) catch {}
+                else if (startsWithNumOrDot(toks[ti]) && toks[ti][0] != '#') lens.push(toks[ti]) catch {}
                 else col = if (tl[0] == '#' || startsWithIgnoreCase(tl, "rgb(") || startsWithIgnoreCase(tl, "rgba(")) normalizeSingleColor(nctx, toks[ti]) else tl;
             }
-            let items: std.ArrayListUnmanaged([]const u8) = .empty;
-            if (col.len > 0) items.append(nctx.alloc, col) catch {};
-            for (l of lens.items) items.append(nctx.alloc, l) catch {};
-            if (is_inset) items.append(nctx.alloc, "inset") catch {};
-            out.append(nctx.alloc, joinSlices(nctx.alloc, items.items, " ")) catch {};
+            let items = ManagedVec<[]const u8>.init(nctx.alloc);
+            if (col.len > 0) items.push(col) catch {};
+            for (l of lens.items) items.push(l) catch {};
+            if (is_inset) items.push("inset") catch {};
+            out.push(joinSlices(nctx.alloc, items.items, " ")) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "box-shadow-blur") || std.mem.eql(u8, key, "box-shadow-spread")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const t = trimCss(layers[li]);
-            out.append(nctx.alloc, if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
+            out.push(if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -7867,35 +7874,35 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "box-shadow-offset")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         for (l of layers) {
             const toks = splitCssTokens(nctx.alloc, l);
-            let lt: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (t of toks) lt.append(nctx.alloc, if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
-            out.append(nctx.alloc, joinSlices(nctx.alloc, lt.items, " ")) catch {};
+            let lt = ManagedVec<[]const u8>.init(nctx.alloc);
+            for (t of toks) lt.push(if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else t) catch {};
+            out.push(joinSlices(nctx.alloc, lt.items, " ")) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "box-shadow-position")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (l of layers) out.append(nctx.alloc, toLowerAlloc(nctx.alloc, trimCss(l))) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (l of layers) out.push(toLowerAlloc(nctx.alloc, trimCss(l))) catch {};
         return joinSlices(nctx.alloc, out.items, ", ");
     }
     if (std.mem.eql(u8, key, "border-clip")) {
         if (eqlIgnoreCase(s, "normal")) return "normal";
         const toks = splitCssTokens(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (t of toks) out.append(nctx.alloc, if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else toLowerAlloc(nctx.alloc, t)) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (t of toks) out.push(if (startsWithIgnoreCase(t, "calc(")) canonicalizeCalcToken(nctx.alloc, t) else toLowerAlloc(nctx.alloc, t)) catch {};
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "cursor")) {
         const items = splitTopLevelComma(nctx.alloc, s);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let idx: usize = 0;
         while (idx < items.len) : (idx += 1) {
             if (idx + 1 == items.len) {
-                out.append(nctx.alloc, toLowerAlloc(nctx.alloc, trimCss(items[idx]))) catch {};
+                out.push(toLowerAlloc(nctx.alloc, trimCss(items[idx]))) catch {};
                 continue;
             }
             const toks = splitCssTokens(nctx.alloc, items[idx]);
@@ -7917,7 +7924,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                         img_tok = std.fmt.allocPrint(nctx.alloc, "light-dark({s}, {s})", .{ p0, p1 }) catch img_tok;
                     }
                 }
-                if (toks.len == 1) out.append(nctx.alloc, img_tok) catch {}
+                if (toks.len == 1) out.push(img_tok) catch {}
                 else {
                     let t1 = toks[1];
                     let t2 = toks[2];
@@ -7931,10 +7938,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                             if (std.math.isFinite(v)) t2 = std.fmt.allocPrint(nctx.alloc, "calc({s})", .{ formatFixedTrim(nctx.alloc, v, 6) }) catch t2;
                         }
                     }
-                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s} {s}", .{ img_tok, t1, t2 }) catch items[idx]) catch {};
+                    out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s} {s}", .{ img_tok, t1, t2 }) catch items[idx]) catch {};
                 }
             } else {
-                out.append(nctx.alloc, items[idx]) catch {};
+                out.push(items[idx]) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -7949,50 +7956,51 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         }
         let res = s;
         if (open_cnt > close_cnt) {
-            let buf: std.ArrayListUnmanaged(u8) = .empty;
-            buf.appendSlice(nctx.alloc, s) catch {};
+            let buf = OwnedBytes.init(nctx.alloc);
+            buf.appendSlice(s) catch {};
             let k: i32 = 0;
-            while (k < open_cnt - close_cnt) : (k += 1) buf.append(nctx.alloc, ')') catch {};
+            while (k < open_cnt - close_cnt) : (k += 1) buf.appendByte(')') catch {};
             res = buf.items;
         }
         const layers = splitTopLevelComma(nctx.alloc, res);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const lt = trimCss(layers[li]);
             if (startsWithIgnoreCase(lt, "image-set(") || startsWithIgnoreCase(lt, "-webkit-image-set(")) {
-                if (ns := parseNormalizeImageSet(nctx, lt)) { out.append(nctx.alloc, ns) catch {}; continue; }
+                if (ns := parseNormalizeImageSet(nctx, lt)) { out.push(ns) catch {}; continue; }
             }
             if (startsWithIgnoreCase(lt, "url(") && lt[lt.len - 1] == ')') {
                 let u_in = trimCss(lt[4 .. lt.len - 1]);
                 if (u_in.len >= 2 && ((u_in[0] == '"' && u_in[u_in.len - 1] == '"') || (u_in[0] == '\'' && u_in[u_in.len - 1] == '\''))) {
                     u_in = trimCss(u_in[1 .. u_in.len - 1]);
                 }
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "url(\"{s}\")", .{ u_in }) catch lt) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "url(\"{s}\")", .{ u_in }) catch lt) catch {};
                 continue;
             }
             if (startsWithIgnoreCase(lt, "cross-fade(") && lt[lt.len - 1] == ')') {
                 const cf_items = splitTopLevelComma(nctx.alloc, lt[11 .. lt.len - 1]);
-                let cf_out: std.ArrayListUnmanaged([]const u8) = .empty;
+                let cf_out = ManagedVec<[]const u8>.init(nctx.alloc);
                 for (it of cf_items) {
                     const ct = splitCssTokens(nctx.alloc, trimCss(it));
                     if (ct.len == 2 && (endsWithIgnoreCase(ct[0], "%") || (isCalcMinMaxClampPrefix(ct[0]) && indexOfChar(ct[0], '%') != null))) {
-                        cf_out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ ct[1], ct[0] }) catch it) catch {};
+                        cf_out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ ct[1], ct[0] }) catch it) catch {};
                     } else {
-                        cf_out.append(nctx.alloc, joinSlices(nctx.alloc, ct, " ")) catch {};
+                        cf_out.push(joinSlices(nctx.alloc, ct, " ")) catch {};
                     }
                 }
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "cross-fade({s})", .{ joinSlices(nctx.alloc, cf_out.items, ", ") }) catch lt) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "cross-fade({s})", .{ joinSlices(nctx.alloc, cf_out.items, ", ") }) catch lt) catch {};
                 continue;
             }
             if ((std.mem.eql(u8, key, "list-style-image") || std.mem.eql(u8, key, "background-image") || std.mem.eql(u8, key, "mask-image")) &&
                 (startsWithIgnoreCase(lt, "linear-gradient(") || startsWithIgnoreCase(lt, "radial-gradient(") ||
                  startsWithIgnoreCase(lt, "conic-gradient(") || startsWithIgnoreCase(lt, "repeating-linear-gradient(") ||
                  startsWithIgnoreCase(lt, "repeating-radial-gradient(") || startsWithIgnoreCase(lt, "repeating-conic-gradient("))) {
-                out.append(nctx.alloc, normalizeGradientFn(nctx, lt)) catch {};
+                out.push(normalizeGradientFn(nctx, lt)) catch {};
                 continue;
             }
-            out.append(nctx.alloc, lt) catch {};
+            const lt_out: []const u8 = lt;
+            out.push(lt_out) catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -8009,25 +8017,25 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         const p = splitCssTokens(nctx.alloc, s);
         if (p.len == 1 && eqlIgnoreCase(p[0], "none")) return "none";
         const def_val = if (std.mem.eql(u8, key, "counter-increment")) "1" else "0";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < p.len) {
-            out.append(nctx.alloc, p[i]) catch {};
+            out.push(p[i]) catch {};
             const is_rev = startsWithIgnoreCase(p[i], "reversed(");
             if (i + 1 < p.len) {
                 const next_t = p[i + 1];
                 if (iv := std.fmt.parseInt(i64, next_t, 10) catch null) {
-                    out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{d}", .{ iv }) catch next_t) catch {};
+                    out.push(std.fmt.allocPrint(nctx.alloc, "{d}", .{ iv }) catch next_t) catch {};
                     i += 2;
                     continue;
                 }
                 if (isCalcMinMaxClampPrefix(next_t) || startsWithIgnoreCase(next_t, "sign(")) {
-                    out.append(nctx.alloc, next_t) catch {};
+                    out.push(next_t) catch {};
                     i += 2;
                     continue;
                 }
             }
-            if (!is_rev) out.append(nctx.alloc, def_val) catch {};
+            if (!is_rev) out.push(def_val) catch {};
             i += 1;
         }
         return joinSlices(nctx.alloc, out.items, " ");
@@ -8308,9 +8316,9 @@ const ALL_EXPAND_LONGHANDS: [445][]const u8 = [
     "stop-opacity", "text-anchor", "vector-effect", "position-area",
 ];
 
-fn addKvPair(alloc: std.mem.Allocator, lst: *std.ArrayListUnmanaged([2][]const u8), k: []const u8, v: []const u8) {
+fn addKvPair(alloc: std.mem.Allocator, lst: *ManagedVec<[2][]const u8>, k: []const u8, v: []const u8) {
     const pair: [2][]const u8 = [k, v];
-    lst.append(alloc, pair) catch {};
+    lst.push(pair) catch {};
 }
 
 fn isBorderImageRepKw(t: []const u8): bool {
@@ -8364,7 +8372,7 @@ fn takeAnimRangeTok(alloc: std.mem.Allocator, tks: []const []const u8, p_idx: *u
 // expandCssShorthand (lines 8644-9505)
 // ============================================================================
 
-fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: *std.ArrayListUnmanaged([2][]const u8)): bool {
+fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: *ManagedVec<[2][]const u8>): bool {
     if (hasWordPrefixCI(norm_v, "var(")) return false;
     if (isCssWideKeyword(norm_v)) {
         const kw = toLowerAlloc(nctx.alloc, norm_v);
@@ -8437,14 +8445,14 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     if (std.mem.eql(u8, key, "border-image")) {
         const slashes_raw = splitTopLevelSlash(nctx.alloc, norm_v);
         if (slashes_raw.len > 3) return false;
-        let slashes = nctx.alloc.alloc([]const u8, slashes_raw.len) catch return false;
+        let slashes = unsafe { nctx.alloc.alloc([]const u8, slashes_raw.len) } catch return false;
         std.mem.copyForwards([]const u8, slashes, slashes_raw);
         const last_toks = splitCssTokens(nctx.alloc, slashes[slashes.len - 1]);
         let last_end = last_toks.len;
-        let rep_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let rep_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         while (last_end > 0 && isBorderImageRepKw(last_toks[last_end - 1])) {
             last_end -= 1;
-            rep_toks.insert(nctx.alloc, 0, toLowerAlloc(nctx.alloc, last_toks[last_end])) catch {};
+            rep_toks.insert(0, toLowerAlloc(nctx.alloc, last_toks[last_end])) catch {};
         }
         if (rep_toks.items.len > 2) return false;
         slashes[slashes.len - 1] = joinSlices(nctx.alloc, last_toks[0..last_end], " ");
@@ -8455,7 +8463,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const seg0 = splitCssTokens(nctx.alloc, slashes[0]);
         let src_val: []const u8 = "none";
         let has_src = false;
-        let slice_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let slice_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         let si: usize = 0;
         while (si < seg0.len) : (si += 1) {
             const t = seg0[si];
@@ -8463,13 +8471,13 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                 src_val = t;
                 has_src = true;
             } else if (slashes.len == 1 && rep_toks.items.len == 0 && slice_toks.items.len == 0 && isBorderImageRepKw(t)) {
-                rep_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, t)) catch {};
+                rep_toks.push(toLowerAlloc(nctx.alloc, t)) catch {};
                 while (si + 1 < seg0.len && rep_toks.items.len < 2 && isBorderImageRepKw(seg0[si + 1])) {
                     si += 1;
-                    rep_toks.append(nctx.alloc, toLowerAlloc(nctx.alloc, seg0[si])) catch {};
+                    rep_toks.push(toLowerAlloc(nctx.alloc, seg0[si])) catch {};
                 }
             } else {
-                slice_toks.append(nctx.alloc, t) catch {};
+                slice_toks.push(t) catch {};
             }
         }
         if (!callIsValidCssValue(nctx, "border-image-source", src_val)) return false;
@@ -8534,7 +8542,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
     if (std.mem.eql(u8, key, "text-decoration")) {
         const parts = splitCssTokens(nctx.alloc, norm_v);
-        let lines: std.ArrayListUnmanaged([]const u8) = .empty;
+        let lines = ManagedVec<[]const u8>.init(nctx.alloc);
         let st: []const u8 = "solid";
         let th: []const u8 = "auto";
         let col: []const u8 = "currentcolor";
@@ -8542,7 +8550,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             const tl = toLowerAlloc(nctx.alloc, t);
             if (std.mem.eql(u8, tl, "none") || std.mem.eql(u8, tl, "spelling-error") || std.mem.eql(u8, tl, "grammar-error") ||
                 std.mem.eql(u8, tl, "underline") || std.mem.eql(u8, tl, "overline") || std.mem.eql(u8, tl, "line-through") || std.mem.eql(u8, tl, "blink")) {
-                lines.append(nctx.alloc, tl) catch {};
+                lines.push(tl) catch {};
             } else if (std.mem.eql(u8, tl, "solid") || std.mem.eql(u8, tl, "double") || std.mem.eql(u8, tl, "dotted") || std.mem.eql(u8, tl, "dashed") || std.mem.eql(u8, tl, "wavy")) {
                 st = tl;
             } else if (std.mem.eql(u8, tl, "from-font") || startsWithNumOrDot(tl) || isCalcMinMaxClampPrefix(tl)) {
@@ -8635,21 +8643,21 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             addKvPair(nctx.alloc, list, "flex-basis", "auto");
             return true;
         }
-        let nums: std.ArrayListUnmanaged([]const u8) = .empty;
+        let nums = ManagedVec<[]const u8>.init(nctx.alloc);
         let basis: []const u8 = "0%";
         let has_basis = false;
         for (tk of p) {
             const tl = toLowerAlloc(nctx.alloc, tk);
             if (tl.len > 0 && tl[0] != '-' && !std.mem.eql(u8, tl, "0")) {
                 if (nv := parseFullNumber(tl)) {
-                    nums.append(nctx.alloc, formatJsNumber(nctx.alloc, nv)) catch {};
+                    nums.push(formatJsNumber(nctx.alloc, nv)) catch {};
                     continue;
                 }
             }
             if (std.mem.eql(u8, tl, "0") && nums.items.len < 2 && !has_basis) {
-                nums.append(nctx.alloc, "0") catch {};
+                nums.push("0") catch {};
             } else if (isCalcMinMaxClampPrefix(tl) && nums.items.len < 2 && !hasUnitOutsideUnitlessFuncsNorm(tl)) {
-                nums.append(nctx.alloc, tk) catch {};
+                nums.push(tk) catch {};
             } else {
                 basis = if (std.mem.eql(u8, tl, "0")) "0px" else tk;
                 has_basis = true;
@@ -8662,7 +8670,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
     if (std.mem.eql(u8, key, "text-emphasis")) {
         const p = splitCssTokens(nctx.alloc, norm_v);
-        let style_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let style_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         let col: []const u8 = "currentcolor";
         for (t of p) {
             const tl = toLowerAlloc(nctx.alloc, t);
@@ -8670,7 +8678,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                 std.mem.eql(u8, tl, "dot") || std.mem.eql(u8, tl, "circle") || std.mem.eql(u8, tl, "double-circle") ||
                 std.mem.eql(u8, tl, "triangle") || std.mem.eql(u8, tl, "sesame") ||
                 (t.len >= 2 && ((t[0] == '"' && t[t.len - 1] == '"') || (t[0] == '\'' && t[t.len - 1] == '\'')))) {
-                style_toks.append(nctx.alloc, t) catch {};
+                style_toks.push(t) catch {};
             } else {
                 col = t;
             }
@@ -8696,14 +8704,14 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
     if (std.mem.eql(u8, key, "animation")) {
         const layers = splitTopLevelComma(nctx.alloc, norm_v);
-        let durs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let tfs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let dels: std.ArrayListUnmanaged([]const u8) = .empty;
-        let iters: std.ArrayListUnmanaged([]const u8) = .empty;
-        let dirs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let fills: std.ArrayListUnmanaged([]const u8) = .empty;
-        let plays: std.ArrayListUnmanaged([]const u8) = .empty;
-        let names: std.ArrayListUnmanaged([]const u8) = .empty;
+        let durs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let tfs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let dels = ManagedVec<[]const u8>.init(nctx.alloc);
+        let iters = ManagedVec<[]const u8>.init(nctx.alloc);
+        let dirs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let fills = ManagedVec<[]const u8>.init(nctx.alloc);
+        let plays = ManagedVec<[]const u8>.init(nctx.alloc);
+        let names = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = splitCssTokens(nctx.alloc, layers[li]);
@@ -8740,9 +8748,9 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                     nm = if (std.mem.eql(u8, tl, "none")) "none" else t;
                 }
             }
-            durs.append(nctx.alloc, du) catch {}; tfs.append(nctx.alloc, tf) catch {}; dels.append(nctx.alloc, dl) catch {};
-            iters.append(nctx.alloc, it) catch {}; dirs.append(nctx.alloc, dr) catch {}; fills.append(nctx.alloc, fl) catch {};
-            plays.append(nctx.alloc, pl) catch {}; names.append(nctx.alloc, nm) catch {};
+            durs.push(du) catch {}; tfs.push(tf) catch {}; dels.push(dl) catch {};
+            iters.push(it) catch {}; dirs.push(dr) catch {}; fills.push(fl) catch {};
+            plays.push(pl) catch {}; names.push(nm) catch {};
         }
         addKvPair(nctx.alloc, list, "animation-duration", joinSlices(nctx.alloc, durs.items, ", "));
         addKvPair(nctx.alloc, list, "animation-timing-function", joinSlices(nctx.alloc, tfs.items, ", "));
@@ -8759,11 +8767,11 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
     if (std.mem.eql(u8, key, "transition")) {
         const layers = splitTopLevelComma(nctx.alloc, norm_v);
-        let props: std.ArrayListUnmanaged([]const u8) = .empty;
-        let durs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let tfs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let dels: std.ArrayListUnmanaged([]const u8) = .empty;
-        let behs: std.ArrayListUnmanaged([]const u8) = .empty;
+        let props = ManagedVec<[]const u8>.init(nctx.alloc);
+        let durs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let tfs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let dels = ManagedVec<[]const u8>.init(nctx.alloc);
+        let behs = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const p = splitCssTokens(nctx.alloc, trimCss(layers[li]));
@@ -8785,8 +8793,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                     pr = if (std.mem.eql(u8, tl, "all") || std.mem.eql(u8, tl, "none")) tl else t;
                 }
             }
-            props.append(nctx.alloc, pr) catch {}; durs.append(nctx.alloc, du) catch {}; tfs.append(nctx.alloc, tf) catch {};
-            dels.append(nctx.alloc, dl) catch {}; behs.append(nctx.alloc, bh) catch {};
+            props.push(pr) catch {}; durs.push(du) catch {}; tfs.push(tf) catch {};
+            dels.push(dl) catch {}; behs.push(bh) catch {};
         }
         addKvPair(nctx.alloc, list, "transition-property", joinSlices(nctx.alloc, props.items, ", "));
         addKvPair(nctx.alloc, list, "transition-duration", joinSlices(nctx.alloc, durs.items, ", "));
@@ -8828,10 +8836,10 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             return true;
         }
         let trim_v: []const u8 = "normal";
-        let auto_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let auto_toks = ManagedVec<[]const u8>.init(nctx.alloc);
         for (t of p) {
             if (std.mem.eql(u8, t, "space-all") || std.mem.eql(u8, t, "trim-both") || std.mem.eql(u8, t, "trim-all") || std.mem.eql(u8, t, "trim-start") || std.mem.eql(u8, t, "space-first")) trim_v = t
-            else if (!std.mem.eql(u8, t, "normal")) auto_toks.append(nctx.alloc, t) catch {};
+            else if (!std.mem.eql(u8, t, "normal")) auto_toks.push(t) catch {};
         }
         const auto_v = if (auto_toks.items.len > 0) normalizeCssSpecifiedValue(nctx, "text-autospace", joinSlices(nctx.alloc, auto_toks.items, " ")) else "normal";
         addKvPair(nctx.alloc, list, "text-spacing-trim", trim_v);
@@ -9027,22 +9035,22 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "mask")) {
-        let layer_list: std.ArrayListUnmanaged(MaskLayer) = .empty;
+        let layer_list = ManagedVec<MaskLayer>.init(nctx.alloc);
         if (!parseMaskLayers(nctx, norm_v, &layer_list)) return false;
         const layers = layer_list.items;
-        let imgs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let poss: std.ArrayListUnmanaged([]const u8) = .empty;
-        let sizes: std.ArrayListUnmanaged([]const u8) = .empty;
-        let reps: std.ArrayListUnmanaged([]const u8) = .empty;
-        let origs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let clips: std.ArrayListUnmanaged([]const u8) = .empty;
-        let comps: std.ArrayListUnmanaged([]const u8) = .empty;
-        let modes: std.ArrayListUnmanaged([]const u8) = .empty;
+        let imgs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let poss = ManagedVec<[]const u8>.init(nctx.alloc);
+        let sizes = ManagedVec<[]const u8>.init(nctx.alloc);
+        let reps = ManagedVec<[]const u8>.init(nctx.alloc);
+        let origs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let clips = ManagedVec<[]const u8>.init(nctx.alloc);
+        let comps = ManagedVec<[]const u8>.init(nctx.alloc);
+        let modes = ManagedVec<[]const u8>.init(nctx.alloc);
         for (l of layers) {
-            imgs.append(nctx.alloc, l.img) catch {}; poss.append(nctx.alloc, l.pos) catch {};
-            sizes.append(nctx.alloc, l.size) catch {}; reps.append(nctx.alloc, l.rep) catch {};
-            origs.append(nctx.alloc, l.origin) catch {}; clips.append(nctx.alloc, l.clip) catch {};
-            comps.append(nctx.alloc, l.comp) catch {}; modes.append(nctx.alloc, l.mode) catch {};
+            imgs.push(l.img) catch {}; poss.push(l.pos) catch {};
+            sizes.push(l.size) catch {}; reps.push(l.rep) catch {};
+            origs.push(l.origin) catch {}; clips.push(l.clip) catch {};
+            comps.push(l.comp) catch {}; modes.push(l.mode) catch {};
         }
         addKvPair(nctx.alloc, list, "mask-image", joinSlices(nctx.alloc, imgs.items, ", "));
         addKvPair(nctx.alloc, list, "mask-position", joinSlices(nctx.alloc, poss.items, ", "));
@@ -9060,7 +9068,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "grid-row") || std.mem.eql(u8, key, "grid-column")) {
-        let seg_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seg_list = ManagedVec<[]const u8>.init(nctx.alloc);
         if (!splitGridSlashParts(nctx.alloc, norm_v, &seg_list)) return false;
         const segs = seg_list.items;
         if (segs.len > 2) return false;
@@ -9071,7 +9079,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "grid-area")) {
-        let seg_list: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seg_list = ManagedVec<[]const u8>.init(nctx.alloc);
         if (!splitGridSlashParts(nctx.alloc, norm_v, &seg_list)) return false;
         const segs = seg_list.items;
         if (segs.len > 4) return false;
@@ -9107,8 +9115,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     if (std.mem.eql(u8, key, "animation-range")) {
         const layers = splitTopLevelComma(nctx.alloc, norm_v);
         if (layers.len == 0) return false;
-        let starts: std.ArrayListUnmanaged([]const u8) = .empty;
-        let ends: std.ArrayListUnmanaged([]const u8) = .empty;
+        let starts = ManagedVec<[]const u8>.init(nctx.alloc);
+        let ends = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
         while (li < layers.len) : (li += 1) {
             const toks = splitCssTokens(nctx.alloc, trimCss(layers[li]));
@@ -9121,8 +9129,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
                 const rs_toks = splitCssTokens(nctx.alloc, rs);
                 if (rs_toks.len > 0 && isAnimRangeName(toLowerAlloc(nctx.alloc, rs_toks[0]))) re = rs_toks[0];
             }
-            starts.append(nctx.alloc, rs) catch {};
-            ends.append(nctx.alloc, re) catch {};
+            starts.push(rs) catch {};
+            ends.push(re) catch {};
         }
         addKvPair(nctx.alloc, list, "animation-range-start", joinSlices(nctx.alloc, starts.items, ", "));
         addKvPair(nctx.alloc, list, "animation-range-end", joinSlices(nctx.alloc, ends.items, ", "));
@@ -9208,23 +9216,23 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             for (lh of SH_FONT_VARIANT) addKvPair(nctx.alloc, list, lh, if (std.mem.eql(u8, lh, "font-variant-ligatures")) "none" else "normal");
             return true;
         }
-        let lig: std.ArrayListUnmanaged([]const u8) = .empty;
-        let alt: std.ArrayListUnmanaged([]const u8) = .empty;
-        let num: std.ArrayListUnmanaged([]const u8) = .empty;
-        let ea: std.ArrayListUnmanaged([]const u8) = .empty;
+        let lig = ManagedVec<[]const u8>.init(nctx.alloc);
+        let alt = ManagedVec<[]const u8>.init(nctx.alloc);
+        let num = ManagedVec<[]const u8>.init(nctx.alloc);
+        let ea = ManagedVec<[]const u8>.init(nctx.alloc);
         let caps: []const u8 = "normal";
         let pos_v: []const u8 = "normal";
         let emo: []const u8 = "normal";
         const toks = splitCssTokens(nctx.alloc, norm_v);
         for (t of toks) {
             const tl = toLowerAlloc(nctx.alloc, t);
-            if (std.mem.eql(u8, tl, "common-ligatures") || std.mem.eql(u8, tl, "no-common-ligatures") || std.mem.eql(u8, tl, "discretionary-ligatures") || std.mem.eql(u8, tl, "no-discretionary-ligatures") || std.mem.eql(u8, tl, "historical-ligatures") || std.mem.eql(u8, tl, "no-historical-ligatures") || std.mem.eql(u8, tl, "contextual") || std.mem.eql(u8, tl, "no-contextual")) lig.append(nctx.alloc, tl) catch {}
+            if (std.mem.eql(u8, tl, "common-ligatures") || std.mem.eql(u8, tl, "no-common-ligatures") || std.mem.eql(u8, tl, "discretionary-ligatures") || std.mem.eql(u8, tl, "no-discretionary-ligatures") || std.mem.eql(u8, tl, "historical-ligatures") || std.mem.eql(u8, tl, "no-historical-ligatures") || std.mem.eql(u8, tl, "contextual") || std.mem.eql(u8, tl, "no-contextual")) lig.push(tl) catch {}
             else if (std.mem.eql(u8, tl, "small-caps") || std.mem.eql(u8, tl, "all-small-caps") || std.mem.eql(u8, tl, "petite-caps") || std.mem.eql(u8, tl, "all-petite-caps") || std.mem.eql(u8, tl, "unicase") || std.mem.eql(u8, tl, "titling-caps")) caps = tl
-            else if (std.mem.eql(u8, tl, "lining-nums") || std.mem.eql(u8, tl, "oldstyle-nums") || std.mem.eql(u8, tl, "proportional-nums") || std.mem.eql(u8, tl, "tabular-nums") || std.mem.eql(u8, tl, "diagonal-fractions") || std.mem.eql(u8, tl, "stacked-fractions") || std.mem.eql(u8, tl, "ordinal") || std.mem.eql(u8, tl, "slashed-zero")) num.append(nctx.alloc, tl) catch {}
-            else if (std.mem.eql(u8, tl, "jis78") || std.mem.eql(u8, tl, "jis83") || std.mem.eql(u8, tl, "jis90") || std.mem.eql(u8, tl, "jis04") || std.mem.eql(u8, tl, "simplified") || std.mem.eql(u8, tl, "traditional") || std.mem.eql(u8, tl, "full-width") || std.mem.eql(u8, tl, "proportional-width") || std.mem.eql(u8, tl, "ruby")) ea.append(nctx.alloc, tl) catch {}
+            else if (std.mem.eql(u8, tl, "lining-nums") || std.mem.eql(u8, tl, "oldstyle-nums") || std.mem.eql(u8, tl, "proportional-nums") || std.mem.eql(u8, tl, "tabular-nums") || std.mem.eql(u8, tl, "diagonal-fractions") || std.mem.eql(u8, tl, "stacked-fractions") || std.mem.eql(u8, tl, "ordinal") || std.mem.eql(u8, tl, "slashed-zero")) num.push(tl) catch {}
+            else if (std.mem.eql(u8, tl, "jis78") || std.mem.eql(u8, tl, "jis83") || std.mem.eql(u8, tl, "jis90") || std.mem.eql(u8, tl, "jis04") || std.mem.eql(u8, tl, "simplified") || std.mem.eql(u8, tl, "traditional") || std.mem.eql(u8, tl, "full-width") || std.mem.eql(u8, tl, "proportional-width") || std.mem.eql(u8, tl, "ruby")) ea.push(tl) catch {}
             else if (std.mem.eql(u8, tl, "sub") || std.mem.eql(u8, tl, "super")) pos_v = tl
             else if (std.mem.eql(u8, tl, "text") || std.mem.eql(u8, tl, "emoji") || std.mem.eql(u8, tl, "unicode")) emo = tl
-            else alt.append(nctx.alloc, t) catch {};
+            else alt.push(t) catch {};
         }
         addKvPair(nctx.alloc, list, "font-variant-ligatures", if (lig.items.len > 0) normalizeCssSpecifiedValue(nctx, "font-variant-ligatures", joinSlices(nctx.alloc, lig.items, " ")) else "normal");
         addKvPair(nctx.alloc, list, "font-variant-caps", caps);
@@ -9287,13 +9295,13 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             const tail_toks = toks[path_end..];
             if (tail_toks.len > 0) {
                 let seen_dist = false;
-                let rot_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+                let rot_toks = ManagedVec<[]const u8>.init(nctx.alloc);
                 let tti: usize = 0;
                 while (tti < tail_toks.len) : (tti += 1) {
                     const ttl = toLowerAlloc(nctx.alloc, tail_toks[tti]);
                     const is_ang = endsWithIgnoreCase(ttl, "deg") || endsWithIgnoreCase(ttl, "rad") || endsWithIgnoreCase(ttl, "grad") || endsWithIgnoreCase(ttl, "turn");
                     if (std.mem.eql(u8, ttl, "auto") || std.mem.eql(u8, ttl, "reverse") || (is_ang && (parseNumberPrefix(ttl) != null || isCalcMinMaxClampPrefix(ttl)))) {
-                        rot_toks.append(nctx.alloc, tail_toks[tti]) catch {};
+                        rot_toks.push(tail_toks[tti]) catch {};
                     } else if (!seen_dist && callIsValidCssValue(nctx, "offset-distance", tail_toks[tti])) {
                         seen_dist = true;
                         dist_val = normalizeCssSpecifiedValue(nctx, "offset-distance", tail_toks[tti]);
@@ -9321,21 +9329,21 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
             for (lh of SH_BACKGROUND) addKvPair(nctx.alloc, list, lh, vl);
             return true;
         }
-        let layer_list: std.ArrayListUnmanaged(BgLayer) = .empty;
+        let layer_list = ManagedVec<BgLayer>.init(nctx.alloc);
         if (!parseBackgroundLayers(nctx, norm_v, &layer_list)) return false;
         const layers = layer_list.items;
-        let imgs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let poss: std.ArrayListUnmanaged([]const u8) = .empty;
-        let sizes: std.ArrayListUnmanaged([]const u8) = .empty;
-        let reps: std.ArrayListUnmanaged([]const u8) = .empty;
-        let atts: std.ArrayListUnmanaged([]const u8) = .empty;
-        let origs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let clips: std.ArrayListUnmanaged([]const u8) = .empty;
+        let imgs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let poss = ManagedVec<[]const u8>.init(nctx.alloc);
+        let sizes = ManagedVec<[]const u8>.init(nctx.alloc);
+        let reps = ManagedVec<[]const u8>.init(nctx.alloc);
+        let atts = ManagedVec<[]const u8>.init(nctx.alloc);
+        let origs = ManagedVec<[]const u8>.init(nctx.alloc);
+        let clips = ManagedVec<[]const u8>.init(nctx.alloc);
         for (l of layers) {
-            imgs.append(nctx.alloc, l.img) catch {}; poss.append(nctx.alloc, l.pos) catch {};
-            sizes.append(nctx.alloc, l.size) catch {}; reps.append(nctx.alloc, l.rep) catch {};
-            atts.append(nctx.alloc, l.att) catch {}; origs.append(nctx.alloc, l.origin) catch {};
-            clips.append(nctx.alloc, l.clip) catch {};
+            imgs.push(l.img) catch {}; poss.push(l.pos) catch {};
+            sizes.push(l.size) catch {}; reps.push(l.rep) catch {};
+            atts.push(l.att) catch {}; origs.push(l.origin) catch {};
+            clips.push(l.clip) catch {};
         }
         const def_bg_col = if (std.mem.eql(u8, vl, "none")) "rgba(0, 0, 0, 0)" else layers[layers.len - 1].color;
         addKvPair(nctx.alloc, list, "background-image", joinSlices(nctx.alloc, imgs.items, ", "));
@@ -9355,7 +9363,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
 // serializeExpandedShorthand (lines 9610-10128)
 // ============================================================================
 
-fn callGetValAppend(nctx: NormCtx, key: []const u8, get_val_fn: JSValue, prop: []const u8, out_list: *std.ArrayListUnmanaged([]const u8)): bool {
+fn callGetValAppend(nctx: NormCtx, key: []const u8, get_val_fn: JSValue, prop: []const u8, out_list: *ManagedVec<[]const u8>): bool {
     const a0 = jsNewString(nctx.ctx, prop);
     defer JS_FreeValue(nctx.ctx, a0);
     let args: [1]JSValue = [a0];
@@ -9364,7 +9372,7 @@ fn callGetValAppend(nctx: NormCtx, key: []const u8, get_val_fn: JSValue, prop: [
     if (res.tag != JS_TAG_STRING) return false;
     const v = jsValToAllocSlice(nctx.ctx, res, nctx.alloc) ?? return false;
     if (v.len == 0 && !(std.mem.eql(u8, key, "font") && std.mem.eql(u8, prop, "font-size"))) return false;
-    out_list.append(nctx.alloc, v) catch return false;
+    out_list.push(v) catch return false;
     return true;
 }
 
@@ -9402,23 +9410,23 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         let track_count: usize = 0;
         for (rt of r_toks) if (rt.len > 0 && rt[0] != '[') track_count += 1;
         if (track_count != a_toks.len) return "";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let ai: usize = 0;
         let ri: usize = 0;
         while (ai < a_toks.len) {
             if (ri < r_toks.len && r_toks[ri].len > 0 && r_toks[ri][0] == '[') {
-                out.append(nctx.alloc, r_toks[ri]) catch {};
+                out.push(r_toks[ri]) catch {};
                 ri += 1;
             }
-            out.append(nctx.alloc, a_toks[ai]) catch {};
+            out.push(a_toks[ai]) catch {};
             ai += 1;
             if (ri < r_toks.len && !(r_toks[ri].len > 0 && r_toks[ri][0] == '[')) {
                 const sz = r_toks[ri];
                 ri += 1;
-                if (!eqlIgnoreCase(sz, "auto")) out.append(nctx.alloc, sz) catch {};
+                if (!eqlIgnoreCase(sz, "auto")) out.push(sz) catch {};
             }
         }
-        while (ri < r_toks.len) : (ri += 1) out.append(nctx.alloc, r_toks[ri]) catch {};
+        while (ri < r_toks.len) : (ri += 1) out.push(r_toks[ri]) catch {};
         const base = joinSlices(nctx.alloc, out.items, " ");
         return if (!std.mem.eql(u8, c, "none")) (std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ base, c }) catch base) else base;
     }
@@ -9485,10 +9493,10 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
     }
     if (std.mem.eql(u8, key, "list-style")) {
         if (std.mem.eql(u8, vals[0], "outside") && std.mem.eql(u8, vals[1], "none") && std.mem.eql(u8, vals[2], "outside")) return "outside outside";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (!std.mem.eql(u8, vals[0], "outside")) out.append(nctx.alloc, vals[0]) catch {};
-        if (!std.mem.eql(u8, vals[1], "none")) out.append(nctx.alloc, vals[1]) catch {};
-        if (!std.mem.eql(u8, vals[2], "disc")) out.append(nctx.alloc, vals[2]) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (!std.mem.eql(u8, vals[0], "outside")) out.push(vals[0]) catch {};
+        if (!std.mem.eql(u8, vals[1], "none")) out.push(vals[1]) catch {};
+        if (!std.mem.eql(u8, vals[2], "disc")) out.push(vals[2]) catch {};
         return if (out.items.len > 0) joinSlices(nctx.alloc, out.items, " ") else "outside";
     }
     if (std.mem.eql(u8, key, "font-variant")) {
@@ -9500,8 +9508,8 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             for (v of vals[1..]) if (!std.mem.eql(u8, v, "normal")) { rest_normal = false; break; }
             return if (rest_normal) "none" else "";
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (v of vals) if (!std.mem.eql(u8, v, "normal")) out.append(nctx.alloc, v) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        for (v of vals) if (!std.mem.eql(u8, v, "normal")) out.push(v) catch {};
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "background")) {
@@ -9515,10 +9523,10 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const n = imgs.len;
         if (n == 0 || poss.len != n || sizes.len != n || reps.len != n || atts.len != n || origs.len != n || clips.len != n) return "";
         const col = vals[7];
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
-            let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+            let parts = ManagedVec<[]const u8>.init(nctx.alloc);
             const img = trimCss(imgs[i]);
             const pos = trimCss(poss[i]);
             const sz = trimCss(sizes[i]);
@@ -9526,30 +9534,30 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             const att = trimCss(atts[i]);
             const orig = trimCss(origs[i]);
             const clip = trimCss(clips[i]);
-            if (!std.mem.eql(u8, img, "none")) parts.append(nctx.alloc, img) catch {};
+            if (!std.mem.eql(u8, img, "none")) parts.push(img) catch {};
             if (!std.mem.eql(u8, pos, "0% 0%") || !std.mem.eql(u8, sz, "auto")) {
                 if (!std.mem.eql(u8, sz, "auto")) {
-                    parts.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ pos, sz }) catch pos) catch {};
+                    parts.push(std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ pos, sz }) catch pos) catch {};
                 } else {
-                    parts.append(nctx.alloc, pos) catch {};
+                    parts.push(pos) catch {};
                 }
             }
-            if (!std.mem.eql(u8, rep, "repeat")) parts.append(nctx.alloc, rep) catch {};
-            if (!std.mem.eql(u8, att, "scroll")) parts.append(nctx.alloc, att) catch {};
+            if (!std.mem.eql(u8, rep, "repeat")) parts.push(rep) catch {};
+            if (!std.mem.eql(u8, att, "scroll")) parts.push(att) catch {};
             if (std.mem.eql(u8, orig, "border-box") && (std.mem.eql(u8, clip, "border-area") || std.mem.eql(u8, clip, "border-area text"))) {
-                parts.append(nctx.alloc, clip) catch {};
+                parts.push(clip) catch {};
             } else if (!std.mem.eql(u8, orig, "padding-box") || !std.mem.eql(u8, clip, "border-box")) {
                 if (std.mem.eql(u8, orig, clip)) {
-                    parts.append(nctx.alloc, orig) catch {};
+                    parts.push(orig) catch {};
                 } else {
-                    parts.append(nctx.alloc, orig) catch {};
-                    parts.append(nctx.alloc, clip) catch {};
+                    parts.push(orig) catch {};
+                    parts.push(clip) catch {};
                 }
             }
             if (i + 1 == n && col.len > 0 && !std.mem.eql(u8, col, "transparent") && !std.mem.eql(u8, col, "rgba(0, 0, 0, 0)")) {
-                parts.append(nctx.alloc, col) catch {};
+                parts.push(col) catch {};
             }
-            out.append(nctx.alloc, if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
+            out.push(if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -9604,7 +9612,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const modes = splitTopLevelComma(nctx.alloc, vals[7]);
         const n = imgs.len;
         if (poss.len != n || szs.len != n || reps.len != n || origs.len != n || clips.len != n || comps.len != n || modes.len != n) return "";
-        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_layers = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const im = trimCss(imgs[i]);
@@ -9615,22 +9623,22 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             const cl = trimCss(clips[i]);
             const cp = trimCss(comps[i]);
             const md = trimCss(modes[i]);
-            let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-            if (!std.mem.eql(u8, im, "none")) parts.append(nctx.alloc, im) catch {};
+            let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+            if (!std.mem.eql(u8, im, "none")) parts.push(im) catch {};
             if (!std.mem.eql(u8, po, "0% 0%") || !std.mem.eql(u8, sz, "auto")) {
-                if (!std.mem.eql(u8, sz, "auto")) parts.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ po, sz }) catch po) catch {}
-                else parts.append(nctx.alloc, po) catch {};
+                if (!std.mem.eql(u8, sz, "auto")) parts.push(std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ po, sz }) catch po) catch {}
+                else parts.push(po) catch {};
             }
-            if (!std.mem.eql(u8, rp, "repeat")) parts.append(nctx.alloc, rp) catch {};
+            if (!std.mem.eql(u8, rp, "repeat")) parts.push(rp) catch {};
             if (std.mem.eql(u8, og, cl)) {
-                if (!std.mem.eql(u8, og, "border-box")) parts.append(nctx.alloc, og) catch {};
+                if (!std.mem.eql(u8, og, "border-box")) parts.push(og) catch {};
             } else {
-                if (std.mem.eql(u8, og, "border-box") && std.mem.eql(u8, cl, "no-clip")) parts.append(nctx.alloc, "no-clip") catch {}
-                else { parts.append(nctx.alloc, og) catch {}; parts.append(nctx.alloc, cl) catch {}; }
+                if (std.mem.eql(u8, og, "border-box") && std.mem.eql(u8, cl, "no-clip")) parts.push("no-clip") catch {}
+                else { parts.push(og) catch {}; parts.push(cl) catch {}; }
             }
-            if (!std.mem.eql(u8, cp, "add")) parts.append(nctx.alloc, cp) catch {};
-            if (!std.mem.eql(u8, md, "match-source")) parts.append(nctx.alloc, md) catch {};
-            out_layers.append(nctx.alloc, if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
+            if (!std.mem.eql(u8, cp, "add")) parts.push(cp) catch {};
+            if (!std.mem.eql(u8, md, "match-source")) parts.push(md) catch {};
+            out_layers.push(if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
         }
         return joinSlices(nctx.alloc, out_layers.items, ", ");
     }
@@ -9668,8 +9676,8 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         if (std.mem.eql(u8, src, "none") && std.mem.eql(u8, slice, "100%") && std.mem.eql(u8, width, "1") && std.mem.eql(u8, outset, "0") && std.mem.eql(u8, rep, "stretch")) {
             return "none";
         }
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (!std.mem.eql(u8, src, "none")) out.append(nctx.alloc, src) catch {};
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (!std.mem.eql(u8, src, "none")) out.push(src) catch {};
         if (!std.mem.eql(u8, slice, "100%") || !std.mem.eql(u8, width, "1") || !std.mem.eql(u8, outset, "0")) {
             let s: []const u8 = slice;
             if (!std.mem.eql(u8, outset, "0")) {
@@ -9678,9 +9686,9 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             } else if (!std.mem.eql(u8, width, "1")) {
                 s = std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ slice, width }) catch slice;
             }
-            out.append(nctx.alloc, s) catch {};
+            out.push(s) catch {};
         }
-        if (!std.mem.eql(u8, rep, "stretch")) out.append(nctx.alloc, rep) catch {};
+        if (!std.mem.eql(u8, rep, "stretch")) out.push(rep) catch {};
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "flex-flow")) {
@@ -9700,7 +9708,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const n = split_vals[0].len;
         k = 1;
         while (k < 8) : (k += 1) if (split_vals[k].len != n) return "";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const du = split_vals[0][i];
@@ -9717,18 +9725,18 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             const is_dir_kw = std.mem.eql(u8, nm_low, "normal") || std.mem.eql(u8, nm_low, "reverse") || std.mem.eql(u8, nm_low, "alternate") || std.mem.eql(u8, nm_low, "alternate-reverse");
             const is_fill_kw = std.mem.eql(u8, nm_low, "none") || std.mem.eql(u8, nm_low, "forwards") || std.mem.eql(u8, nm_low, "backwards") || std.mem.eql(u8, nm_low, "both");
             const is_play_kw = std.mem.eql(u8, nm_low, "running") || std.mem.eql(u8, nm_low, "paused");
-            let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+            let parts = ManagedVec<[]const u8>.init(nctx.alloc);
             if ((!std.mem.eql(u8, du, "auto") && !std.mem.eql(u8, du, "0s")) || !std.mem.eql(u8, dl, "0s")) {
-                parts.append(nctx.alloc, if (std.mem.eql(u8, du, "auto")) "0s" else du) catch {};
+                parts.push(if (std.mem.eql(u8, du, "auto")) "0s" else du) catch {};
             }
-            if (!std.mem.eql(u8, tf, "ease") || (nm_not_none && is_tf_kw)) parts.append(nctx.alloc, tf) catch {};
-            if (!std.mem.eql(u8, dl, "0s")) parts.append(nctx.alloc, dl) catch {};
-            if (!std.mem.eql(u8, it, "1") || (nm_not_none && std.mem.eql(u8, nm_low, "infinite"))) parts.append(nctx.alloc, it) catch {};
-            if (!std.mem.eql(u8, dr, "normal") || (nm_not_none && is_dir_kw)) parts.append(nctx.alloc, dr) catch {};
-            if (!std.mem.eql(u8, fl, "none") || (nm_not_none && is_fill_kw)) parts.append(nctx.alloc, fl) catch {};
-            if (!std.mem.eql(u8, pl, "running") || (nm_not_none && is_play_kw)) parts.append(nctx.alloc, pl) catch {};
-            if (nm_not_none) parts.append(nctx.alloc, nm) catch {};
-            out.append(nctx.alloc, if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
+            if (!std.mem.eql(u8, tf, "ease") || (nm_not_none && is_tf_kw)) parts.push(tf) catch {};
+            if (!std.mem.eql(u8, dl, "0s")) parts.push(dl) catch {};
+            if (!std.mem.eql(u8, it, "1") || (nm_not_none && std.mem.eql(u8, nm_low, "infinite"))) parts.push(it) catch {};
+            if (!std.mem.eql(u8, dr, "normal") || (nm_not_none && is_dir_kw)) parts.push(dr) catch {};
+            if (!std.mem.eql(u8, fl, "none") || (nm_not_none && is_fill_kw)) parts.push(fl) catch {};
+            if (!std.mem.eql(u8, pl, "running") || (nm_not_none && is_play_kw)) parts.push(pl) catch {};
+            if (nm_not_none) parts.push(nm) catch {};
+            out.push(if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "none") catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -9740,7 +9748,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const b_arr = splitTopLevelComma(nctx.alloc, vals[4]);
         const n = p_arr.len;
         if (d_arr.len != n || t_arr.len != n || dl_arr.len != n || b_arr.len != n) return "";
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const pr = trimCss(p_arr[i]);
@@ -9748,13 +9756,13 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             const tf = trimCss(t_arr[i]);
             const dl = trimCss(dl_arr[i]);
             const bh = trimCss(b_arr[i]);
-            let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-            if (!std.mem.eql(u8, pr, "all")) parts.append(nctx.alloc, pr) catch {};
-            if (!std.mem.eql(u8, du, "0s") || !std.mem.eql(u8, dl, "0s")) parts.append(nctx.alloc, du) catch {};
-            if (!std.mem.eql(u8, tf, "ease")) parts.append(nctx.alloc, tf) catch {};
-            if (!std.mem.eql(u8, dl, "0s")) parts.append(nctx.alloc, dl) catch {};
-            if (!std.mem.eql(u8, bh, "normal")) parts.append(nctx.alloc, bh) catch {};
-            out.append(nctx.alloc, if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "all") catch {};
+            let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+            if (!std.mem.eql(u8, pr, "all")) parts.push(pr) catch {};
+            if (!std.mem.eql(u8, du, "0s") || !std.mem.eql(u8, dl, "0s")) parts.push(du) catch {};
+            if (!std.mem.eql(u8, tf, "ease")) parts.push(tf) catch {};
+            if (!std.mem.eql(u8, dl, "0s")) parts.push(dl) catch {};
+            if (!std.mem.eql(u8, bh, "normal")) parts.push(bh) catch {};
+            out.push(if (parts.items.len > 0) joinSlices(nctx.alloc, parts.items, " ") else "all") catch {};
         }
         return joinSlices(nctx.alloc, out.items, ", ");
     }
@@ -9802,20 +9810,20 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             if (fv_extra.len > 0 && !std.mem.eql(u8, fv_extra, "normal")) return "";
         }
         if (!std.mem.eql(u8, f_var, "normal") && !std.mem.eql(u8, f_var, "small-caps")) return "";
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (!std.mem.eql(u8, f_st, "normal")) parts.append(nctx.alloc, f_st) catch {};
-        if (!std.mem.eql(u8, f_var, "normal")) parts.append(nctx.alloc, f_var) catch {};
-        if (!std.mem.eql(u8, f_wt, "normal")) parts.append(nctx.alloc, f_wt) catch {};
-        if (!std.mem.eql(u8, f_str, "normal")) parts.append(nctx.alloc, f_str) catch {};
+        let parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (!std.mem.eql(u8, f_st, "normal")) parts.push(f_st) catch {};
+        if (!std.mem.eql(u8, f_var, "normal")) parts.push(f_var) catch {};
+        if (!std.mem.eql(u8, f_wt, "normal")) parts.push(f_wt) catch {};
+        if (!std.mem.eql(u8, f_str, "normal")) parts.push(f_str) catch {};
         if (f_sz.len == 0 && parts.items.len == 0 && std.mem.eql(u8, f_lh, "normal")) {
             return f_fam;
         }
         if (!std.mem.eql(u8, f_lh, "normal")) {
-            parts.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ f_sz, f_lh }) catch f_sz) catch {};
+            parts.push(std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ f_sz, f_lh }) catch f_sz) catch {};
         } else {
-            parts.append(nctx.alloc, f_sz) catch {};
+            parts.push(f_sz) catch {};
         }
-        parts.append(nctx.alloc, f_fam) catch {};
+        parts.push(f_fam) catch {};
         return joinSlices(nctx.alloc, parts.items, " ");
     }
     if (std.mem.eql(u8, key, "columns")) {
@@ -9836,17 +9844,17 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const dist = vals[2];
         const rot = vals[3];
         const anc = vals[4];
-        let path_group: std.ArrayListUnmanaged([]const u8) = .empty;
+        let path_group = ManagedVec<[]const u8>.init(nctx.alloc);
         if (!std.mem.eql(u8, pth, "none")) {
-            path_group.append(nctx.alloc, pth) catch {};
-            if (!std.mem.eql(u8, dist, "0px")) path_group.append(nctx.alloc, dist) catch {};
-            if (!std.mem.eql(u8, rot, "auto")) path_group.append(nctx.alloc, rot) catch {};
+            path_group.push(pth) catch {};
+            if (!std.mem.eql(u8, dist, "0px")) path_group.push(dist) catch {};
+            if (!std.mem.eql(u8, rot, "auto")) path_group.push(rot) catch {};
         } else if (!std.mem.eql(u8, dist, "0px") || !std.mem.eql(u8, rot, "auto")) {
             return "";
         }
-        let left_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (!std.mem.eql(u8, pos, "normal")) left_parts.append(nctx.alloc, pos) catch {};
-        for (pg of path_group.items) left_parts.append(nctx.alloc, pg) catch {};
+        let left_parts = ManagedVec<[]const u8>.init(nctx.alloc);
+        if (!std.mem.eql(u8, pos, "normal")) left_parts.push(pos) catch {};
+        for (pg of path_group.items) left_parts.push(pg) catch {};
         const left = if (left_parts.items.len > 0) joinSlices(nctx.alloc, left_parts.items, " ") else "none";
         return if (!std.mem.eql(u8, anc, "auto")) (std.fmt.allocPrint(nctx.alloc, "{s} / {s}", .{ left, anc }) catch left) else left;
     }
@@ -9854,7 +9862,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         const rs_arr = splitTopLevelComma(nctx.alloc, vals[0]);
         const re_arr = splitTopLevelComma(nctx.alloc, vals[1]);
         const n = @max(rs_arr.len, re_arr.len);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const rs = trimCss(rs_arr[i % rs_arr.len]);
@@ -9863,13 +9871,13 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
             const re_toks = splitCssTokens(nctx.alloc, re);
             const rs_range = if (rs_toks.len >= 1 && isAnimRangeName(toLowerAlloc(nctx.alloc, rs_toks[0]))) toLowerAlloc(nctx.alloc, rs_toks[0]) else "";
             if (std.mem.eql(u8, rs, "normal") && std.mem.eql(u8, re, "normal")) {
-                out.append(nctx.alloc, "normal") catch {};
+                out.push("normal") catch {};
             } else if (std.mem.eql(u8, re, "normal") && rs_range.len == 0 && rs_toks.len == 1) {
-                out.append(nctx.alloc, rs) catch {};
+                out.push(rs) catch {};
             } else if (rs_range.len > 0 && rs_toks.len == 1 && ((re_toks.len == 1 && eqlIgnoreCase(re_toks[0], rs_range)) || (re_toks.len == 2 && eqlIgnoreCase(re_toks[0], rs_range) && std.mem.eql(u8, re_toks[1], "100%")))) {
-                out.append(nctx.alloc, rs) catch {};
+                out.push(rs) catch {};
             } else {
-                out.append(nctx.alloc, std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ rs, re }) catch rs) catch {};
+                out.push(std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ rs, re }) catch rs) catch {};
             }
         }
         return joinSlices(nctx.alloc, out.items, ", ");
@@ -9925,7 +9933,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const nctx = NormCtx{ ctx: ctx, global_obj: g, alloc: alloc };
-    let pair_list: std.ArrayListUnmanaged([2][]const u8) = .empty;
+    let pair_list = ManagedVec<[2][]const u8>.init(nctx.alloc);
     if (!expandCssShorthand(nctx, key, norm_v, &pair_list)) return jsNull();
     const pairs = pair_list.items;
     const arr = JS_NewArray(ctx);
@@ -9954,7 +9962,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
     defer JS_FreeValue(ctx, g);
     const nctx = NormCtx{ ctx: ctx, global_obj: g, alloc: alloc };
     const lhs = getShorthandLonghands(key) ?? return jsNewString(ctx, "");
-    let val_list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let val_list = ManagedVec<[]const u8>.init(nctx.alloc);
     let li: usize = 0;
     while (li < lhs.len) : (li += 1) {
         if (!callGetValAppend(nctx, key, arg1, lhs[li], &val_list)) return jsNewString(ctx, "");

@@ -4,6 +4,7 @@
 // paint snapshot model & query helpers, vector print pagination engine, and
 // screenshot capture surface / tile planner for CapSurf.
 
+import { ManagedVec } from "cap:col";
 import * as stylo from "cap:css/stylo";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import {
@@ -639,28 +640,28 @@ pub struct RetainedBoxRecord {
 /// dense indices `[0..len)` index contiguous values for cache-friendly traversals.
 pub struct DenseBoxStorage {
     allocator: std.mem.Allocator;
-    slots: std.ArrayListUnmanaged(DenseSlotEntry) = std.ArrayListUnmanaged(DenseSlotEntry).empty;
-    free_slots: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
-    dense_values: std.ArrayListUnmanaged(RetainedBoxRecord) = std.ArrayListUnmanaged(RetainedBoxRecord).empty;
-    dense_keys: std.ArrayListUnmanaged(LayoutBoxHandle) = std.ArrayListUnmanaged(LayoutBoxHandle).empty;
+    slots: ManagedVec<DenseSlotEntry>;
+    free_slots: ManagedVec<u32>;
+    dense_values: ManagedVec<RetainedBoxRecord>;
+    dense_keys: ManagedVec<LayoutBoxHandle>;
     storage_revision: u64 = 0;
 
     static fn init(allocator: std.mem.Allocator): DenseBoxStorage {
         return DenseBoxStorage{
             allocator: allocator,
-            slots: std.ArrayListUnmanaged(DenseSlotEntry).empty,
-            free_slots: std.ArrayListUnmanaged(u32).empty,
-            dense_values: std.ArrayListUnmanaged(RetainedBoxRecord).empty,
-            dense_keys: std.ArrayListUnmanaged(LayoutBoxHandle).empty,
+            slots: ManagedVec<DenseSlotEntry>.init(allocator),
+            free_slots: ManagedVec<u32>.init(allocator),
+            dense_values: ManagedVec<RetainedBoxRecord>.init(allocator),
+            dense_keys: ManagedVec<LayoutBoxHandle>.init(allocator),
             storage_revision: 0,
         };
     }
 
     fn deinit(*_) {
-        _.slots.deinit(_.allocator);
-        _.free_slots.deinit(_.allocator);
-        _.dense_values.deinit(_.allocator);
-        _.dense_keys.deinit(_.allocator);
+        _.slots.deinit();
+        _.free_slots.deinit();
+        _.dense_values.deinit();
+        _.dense_keys.deinit();
     }
 
     fn clear(*_) {
@@ -707,7 +708,7 @@ pub struct DenseBoxStorage {
             slot_ptr.occupied = true;
         } else {
             slot_idx = @intCast(_.slots.items.len);
-            _.slots.append(_.allocator, DenseSlotEntry{
+            _.slots.push(DenseSlotEntry{
                 generation: 1,
                 dense_index: dense_idx,
                 occupied: true,
@@ -734,8 +735,8 @@ pub struct DenseBoxStorage {
             capability_bits: value.capability_bits,
         };
 
-        _.dense_values.append(_.allocator, stored)?;
-        _.dense_keys.append(_.allocator, handle)?;
+        _.dense_values.push(stored)?;
+        _.dense_keys.push(handle)?;
         _.storage_revision += 1;
         return handle;
     }
@@ -802,8 +803,8 @@ pub struct DenseBoxStorage {
             _.slots.items[@as(usize, moved_key.index)].dense_index = @intCast(d_idx);
         }
 
-        _.dense_values.items.len = last_idx;
-        _.dense_keys.items.len = last_idx;
+        _.dense_values.truncate(last_idx);
+        _.dense_keys.truncate(last_idx);
 
         let slot_ptr = *_.slots.items[@as(usize, handle.index)];
         slot_ptr.occupied = false;
@@ -811,7 +812,7 @@ pub struct DenseBoxStorage {
         if (slot_ptr.generation == 0) {
             slot_ptr.generation = 1;
         }
-        * = _.free_slots.append(_.allocator, handle.index) catch {};
+        * = _.free_slots.push(handle.index) catch {};
         _.storage_revision += 1;
         return removed;
     }
@@ -933,14 +934,14 @@ pub enum LayoutCapabilityDiagnostic: u8 {
 /// Tracks which retained numeric cache slots survived a layout pass without
 /// being invalidated (`world.rs`: `RetainedCacheReads`).
 pub struct RetainedCacheReads {
-    pending_slots: std.ArrayListUnmanaged(bool) = std.ArrayListUnmanaged(bool).empty;
+    pending_slots: ManagedVec<bool>;
     final_hits: u32 = 0;
     total_probes: u32 = 0;
     active: bool = false;
 
-    static fn init(): RetainedCacheReads {
+    static fn init(allocator: std.mem.Allocator): RetainedCacheReads {
         return RetainedCacheReads{
-            pending_slots: std.ArrayListUnmanaged(bool).empty,
+            pending_slots: ManagedVec<bool>.init(allocator),
             final_hits: 0,
             total_probes: 0,
             active: false,
@@ -948,15 +949,17 @@ pub struct RetainedCacheReads {
     }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.pending_slots.deinit(allocator);
+        * = allocator;
+        _.pending_slots.deinit();
     }
 
     fn beginTracking(*_, allocator: std.mem.Allocator, slot_count: usize)! {
+        * = allocator;
         _.pending_slots.clearRetainingCapacity();
-        _.pending_slots.resize(allocator, slot_count)?;
+        _.pending_slots.reserve(slot_count)?;
         let i: usize = 0;
         while (i < slot_count) : (i += 1) {
-            _.pending_slots.items[i] = true;
+            _.pending_slots.appendAssumeCapacity(true);
         }
         _.final_hits = 0;
         _.total_probes = 0;
@@ -1157,16 +1160,16 @@ pub struct LayoutWorld {
     projection: ProjectionResult;
     paint_list: PaintList;
     last_metrics: WorldPassMetrics = WorldPassMetrics{};
-    style_fingerprints: std.ArrayListUnmanaged(u64) = std.ArrayListUnmanaged(u64).empty;
+    style_fingerprints: ManagedVec<u64>;
     // Internal split fingerprints & retained telemetry tables.
-    structure_fingerprints: std.ArrayListUnmanaged(u64) = std.ArrayListUnmanaged(u64).empty;
-    layout_fingerprints: std.ArrayListUnmanaged(u64) = std.ArrayListUnmanaged(u64).empty;
-    paint_fingerprints: std.ArrayListUnmanaged(u64) = std.ArrayListUnmanaged(u64).empty;
+    structure_fingerprints: ManagedVec<u64>;
+    layout_fingerprints: ManagedVec<u64>;
+    paint_fingerprints: ManagedVec<u64>;
     last_dom_node_count: usize = 0;
     last_root_element: u32 = NULL_NODE;
     scroll_policy: ViewportScrollPolicy = ViewportScrollPolicy{};
     retained_storage: DenseBoxStorage;
-    cache_reads: RetainedCacheReads = RetainedCacheReads{};
+    cache_reads: RetainedCacheReads;
     last_error: LayoutErrorKind = .None;
     in_pass: bool = false;
 
@@ -1181,19 +1184,7 @@ pub struct LayoutWorld {
         let layout_tree = MoliLayoutTree.init(allocator, vw, vh)?;
         errdefer layout_tree.deinit();
 
-        const empty_projection = ProjectionResult{
-            allocator: allocator,
-            boxes: std.ArrayListUnmanaged(ProjectedBoxGeometry).empty,
-            paint_spaces: std.ArrayListUnmanaged(PaintSpace).empty,
-            clip_chain: std.ArrayListUnmanaged(LayoutClipNode).empty,
-            overflow_bounds: std.ArrayListUnmanaged(BoxOverflowBounds).empty,
-            scrollbar_reservations: std.ArrayListUnmanaged(ScrollbarReservation).empty,
-            scrollbar_controls: std.ArrayListUnmanaged(LayoutScrollbarControls).empty,
-            metadata: std.ArrayListUnmanaged(BoxPaintMetadata).empty,
-            viewport: env.viewportRect(),
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-        };
+        const empty_projection = ProjectionResult.empty(allocator, env.viewportRect());
 
         return LayoutWorld{
             allocator: allocator,
@@ -1214,15 +1205,15 @@ pub struct LayoutWorld {
                 reused_boxes: 0,
                 paint_commands: 0,
             },
-            style_fingerprints: std.ArrayListUnmanaged(u64).empty,
-            structure_fingerprints: std.ArrayListUnmanaged(u64).empty,
-            layout_fingerprints: std.ArrayListUnmanaged(u64).empty,
-            paint_fingerprints: std.ArrayListUnmanaged(u64).empty,
+            style_fingerprints: ManagedVec<u64>.init(allocator),
+            structure_fingerprints: ManagedVec<u64>.init(allocator),
+            layout_fingerprints: ManagedVec<u64>.init(allocator),
+            paint_fingerprints: ManagedVec<u64>.init(allocator),
             last_dom_node_count: 0,
             last_root_element: NULL_NODE,
             scroll_policy: ViewportScrollPolicy.defaultPolicy(env.scrollbars_hidden),
             retained_storage: DenseBoxStorage.init(allocator),
-            cache_reads: RetainedCacheReads.init(),
+            cache_reads: RetainedCacheReads.init(allocator),
             last_error: .None,
             in_pass: false,
         };
@@ -1234,10 +1225,10 @@ pub struct LayoutWorld {
         _.layout_tree.deinit();
         _.projection.deinit();
         _.paint_list.deinit();
-        _.style_fingerprints.deinit(_.allocator);
-        _.structure_fingerprints.deinit(_.allocator);
-        _.layout_fingerprints.deinit(_.allocator);
-        _.paint_fingerprints.deinit(_.allocator);
+        _.style_fingerprints.deinit();
+        _.structure_fingerprints.deinit();
+        _.layout_fingerprints.deinit();
+        _.paint_fingerprints.deinit();
         _.retained_storage.deinit();
         _.cache_reads.deinit(_.allocator);
     }
@@ -1577,18 +1568,18 @@ pub struct LayoutWorld {
         _.layout_fingerprints.clearRetainingCapacity();
         _.paint_fingerprints.clearRetainingCapacity();
 
-        _.style_fingerprints.resize(_.allocator, n)?;
-        _.structure_fingerprints.resize(_.allocator, n)?;
-        _.layout_fingerprints.resize(_.allocator, n)?;
-        _.paint_fingerprints.resize(_.allocator, n)?;
+        _.style_fingerprints.reserve(n)?;
+        _.structure_fingerprints.reserve(n)?;
+        _.layout_fingerprints.reserve(n)?;
+        _.paint_fingerprints.reserve(n)?;
 
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const pair = computeStyleFingerprintPair(&styles[i]);
-            _.style_fingerprints.items[i] = pair.combined_hash;
-            _.structure_fingerprints.items[i] = pair.structure_hash;
-            _.layout_fingerprints.items[i] = pair.layout_hash;
-            _.paint_fingerprints.items[i] = pair.paint_hash;
+            _.style_fingerprints.appendAssumeCapacity(pair.combined_hash);
+            _.structure_fingerprints.appendAssumeCapacity(pair.structure_hash);
+            _.layout_fingerprints.appendAssumeCapacity(pair.layout_hash);
+            _.paint_fingerprints.appendAssumeCapacity(pair.paint_hash);
         }
     }
 
@@ -1665,21 +1656,20 @@ pub struct LayoutWorld {
     fn collectCapabilityDiagnostics(
         allocator: std.mem.Allocator,
         styles: []const stylo.ComputedValues,
-    ): std.ArrayListUnmanaged(LayoutCapabilityDiagnostic)! {
-        let out = std.ArrayListUnmanaged(LayoutCapabilityDiagnostic).empty;
-        errdefer out.deinit(allocator);
+    ): ManagedVec<LayoutCapabilityDiagnostic>! {
+        let out = ManagedVec<LayoutCapabilityDiagnostic>.init(allocator);
 
         const count = _.box_tree.nodes.items.len;
         let i: usize = 1;
         while (i < count) : (i += 1) {
             const bnode = _.box_tree.nodes.items[i];
             if (bnode.kind == .GeneratedContent) {
-                lw_pushUniqueCapability(allocator, &out, .GeneratedContentUnsupported)?;
+                lw_pushUniqueCapability(&out, .GeneratedContentUnsupported)?;
             }
             if (@as(usize, bnode.dom_node) < styles.len) {
                 const cv = styles[@as(usize, bnode.dom_node)];
                 if (cv.visual.has_filter_effect && cv.visual.has_mask) {
-                    lw_pushUniqueCapability(allocator, &out, .TextProjectionDeferred)?;
+                    lw_pushUniqueCapability(&out, .TextProjectionDeferred)?;
                 }
             }
         }
@@ -1691,16 +1681,15 @@ pub struct LayoutWorld {
 /// moved out into `LayoutWorld`.
 fn lw_releasePassOutputAux(pass_out: *MoliPassOutput) {
     pass_out.positioned_graph.deinit();
-    pass_out.diagnostics.deinit(pass_out.allocator);
-    pass_out.baselines.deinit(pass_out.allocator);
-    pass_out.definite_states.deinit(pass_out.allocator);
-    pass_out.box_to_lbox.deinit(pass_out.allocator);
+    pass_out.diagnostics.deinit();
+    pass_out.baselines.deinit();
+    pass_out.definite_states.deinit();
+    pass_out.box_to_lbox.deinit();
     pass_out.scrollbar_pass.deinit();
 }
 
 fn lw_pushUniqueCapability(
-    allocator: std.mem.Allocator,
-    list: *std.ArrayListUnmanaged(LayoutCapabilityDiagnostic),
+    list: *ManagedVec<LayoutCapabilityDiagnostic>,
     diag: LayoutCapabilityDiagnostic,
 )! {
     let i: usize = 0;
@@ -1709,7 +1698,7 @@ fn lw_pushUniqueCapability(
             return;
         }
     }
-    list.append(allocator, diag)?;
+    list.push(diag)?;
 }
 
 fn lw_boxKindFromLayoutKind(kind: LayoutNodeKind): BoxKind {
@@ -2342,9 +2331,9 @@ pub fn snapshotHitTestAll(
     world: *const LayoutWorld,
     vx: f32,
     vy: f32,
-): std.ArrayListUnmanaged(HitTestResult)! {
+): ManagedVec<HitTestResult>! {
     if (!world.has_layout || !std.math.isFinite(vx) || !std.math.isFinite(vy)) {
-        return std.ArrayListUnmanaged(HitTestResult).empty;
+        return ManagedVec<HitTestResult>.init(allocator);
     }
     const doc_x = vx + world.root_scroll_x;
     const doc_y = vy + world.root_scroll_y;
@@ -2466,13 +2455,13 @@ pub struct PrintPageSlice {
 /// Owned pagination plan produced by `computePrintPagination`.
 pub struct PrintPaginationPlan {
     allocator: std.mem.Allocator;
-    pages: std.ArrayListUnmanaged(PrintPageSlice) = std.ArrayListUnmanaged(PrintPageSlice).empty;
+    pages: ManagedVec<PrintPageSlice>;
     printable_width: f32 = 0.0;
     printable_height: f32 = 0.0;
     total_pages: u32 = 0;
 
     fn deinit(*_) {
-        _.pages.deinit(_.allocator);
+        _.pages.deinit();
     }
 
     fn pageAt(idx: u32): PrintPageSlice? {
@@ -2515,7 +2504,7 @@ pub fn computePrintPagination(
 
     let plan = PrintPaginationPlan{
         allocator: allocator,
-        pages: std.ArrayListUnmanaged(PrintPageSlice).empty,
+        pages: ManagedVec<PrintPageSlice>.init(allocator),
         printable_width: printable_w,
         printable_height: printable_h,
         total_pages: 0,
@@ -2574,7 +2563,7 @@ pub fn computePrintPagination(
         const scaled_h = @min(slice_src_h * scale, printable_h);
         const content_rect = LayoutRect.new(content_x, content_y, printable_w, scaled_h);
 
-        plan.pages.append(allocator, PrintPageSlice{
+        plan.pages.push(PrintPageSlice{
             page_index: page_idx,
             source_y_start: cur_y,
             source_y_end: proposed_end,
@@ -2620,33 +2609,32 @@ pub struct PrintMarginTrim {
 /// untransformed vertical flow (`print.rs`: `PrintBreaks`).
 pub struct PrintBreaks {
     allocator: std.mem.Allocator;
-    forced: std.ArrayListUnmanaged(f64) = std.ArrayListUnmanaged(f64).empty;
-    opportunities: std.ArrayListUnmanaged(f64) = std.ArrayListUnmanaged(f64).empty;
-    avoid: std.ArrayListUnmanaged(PrintAvoidRange) = std.ArrayListUnmanaged(PrintAvoidRange).empty;
-    margin_trims: std.ArrayListUnmanaged(PrintMarginTrim) = std.ArrayListUnmanaged(PrintMarginTrim).empty;
+    forced: ManagedVec<f64>;
+    opportunities: ManagedVec<f64>;
+    avoid: ManagedVec<PrintAvoidRange>;
+    margin_trims: ManagedVec<PrintMarginTrim>;
 
     static fn init(allocator: std.mem.Allocator): PrintBreaks {
         return PrintBreaks{
             allocator: allocator,
-            forced: std.ArrayListUnmanaged(f64).empty,
-            opportunities: std.ArrayListUnmanaged(f64).empty,
-            avoid: std.ArrayListUnmanaged(PrintAvoidRange).empty,
-            margin_trims: std.ArrayListUnmanaged(PrintMarginTrim).empty,
+            forced: ManagedVec<f64>.init(allocator),
+            opportunities: ManagedVec<f64>.init(allocator),
+            avoid: ManagedVec<PrintAvoidRange>.init(allocator),
+            margin_trims: ManagedVec<PrintMarginTrim>.init(allocator),
         };
     }
 
     fn deinit(*_) {
-        _.forced.deinit(_.allocator);
-        _.opportunities.deinit(_.allocator);
-        _.avoid.deinit(_.allocator);
-        _.margin_trims.deinit(_.allocator);
+        _.forced.deinit();
+        _.opportunities.deinit();
+        _.avoid.deinit();
+        _.margin_trims.deinit();
     }
 
     /// Converts collected `avoid` ranges into `LayoutRect` entries usable by
     /// `computePrintPagination`.
-    fn toAvoidRects(allocator: std.mem.Allocator, page_width: f32): std.ArrayListUnmanaged(LayoutRect)! {
-        let rects = std.ArrayListUnmanaged(LayoutRect).empty;
-        errdefer rects.deinit(allocator);
+    fn toAvoidRects(allocator: std.mem.Allocator, page_width: f32): ManagedVec<LayoutRect>! {
+        let rects = ManagedVec<LayoutRect>.init(allocator);
         const w = if (page_width > 1.0) page_width else 1.0;
         let i: usize = 0;
         while (i < _.avoid.items.len) : (i += 1) {
@@ -2654,7 +2642,7 @@ pub struct PrintBreaks {
             if (rng.end > rng.start) {
                 const top_f: f32 = @floatCast(rng.start);
                 const h_f: f32 = @floatCast(rng.end - rng.start);
-                rects.append(allocator, LayoutRect.new(0.0, top_f, w, h_f))?;
+                rects.push(LayoutRect.new(0.0, top_f, w, h_f))?;
             }
         }
         return rects;
@@ -2686,7 +2674,7 @@ struct PrintFlowState {
         const cut = if (cand > min_end) cand else min_end;
         const cut_f64: f64 = @floatCast(cut);
         if (cut_f64 > last_break) {
-            breaks.forced.append(breaks.allocator, cut_f64)?;
+            breaks.forced.push(cut_f64)?;
         }
         return top < _.completed_end;
     }
@@ -2825,26 +2813,26 @@ fn lw_collectPrintBreaksRec(
         const leading_m = lw_collapsedLeadingMargin(tree, styles, box_id);
         const overlaps_prev = flow.beginContent(breaks, top, leading_m)?;
         if (overlaps_prev && lbox.margin.top < 0.0) {
-            breaks.margin_trims.append(breaks.allocator, PrintMarginTrim{
+            breaks.margin_trims.push(PrintMarginTrim{
                 box_id: box_id,
                 edge: .Top,
             })?;
         }
         if (overlaps_prev && flow.previous_box != NULL_BOX && tree.isValidBox(flow.previous_box)) {
             if (tree.boxes.items[@as(usize, flow.previous_box)].margin.bottom < 0.0) {
-                breaks.margin_trims.append(breaks.allocator, PrintMarginTrim{
+                breaks.margin_trims.push(PrintMarginTrim{
                     box_id: flow.previous_box,
                     edge: .Bottom,
                 })?;
             }
         }
         const top_f64: f64 = @floatCast(top);
-        breaks.opportunities.append(breaks.allocator, top_f64)?;
+        breaks.opportunities.push(top_f64)?;
 
         // Atomic replaced boxes and overflow-clipping boxes act as natural avoid blocks.
         if (lbox.kind == .Replaced || lbox.clipsAnyOverflow()) {
             const bot_f64: f64 = @floatCast(bottom);
-            breaks.avoid.append(breaks.allocator, PrintAvoidRange{
+            breaks.avoid.push(PrintAvoidRange{
                 start: top_f64,
                 end: bot_f64,
             })?;
@@ -2889,7 +2877,7 @@ pub fn applyPrintMarginTrims(tree: *MoliLayoutTree, breaks: *const PrintBreaks):
     return changed;
 }
 
-fn lw_sortAndDedupF64(list: *std.ArrayListUnmanaged(f64)) {
+fn lw_sortAndDedupF64(list: *ManagedVec<f64>) {
     const n = list.items.len;
     if (n <= 1) {
         return;
@@ -2911,7 +2899,7 @@ fn lw_sortAndDedupF64(list: *std.ArrayListUnmanaged(f64)) {
             write_idx += 1;
         }
     }
-    list.items.len = write_idx;
+    list.truncate(write_idx);
 }
 
 // ============================================================================
@@ -3365,13 +3353,13 @@ pub struct CaptureTile {
 pub struct CapturePlan {
     allocator: std.mem.Allocator;
     target_rect: LayoutRect = LayoutRect.zero();
-    tiles: std.ArrayListUnmanaged(CaptureTile) = std.ArrayListUnmanaged(CaptureTile).empty;
+    tiles: ManagedVec<CaptureTile>;
     total_pixel_width: u32 = 0;
     total_pixel_height: u32 = 0;
     scale: f32 = 1.0;
 
     fn deinit(*_) {
-        _.tiles.deinit(_.allocator);
+        _.tiles.deinit();
     }
 
     fn tileCount(): usize {
@@ -3441,7 +3429,7 @@ pub fn buildCapturePlan(
     let plan = CapturePlan{
         allocator: allocator,
         target_rect: target,
-        tiles: std.ArrayListUnmanaged(CaptureTile).empty,
+        tiles: ManagedVec<CaptureTile>.init(allocator),
         total_pixel_width: 0,
         total_pixel_height: 0,
         scale: safe_scale,
@@ -3487,7 +3475,7 @@ pub fn buildCapturePlan(
             const max_css_w: f32 = target.right() - css_x;
             const css_w: f32 = if (raw_css_w < max_css_w) raw_css_w else lw_sanitizeNonNeg(max_css_w);
 
-            plan.tiles.append(allocator, CaptureTile{
+            plan.tiles.push(CaptureTile{
                 tile_x: tx,
                 tile_y: ty,
                 source_rect: LayoutRect.new(css_x, css_y, css_w, css_h),

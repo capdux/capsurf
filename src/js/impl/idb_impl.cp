@@ -2,6 +2,7 @@
 // Native CP implementation for W3C IndexedDB 3.0 backed by cap:web/idb (SQLite)
 
 import std from "std";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     IDBError,
     IDBTransactionMode,
@@ -219,7 +220,8 @@ struct VersionChangeEventData {
 // ---------------------------------------------------------------------------
 
 fn dupSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    const out = alloc.alloc(u8, s.len) catch return null;
+    // Low-level heap copy for QuickJS GC-finalizer-owned opaque structs and cap:web/idb APIs.
+    const out = unsafe { alloc.alloc(u8, s.len) } catch return null;
     if (s.len > 0) @memcpy(out, s);
     return out;
 }
@@ -227,9 +229,9 @@ fn dupSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
 fn freeStringList(alloc: std.mem.Allocator, list: [][]u8) {
     let i: usize = 0;
     while (i < list.len) : (i += 1) {
-        if (list[i].len > 0) alloc.free(list[i]);
+        if (list[i].len > 0) unsafe { alloc.free(list[i]); }
     }
-    if (list.len > 0) alloc.free(list);
+    if (list.len > 0) unsafe { alloc.free(list); }
 }
 
 fn jsValToSlice(ctx: *JSContext, val: JSValue): ([]const u8)? {
@@ -557,14 +559,13 @@ fn jsToIdbKey(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): IDBKey! 
                 let empty: [0]IDBKey = [];
                 return IDBKey.fromArray(alloc, empty[0..0]);
             }
-            let items = alloc.alloc(IDBKey, n) catch return IDBError.OutOfMemory;
-            let initialized: usize = 0;
+            let items = ManagedVec<IDBKey>.init(alloc);
+            items.reserve(n) catch return IDBError.OutOfMemory;
             errdefer {
                 let j: usize = 0;
-                while (j < initialized) : (j += 1) {
-                    items[j].deinit(alloc);
+                while (j < items.items.len) : (j += 1) {
+                    items.items[j].deinit(alloc);
                 }
-                alloc.free(items);
             }
             let i: usize = 0;
             while (i < n) : (i += 1) {
@@ -574,15 +575,17 @@ fn jsToIdbKey(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): IDBKey! 
                     return e;
                 };
                 JS_FreeValue(ctx, elem);
-                items[i] = k;
-                initialized += 1;
+                items.push(k) catch {
+                    let mk = k;
+                    mk.deinit(alloc);
+                    return IDBError.OutOfMemory;
+                };
             }
-            const res = IDBKey.fromArray(alloc, items)?;
+            const res = IDBKey.fromArray(alloc, items.items)?;
             let j: usize = 0;
-            while (j < n) : (j += 1) {
-                items[j].deinit(alloc);
+            while (j < items.items.len) : (j += 1) {
+                items.items[j].deinit(alloc);
             }
-            alloc.free(items);
             return res;
         }
 
@@ -789,11 +792,10 @@ fn stringifyJsValue(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
 fn parseJsValue(ctx: *JSContext, json_bytes: []const u8): JSValue {
     if (json_bytes.len == 0) return jsUndefined();
     const alloc = std.heap.c_allocator;
-    let zbuf = alloc.alloc(u8, json_bytes.len + 1) catch return jsUndefined();
-    defer alloc.free(zbuf);
-    @memcpy(zbuf[0..json_bytes.len], json_bytes);
-    zbuf[json_bytes.len] = 0;
-    const res = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.ptr), json_bytes.len, "idb") };
+    let zbuf = OwnedBytes.init(alloc);
+    zbuf.appendSlice(json_bytes) catch return jsUndefined();
+    zbuf.appendByte(0) catch return jsUndefined();
+    const res = unsafe { JS_ParseJSON(ctx, @ptrCast(zbuf.asSlice().ptr), json_bytes.len, "idb") };
     if (jsIsException(res)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
@@ -811,7 +813,7 @@ fn parseJsValue(ctx: *JSContext, json_bytes: []const u8): JSValue {
     if (ptr := JS_GetOpaque(val, g_idb_key_range_class_id)) {
         const data = unsafe { @as(*KeyRangeData, @ptrCast(ptr)) };
         freeKeyRange(std.heap.c_allocator, &data.range);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -822,7 +824,8 @@ fn parseJsValue(ctx: *JSContext, json_bytes: []const u8): JSValue {
 
 fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(KeyRangeData) catch {
+    // QuickJS opaque state freed by qjs_idb_key_range_finalizer
+    let data = unsafe { alloc.create(KeyRangeData) } catch {
         let mr = r;
         freeKeyRange(alloc, &mr);
         return jsException();
@@ -831,7 +834,7 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
     const obj = JS_NewObjectClass(ctx, g_idb_key_range_class_id);
     if (jsIsException(obj)) {
         freeKeyRange(alloc, &data.range);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -958,10 +961,10 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
 @c fn qjs_idb_vce_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_idb_version_change_event_class_id)) {
         const data = unsafe { @as(*VersionChangeEventData, @ptrCast(ptr)) };
-        if (data.event_type.len > 0) std.heap.c_allocator.free(data.event_type);
+        if (data.event_type.len > 0) unsafe { std.heap.c_allocator.free(data.event_type); }
         JS_FreeValueRT(rt, data.target);
         JS_FreeValueRT(rt, data.current_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -1007,8 +1010,9 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
         JS_FreeValue(ctx, nv);
     }
 
-    let data = alloc.create(VersionChangeEventData) catch {
-        if (type_copy.len > 0) alloc.free(type_copy);
+    // QuickJS opaque state freed by qjs_idb_vce_finalizer
+    let data = unsafe { alloc.create(VersionChangeEventData) } catch {
+        if (type_copy.len > 0) unsafe { alloc.free(type_copy); }
         return jsException();
     };
     data.* = VersionChangeEventData {
@@ -1021,8 +1025,8 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
     };
     const obj = JS_NewObjectClass(ctx, g_idb_version_change_event_class_id);
     if (jsIsException(obj)) {
-        if (type_copy.len > 0) alloc.free(type_copy);
-        alloc.destroy(data);
+        if (type_copy.len > 0) unsafe { alloc.free(type_copy); }
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -1073,8 +1077,9 @@ fn wrapKeyRange(ctx: *JSContext, r: IDBKeyRange): JSValue {
 fn createVersionChangeEvent(ctx: *JSContext, ev_type: []const u8, old_v: u64, new_v: u64, has_new: bool, target: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const type_copy = dupSlice(alloc, ev_type) ?? return jsException();
-    let data = alloc.create(VersionChangeEventData) catch {
-        if (type_copy.len > 0) alloc.free(type_copy);
+    // QuickJS opaque state freed by qjs_idb_vce_finalizer
+    let data = unsafe { alloc.create(VersionChangeEventData) } catch {
+        if (type_copy.len > 0) unsafe { alloc.free(type_copy); }
         return jsException();
     };
     data.* = VersionChangeEventData {
@@ -1087,10 +1092,10 @@ fn createVersionChangeEvent(ctx: *JSContext, ev_type: []const u8, old_v: u64, ne
     };
     const obj = JS_NewObjectClass(ctx, g_idb_version_change_event_class_id);
     if (jsIsException(obj)) {
-        if (type_copy.len > 0) alloc.free(type_copy);
+        if (type_copy.len > 0) unsafe { alloc.free(type_copy); }
         JS_FreeValue(ctx, data.target);
         JS_FreeValue(ctx, data.current_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -1113,7 +1118,7 @@ fn createVersionChangeEvent(ctx: *JSContext, ev_type: []const u8, old_v: u64, ne
         JS_FreeValueRT(rt, data.source);
         JS_FreeValueRT(rt, data.transaction);
         JS_FreeValueRT(rt, data.listeners);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -1154,7 +1159,8 @@ fn getRequestData(ctx: *JSContext, val: JSValue): (*RequestData)? {
 
 fn createRequestObject(ctx: *JSContext, is_open_req: bool, source: JSValue, tx_js: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(RequestData) catch return jsException();
+    // QuickJS opaque state freed by qjs_idb_request_finalizer
+    let data = unsafe { alloc.create(RequestData) } catch return jsException();
     data.* = RequestData {
         ready_state: 0,
         result: jsUndefined(),
@@ -1169,7 +1175,7 @@ fn createRequestObject(ctx: *JSContext, is_open_req: bool, source: JSValue, tx_j
         JS_FreeValue(ctx, data.source);
         JS_FreeValue(ctx, data.transaction);
         JS_FreeValue(ctx, data.listeners);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -1311,12 +1317,12 @@ fn scheduleRequestError(ctx: *JSContext, req_obj: JSValue, tx_data: (*Transactio
             * = data.tx.commit() catch {};
         }
         const alloc = std.heap.c_allocator;
-        if (data.mode_str.len > 0) alloc.free(data.mode_str);
+        if (data.mode_str.len > 0) unsafe { alloc.free(data.mode_str); }
         freeStringList(alloc, data.store_names);
         JS_FreeValueRT(rt, data.db_js);
         JS_FreeValueRT(rt, data.error_val);
         JS_FreeValueRT(rt, data.listeners);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -1491,10 +1497,10 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
 @c fn qjs_idb_store_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_idb_object_store_class_id)) {
         const data = unsafe { @as(*ObjectStoreData, @ptrCast(ptr)) };
-        if (data.name.len > 0) std.heap.c_allocator.free(data.name);
+        if (data.name.len > 0) unsafe { std.heap.c_allocator.free(data.name); }
         JS_FreeValueRT(rt, data.tx_js);
         JS_FreeValueRT(rt, data.key_path_val);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -1524,8 +1530,9 @@ fn wrapObjectStore(
     if (kp := store.keyPath()) {
         kp_val = makeJsString(ctx, kp);
     }
-    let data = alloc.create(ObjectStoreData) catch {
-        if (name_copy.len > 0) alloc.free(name_copy);
+    // QuickJS opaque state freed by qjs_idb_store_finalizer
+    let data = unsafe { alloc.create(ObjectStoreData) } catch {
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
         JS_FreeValue(ctx, kp_val);
         return jsException();
     };
@@ -1539,10 +1546,10 @@ fn wrapObjectStore(
     };
     const obj = JS_NewObjectClass(ctx, g_idb_object_store_class_id);
     if (jsIsException(obj)) {
-        if (name_copy.len > 0) alloc.free(name_copy);
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
         JS_FreeValue(ctx, data.tx_js);
         JS_FreeValue(ctx, data.key_path_val);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -1575,7 +1582,7 @@ fn storeWriteImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const 
         scheduleRequestError(ctx, req, sdata.tx_data, idbErrorToName(e), "Value could not be cloned.");
         return req;
     };
-    defer alloc.free(json_bytes);
+    defer unsafe { alloc.free(json_bytes); } // Owned slice returned by stringifyJsValue/dupSlice
 
     let key_opt: IDBKey? = null;
     if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
@@ -1885,15 +1892,15 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
         * = JS_ToInt32(ctx, &len_i, len_val);
         JS_FreeValue(ctx, len_val);
         const n: usize = if (len_i > 0) @intCast(len_i) else 0;
-        let paths = alloc.alloc([]const u8, n) catch return jsException();
-        defer alloc.free(paths);
-        let cstrs = alloc.alloc(CStrPtr, n) catch return jsException();
+        let paths = ManagedVec<[]const u8>.init(alloc);
+        paths.reserve(n) catch return jsException();
+        let cstrs = ManagedVec<CStrPtr>.init(alloc);
+        cstrs.reserve(n) catch return jsException();
         defer {
             let j: usize = 0;
-            while (j < n) : (j += 1) {
-                if (cstrs[j] != null) JS_FreeCString(ctx, cstrs[j]);
+            while (j < cstrs.items.len) : (j += 1) {
+                if (cstrs.items[j] != null) JS_FreeCString(ctx, cstrs.items[j]);
             }
-            alloc.free(cstrs);
         }
         let i: usize = 0;
         while (i < n) : (i += 1) {
@@ -1901,11 +1908,11 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
             let plen: usize = 0;
             const pptr = JS_ToCStringLen2(ctx, &plen, elem, 0);
             JS_FreeValue(ctx, elem);
-            cstrs[i] = pptr;
+            cstrs.push(pptr) catch return jsException();
             if (pptr == null) return jsException();
-            paths[i] = unsafe { pptr.?[0..plen] };
+            paths.push(unsafe { pptr.?[0..plen] }) catch return jsException();
         }
-        const idx = sdata.store.createIndexCompound(alloc, idx_name, paths, opts) catch |e| {
+        const idx = sdata.store.createIndexCompound(alloc, idx_name, paths.items, opts) catch |e| {
             return throwIdbError(ctx, e, "Failed to create compound index.");
         };
         return wrapIndex(ctx, idx, idx_name, this_val, sdata, kp_arg, unique, multi_entry);
@@ -2056,10 +2063,10 @@ fn storeOpenCursorImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]c
 @c fn qjs_idb_index_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_idb_index_class_id)) {
         const data = unsafe { @as(*IndexData, @ptrCast(ptr)) };
-        if (data.name.len > 0) std.heap.c_allocator.free(data.name);
+        if (data.name.len > 0) unsafe { std.heap.c_allocator.free(data.name); }
         JS_FreeValueRT(rt, data.store_js);
         JS_FreeValueRT(rt, data.key_path_val);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -2088,8 +2095,9 @@ fn wrapIndex(
 ): JSValue {
     const alloc = std.heap.c_allocator;
     const name_copy = dupSlice(alloc, name) ?? return jsException();
-    let data = alloc.create(IndexData) catch {
-        if (name_copy.len > 0) alloc.free(name_copy);
+    // QuickJS opaque state freed by qjs_idb_index_finalizer
+    let data = unsafe { alloc.create(IndexData) } catch {
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
         return jsException();
     };
     data.* = IndexData {
@@ -2103,10 +2111,10 @@ fn wrapIndex(
     };
     const obj = JS_NewObjectClass(ctx, g_idb_index_class_id);
     if (jsIsException(obj)) {
-        if (name_copy.len > 0) alloc.free(name_copy);
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
         JS_FreeValue(ctx, data.store_js);
         JS_FreeValue(ctx, data.key_path_val);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -2378,10 +2386,10 @@ fn indexOpenCursorImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]c
     if (p := ptr) {
         const data = unsafe { @as(*CursorData, @ptrCast(p)) };
         data.cursor.deinit();
-        if (data.direction_str.len > 0) std.heap.c_allocator.free(data.direction_str);
+        if (data.direction_str.len > 0) unsafe { std.heap.c_allocator.free(data.direction_str); }
         JS_FreeValueRT(rt, data.source_js);
         JS_FreeValueRT(rt, data.request_js);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -2428,8 +2436,9 @@ fn wrapCursor(
 ): JSValue {
     const alloc = std.heap.c_allocator;
     const dir_copy = dupSlice(alloc, dir_str) ?? return jsException();
-    let data = alloc.create(CursorData) catch {
-        if (dir_copy.len > 0) alloc.free(dir_copy);
+    // QuickJS opaque state freed by qjs_idb_cursor_finalizer
+    let data = unsafe { alloc.create(CursorData) } catch {
+        if (dir_copy.len > 0) unsafe { alloc.free(dir_copy); }
         return jsException();
     };
     data.* = CursorData {
@@ -2445,10 +2454,10 @@ fn wrapCursor(
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
         data.cursor.deinit();
-        if (dir_copy.len > 0) alloc.free(dir_copy);
+        if (dir_copy.len > 0) unsafe { alloc.free(dir_copy); }
         JS_FreeValue(ctx, data.source_js);
         JS_FreeValue(ctx, data.request_js);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -2543,7 +2552,7 @@ fn wrapCursor(
         scheduleRequestError(ctx, req, cdata.tx_data, idbErrorToName(e), "Value could not be cloned.");
         return req;
     };
-    defer alloc.free(json_bytes);
+    defer unsafe { alloc.free(json_bytes); } // Owned slice returned by stringifyJsValue/dupSlice
 
     let out_key = cdata.cursor.update(json_bytes) catch |e| {
         scheduleRequestError(ctx, req, cdata.tx_data, idbErrorToName(e), "Failed to update cursor record.");
@@ -2615,7 +2624,7 @@ fn wrapCursor(
     if (ptr := JS_GetOpaque(val, g_idb_database_class_id)) {
         const data = unsafe { @as(*DatabaseData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.listeners);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -2633,7 +2642,8 @@ fn wrapCursor(
 
 fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DatabaseData) catch return jsException();
+    // QuickJS opaque state freed by qjs_idb_db_finalizer
+    let data = unsafe { alloc.create(DatabaseData) } catch return jsException();
     data.* = DatabaseData {
         entry: entry,
         listeners: JS_NewObject(ctx),
@@ -2641,7 +2651,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     const obj = JS_NewObjectClass(ctx, g_idb_database_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, data.listeners);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(obj, @ptrCast(data)); }
@@ -2722,10 +2732,11 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     };
     const mode_copy = dupSlice(alloc, "versionchange") ?? return jsException();
     const sname_copy = dupSlice(alloc, s_name) ?? return jsException();
-    let snames = alloc.alloc([]u8, 1) catch return jsException();
+    // QuickJS opaque state freed by qjs_idb_tx_finalizer
+    let snames = unsafe { alloc.alloc([]u8, 1) } catch return jsException();
     snames[0] = sname_copy;
 
-    let tx_data = alloc.create(TransactionData) catch return jsException();
+    let tx_data = unsafe { alloc.create(TransactionData) } catch return jsException();
     tx_data.* = TransactionData {
         tx: tx,
         db_entry: ddata.entry,
@@ -2805,7 +2816,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
             return webidlThrowDOMException(ctx, "The storeNames sequence is empty.", "InvalidAccessError");
         }
         const n: usize = @intCast(len_i);
-        snames = alloc.alloc([]u8, n) catch return jsException();
+        snames = unsafe { alloc.alloc([]u8, n) } catch return jsException();
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, scope_arg, @intCast(i));
@@ -2842,7 +2853,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
             unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
             return webidlThrowDOMException(ctx, "Object store not found.", "NotFoundError");
         }
-        snames = alloc.alloc([]u8, 1) catch {
+        snames = unsafe { alloc.alloc([]u8, 1) } catch {
             unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
             return jsException();
         };
@@ -2850,7 +2861,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
             snames[0] = d;
         } else {
             unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
-            alloc.free(snames);
+            unsafe { alloc.free(snames); }
             return jsException();
         }
         unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
@@ -2862,7 +2873,8 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     };
 
     const mode_copy = dupSlice(alloc, mode_slice) ?? return jsException();
-    let tx_data = alloc.create(TransactionData) catch {
+    // QuickJS opaque state freed by qjs_idb_tx_finalizer
+    let tx_data = unsafe { alloc.create(TransactionData) } catch {
         freeStringList(alloc, snames);
         return jsException();
     };
@@ -2884,7 +2896,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
         freeStringList(alloc, snames);
         JS_FreeValue(ctx, tx_data.db_js);
         JS_FreeValue(ctx, tx_data.listeners);
-        alloc.destroy(tx_data);
+        unsafe { alloc.destroy(tx_data); }
         return jsException();
     }
     unsafe { * = JS_SetOpaque(tx_obj, @ptrCast(tx_data)); }
@@ -2954,7 +2966,8 @@ fn findDbEntry(name: []const u8): (*DbEntry)? {
 }
 
 fn registerDbEntry(alloc: std.mem.Allocator, entry: *DbEntry): bool {
-    let node = alloc.create(DbListNode) catch return false;
+    // Intrusive global registry list node freed by removeDbEntry
+    let node = unsafe { alloc.create(DbListNode) } catch return false;
     node.* = DbListNode {
         entry: entry,
         next: g_db_registry_head,
@@ -2975,9 +2988,9 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
                 g_db_registry_head = node.next;
             }
             node.entry.db.close();
-            if (node.entry.name.len > 0) alloc.free(node.entry.name);
-            alloc.destroy(node.entry);
-            alloc.destroy(node);
+            if (node.entry.name.len > 0) unsafe { alloc.free(node.entry.name); }
+            unsafe { alloc.destroy(node.entry); }
+            unsafe { alloc.destroy(node); }
             return;
         }
         const next_node = node.next;
@@ -2990,7 +3003,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_idb_factory_class_id)) {
         const data = unsafe { @as(*FactoryData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -3035,7 +3048,8 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
             return jsUndefined();
         };
         const name_copy = dupSlice(alloc, db_name) ?? return jsUndefined();
-        let new_entry = alloc.create(DbEntry) catch return jsUndefined();
+        // Global DB registry entry freed by removeDbEntry
+        let new_entry = unsafe { alloc.create(DbEntry) } catch return jsUndefined();
         new_entry.* = DbEntry {
             name: name_copy,
             db: move db,
@@ -3418,7 +3432,8 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     const idb_inst = JS_NewObjectClass(ctx, g_idb_factory_class_id);
     if (!jsIsException(idb_inst)) {
-        let fdata = std.heap.c_allocator.create(FactoryData) catch null;
+        // QuickJS opaque state freed by qjs_idb_factory_finalizer
+        let fdata = unsafe { std.heap.c_allocator.create(FactoryData) } catch null;
         if (fd := fdata) {
             fd.* = FactoryData { dummy: 0 };
             unsafe { * = JS_SetOpaque(idb_inst, @ptrCast(fd)); }

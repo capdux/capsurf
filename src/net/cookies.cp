@@ -4,6 +4,7 @@
 // SameSite context checks, and HttpOnly shadow protection.
 
 import { isIpHost, isPublicSuffix, siteKey, schemefulSite } from "./public_suffix.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
     fn time(t: *!?): c_long;
@@ -360,14 +361,14 @@ pub fn parseSetCookie(raw: []const u8): ParsedSetCookie? {
 
 pub struct CookieJar {
     allocator: std.mem.Allocator = std.heap.page_allocator,
-    entries: std.ArrayListUnmanaged(CookieEntry) = std.ArrayListUnmanaged(CookieEntry).empty,
+    entries: ManagedVec<CookieEntry> = ManagedVec<CookieEntry>.init(std.heap.page_allocator),
     clock_skew_ms: i64 = 0,
     seq: i64 = 0,
 
     static fn init(allocator: std.mem.Allocator): CookieJar {
         return CookieJar {
             allocator: allocator,
-            entries: std.ArrayListUnmanaged(CookieEntry).empty,
+            entries: ManagedVec<CookieEntry>.init(allocator),
             clock_skew_ms: 0,
             seq: 0,
         };
@@ -375,12 +376,14 @@ pub struct CookieJar {
 
     fn deinit(*_) {
         for (ck of _.entries.items) {
-            if (ck.name.len > 0) _.allocator.free(ck.name);
-            if (ck.value.len > 0) _.allocator.free(ck.value);
-            if (ck.host.len > 0) _.allocator.free(ck.host);
-            if (ck.path.len > 0) _.allocator.free(ck.path);
+            unsafe {
+                if (ck.name.len > 0) _.allocator.free(ck.name);
+                if (ck.value.len > 0) _.allocator.free(ck.value);
+                if (ck.host.len > 0) _.allocator.free(ck.host);
+                if (ck.path.len > 0) _.allocator.free(ck.path);
+            }
         }
-        _.entries.deinit(_.allocator);
+        _.entries.deinit();
     }
 
     fn now(): i64 {
@@ -394,10 +397,12 @@ pub struct CookieJar {
         while (i < _.entries.items.len) {
             const ck = &_.entries.items[i];
             if (ck.expires_at != null && ck.expires_at.? <= cur_now) {
-                if (ck.name.len > 0) _.allocator.free(ck.name);
-                if (ck.value.len > 0) _.allocator.free(ck.value);
-                if (ck.host.len > 0) _.allocator.free(ck.host);
-                if (ck.path.len > 0) _.allocator.free(ck.path);
+                unsafe {
+                    if (ck.name.len > 0) _.allocator.free(ck.name);
+                    if (ck.value.len > 0) _.allocator.free(ck.value);
+                    if (ck.host.len > 0) _.allocator.free(ck.host);
+                    if (ck.path.len > 0) _.allocator.free(ck.path);
+                }
                 * = _.entries.swapRemove(i);
             } else {
                 i += 1;
@@ -541,24 +546,30 @@ pub struct CookieJar {
             return null;
         }
 
-        const d_name = _.allocator.dupe(u8, parsed.name) catch return null;
-        const d_val = _.allocator.dupe(u8, parsed.value) catch {
-            _.allocator.free(d_name);
+        // CookieEntry is a POD value type shared across CDP/HTTP callers; heap-owned
+        // slices are allocated and freed by CookieJar inside unsafe blocks.
+        const d_name = unsafe { _.allocator.dupe(u8, parsed.name) } catch return null;
+        const d_val = unsafe { _.allocator.dupe(u8, parsed.value) } catch {
+            unsafe { _.allocator.free(d_name); }
             return null;
         };
-        let d_host = _.allocator.dupe(u8, host) catch {
-            _.allocator.free(d_name);
-            _.allocator.free(d_val);
+        let d_host = unsafe { _.allocator.dupe(u8, host) } catch {
+            unsafe {
+                _.allocator.free(d_name);
+                _.allocator.free(d_val);
+            }
             return null;
         };
         let hi: usize = 0;
         while (hi < d_host.len) : (hi += 1) {
             d_host[hi] = std.ascii.toLower(d_host[hi]);
         }
-        const d_path = _.allocator.dupe(u8, parsed.path) catch {
-            _.allocator.free(d_name);
-            _.allocator.free(d_val);
-            _.allocator.free(d_host);
+        const d_path = unsafe { _.allocator.dupe(u8, parsed.path) } catch {
+            unsafe {
+                _.allocator.free(d_name);
+                _.allocator.free(d_val);
+                _.allocator.free(d_host);
+            }
             return null;
         };
 
@@ -587,17 +598,21 @@ pub struct CookieJar {
                 ex.host_only == entry.host_only)
             {
                 if (from_script && ex.http_only) {
-                    _.allocator.free(d_name);
-                    _.allocator.free(d_val);
-                    _.allocator.free(d_host);
-                    _.allocator.free(d_path);
+                    unsafe {
+                        _.allocator.free(d_name);
+                        _.allocator.free(d_val);
+                        _.allocator.free(d_host);
+                        _.allocator.free(d_path);
+                    }
                     return null;
                 }
                 const old_created = ex.created_at;
-                if (ex.name.len > 0) _.allocator.free(ex.name);
-                if (ex.value.len > 0) _.allocator.free(ex.value);
-                if (ex.host.len > 0) _.allocator.free(ex.host);
-                if (ex.path.len > 0) _.allocator.free(ex.path);
+                unsafe {
+                    if (ex.name.len > 0) _.allocator.free(ex.name);
+                    if (ex.value.len > 0) _.allocator.free(ex.value);
+                    if (ex.host.len > 0) _.allocator.free(ex.host);
+                    if (ex.path.len > 0) _.allocator.free(ex.path);
+                }
                 _.entries.items[i] = entry;
                 _.entries.items[i].created_at = old_created;
                 found = true;
@@ -610,17 +625,21 @@ pub struct CookieJar {
                 _.purgeExpired();
             }
             if (_.entries.items.len >= MAX_COOKIES_TOTAL) {
-                _.allocator.free(d_name);
-                _.allocator.free(d_val);
-                _.allocator.free(d_host);
-                _.allocator.free(d_path);
+                unsafe {
+                    _.allocator.free(d_name);
+                    _.allocator.free(d_val);
+                    _.allocator.free(d_host);
+                    _.allocator.free(d_path);
+                }
                 return null;
             }
-            _.entries.append(_.allocator, entry) catch {
-                _.allocator.free(d_name);
-                _.allocator.free(d_val);
-                _.allocator.free(d_host);
-                _.allocator.free(d_path);
+            _.entries.push(entry) catch {
+                unsafe {
+                    _.allocator.free(d_name);
+                    _.allocator.free(d_val);
+                    _.allocator.free(d_host);
+                    _.allocator.free(d_path);
+                }
                 return null;
             };
         }
@@ -698,15 +717,15 @@ pub struct CookieJar {
         }
 
         // Format name=value; name2=value2
-        let out = std.ArrayListUnmanaged(u8).empty;
+        let out = OwnedBytes.init(allocator);
         let idx: usize = 0;
         while (idx < match_count) : (idx += 1) {
-            if (idx > 0) out.appendSlice(allocator, "; ") catch return null;
-            out.appendSlice(allocator, matched[idx].name) catch return null;
-            out.append(allocator, '=') catch return null;
-            out.appendSlice(allocator, matched[idx].value) catch return null;
+            if (idx > 0) out.appendSlice("; ") catch return null;
+            out.appendSlice(matched[idx].name) catch return null;
+            out.appendByte('=') catch return null;
+            out.appendSlice(matched[idx].value) catch return null;
         }
-        return out.toOwnedSlice(allocator) catch null;
+        return out.toOwnedSlice() catch null;
     }
 
     fn documentCookieString(*_, url_str: []const u8, allocator: std.mem.Allocator): []const u8 {
@@ -733,15 +752,15 @@ pub struct CookieJar {
 
         if (match_count == 0) return "";
 
-        let out = std.ArrayListUnmanaged(u8).empty;
+        let out = OwnedBytes.init(allocator);
         let idx: usize = 0;
         while (idx < match_count) : (idx += 1) {
-            if (idx > 0) out.appendSlice(allocator, "; ") catch return "";
-            out.appendSlice(allocator, matched[idx].name) catch return "";
-            out.append(allocator, '=') catch return "";
-            out.appendSlice(allocator, matched[idx].value) catch return "";
+            if (idx > 0) out.appendSlice("; ") catch return "";
+            out.appendSlice(matched[idx].name) catch return "";
+            out.appendByte('=') catch return "";
+            out.appendSlice(matched[idx].value) catch return "";
         }
-        return out.toOwnedSlice(allocator) catch "";
+        return out.toOwnedSlice() catch "";
     }
 
     fn remove(*_, name: []const u8, url: []const u8, domain: []const u8, path: []const u8): usize {
@@ -766,10 +785,12 @@ pub struct CookieJar {
                 is_match = std.mem.eql(u8, ck.path, path);
             }
             if (is_match) {
-                if (ck.name.len > 0) _.allocator.free(ck.name);
-                if (ck.value.len > 0) _.allocator.free(ck.value);
-                if (ck.host.len > 0) _.allocator.free(ck.host);
-                if (ck.path.len > 0) _.allocator.free(ck.path);
+                unsafe {
+                    if (ck.name.len > 0) _.allocator.free(ck.name);
+                    if (ck.value.len > 0) _.allocator.free(ck.value);
+                    if (ck.host.len > 0) _.allocator.free(ck.host);
+                    if (ck.path.len > 0) _.allocator.free(ck.path);
+                }
                 * = _.entries.swapRemove(i);
                 removed += 1;
             } else {
@@ -781,10 +802,12 @@ pub struct CookieJar {
 
     fn clear(*_) {
         for (ck of _.entries.items) {
-            if (ck.name.len > 0) _.allocator.free(ck.name);
-            if (ck.value.len > 0) _.allocator.free(ck.value);
-            if (ck.host.len > 0) _.allocator.free(ck.host);
-            if (ck.path.len > 0) _.allocator.free(ck.path);
+            unsafe {
+                if (ck.name.len > 0) _.allocator.free(ck.name);
+                if (ck.value.len > 0) _.allocator.free(ck.value);
+                if (ck.host.len > 0) _.allocator.free(ck.host);
+                if (ck.path.len > 0) _.allocator.free(ck.path);
+            }
         }
         _.entries.clearRetainingCapacity();
     }

@@ -1,6 +1,7 @@
 // src/render/png.cp
 // CapSurf Pure-CP PNG Codec Delegated to `cap:image` (Phase 1309)
 
+import { OwnedBytes } from "cap:col";
 import { Png } from "cap:image";
 import { deflate, Crc32 } from "cap:pack";
 
@@ -49,12 +50,12 @@ pub class PngCodec {
             return "";
         }
 
-        const alloc = std.heap.page_allocator;
         const row_stride = @as(usize, width) * 4;
         const filtered_row_len = row_stride + 1;
         const raw_scanlines_len = @as(usize, height) * filtered_row_len;
-        let scanlines = alloc.alloc(u8, raw_scanlines_len) catch return "";
-        defer alloc.free(scanlines);
+        let scanlines_buf = OwnedBytes.init(std.heap.page_allocator);
+        scanlines_buf.reserve(raw_scanlines_len) catch return "";
+        let scanlines = scanlines_buf.buf[0..raw_scanlines_len];
 
         const use_sub = compress_level > 0;
         let y: usize = 0;
@@ -157,7 +158,6 @@ pub class PngCodec {
 pub fn encodePng(allocator: std.mem.Allocator, canvas: anytype): ([]u8)! {
     const raw = PngCodec.encodeRgbaWithLevel(canvas.pixels, canvas.width, canvas.height, 6);
     if (raw.len == 0) return error.EncodeFailed;
-    let res = allocator.alloc(u8, raw.len)?;
-    @memcpy(res, raw);
-    return res;
+    let res = OwnedBytes.fromSlice(allocator, raw)?;
+    return res.toOwnedSlice()?;
 }

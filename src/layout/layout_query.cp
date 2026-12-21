@@ -6,6 +6,7 @@
 // validator, and human-readable layout tree debug dumper for CapSurf.
 
 import * as stylo from "cap:css/stylo";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     MoliLayoutTree,
     LayoutBoxNode,
@@ -792,20 +793,24 @@ pub struct LayoutQueryAnswerSlot {
 /// High-level batch of geometry queries answered from one consistent layout pass
 /// (`query.rs::LayoutQueryBatch`).
 pub struct LayoutQueryBatch {
-    queries: std.ArrayListUnmanaged(LayoutQueryRequest) = std.ArrayListUnmanaged(LayoutQueryRequest).empty;
+    queries: ManagedVec<LayoutQueryRequest> = ManagedVec<LayoutQueryRequest>.init(std.heap.page_allocator);
 
     static fn init(): LayoutQueryBatch {
         return LayoutQueryBatch{
-            queries: std.ArrayListUnmanaged(LayoutQueryRequest).empty,
+            queries: ManagedVec<LayoutQueryRequest>.init(std.heap.page_allocator),
         };
     }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.queries.deinit(allocator);
+        * = allocator;
+        _.queries.deinit();
     }
 
     fn push(*_, allocator: std.mem.Allocator, req: LayoutQueryRequest)! {
-        _.queries.append(allocator, req)?;
+        if (_.queries.items.len == 0 && _.queries.capacity() == 0) {
+            _.queries = ManagedVec<LayoutQueryRequest>.init(allocator);
+        }
+        _.queries.push(req)?;
     }
 
     fn len(): usize {
@@ -1295,8 +1300,8 @@ pub fn collectClientRectsForDom(
     tree: *const MoliLayoutTree,
     proj: (*const ProjectionResult)?,
     dom_node: u32,
-): std.ArrayListUnmanaged(LayoutRect)! {
-    let list = std.ArrayListUnmanaged(LayoutRect).empty;
+): ManagedVec<LayoutRect>! {
+    let list = ManagedVec<LayoutRect>.init(allocator);
     if (dom_node == NULL_DOM_NODE) {
         return list;
     }
@@ -1319,14 +1324,13 @@ pub fn collectClientRectsForDom(
             rect = tree.rectInViewport(bid, node.border_box);
         }
         rect.visible = node.visible && node.border_box.visible;
-        list.append(allocator, rect)?;
+        list.push(rect)?;
     }
 
     // Merge adjacent co-linear inline fragments sharing the same line top/height
     // if they are touching within floating-point tolerance.
     if (list.items.len > 1) {
-        let merged = std.ArrayListUnmanaged(LayoutRect).empty;
-        errdefer merged.deinit(allocator);
+        let merged = ManagedVec<LayoutRect>.init(allocator);
         let idx: usize = 0;
         while (idx < list.items.len) : (idx += 1) {
             const cur = list.items[idx];
@@ -1342,9 +1346,8 @@ pub fn collectClientRectsForDom(
                     continue;
                 }
             }
-            merged.append(allocator, cur)?;
+            merged.push(cur)?;
         }
-        list.deinit(allocator);
         return merged;
     }
 
@@ -1520,16 +1523,14 @@ pub fn elementsFromPoint(
     proj: (*const ProjectionResult)?,
     vx: f32,
     vy: f32,
-): std.ArrayListUnmanaged(u32)! {
-    let dom_nodes = std.ArrayListUnmanaged(u32).empty;
-    errdefer dom_nodes.deinit(allocator);
+): ManagedVec<u32>! {
+    let dom_nodes = ManagedVec<u32>.init(allocator);
 
     if (!std.math.isFinite(vx) || !std.math.isFinite(vy)) {
         return dom_nodes;
     }
 
     let hits = tree.hitTestAll(allocator, vx, vy)?;
-    defer hits.deinit(allocator);
 
     let i: usize = 0;
     while (i < hits.items.len) : (i += 1) {
@@ -1558,7 +1559,7 @@ pub fn elementsFromPoint(
             }
         }
         if (!already_seen) {
-            dom_nodes.append(allocator, h.dom_node)?;
+            dom_nodes.push(h.dom_node)?;
         }
     }
 
@@ -1897,14 +1898,13 @@ pub fn answerQueryBatch(
     proj: (*const ProjectionResult)?,
     device_pixel_ratio: f64,
     batch: *const LayoutQueryBatch,
-): std.ArrayListUnmanaged(LayoutQueryAnswerSlot)! {
-    let answers = std.ArrayListUnmanaged(LayoutQueryAnswerSlot).empty;
-    errdefer answers.deinit(allocator);
+): ManagedVec<LayoutQueryAnswerSlot>! {
+    let answers = ManagedVec<LayoutQueryAnswerSlot>.init(allocator);
 
     let i: usize = 0;
     while (i < batch.queries.items.len) : (i += 1) {
         const slot = answerQueryRequest(tree, styles, proj, device_pixel_ratio, batch.queries.items[i]);
-        answers.append(allocator, slot)?;
+        answers.push(slot)?;
     }
     return answers;
 }
@@ -2080,9 +2080,8 @@ pub fn collectScrollableAncestors(
     allocator: std.mem.Allocator,
     tree: *const MoliLayoutTree,
     box_id: u32,
-): std.ArrayListUnmanaged(ScrollContainerSummary)! {
-    let list = std.ArrayListUnmanaged(ScrollContainerSummary).empty;
-    errdefer list.deinit(allocator);
+): ManagedVec<ScrollContainerSummary>! {
+    let list = ManagedVec<ScrollContainerSummary>.init(allocator);
 
     if (!tree.isValidBox(box_id)) {
         return list;
@@ -2103,7 +2102,7 @@ pub fn collectScrollableAncestors(
                 }
             }
             if (!dup) {
-                list.append(allocator, summarizeScrollContainer(tree, cur))?;
+                list.push(summarizeScrollContainer(tree, cur))?;
             }
         }
         if (anc.parent == cur) {
@@ -2124,9 +2123,8 @@ pub fn planScrollIntoViewChain(
     proj: (*const ProjectionResult)?,
     dom_node: u32,
     opts: ScrollIntoViewOptions,
-): std.ArrayListUnmanaged(ScrollIntoViewTarget)! {
-    let plan = std.ArrayListUnmanaged(ScrollIntoViewTarget).empty;
-    errdefer plan.deinit(allocator);
+): ManagedVec<ScrollIntoViewTarget>! {
+    let plan = ManagedVec<ScrollIntoViewTarget>.init(allocator);
 
     const bid = tree.boxForDomNode(dom_node);
     if (!tree.isValidBox(bid)) {
@@ -2134,7 +2132,6 @@ pub fn planScrollIntoViewChain(
     }
 
     let ancestors = collectScrollableAncestors(allocator, tree, bid)?;
-    defer ancestors.deinit(allocator);
 
     let running_target = if (p := proj)
         p.getViewportRectForDom(tree, dom_node)
@@ -2163,7 +2160,7 @@ pub fn planScrollIntoViewChain(
         const actual_dx = applied_x - sc.scroll_left;
         const actual_dy = applied_y - sc.scroll_top;
 
-        plan.append(allocator, ScrollIntoViewTarget{
+        plan.push(ScrollIntoViewTarget{
             dom_node: sc.dom_node,
             box_id: sc.box_id,
             target_rect: running_target,
@@ -2825,17 +2822,17 @@ fn lq_kindTag(kind: LayoutNodeKind): string {
     }
 }
 
-fn lq_appendStr(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, s: string)! {
-    out.appendSlice(allocator, s)?;
+fn lq_appendStr(out: *OwnedBytes, allocator: std.mem.Allocator, s: string)! {
+    out.appendSlice(s)?;
 }
 
-fn lq_appendChar(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, ch: u8)! {
-    out.append(allocator, ch)?;
+fn lq_appendChar(out: *OwnedBytes, allocator: std.mem.Allocator, ch: u8)! {
+    out.appendByte(ch)?;
 }
 
-fn lq_appendU32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, value: u32)! {
+fn lq_appendU32(out: *OwnedBytes, allocator: std.mem.Allocator, value: u32)! {
     if (value == 0) {
-        out.append(allocator, '0')?;
+        out.appendByte('0')?;
         return;
     }
     let digits: [12]u8 = [0; 12];
@@ -2850,13 +2847,13 @@ fn lq_appendU32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, 
     let i = len;
     while (i > 0) {
         i -= 1;
-        out.append(allocator, digits[i])?;
+        out.appendByte(digits[i])?;
     }
 }
 
-fn lq_appendI32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, value: i32)! {
+fn lq_appendI32(out: *OwnedBytes, allocator: std.mem.Allocator, value: i32)! {
     if (value < 0) {
-        out.append(allocator, '-')?;
+        out.appendByte('-')?;
         const wide: i64 = @as(i64, value);
         const abs_wide: u32 = @intCast(-wide);
         lq_appendU32(out, allocator, abs_wide)?;
@@ -2867,7 +2864,7 @@ fn lq_appendI32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, 
 
 /// Appends `value` formatted to 1 decimal place (or integer when exact) without
 /// depending on varargs formatting.
-fn lq_appendF32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, value: f32)! {
+fn lq_appendF32(out: *OwnedBytes, allocator: std.mem.Allocator, value: f32)! {
     if (std.math.isNan(value)) {
         lq_appendStr(out, allocator, "NaN")?;
         return;
@@ -2882,7 +2879,7 @@ fn lq_appendF32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, 
     }
     let v = value;
     if (v < 0.0) {
-        out.append(allocator, '-')?;
+        out.appendByte('-')?;
         v = -v;
     }
     // Scale by 10 and round to nearest tenth.
@@ -2897,12 +2894,12 @@ fn lq_appendF32(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, 
     const frac_part = scaled_u % 10;
     lq_appendU32(out, allocator, int_part)?;
     if (frac_part != 0) {
-        out.append(allocator, '.')?;
-        out.append(allocator, '0' + @as(u8, @intCast(frac_part)))?;
+        out.appendByte('.')?;
+        out.appendByte('0' + @as(u8, @intCast(frac_part)))?;
     }
 }
 
-fn lq_appendRect(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, r: LayoutRect)! {
+fn lq_appendRect(out: *OwnedBytes, allocator: std.mem.Allocator, r: LayoutRect)! {
     lq_appendChar(out, allocator, '(')?;
     lq_appendF32(out, allocator, r.x)?;
     lq_appendStr(out, allocator, ", ")?;
@@ -2915,7 +2912,7 @@ fn lq_appendRect(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator,
 }
 
 fn lq_dumpBoxRecursive(
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
     allocator: std.mem.Allocator,
     tree: *const MoliLayoutTree,
     box_id: u32,
@@ -3000,8 +2997,7 @@ pub fn dumpLayoutTreeText(
     allocator: std.mem.Allocator,
     tree: *const MoliLayoutTree,
 ): []u8! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
 
     lq_appendStr(&out, allocator, "LayoutTree viewport=")?;
     lq_appendF32(&out, allocator, tree.viewport_width)?;
@@ -3021,5 +3017,5 @@ pub fn dumpLayoutTreeText(
         lq_appendStr(&out, allocator, "  (empty)\n")?;
     }
 
-    return out.toOwnedSlice(allocator)?;
+    return out.toOwnedSlice()?;
 }

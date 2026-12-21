@@ -2,6 +2,7 @@
 // Native CP implementation for Web Locks API (Lock, LockManager, navigator.locks)
 // and WebSocket (EventTarget subclass with PNA check & async error/close lifecycle).
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -102,12 +103,12 @@ struct LockHeldEntry {
 
 struct LockQueue {
     name: []u8;
-    items: std.ArrayListUnmanaged(JSValue);
+    items: ManagedVec<JSValue>;
 }
 
 struct LockManagerData {
-    held: std.ArrayListUnmanaged(LockHeldEntry);
-    queues: std.ArrayListUnmanaged(LockQueue);
+    held: ManagedVec<LockHeldEntry>;
+    queues: ManagedVec<LockQueue>;
 }
 
 // ---------------------------------------------------------------------------
@@ -125,15 +126,17 @@ fn lwToOwnedSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8
     if (c_ptr := c_opt) {
         defer JS_FreeCString(ctx, c_ptr);
         const s = unsafe { c_ptr[0..len] };
-        const copy = alloc.alloc(u8, s.len) catch return alloc.alloc(u8, 0) catch unreachable;
+        // QJS Lock/WS owned string copy
+        const copy = unsafe { alloc.alloc(u8, s.len) } catch return unsafe { alloc.alloc(u8, 0) } catch unreachable;
         if (s.len > 0) @memcpy(copy, s);
         return copy;
     }
-    return alloc.alloc(u8, 0) catch unreachable;
+    return unsafe { alloc.alloc(u8, 0) } catch unreachable;
 }
 
 fn lwDupeSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    const copy = alloc.alloc(u8, s.len) catch return alloc.alloc(u8, 0) catch unreachable;
+    // QJS Lock/WS owned string copy
+    const copy = unsafe { alloc.alloc(u8, s.len) } catch return unsafe { alloc.alloc(u8, 0) } catch unreachable;
     if (s.len > 0) @memcpy(copy, s);
     return copy;
 }
@@ -286,9 +289,10 @@ fn lwMountGlobal(ctx: *JSContext, global: JSValue, name: [*:0]const u8, val: JSV
     if (ptr := JS_GetOpaque(val, g_lock_class_id)) {
         const d = unsafe { @as(*LockData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        alloc.free(d.name);
-        alloc.free(d.mode);
-        alloc.destroy(d);
+        // QJS opaque GC finalizer
+        unsafe { alloc.free(d.name); }
+        unsafe { alloc.free(d.mode); }
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -296,7 +300,8 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
     const obj = JS_NewObjectClass(ctx, g_lock_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(LockData) catch {
+    // QJS opaque state owned by GC finalizer
+    let d = unsafe { alloc.create(LockData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -310,9 +315,9 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
     * = this_val;
     const alloc = std.heap.c_allocator;
     const name_s = lwToOwnedSlice(ctx, alloc, lwGetArg(argc, argv, 0));
-    defer alloc.free(name_s);
+    defer unsafe { alloc.free(name_s); }
     const mode_s = lwToOwnedSlice(ctx, alloc, lwGetArg(argc, argv, 1));
-    defer alloc.free(mode_s);
+    defer unsafe { alloc.free(mode_s); }
     return lwCreateLockInstance(ctx, name_s, mode_s);
 }
 
@@ -360,9 +365,10 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
         JS_FreeValueRT(rt, req.on_abort_fn);
         JS_FreeValueRT(rt, req.lock_obj);
         const alloc = std.heap.c_allocator;
-        alloc.free(req.name);
-        alloc.free(req.mode);
-        alloc.destroy(req);
+        // QJS opaque GC finalizer
+        unsafe { alloc.free(req.name); }
+        unsafe { alloc.free(req.mode); }
+        unsafe { alloc.destroy(req); }
     }
 }
 
@@ -388,19 +394,19 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
         for (h of mgr.held.items) {
             JS_FreeValueRT(rt, h.req_val);
             JS_FreeValueRT(rt, h.lock_val);
-            alloc.free(h.name);
-            alloc.free(h.mode);
+            unsafe { alloc.free(h.name); }
+            unsafe { alloc.free(h.mode); }
         }
-        mgr.held.deinit(alloc);
+        mgr.held.deinit();
         for (*q of mgr.queues.items) {
             for (item of q.items.items) {
                 JS_FreeValueRT(rt, item);
             }
-            q.items.deinit(alloc);
-            alloc.free(q.name);
+            q.items.deinit();
+            unsafe { alloc.free(q.name); }
         }
-        mgr.queues.deinit(alloc);
-        alloc.destroy(mgr);
+        mgr.queues.deinit();
+        unsafe { alloc.destroy(mgr); } // QJS opaque GC finalizer
     }
 }
 
@@ -408,12 +414,13 @@ fn lwCreateLockManagerInstance(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_lock_mgr_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let mgr = alloc.create(LockManagerData) catch {
+    // QJS opaque state owned by GC finalizer
+    let mgr = unsafe { alloc.create(LockManagerData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
-    mgr.held = std.ArrayListUnmanaged(LockHeldEntry).empty;
-    mgr.queues = std.ArrayListUnmanaged(LockQueue).empty;
+    mgr.held = ManagedVec<LockHeldEntry>.init(alloc);
+    mgr.queues = ManagedVec<LockQueue>.init(alloc);
     JS_SetOpaque(obj, unsafe { @ptrCast(mgr) });
     return obj;
 }
@@ -465,11 +472,12 @@ fn lwRemoveHeldByReq(ctx: *JSContext, mgr: *LockManagerData, req_val: JSValue) {
     while (i < mgr.held.items.len) : (i += 1) {
         if (h_req_ptr := JS_GetOpaque(mgr.held.items[i].req_val, g_lock_req_class_id)) {
             if (unsafe { @intFromPtr(h_req_ptr) == @intFromPtr(req_ptr) }) {
-                const removed = mgr.held.orderedRemove(i);
-                JS_FreeValue(ctx, removed.req_val);
-                JS_FreeValue(ctx, removed.lock_val);
-                alloc.free(removed.name);
-                alloc.free(removed.mode);
+                if (removed := mgr.held.orderedRemove(i)) {
+                    JS_FreeValue(ctx, removed.req_val);
+                    JS_FreeValue(ctx, removed.lock_val);
+                    unsafe { alloc.free(removed.name); }
+                    unsafe { alloc.free(removed.mode); }
+                }
                 return;
             }
         }
@@ -589,14 +597,16 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
         const req_val = mgr.queues.items[q_idx].items.items[0];
         const ptr_opt = JS_GetOpaque(req_val, g_lock_req_class_id);
         if (ptr_opt == null) {
-            const dropped = mgr.queues.items[q_idx].items.orderedRemove(0);
-            JS_FreeValue(ctx, dropped);
+            if (dropped := mgr.queues.items[q_idx].items.orderedRemove(0)) {
+                JS_FreeValue(ctx, dropped);
+            }
             continue;
         }
         const req = unsafe { @as(*LockRequestData, @ptrCast(ptr_opt.?)) };
         if (req.aborted) {
-            const dropped = mgr.queues.items[q_idx].items.orderedRemove(0);
-            JS_FreeValue(ctx, dropped);
+            if (dropped := mgr.queues.items[q_idx].items.orderedRemove(0)) {
+                JS_FreeValue(ctx, dropped);
+            }
             continue;
         }
         if (!lwCanGrantLock(mgr, name, req.mode)) break;
@@ -617,9 +627,9 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
             req_val: req_val,
             lock_val: lock_obj,
         };
-        mgr.held.append(alloc, held_entry) catch {
-            alloc.free(held_entry.name);
-            alloc.free(held_entry.mode);
+        mgr.held.push(held_entry) catch {
+            unsafe { alloc.free(held_entry.name); }
+            unsafe { alloc.free(held_entry.mode); }
             JS_FreeValue(ctx, req_val);
             JS_FreeValue(ctx, lock_obj);
             break;
@@ -653,9 +663,11 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     }
 
     if (q_idx < mgr.queues.items.len && mgr.queues.items[q_idx].items.items.len == 0) {
-        let removed_q = mgr.queues.orderedRemove(q_idx);
-        removed_q.items.deinit(alloc);
-        alloc.free(removed_q.name);
+        if (removed_q := mgr.queues.orderedRemove(q_idx)) {
+            let rq = removed_q;
+            rq.items.deinit();
+            unsafe { alloc.free(rq.name); }
+        }
     }
 }
 
@@ -720,16 +732,19 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
             while (i < q.items.items.len) : (i += 1) {
                 if (item_ptr := JS_GetOpaque(q.items.items[i], g_lock_req_class_id)) {
                     if (unsafe { @intFromPtr(item_ptr) == @intFromPtr(ptr) }) {
-                        const dropped = q.items.orderedRemove(i);
-                        JS_FreeValue(ctx, dropped);
+                        if (dropped := q.items.orderedRemove(i)) {
+                            JS_FreeValue(ctx, dropped);
+                        }
                         break;
                     }
                 }
             }
             if (q.items.items.len == 0) {
-                let removed_q = mgr.queues.orderedRemove(q_idx);
-                removed_q.items.deinit(alloc);
-                alloc.free(removed_q.name);
+                if (removed_q := mgr.queues.orderedRemove(q_idx)) {
+                    let rq = removed_q;
+                    rq.items.deinit();
+                    unsafe { alloc.free(rq.name); }
+                }
             }
         }
     }
@@ -775,13 +790,13 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     }
 
     const lock_name = lwToOwnedSlice(ctx, alloc, arg0);
-    defer alloc.free(lock_name);
+    defer unsafe { alloc.free(lock_name); }
     if (lock_name.len > 0 && lock_name[0] == '-') {
         return lwRejectDOMException(ctx, "Names cannot start with '-'.", "NotSupportedError");
     }
 
     let mode_slice: []u8 = lwDupeSlice(alloc, "exclusive");
-    defer alloc.free(mode_slice);
+    defer unsafe { alloc.free(mode_slice); }
     let if_available = false;
     let steal = false;
     let signal_val = jsUndefined();
@@ -793,7 +808,7 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
             JS_FreeValue(ctx, JS_GetException(ctx));
         } else {
             if (!jsIsUndefined(mode_prop)) {
-                alloc.free(mode_slice);
+                unsafe { alloc.free(mode_slice); }
                 mode_slice = lwToOwnedSlice(ctx, alloc, mode_prop);
             }
             JS_FreeValue(ctx, mode_prop);
@@ -824,11 +839,10 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     }
 
     if (!std.mem.eql(u8, mode_slice, "exclusive") && !std.mem.eql(u8, mode_slice, "shared")) {
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Invalid lock mode: ") catch return lwRejectTypeError(ctx, "Invalid lock mode");
-        msg_buf.appendSlice(alloc, mode_slice) catch return lwRejectTypeError(ctx, "Invalid lock mode");
-        return lwRejectTypeError(ctx, msg_buf.items);
+        let msg_buf = OwnedBytes.init(alloc);
+        msg_buf.appendSlice("Invalid lock mode: ") catch return lwRejectTypeError(ctx, "Invalid lock mode");
+        msg_buf.appendSlice(mode_slice) catch return lwRejectTypeError(ctx, "Invalid lock mode");
+        return lwRejectTypeError(ctx, msg_buf.asSlice());
     }
 
     const has_signal = jsToBool(ctx, signal_val);
@@ -882,22 +896,23 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
         while (i > 0) {
             i -= 1;
             if (std.mem.eql(u8, mgr.held.items[i].name, lock_name)) {
-                const broken_entry = mgr.held.orderedRemove(i);
-                if (b_ptr := JS_GetOpaque(broken_entry.req_val, g_lock_req_class_id)) {
-                    const b_req = unsafe { @as(*LockRequestData, @ptrCast(b_ptr)) };
-                    if (!b_req.broken) {
-                        b_req.broken = true;
-                        const err_exc = lwMakeDOMException(ctx, "Lock broken by another request with the 'steal' option.", "AbortError");
-                        let rargs: [1]JSValue = [err_exc];
-                        const rr = unsafe { JS_Call(ctx, b_req.reject, jsUndefined(), 1, @ptrCast(&rargs[0])) };
-                        if (jsIsException(rr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, rr);
-                        JS_FreeValue(ctx, err_exc);
+                if (broken_entry := mgr.held.orderedRemove(i)) {
+                    if (b_ptr := JS_GetOpaque(broken_entry.req_val, g_lock_req_class_id)) {
+                        const b_req = unsafe { @as(*LockRequestData, @ptrCast(b_ptr)) };
+                        if (!b_req.broken) {
+                            b_req.broken = true;
+                            const err_exc = lwMakeDOMException(ctx, "Lock broken by another request with the 'steal' option.", "AbortError");
+                            let rargs: [1]JSValue = [err_exc];
+                            const rr = unsafe { JS_Call(ctx, b_req.reject, jsUndefined(), 1, @ptrCast(&rargs[0])) };
+                            if (jsIsException(rr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, rr);
+                            JS_FreeValue(ctx, err_exc);
+                        }
                     }
+                    JS_FreeValue(ctx, broken_entry.req_val);
+                    JS_FreeValue(ctx, broken_entry.lock_val);
+                    unsafe { alloc.free(broken_entry.name); }
+                    unsafe { alloc.free(broken_entry.mode); }
                 }
-                JS_FreeValue(ctx, broken_entry.req_val);
-                JS_FreeValue(ctx, broken_entry.lock_val);
-                alloc.free(broken_entry.name);
-                alloc.free(broken_entry.mode);
             }
         }
     }
@@ -914,7 +929,8 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
         return req_obj;
     }
 
-    let req = alloc.create(LockRequestData) catch {
+    // QJS opaque state owned by GC finalizer
+    let req = unsafe { alloc.create(LockRequestData) } catch {
         JS_FreeValue(ctx, req_obj);
         JS_FreeValue(ctx, rf[0]);
         JS_FreeValue(ctx, rf[1]);
@@ -956,9 +972,9 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     if (q_idx_opt == null) {
         const new_q = LockQueue{
             name: lwDupeSlice(alloc, lock_name),
-            items: std.ArrayListUnmanaged(JSValue).empty,
+            items: ManagedVec<JSValue>.init(alloc),
         };
-        mgr.queues.append(alloc, new_q) catch {
+        mgr.queues.push(new_q) catch {
             JS_FreeValue(ctx, req_obj);
             JS_FreeValue(ctx, p);
             return lwRejectTypeError(ctx, "Out of memory");
@@ -967,13 +983,13 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     }
     const q_idx = q_idx_opt.?;
     if (steal) {
-        mgr.queues.items[q_idx].items.insert(alloc, 0, req_obj) catch {
+        mgr.queues.items[q_idx].items.insert(0, req_obj) catch {
             JS_FreeValue(ctx, req_obj);
             JS_FreeValue(ctx, p);
             return lwRejectTypeError(ctx, "Out of memory");
         };
     } else {
-        mgr.queues.items[q_idx].items.append(alloc, req_obj) catch {
+        mgr.queues.items[q_idx].items.push(req_obj) catch {
             JS_FreeValue(ctx, req_obj);
             JS_FreeValue(ctx, p);
             return lwRejectTypeError(ctx, "Out of memory");
@@ -1082,12 +1098,12 @@ fn lwIsLoopbackHostname(host: []const u8): bool {
     const trimmed = host[start..end];
     if (trimmed.len == 0) return false;
 
-    let lower = alloc.alloc(u8, trimmed.len) catch return false;
-    defer alloc.free(lower);
+    let lower_buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
-        lower[i] = lwIsAsciiLower(trimmed[i]);
+        lower_buf.appendByte(lwIsAsciiLower(trimmed[i])) catch return false;
     }
+    const lower = lower_buf.asSlice();
 
     if (std.mem.eql(u8, lower, "localhost")) return true;
     if (lower.len > 10 && std.mem.eql(u8, lower[lower.len - 10 ..], ".localhost")) return true;
@@ -1125,14 +1141,14 @@ fn lwIsPublicPageLocation(ctx: *JSContext, loc: JSValue): bool {
     const proto_val = unsafe { JS_GetPropertyStr(ctx, u, "protocol") };
     const proto_s = lwToOwnedSlice(ctx, alloc, proto_val);
     JS_FreeValue(ctx, proto_val);
-    defer alloc.free(proto_s);
+    defer unsafe { alloc.free(proto_s); }
 
     if (!std.mem.eql(u8, proto_s, "http:") && !std.mem.eql(u8, proto_s, "https:")) return false;
 
     const host_val = unsafe { JS_GetPropertyStr(ctx, u, "hostname") };
     const host_s = lwToOwnedSlice(ctx, alloc, host_val);
     JS_FreeValue(ctx, host_val);
-    defer alloc.free(host_s);
+    defer unsafe { alloc.free(host_s); }
 
     return !lwIsLoopbackHostname(host_s);
 }
@@ -1251,7 +1267,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
 
     const alloc = std.heap.c_allocator;
     const url_arg_s = lwToOwnedSlice(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(url_arg_s);
+    defer unsafe { alloc.free(url_arg_s); }
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -1283,16 +1299,16 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     defer JS_FreeValue(ctx, loc);
 
     let base_href = lwDupeSlice(alloc, "http://localhost/");
-    defer alloc.free(base_href);
+    defer unsafe { alloc.free(base_href); }
     if (!jsIsUndefined(loc) && !jsIsNull(loc) && loc.tag == JS_TAG_OBJECT) {
         const href_prop = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
         if (!jsIsException(href_prop) && jsToBool(ctx, href_prop)) {
             const href_s = lwToOwnedSlice(ctx, alloc, href_prop);
             if (!std.mem.eql(u8, href_s, "about:blank")) {
-                alloc.free(base_href);
+                unsafe { alloc.free(base_href); }
                 base_href = href_s;
             } else {
-                alloc.free(href_s);
+                unsafe { alloc.free(href_s); }
             }
         }
         if (jsIsException(href_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, href_prop);
@@ -1312,19 +1328,18 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     if (jsIsException(parsed)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, obj);
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to construct 'WebSocket': The URL '") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        msg_buf.appendSlice(alloc, url_arg_s) catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        msg_buf.appendSlice(alloc, "' is invalid.") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        return webidlThrowDOMException(ctx, msg_buf.items, "SyntaxError");
+        let msg_buf = OwnedBytes.init(alloc);
+        msg_buf.appendSlice("Failed to construct 'WebSocket': The URL '") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        msg_buf.appendSlice(url_arg_s) catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        msg_buf.appendSlice("' is invalid.") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        return webidlThrowDOMException(ctx, msg_buf.asSlice(), "SyntaxError");
     }
     defer JS_FreeValue(ctx, parsed);
 
     const proto_val = unsafe { JS_GetPropertyStr(ctx, parsed, "protocol") };
     const proto_s = lwToOwnedSlice(ctx, alloc, proto_val);
     JS_FreeValue(ctx, proto_val);
-    defer alloc.free(proto_s);
+    defer unsafe { alloc.free(proto_s); }
 
     if (std.mem.eql(u8, proto_s, "http:")) {
         * = unsafe { JS_SetPropertyStr(ctx, parsed, "protocol", jsNewString(ctx, "ws:")) };
@@ -1332,27 +1347,25 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
         * = unsafe { JS_SetPropertyStr(ctx, parsed, "protocol", jsNewString(ctx, "wss:")) };
     } else if (!std.mem.eql(u8, proto_s, "ws:") && !std.mem.eql(u8, proto_s, "wss:")) {
         JS_FreeValue(ctx, obj);
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to construct 'WebSocket': The URL's scheme must be either 'ws' or 'wss'. '") catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
-        msg_buf.appendSlice(alloc, proto_s) catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
-        msg_buf.appendSlice(alloc, "' is not allowed.") catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
-        return webidlThrowDOMException(ctx, msg_buf.items, "SyntaxError");
+        let msg_buf = OwnedBytes.init(alloc);
+        msg_buf.appendSlice("Failed to construct 'WebSocket': The URL's scheme must be either 'ws' or 'wss'. '") catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
+        msg_buf.appendSlice(proto_s) catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
+        msg_buf.appendSlice("' is not allowed.") catch return webidlThrowDOMException(ctx, "Invalid scheme", "SyntaxError");
+        return webidlThrowDOMException(ctx, msg_buf.asSlice(), "SyntaxError");
     }
 
     const host_val = unsafe { JS_GetPropertyStr(ctx, parsed, "hostname") };
     const host_s = lwToOwnedSlice(ctx, alloc, host_val);
     JS_FreeValue(ctx, host_val);
-    defer alloc.free(host_s);
+    defer unsafe { alloc.free(host_s); }
 
     if (host_s.len == 0 || lwHasWhitespace(host_s)) {
         JS_FreeValue(ctx, obj);
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to construct 'WebSocket': The URL '") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        msg_buf.appendSlice(alloc, url_arg_s) catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        msg_buf.appendSlice(alloc, "' is invalid.") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
-        return webidlThrowDOMException(ctx, msg_buf.items, "SyntaxError");
+        let msg_buf = OwnedBytes.init(alloc);
+        msg_buf.appendSlice("Failed to construct 'WebSocket': The URL '") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        msg_buf.appendSlice(url_arg_s) catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        msg_buf.appendSlice("' is invalid.") catch return webidlThrowDOMException(ctx, "Invalid WebSocket URL", "SyntaxError");
+        return webidlThrowDOMException(ctx, msg_buf.asSlice(), "SyntaxError");
     }
 
     const href_out = unsafe { JS_GetPropertyStr(ctx, parsed, "href") };

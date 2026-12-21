@@ -8,6 +8,7 @@
 // - Fetch API front-end validation, signal abort racing, wrapFetchForHeaders & installFetchAccessor
 // - Native subsystem registration calls (indexeddb, web_apis_misc, history_location, timers_raf, abort, highlight_scheduler, messaging, fetch_core, xhr_sse, performance, navigator)
 
+import { OwnedBytes } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -105,11 +106,16 @@ fn wceSameObj(a: JSValue, b: JSValue): bool {
 fn wceToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) {
+        let empty = OwnedBytes.init(alloc);
+        return empty.toOwnedSlice() catch unreachable;
+    }
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
-    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
-    return out;
+    let owned = OwnedBytes.init(alloc);
+    if (len > 0) {
+        owned.appendSlice(unsafe { ptr.?[0..len] }) catch return owned.toOwnedSlice() catch unreachable;
+    }
+    return owned.toOwnedSlice() catch unreachable;
 }
 
 fn wceToSliceLower(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {

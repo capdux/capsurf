@@ -7,6 +7,7 @@
 //   5. Unified Moli layout pass orchestrator (`runMoliLayoutPass`)
 
 import * as stylo from "cap:css/stylo";
+import { ManagedVec, OwnedBytes } from "cap:col";
 import * as taffy from "taffy";
 import { NULL_NODE } from "../dom/dom.cp";
 import {
@@ -135,13 +136,18 @@ pub struct PassDiagnostics {
     overflow_containers_refreshed: u32 = 0,
     max_depth_reached: u32 = 0,
     warnings_count: u32 = 0,
-    entries: std.ArrayListUnmanaged(PassDiagnosticEntry) = std.ArrayListUnmanaged(PassDiagnosticEntry).empty,
+    entries: ManagedVec<PassDiagnosticEntry>,
 
-    fn deinit(*_, allocator: std.mem.Allocator) {
-        _.entries.deinit(allocator);
+    static fn init(allocator: std.mem.Allocator): PassDiagnostics {
+        return PassDiagnostics{ entries: ManagedVec<PassDiagnosticEntry>.init(allocator) };
+    }
+
+    fn deinit(*_) {
+        _.entries.deinit();
     }
 
     fn record(*_, allocator: std.mem.Allocator, kind: PassDiagnosticKind, box_id: u32, detail_a: i32, detail_b: i32) {
+        * = allocator;
         if (kind == .MaxDepthClamped
             || kind == .InvalidGridTemplateAreas
             || kind == .NonRectangularGridArea
@@ -150,7 +156,7 @@ pub struct PassDiagnostics {
         {
             _.warnings_count += 1;
         }
-        _.entries.append(allocator, PassDiagnosticEntry{
+        _.entries.push(PassDiagnosticEntry{
             kind: kind,
             box_id: box_id,
             detail_a: detail_a,
@@ -1206,18 +1212,18 @@ fn tp_computeBoxIntrinsicWidthsRec(
         // Grid intrinsic width: aggregate explicit column tracks or item contributions per column.
         const explicit_cols: usize = t_style.grid_template_columns.len;
         if (explicit_cols > 0) {
-            let col_mins = allocator.alloc(f32, explicit_cols) catch null;
-            let col_maxs = allocator.alloc(f32, explicit_cols) catch null;
-            if (col_mins != null && col_maxs != null) {
-                let mins = col_mins.?;
-                let maxs = col_maxs.?;
-                defer allocator.free(mins);
-                defer allocator.free(maxs);
-
+            let col_mins = ManagedVec<f32>.init(allocator);
+            let col_maxs = ManagedVec<f32>.init(allocator);
+            let alloc_ok = true;
+            col_mins.reserve(explicit_cols) catch { alloc_ok = false; };
+            if (alloc_ok) {
+                col_maxs.reserve(explicit_cols) catch { alloc_ok = false; };
+            }
+            if (alloc_ok) {
                 let ci: usize = 0;
                 while (ci < explicit_cols) : (ci += 1) {
-                    mins[ci] = 0.0;
-                    maxs[ci] = 0.0;
+                    col_mins.appendAssumeCapacity(0.0);
+                    col_maxs.appendAssumeCapacity(0.0);
                 }
 
                 let item_idx: usize = 0;
@@ -1228,11 +1234,11 @@ fn tp_computeBoxIntrinsicWidthsRec(
                         const c_border = tp_computeBoxIntrinsicWidthsRec(allocator, box_tree, child_id, available_height, depth + 1);
                         const c_margin = tp_childMarginContribution(c_border, c_node);
                         const col = item_idx % explicit_cols;
-                        if (c_margin.min_content > mins[col]) {
-                            mins[col] = c_margin.min_content;
+                        if (c_margin.min_content > col_mins.items[col]) {
+                            col_mins.items[col] = c_margin.min_content;
                         }
-                        if (c_margin.max_content > maxs[col]) {
-                            maxs[col] = c_margin.max_content;
+                        if (c_margin.max_content > col_maxs.items[col]) {
+                            col_maxs.items[col] = c_margin.max_content;
                         }
                         item_idx += 1;
                     }
@@ -1243,8 +1249,8 @@ fn tp_computeBoxIntrinsicWidthsRec(
                 let sum_max: f32 = 0.0;
                 let k: usize = 0;
                 while (k < explicit_cols) : (k += 1) {
-                    sum_min += mins[k];
-                    sum_max += maxs[k];
+                    sum_min += col_mins.items[k];
+                    sum_max += col_maxs.items[k];
                 }
                 if (explicit_cols > 1 && col_gap > 0.0) {
                     const total_gap: f32 = col_gap * @as(f32, @floatFromInt(explicit_cols - 1));
@@ -1252,13 +1258,6 @@ fn tp_computeBoxIntrinsicWidthsRec(
                     sum_max += total_gap;
                 }
                 content_pair = IntrinsicSizePair.fromPair(sum_min, sum_max);
-            } else {
-                if (m := col_mins) {
-                    allocator.free(m);
-                }
-                if (x := col_maxs) {
-                    allocator.free(x);
-                }
             }
         } else {
             // Implicit single-column grid fallback
@@ -1523,24 +1522,34 @@ pub struct GridNamedLineEntry {
 /// including all rectangular named areas and synthesized `<area>-start`/`<area>-end`
 /// implicit named lines on both axes.
 pub struct ParsedGridTemplateAreas {
-    areas: std.ArrayListUnmanaged(GridTemplateAreaRect) = std.ArrayListUnmanaged(GridTemplateAreaRect).empty,
-    row_line_names: std.ArrayListUnmanaged(GridNamedLineEntry) = std.ArrayListUnmanaged(GridNamedLineEntry).empty,
-    col_line_names: std.ArrayListUnmanaged(GridNamedLineEntry) = std.ArrayListUnmanaged(GridNamedLineEntry).empty,
-    owned_strings: std.ArrayListUnmanaged([]u8) = std.ArrayListUnmanaged([]u8).empty,
+    areas: ManagedVec<GridTemplateAreaRect>,
+    row_line_names: ManagedVec<GridNamedLineEntry>,
+    col_line_names: ManagedVec<GridNamedLineEntry>,
+    owned_strings: ManagedVec<OwnedBytes>,
     row_count: u16 = 0,
     col_count: u16 = 0,
     valid: bool = true,
     error_reason: PassDiagnosticKind? = null,
 
+    static fn init(allocator: std.mem.Allocator): ParsedGridTemplateAreas {
+        return ParsedGridTemplateAreas{
+            areas: ManagedVec<GridTemplateAreaRect>.init(allocator),
+            row_line_names: ManagedVec<GridNamedLineEntry>.init(allocator),
+            col_line_names: ManagedVec<GridNamedLineEntry>.init(allocator),
+            owned_strings: ManagedVec<OwnedBytes>.init(allocator),
+        };
+    }
+
     fn deinit(*_, allocator: std.mem.Allocator) {
+        * = allocator;
         let i: usize = 0;
         while (i < _.owned_strings.items.len) : (i += 1) {
-            allocator.free(_.owned_strings.items[i]);
+            _.owned_strings.items[i].deinit();
         }
-        _.owned_strings.deinit(allocator);
-        _.areas.deinit(allocator);
-        _.row_line_names.deinit(allocator);
-        _.col_line_names.deinit(allocator);
+        _.owned_strings.deinit();
+        _.areas.deinit();
+        _.row_line_names.deinit();
+        _.col_line_names.deinit();
     }
 
     fn findArea(name: []const u8): GridTemplateAreaRect? {
@@ -1614,19 +1623,11 @@ fn tp_allocSuffixedLineName(
     base: []const u8,
     suffix: []const u8,
 ): ([]const u8)! {
-    const total_len = base.len + suffix.len;
-    let buf = allocator.alloc(u8, total_len)?;
-    errdefer allocator.free(buf);
-    let i: usize = 0;
-    while (i < base.len) : (i += 1) {
-        buf[i] = base[i];
-    }
-    let j: usize = 0;
-    while (j < suffix.len) : (j += 1) {
-        buf[base.len + j] = suffix[j];
-    }
-    out.owned_strings.append(allocator, buf)?;
-    return buf;
+    let ob = OwnedBytes.init(allocator);
+    ob.appendSlice(base)?;
+    ob.appendSlice(suffix)?;
+    out.owned_strings.push(move ob)?;
+    return out.owned_strings.items[out.owned_strings.items.len - 1].asSlice();
 }
 
 /// Internal per-area bounding tracker used while scanning the parsed area matrix.
@@ -1654,8 +1655,8 @@ pub fn parseGridTemplateAreas(
     allocator: std.mem.Allocator,
     raw: []const u8,
 ): ParsedGridTemplateAreas! {
-    let result = ParsedGridTemplateAreas{};
-    errdefer result.deinit(allocator);
+    let result = ParsedGridTemplateAreas.init(allocator);
+    errdefer result.deinit();
 
     const trimmed = tp_trimAscii(raw);
     if (trimmed.len == 0 || tp_eqlIgnoreCaseAscii(trimmed, "none")) {
@@ -1663,8 +1664,8 @@ pub fn parseGridTemplateAreas(
     }
 
     // Flat matrix of cell tokens stored row-major.
-    let cells = std.ArrayListUnmanaged([]const u8).empty;
-    defer cells.deinit(allocator);
+    let cells = ManagedVec<[]const u8>.init(allocator);
+    defer cells.deinit();
 
     let row_count: u16 = 0;
     let expected_cols: u16 = 0;
@@ -1713,7 +1714,7 @@ pub fn parseGridTemplateAreas(
                 return result;
             }
             const tok = row_str[tok_start..rpos];
-            cells.append(allocator, tok)?;
+            cells.push(tok)?;
             row_cols += 1;
         }
 
@@ -1739,8 +1740,8 @@ pub fn parseGridTemplateAreas(
     }
 
     // Aggregate bounding box & cell count for each unique non-null area name.
-    let accs = std.ArrayListUnmanaged(GridAreaAccumulator).empty;
-    defer accs.deinit(allocator);
+    let accs = ManagedVec<GridAreaAccumulator>.init(allocator);
+    defer accs.deinit();
 
     let r: u16 = 0;
     while (r < row_count) : (r += 1) {
@@ -1775,7 +1776,7 @@ pub fn parseGridTemplateAreas(
                 }
                 acc.cell_count += 1;
             } else {
-                accs.append(allocator, GridAreaAccumulator{
+                accs.push(GridAreaAccumulator{
                     name: tok,
                     min_row: r,
                     max_row: r,
@@ -1828,7 +1829,7 @@ pub fn parseGridTemplateAreas(
 
         // Dupe area name so ParsedGridTemplateAreas owns its lifetime independently of `raw`.
         const owned_name = tp_allocSuffixedLineName(allocator, &result, acc.name, "")?;
-        result.areas.append(allocator, GridTemplateAreaRect{
+        result.areas.push(GridTemplateAreaRect{
             name: owned_name,
             row_start: row_start,
             row_end: row_end,
@@ -1839,19 +1840,19 @@ pub fn parseGridTemplateAreas(
         const start_line_name = tp_allocSuffixedLineName(allocator, &result, acc.name, "-start")?;
         const end_line_name = tp_allocSuffixedLineName(allocator, &result, acc.name, "-end")?;
 
-        result.row_line_names.append(allocator, GridNamedLineEntry{
+        result.row_line_names.push(GridNamedLineEntry{
             name: start_line_name,
             line_index: row_start,
         })?;
-        result.row_line_names.append(allocator, GridNamedLineEntry{
+        result.row_line_names.push(GridNamedLineEntry{
             name: end_line_name,
             line_index: row_end,
         })?;
-        result.col_line_names.append(allocator, GridNamedLineEntry{
+        result.col_line_names.push(GridNamedLineEntry{
             name: start_line_name,
             line_index: col_start,
         })?;
-        result.col_line_names.append(allocator, GridNamedLineEntry{
+        result.col_line_names.push(GridNamedLineEntry{
             name: end_line_name,
             line_index: col_end,
         })?;
@@ -2365,12 +2366,12 @@ pub struct ResolvedGridTrackList {
     negative_implicit_track_count: u16 = 0,
     explicit_track_count: u16 = 0,
     positive_implicit_track_count: u16 = 0,
-    used_track_sizes: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    explicit_line_names: std.ArrayListUnmanaged(GridNamedLineEntry) = std.ArrayListUnmanaged(GridNamedLineEntry).empty,
+    used_track_sizes: ManagedVec<f32>,
+    explicit_line_names: ManagedVec<GridNamedLineEntry>,
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.used_track_sizes.deinit(allocator);
-        _.explicit_line_names.deinit(allocator);
+        _.used_track_sizes.deinit();
+        _.explicit_line_names.deinit();
     }
 
     fn totalTrackCount(): u32 {
@@ -2382,12 +2383,12 @@ pub struct ResolvedGridTrackList {
 
 /// Paired resolved rows and columns for a CSS Grid container (`grid.rs::LayoutResolvedGridTracks`).
 pub struct ResolvedGridTracks {
-    rows: ResolvedGridTrackList = ResolvedGridTrackList{},
-    columns: ResolvedGridTrackList = ResolvedGridTrackList{},
+    rows: ResolvedGridTrackList,
+    columns: ResolvedGridTrackList,
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.rows.deinit(allocator);
-        _.columns.deinit(allocator);
+        _.rows.deinit();
+        _.columns.deinit();
     }
 }
 
@@ -2399,9 +2400,9 @@ pub fn expandGridLineNames(
     template_names: []const taffy.NamedGridLine,
     area_names: []const GridNamedLineEntry,
     explicit_track_count: u16,
-): (std.ArrayListUnmanaged(GridNamedLineEntry))! {
-    let out = std.ArrayListUnmanaged(GridNamedLineEntry).empty;
-    errdefer out.deinit(allocator);
+): (ManagedVec<GridNamedLineEntry>)! {
+    let out = ManagedVec<GridNamedLineEntry>.init(allocator);
+    errdefer out.deinit();
 
     const max_line: u16 = explicit_track_count + 1;
 
@@ -2410,7 +2411,7 @@ pub fn expandGridLineNames(
         const entry = template_names[i];
         const line_idx: u16 = if (entry.line_index > 0) @as(u16, @intCast(entry.line_index)) else 1;
         if (line_idx <= max_line && entry.name.len > 0) {
-            out.append(allocator, GridNamedLineEntry{
+            out.push(GridNamedLineEntry{
                 name: entry.name,
                 line_index: line_idx,
             })?;
@@ -2421,7 +2422,7 @@ pub fn expandGridLineNames(
     while (j < area_names.len) : (j += 1) {
         const a_entry = area_names[j];
         if (a_entry.line_index <= max_line && a_entry.name.len > 0) {
-            out.append(allocator, a_entry)?;
+            out.push(a_entry)?;
         }
     }
 
@@ -2471,14 +2472,18 @@ fn tp_gridSlotFree(occupied: []const GridOccupiedRect, candidate: GridOccupiedRe
 /// Result of running CSS Grid auto-placement over all in-flow items of a grid container,
 /// reporting the final explicit + implicit track counts on both axes.
 pub struct GridAutoPlacementResult {
-    placements: std.ArrayListUnmanaged(ResolvedGridPlacement) = std.ArrayListUnmanaged(ResolvedGridPlacement).empty,
+    placements: ManagedVec<ResolvedGridPlacement>,
+
+    static fn init(allocator: std.mem.Allocator): GridAutoPlacementResult {
+        return GridAutoPlacementResult{ placements: ManagedVec<ResolvedGridPlacement>.init(allocator) };
+    }
     total_cols: u16 = 0,
     total_rows: u16 = 0,
     implicit_cols_added: u16 = 0,
     implicit_rows_added: u16 = 0,
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.placements.deinit(allocator);
+        _.placements.deinit();
     }
 }
 
@@ -2491,8 +2496,8 @@ pub fn placeImplicitGridItems(
     explicit_rows: u16,
     auto_flow: stylo.GridAutoFlowKind,
 ): GridAutoPlacementResult! {
-    let res = GridAutoPlacementResult{};
-    errdefer res.deinit(allocator);
+    let res = GridAutoPlacementResult.init(allocator);
+    errdefer res.deinit();
 
     const eff_cols: u16 = if (explicit_cols > 0) explicit_cols else 1;
     const eff_rows: u16 = if (explicit_rows > 0) explicit_rows else 1;
@@ -2508,13 +2513,13 @@ pub fn placeImplicitGridItems(
         dense: auto_flow == .RowDense || auto_flow == .ColumnDense,
     };
 
-    let occupied = std.ArrayListUnmanaged(GridOccupiedRect).empty;
-    defer occupied.deinit(allocator);
+    let occupied = ManagedVec<GridOccupiedRect>.init(allocator);
+    defer occupied.deinit();
 
     // Copy initial placements into output buffer.
     let i: usize = 0;
     while (i < initial_placements.len) : (i += 1) {
-        res.placements.append(allocator, initial_placements[i])?;
+        res.placements.push(initial_placements[i])?;
     }
 
     // Pass 1: Lock items with definite positions on both axes.
@@ -2526,7 +2531,7 @@ pub fn placeImplicitGridItems(
             const ce: u16 = if (item.col_end > item.col_start) @as(u16, @intCast(item.col_end)) else cs + item.col_span;
             const rs: u16 = @as(u16, @intCast(item.row_start));
             const re: u16 = if (item.row_end > item.row_start) @as(u16, @intCast(item.row_end)) else rs + item.row_span;
-            occupied.append(allocator, GridOccupiedRect{
+            occupied.push(GridOccupiedRect{
                 row_start: rs,
                 row_end: re,
                 col_start: cs,
@@ -2574,7 +2579,7 @@ pub fn placeImplicitGridItems(
                     col_end: scan_c + cspan,
                 };
                 if (tp_gridSlotFree(occupied.items, cand)) {
-                    occupied.append(allocator, cand)?;
+                    occupied.push(cand)?;
                     item.col_start = @as(i16, @intCast(cand.col_start));
                     item.col_end = @as(i16, @intCast(cand.col_end));
                     item.row_start = @as(i16, @intCast(cand.row_start));
@@ -2622,7 +2627,7 @@ pub fn placeImplicitGridItems(
                     col_end: scan_c + cspan,
                 };
                 if (tp_gridSlotFree(occupied.items, cand)) {
-                    occupied.append(allocator, cand)?;
+                    occupied.push(cand)?;
                     item.col_start = @as(i16, @intCast(cand.col_start));
                     item.col_end = @as(i16, @intCast(cand.col_end));
                     item.row_start = @as(i16, @intCast(cand.row_start));
@@ -2657,37 +2662,48 @@ pub fn placeImplicitGridItems(
     return res;
 }
 
+type TrackSliceVec = ManagedVec<taffy.TrackSizingFunction>;
+type NamedLineSliceVec = ManagedVec<taffy.NamedGridLine>;
+
 /// Arena storing heap-owned Taffy grid track and named-line slices for the duration of a layout pass.
 pub struct OwnedGridTrackArena {
-    track_slices: std.ArrayListUnmanaged([]taffy.TrackSizingFunction) = std.ArrayListUnmanaged([]taffy.TrackSizingFunction).empty,
-    line_slices: std.ArrayListUnmanaged([]taffy.NamedGridLine) = std.ArrayListUnmanaged([]taffy.NamedGridLine).empty,
+    track_slices: ManagedVec<TrackSliceVec>,
+    line_slices: ManagedVec<NamedLineSliceVec>,
+
+    static fn init(allocator: std.mem.Allocator): OwnedGridTrackArena {
+        return OwnedGridTrackArena{
+            track_slices: ManagedVec<TrackSliceVec>.init(allocator),
+            line_slices: ManagedVec<NamedLineSliceVec>.init(allocator),
+        };
+    }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
+        * = allocator;
         let i: usize = 0;
         while (i < _.track_slices.items.len) : (i += 1) {
-            allocator.free(_.track_slices.items[i]);
+            _.track_slices.items[i].deinit();
         }
-        _.track_slices.deinit(allocator);
+        _.track_slices.deinit();
 
         let j: usize = 0;
         while (j < _.line_slices.items.len) : (j += 1) {
-            allocator.free(_.line_slices.items[j]);
+            _.line_slices.items[j].deinit();
         }
-        _.line_slices.deinit(allocator);
+        _.line_slices.deinit();
     }
 
     fn dupeTracks(*_, allocator: std.mem.Allocator, src: []const taffy.TrackSizingFunction): ([]const taffy.TrackSizingFunction)! {
-        const dup = allocator.dupe(taffy.TrackSizingFunction, src)?;
-        errdefer allocator.free(dup);
-        _.track_slices.append(allocator, dup)?;
-        return dup;
+        let dup_tracks = ManagedVec<taffy.TrackSizingFunction>.init(allocator);
+        dup_tracks.appendSlice(src)?;
+        _.track_slices.push(move dup_tracks)?;
+        return _.track_slices.items[_.track_slices.items.len - 1].asSlice();
     }
 
     fn dupeLines(*_, allocator: std.mem.Allocator, src: []const taffy.NamedGridLine): ([]const taffy.NamedGridLine)! {
-        const dup = allocator.dupe(taffy.NamedGridLine, src)?;
-        errdefer allocator.free(dup);
-        _.line_slices.append(allocator, dup)?;
-        return dup;
+        let dup_lines = ManagedVec<taffy.NamedGridLine>.init(allocator);
+        dup_lines.appendSlice(src)?;
+        _.line_slices.push(move dup_lines)?;
+        return _.line_slices.items[_.line_slices.items.len - 1].asSlice();
     }
 }
 
@@ -2747,8 +2763,8 @@ pub fn injectGridTracksAndAreas(
                 style.grid_template_column_names = arena_tracks.dupeLines(allocator, pc.line_names[0..pc.line_name_len])?;
             }
         } else {
-            let tmp = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
-            defer tmp.deinit(allocator);
+            let tmp = ManagedVec<taffy.TrackSizingFunction>.init(allocator);
+            defer tmp.deinit();
             let pos: usize = 0;
             while (pos < cols_raw.len) {
                 while (pos < cols_raw.len && tp_isAsciiSpace(cols_raw[pos])) : (pos += 1) {}
@@ -2756,7 +2772,7 @@ pub fn injectGridTracksAndAreas(
                 while (pos < cols_raw.len && !tp_isAsciiSpace(cols_raw[pos])) : (pos += 1) {}
                 if (pos > s) {
                     if (tr := tp_parseFallbackSingleTrack(cols_raw[s..pos])) {
-                        tmp.append(allocator, tr)?;
+                        tmp.push(tr)?;
                     }
                 }
             }
@@ -2778,8 +2794,8 @@ pub fn injectGridTracksAndAreas(
                 style.grid_template_row_names = arena_tracks.dupeLines(allocator, pr.line_names[0..pr.line_name_len])?;
             }
         } else {
-            let tmp = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
-            defer tmp.deinit(allocator);
+            let tmp = ManagedVec<taffy.TrackSizingFunction>.init(allocator);
+            defer tmp.deinit();
             let pos: usize = 0;
             while (pos < rows_raw.len) {
                 while (pos < rows_raw.len && tp_isAsciiSpace(rows_raw[pos])) : (pos += 1) {}
@@ -2787,7 +2803,7 @@ pub fn injectGridTracksAndAreas(
                 while (pos < rows_raw.len && !tp_isAsciiSpace(rows_raw[pos])) : (pos += 1) {}
                 if (pos > s) {
                     if (tr := tp_parseFallbackSingleTrack(rows_raw[s..pos])) {
-                        tmp.append(allocator, tr)?;
+                        tmp.push(tr)?;
                     }
                 }
             }
@@ -2802,22 +2818,22 @@ pub fn injectGridTracksAndAreas(
         if (areas.valid) {
             const area_cols: usize = @as(usize, areas.col_count);
             if (area_cols > style.grid_template_columns.len) {
-                let ext = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
-                defer ext.deinit(allocator);
+                let ext = ManagedVec<taffy.TrackSizingFunction>.init(allocator);
+                defer ext.deinit();
                 ext.appendSlice(allocator, style.grid_template_columns)?;
                 while (ext.items.len < area_cols) {
-                    ext.append(allocator, taffy.TrackSizingFunction.auto())?;
+                    ext.push(taffy.TrackSizingFunction.auto())?;
                 }
                 style.grid_template_columns = arena_tracks.dupeTracks(allocator, ext.items)?;
             }
 
             const area_rows: usize = @as(usize, areas.row_count);
             if (area_rows > style.grid_template_rows.len) {
-                let ext = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
-                defer ext.deinit(allocator);
+                let ext = ManagedVec<taffy.TrackSizingFunction>.init(allocator);
+                defer ext.deinit();
                 ext.appendSlice(allocator, style.grid_template_rows)?;
                 while (ext.items.len < area_rows) {
-                    ext.append(allocator, taffy.TrackSizingFunction.auto())?;
+                    ext.push(taffy.TrackSizingFunction.auto())?;
                 }
                 style.grid_template_rows = arena_tracks.dupeTracks(allocator, ext.items)?;
             }
@@ -2887,16 +2903,16 @@ pub struct PositionedScopeNode {
 /// Arena-backed graph of all `position: absolute` and `position: fixed` boxes in a layout pass.
 /// Records containing-block ownership, normal-flow static positions, and subtree reuse eligibility.
 pub struct PositionedScopeGraph {
-    nodes: std.ArrayListUnmanaged(PositionedScopeNode) = std.ArrayListUnmanaged(PositionedScopeNode).empty,
+    nodes: ManagedVec<PositionedScopeNode>,
     /// Sparse mapping `box_id -> index + 1` in `nodes` (`0` = not a positioned scope node).
-    box_to_scope_plus1: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    box_to_scope_plus1: ManagedVec<u32>,
     viewport_rect: LayoutRect = LayoutRect{},
     allocator: std.mem.Allocator,
 
     static fn init(allocator: std.mem.Allocator, viewport_w: f32, viewport_h: f32): PositionedScopeGraph {
         return PositionedScopeGraph{
-            nodes: std.ArrayListUnmanaged(PositionedScopeNode).empty,
-            box_to_scope_plus1: std.ArrayListUnmanaged(u32).empty,
+            nodes: ManagedVec<PositionedScopeNode>.init(allocator),
+            box_to_scope_plus1: ManagedVec<u32>.init(allocator),
             viewport_rect: LayoutRect{
                 x: 0.0,
                 y: 0.0,
@@ -2909,8 +2925,8 @@ pub struct PositionedScopeGraph {
     }
 
     fn deinit(*_) {
-        _.nodes.deinit(_.allocator);
-        _.box_to_scope_plus1.deinit(_.allocator);
+        _.nodes.deinit();
+        _.box_to_scope_plus1.deinit();
     }
 
     fn clear(*_) {
@@ -2924,16 +2940,16 @@ pub struct PositionedScopeGraph {
 
     fn ensureCapacityForBoxCount(*_, box_count: usize)! {
         while (_.box_to_scope_plus1.items.len < box_count) {
-            _.box_to_scope_plus1.append(_.allocator, 0)?;
+            _.box_to_scope_plus1.push(0)?;
         }
     }
 
     fn registerNode(*_, entry: PositionedScopeNode): usize! {
         const idx: usize = _.nodes.items.len;
-        _.nodes.append(_.allocator, entry)?;
+        _.nodes.push(entry)?;
         const b_idx: usize = @as(usize, entry.box_id);
         while (_.box_to_scope_plus1.items.len <= b_idx) {
-            _.box_to_scope_plus1.append(_.allocator, 0)?;
+            _.box_to_scope_plus1.push(0)?;
         }
         _.box_to_scope_plus1.items[b_idx] = @as(u32, @intCast(idx + 1));
         return idx;
@@ -3861,7 +3877,7 @@ fn tp_propagateBaselinesRec(
     layout_tree: *MoliLayoutTree,
     styles: []const stylo.ComputedValues,
     box_to_lbox: []const u32,
-    baselines: *std.ArrayListUnmanaged(BaselineSet),
+    baselines: *ManagedVec<BaselineSet>,
     box_id: u32,
     diag: *PassDiagnostics,
     depth: u32,
@@ -3905,14 +3921,14 @@ pub fn propagateBoxBaselines(
     layout_tree: *MoliLayoutTree,
     styles: []const stylo.ComputedValues,
     box_to_lbox: []const u32,
-    out_baselines: *std.ArrayListUnmanaged(BaselineSet),
+    out_baselines: *ManagedVec<BaselineSet>,
     diag: *PassDiagnostics,
 )! {
     const count = box_tree.nodes.items.len;
     out_baselines.clearRetainingCapacity();
     let i: usize = 0;
     while (i < count) : (i += 1) {
-        out_baselines.append(allocator, BaselineSet.empty())?;
+        out_baselines.push(BaselineSet.empty())?;
     }
     if (box_tree.root != NULL_BOX_ID && box_tree.isValid(box_tree.root)) {
         tp_propagateBaselinesRec(box_tree, layout_tree, styles, box_to_lbox, out_baselines, box_tree.root, diag, 0);
@@ -3957,8 +3973,8 @@ pub struct AutoScrollbarBoxState {
 /// invalidation, and localized re-layout convergence capped at `max_rounds` (default 2)
 /// (1:1 port of `pass.rs::compute_world_layout_with_scrollbars` + `prepare_scrollbar_styles`).
 pub struct AutoScrollbarFeedbackPass {
-    states: std.ArrayListUnmanaged(AutoScrollbarBoxState) = std.ArrayListUnmanaged(AutoScrollbarBoxState).empty,
-    changed_boxes: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    states: ManagedVec<AutoScrollbarBoxState>,
+    changed_boxes: ManagedVec<u32>,
     scrollbars_hidden: bool = false,
     max_rounds: u32 = TP_MAX_SCROLLBAR_FEEDBACK_ROUNDS,
     rounds_executed: u32 = 0,
@@ -3974,8 +3990,8 @@ pub struct AutoScrollbarFeedbackPass {
         max_rounds: u32,
     ): AutoScrollbarFeedbackPass! {
         let pass = AutoScrollbarFeedbackPass{
-            states: std.ArrayListUnmanaged(AutoScrollbarBoxState).empty,
-            changed_boxes: std.ArrayListUnmanaged(u32).empty,
+            states: ManagedVec<AutoScrollbarBoxState>.init(allocator),
+            changed_boxes: ManagedVec<u32>.init(allocator),
             scrollbars_hidden: scrollbars_hidden,
             max_rounds: max_rounds,
             rounds_executed: 0,
@@ -3988,14 +4004,14 @@ pub struct AutoScrollbarFeedbackPass {
 
         let i: usize = 0;
         while (i < box_count) : (i += 1) {
-            pass.states.append(allocator, AutoScrollbarBoxState{})?;
+            pass.states.push(AutoScrollbarBoxState{})?;
         }
         return pass;
     }
 
     fn deinit(*_) {
-        _.states.deinit(_.allocator);
-        _.changed_boxes.deinit(_.allocator);
+        _.states.deinit();
+        _.changed_boxes.deinit();
     }
 
     /// Initializes per-box overflow policy, `scrollbar-width`, and `scrollbar-gutter: stable`
@@ -4145,7 +4161,7 @@ pub struct AutoScrollbarFeedbackPass {
                 st.reserved_top = 0.0;
 
                 const bid_u32: u32 = @as(u32, @intCast(bid));
-                _.changed_boxes.append(_.allocator, bid_u32)?;
+                _.changed_boxes.push(bid_u32)?;
                 const inv_cnt = _.invalidateAncestorPath(box_tree, bid_u32);
                 diag.scrollbar_invalidated_nodes += inv_cnt;
                 diag.scrollbar_containers_triggered += 1;
@@ -4348,20 +4364,20 @@ pub fn finishFormControlContents(
 pub struct MoliPassOutput {
     layout_tree: MoliLayoutTree,
     positioned_graph: PositionedScopeGraph,
-    diagnostics: PassDiagnostics = PassDiagnostics{},
-    baselines: std.ArrayListUnmanaged(BaselineSet) = std.ArrayListUnmanaged(BaselineSet).empty,
-    definite_states: std.ArrayListUnmanaged(DefiniteSizeState) = std.ArrayListUnmanaged(DefiniteSizeState).empty,
-    box_to_lbox: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    diagnostics: PassDiagnostics,
+    baselines: ManagedVec<BaselineSet>,
+    definite_states: ManagedVec<DefiniteSizeState>,
+    box_to_lbox: ManagedVec<u32>,
     scrollbar_pass: AutoScrollbarFeedbackPass,
     allocator: std.mem.Allocator,
 
     fn deinit(*_) {
         _.layout_tree.deinit();
         _.positioned_graph.deinit();
-        _.diagnostics.deinit(_.allocator);
-        _.baselines.deinit(_.allocator);
-        _.definite_states.deinit(_.allocator);
-        _.box_to_lbox.deinit(_.allocator);
+        _.diagnostics.deinit();
+        _.baselines.deinit();
+        _.definite_states.deinit();
+        _.box_to_lbox.deinit();
         _.scrollbar_pass.deinit();
     }
 
@@ -4400,22 +4416,22 @@ struct TaffyPassContext {
     box_tree: *const BoxTree,
     styles: []const stylo.ComputedValues,
     taffy_tree: taffy.TaffyTree,
-    box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
-    grid_arena: OwnedGridTrackArena = OwnedGridTrackArena{},
+    box_to_taffy: ManagedVec<u32>,
+    grid_arena: OwnedGridTrackArena,
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
 
     fn deinit(*_) {
         _.taffy_tree.deinit();
-        _.box_to_taffy.deinit(_.allocator);
-        _.grid_arena.deinit(_.allocator);
+        _.box_to_taffy.deinit();
+        _.grid_arena.deinit();
     }
 
     fn resetForFollowupPass(*_)! {
         _.taffy_tree.deinit();
         _.taffy_tree = taffy.TaffyTree.initWithAllocator(_.allocator);
-        _.grid_arena.deinit(_.allocator);
-        _.grid_arena = OwnedGridTrackArena{};
+        _.grid_arena.deinit();
+        _.grid_arena = OwnedGridTrackArena.init(_.allocator);
         let i: usize = 0;
         while (i < _.box_to_taffy.items.len) : (i += 1) {
             _.box_to_taffy.items[i] = TP_NULL_TAFFY_NODE;
@@ -4455,7 +4471,7 @@ fn tp_extractTransformArray(style: *const ResolvedLayoutStyle): [6]f32 {
 fn tp_propagateDefiniteStatesRec(
     box_tree: *const BoxTree,
     styles: []const stylo.ComputedValues,
-    states: *std.ArrayListUnmanaged(DefiniteSizeState),
+    states: *ManagedVec<DefiniteSizeState>,
     box_id: u32,
     parent_state: DefiniteSizeState,
     parent_display: LayoutDisplay,
@@ -4703,8 +4719,8 @@ fn tp_buildTaffySubtreeRec(
     }
 
     // 6. Recursively mirror children unless depth limit reached or node is Replaced/Size-Contained leaf.
-    let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
-    defer child_taffy_ids.deinit(ctx.allocator);
+    let child_taffy_ids = ManagedVec<taffy.NodeId>.init(ctx.allocator);
+    defer child_taffy_ids.deinit();
 
     if (depth >= TP_MAX_LAYOUT_DEPTH) {
         diag.record(ctx.allocator, .MaxDepthClamped, box_id, @as(i32, @intCast(depth)), 0);
@@ -4721,7 +4737,7 @@ fn tp_buildTaffySubtreeRec(
                 cur_avail_h,
                 depth + 1,
             )?;
-            child_taffy_ids.append(ctx.allocator, c_tid)?;
+            child_taffy_ids.push(c_tid)?;
             child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
         }
     }
@@ -4748,7 +4764,7 @@ fn tp_projectTaffySubtreeRec(
     ctx: *const TaffyPassContext,
     scrollbar_pass: *const AutoScrollbarFeedbackPass,
     layout_tree: *MoliLayoutTree,
-    box_to_lbox: *std.ArrayListUnmanaged(u32),
+    box_to_lbox: *ManagedVec<u32>,
     box_id: u32,
     parent_lbox_id: u32,
     parent_x: f32,
@@ -4888,7 +4904,7 @@ fn tp_executeSingleNumericPass(
     definite_states: []const DefiniteSizeState,
     scrollbar_pass: *const AutoScrollbarFeedbackPass,
     layout_tree: *MoliLayoutTree,
-    box_to_lbox: *std.ArrayListUnmanaged(u32),
+    box_to_lbox: *ManagedVec<u32>,
     positioned_graph: *PositionedScopeGraph,
     diag: *PassDiagnostics,
     config: MoliPassConfig,
@@ -4991,22 +5007,22 @@ pub fn runMoliLayoutPassWithConfig(
     )?;
     errdefer scrollbar_pass.deinit();
 
-    let diag = PassDiagnostics{};
-    errdefer diag.deinit(allocator);
+    let diag = PassDiagnostics.init(allocator);
+    errdefer diag.deinit();
 
-    let baselines = std.ArrayListUnmanaged(BaselineSet).empty;
-    errdefer baselines.deinit(allocator);
+    let baselines = ManagedVec<BaselineSet>.init(allocator);
+    errdefer baselines.deinit();
 
-    let definite_states = std.ArrayListUnmanaged(DefiniteSizeState).empty;
-    errdefer definite_states.deinit(allocator);
+    let definite_states = ManagedVec<DefiniteSizeState>.init(allocator);
+    errdefer definite_states.deinit();
 
-    let box_to_lbox = std.ArrayListUnmanaged(u32).empty;
-    errdefer box_to_lbox.deinit(allocator);
+    let box_to_lbox = ManagedVec<u32>.init(allocator);
+    errdefer box_to_lbox.deinit();
 
     let i: usize = 0;
     while (i < box_count) : (i += 1) {
-        definite_states.append(allocator, DefiniteSizeState{})?;
-        box_to_lbox.append(allocator, NULL_BOX)?;
+        definite_states.push(DefiniteSizeState{})?;
+        box_to_lbox.push(NULL_BOX)?;
     }
 
     if (box_tree.root == NULL_BOX_ID || !box_tree.isValid(box_tree.root)) {
@@ -5047,8 +5063,8 @@ pub fn runMoliLayoutPassWithConfig(
         box_tree: box_tree,
         styles: styles,
         taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
-        box_to_taffy: std.ArrayListUnmanaged(u32).empty,
-        grid_arena: OwnedGridTrackArena{},
+        box_to_taffy: ManagedVec<u32>.init(allocator),
+        grid_arena: OwnedGridTrackArena.init(allocator),
         viewport_w: safe_vw,
         viewport_h: safe_vh,
     };
@@ -5056,7 +5072,7 @@ pub fn runMoliLayoutPassWithConfig(
 
     let bi: usize = 0;
     while (bi < box_count) : (bi += 1) {
-        ctx.box_to_taffy.append(allocator, TP_NULL_TAFFY_NODE)?;
+        ctx.box_to_taffy.push(TP_NULL_TAFFY_NODE)?;
     }
 
     // Stage 4: Pass 1 numeric layout & projection.

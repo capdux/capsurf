@@ -2,6 +2,7 @@
 // Native CP implementation for Navigator, Screen, ScreenOrientation,
 // MediaQueryList, MediaQueryListEvent, and matchMedia.
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -84,8 +85,9 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
     return unsafe { JS_NewStringLen(ctx, @ptrCast(s.ptr), s.len) };
 }
 
+// Opaque string slices stored inside QuickJS navigator/media objects and freed by GC finalizers.
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
@@ -93,7 +95,7 @@ fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const copy = alloc.alloc(u8, s.len) catch return null;
+    const copy = unsafe { alloc.alloc(u8, s.len) } catch return null;
     @memcpy(copy, s);
     return copy;
 }
@@ -200,7 +202,8 @@ struct NavigatorData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_navigator_class_id)) {
         const data = unsafe { @as(*NavigatorData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque objects freed in GC finalizers.
+    unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -607,7 +610,8 @@ struct ScreenOrientationData {
     if (ptr := JS_GetOpaque(val, g_screenorientation_class_id)) {
         const data = unsafe { @as(*ScreenOrientationData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.onchange);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque objects freed in GC finalizers.
+    unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -716,7 +720,8 @@ struct ScreenData {
     if (ptr := JS_GetOpaque(val, g_screen_class_id)) {
         const data = unsafe { @as(*ScreenData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.orientation);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque objects freed in GC finalizers.
+    unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -799,7 +804,8 @@ struct MediaQueryListEventData {
     if (ptr := JS_GetOpaque(val, g_mediaquerylistevent_class_id)) {
         const data = unsafe { @as(*MediaQueryListEventData, @ptrCast(ptr)) };
         freeSlice(std.heap.c_allocator, data.media);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque objects freed in GC finalizers.
+    unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -874,7 +880,8 @@ struct MediaQueryListEventData {
         JS_FreeValue(ctx, mt_val);
     }
 
-    let data = alloc.create(MediaQueryListEventData) catch {
+    // QuickJS opaque object freed in qjs_mql_event_finalizer.
+    let data = unsafe { alloc.create(MediaQueryListEventData) } catch {
         freeSlice(alloc, media_slice);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -920,7 +927,8 @@ struct MediaQueryListData {
         const data = unsafe { @as(*MediaQueryListData, @ptrCast(ptr)) };
         freeSlice(std.heap.c_allocator, data.media);
         JS_FreeValueRT(rt, data.onchange);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque objects freed in GC finalizers.
+    unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1078,10 +1086,12 @@ fn getEmulatedFeature(ctx: *JSContext, global: JSValue, feat: []const u8, alloc:
     const ef = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_emulated_features") };
     defer JS_FreeValue(ctx, ef);
     if (ef.tag != JS_TAG_OBJECT) return null;
-    const c_key = alloc.allocSentinel(u8, feat.len, 0) catch return null;
-    defer alloc.free(c_key);
+    let c_key_owned = OwnedBytes.init(alloc);
+    c_key_owned.reserve(feat.len + 1) catch return null;
+    let c_key = c_key_owned.buf[0 .. feat.len + 1];
     @memcpy(c_key[0..feat.len], feat);
-    const val = unsafe { JS_GetPropertyStr(ctx, ef, c_key.ptr) };
+    c_key[feat.len] = 0;
+    const val = unsafe { JS_GetPropertyStr(ctx, ef, @ptrCast(c_key.ptr)) };
     defer JS_FreeValue(ctx, val);
     if (jsIsUndefined(val) || jsIsNull(val) || jsIsException(val)) {
         if (jsIsException(val)) clearPendingException(ctx);
@@ -1612,7 +1622,7 @@ fn evaluateMediaFeature(
 }
 
 fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let buf = std.ArrayListUnmanaged(u8).empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 1 < s.len && s[i] == '/' && s[i + 1] == '*') {
@@ -1620,17 +1630,11 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
             while (i + 1 < s.len && !(s[i] == '*' && s[i + 1] == '/')) : (i += 1) {}
             if (i + 1 < s.len) i += 2 else i = s.len;
         } else {
-            buf.append(alloc, s[i]) catch {
-                buf.deinit(alloc);
-                return null;
-            };
+            buf.appendByte(s[i]) catch return null;
             i += 1;
         }
     }
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
-        return null;
-    };
+    return buf.toOwnedSlice() catch return null;
 }
 
 fn serializeMediaQueryBranch(alloc: std.mem.Allocator, raw_branch: []const u8): ([]u8)? {
@@ -1640,25 +1644,24 @@ fn serializeMediaQueryBranch(alloc: std.mem.Allocator, raw_branch: []const u8): 
     }
 
     // Collapse whitespace
-    let collapsed = std.ArrayListUnmanaged(u8).empty;
-    defer collapsed.deinit(alloc);
+    let collapsed = OwnedBytes.init(alloc);
     let in_ws = false;
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
         if (isAsciiSpace(trimmed[i])) {
             if (!in_ws) {
-                collapsed.append(alloc, ' ') catch return null;
+                collapsed.appendByte(' ') catch return null;
                 in_ws = true;
             }
         } else {
-            collapsed.append(alloc, trimmed[i]) catch return null;
+            collapsed.appendByte(trimmed[i]) catch return null;
             in_ws = false;
         }
     }
 
     // Balance parentheses
     let open_p: usize = 0;
-    for (c of collapsed.items) {
+    for (c of collapsed.asSlice()) {
         if (c == '(') {
             open_p += 1;
         } else if (c == ')') {
@@ -1667,17 +1670,17 @@ fn serializeMediaQueryBranch(alloc: std.mem.Allocator, raw_branch: []const u8): 
         }
     }
     while (open_p > 0) : (open_p -= 1) {
-        collapsed.append(alloc, ')') catch return null;
+        collapsed.appendByte(')') catch return null;
     }
 
     // Normalize: "( " -> "(", " )" -> ")", " : " -> ": ", "digit / digit" -> "digit / digit"
-    const src = collapsed.items;
-    let out = std.ArrayListUnmanaged(u8).empty;
+    const src = collapsed.asSlice();
+    let out = OwnedBytes.init(alloc);
     i = 0;
     while (i < src.len) {
         const ch = src[i];
         if (ch == '(') {
-            out.append(alloc, '(') catch { out.deinit(alloc); return null; };
+            out.appendByte('(') catch return null;
             i += 1;
             while (i < src.len && src[i] == ' ') : (i += 1) {}
             continue;
@@ -1691,36 +1694,33 @@ fn serializeMediaQueryBranch(alloc: std.mem.Allocator, raw_branch: []const u8): 
             continue;
         }
         if (ch == ':') {
-            out.append(alloc, ':') catch { out.deinit(alloc); return null; };
+            out.appendByte(':') catch return null;
             i += 1;
             while (i < src.len && src[i] == ' ') : (i += 1) {}
             if (i < src.len) {
-                out.append(alloc, ' ') catch { out.deinit(alloc); return null; };
+                out.appendByte(' ') catch return null;
             }
             continue;
         }
-        if (ch == '/' && out.items.len > 0) {
+        if (ch == '/' && out.len > 0) {
             // Check if preceded by digit (possibly with space) and followed by digit (possibly with space)
-            let prev_idx = out.items.len;
+            let prev_idx = out.len;
             while (prev_idx > 0 && out.items[prev_idx - 1] == ' ') : (prev_idx -= 1) {}
             let next_idx = i + 1;
             while (next_idx < src.len && src[next_idx] == ' ') : (next_idx += 1) {}
             const prev_is_digit = prev_idx > 0 && out.items[prev_idx - 1] >= '0' && out.items[prev_idx - 1] <= '9';
             const next_is_digit = next_idx < src.len && src[next_idx] >= '0' && src[next_idx] <= '9';
             if (prev_is_digit && next_is_digit) {
-                out.shrinkRetainingCapacity(prev_idx);
-                out.appendSlice(alloc, " / ") catch { out.deinit(alloc); return null; };
+                out.truncate(prev_idx);
+                out.appendSlice(" / ") catch return null;
                 i = next_idx;
                 continue;
             }
         }
-        out.append(alloc, ch) catch { out.deinit(alloc); return null; };
+        out.appendByte(ch) catch return null;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out.toOwnedSlice() catch return null;
 }
 
 fn serializeMediaQueryList(alloc: std.mem.Allocator, query: []const u8): ([]u8)? {
@@ -1731,7 +1731,7 @@ fn serializeMediaQueryList(alloc: std.mem.Allocator, query: []const u8): ([]u8)?
     const trimmed = trimAscii(no_comments);
     if (trimmed.len == 0) return dupeSlice(alloc, "");
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let start: usize = 0;
     let first = true;
     let i: usize = 0;
@@ -1747,24 +1747,18 @@ fn serializeMediaQueryList(alloc: std.mem.Allocator, query: []const u8): ([]u8)?
         if (i == trimmed.len || (trimmed[i] == ',' && p_depth == 0)) {
             const branch = trimmed[start..i];
             const sb_opt = serializeMediaQueryBranch(alloc, branch);
-            if (sb_opt == null) {
-                out.deinit(alloc);
-                return null;
-            }
+            if (sb_opt == null) return null;
             const sb = sb_opt.?;
             defer freeSlice(alloc, sb);
             if (!first) {
-                out.appendSlice(alloc, ", ") catch { out.deinit(alloc); return null; };
+                out.appendSlice(", ") catch return null;
             }
-            out.appendSlice(alloc, sb) catch { out.deinit(alloc); return null; };
+            out.appendSlice(sb) catch return null;
             first = false;
             start = i + 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out.toOwnedSlice() catch return null;
 }
 
 fn hasDigitDotDigit(s: []const u8): bool {
@@ -1975,7 +1969,8 @@ fn evaluateMediaQuery(ctx: *JSContext, global: JSValue, query: []const u8, alloc
         return jsException();
     }
 
-    let data = alloc.create(MediaQueryListData) catch {
+    // QuickJS opaque object freed in qjs_mql_finalizer.
+    let data = unsafe { alloc.create(MediaQueryListData) } catch {
         freeSlice(alloc, serialized);
         JS_FreeValue(ctx, mql);
         return jsException();
@@ -2054,7 +2049,8 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     const nav_inst = JS_NewObjectClass(ctx, g_navigator_class_id);
     if (!jsIsException(nav_inst)) {
-        if (nav_data := std.heap.c_allocator.create(NavigatorData) catch null) {
+        // QuickJS opaque object freed in GC finalizer.
+        if (nav_data := unsafe { std.heap.c_allocator.create(NavigatorData) } catch null) {
             nav_data.* = NavigatorData{ dummy: 0 };
             * = unsafe { JS_SetOpaque(nav_inst, @ptrCast(nav_data)) };
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "navigator", nav_inst, JS_PROP_C_W_E); }
@@ -2094,7 +2090,8 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     let so_inst = jsNull();
     const so_obj = JS_NewObjectClass(ctx, g_screenorientation_class_id);
     if (!jsIsException(so_obj)) {
-        if (so_data := std.heap.c_allocator.create(ScreenOrientationData) catch null) {
+        // QuickJS opaque object freed in GC finalizer.
+        if (so_data := unsafe { std.heap.c_allocator.create(ScreenOrientationData) } catch null) {
             so_data.* = ScreenOrientationData{ onchange: jsNull() };
             * = unsafe { JS_SetOpaque(so_obj, @ptrCast(so_data)) };
             so_inst = so_obj;
@@ -2135,7 +2132,8 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     const scr_inst = JS_NewObjectClass(ctx, g_screen_class_id);
     if (!jsIsException(scr_inst)) {
-        if (scr_data := std.heap.c_allocator.create(ScreenData) catch null) {
+        // QuickJS opaque object freed in GC finalizer.
+        if (scr_data := unsafe { std.heap.c_allocator.create(ScreenData) } catch null) {
             scr_data.* = ScreenData{ orientation: so_inst };
             * = unsafe { JS_SetOpaque(scr_inst, @ptrCast(scr_data)) };
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "screen", scr_inst, JS_PROP_C_W_E); }

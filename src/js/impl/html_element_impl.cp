@@ -241,8 +241,17 @@ fn jsSetAdd(ctx: *JSContext, set_obj: JSValue, val: JSValue) {
     JS_FreeValue(ctx, res);
 }
 
+// Heap helpers for QuickJS C-string copies and opaque GC-finalized element state objects.
+fn heAlloc(alloc: std.mem.Allocator, n: usize): ([]u8)? {
+    return unsafe { alloc.alloc(u8, n) } catch null;
+}
+
+fn heFree(alloc: std.mem.Allocator, s: []const u8) {
+    unsafe { alloc.free(s); }
+}
+
 fn jsLowerAscii(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+    let out = heAlloc(alloc, s.len) orelse return null;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
@@ -263,7 +272,7 @@ fn getElementLocalLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator):
     }
     defer JS_FreeValue(ctx, name_val);
     if (jsIsUndefined(name_val) || jsIsNull(name_val)) {
-        return alloc.alloc(u8, 0) catch return null;
+        return heAlloc(alloc, 0) orelse return null;
     }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, name_val, 0);
@@ -454,7 +463,7 @@ fn isValidCustomElementNameSlice(name: []const u8): bool {
         JS_FreeValueRT(rt, s.current_custom_elements);
         JS_FreeValueRT(rt, s.dialog_return_values);
         JS_FreeValueRT(rt, s.dialog_modal_map);
-        std.heap.c_allocator.destroy(s);
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -487,13 +496,13 @@ fn getCeRealmState(ctx: *JSContext): (*CeRealmState)? {
         const data = unsafe { @as(*CustomStateSetData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.element);
         JS_FreeValueRT(rt, data.set_obj);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
 fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CustomStateSetData) catch return jsException();
+    let data = unsafe { alloc.create(CustomStateSetData) } catch return jsException();
     data.* = CustomStateSetData{
         element: JS_DupValue(ctx, element),
         set_obj: jsNewGlobalInstance(ctx, "Set"),
@@ -502,7 +511,7 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     if (jsIsUndefined(obj) || jsIsException(obj)) {
         JS_FreeValue(ctx, data.element);
         JS_FreeValue(ctx, data.set_obj);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
@@ -657,16 +666,16 @@ fn customStateSetCallSetMethod0(ctx: *JSContext, this_val: JSValue, method: [*:0
         while (i < ARIA_PROP_COUNT) : (i += 1) {
             JS_FreeValueRT(rt, data.aria_slots[i]);
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
 fn createElementInternalsInstance(ctx: *JSContext, element: JSValue, form_associated: bool): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(ElementInternalsData) catch return jsException();
+    let data = unsafe { alloc.create(ElementInternalsData) } catch return jsException();
     const states_obj = createCustomStateSetInstance(ctx, element);
     if (jsIsException(states_obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return states_obj;
     }
     if (isObjectOrFunction(element)) {
@@ -691,7 +700,7 @@ fn createElementInternalsInstance(ctx: *JSContext, element: JSValue, form_associ
     if (jsIsUndefined(obj) || jsIsException(obj)) {
         JS_FreeValue(ctx, data.element);
         JS_FreeValue(ctx, data.states);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
@@ -910,7 +919,7 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
         if (nt == 1) {
             if (local_s := getElementLocalLower(ctx, cur, alloc)) {
                 const is_form = std.mem.eql(u8, local_s, "form");
-                alloc.free(local_s);
+                heFree(alloc, local_s);
                 if (is_form) return cur;
             }
         }
@@ -1039,7 +1048,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             const ptr = JS_ToCStringLen2(ctx, &len, tn_val, 0);
             if (ptr != null) {
                 const s = unsafe { ptr.?[0..len] };
-                if (cp := alloc.alloc(u8, s.len) catch null) {
+                if (cp := heAlloc(alloc, s.len)) {
                     @memcpy(cp, s);
                     tag_name_buf = cp;
                     has_tag_buf = true;
@@ -1055,7 +1064,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             has_tag_buf = true;
         }
     }
-    defer if (has_tag_buf) alloc.free(tag_name_buf);
+    defer if (has_tag_buf) heFree(alloc, tag_name_buf);
 
     // 1. Snapshot initial attributes
     const initial_attrs = JS_NewArray(ctx);
@@ -1277,17 +1286,17 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     * = rt;
     if (ptr := JS_GetOpaque(val, g_custom_element_registry_class_id)) {
         const data = unsafe { @as(*CustomElementRegistryData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
 fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CustomElementRegistryData) catch return jsException();
+    let data = unsafe { alloc.create(CustomElementRegistryData) } catch return jsException();
     data.* = CustomElementRegistryData{ reserved: 0 };
     const obj = JS_NewObjectClass(ctx, g_custom_element_registry_class_id);
     if (jsIsUndefined(obj) || jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
@@ -1360,7 +1369,7 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     let extends_tag_js = jsNull();
     let extends_tag_buf: []u8 = g_empty_u8_arr[0..0];
     let has_extends = false;
-    defer if (has_extends) alloc.free(extends_tag_buf);
+    defer if (has_extends) heFree(alloc, extends_tag_buf);
 
     if (argc >= 3) {
         const options = unsafe { argv[2] };
@@ -1392,7 +1401,7 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
                         "Failed to execute 'define' on 'CustomElementRegistry': '{s}' is not a valid HTML element name for 'extends'.",
                         .{ext_slice},
                     ) catch "Invalid 'extends' tag.";
-                    alloc.free(ext_lower);
+                    heFree(alloc, ext_lower);
                     JS_FreeCString(ctx, ext_ptr);
                     JS_FreeValue(ctx, ext_val);
                     JS_FreeValue(ctx, extends_tag_js);
@@ -1715,7 +1724,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
 
         if (is_xhtml) {
             if (local_s := getElementLocalLower(ctx, node, alloc)) {
-                defer alloc.free(local_s);
+                defer heFree(alloc, local_s);
                 const local_js = jsNewString(ctx, local_s);
                 defer JS_FreeValue(ctx, local_js);
                 let def = jsCollGet(ctx, state.registry_map, local_js);
@@ -1862,7 +1871,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
     const state = getCeRealmState(ctx) orelse return jsBool(true);
     const alloc = std.heap.c_allocator;
     const local_s = getElementLocalLower(ctx, el, alloc) orelse return jsBool(false);
-    defer alloc.free(local_s);
+    defer heFree(alloc, local_s);
 
     const is_attr = getCustomIsValueJs(ctx, el);
     defer JS_FreeValue(ctx, is_attr);
@@ -1920,7 +1929,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     const alloc = std.heap.c_allocator;
     const local_s = getElementLocalLower(ctx, el, alloc) orelse return jsUndefined();
-    defer alloc.free(local_s);
+    defer heFree(alloc, local_s);
 
     const local_js = jsNewString(ctx, local_s);
     defer JS_FreeValue(ctx, local_js);
@@ -2068,7 +2077,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
                     JS_FreeValue(ctx, def);
                     def = jsCollGet(ctx, state.registry_map, lower_js);
                     JS_FreeValue(ctx, lower_js);
-                    alloc.free(lower);
+                    heFree(alloc, lower);
                 }
                 JS_FreeCString(ctx, tptr);
             }
@@ -2536,7 +2545,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
 
     // 5. Initialize CeRealmState and attach to global_obj
     const alloc = std.heap.c_allocator;
-    let realm_state = alloc.create(CeRealmState) catch return;
+    let realm_state = unsafe { alloc.create(CeRealmState) } catch return;
     const upgraded_nids = jsNewGlobalInstance(ctx, "Map");
     const cer_inst = createCustomElementRegistryInstance(ctx);
     realm_state.* = CeRealmState{
@@ -2668,7 +2677,7 @@ fn heJsValToSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u
         return null;
     }
     defer JS_FreeCString(ctx, ptr);
-    const buf = alloc.alloc(u8, len) catch return null;
+    const buf = heAlloc(alloc, len) orelse return null;
     if (len > 0) {
         @memcpy(buf, unsafe { ptr.?[0..len] });
     }
@@ -2683,7 +2692,7 @@ fn heJsValToLowerSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator):
         return null;
     }
     defer JS_FreeCString(ctx, ptr);
-    let buf = alloc.alloc(u8, len) catch return null;
+    let buf = heAlloc(alloc, len) orelse return null;
     const src = unsafe { ptr.?[0..len] };
     let i: usize = 0;
     while (i < len) : (i += 1) {
@@ -2846,7 +2855,7 @@ fn heIsXhtmlOrNoNs(ctx: *JSContext, el: JSValue): bool {
     if (jsIsUndefined(ns) || jsIsNull(ns)) return true;
     const alloc = std.heap.c_allocator;
     const ns_s = heJsValToSlice(ctx, ns, alloc) orelse return true;
-    defer alloc.free(ns_s);
+    defer heFree(alloc, ns_s);
     if (ns_s.len == 0) return true;
     return std.mem.eql(u8, ns_s, XHTML_NS);
 }
@@ -2878,7 +2887,7 @@ fn heIsElementDisabled(ctx: *JSContext, el: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     const tag = heElGetTagLower(ctx, ctrl, alloc) orelse return jsUndefined();
-    defer alloc.free(tag);
+    defer heFree(alloc, tag);
     if (!std.mem.eql(u8, tag, "input")) return jsUndefined();
 
     let is_file = false;
@@ -2890,7 +2899,7 @@ fn heIsElementDisabled(ctx: *JSContext, el: JSValue): bool {
         if (!jsIsException(attr_res) && JS_ToBool(ctx, attr_res) > 0) {
             if (low := heJsValToLowerSlice(ctx, attr_res, alloc)) {
                 is_file = std.mem.eql(u8, low, "file");
-                alloc.free(low);
+                heFree(alloc, low);
             }
         }
         if (jsIsException(attr_res)) heClearExc(ctx);
@@ -2900,7 +2909,7 @@ fn heIsElementDisabled(ctx: *JSContext, el: JSValue): bool {
         if (JS_ToBool(ctx, type_prop) > 0) {
             if (low := heJsValToLowerSlice(ctx, type_prop, alloc)) {
                 is_file = std.mem.eql(u8, low, "file");
-                alloc.free(low);
+                heFree(alloc, low);
             }
         }
         JS_FreeValue(ctx, type_prop);
@@ -3043,7 +3052,7 @@ fn hePropToDataAttr(alloc: std.mem.Allocator, prop: []const u8): ([]u8)? {
     while (i < prop.len) : (i += 1) {
         if (prop[i] >= 'A' && prop[i] <= 'Z') extra += 1;
     }
-    let out = alloc.alloc(u8, 5 + prop.len + extra) catch return null;
+    let out = heAlloc(alloc, 5 + prop.len + extra) orelse return null;
     @memcpy(out[0..5], "data-");
     let pos: usize = 5;
     i = 0;
@@ -3069,7 +3078,7 @@ fn heAttrNameToDatasetProp(alloc: std.mem.Allocator, attr: []const u8): ([]u8)? 
         if (attr[i] >= 'A' && attr[i] <= 'Z') return null;
     }
     const raw = attr[5..attr.len];
-    let out = alloc.alloc(u8, raw.len) catch return null;
+    let out = heAlloc(alloc, raw.len) orelse return null;
     let pos: usize = 0;
     i = 0;
     while (i < raw.len) : (i += 1) {
@@ -3082,7 +3091,7 @@ fn heAttrNameToDatasetProp(alloc: std.mem.Allocator, attr: []const u8): ([]u8)? 
             pos += 1;
         }
     }
-    const trimmed = alloc.realloc(out, pos) catch return out[0..pos];
+    const trimmed = unsafe { alloc.realloc(out, pos) } catch return out[0..pos];
     return trimmed;
 }
 
@@ -3188,9 +3197,9 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
     }
     const alloc = std.heap.c_allocator;
     const prop_s = heJsValToSlice(ctx, prop, alloc) orelse return jsUndefined();
-    defer alloc.free(prop_s);
+    defer heFree(alloc, prop_s);
     const kebab = hePropToDataAttr(alloc, prop_s) orelse return jsUndefined();
-    defer alloc.free(kebab);
+    defer heFree(alloc, kebab);
 
     if (heInDOMStringMapProto(ctx, prop) && !heDatasetHasNS(ctx, el, kebab)) {
         return heReflectGet(ctx, target, prop, receiver);
@@ -3215,18 +3224,18 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     const prop_s = heJsValToSlice(ctx, prop, alloc) orelse return jsBool(true);
-    defer alloc.free(prop_s);
+    defer heFree(alloc, prop_s);
 
     if (heHasDashLower(prop_s)) {
         const msg = std.fmt.allocPrint(alloc, "Failed to set the '{s}' property on 'DOMStringMap': '{s}' is not a valid property name.", .{ prop_s, prop_s }) catch "Invalid property name";
-        defer if (msg.len > 21) alloc.free(msg);
+        defer if (msg.len > 21) heFree(alloc, msg);
         return webidlThrowDOMException(ctx, msg, "SyntaxError");
     }
     const kebab = hePropToDataAttr(alloc, prop_s) orelse return jsBool(true);
-    defer alloc.free(kebab);
+    defer heFree(alloc, kebab);
     if (heHasInvalidAttrChar(kebab)) {
         const msg = std.fmt.allocPrint(alloc, "Failed to set the '{s}' property on 'DOMStringMap': '{s}' is not a valid attribute name.", .{ prop_s, kebab }) catch "Invalid attribute name";
-        defer if (msg.len > 22) alloc.free(msg);
+        defer if (msg.len > 22) heFree(alloc, msg);
         return webidlThrowDOMException(ctx, msg, "InvalidCharacterError");
     }
     const str_val = jsToStringValue(ctx, value);
@@ -3248,10 +3257,10 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     const prop_s = heJsValToSlice(ctx, prop, alloc) orelse return jsBool(true);
-    defer alloc.free(prop_s);
+    defer heFree(alloc, prop_s);
     if (heHasDashLower(prop_s)) return jsBool(true);
     const kebab = hePropToDataAttr(alloc, prop_s) orelse return jsBool(true);
-    defer alloc.free(kebab);
+    defer heFree(alloc, kebab);
     if (heDatasetHasNS(ctx, el, kebab)) {
         heDatasetRemNS(ctx, el, kebab);
     }
@@ -3268,10 +3277,10 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     const prop_s = heJsValToSlice(ctx, prop, alloc) orelse return jsBool(false);
-    defer alloc.free(prop_s);
+    defer heFree(alloc, prop_s);
     if (heHasDashLower(prop_s)) return jsBool(false);
     const kebab = hePropToDataAttr(alloc, prop_s) orelse return jsBool(false);
-    defer alloc.free(kebab);
+    defer heFree(alloc, kebab);
     if (heDatasetHasNS(ctx, el, kebab)) return jsBool(true);
     return jsBool(heInDOMStringMapProto(ctx, prop));
 }
@@ -3310,9 +3319,9 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
                         if (prop_s := heAttrNameToDatasetProp(alloc, name_s)) {
                             * = JS_SetPropertyUint32(ctx, keys, out_idx, jsNewString(ctx, prop_s));
                             out_idx += 1;
-                            alloc.free(prop_s);
+                            heFree(alloc, prop_s);
                         }
-                        alloc.free(name_s);
+                        heFree(alloc, name_s);
                     }
                 }
                 JS_FreeValue(ctx, name_val);
@@ -3333,10 +3342,10 @@ fn heInDOMStringMapProto(ctx: *JSContext, prop: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     const prop_s = heJsValToSlice(ctx, prop, alloc) orelse return jsUndefined();
-    defer alloc.free(prop_s);
+    defer heFree(alloc, prop_s);
     if (heHasDashLower(prop_s)) return jsUndefined();
     const kebab = hePropToDataAttr(alloc, prop_s) orelse return jsUndefined();
-    defer alloc.free(kebab);
+    defer heFree(alloc, kebab);
     if (!heDatasetHasNS(ctx, el, kebab)) return jsUndefined();
 
     const desc = JS_NewObject(ctx);
@@ -3394,7 +3403,7 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
         let ok_ns = false;
         if (ns_s := heJsValToSlice(ctx, ns, alloc)) {
             ok_ns = ns_s.len == 0 || std.mem.eql(u8, ns_s, XHTML_NS) || std.mem.eql(u8, ns_s, SVG_NS) || std.mem.eql(u8, ns_s, MATHML_NS);
-            alloc.free(ns_s);
+            heFree(alloc, ns_s);
         }
         JS_FreeValue(ctx, ns);
         if (!ok_ns) return jsUndefined();
@@ -3455,7 +3464,7 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
                 if (ls := low) {
                     const is_empty_or_yes = ls.len == 0 || std.mem.eql(u8, ls, "yes");
                     const is_no = std.mem.eql(u8, ls, "no");
-                    alloc.free(ls);
+                    heFree(alloc, ls);
                     if (is_empty_or_yes) {
                         JS_FreeValue(ctx, cur);
                         return jsBool(true);
@@ -3525,7 +3534,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
     if (!jsIsNull(v) && !jsIsUndefined(v)) {
         if (s := heJsValToSlice(ctx, v, alloc)) {
             const parsed = heParseLeadingInt(s);
-            alloc.free(s);
+            heFree(alloc, s);
             if (n := parsed) {
                 JS_FreeValue(ctx, v);
                 if (n == 0.0) return jsInt(0);
@@ -3539,7 +3548,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
     JS_FreeValue(ctx, v);
 
     if (tag := heElGetTagLower(ctx, this_val, alloc)) {
-        defer alloc.free(tag);
+        defer heFree(alloc, tag);
         if (std.mem.eql(u8, tag, "input") ||
             std.mem.eql(u8, tag, "button") ||
             std.mem.eql(u8, tag, "a") ||
@@ -3579,7 +3588,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
             if (ls := low) {
                 const is_false = std.mem.eql(u8, ls, "false");
                 const is_true = ls.len == 0 || std.mem.eql(u8, ls, "true");
-                alloc.free(ls);
+                heFree(alloc, ls);
                 if (is_false) {
                     JS_FreeValue(ctx, cur);
                     return jsBool(false);
@@ -3654,7 +3663,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     const low = heJsValToLowerSlice(ctx, raw, alloc);
     JS_FreeValue(ctx, raw);
     if (ls := low) {
-        defer alloc.free(ls);
+        defer heFree(alloc, ls);
         if (std.mem.eql(u8, ls, "ltr")) return jsNewString(ctx, "ltr");
         if (std.mem.eql(u8, ls, "rtl")) return jsNewString(ctx, "rtl");
         if (std.mem.eql(u8, ls, "auto")) return jsNewString(ctx, "auto");
@@ -3754,7 +3763,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     const low = heJsValToLowerSlice(ctx, raw, alloc);
     JS_FreeValue(ctx, raw);
     if (ls := low) {
-        defer alloc.free(ls);
+        defer heFree(alloc, ls);
         if (std.mem.eql(u8, ls, "none")) return jsNewString(ctx, "none");
         if (std.mem.eql(u8, ls, "text")) return jsNewString(ctx, "text");
         if (std.mem.eql(u8, ls, "tel")) return jsNewString(ctx, "tel");
@@ -3783,7 +3792,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     const low = heJsValToLowerSlice(ctx, raw, alloc);
     JS_FreeValue(ctx, raw);
     if (ls := low) {
-        defer alloc.free(ls);
+        defer heFree(alloc, ls);
         if (std.mem.eql(u8, ls, "enter")) return jsNewString(ctx, "enter");
         if (std.mem.eql(u8, ls, "done")) return jsNewString(ctx, "done");
         if (std.mem.eql(u8, ls, "go")) return jsNewString(ctx, "go");
@@ -3812,7 +3821,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
         const low = heJsValToLowerSlice(ctx, raw, alloc);
         JS_FreeValue(ctx, raw);
         if (ls := low) {
-            defer alloc.free(ls);
+            defer heFree(alloc, ls);
             if (ls.len == 0 || std.mem.eql(u8, ls, "true")) return jsNewString(ctx, "true");
             if (std.mem.eql(u8, ls, "false")) return jsNewString(ctx, "false");
             if (std.mem.eql(u8, ls, "plaintext-only")) return jsNewString(ctx, "plaintext-only");
@@ -3825,9 +3834,9 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const raw_s = heJsValToSlice(ctx, v, alloc) orelse return jsUndefined();
-    defer alloc.free(raw_s);
+    defer heFree(alloc, raw_s);
     const low = heJsValToLowerSlice(ctx, v, alloc) orelse return jsUndefined();
-    defer alloc.free(low);
+    defer heFree(alloc, low);
 
     if (std.mem.eql(u8, low, "inherit")) {
         callElRemoveAttr(ctx, this_val, "contenteditable");
@@ -3838,7 +3847,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
         return jsUndefined();
     }
     const msg = std.fmt.allocPrint(alloc, "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('{s}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.", .{ raw_s }) catch "Invalid contentEditable value";
-    defer if (msg.len > 30) alloc.free(msg);
+    defer if (msg.len > 30) heFree(alloc, msg);
     return webidlThrowDOMException(ctx, msg, "SyntaxError");
 }
 
@@ -3848,7 +3857,7 @@ fn heIsDesignModeOn(ctx: *JSContext, doc: JSValue): bool {
     if (jsIsUndefined(dm) || jsIsNull(dm)) return false;
     const alloc = std.heap.c_allocator;
     const low = heJsValToLowerSlice(ctx, dm, alloc) orelse return false;
-    defer alloc.free(low);
+    defer heFree(alloc, low);
     return std.mem.eql(u8, low, "on");
 }
 
@@ -3872,7 +3881,7 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
             if (ls := low) {
                 const is_false = std.mem.eql(u8, ls, "false");
                 const is_true = ls.len == 0 || std.mem.eql(u8, ls, "true") || std.mem.eql(u8, ls, "plaintext-only");
-                alloc.free(ls);
+                heFree(alloc, ls);
                 if (is_false) {
                     JS_FreeValue(ctx, cur);
                     return false;
@@ -3928,7 +3937,7 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
             if (!jsIsNull(raw) && !jsIsUndefined(raw)) {
                 if (ls := heJsValToLowerSlice(ctx, raw, alloc)) {
                     is_false = std.mem.eql(u8, ls, "false");
-                    alloc.free(ls);
+                    heFree(alloc, ls);
                 }
             }
             JS_FreeValue(ctx, raw);
@@ -3965,7 +3974,7 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
             std.mem.eql(u8, tag, "input") ||
             std.mem.eql(u8, tag, "select") ||
             std.mem.eql(u8, tag, "textarea");
-        alloc.free(tag);
+        heFree(alloc, tag);
         if (is_ctrl && heIsElementDisabled(ctx, this_val)) {
             return jsUndefined();
         }
@@ -4081,7 +4090,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
                         has_disp = true;
                         disp_none = std.mem.eql(u8, dt, "none");
                     }
-                    alloc.free(ds);
+                    heFree(alloc, ds);
                 }
                 JS_FreeValue(ctx, d_val);
 
@@ -4096,7 +4105,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
                         has_cv = true;
                         cv_hidden = std.mem.eql(u8, cvt, "hidden");
                     }
-                    alloc.free(cvs);
+                    heFree(alloc, cvs);
                 }
                 JS_FreeValue(ctx, cv_val);
             } else {
@@ -4113,7 +4122,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
                     if (ds := heJsValToLowerSlice(ctx, sd, alloc)) {
                         const dt = heTrimAscii(ds);
                         if (dt.len > 0) disp_none = std.mem.eql(u8, dt, "none");
-                        alloc.free(ds);
+                        heFree(alloc, ds);
                     }
                     JS_FreeValue(ctx, sd);
                 }
@@ -4122,7 +4131,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
                     if (cvs := heJsValToLowerSlice(ctx, scv, alloc)) {
                         const cvt = heTrimAscii(cvs);
                         if (cvt.len > 0) cv_hidden = std.mem.eql(u8, cvt, "hidden");
-                        alloc.free(cvs);
+                        heFree(alloc, cvs);
                     }
                     JS_FreeValue(ctx, scv);
                 }
@@ -4164,7 +4173,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
     JS_FreeValue(ctx, cur);
 
     if (tag := heElGetTagNameFirstLower(ctx, el, alloc)) {
-        defer alloc.free(tag);
+        defer heFree(alloc, tag);
         if (std.mem.eql(u8, tag, "button") ||
             std.mem.eql(u8, tag, "input") ||
             std.mem.eql(u8, tag, "select") ||
@@ -4184,7 +4193,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
         let ti_ok = false;
         if (ti_s := heJsValToSlice(ctx, ti_val, alloc)) {
             ti_ok = heIsSignedIntStr(ti_s);
-            alloc.free(ti_s);
+            heFree(alloc, ti_s);
         }
         JS_FreeValue(ctx, ti_val);
         if (ti_ok) return true;
@@ -4211,7 +4220,7 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
         let ce_ok = true;
         if (ce_s := heJsValToLowerSlice(ctx, ce_attr, alloc)) {
             ce_ok = !std.mem.eql(u8, ce_s, "false");
-            alloc.free(ce_s);
+            heFree(alloc, ce_s);
         }
         JS_FreeValue(ctx, ce_attr);
         if (ce_ok) return true;
@@ -4443,7 +4452,7 @@ fn heFindFirstCaretNode(ctx: *JSContext, node: JSValue, block_root: JSValue, pre
                 is_br = std.mem.eql(u8, ctag, "br");
                 is_atomic = heIsAtomicCaretStopTag(ctag);
                 is_block = heIsBlockCaretTag(ctag);
-                alloc.free(ctag);
+                heFree(alloc, ctag);
             }
             if (is_br) {
                 JS_FreeValue(ctx, child);
@@ -4653,7 +4662,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         const alloc = std.heap.c_allocator;
         if (tag := heElGetTagNameFirstLower(ctx, this_val, alloc)) {
             const is_text_input = std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea");
-            alloc.free(tag);
+            heFree(alloc, tag);
             if (is_text_input) {
                 const p_ss = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionStart") };
                 const ss_undef = jsIsUndefined(p_ss);
@@ -4949,7 +4958,7 @@ fn heHasOverlayTransition(ctx: *JSContext, global: JSValue, el: JSValue): bool {
                 break;
             }
         }
-        alloc.free(ps);
+        heFree(alloc, ps);
     }
     if (!prop_ok) return false;
 
@@ -4958,7 +4967,7 @@ fn heHasOverlayTransition(ctx: *JSContext, global: JSValue, el: JSValue): bool {
         if (std.mem.indexOf(u8, bs, "allow-discrete") != null) {
             beh_ok = true;
         }
-        alloc.free(bs);
+        heFree(alloc, bs);
     }
     if (!beh_ok) return false;
 
@@ -4971,7 +4980,7 @@ fn heHasOverlayTransition(ctx: *JSContext, global: JSValue, el: JSValue): bool {
                 break;
             }
         }
-        alloc.free(ds);
+        heFree(alloc, ds);
     }
     return dur_ok;
 }
@@ -4979,7 +4988,7 @@ fn heHasOverlayTransition(ctx: *JSContext, global: JSValue, el: JSValue): bool {
 fn heMaybeOpenInputDatalistPopover(ctx: *JSContext, global: JSValue, el: JSValue) {
     const alloc = std.heap.c_allocator;
     const tag = heElGetTagLower(ctx, el, alloc) ?? return;
-    defer alloc.free(tag);
+    defer heFree(alloc, tag);
     if (!std.mem.eql(u8, tag, "input")) return;
     const list_el = unsafe { JS_GetPropertyStr(ctx, el, "list") };
     if (jsIsException(list_el)) {
@@ -4989,7 +4998,7 @@ fn heMaybeOpenInputDatalistPopover(ctx: *JSContext, global: JSValue, el: JSValue
     defer JS_FreeValue(ctx, list_el);
     if (!isObjectOrFunction(list_el)) return;
     const list_tag = heElGetTagLower(ctx, list_el, alloc) ?? return;
-    defer alloc.free(list_tag);
+    defer heFree(alloc, list_tag);
     if (!std.mem.eql(u8, list_tag, "datalist")) return;
     unsafe { * = JS_SetPropertyStr(ctx, list_el, "_popoverOpen", jsBool(true)); }
     heSetPopoverOpenFlag(ctx, global, list_el, true);
@@ -5036,7 +5045,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
     JS_FreeValue(ctx, attr);
     if (ls := low) {
         const is_auto = ls.len == 0 || std.mem.eql(u8, ls, "auto");
-        alloc.free(ls);
+        heFree(alloc, ls);
         if (is_auto) return jsNewString(ctx, "auto");
     }
     return jsNewString(ctx, "manual");
@@ -5067,7 +5076,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
     let is_manual = false;
     if (ls := heJsValToLowerSlice(ctx, attr, alloc)) {
         is_manual = std.mem.eql(u8, ls, "manual");
-        alloc.free(ls);
+        heFree(alloc, ls);
     }
     JS_FreeValue(ctx, attr);
 
@@ -5109,7 +5118,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
                                 if (!jsIsNull(o_attr) && !jsIsUndefined(o_attr)) {
                                     if (ols := heJsValToLowerSlice(ctx, o_attr, alloc)) {
                                         o_manual = std.mem.eql(u8, ols, "manual");
-                                        alloc.free(ols);
+                                        heFree(alloc, ols);
                                     }
                                 }
                                 JS_FreeValue(ctx, o_attr);

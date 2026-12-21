@@ -1,6 +1,7 @@
 // src/js/impl/observable_impl.cp
 // Native CP + JS implementation for WICG Observable, Subscriber, and EventTarget.prototype.when().
 
+import { OwnedBytes } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -1333,11 +1334,10 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
 pub fn registerObservableClasses(ctx: *JSContext, global_obj: JSValue) {
     * = global_obj;
     const code = OBSERVABLE_BOOTSTRAP_JS;
-    let zbuf = std.heap.page_allocator.alloc(u8, code.len + 1) catch return;
-    defer std.heap.page_allocator.free(zbuf);
-    @memcpy(zbuf[0..code.len], code);
-    zbuf[code.len] = 0;
-    const res = unsafe { JS_Eval(ctx, @ptrCast(zbuf.ptr), code.len, "<observable>", 0) };
+    let zbuf = OwnedBytes.init(std.heap.page_allocator);
+    zbuf.appendSlice(code) catch return;
+    zbuf.appendByte(0) catch return;
+    const res = unsafe { JS_Eval(ctx, @ptrCast(zbuf.asSlice().ptr), code.len, "<observable>", 0) };
     if (jsIsException(res)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
     }

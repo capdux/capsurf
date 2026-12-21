@@ -1,6 +1,7 @@
 // src/js/impl/encoding_impl.cp
 // Native CP implementation for TextDecoder & TextEncoder (Phase 1321B)
 
+import { OwnedBytes } from "cap:col";
 import { lookupEncodingLabel, EncodingLabel } from "cap:encoding";
 import { EUC_KR_LUT } from "./euckr_table.cp";
 import { jis0208Decode, jis0212Decode, big5Decode } from "./cjk_tables.cp";
@@ -675,26 +676,28 @@ struct TextEncoderData {
     dummy: u8,
 }
 
-fn appendUtf8Cp(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), cp: u32) {
+fn appendUtf8Cp(alloc: std.mem.Allocator, out: *OwnedBytes, cp: u32) {
+    * = alloc;
     if (cp < 0x80) {
-        out.append(alloc, @as(u8, @intCast(cp))) catch {};
+        out.appendByte(@as(u8, @intCast(cp))) catch {};
     } else if (cp < 0x800) {
-        out.append(alloc, @as(u8, @intCast(0xC0 | (cp >> 6)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0xC0 | (cp >> 6)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     } else if (cp < 0x10000) {
-        out.append(alloc, @as(u8, @intCast(0xE0 | (cp >> 12)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0xE0 | (cp >> 12)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     } else {
-        out.append(alloc, @as(u8, @intCast(0xF0 | (cp >> 18)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
-        out.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0xF0 | (cp >> 18)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     }
 }
 
-fn appendReplacement(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8)) {
-    out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+fn appendReplacement(alloc: std.mem.Allocator, out: *OwnedBytes) {
+    * = alloc;
+    out.appendSlice("\xEF\xBF\xBD") catch {};
 }
 
 fn getSingleByteTable(kind: DecoderKind): (*const [128]u16!)? {
@@ -731,10 +734,10 @@ fn getSingleByteTable(kind: DecoderKind): (*const [128]u16!)? {
     };
 }
 
-fn decodeSingleByte(ctx: *JSContext, alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), buf: []const u8, tbl: *const [128]u16!, fatal: bool): bool {
+fn decodeSingleByte(ctx: *JSContext, alloc: std.mem.Allocator, out: *OwnedBytes, buf: []const u8, tbl: *const [128]u16!, fatal: bool): bool {
     for (b of buf) {
         if (b < 0x80) {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
         } else {
             const cp = unsafe { tbl[b - 0x80] };
             if (cp == 0xFFFD) {
@@ -796,7 +799,8 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
     * = rt;
     if (ptr := JS_GetOpaque(val, g_textdecoder_class_id)) {
         let data = unsafe { @as(*TextDecoderData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque TextDecoderData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -804,7 +808,8 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
     * = rt;
     if (ptr := JS_GetOpaque(val, g_textencoder_class_id)) {
         let data = unsafe { @as(*TextEncoderData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque TextEncoderData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -855,7 +860,8 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         JS_FreeValue(ctx, nt_proto);
     }
 
-    let data = std.heap.c_allocator.create(TextDecoderData) catch {
+    // QuickJS opaque TextDecoderData owned by JS GC finalizer.
+    let data = unsafe { std.heap.c_allocator.create(TextDecoderData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -922,12 +928,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
 
     const alloc = std.heap.c_allocator;
-    let empty_in: [0]u8 = [];
-    let input_bytes: []u8 = empty_in[0..0];
-    let free_input = false;
-    defer {
-        if (free_input) alloc.free(input_bytes);
-    }
+    let input_vec = OwnedBytes.init(alloc);
 
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
         const arg0 = unsafe { argv[0] };
@@ -935,9 +936,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         if (JS_IsArrayBuffer(arg0)) {
             if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, arg0)) {
                 if (ab_len > 0) {
-                    input_bytes = alloc.alloc(u8, ab_len) catch return jsException();
-                    free_input = true;
-                    @memcpy(input_bytes, unsafe { ab_ptr[0..ab_len] });
+                    input_vec.appendSlice(unsafe { ab_ptr[0..ab_len] }) catch return jsException();
                 }
             } else {
                 const ab_exc = JS_GetException(ctx);
@@ -953,9 +952,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 let full_len: usize = 0;
                 if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
                     if (off + blen <= full_len && blen > 0) {
-                        input_bytes = alloc.alloc(u8, blen) catch return jsException();
-                        free_input = true;
-                        @memcpy(input_bytes, unsafe { full_ptr[off .. off + blen] });
+                        input_vec.appendSlice(unsafe { full_ptr[off .. off + blen] }) catch return jsException();
                     }
                 } else {
                     const ab_exc = JS_GetException(ctx);
@@ -981,9 +978,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 const uoff = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else @as(usize, 0);
                 const ulen = if (blen2 >= 0.0) @as(usize, @intFromFloat(blen2)) else @as(usize, 0);
                 if (uoff + ulen <= full_len && ulen > 0) {
-                    input_bytes = alloc.alloc(u8, ulen) catch return jsException();
-                    free_input = true;
-                    @memcpy(input_bytes, unsafe { full_ptr[uoff .. uoff + ulen] });
+                    input_vec.appendSlice(unsafe { full_ptr[uoff .. uoff + ulen] }) catch return jsException();
                 }
             } else {
                 const ab_exc = JS_GetException(ctx);
@@ -994,9 +989,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
             // while JS_GetArrayBuffer supports both ArrayBuffer and SharedArrayBuffer).
             if (sab_ptr := JS_GetArrayBuffer(ctx, &ab_len, arg0)) {
                 if (ab_len > 0) {
-                    input_bytes = alloc.alloc(u8, ab_len) catch return jsException();
-                    free_input = true;
-                    @memcpy(input_bytes, unsafe { sab_ptr[0..ab_len] });
+                    input_vec.appendSlice(unsafe { sab_ptr[0..ab_len] }) catch return jsException();
                 }
             } else {
                 const ab_exc = JS_GetException(ctx);
@@ -1006,24 +999,21 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         }
     }
 
+    const input_bytes = input_vec.asSlice();
     const p_len = @as(usize, data.pending_len);
-    let buf = input_bytes;
-    let free_buf = false;
+    let buf_vec = OwnedBytes.init(alloc);
+    let buf: []const u8 = input_bytes;
     if (p_len > 0) {
-        buf = alloc.alloc(u8, p_len + input_bytes.len) catch return jsException();
-        free_buf = true;
-        @memcpy(buf[0..p_len], data.pending[0..p_len]);
+        buf_vec.reserve(p_len + input_bytes.len) catch return jsException();
+        buf_vec.appendSlice(data.pending[0..p_len]) catch return jsException();
         if (input_bytes.len > 0) {
-            @memcpy(buf[p_len..], input_bytes);
+            buf_vec.appendSlice(input_bytes) catch return jsException();
         }
-    }
-    defer {
-        if (free_buf) alloc.free(buf);
+        buf = buf_vec.asSlice();
     }
     data.pending_len = 0;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
 
     if (data.kind == DecoderKind.Utf8) {
         let i: usize = 0;
@@ -1031,7 +1021,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
             const b1 = buf[i];
             if (b1 < 0x80) {
                 data.bom_seen = true;
-                out.append(alloc, b1) catch {};
+                out.appendByte(b1) catch {};
                 i += 1;
             } else if (b1 >= 0xC2 && b1 <= 0xDF) {
                 if (i + 1 >= buf.len) {
@@ -1060,8 +1050,8 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         appendReplacement(alloc, &out);
                         i += 1;
                     } else {
-                        out.append(alloc, b1) catch {};
-                        out.append(alloc, b2) catch {};
+                        out.appendByte(b1) catch {};
+                        out.appendByte(b2) catch {};
                         i += 2;
                     }
                 }
@@ -1117,9 +1107,9 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                                 continue;
                             }
                         }
-                        out.append(alloc, b1) catch {};
-                        out.append(alloc, b2) catch {};
-                        out.append(alloc, b3) catch {};
+                        out.appendByte(b1) catch {};
+                        out.appendByte(b2) catch {};
+                        out.appendByte(b3) catch {};
                         i += 3;
                     }
                 }
@@ -1182,10 +1172,10 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         appendReplacement(alloc, &out);
                         i += 3;
                     } else {
-                        out.append(alloc, b1) catch {};
-                        out.append(alloc, b2) catch {};
-                        out.append(alloc, b3) catch {};
-                        out.append(alloc, b4) catch {};
+                        out.appendByte(b1) catch {};
+                        out.appendByte(b2) catch {};
+                        out.appendByte(b3) catch {};
+                        out.appendByte(b4) catch {};
                         i += 4;
                     }
                 }
@@ -1544,7 +1534,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     if (data.kind == DecoderKind.XUserDefined) {
         for (b of buf) {
             if (b < 0x80) {
-                out.append(alloc, b) catch {};
+                out.appendByte(b) catch {};
             } else {
                 appendUtf8Cp(alloc, &out, 0xF780 + @as(u32, b - 0x80));
             }
@@ -1615,7 +1605,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         while (i < buf.len) {
             const b1 = buf[i];
             if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
+                out.appendByte(b1) catch {};
                 i += 1;
             } else if (b1 == 0x8E) {
                 if (i + 1 >= buf.len) {
@@ -1716,7 +1706,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         while (i < buf.len) {
             const b1 = buf[i];
             if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
+                out.appendByte(b1) catch {};
                 i += 1;
             } else if (b1 == 0x80) {
                 appendUtf8Cp(alloc, &out, 0x20AC);
@@ -1815,7 +1805,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         while (i < buf.len) {
             const b1 = buf[i];
             if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
+                out.appendByte(b1) catch {};
                 i += 1;
             } else if (b1 >= 0x81 && b1 <= 0xFE) {
                 if (i + 1 >= buf.len) {
@@ -1860,7 +1850,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         while (i < buf.len) {
             const b1 = buf[i];
             if (b1 < 0x80) {
-                out.append(alloc, b1) catch {};
+                out.appendByte(b1) catch {};
                 i += 1;
             } else if (b1 >= 0x81 && b1 <= 0xFE) {
                 if (i + 1 >= buf.len) {
@@ -1953,7 +1943,8 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
         * = JS_SetPrototype(ctx, obj, nt_proto);
     }
     JS_FreeValue(ctx, nt_proto);
-    let data = std.heap.c_allocator.create(TextEncoderData) catch {
+    // QuickJS opaque TextEncoderData owned by JS GC finalizer.
+    let data = unsafe { std.heap.c_allocator.create(TextEncoderData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -1984,8 +1975,9 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
     }
     const s = unsafe { ptr.?[0..len] };
     const alloc = std.heap.c_allocator;
-    let out = alloc.alloc(u8, len) catch return jsException();
-    defer alloc.free(out);
+    let out_vec = OwnedBytes.init(alloc);
+    out_vec.reserve(len) catch return jsException();
+    let out = out_vec.buf[0..len];
     let pos: usize = 0;
     while (pos < len) {
         const b = s[pos];
@@ -2071,11 +2063,12 @@ struct QueuingStrategyData {
 @c fn qjs_qs_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_count_qs_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*QueuingStrategyData, @ptrCast(ptr)) });
+        // QuickJS opaque QueuingStrategyData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(@as(*QueuingStrategyData, @ptrCast(ptr))); }
         return;
     }
     if (ptr := JS_GetOpaque(val, g_bytelength_qs_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*QueuingStrategyData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*QueuingStrategyData, @ptrCast(ptr))); }
     }
 }
 
@@ -2112,11 +2105,12 @@ fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JS
     * = name;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(QueuingStrategyData) catch return jsException();
+    // QuickJS opaque QueuingStrategyData owned by JS GC finalizer.
+    let data = unsafe { alloc.create(QueuingStrategyData) } catch return jsException();
     data.* = QueuingStrategyData { hwm: hwm };
     let proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
     if (jsIsException(proto)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return proto;
     }
     if (proto.tag != JS_TAG_OBJECT) {
@@ -2126,7 +2120,7 @@ fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JS
     const obj = JS_NewObjectProtoClass(ctx, proto, cid);
     JS_FreeValue(ctx, proto);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -2182,7 +2176,8 @@ struct TextEncoderStreamData {
         const data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.readable);
         JS_FreeValueRT(rt, data.writable);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque TextEncoderStreamData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -2257,8 +2252,9 @@ fn callControllerEnqueue(ctx: *JSContext, controller: JSValue, chunk: JSValue) {
 
     const s = unsafe { cstr.?[0..len] };
     const alloc = std.heap.c_allocator;
-    let out = alloc.alloc(u8, len + 6) catch return jsException();
-    defer alloc.free(out);
+    let out_vec = OwnedBytes.init(alloc);
+    out_vec.reserve(len + 6) catch return jsException();
+    let out = out_vec.buf[0 .. len + 6];
 
     let out_len: usize = 0;
     let pos: usize = 0;
@@ -2370,7 +2366,8 @@ fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
 @c fn qjs_tes_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TextEncoderStreamData) catch return jsException();
+    // QuickJS opaque TextEncoderStreamData owned by JS GC finalizer.
+    let data = unsafe { alloc.create(TextEncoderStreamData) } catch return jsException();
     data.* = TextEncoderStreamData {
         pending_high_surrogate: 0,
         readable: jsUndefined(),
@@ -2378,7 +2375,7 @@ fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
     };
     const obj = JS_NewObjectClass(ctx, g_textencoderstream_class_id);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const nt_proto = JS_GetPropertyStr(ctx, new_target, "prototype");
@@ -2446,8 +2443,11 @@ struct TextDecoderStreamData {
         JS_FreeValueRT(rt, data.decoder_val);
         JS_FreeValueRT(rt, data.readable);
         JS_FreeValueRT(rt, data.writable);
-        if (data.encoding_norm.len > 0) std.heap.c_allocator.free(data.encoding_norm);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque TextDecoderStreamData freed by GC finalizer.
+        unsafe {
+            if (data.encoding_norm.len > 0) std.heap.c_allocator.free(data.encoding_norm);
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
@@ -2548,7 +2548,8 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
     let enc_norm: []u8 = [];
     if (e_ptr != null) {
         const norm = normalizeTdsEncoding(unsafe { e_ptr.?[0..e_len] });
-        enc_norm = std.heap.c_allocator.alloc(u8, norm.len) catch {
+        // QuickJS opaque TextDecoderStreamData owned by JS GC finalizer.
+        enc_norm = unsafe { std.heap.c_allocator.alloc(u8, norm.len) } catch {
             JS_FreeCString(ctx, e_ptr);
             JS_FreeValue(ctx, enc_v);
             JS_FreeValue(ctx, decoder_val);
@@ -2568,8 +2569,8 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
     JS_FreeValue(ctx, bom_v);
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TextDecoderStreamData) catch {
-        if (enc_norm.len > 0) alloc.free(enc_norm);
+    let data = unsafe { alloc.create(TextDecoderStreamData) } catch {
+        unsafe { if (enc_norm.len > 0) alloc.free(enc_norm); }
         JS_FreeValue(ctx, decoder_val);
         return jsException();
     };
@@ -2585,8 +2586,10 @@ fn normalizeTdsEncoding(raw: []const u8): []const u8 {
     const obj = JS_NewObjectClass(ctx, g_textdecoderstream_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, decoder_val);
-        if (enc_norm.len > 0) alloc.free(enc_norm);
-        alloc.destroy(data);
+        unsafe {
+            if (enc_norm.len > 0) alloc.free(enc_norm);
+            alloc.destroy(data);
+        }
         return obj;
     }
     const nt_proto = JS_GetPropertyStr(ctx, new_target, "prototype");

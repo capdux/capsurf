@@ -1,6 +1,7 @@
 // src/main.cp
 // CapSurf: Million-Agent Native Headless Browser in CP
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Doc, Document, NodeId, NULL_NODE } from "./dom/dom.cp";
 import { Matcher } from "./css/matcher.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "./css/cascade.cp";
@@ -74,17 +75,16 @@ fn readLocalFileAlloc(allocator: std.mem.Allocator, path: []const u8): ([]u8)! {
     if (fd < 0) return error.FileOpenFailed;
     defer * = std.c.close(fd);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
     let chunk: [8192]u8 = [0; 8192];
     while (true) {
         const n = std.c.read(fd, &chunk, chunk.len);
         if (n <= 0) break;
         const un: usize = @intCast(n);
-        out.appendSlice(allocator, chunk[0..un])?;
-        if (out.items.len > 16 * 1024 * 1024) break;
+        out.appendSlice(chunk[0..un])?;
+        if (out.len > 16 * 1024 * 1024) break;
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn writeStdoutAll(data: []const u8) {
@@ -139,9 +139,11 @@ fn runFetch(opts: CliOptions)! {
     let owned_html: ([]u8)? = null;
     defer {
         if (buf := owned_html) {
-            allocator.free(buf);
+            // Frees buffer returned by readLocalFileAlloc (cross-call ownership).
+            unsafe { allocator.free(buf); }
         }
     }
+    let http_owned = OwnedBytes.init(allocator);
 
     let html_slice: []const u8 = "";
     if (std.mem.startsWith(u8, opts.url, "data:text/html,")) {
@@ -162,8 +164,9 @@ fn runFetch(opts: CliOptions)! {
         defer server.deinit();
         server.session.viewport_width = @as(f32, @floatFromInt(opts.window_width));
         server.session.viewport_height = @as(f32, @floatFromInt(opts.window_height));
-        const http_buf = allocator.alloc(u8, 4 * 1024 * 1024)?;
-        owned_html = http_buf;
+        const http_cap: usize = 4 * 1024 * 1024;
+        http_owned.reserve(http_cap)?;
+        const http_buf = http_owned.buf[0..http_cap];
         const res = HttpLoader.fetchDocument(server.session, opts.url, http_buf, 0) catch |e| {
             std.debug.print("[CapSurf Fetch Error] Failed to fetch URL {s}: {any}\n", .{ opts.url, e });
             return;
@@ -201,7 +204,8 @@ fn runFetch(opts: CliOptions)! {
 
         if (opts.dump_format == DumpFormat.none) {
             const eval_str = ctx.toCString(eval_val);
-            defer std.heap.c_allocator.free(eval_str);
+            // Frees C-allocated string returned by QuickJS ctx.toCString().
+            defer unsafe { std.heap.c_allocator.free(eval_str); }
             writeOutputTarget(opts.output_file, eval_str, true);
             return;
         }
@@ -220,12 +224,13 @@ fn runFetch(opts: CliOptions)! {
     if (fmt == DumpFormat.screenshot || fmt == DumpFormat.screenshot_full || fmt == DumpFormat.pdf) {
         let sheet = StyleSheet.parse("", @as(f32, @floatFromInt(opts.window_width)), false);
         const node_count = @max(@as(usize, 1), actor.doc.nodeCount());
-        let styles = allocator.alloc(ComputedStyle, node_count)?;
-        defer allocator.free(styles);
+        let styles_vec = ManagedVec<ComputedStyle>.init(allocator);
+        styles_vec.reserve(node_count)?;
         let si: usize = 0;
-        while (si < styles.len) : (si += 1) {
-            styles[si] = ComputedStyle{};
+        while (si < node_count) : (si += 1) {
+            styles_vec.push(ComputedStyle{})?;
         }
+        let styles = styles_vec.asMutSlice();
         Cascade.computeStyles(&actor.doc, &sheet, styles[0..actor.doc.nodeCount()], 16.0);
 
         let layout = LayoutTree.init(
@@ -238,17 +243,19 @@ fn runFetch(opts: CliOptions)! {
 
         if (fmt == DumpFormat.pdf) {
             const pdf_bytes = renderPdfWithDocAlloc(allocator, &actor.doc, styles[0..actor.doc.nodeCount()], &layout, 1, 612.0, 792.0)?;
-            defer allocator.free(pdf_bytes);
+            // Frees slice returned by renderPdfWithDocAlloc().
+            defer unsafe { allocator.free(pdf_bytes); }
             writeOutputTarget(opts.output_file, pdf_bytes, false);
             return;
         }
 
-        let rects = allocator.alloc(Rect, node_count)?;
-        defer allocator.free(rects);
+        let rects_vec = ManagedVec<Rect>.init(allocator);
+        rects_vec.reserve(node_count)?;
         let ri: usize = 0;
-        while (ri < rects.len) : (ri += 1) {
-            rects[ri] = layout.getBoundingClientRect(@as(u32, @intCast(ri)));
+        while (ri < node_count) : (ri += 1) {
+            rects_vec.push(layout.getBoundingClientRect(@as(u32, @intCast(ri))))?;
         }
+        let rects = rects_vec.asSlice();
         const png_bytes = renderDocumentToPng(
             allocator,
             &actor.doc,
@@ -256,7 +263,8 @@ fn runFetch(opts: CliOptions)! {
             rects[0..actor.doc.nodeCount()],
             ScreenshotOptions{ viewport_w: opts.window_width, viewport_h: opts.window_height },
         )?;
-        defer allocator.free(png_bytes);
+        // Frees slice returned by renderDocumentToPng().
+        defer unsafe { allocator.free(png_bytes); }
         writeOutputTarget(opts.output_file, png_bytes, false);
         return;
     }
@@ -266,7 +274,8 @@ fn runFetch(opts: CliOptions)! {
     });
     switch (r_dump) {
         .text => |t| {
-            defer allocator.free(t.content);
+            // Frees buffer returned by PageActor.handleCommand().
+            defer unsafe { allocator.free(t.content); }
             writeOutputTarget(opts.output_file, t.content, true);
         },
         .failure => |err_info| {
@@ -310,17 +319,19 @@ pub fn runDemo() {
         "#app { display: flex; flex-direction: row; padding: 10px; width: 600px; height: 100px; }\n" ++
         "#btn-run { width: 120px; height: 40px; }\n";
 
-    let sheet_ptr = std.heap.page_allocator.create(StyleSheet) catch unreachable;
-    defer std.heap.page_allocator.destroy(sheet_ptr);
+    // StyleSheet is heap-allocated to avoid overflowing the thread stack.
+    let sheet_ptr = unsafe { std.heap.page_allocator.create(StyleSheet) } catch unreachable;
+    defer unsafe { std.heap.page_allocator.destroy(sheet_ptr); }
     sheet_ptr.* = StyleSheet.parse(css_text, 800.0, false);
 
     const style_count = @max(@as(usize, 1), doc.nodeCount());
-    let styles = std.heap.page_allocator.alloc(ComputedStyle, style_count) catch unreachable;
-    defer std.heap.page_allocator.free(styles);
+    let styles_vec = ManagedVec<ComputedStyle>.init(std.heap.page_allocator);
+    styles_vec.reserve(style_count) catch unreachable;
     let si: usize = 0;
-    while (si < styles.len) : (si += 1) {
-        styles[si] = ComputedStyle{};
+    while (si < style_count) : (si += 1) {
+        styles_vec.push(ComputedStyle{}) catch unreachable;
     }
+    let styles = styles_vec.asMutSlice();
     Cascade.computeStyles(&doc, sheet_ptr, styles[0..doc.nodeCount()], 16.0);
 
     let layout = LayoutTree.init(std.heap.page_allocator, 800.0, 600.0) catch unreachable;

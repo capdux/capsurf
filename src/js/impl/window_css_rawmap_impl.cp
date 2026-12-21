@@ -14,6 +14,7 @@
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
 }
 
+import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -219,7 +220,7 @@ fn rwToLowerAscii(c: u8): u8 {
 }
 
 fn rwToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = rwToLowerAscii(s[i]);
@@ -283,20 +284,20 @@ fn rwIndexOfIgnoreCase(hay: []const u8, needle: []const u8): usize? {
 }
 
 fn rwDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return "";
     unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
 
 fn rwJoin2(alloc: std.mem.Allocator, a: []const u8, b: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, a.len + b.len) } catch return "";
     if (a.len > 0) @memcpy(out[0..a.len], a);
     if (b.len > 0) @memcpy(out[a.len .. a.len + b.len], b);
     return out;
 }
 
 fn rwJoin3(alloc: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len + c.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, a.len + b.len + c.len) } catch return "";
     let pos: usize = 0;
     if (a.len > 0) {
         @memcpy(out[pos .. pos + a.len], a);
@@ -361,7 +362,7 @@ fn rwHasRelToken(rel_raw: []const u8, token: []const u8): bool {
 
 fn rwStripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (rwIndexOf(s, "/*") == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let had_cycle = false;
     let i: usize = 0;
     while (i < s.len) {
@@ -372,15 +373,16 @@ fn rwStripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                 break;
             }
         } else {
-            out.append(alloc, s[i]) catch return s;
+            out.appendByte(s[i]) catch return s;
             i += 1;
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
-fn rwSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+fn rwSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let pd: i32 = 0;
     let bd: i32 = 0;
     let sq: u8 = 0;
@@ -401,18 +403,18 @@ fn rwSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): std.ArrayList
         else if (ch == '[') bd += 1
         else if (ch == ']' && bd > 0) bd -= 1
         else if (ch == ',' && pd == 0 && bd == 0) {
-            out.append(alloc, s[start..i]) catch {};
+            out.push(s[start..i]) catch {};
             start = i + 1;
         }
     }
     if (start <= s.len) {
-        out.append(alloc, s[start..]) catch {};
+        out.push(s[start..]) catch {};
     }
     return out;
 }
 
-fn rwSplitSelectorsTopLevel(alloc: std.mem.Allocator, st_text: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let sels: std.ArrayListUnmanaged([]const u8) = .empty;
+fn rwSplitSelectorsTopLevel(alloc: std.mem.Allocator, st_text: []const u8): ManagedVec<[]const u8> {
+    let sels = ManagedVec<[]const u8>.init(alloc);
     let sd: i32 = 0;
     let sb: i32 = 0;
     let sq: u8 = 0;
@@ -434,12 +436,12 @@ fn rwSplitSelectorsTopLevel(alloc: std.mem.Allocator, st_text: []const u8): std.
         else if (ch == ']' && sb > 0) sb -= 1
         else if (sd == 0 && sb == 0 && ch == ',') {
             const trimmed = rwTrim(st_text[start..i]);
-            if (trimmed.len > 0) sels.append(alloc, trimmed) catch {};
+            if (trimmed.len > 0) sels.push(trimmed) catch {};
             start = i + 1;
         }
     }
     const tail = rwTrim(st_text[start..]);
-    if (tail.len > 0) sels.append(alloc, tail) catch {};
+    if (tail.len > 0) sels.push(tail) catch {};
     return sels;
 }
 
@@ -454,14 +456,14 @@ fn rwU32ToBase36(alloc: std.mem.Allocator, val: u32): []const u8 {
         buf[pos] = digits[@as(usize, n % 36)];
         n /= 36;
     }
-    return alloc.dupe(u8, buf[pos..16]) catch "0";
+    return unsafe { alloc.dupe(u8, buf[pos..16]) } catch "0";
 }
 
 fn rwFormatFixed6Clean(alloc: std.mem.Allocator, v: f64): []const u8 {
     if (std.math.isNan(v) || std.math.isInf(v)) return "0";
     let val = v;
     if (@abs(val) < 0.0000005) val = 0.0;
-    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{val}) catch return "0";
+    const raw = unsafe { std.fmt.allocPrint(alloc, "{d:.6}", .{val}) } catch return "0";
     if (rwIndexOf(raw, ".") == null) return raw;
     let end = raw.len;
     while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
@@ -510,7 +512,7 @@ fn rwToAllocStr(ctx_raw: *JSContext!, alloc: std.mem.Allocator, v: JSValue): ([]
     }
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn rwToStringOrEmpty(ctx_raw: *JSContext!, alloc: std.mem.Allocator, v: JSValue): []const u8 {
@@ -960,7 +962,7 @@ fn rwNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): [
     if (rwIndexOfIgnoreCase(query, "color") == null && rwIndexOfIgnoreCase(query, "monochrome") == null) {
         return query;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let i: usize = 0;
     while (i < query.len) {
@@ -970,17 +972,19 @@ fn rwNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): [
                 if (rwIndexOf(inner, "(") == null) {
                     if (res := rwEvalColorMediaFeature(inner)) {
                         changed = true;
-                        out.appendSlice(alloc, if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
+                        out.appendSlice(if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
                         i = close_idx + 1;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, query[i]) catch return query;
+        out.appendByte(query[i]) catch return query;
         i += 1;
     }
-    return if (changed) out.items else query;
+    if (!changed) return query;
+    const owned = out.toOwnedSlice() catch return query;
+    return owned;
 }
 
 fn rwEvaluateMediaQueryOnWin(ctx: *JSContext, target_win: JSValue, query: []const u8): bool {
@@ -1386,7 +1390,7 @@ fn rwHasAngleUnit(s: []const u8): bool {
 
 fn rwEvalCssAngleExpr(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, expr: []const u8, fs_px: f64): f64? {
     // Pass 1: evaluate length-based sign(...)/abs(...) and trig sin(...)/cos(...)/tan(...) sub-expressions
-    let pass1: std.ArrayListUnmanaged(u8) = .empty;
+    let pass1 = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         let matched_len: usize = 0;
@@ -1406,21 +1410,21 @@ fn rwEvalCssAngleExpr(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Alloc
                 const inner = expr[i + matched_len .. close_idx];
                 if (is_trig || !rwHasAngleUnit(inner)) {
                     if (v := rwEvalCssLengthExpr(ctx, global_obj, expr[i .. close_idx + 1], 0.0, fs_px, null)) {
-                        const s = std.fmt.allocPrint(alloc, "{d}", .{v}) catch rwFormatFixed6Clean(alloc, v);
-                        pass1.appendSlice(alloc, s) catch {};
+                        const s = unsafe { std.fmt.allocPrint(alloc, "{d}", .{v}) } catch rwFormatFixed6Clean(alloc, v);
+                        pass1.appendSlice(s) catch {};
                         i = close_idx + 1;
                         continue;
                     }
                 }
             }
         }
-        pass1.append(alloc, expr[i]) catch {};
+        pass1.appendByte(expr[i]) catch {};
         i += 1;
     }
 
     // Pass 2: normalize angle units (deg/rad/grad/turn) to unitless degree numbers
     const p1 = pass1.items;
-    let pass2: std.ArrayListUnmanaged(u8) = .empty;
+    let pass2 = OwnedBytes.init(alloc);
     let j: usize = 0;
     while (j < p1.len) {
         const prev_ok = (j == 0) || !rwIsIdentChar(p1[j - 1]);
@@ -1451,15 +1455,15 @@ fn rwEvalCssAngleExpr(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Alloc
                     else if (rwEqlIgnoreCase(unit_s, "grad")) deg_val = n * 0.9
                     else if (rwEqlIgnoreCase(unit_s, "turn")) deg_val = n * 360.0;
                     if (dv := deg_val) {
-                        const ds = std.fmt.allocPrint(alloc, "{d}", .{dv}) catch rwFormatFixed6Clean(alloc, dv);
-                        pass2.appendSlice(alloc, ds) catch {};
+                        const ds = unsafe { std.fmt.allocPrint(alloc, "{d}", .{dv}) } catch rwFormatFixed6Clean(alloc, dv);
+                        pass2.appendSlice(ds) catch {};
                         j = unit_end;
                         continue;
                     }
                 }
             }
         }
-        pass2.append(alloc, p1[j]) catch {};
+        pass2.appendByte(p1[j]) catch {};
         j += 1;
     }
 
@@ -1616,8 +1620,8 @@ fn rwMathToRadians(v: RwCssMathVal): f64 {
     return v.val;
 }
 
-fn rwMathParseArgs(p: *RwCssMathParser): std.ArrayListUnmanaged(RwCssMathVal) {
-    let args: std.ArrayListUnmanaged(RwCssMathVal) = .empty;
+fn rwMathParseArgs(p: *RwCssMathParser): ManagedVec<RwCssMathVal> {
+    let args = ManagedVec<RwCssMathVal>.init(p.alloc);
     rwMathSkipWs(p);
     if (p.pos < p.s.len && p.s[p.pos] == ')') {
         p.pos += 1;
@@ -1625,7 +1629,7 @@ fn rwMathParseArgs(p: *RwCssMathParser): std.ArrayListUnmanaged(RwCssMathVal) {
     }
     while (p.pos < p.s.len) {
         if (v := rwMathParseExpr(p)) {
-            args.append(p.alloc, v) catch {};
+            args.push(v) catch {};
         } else {
             break;
         }
@@ -1648,7 +1652,7 @@ fn rwMathParseCalcMix(p: *RwCssMathParser): RwCssMathVal? {
         has_pct: bool,
         pct: f64,
     };
-    let items: std.ArrayListUnmanaged(MixItem) = .empty;
+    let items = ManagedVec<MixItem>.init(p.alloc);
     rwMathSkipWs(p);
     while (p.pos < p.s.len) {
         if (p.s[p.pos] == ')') {
@@ -1666,7 +1670,7 @@ fn rwMathParseCalcMix(p: *RwCssMathParser): RwCssMathVal? {
             if (pct_val < 0.0) pct_val = 0.0;
             if (pct_val > 1.0) pct_val = 1.0;
         }
-        items.append(p.alloc, MixItem{ v: v, has_pct: has_pct, pct: pct_val }) catch {};
+        items.push(MixItem{ v: v, has_pct: has_pct, pct: pct_val }) catch {};
         rwMathSkipWs(p);
         if (p.pos < p.s.len && p.s[p.pos] == ',') {
             p.pos += 1;
@@ -2018,7 +2022,7 @@ fn rwFormatCssMathResult(alloc: std.mem.Allocator, prop: []const u8, res: RwCssM
 
 fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): ([]const u8)? {
     if (!rwMathHasRelevantKeyword(val)) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let i: usize = 0;
     while (i < val.len) {
@@ -2037,16 +2041,16 @@ fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
             if (rwMathHasRelevantKeyword(inner)) {
                 if (res := rwEvalCssMathFull(alloc, inner, fs_px, sib_idx, sib_cnt)) {
                     if (rwMathIsNanOrInf(res.val)) {
-                        out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
-                        out.appendSlice(alloc, "0deg)") catch return null;
+                        out.appendSlice(val[i .. open_pos + 1]) catch return null;
+                        out.appendSlice("0deg)") catch return null;
                         i = if (close_pos < val.len) close_pos + 1 else val.len;
                         changed = true;
                         continue;
                     } else if (res.unit == .deg) {
                         const fmt_deg = rwFormatFixed6Clean(alloc, res.val);
-                        out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
-                        out.appendSlice(alloc, fmt_deg) catch return null;
-                        out.appendSlice(alloc, "deg)") catch return null;
+                        out.appendSlice(val[i .. open_pos + 1]) catch return null;
+                        out.appendSlice(fmt_deg) catch return null;
+                        out.appendSlice("deg)") catch return null;
                         i = if (close_pos < val.len) close_pos + 1 else val.len;
                         changed = true;
                         continue;
@@ -2054,11 +2058,12 @@ fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
                 }
             }
         }
-        out.append(alloc, val[i]) catch return null;
+        out.appendByte(val[i]) catch return null;
         i += 1;
     }
     if (!changed) return null;
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
@@ -2123,7 +2128,7 @@ fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
 
 fn rwReplaceSiblingCallsWithOne(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (rwIndexOfIgnoreCase(s, "sibling-index") == null && rwIndexOfIgnoreCase(s, "sibling-count") == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 13 <= s.len && (rwStartsWithIgnoreCase(s[i..], "sibling-index") || rwStartsWithIgnoreCase(s[i..], "sibling-count"))) {
@@ -2135,22 +2140,23 @@ fn rwReplaceSiblingCallsWithOne(alloc: std.mem.Allocator, s: []const u8): []cons
                     j += 1;
                     while (j < s.len && rwIsWs(s[j])) : (j += 1) {}
                     if (j < s.len && s[j] == ')') {
-                        out.append(alloc, '1') catch return s;
+                        out.appendByte('1') catch return s;
                         i = j + 1;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwSimplifyNestedCalcMix(alloc: std.mem.Allocator, val: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): ([]const u8)? {
     if (rwIndexOfIgnoreCase(val, "calc-mix(") == null) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let i: usize = 0;
     while (i < val.len) {
@@ -2159,7 +2165,7 @@ fn rwSimplifyNestedCalcMix(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
                 const sub = val[i .. close_pos + 1];
                 if (sub_res := rwEvalCssMathFull(alloc, sub, fs_px, sib_idx, sib_cnt)) {
                     if (sub_fmt := rwFormatCssMathResult(alloc, "", sub_res, true)) {
-                        out.appendSlice(alloc, sub_fmt) catch return null;
+                        out.appendSlice(sub_fmt) catch return null;
                         i = close_pos + 1;
                         changed = true;
                         continue;
@@ -2167,11 +2173,12 @@ fn rwSimplifyNestedCalcMix(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
                 }
             }
         }
-        out.append(alloc, val[i]) catch return null;
+        out.appendByte(val[i]) catch return null;
         i += 1;
     }
     if (!changed) return null;
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwRestoreInlineCalcMixDecls(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, raw_inline: []const u8, computed_map: JSValue) {
@@ -2512,7 +2519,7 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
     }
 
     // Preserve url(...) verbatim inside custom property (--*) declarations per CSS Variables spec.
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let start: usize = 0;
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
@@ -2560,21 +2567,22 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
                 defer JS_FreeValue(ctx, out_v);
                 if (jsIsException(out_v)) {
                     rwClearEx(ctx);
-                    out.appendSlice(alloc, seg) catch return raw;
+                    out.appendSlice(seg) catch return raw;
                 } else {
                     const rep = rwToAllocStr(ctx, alloc, out_v) ?? seg;
-                    out.appendSlice(alloc, rep) catch return raw;
+                    out.appendSlice(rep) catch return raw;
                 }
             } else {
-                out.appendSlice(alloc, seg) catch return raw;
+                out.appendSlice(seg) catch return raw;
             }
             if (!at_end) {
-                out.append(alloc, ';') catch return raw;
+                out.appendByte(';') catch return raw;
             }
             start = i + 1;
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 // =========================================================================
@@ -2582,7 +2590,7 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
 // =========================================================================
 
 fn rwReplaceCurrentColor(alloc: std.mem.Allocator, col_val: []const u8, resolved_col: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let had_cycle = false;
     let i: usize = 0;
     const target = "currentcolor";
@@ -2591,15 +2599,16 @@ fn rwReplaceCurrentColor(alloc: std.mem.Allocator, col_val: []const u8, resolved
             const left_ok = i == 0 || !rwIsIdentChar(col_val[i - 1]);
             const right_ok = i + target.len == col_val.len || !rwIsIdentChar(col_val[i + target.len]);
             if (left_ok && right_ok) {
-                out.appendSlice(alloc, resolved_col) catch return col_val;
+                out.appendSlice(resolved_col) catch return col_val;
                 i += target.len;
                 continue;
             }
         }
-        out.append(alloc, col_val[i]) catch return col_val;
+        out.appendByte(col_val[i]) catch return col_val;
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwEvalPctLinearParts(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.mem.Allocator, val: []const u8, fs_px: f64, lh_px_opt: f64?): ([]const u8)? {
@@ -2609,10 +2618,10 @@ fn rwEvalPctLinearParts(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.me
         s = rwTrim(s[5 .. s.len - 1]);
     }
     // Replace `<number>%` with `0px` for p0, and `<number>px` for p100
-    let s0: std.ArrayListUnmanaged(u8) = .empty;
-    let s100: std.ArrayListUnmanaged(u8) = .empty;
-    s0.appendSlice(alloc, "calc(") catch return null;
-    s100.appendSlice(alloc, "calc(") catch return null;
+    let s0 = OwnedBytes.init(alloc);
+    let s100 = OwnedBytes.init(alloc);
+    s0.appendSlice("calc(") catch return null;
+    s100.appendSlice("calc(") catch return null;
 
     let i: usize = 0;
     while (i < s.len) {
@@ -2639,18 +2648,18 @@ fn rwEvalPctLinearParts(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.me
             if (exp_d) j = k;
         }
         if (has_digit && j < s.len && s[j] == '%') {
-            s0.appendSlice(alloc, "0px") catch return null;
-            s100.appendSlice(alloc, s[i..j]) catch return null;
-            s100.appendSlice(alloc, "px") catch return null;
+            s0.appendSlice("0px") catch return null;
+            s100.appendSlice(s[i..j]) catch return null;
+            s100.appendSlice("px") catch return null;
             i = j + 1;
         } else {
-            s0.append(alloc, s[i]) catch return null;
-            s100.append(alloc, s[i]) catch return null;
+            s0.appendByte(s[i]) catch return null;
+            s100.appendByte(s[i]) catch return null;
             i += 1;
         }
     }
-    s0.append(alloc, ')') catch return null;
-    s100.append(alloc, ')') catch return null;
+    s0.appendByte(')') catch return null;
+    s100.appendByte(')') catch return null;
 
     if (p0 := rwEvalCssLengthExpr(ctx, global_obj, s0.items, 0.0, fs_px, lh_px_opt)) {
         if (p100 := rwEvalCssLengthExpr(ctx, global_obj, s100.items, 0.0, fs_px, lh_px_opt)) {
@@ -2663,7 +2672,7 @@ fn rwEvalPctLinearParts(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.me
                 return px_str;
             }
             const sign_sep = if (p0 < 0.0) " - " else " + ";
-            return std.fmt.allocPrint(alloc, "calc({s}{s}{s})", .{ pct_str, sign_sep, px_str }) catch null;
+            return unsafe { std.fmt.allocPrint(alloc, "calc({s}{s}{s})", .{ pct_str, sign_sep, px_str }) } catch null;
         }
     }
     return null;
@@ -2672,8 +2681,8 @@ fn rwEvalPctLinearParts(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.me
 fn rwDecodeCssStringToken(alloc: std.mem.Allocator, tk: []const u8): []const u8 {
     if (tk.len >= 2 && ((tk[0] == '\'' && tk[tk.len - 1] == '\'') || (tk[0] == '"' && tk[tk.len - 1] == '"'))) {
         const inner = tk[1 .. tk.len - 1];
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        out.append(alloc, '"') catch return tk;
+        let out = OwnedBytes.init(alloc);
+        out.appendByte('"') catch return tk;
         let i: usize = 0;
         while (i < inner.len) {
             if (inner[i] == '\\' && i + 1 < inner.len) {
@@ -2698,24 +2707,25 @@ fn rwDecodeCssStringToken(alloc: std.mem.Allocator, tk: []const u8): []const u8 
                     let ui: usize = 0;
                     while (ui < ulen) : (ui += 1) {
                         const uch = ubuf[ui];
-                        if (uch == '\\' || uch == '"') out.append(alloc, '\\') catch return tk;
-                        out.append(alloc, uch) catch return tk;
+                        if (uch == '\\' || uch == '"') out.appendByte('\\') catch return tk;
+                        out.appendByte(uch) catch return tk;
                     }
                 } else {
                     const ch = inner[i];
                     i += 1;
-                    if (ch == '\\' || ch == '"') out.append(alloc, '\\') catch return tk;
-                    out.append(alloc, ch) catch return tk;
+                    if (ch == '\\' || ch == '"') out.appendByte('\\') catch return tk;
+                    out.appendByte(ch) catch return tk;
                 }
             } else {
                 const ch = inner[i];
-                if (ch == '\\' || ch == '"') out.append(alloc, '\\') catch return tk;
-                out.append(alloc, ch) catch return tk;
+                if (ch == '\\' || ch == '"') out.appendByte('\\') catch return tk;
+                out.appendByte(ch) catch return tk;
                 i += 1;
             }
         }
-        out.append(alloc, '"') catch return tk;
-        return out.items;
+        out.appendByte('"') catch return tk;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
     }
     return tk;
 }
@@ -2738,7 +2748,7 @@ fn rwResolveCurrentColorFromTree(
         const self_c = rwTrim(rwMapGetStr(ctx, alloc, computed_map_opt, "color") ?? "");
         if (self_c.len > 0 && !rwEqlIgnoreCase(self_c, "currentcolor") && !rwEqlIgnoreCase(self_c, "inherit")) {
             JS_FreeValue(ctx, cur_el);
-            const res = alloc.dupe(u8, self_c) catch return "rgb(0, 0, 0)";
+            const res = unsafe { alloc.dupe(u8, self_c) } catch return "rgb(0, 0, 0)";
             return res;
         }
         let pe = rwGetPropStr(ctx, cur_el, "parentElement");
@@ -2757,7 +2767,7 @@ fn rwResolveCurrentColorFromTree(
         JS_FreeValue(ctx, c_map);
         if (raw_c.len > 0 && !rwEqlIgnoreCase(raw_c, "currentcolor") && !rwEqlIgnoreCase(raw_c, "inherit")) {
             JS_FreeValue(ctx, cur_el);
-            const res = alloc.dupe(u8, raw_c) catch return "rgb(0, 0, 0)";
+            const res = unsafe { alloc.dupe(u8, raw_c) } catch return "rgb(0, 0, 0)";
             return res;
         }
         let pe = rwGetPropStr(ctx, cur_el, "parentElement");
@@ -2818,7 +2828,7 @@ fn canonicalizeRegisteredPropValImpl(
                         JS_FreeValue(ctx, vr);
                         if (ok) {
                             const c_res = canonicalizeRegisteredPropValImpl(ctx, global_obj, alloc, br, val, fs_px, jsUndefined(), lh_px_opt, computed_map_opt, active_el_ref);
-                            return alloc.dupe(u8, c_res) catch val;
+                            return unsafe { alloc.dupe(u8, c_res) } catch val;
                         }
                     }
                     start = i + 1;
@@ -2832,14 +2842,15 @@ fn canonicalizeRegisteredPropValImpl(
         const base_syn = rwTrim(syn[0 .. syn.len - 1]);
         let items = rwSplitTopLevelCommas(alloc, val);
         if (items.items.len > 0) {
-            let out: std.ArrayListUnmanaged(u8) = .empty;
+            let out = OwnedBytes.init(alloc);
             let idx: usize = 0;
             while (idx < items.items.len) : (idx += 1) {
-                if (idx > 0) out.appendSlice(alloc, ", ") catch return val;
+                if (idx > 0) out.appendSlice(", ") catch return val;
                 const canon_s = canonicalizeRegisteredPropValImpl(ctx, global_obj, alloc, base_syn, rwTrim(items.items[idx]), fs_px, jsUndefined(), lh_px_opt, computed_map_opt, active_el_ref);
-                out.appendSlice(alloc, canon_s) catch return val;
+                out.appendSlice(canon_s) catch return val;
             }
-            return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
         }
     }
 
@@ -2856,17 +2867,18 @@ fn canonicalizeRegisteredPropValImpl(
                 defer JS_FreeValue(ctx, toks);
                 const tlen = rwGetArrayLen(ctx, toks);
                 if (tlen > 0) {
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let out = OwnedBytes.init(alloc);
                     let ti: u32 = 0;
                     while (ti < tlen) : (ti += 1) {
-                        if (ti > 0) out.append(alloc, ' ') catch return val;
+                        if (ti > 0) out.appendByte(' ') catch return val;
                         const tv = JS_GetPropertyUint32(ctx, toks, ti);
                         const ts = rwToStringOrEmpty(ctx, alloc, tv);
                         JS_FreeValue(ctx, tv);
                         const canon_s = canonicalizeRegisteredPropValImpl(ctx, global_obj, alloc, base_syn, ts, fs_px, jsUndefined(), lh_px_opt, computed_map_opt, active_el_ref);
-                        out.appendSlice(alloc, canon_s) catch return val;
+                        out.appendSlice(canon_s) catch return val;
                     }
-                    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
                 }
             } else {
                 rwClearEx(ctx);
@@ -2886,17 +2898,18 @@ fn canonicalizeRegisteredPropValImpl(
                 defer JS_FreeValue(ctx, toks);
                 const tlen = rwGetArrayLen(ctx, toks);
                 if (tlen > 0) {
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let out = OwnedBytes.init(alloc);
                     let ti: u32 = 0;
                     while (ti < tlen) : (ti += 1) {
-                        if (ti > 0) out.append(alloc, ' ') catch return val;
+                        if (ti > 0) out.appendByte(' ') catch return val;
                         const tv = JS_GetPropertyUint32(ctx, toks, ti);
                         const ts = rwToStringOrEmpty(ctx, alloc, tv);
                         JS_FreeValue(ctx, tv);
                         const canon_s = canonicalizeRegisteredPropValImpl(ctx, global_obj, alloc, "<transform-function>", ts, fs_px, jsUndefined(), lh_px_opt, computed_map_opt, active_el_ref);
-                        out.appendSlice(alloc, canon_s) catch return val;
+                        out.appendSlice(canon_s) catch return val;
                     }
-                    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
                 }
             } else {
                 rwClearEx(ctx);
@@ -2919,12 +2932,12 @@ fn canonicalizeRegisteredPropValImpl(
                 if (ok_name) {
                     const fl = rwToLowerAlloc(alloc, fn_name);
                     let raw_args = rwSplitTopLevelCommas(alloc, val[lp + 1 .. val.len - 1]);
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
-                    out.appendSlice(alloc, fn_name) catch return val;
-                    out.append(alloc, '(') catch return val;
+                    let out = OwnedBytes.init(alloc);
+                    out.appendSlice(fn_name) catch return val;
+                    out.appendByte('(') catch return val;
                     let ai: usize = 0;
                     while (ai < raw_args.items.len) : (ai += 1) {
-                        if (ai > 0) out.appendSlice(alloc, ", ") catch return val;
+                        if (ai > 0) out.appendSlice(", ") catch return val;
                         const a = rwTrim(raw_args.items[ai]);
                         let arg_syn: []const u8 = "";
                         if (std.mem.eql(u8, fl, "translate") || std.mem.eql(u8, fl, "translatex") || std.mem.eql(u8, fl, "translatey")) {
@@ -2942,13 +2955,14 @@ fn canonicalizeRegisteredPropValImpl(
                         }
                         if (arg_syn.len > 0) {
                             const canon_s = canonicalizeRegisteredPropValImpl(ctx, global_obj, alloc, arg_syn, a, fs_px, jsUndefined(), lh_px_opt, computed_map_opt, active_el_ref);
-                            out.appendSlice(alloc, canon_s) catch return val;
+                            out.appendSlice(canon_s) catch return val;
                         } else {
-                            out.appendSlice(alloc, a) catch return val;
+                            out.appendSlice(a) catch return val;
                         }
                     }
-                    out.append(alloc, ')') catch return val;
-                    return out.items;
+                    out.appendByte(')') catch return val;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
                 }
             }
         }
@@ -2961,10 +2975,10 @@ fn canonicalizeRegisteredPropValImpl(
         }
     } else if (std.mem.eql(u8, syn, "<percentage>")) {
         if (rwIndexOf(val, "%") != null) {
-            let fake: std.ArrayListUnmanaged(u8) = .empty;
+            let fake = OwnedBytes.init(alloc);
             for (ch of val) {
-                if (ch == '%') fake.appendSlice(alloc, "px") catch return val
-                else fake.append(alloc, ch) catch return val;
+                if (ch == '%') fake.appendSlice("px") catch return val
+                else fake.appendByte(ch) catch return val;
             }
             if (fpx := rwEvalCssLengthExpr(ctx, global_obj, fake.items, 0.0, fs_px, lh_px_opt)) {
                 return rwJoin2(alloc, rwFormatFixed6Clean(alloc, fpx), "%");
@@ -3000,13 +3014,13 @@ fn canonicalizeRegisteredPropValImpl(
              rwIndexOfIgnoreCase(col_val, "sibling-count") != null))
         {
             const body_srgb = rwTrim(col_val[11 .. col_val.len - 1]);
-            let toks_srgb: std.ArrayListUnmanaged([]const u8) = .empty;
+            let toks_srgb = ManagedVec<[]const u8>.init(alloc);
             let ti_s: usize = 0;
             while (ti_s < body_srgb.len) {
                 while (ti_s < body_srgb.len && rwIsWs(body_srgb[ti_s])) : (ti_s += 1) {}
                 if (ti_s >= body_srgb.len) break;
                 if (body_srgb[ti_s] == '/') {
-                    toks_srgb.append(alloc, "/") catch {};
+                    toks_srgb.push("/") catch {};
                     ti_s += 1;
                     continue;
                 }
@@ -3019,7 +3033,7 @@ fn canonicalizeRegisteredPropValImpl(
                     else if (p_dep == 0 && (rwIsWs(c) || c == '/')) break;
                 }
                 if (ti_s > ts_start) {
-                    toks_srgb.append(alloc, body_srgb[ts_start..ti_s]) catch {};
+                    toks_srgb.push(body_srgb[ts_start..ti_s]) catch {};
                 }
             }
             const has_alpha = toks_srgb.items.len == 5 && std.mem.eql(u8, toks_srgb.items[3], "/");
@@ -3050,20 +3064,20 @@ fn canonicalizeRegisteredPropValImpl(
                 }
                 if (all_ok) {
                     if (!has_alpha) {
-                        return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                        return unsafe { std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) } catch col_val;
                     } else {
                         const atok = toks_srgb.items[4];
                         if (rwEqlIgnoreCase(atok, "none")) {
-                            return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / none)", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                            return unsafe { std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / none)", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) } catch col_val;
                         } else if (av := rwEvalCssMathFull(alloc, atok, fs_px, srgb_sib.idx, srgb_sib.cnt)) {
                             if (av.unit == .none && !std.math.isNan(av.val) && !std.math.isInf(av.val)) {
                                 let clamped = av.val;
                                 if (clamped < 0.0) clamped = 0.0;
                                 if (clamped > 1.0) clamped = 1.0;
                                 if (@abs(clamped - 1.0) < 1.0e-7) {
-                                    return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                                    return unsafe { std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) } catch col_val;
                                 }
-                                return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2], rwFormatFixed6Clean(alloc, clamped) }) catch col_val;
+                                return unsafe { std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2], rwFormatFixed6Clean(alloc, clamped) }) } catch col_val;
                             }
                         }
                     }
@@ -3194,13 +3208,14 @@ fn canonicalizeRegisteredPropValImpl(
         if (rwIndexOf(syn, "#") != null && rwIndexOf(syn, "+") == null) {
             let items = rwSplitTopLevelCommas(alloc, val);
             if (items.items.len > 0) {
-                let out: std.ArrayListUnmanaged(u8) = .empty;
+                let out = OwnedBytes.init(alloc);
                 let ii: usize = 0;
                 while (ii < items.items.len) : (ii += 1) {
-                    if (ii > 0) out.appendSlice(alloc, ", ") catch return val;
-                    out.appendSlice(alloc, rwDecodeCssStringToken(alloc, rwTrim(items.items[ii]))) catch return val;
+                    if (ii > 0) out.appendSlice(", ") catch return val;
+                    out.appendSlice(rwDecodeCssStringToken(alloc, rwTrim(items.items[ii]))) catch return val;
                 }
-                return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
             }
         } else {
             const split_fn = rwGetPropStr(ctx, global_obj, "__capsurf_splitCssTokens");
@@ -3214,21 +3229,22 @@ fn canonicalizeRegisteredPropValImpl(
                     defer JS_FreeValue(ctx, toks);
                     const tlen = rwGetArrayLen(ctx, toks);
                     if (tlen > 0) {
-                        let out: std.ArrayListUnmanaged(u8) = .empty;
+                        let out = OwnedBytes.init(alloc);
                         let ti: u32 = 0;
                         while (ti < tlen) : (ti += 1) {
-                            if (ti > 0) out.append(alloc, ' ') catch return val;
+                            if (ti > 0) out.appendByte(' ') catch return val;
                             const tv = JS_GetPropertyUint32(ctx, toks, ti);
                             const ts = rwToStringOrEmpty(ctx, alloc, tv);
                             JS_FreeValue(ctx, tv);
                             if (rwEndsWith(ts, ",")) {
-                                out.appendSlice(alloc, rwDecodeCssStringToken(alloc, ts[0 .. ts.len - 1])) catch return val;
-                                out.append(alloc, ',') catch return val;
+                                out.appendSlice(rwDecodeCssStringToken(alloc, ts[0 .. ts.len - 1])) catch return val;
+                                out.appendByte(',') catch return val;
                             } else {
-                                out.appendSlice(alloc, rwDecodeCssStringToken(alloc, ts)) catch return val;
+                                out.appendSlice(rwDecodeCssStringToken(alloc, ts)) catch return val;
                             }
                         }
-                        return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
                     }
                 } else {
                     rwClearEx(ctx);
@@ -3466,7 +3482,7 @@ struct RwFuncLocalEntry {
 
 struct RwFuncStackFrame {
     func_name: []const u8,
-    locals: std.StringHashMapUnmanaged(RwFuncLocalEntry),
+    locals: ManagedStringMap<RwFuncLocalEntry>,
     result_raw: ([]const u8)?,
     return_type: []const u8,
     scope_idx: usize,
@@ -3491,20 +3507,20 @@ const VarResolverState = struct {
     has_prev_layer_snap: bool,
     prev_rule_snap: JSValue,
     has_prev_rule_snap: bool,
-    custom_raw: std.StringHashMapUnmanaged([]const u8),
-    resolved_custom: std.StringHashMapUnmanaged([]const u8),
-    cycled_custom: std.StringHashMapUnmanaged(u8),
-    visiting_set: std.StringHashMapUnmanaged(u8),
-    visiting_stack: std.ArrayListUnmanaged([]const u8),
+    custom_raw: ManagedStringMap<[]const u8>,
+    resolved_custom: ManagedStringMap<[]const u8>,
+    cycled_custom: ManagedStringMap<u8>,
+    visiting_set: ManagedStringMap<u8>,
+    visiting_stack: ManagedVec<[]const u8>,
     track_visited: bool,
-    visited_custom_for_prop: std.ArrayListUnmanaged(VisitedCustomProp),
-    attr_tainted_custom: std.StringHashMapUnmanaged(u8),
-    font_rel_custom: std.StringHashMapUnmanaged(u8),
+    visited_custom_for_prop: ManagedVec<VisitedCustomProp>,
+    attr_tainted_custom: ManagedStringMap<u8>,
+    font_rel_custom: ManagedStringMap<u8>,
     funcs_loaded: bool,
-    func_scopes: std.ArrayListUnmanaged(std.StringHashMapUnmanaged(RwCssFuncDef)),
-    func_frames: std.ArrayListUnmanaged(RwFuncStackFrame),
+    func_scopes: ManagedVec<ManagedStringMap<RwCssFuncDef> >,
+    func_frames: ManagedVec<RwFuncStackFrame>,
     func_frame_limit: i64?,
-    active_funcs: std.StringHashMapUnmanaged(u8),
+    active_funcs: ManagedStringMap<u8>,
     skip_own_shadow: bool,
     cur_prop_name: []const u8,
     cur_random_idx: u32,
@@ -3523,14 +3539,14 @@ fn rwResolveRegisteredInitialValue(st: *VarResolverState, var_name: []const u8):
     const syn = rwGetStrProp(st.ctx, st.alloc, reg, "syntax") ?? "*";
     const iv_str = rwToStringOrEmpty(st.ctx, st.alloc, iv);
     const res = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, syn, iv_str, 16.0, jsUndefined(), null, jsUndefined(), jsUndefined());
-    return st.alloc.dupe(u8, res) catch null;
+    return unsafe { st.alloc.dupe(u8, res) } catch null;
 }
 
 fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
     const exp_opt: ([]const u8)? = if (rwHasVarOrEnvCall(inside)) rwSubstituteStr(st, inside, depth + 1) else inside;
     if (exp_opt == null) return null;
     const expanded = exp_opt.?;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(st.alloc);
     let count: usize = 0;
     let i: usize = 0;
     while (i < expanded.len) {
@@ -3570,7 +3586,7 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
                 if (inner_s[si] == '\\' && si + 1 < inner_s.len) {
                     si += 1;
                 }
-                out.append(st.alloc, inner_s[si]) catch return null;
+                out.appendByte(inner_s[si]) catch return null;
             }
         } else if (rwIndexOf(tok, "(") != null) {
             let fs_px: f64 = 16.0;
@@ -3583,37 +3599,44 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
             const num_opt = rwEvalCssLengthExpr(st.ctx, st.global_obj, tok, 0.0, fs_px, null);
             if (num_opt == null) return null;
             const iv = @as(i64, @intFromFloat(@floor(num_opt.? + 0.5)));
-            const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
-            out.appendSlice(st.alloc, num_str) catch return null;
+            const num_str = unsafe { std.fmt.allocPrint(st.alloc, "{d}", .{iv}) } catch return null;
+            out.appendSlice(num_str) catch return null;
         } else if (iv := std.fmt.parseInt(i64, tok, 10) catch null) {
-            const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
-            out.appendSlice(st.alloc, num_str) catch return null;
+            const num_str = unsafe { std.fmt.allocPrint(st.alloc, "{d}", .{iv}) } catch return null;
+            out.appendSlice(num_str) catch return null;
         } else if (fv := std.fmt.parseFloat(f64, tok) catch null) {
             if (!std.math.isFinite(fv)) return null;
             const iv = @as(i64, @intFromFloat(@floor(fv + 0.5)));
-            const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
-            out.appendSlice(st.alloc, num_str) catch return null;
+            const num_str = unsafe { std.fmt.allocPrint(st.alloc, "{d}", .{iv}) } catch return null;
+            out.appendSlice(num_str) catch return null;
         } else {
             if (tok[0] >= '0' && tok[0] <= '9') return null;
             if (tok[0] == '-' && tok.len > 1 && tok[1] >= '0' && tok[1] <= '9') return null;
-            out.appendSlice(st.alloc, tok) catch return null;
+            out.appendSlice(tok) catch return null;
         }
         if (out.items.len > MAX_VAR_LEN) return null;
     }
     if (count == 0 || out.items.len == 0) return null;
     if (out.items[0] >= '0' && out.items[0] <= '9') {
         const d_ch = out.items[0];
-        return std.fmt.allocPrint(st.alloc, "\\3{c} {s}", .{ d_ch, out.items[1..] }) catch out.items;
+        const r1 = unsafe { std.fmt.allocPrint(st.alloc, "\\3{c} {s}", .{ d_ch, out.items[1..] }) } catch "";
+        if (r1.len > 0) return r1;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
     }
     if (out.items.len >= 2 && out.items[0] == '-' && out.items[1] >= '0' && out.items[1] <= '9') {
         const d_ch = out.items[1];
-        return std.fmt.allocPrint(st.alloc, "-\\3{c} {s}", .{ d_ch, out.items[2..] }) catch out.items;
+        const r2 = unsafe { std.fmt.allocPrint(st.alloc, "-\\3{c} {s}", .{ d_ch, out.items[2..] }) } catch "";
+        if (r2.len > 0) return r2;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(st.alloc);
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
     let in_q: u8 = 0;
@@ -3640,11 +3663,11 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
         } else if (ch == '}') {
             if (b_depth > 0) b_depth -= 1;
         } else if (ch == ',' && p_depth == 0 && b_depth == 0) {
-            parts.append(st.alloc, inside[part_start..i]) catch return null;
+            parts.push(inside[part_start..i]) catch return null;
             part_start = i + 1;
         }
     }
-    parts.append(st.alloc, inside[part_start..]) catch return null;
+    parts.push(inside[part_start..]) catch return null;
     if (parts.items.len < 2) return null;
 
     const raw_opt = rwTrim(parts.items[0]);
@@ -3740,9 +3763,9 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
         } else if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
             const idx_1 = st.cur_random_idx + 1;
             st.cur_random_idx += 1;
-            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) catch "";
+            eff_ua = unsafe { std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) } catch "";
         } else if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0)) {
-            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) catch "";
+            eff_ua = unsafe { std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) } catch "";
         }
         if (eff_ua.len > 0) {
             h = rwFnv1aBytes(h, "ua:");
@@ -3857,7 +3880,7 @@ fn rwFormatRandomNumber(alloc: std.mem.Allocator, val: f64, unit: RwCssMathUnit)
     };
     const rounded = @round(clean_v);
     if (@abs(clean_v - rounded) < 0.000001 && @abs(rounded) < 1000000000000.0) {
-        return std.fmt.allocPrint(alloc, "{d}{s}", .{ @as(i64, @intFromFloat(rounded)), unit_s }) catch null;
+        return unsafe { std.fmt.allocPrint(alloc, "{d}{s}", .{ @as(i64, @intFromFloat(rounded)), unit_s }) } catch null;
     }
     let buf: [64]u8 = undefined;
     const formatted = std.fmt.bufPrint(&buf, "{d:.4}", .{clean_v}) catch return null;
@@ -3866,11 +3889,11 @@ fn rwFormatRandomNumber(alloc: std.mem.Allocator, val: f64, unit: RwCssMathUnit)
         while (end > 0 && formatted[end - 1] == '0') : (end -= 1) {}
         if (end > 0 && formatted[end - 1] == '.') end -= 1;
     }
-    return std.fmt.allocPrint(alloc, "{s}{s}", .{ formatted[0..end], unit_s }) catch null;
+    return unsafe { std.fmt.allocPrint(alloc, "{s}{s}", .{ formatted[0..end], unit_s }) } catch null;
 }
 
 fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(st.alloc);
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
     let in_q: u8 = 0;
@@ -3897,11 +3920,11 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
         } else if (ch == '}') {
             if (b_depth > 0) b_depth -= 1;
         } else if (ch == ',' && p_depth == 0 && b_depth == 0) {
-            parts.append(st.alloc, inside[part_start..i]) catch return null;
+            parts.push(inside[part_start..i]) catch return null;
             part_start = i + 1;
         }
     }
-    parts.append(st.alloc, inside[part_start..]) catch return null;
+    parts.push(inside[part_start..]) catch return null;
     if (parts.items.len < 2 || parts.items.len > 4) return null;
 
     let has_opt = false;
@@ -4055,9 +4078,9 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
         } else if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
             const idx_1 = st.cur_random_idx + 1;
             st.cur_random_idx += 1;
-            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) catch "";
+            eff_ua = unsafe { std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) } catch "";
         } else if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0)) {
-            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) catch "";
+            eff_ua = unsafe { std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) } catch "";
         }
         if (eff_ua.len > 0) {
             h = rwFnv1aBytes(h, "ua:");
@@ -4084,9 +4107,9 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
         const max_fmt = rwFormatRandomNumber(st.alloc, max_mv.val, max_mv.unit) ?? return null;
         if (has_step) {
             const step_fmt = rwFormatRandomNumber(st.alloc, step_v, step_unit) ?? return null;
-            return std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt, step_fmt }) catch null;
+            return unsafe { std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt, step_fmt }) } catch null;
         }
-        return std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt }) catch null;
+        return unsafe { std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt }) } catch null;
     }
 
     const eff_min = min_mv.val;
@@ -4340,7 +4363,7 @@ fn rwHexDigitVal(ch: u8): u8 {
 }
 
 fn rwFormatFixed4Trim(alloc: std.mem.Allocator, v: f64): ([]const u8)? {
-    const raw = std.fmt.allocPrint(alloc, "{d:.4}", .{v}) catch return null;
+    const raw = unsafe { std.fmt.allocPrint(alloc, "{d:.4}", .{v}) } catch return null;
     if (std.mem.indexOfScalar(u8, raw, '.') != null) {
         let end = raw.len;
         while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
@@ -4384,14 +4407,14 @@ fn rwNormalizeAttrHexAlphaColor(alloc: std.mem.Allocator, s: []const u8): ([]con
         a = (d6 << 4) | d7;
     }
     if (a == 255) {
-        return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ r, g, b }) catch null;
+        return unsafe { std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ r, g, b }) } catch null;
     }
     if (a == 0) {
-        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, 0)", .{ r, g, b }) catch null;
+        return unsafe { std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, 0)", .{ r, g, b }) } catch null;
     }
     const a_f = @as(f64, @floatFromInt(a)) / 255.0;
     if (a_str := rwFormatFixed4Trim(alloc, a_f)) {
-        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ r, g, b, a_str }) catch null;
+        return unsafe { std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ r, g, b, a_str }) } catch null;
     }
     return null;
 }
@@ -4504,10 +4527,10 @@ fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val:
             out_tainted.* = true;
             if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
                 if (std.math.isFinite(fv)) {
-                    return std.fmt.allocPrint(st.alloc, "{d}{s}", .{ fv, unit_low }) catch null;
+                    return unsafe { std.fmt.allocPrint(st.alloc, "{d}{s}", .{ fv, unit_low }) } catch null;
                 }
             }
-            return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, unit_low }) catch null;
+            return unsafe { std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, unit_low }) } catch null;
         }
         if ((std.mem.eql(u8, sub_val, "0") || std.mem.eql(u8, sub_val, "+0") || std.mem.eql(u8, sub_val, "-0")) &&
             (std.mem.eql(u8, br, "<length>") || std.mem.eql(u8, br, "<length-percentage>"))) {
@@ -4569,16 +4592,17 @@ fn rwIsQuotedCssString(s: []const u8): bool {
 }
 
 fn rwQuoteEscapeAttrStr(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.append(alloc, '"') catch return null;
+    let out = OwnedBytes.init(alloc);
+    out.appendByte('"') catch return null;
     for (ch of s) {
         if (ch == '"' || ch == '\\') {
-            out.append(alloc, '\\') catch return null;
+            out.appendByte('\\') catch return null;
         }
-        out.append(alloc, ch) catch return null;
+        out.appendByte(ch) catch return null;
     }
-    out.append(alloc, '"') catch return null;
-    return out.items;
+    out.appendByte('"') catch return null;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwEvalAttrFallback(st: *VarResolverState, has_fallback: bool, fallback: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
@@ -4662,7 +4686,7 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
     const is_bare = type_part.len == 0;
 
     const attr_low = rwToLowerAlloc(st.alloc, attr_name);
-    const attr_visit_key = std.fmt.allocPrint(st.alloc, "attr:{s}", .{attr_low}) catch return null;
+    const attr_visit_key = unsafe { std.fmt.allocPrint(st.alloc, "attr:{s}", .{attr_low}) } catch return null;
 
     if (is_bare) {
         // Bare attr() only cycles if attr_visit_key is already on the stack without an intervening prop: boundary
@@ -4674,7 +4698,7 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
             if (std.mem.eql(u8, item, attr_visit_key)) {
                 let ci = si;
                 while (ci < st.visiting_stack.items.len) : (ci += 1) {
-                    st.cycled_custom.put(st.alloc, st.visiting_stack.items[ci], 1) catch {};
+                    st.cycled_custom.put(st.visiting_stack.items[ci], 1) catch {};
                 }
                 return null;
             }
@@ -4707,7 +4731,7 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         if (start_i := idx) {
             let ci = start_i;
             while (ci < st.visiting_stack.items.len) : (ci += 1) {
-                st.cycled_custom.put(st.alloc, st.visiting_stack.items[ci], 1) catch {};
+                st.cycled_custom.put(st.visiting_stack.items[ci], 1) catch {};
             }
         }
         return null;
@@ -4749,7 +4773,7 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
             const suffix = if (std.mem.eql(u8, type_part, "q")) "Q" else type_part;
             out_tainted.* = true;
-            return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ sub_val, suffix }) catch null;
+            return unsafe { std.fmt.allocPrint(st.alloc, "{s}{s}", .{ sub_val, suffix }) } catch null;
         }
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
@@ -4757,8 +4781,8 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
     if (rwHasVarOrEnvCall(sub_val)) {
-        st.visiting_stack.append(st.alloc, attr_visit_key) catch return null;
-        st.visiting_set.put(st.alloc, attr_visit_key, 1) catch return null;
+        st.visiting_stack.push(attr_visit_key) catch return null;
+        st.visiting_set.put(attr_visit_key, 1) catch return null;
         let sub_tainted = false;
         const sub_res_opt = rwSubstituteStrTainted(st, sub_val, depth + 1, &sub_tainted);
         * = st.visiting_stack.pop();
@@ -4915,7 +4939,7 @@ fn rwGetElementFontSizePx(st: *VarResolverState): f64 {
 fn rwResolveStyleCustomPropVal(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
     let v_opt = rwResolveCustomProp(st, name, depth);
     if (st.track_visited) {
-        st.visited_custom_for_prop.append(st.alloc, VisitedCustomProp{ name: name, val: v_opt ?? "" }) catch {};
+        st.visited_custom_for_prop.push(VisitedCustomProp{ name: name, val: v_opt ?? "" }) catch {};
     }
     if (st.attr_tainted_custom.contains(name)) {
         // caller also checks attr_tainted_custom
@@ -5335,8 +5359,8 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
     return false;
 }
 
-fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8): ManagedVec<[]const u8> {
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let d: i32 = 0;
     let in_q: u8 = 0;
     let start: usize = 0;
@@ -5354,7 +5378,7 @@ fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8
             const left_ok = i > 0 && (rwIsWs(q[i - 1]) || q[i - 1] == ')');
             const right_ok = i + kw.len < q.len && (rwIsWs(q[i + kw.len]) || q[i + kw.len] == '(');
             if (left_ok && right_ok) {
-                parts.append(alloc, rwTrim(q[start..i])) catch {};
+                parts.push(rwTrim(q[start..i])) catch {};
                 i += kw.len;
                 start = i;
                 if (i > 0) i -= 1;
@@ -5362,7 +5386,7 @@ fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8
         }
     }
     if (parts.items.len > 0) {
-        parts.append(alloc, rwTrim(q[start..])) catch {};
+        parts.push(rwTrim(q[start..])) catch {};
     }
     return parts;
 }
@@ -5504,7 +5528,7 @@ fn rwEvalMediaConditionForEl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     if (q[0] != '(' && !rwStartsWithIgnoreCase(q, "not ") &&
         !rwStartsWithIgnoreCase(q, "all") && !rwStartsWithIgnoreCase(q, "screen") &&
         !rwStartsWithIgnoreCase(q, "print")) {
-        mq = std.fmt.allocPrint(alloc, "({s})", .{q}) catch q;
+        mq = unsafe { std.fmt.allocPrint(alloc, "({s})", .{q}) } catch q;
     }
     return rwEvaluateMediaQueryForEl(ctx, global_obj, alloc, element, mq);
 }
@@ -5567,7 +5591,7 @@ fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, ou
         if (inner_s[0] != '(' && !rwStartsWithIgnoreCase(inner_s, "not ") &&
             !rwStartsWithIgnoreCase(inner_s, "selector(")) {
             if (rwIndexOf(inner_s, ":") != null) {
-                sq = std.fmt.allocPrint(st.alloc, "({s})", .{inner_s}) catch inner_s;
+                sq = unsafe { std.fmt.allocPrint(st.alloc, "({s})", .{inner_s}) } catch inner_s;
             } else {
                 return false;
             }
@@ -5580,7 +5604,7 @@ fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, ou
 fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
     if (depth > 32) return null;
     if (rwTrim(inside).len == 0) return null;
-    let branches: std.ArrayListUnmanaged([]const u8) = .empty;
+    let branches = ManagedVec<[]const u8>.init(st.alloc);
     let b_start: usize = 0;
     let p_depth: i32 = 0;
     let in_q: u8 = 0;
@@ -5595,12 +5619,12 @@ fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted
         if (ch == '(') { p_depth += 1; continue; }
         if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
         if (ch == ';' && p_depth == 0) {
-            branches.append(st.alloc, inside[b_start..i]) catch return null;
+            branches.push(inside[b_start..i]) catch return null;
             b_start = i + 1;
         }
     }
     if (b_start < inside.len) {
-        branches.append(st.alloc, inside[b_start..]) catch return null;
+        branches.push(inside[b_start..]) catch return null;
     }
 
     // Pass 1: Syntax-validate all branches before evaluating
@@ -5714,7 +5738,7 @@ fn rwFindMatchingBraceCss(s: []const u8, open_pos: usize): usize? {
 }
 
 fn rwSplitTopLevelCommaList(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let pd: i32 = 0;
     let bd: i32 = 0;
@@ -5746,21 +5770,21 @@ fn rwSplitTopLevelCommaList(alloc: std.mem.Allocator, s: []const u8): [][]const 
         } else if (ch == '}') {
             if (cd > 0) cd -= 1;
         } else if (ch == ',' && pd == 0 && bd == 0 && cd == 0) {
-            parts.append(alloc, s[start..i]) catch {};
+            parts.push(s[start..i]) catch {};
             start = i + 1;
         }
     }
     if (start <= s.len) {
-        parts.append(alloc, s[start..]) catch {};
+        parts.push(s[start..]) catch {};
     }
-    return parts.items;
+    return parts.toOwnedSlice() catch &.{};
 }
 
 fn rwParseFunctionParams(alloc: std.mem.Allocator, raw_params: []const u8): []const RwCssFuncParam {
     const trimmed = rwTrim(raw_params);
     if (trimmed.len == 0) return [];
     const segs = rwSplitTopLevelCommaList(alloc, trimmed);
-    let out: std.ArrayListUnmanaged(RwCssFuncParam) = .empty;
+    let out = ManagedVec<RwCssFuncParam>.init(alloc);
     for (seg_raw of segs) {
         const seg = rwTrim(seg_raw);
         if (seg.len == 0) continue;
@@ -5791,13 +5815,14 @@ fn rwParseFunctionParams(alloc: std.mem.Allocator, raw_params: []const u8): []co
         const pname = lhs[0..ni];
         if (pname.len <= 2) continue;
         const type_syn = rwStripTypeWrapper(lhs[ni..]);
-        out.append(alloc, RwCssFuncParam{
+        out.push(RwCssFuncParam{
             name: pname,
             type_syntax: type_syn,
             default_val: def_opt,
         }) catch {};
     }
-    return out.items;
+    const empty_params: [0]RwCssFuncParam = [];
+    return out.toOwnedSlice() catch empty_params[0..0];
 }
 
 fn rwEvalAtSupportsCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
@@ -6091,7 +6116,7 @@ fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8, sco
                             if (close_b := rwFindMatchingBraceCss(css, p)) {
                                 const body = css[p + 1 .. close_b];
                                 const params = rwParseFunctionParams(st.alloc, params_raw);
-                                st.func_scopes.items[scope_idx].put(st.alloc, fn_name, RwCssFuncDef{
+                                st.func_scopes.items[scope_idx].put(fn_name, RwCssFuncDef{
                                     name: fn_name,
                                     params: params,
                                     return_type: ret_type,
@@ -6133,7 +6158,7 @@ fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8, sco
 }
 
 fn rwMakeActiveFuncKey(alloc: std.mem.Allocator, scope_idx: usize, fn_name: []const u8): []const u8 {
-    return std.fmt.allocPrint(alloc, "{d}:{s}", .{ scope_idx, fn_name }) catch fn_name;
+    return unsafe { std.fmt.allocPrint(alloc, "{d}:{s}", .{ scope_idx, fn_name }) } catch fn_name;
 }
 
 fn rwCurrentFuncScopeIdx(st: *VarResolverState): usize {
@@ -6164,7 +6189,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
     st.funcs_loaded = true;
 
     // Collect scopes from innermost (element's shadow root) to outermost (document)
-    let scopes: std.ArrayListUnmanaged(JSValue) = .empty;
+    let scopes = ManagedVec<JSValue>.init(st.alloc);
     defer {
         for (sc of scopes.items) JS_FreeValue(st.ctx, sc);
     }
@@ -6172,7 +6197,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
     if (rwIsValidObj(st.element)) {
         let cur_root = rwGetRootNode(st.ctx, st.element);
         while (rwIsValidObj(cur_root)) {
-            scopes.append(st.alloc, cur_root) catch { JS_FreeValue(st.ctx, cur_root); break; };
+            scopes.push(cur_root) catch { JS_FreeValue(st.ctx, cur_root); break; };
             if (rwGetIntProp(st.ctx, cur_root, "nodeType", 0) == 11) {
                 const host = rwGetPropStr(st.ctx, cur_root, "host");
                 defer JS_FreeValue(st.ctx, host);
@@ -6187,7 +6212,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
     if (scopes.items.len == 0) {
         const doc = rwGetPropStr(st.ctx, st.global_obj, "document");
         if (rwIsValidObj(doc)) {
-            scopes.append(st.alloc, doc) catch { JS_FreeValue(st.ctx, doc); };
+            scopes.push(doc) catch { JS_FreeValue(st.ctx, doc); };
         } else {
             JS_FreeValue(st.ctx, doc);
         }
@@ -6198,7 +6223,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
     while (si >= 0) : (si -= 1) {
         const sc = scopes.items[@as(usize, @intCast(si))];
         const cur_idx = st.func_scopes.items.len;
-        st.func_scopes.append(st.alloc, .empty) catch break;
+        st.func_scopes.push(ManagedStringMap<RwCssFuncDef>.init(st.alloc)) catch break;
         const css_txt = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, sc);
         if (css_txt.len > 0) {
             rwCollectFunctionsFromCssText(st, css_txt, cur_idx);
@@ -6212,7 +6237,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
             defer JS_FreeValue(st.ctx, get_slot_fn);
             const has_get_slot = JS_IsFunction(st.ctx, get_slot_fn);
 
-            let slot_chain: std.ArrayListUnmanaged(JSValue) = .empty;
+            let slot_chain = ManagedVec<JSValue>.init(st.alloc);
             defer {
                 for (sl of slot_chain.items) JS_FreeValue(st.ctx, sl);
             }
@@ -6229,7 +6254,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
             }
             while (rwIsValidObj(cur_slot) && !rwSetHas(st.ctx, seen_slots, cur_slot)) {
                 rwSetAdd(st.ctx, seen_slots, cur_slot);
-                slot_chain.append(st.alloc, cur_slot) catch { JS_FreeValue(st.ctx, cur_slot); break; };
+                slot_chain.push(cur_slot) catch { JS_FreeValue(st.ctx, cur_slot); break; };
                 if (has_get_slot) {
                     let args: [2]JSValue = [cur_slot, jsBool(true)];
                     cur_slot = JS_Call(st.ctx, get_slot_fn, st.global_obj, 2, unsafe { @ptrCast(&args[0]) });
@@ -6249,7 +6274,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
                 const css_txt_sl = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, sl_scope);
                 if (css_txt_sl.len > 0 && rwIndexOf(css_txt_sl, "::slotted(") != null) {
                     const cur_idx = st.func_scopes.items.len;
-                    st.func_scopes.append(st.alloc, .empty) catch break;
+                    st.func_scopes.push(ManagedStringMap<RwCssFuncDef>.init(st.alloc)) catch break;
                     rwCollectFunctionsFromCssText(st, css_txt_sl, cur_idx);
                 }
             }
@@ -6262,7 +6287,7 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
                 const css_txt_host = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, own_shadow);
                 if (css_txt_host.len > 0 && rwIndexOf(css_txt_host, ":host") != null) {
                     const cur_idx = st.func_scopes.items.len;
-                    st.func_scopes.append(st.alloc, .empty) catch return;
+                    st.func_scopes.push(ManagedStringMap<RwCssFuncDef>.init(st.alloc)) catch return;
                     rwCollectFunctionsFromCssText(st, css_txt_host, cur_idx);
                 }
             }
@@ -6300,7 +6325,7 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
                 const is_comma = br[br.len - 1] == '#';
                 const base_br = rwTrim(br[0 .. br.len - 1]);
                 if (base_br.len == 0 || base_br[base_br.len - 1] == '+' || base_br[base_br.len - 1] == '#') continue;
-                let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+                let parts = ManagedVec<[]const u8>.init(st.alloc);
                 if (is_comma) {
                     parts = rwSplitTopLevelCommas(st.alloc, val);
                 } else {
@@ -6332,12 +6357,12 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
                             }
                         }
                         if (ti > ts) {
-                            parts.append(st.alloc, val[ts..ti]) catch return null;
+                            parts.push(val[ts..ti]) catch return null;
                         }
                     }
                 }
                 if (parts.items.len > 0) {
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let out = OwnedBytes.init(st.alloc);
                     let all_ok = true;
                     let pi: usize = 0;
                     while (pi < parts.items.len) : (pi += 1) {
@@ -6348,15 +6373,15 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
                         }
                         if (canon_p := rwValidateFuncTypeValue(st, base_br, part)) {
                             if (pi > 0) {
-                                out.appendSlice(st.alloc, if (is_comma) ", " else " ") catch return null;
+                                out.appendSlice(if (is_comma) ", " else " ") catch return null;
                             }
-                            out.appendSlice(st.alloc, canon_p) catch return null;
+                            out.appendSlice(canon_p) catch return null;
                         } else {
                             all_ok = false;
                             break;
                         }
                     }
-                    if (all_ok) return out.items;
+                    if (all_ok) return out.toOwnedSlice() catch "";
                 }
                 continue;
             }
@@ -6364,7 +6389,7 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
                 if (rwCssSupports2(st.ctx, st.global_obj, "color", val)) {
                     const fs_px = rwGetElementFontSizePx(st);
                     const canon = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, "<color>", val, fs_px, st.element, null, st.computed_map, st.element);
-                    if (canon.len > 0) return st.alloc.dupe(u8, canon) catch val;
+                    if (canon.len > 0) return unsafe { st.alloc.dupe(u8, canon) } catch val;
                     return val;
                 }
                 continue;
@@ -6383,7 +6408,7 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
             if (m := rwMatchSingleAttrType(st, br, val, &dummy_t)) {
                 const fs_px = rwGetElementFontSizePx(st);
                 const canon = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, br, m, fs_px, st.element, null, st.computed_map, st.element);
-                if (canon.len > 0) return st.alloc.dupe(u8, canon) catch m;
+                if (canon.len > 0) return unsafe { st.alloc.dupe(u8, canon) } catch m;
                 return m;
             }
         }
@@ -6465,7 +6490,7 @@ fn rwExecFunctionBody(st: *VarResolverState, frame: *RwFuncStackFrame, body: []c
                     pi_val = prev.param_initial_val;
                     pi_inv = prev.param_initial_invalid;
                 }
-                frame.locals.put(st.alloc, pname, RwFuncLocalEntry{
+                frame.locals.put(pname, RwFuncLocalEntry{
                     raw: pval,
                     type_syntax: existing_type,
                     resolved: null,
@@ -6573,7 +6598,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         val: []const u8,
         was_passed_invalid: bool,
     };
-    let init_args: std.ArrayListUnmanaged(ParamInitArg) = .empty;
+    let init_args = ManagedVec<ParamInitArg>.init(st.alloc);
     let pi: usize = 0;
     while (pi < def.params.len) : (pi += 1) {
         const param = def.params[pi];
@@ -6608,7 +6633,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         if (!has_val && param.default_val == null && !was_passed_invalid) {
             return null;
         }
-        init_args.append(st.alloc, ParamInitArg{
+        init_args.push(ParamInitArg{
             has_val: has_val,
             val: val_s,
             was_passed_invalid: was_passed_invalid,
@@ -6618,14 +6643,14 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     // Push stack frame
     let frame = RwFuncStackFrame{
         func_name: fn_name,
-        locals: .empty,
+        locals: ManagedStringMap<RwFuncLocalEntry>.init(st.alloc),
         result_raw: null,
         return_type: def.return_type,
         scope_idx: def.scope_idx,
     };
 
-    st.active_funcs.put(st.alloc, active_key, 1) catch return null;
-    st.func_frames.append(st.alloc, frame) catch {
+    st.active_funcs.put(active_key, 1) catch return null;
+    st.func_frames.push(frame) catch {
         * = st.active_funcs.remove(active_key);
         return null;
     };
@@ -6655,7 +6680,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         const param = def.params[pi];
         const ia = init_args.items[pi];
         if (ia.has_val) {
-            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+            st.func_frames.items[top_idx].locals.put(param.name, RwFuncLocalEntry{
                 raw: ia.val,
                 type_syntax: param.type_syntax,
                 resolved: ia.val,
@@ -6667,7 +6692,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
                 param_initial_invalid: false,
             }) catch return null;
         } else if (dv := param.default_val) {
-            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+            st.func_frames.items[top_idx].locals.put(param.name, RwFuncLocalEntry{
                 raw: dv,
                 type_syntax: param.type_syntax,
                 resolved: null,
@@ -6679,7 +6704,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
                 param_initial_invalid: false,
             }) catch return null;
         } else {
-            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+            st.func_frames.items[top_idx].locals.put(param.name, RwFuncLocalEntry{
                 raw: "",
                 type_syntax: param.type_syntax,
                 resolved: null,
@@ -6714,9 +6739,10 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     rwExecFunctionBody(st, &st.func_frames.items[top_idx], def.body_text);
 
     // A cycle through any local (even unused) calling an active dashed function invalidates this call
-    let loc_it = st.func_frames.items[top_idx].locals.iterator();
-    while (loc_entry := loc_it.next()) {
-        if (rwRawCallsActiveFunc(st, loc_entry.value_ptr.raw)) {
+    let lsi: usize = 0;
+    while (lsi < st.func_frames.items[top_idx].locals.slotCount()) : (lsi += 1) {
+        if (!st.func_frames.items[top_idx].locals.isOccupied(lsi)) continue;
+        if (rwRawCallsActiveFunc(st, st.func_frames.items[top_idx].locals.valueAt(lsi).raw)) {
             return null;
         }
     }
@@ -6725,7 +6751,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     const is_typed_result = def.return_type.len > 0 && !std.mem.eql(u8, def.return_type, "*");
     if (is_typed_result) {
         st.defer_random = false;
-        st.cur_prop_name = std.fmt.allocPrint(st.alloc, "fn:{s}:result", .{ fn_name }) catch "fn:result";
+        st.cur_prop_name = unsafe { std.fmt.allocPrint(st.alloc, "fn:{s}:result", .{ fn_name }) } catch "fn:result";
         st.cur_random_idx = 0;
         st.random_in_func_typed = true;
     } else {
@@ -6753,13 +6779,13 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
     if (depth > 32) return val;
     if (!rwHasVarOrEnvCall(val)) return val;
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(st.alloc);
     let had_cycle = false;
     let i: usize = 0;
     while (i < val.len) {
         const idx_opt = rwFindNextVarOrEnv(val, i);
         if (idx_opt == null) {
-            out.appendSlice(st.alloc, val[i..]) catch return null;
+            out.appendSlice(val[i..]) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             break;
         }
@@ -6781,7 +6807,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         const is_if = !is_dashed_fn && !is_random_item && !is_random && !is_inherit && !is_ident && !is_attr && idx + 3 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 3], "if(");
         const is_env = !is_dashed_fn && !is_random_item && !is_random && !is_inherit && !is_ident && !is_attr && !is_if && rwEqlIgnoreCase(val[idx .. idx + 4], "env(");
         const prefix_len: usize = if (is_dashed_fn) dashed_prefix_len else if (is_random_item) 12 else if (is_random) 7 else if (is_inherit) 8 else if (is_ident) 6 else if (is_attr) 5 else if (is_if) 3 else 4;
-        out.appendSlice(st.alloc, val[i..idx]) catch return null;
+        out.appendSlice(val[i..idx]) catch return null;
         if (out.items.len > MAX_VAR_LEN) return null;
 
         let d: i32 = 1;
@@ -6824,7 +6850,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 if (sub_df == null) return null;
                 df_res = sub_df.?;
             }
-            out.appendSlice(st.alloc, df_res) catch return null;
+            out.appendSlice(df_res) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6832,14 +6858,14 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
 
         if (is_random_item) {
             if (st.defer_random) {
-                out.appendSlice(st.alloc, val[idx..j]) catch return null;
+                out.appendSlice(val[idx..j]) catch return null;
                 if (out.items.len > MAX_VAR_LEN) return null;
                 i = j;
                 continue;
             }
             const ri_res_opt = rwEvalRandomItemFn(st, inside, depth);
             if (ri_res_opt == null) return null;
-            out.appendSlice(st.alloc, ri_res_opt.?) catch return null;
+            out.appendSlice(ri_res_opt.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6847,14 +6873,14 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
 
         if (is_random) {
             if (st.defer_random) {
-                out.appendSlice(st.alloc, val[idx..j]) catch return null;
+                out.appendSlice(val[idx..j]) catch return null;
                 if (out.items.len > MAX_VAR_LEN) return null;
                 i = j;
                 continue;
             }
             const r_res_opt = rwEvalRandomFn(st, inside, depth);
             if (r_res_opt == null) return null;
-            out.appendSlice(st.alloc, r_res_opt.?) catch return null;
+            out.appendSlice(r_res_opt.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6895,7 +6921,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 if (pv.tag == JS_TAG_STRING) {
                     if (pvs := rwToAllocStr(st.ctx, st.alloc, pv)) {
                         const pvt = rwTrim(pvs);
-                        if (pvt.len > 0) inh_rep = st.alloc.dupe(u8, pvt) catch null;
+                        if (pvt.len > 0) inh_rep = unsafe { st.alloc.dupe(u8, pvt) } catch null;
                     }
                 }
             }
@@ -6915,12 +6941,12 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                     defer JS_FreeValue(st.ctx, iv);
                     if (!rwIsNullOrUndef(iv)) {
                         const ivs = rwTrim(rwToStringOrEmpty(st.ctx, st.alloc, iv));
-                        if (ivs.len > 0) inh_rep = st.alloc.dupe(u8, ivs) catch null;
+                        if (ivs.len > 0) inh_rep = unsafe { st.alloc.dupe(u8, ivs) } catch null;
                     }
                 }
             }
             if (inh_rep == null) return null;
-            out.appendSlice(st.alloc, inh_rep.?) catch return null;
+            out.appendSlice(inh_rep.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6929,7 +6955,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         if (is_ident) {
             const ident_res_opt = rwEvalIdentFn(st, inside, depth);
             if (ident_res_opt == null) return null;
-            out.appendSlice(st.alloc, ident_res_opt.?) catch return null;
+            out.appendSlice(ident_res_opt.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6946,7 +6972,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 // Propagate general attr-tainted flag for custom properties
                 out_tainted.* = true;
             }
-            out.appendSlice(st.alloc, attr_res_opt.?) catch return null;
+            out.appendSlice(attr_res_opt.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -6960,9 +6986,9 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
             const if_res = if_res_opt.?;
             if (idx == i && out.items.len > 0 && if_res.len > 0 &&
                 rwIsIdentChar(out.items[out.items.len - 1]) && rwIsIdentChar(if_res[0])) {
-                out.appendSlice(st.alloc, "/**/") catch return null;
+                out.appendSlice("/**/") catch return null;
             }
-            out.appendSlice(st.alloc, if_res) catch return null;
+            out.appendSlice(if_res) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
@@ -7003,11 +7029,11 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         if (c := comma_idx) {
             fallback = rwStripLeadingWsAndComments(inside[c + 1 ..]);
             if (d > 1 && fallback.len > 0) {
-                let fb_buf: std.ArrayListUnmanaged(u8) = .empty;
-                fb_buf.appendSlice(st.alloc, fallback) catch return null;
+                let fb_buf = OwnedBytes.init(st.alloc);
+                fb_buf.appendSlice(fallback) catch return null;
                 let r: i32 = 0;
                 while (r < d - 1) : (r += 1) {
-                    fb_buf.append(st.alloc, ')') catch return null;
+                    fb_buf.appendByte(')') catch return null;
                 }
                 fallback = fb_buf.items;
             }
@@ -7024,7 +7050,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 out_tainted.* = true;
             }
             if (st.track_visited && rep != null) {
-                st.visited_custom_for_prop.append(st.alloc, VisitedCustomProp{ name: var_name, val: rep.? }) catch {};
+                st.visited_custom_for_prop.push(VisitedCustomProp{ name: var_name, val: rep.? }) catch {};
             }
         }
 
@@ -7053,20 +7079,21 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
             }
         }
 
-        out.appendSlice(st.alloc, rep.?) catch return null;
+        out.appendSlice(rep.?) catch return null;
         if (out.items.len > MAX_VAR_LEN) return null;
         i = j;
     }
 
     if (had_cycle) return null;
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwMarkCycleReachable(st: *VarResolverState, start_name: []const u8) {
-    let queue: std.ArrayListUnmanaged([]const u8) = .empty;
-    let seen: std.StringHashMapUnmanaged(u8) = .empty;
-    queue.append(st.alloc, start_name) catch return;
-    seen.put(st.alloc, start_name, 1) catch return;
+    let queue = ManagedVec<[]const u8>.init(st.alloc);
+    let seen = ManagedStringMap<u8>.init(st.alloc);
+    queue.push(start_name) catch return;
+    seen.put(start_name, 1) catch return;
     let qi: usize = 0;
     while (qi < queue.items.len && qi < 128) : (qi += 1) {
         const cur_name = queue.items[qi];
@@ -7084,21 +7111,21 @@ fn rwMarkCycleReachable(st: *VarResolverState, start_name: []const u8) {
             while (k < raw_v.len && !rwIsWs(raw_v[k]) && raw_v[k] != ',' && raw_v[k] != ')') : (k += 1) {}
             const target = raw_v[n_start..k];
             if (!rwStartsWith(target, "--") || target.len <= 2) continue;
-            const tk = std.fmt.allocPrint(st.alloc, "prop:{s}", .{target}) catch continue;
+            const tk = unsafe { std.fmt.allocPrint(st.alloc, "prop:{s}", .{target}) } catch continue;
             if (st.visiting_set.contains(tk)) {
                 let si: usize = 0;
                 while (si < st.visiting_stack.items.len) : (si += 1) {
                     if (std.mem.eql(u8, st.visiting_stack.items[si], tk)) {
                         let ci = si;
                         while (ci < st.visiting_stack.items.len) : (ci += 1) {
-                            st.cycled_custom.put(st.alloc, st.visiting_stack.items[ci], 1) catch {};
+                            st.cycled_custom.put(st.visiting_stack.items[ci], 1) catch {};
                         }
                         break;
                     }
                 }
             } else if (st.cycled_custom.contains(tk) && !seen.contains(target)) {
-                seen.put(st.alloc, target, 1) catch {};
-                queue.append(st.alloc, target) catch {};
+                seen.put(target, 1) catch {};
+                queue.push(target) catch {};
             }
         }
     }
@@ -7154,7 +7181,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 st.func_frame_limit = @as(i64, @intCast(f_idx));
                 if (is_typed_local) {
                     st.defer_random = false;
-                    st.cur_prop_name = std.fmt.allocPrint(st.alloc, "fn:{s}:{s}", .{ st.func_frames.items[f_idx].func_name, name }) catch name;
+                    st.cur_prop_name = unsafe { std.fmt.allocPrint(st.alloc, "fn:{s}:{s}", .{ st.func_frames.items[f_idx].func_name, name }) } catch name;
                     st.cur_random_idx = 0;
                     st.random_in_func_typed = true;
                 } else {
@@ -7245,7 +7272,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         }
     }
 
-    const visit_key = std.fmt.allocPrint(st.alloc, "prop:{s}", .{name}) catch return null;
+    const visit_key = unsafe { std.fmt.allocPrint(st.alloc, "prop:{s}", .{name}) } catch return null;
     if (st.visiting_set.contains(visit_key)) {
         let idx: usize? = null;
         let si: usize = 0;
@@ -7258,7 +7285,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         if (start_i := idx) {
             let ci = start_i;
             while (ci < st.visiting_stack.items.len) : (ci += 1) {
-                st.cycled_custom.put(st.alloc, st.visiting_stack.items[ci], 1) catch {};
+                st.cycled_custom.put(st.visiting_stack.items[ci], 1) catch {};
             }
         }
         return null;
@@ -7279,7 +7306,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
         defer JS_FreeValue(st.ctx, jv);
         if (jv.tag == JS_TAG_STRING) {
             if (s := rwToAllocStr(st.ctx, st.alloc, jv)) {
-                st.custom_raw.put(st.alloc, name, s) catch {};
+                st.custom_raw.put(name, s) catch {};
                 raw_opt = s;
             }
         }
@@ -7288,12 +7315,12 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
     const raw = raw_opt.?;
 
     if (!rwHasVarOrEnvCall(raw)) {
-        st.resolved_custom.put(st.alloc, name, raw) catch {};
+        st.resolved_custom.put(name, raw) catch {};
         return raw;
     }
 
-    st.visiting_stack.append(st.alloc, visit_key) catch return null;
-    st.visiting_set.put(st.alloc, visit_key, 1) catch return null;
+    st.visiting_stack.push(visit_key) catch return null;
+    st.visiting_set.put(visit_key, 1) catch return null;
     const saved_prop_name = st.cur_prop_name;
     const saved_random_idx = st.cur_random_idx;
     st.cur_prop_name = name;
@@ -7305,7 +7332,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
     * = st.visiting_stack.pop();
     * = st.visiting_set.remove(visit_key);
     if (prop_tainted) {
-        st.attr_tainted_custom.put(st.alloc, name, 1) catch {};
+        st.attr_tainted_custom.put(name, 1) catch {};
     }
 
     if (st.cycled_custom.contains(visit_key) || res == null) {
@@ -7347,7 +7374,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                     if (pvs := rwToAllocStr(st.ctx, st.alloc, pv)) {
                         const final_pvs: ([]const u8)? = if (rwHasVarOrEnvCall(pvs)) rwSubstituteStr(st, pvs, depth + 1) else pvs;
                         if (fp := final_pvs) {
-                            st.resolved_custom.put(st.alloc, name, fp) catch {};
+                            st.resolved_custom.put(name, fp) catch {};
                             return fp;
                         }
                     }
@@ -7359,13 +7386,13 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 defer JS_FreeValue(st.ctx, iv);
                 if (iv.tag == JS_TAG_STRING) {
                     if (ivs := rwToAllocStr(st.ctx, st.alloc, iv)) {
-                        st.resolved_custom.put(st.alloc, name, ivs) catch {};
+                        st.resolved_custom.put(name, ivs) catch {};
                         return ivs;
                     }
                 }
             }
             if (init_v := rwResolveRegisteredInitialValue(st, name)) {
-                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                st.resolved_custom.put(name, init_v) catch {};
                 return init_v;
             }
             return null;
@@ -7376,27 +7403,27 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 defer JS_FreeValue(st.ctx, iv);
                 if (iv.tag == JS_TAG_STRING) {
                     if (ivs := rwToAllocStr(st.ctx, st.alloc, iv)) {
-                        st.resolved_custom.put(st.alloc, name, ivs) catch {};
+                        st.resolved_custom.put(name, ivs) catch {};
                         return ivs;
                     }
                 }
             }
             if (init_v := rwResolveRegisteredInitialValue(st, name)) {
-                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                st.resolved_custom.put(name, init_v) catch {};
                 return init_v;
             }
             return null;
         }
         if (is_init) {
             if (init_v := rwResolveRegisteredInitialValue(st, name)) {
-                st.resolved_custom.put(st.alloc, name, init_v) catch {};
+                st.resolved_custom.put(name, init_v) catch {};
                 return init_v;
             }
             return null;
         }
         return null;
     }
-    st.resolved_custom.put(st.alloc, name, resolved_val) catch {};
+    st.resolved_custom.put(name, resolved_val) catch {};
     return resolved_val;
 }
 
@@ -7438,20 +7465,20 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         has_prev_layer_snap: has_prev_layer_snap,
         prev_rule_snap: prev_rule_snap,
         has_prev_rule_snap: has_prev_rule_snap,
-        custom_raw: .empty,
-        resolved_custom: .empty,
-        cycled_custom: .empty,
-        visiting_set: .empty,
-        visiting_stack: .empty,
+        custom_raw: ManagedStringMap<[]const u8>.init(alloc),
+        resolved_custom: ManagedStringMap<[]const u8>.init(alloc),
+        cycled_custom: ManagedStringMap<u8>.init(alloc),
+        visiting_set: ManagedStringMap<u8>.init(alloc),
+        visiting_stack: ManagedVec<[]const u8>.init(alloc),
         track_visited: false,
-        visited_custom_for_prop: .empty,
-        attr_tainted_custom: .empty,
-        font_rel_custom: .empty,
+        visited_custom_for_prop: ManagedVec<VisitedCustomProp>.init(alloc),
+        attr_tainted_custom: ManagedStringMap<u8>.init(alloc),
+        font_rel_custom: ManagedStringMap<u8>.init(alloc),
         funcs_loaded: false,
-        func_scopes: .empty,
-        func_frames: .empty,
+        func_scopes: ManagedVec<ManagedStringMap<RwCssFuncDef> >.init(alloc),
+        func_frames: ManagedVec<RwFuncStackFrame>.init(alloc),
         func_frame_limit: null,
-        active_funcs: .empty,
+        active_funcs: ManagedStringMap<u8>.init(alloc),
         skip_own_shadow: false,
         cur_prop_name: "",
         cur_random_idx: 0,
@@ -7469,7 +7496,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                 const tv = JS_GetPropertyUint32(ctx, t_props, ti);
                 const ts = rwToStringOrEmpty(ctx, alloc, tv);
                 JS_FreeValue(ctx, tv);
-                if (ts.len > 0) st.attr_tainted_custom.put(alloc, ts, 1) catch {};
+                if (ts.len > 0) st.attr_tainted_custom.put(ts, 1) catch {};
             }
         }
     }
@@ -7483,7 +7510,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                 const fv = JS_GetPropertyUint32(ctx, fr_props, fi);
                 const fs = rwToStringOrEmpty(ctx, alloc, fv);
                 JS_FreeValue(ctx, fv);
-                if (fs.len > 0) st.font_rel_custom.put(alloc, fs, 1) catch {};
+                if (fs.len > 0) st.font_rel_custom.put(fs, 1) catch {};
             }
         }
     }
@@ -7493,7 +7520,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         str_val: []const u8,
         is_str: bool,
     };
-    let items: std.ArrayListUnmanaged(EntryItem) = .empty;
+    let items = ManagedVec<EntryItem>.init(alloc);
 
     let i: u32 = 0;
     while (i < len) : (i += 1) {
@@ -7507,9 +7534,9 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         const is_str = v_v.tag == JS_TAG_STRING;
         const val_s = if (is_str) (rwToAllocStr(ctx, alloc, v_v) ?? "") else "";
         if (rwStartsWith(key_s, "--") && key_s.len > 2 && is_str) {
-            st.custom_raw.put(alloc, key_s, val_s) catch {};
+            st.custom_raw.put(key_s, val_s) catch {};
         }
-        items.append(alloc, EntryItem{ key: key_s, str_val: val_s, is_str: is_str }) catch {};
+        items.push(EntryItem{ key: key_s, str_val: val_s, is_str: is_str }) catch {};
     }
 
     // Pass 1: Resolve custom properties
@@ -7517,7 +7544,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         if (rwStartsWith(item.key, "--") && item.key.len > 2) {
             const had_subst = item.is_str && rwHasVarOrEnvCall(item.str_val);
             const res = rwResolveCustomProp(&st, item.key, 0);
-            const prop_visit_key = std.fmt.allocPrint(alloc, "prop:{s}", .{item.key}) catch "";
+            const prop_visit_key = unsafe { std.fmt.allocPrint(alloc, "prop:{s}", .{item.key}) } catch "";
             if (res == null || (prop_visit_key.len > 0 && st.cycled_custom.contains(prop_visit_key))) {
                 rwMapDelete(ctx, computed_map, item.key);
                 * = st.resolved_custom.remove(item.key);
@@ -7553,7 +7580,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         rwMapSetVal(ctx, computed_map, item.key, pv);
                         if (pv.tag == JS_TAG_STRING) {
                             if (pvs := rwToAllocStr(ctx, alloc, pv)) {
-                                st.resolved_custom.put(alloc, item.key, pvs) catch {};
+                                st.resolved_custom.put(item.key, pvs) catch {};
                             }
                         } else {
                             * = st.resolved_custom.remove(item.key);
@@ -7575,7 +7602,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                             rwMapSetVal(ctx, computed_map, item.key, iv);
                             if (iv.tag == JS_TAG_STRING) {
                                 if (ivs := rwToAllocStr(ctx, alloc, iv)) {
-                                    st.resolved_custom.put(alloc, item.key, ivs) catch {};
+                                    st.resolved_custom.put(item.key, ivs) catch {};
                                 }
                             } else {
                                 * = st.resolved_custom.remove(item.key);
@@ -7592,7 +7619,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         rwMapSetVal(ctx, computed_map, item.key, iv);
                         if (iv.tag == JS_TAG_STRING) {
                             if (ivs := rwToAllocStr(ctx, alloc, iv)) {
-                                st.resolved_custom.put(alloc, item.key, ivs) catch {};
+                                st.resolved_custom.put(item.key, ivs) catch {};
                             }
                         } else {
                             * = st.resolved_custom.remove(item.key);
@@ -7611,7 +7638,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         if (!rwIsNullOrUndef(iv)) {
                             const iv_s = rwToStringOrEmpty(ctx, alloc, iv);
                             rwMapSetStr(ctx, computed_map, item.key, iv_s);
-                            st.resolved_custom.put(alloc, item.key, iv_s) catch {};
+                            st.resolved_custom.put(item.key, iv_s) catch {};
                             set_reg_init = true;
                         }
                     }
@@ -7640,7 +7667,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
     defer JS_FreeValue(ctx, imp_keys_set);
     const has_imp_keys = rwIsValidObj(imp_keys_set);
 
-    let restored_from_shorthand: std.StringHashMapUnmanaged(u8) = .empty;
+    let restored_from_shorthand = ManagedStringMap<u8>.init(alloc);
 
     // Pass 2: Resolve standard properties
     for (item of items.items) {
@@ -7764,7 +7791,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                                             if (can_overwrite) {
                                                                 const pval = rwToStringOrEmpty(ctx, alloc, p1);
                                                                 rwMapSetStr(ctx, computed_map, pk, pval);
-                                                                restored_from_shorthand.put(alloc, alloc.dupe(u8, pk) catch pk, 1) catch {};
+                                                                restored_from_shorthand.put(unsafe { alloc.dupe(u8, pk) } catch pk, 1) catch {};
                                                             }
                                                         }
                                                     }
@@ -7851,7 +7878,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                         const uv = rwTrim(rwMapGetStr(ctx, alloc, ua_map, mk) ?? "");
                                         if (uv.len > 0) {
                                             rwMapSetStr(ctx, computed_map, mk, uv);
-                                            restored_from_shorthand.put(alloc, alloc.dupe(u8, mk) catch mk, 1) catch {};
+                                            restored_from_shorthand.put(unsafe { alloc.dupe(u8, mk) } catch mk, 1) catch {};
                                         }
                                     }
                                 }
@@ -7917,19 +7944,19 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 if (rwEqlIgnoreCase(nu.unit, "cap")) {
                                     const q_px = @round(fv * fs_px * 0.8 * 64.0) / 64.0;
                                     if (ps := rwFormatFixed4Trim(alloc, q_px)) {
-                                        res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                        res = unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ps}) } catch res;
                                     }
                                 } else if (rwEqlIgnoreCase(nu.unit, "rlh")) {
                                     const q_px = fv * 22.0;
                                     if (ps := rwFormatFixed4Trim(alloc, q_px)) {
-                                        res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                        res = unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ps}) } catch res;
                                     }
                                 } else if (rwEqlIgnoreCase(nu.unit, "lh")) {
                                     const lh_cur = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "line-height") ?? "");
                                     if (lh_cur.len == 0 || rwEqlIgnoreCase(lh_cur, "normal")) {
                                         const q_px = fv * 22.0 * (fs_px / 16.0);
                                         if (ps := rwFormatFixed4Trim(alloc, q_px)) {
-                                            res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                            res = unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ps}) } catch res;
                                         }
                                     }
                                 }
@@ -8106,7 +8133,7 @@ fn rwStyleNodeMediaMatches(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.
     return false;
 }
 
-fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSValue, out_list: *std.ArrayListUnmanaged([]const u8)) {
+fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSValue, out_list: *ManagedVec<[]const u8>) {
     if (!rwIsValidObj(nd)) return;
     const tg = rwGetTagLower(c, a, nd);
     if (std.mem.eql(u8, tg, "style")) {
@@ -8139,7 +8166,7 @@ fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSVal
             } else {
                 txt = rwGetStrProp(c, a, nd, "textContent") ?? "";
             }
-            if (txt.len > 0) out_list.append(a, txt) catch {};
+            if (txt.len > 0) out_list.push(txt) catch {};
         }
     } else if (std.mem.eql(u8, tg, "link")) {
         const rel_s = rwGetAttribute(c, a, nd, "rel") ?? "";
@@ -8157,7 +8184,7 @@ fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSVal
                     JS_FreeValue(c, r2);
                     ct = rwGetStrProp(c, a, sh, "_cascadeCssText") ?? "";
                 }
-                if (ct.len > 0) out_list.append(a, ct) catch {};
+                if (ct.len > 0) out_list.push(ct) catch {};
             }
         }
     }
@@ -8177,7 +8204,7 @@ fn rwScanScopeCssNode(c: *JSContext, g: JSValue, a: std.mem.Allocator, nd: JSVal
 fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.mem.Allocator, sc: JSValue): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     if (!rwIsValidObj(sc)) return "";
-    let texts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let texts = ManagedVec<[]const u8>.init(alloc);
 
     if (rwGetIntProp(ctx, sc, "nodeType", 0) == 11) {
         rwScanScopeCssNode(ctx, global_obj, alloc, sc, &texts);
@@ -8197,7 +8224,7 @@ fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.m
         if (alen > 0) {
             const seen = rwNewJsSet(ctx, global_obj, null);
             defer JS_FreeValue(ctx, seen);
-            let dedup: std.ArrayListUnmanaged(JSValue) = .empty;
+            let dedup = ManagedVec<JSValue>.init(alloc);
             let ai: i64 = @as(i64, alen) - 1;
             while (ai >= 0) : (ai -= 1) {
                 const sh = JS_GetPropertyUint32(ctx, adopted, @intCast(ai));
@@ -8206,7 +8233,7 @@ fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.m
                     continue;
                 }
                 rwSetAdd(ctx, seen, sh);
-                dedup.append(alloc, sh) catch { JS_FreeValue(ctx, sh); };
+                dedup.push(sh) catch { JS_FreeValue(ctx, sh); };
             }
             let di: i64 = @as(i64, dedup.items.len) - 1;
             while (di >= 0) : (di -= 1) {
@@ -8214,7 +8241,7 @@ fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.m
                 const sh = dedup.items[u_di];
                 if (!rwGetBoolProp(ctx, sh, "disabled", false)) {
                     const ct = rwGetStrProp(ctx, alloc, sh, "_cascadeCssText") ?? "";
-                    if (ct.len > 0) texts.append(alloc, ct) catch {};
+                    if (ct.len > 0) texts.push(ct) catch {};
                 }
                 JS_FreeValue(ctx, sh);
             }
@@ -8222,13 +8249,13 @@ fn rwCollectScopeCssText(ctx_raw: *JSContext!, global_obj: JSValue, alloc: std.m
     }
 
     if (texts.items.len == 0) return "";
-    let joined: std.ArrayListUnmanaged(u8) = .empty;
+    let joined = OwnedBytes.init(alloc);
     let ti: usize = 0;
     while (ti < texts.items.len) : (ti += 1) {
-        if (ti > 0) joined.append(alloc, '\n') catch return "";
-        joined.appendSlice(alloc, texts.items[ti]) catch return "";
+        if (ti > 0) joined.appendByte('\n') catch return "";
+        joined.appendSlice(texts.items[ti]) catch return "";
     }
-    return joined.items;
+    return joined.toOwnedSlice() catch "";
 }
 
 fn rwMatchOwnHostSel(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8, sel_str: []const u8): bool {
@@ -8342,13 +8369,13 @@ fn rwMatchPartSelector(
             has_req = true;
             // Unescape `\x` -> `x`
             const raw_tok = req_raw[rstart..ri];
-            let rp_buf: std.ArrayListUnmanaged(u8) = .empty;
+            let rp_buf = OwnedBytes.init(alloc);
             let k: usize = 0;
             while (k < raw_tok.len) : (k += 1) {
                 if (raw_tok[k] == '\\' && k + 1 < raw_tok.len) {
                     k += 1;
                 }
-                rp_buf.append(alloc, raw_tok[k]) catch return false;
+                rp_buf.appendByte(raw_tok[k]) catch return false;
             }
             if (!rwSetHasStr(ctx, exposed_parts, rp_buf.items)) return false;
         }
@@ -8393,14 +8420,14 @@ struct RwScopedDecl {
 }
 
 struct RwScopedLayerState {
-    order_map: std.StringHashMapUnmanaged(i32),
+    order_map: ManagedStringMap<i32>,
     layer_seq: i32,
     anon_seq: i32,
     decl_seq: i32,
 }
 
 struct RwScopedLayerGroup {
-    decls: std.ArrayListUnmanaged(RwScopedDecl),
+    decls: ManagedVec<RwScopedDecl>,
     ls: RwScopedLayerState,
 }
 
@@ -8416,7 +8443,7 @@ fn rwRegisterScopedLayerPath(alloc: std.mem.Allocator, ls: *RwScopedLayerState, 
         if (seg.len > 0) {
             acc = if (acc.len > 0) rwJoin3(alloc, acc, ".", seg) else seg;
             if (!ls.order_map.contains(acc)) {
-                ls.order_map.put(alloc, acc, ls.layer_seq) catch {};
+                ls.order_map.put(acc, ls.layer_seq) catch {};
                 ls.layer_seq += 1;
             }
         }
@@ -8468,7 +8495,7 @@ fn rwApplyScopedDeclsWithLayers(
 ) {
     if (decls.len == 0) return;
     const is_imp = std.mem.eql(u8, imp_mode, "important");
-    let sorted = alloc.dupe(RwScopedDecl, decls) catch return;
+    let sorted = unsafe { alloc.dupe(RwScopedDecl, decls) } catch return;
 
     // Insertion sort preserving order within same layer
     let i: usize = 1;
@@ -8517,11 +8544,11 @@ fn rwApplyScopedDeclsWithLayers(
 
 fn rwPushScopedLayer(alloc: std.mem.Allocator, ls: *RwScopedLayerState, layer_prefix: []const u8, raw_name: []const u8): []const u8 {
     const trimmed = rwTrim(raw_name);
-    const seg = if (trimmed.len > 0) trimmed else std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) catch "__anon";
+    const seg = if (trimmed.len > 0) trimmed else unsafe { std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) } catch "__anon";
     if (trimmed.len == 0) ls.anon_seq += 1;
     const fp = if (layer_prefix.len > 0) rwJoin3(alloc, layer_prefix, ".", seg) else seg;
     const res = rwRegisterScopedLayerPath(alloc, ls, fp);
-    return alloc.dupe(u8, res) catch "";
+    return unsafe { alloc.dupe(u8, res) } catch "";
 }
 
 fn rwParentSelNeedsIsWrap(parent_sel: []const u8): bool {
@@ -8554,30 +8581,32 @@ fn rwExpandNestedSel(alloc: std.mem.Allocator, raw_sel: []const u8, parent_sel: 
     const needs_is = rwParentSelNeedsIsWrap(parent_sel);
     if (std.mem.indexOfScalar(u8, raw_sel, '&') == null) {
         if (needs_is) {
-            let out: std.ArrayListUnmanaged(u8) = .empty;
-            out.appendSlice(alloc, ":is(") catch {};
-            out.appendSlice(alloc, parent_sel) catch {};
-            out.appendSlice(alloc, ") ") catch {};
-            out.appendSlice(alloc, raw_sel) catch {};
-            return out.items;
+            let out = OwnedBytes.init(alloc);
+            out.appendSlice(":is(") catch {};
+            out.appendSlice(parent_sel) catch {};
+            out.appendSlice(") ") catch {};
+            out.appendSlice(raw_sel) catch {};
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
         }
         return rwJoin3(alloc, parent_sel, " ", raw_sel);
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     for (ch of raw_sel) {
         if (ch == '&') {
             if (needs_is) {
-                out.appendSlice(alloc, ":is(") catch {};
-                out.appendSlice(alloc, parent_sel) catch {};
-                out.append(alloc, ')') catch {};
+                out.appendSlice(":is(") catch {};
+                out.appendSlice(parent_sel) catch {};
+                out.appendByte(')') catch {};
             } else {
-                out.appendSlice(alloc, parent_sel) catch {};
+                out.appendSlice(parent_sel) catch {};
             }
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return "";
+    return owned;
 }
 
 fn rwVisitScopedRules(
@@ -8595,7 +8624,7 @@ fn rwVisitScopedRules(
     require_host_pseudo: bool,
     ls: *RwScopedLayerState,
     layer_prefix: []const u8,
-    out_decls: *std.ArrayListUnmanaged(RwScopedDecl),
+    out_decls: *ManagedVec<RwScopedDecl>,
 ) {
     rwVisitScopedRulesNested(ctx, global_obj, alloc, parse_fn, rules_arr, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, layer_prefix, "", out_decls);
 }
@@ -8616,7 +8645,7 @@ fn rwVisitScopedRulesNested(
     ls: *RwScopedLayerState,
     layer_prefix: []const u8,
     parent_sel: []const u8,
-    out_decls: *std.ArrayListUnmanaged(RwScopedDecl),
+    out_decls: *ManagedVec<RwScopedDecl>,
 ) {
     if (!rwIsValidObj(rules_arr)) return;
     const len = rwGetArrayLen(ctx, rules_arr);
@@ -8649,25 +8678,25 @@ fn rwVisitScopedRulesNested(
         if (!rwStartsWith(st_text, "@")) {
             let sels = rwSplitSelectorsTopLevel(alloc, st_text);
             let matched_this = false;
-            let expanded_buf: std.ArrayListUnmanaged(u8) = .empty;
+            let expanded_buf = OwnedBytes.init(alloc);
             const need_nested = std.mem.indexOfScalar(u8, decl_text, '{') != null;
             for (raw_sel of sels.items) {
                 const sel = if (parent_sel.len > 0) rwExpandNestedSel(alloc, raw_sel, parent_sel) else raw_sel;
                 if (need_nested) {
-                    if (expanded_buf.items.len > 0) expanded_buf.appendSlice(alloc, ", ") catch {};
-                    expanded_buf.appendSlice(alloc, sel) catch {};
+                    if (expanded_buf.items.len > 0) expanded_buf.appendSlice(", ") catch {};
+                    expanded_buf.appendSlice(sel) catch {};
                 }
                 if (matched_this) continue;
                 if (kind == 0) {
                     if (rwIndexOf(sel, ":host") != null && rwMatchOwnHostSel(ctx, global_obj, alloc, element, normalized_pseudo, sel)) {
-                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        out_decls.push(RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
                         matched_this = true;
                         if (!need_nested) break;
                     }
                 } else if (kind == 1) {
                     if (rwIndexOfIgnoreCase(sel, "::slotted(") != null && rwMatchSlottedSelector(ctx, global_obj, alloc, element, normalized_pseudo, sel, slot_or_host)) {
-                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        out_decls.push(RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
                         matched_this = true;
                         if (!need_nested) break;
@@ -8688,20 +8717,20 @@ fn rwVisitScopedRulesNested(
                                 has_prev_layer_snap: false,
                                 prev_rule_snap: jsUndefined(),
                                 has_prev_rule_snap: false,
-                                custom_raw: .empty,
-                                resolved_custom: .empty,
-                                cycled_custom: .empty,
-                                visiting_set: .empty,
-                                visiting_stack: .empty,
+                                custom_raw: ManagedStringMap<[]const u8>.init(alloc),
+                                resolved_custom: ManagedStringMap<[]const u8>.init(alloc),
+                                cycled_custom: ManagedStringMap<u8>.init(alloc),
+                                visiting_set: ManagedStringMap<u8>.init(alloc),
+                                visiting_stack: ManagedVec<[]const u8>.init(alloc),
                                 track_visited: false,
-                                visited_custom_for_prop: .empty,
-                                attr_tainted_custom: .empty,
-                                font_rel_custom: .empty,
+                                visited_custom_for_prop: ManagedVec<VisitedCustomProp>.init(alloc),
+                                attr_tainted_custom: ManagedStringMap<u8>.init(alloc),
+                                font_rel_custom: ManagedStringMap<u8>.init(alloc),
                                 funcs_loaded: false,
-                                func_scopes: .empty,
-                                func_frames: .empty,
+                                func_scopes: ManagedVec<ManagedStringMap<RwCssFuncDef> >.init(alloc),
+                                func_frames: ManagedVec<RwFuncStackFrame>.init(alloc),
                                 func_frame_limit: null,
-                                active_funcs: .empty,
+                                active_funcs: ManagedStringMap<u8>.init(alloc),
                                 skip_own_shadow: true,
                                 cur_prop_name: "",
                                 cur_random_idx: 0,
@@ -8709,16 +8738,16 @@ fn rwVisitScopedRulesNested(
                                 random_in_func_typed: false,
                                 random_invoc_id: 0,
                             };
-                            let out_d: std.ArrayListUnmanaged(u8) = .empty;
+                            let out_d = OwnedBytes.init(alloc);
                             let di: usize = 0;
                             let d_in_q: u8 = 0;
                             while (di < decl_text.len) {
                                 const dch = decl_text[di];
                                 if (d_in_q != 0) {
-                                    out_d.append(alloc, dch) catch break;
+                                    out_d.appendByte(dch) catch break;
                                     if (dch == '\\' && di + 1 < decl_text.len) {
                                         di += 1;
-                                        out_d.append(alloc, decl_text[di]) catch break;
+                                        out_d.appendByte(decl_text[di]) catch break;
                                     } else if (dch == d_in_q) {
                                         d_in_q = 0;
                                     }
@@ -8727,7 +8756,7 @@ fn rwVisitScopedRulesNested(
                                 }
                                 if (dch == '"' || dch == '\'') {
                                     d_in_q = dch;
-                                    out_d.append(alloc, dch) catch break;
+                                    out_d.appendByte(dch) catch break;
                                     di += 1;
                                     continue;
                                 }
@@ -8751,7 +8780,7 @@ fn rwVisitScopedRulesNested(
                                         const a_inside = decl_text[di + 5 .. dj - 1];
                                         let a_tainted = false;
                                         if (a_res := rwEvalAttrFn(&host_st, a_inside, 0, &a_tainted)) {
-                                            out_d.appendSlice(alloc, a_res) catch break;
+                                            out_d.appendSlice(a_res) catch break;
                                             di = dj;
                                             continue;
                                         }
@@ -8780,19 +8809,19 @@ fn rwVisitScopedRulesNested(
                                             const f_inside = decl_text[fk + 1 .. dj - 1];
                                             let f_tainted = false;
                                             if (f_res := rwEvalDashedFunction(&host_st, fn_name, f_inside, 0, &f_tainted)) {
-                                                out_d.appendSlice(alloc, f_res) catch break;
+                                                out_d.appendSlice(f_res) catch break;
                                                 di = dj;
                                                 continue;
                                             }
                                         }
                                     }
                                 }
-                                out_d.append(alloc, dch) catch break;
+                                out_d.appendByte(dch) catch break;
                                 di += 1;
                             }
                             if (out_d.items.len > 0) resolved_decl = out_d.items;
                         }
-                        out_decls.append(alloc, RwScopedDecl{ decl: resolved_decl, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        out_decls.push(RwScopedDecl{ decl: resolved_decl, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
                         matched_this = true;
                         if (!need_nested) break;
@@ -8821,7 +8850,7 @@ fn rwVisitScopedRulesNested(
                 if (!rwEvaluateSupportsCondition(ctx, global_obj, rwTrim(st_text[9..]))) continue;
             } else if (rwStartsWithIgnoreCase(st_text, "@layer") && (st_text.len == 6 || !rwIsIdentChar(st_text[6]))) {
                 const trimmed_nm = rwTrim(after_at);
-                const seg = if (trimmed_nm.len > 0) trimmed_nm else std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) catch "__anon";
+                const seg = if (trimmed_nm.len > 0) trimmed_nm else unsafe { std.fmt.allocPrint(alloc, "__anon_{d}", .{ls.anon_seq}) } catch "__anon";
                 if (trimmed_nm.len == 0) ls.anon_seq += 1;
                 next_layer = if (layer_prefix.len > 0) rwJoin3(alloc, layer_prefix, ".", seg) else seg;
                 * = rwRegisterScopedLayerPath(alloc, ls, next_layer);
@@ -8990,7 +9019,7 @@ fn collectElementOwnDeclarationsImpl(
         if (alen > 0) {
             const seen_ad = rwNewJsSet(ctx, global_obj, null);
             defer JS_FreeValue(ctx, seen_ad);
-            let dedup_ad: std.ArrayListUnmanaged(JSValue) = .empty;
+            let dedup_ad = ManagedVec<JSValue>.init(alloc);
             let ai: i64 = @as(i64, alen) - 1;
             while (ai >= 0) : (ai -= 1) {
                 const sh = JS_GetPropertyUint32(ctx, adopted, @intCast(ai));
@@ -8999,7 +9028,7 @@ fn collectElementOwnDeclarationsImpl(
                     continue;
                 }
                 rwSetAdd(ctx, seen_ad, sh);
-                dedup_ad.append(alloc, sh) catch { JS_FreeValue(ctx, sh); };
+                dedup_ad.push(sh) catch { JS_FreeValue(ctx, sh); };
             }
             let di: i64 = @as(i64, dedup_ad.items.len) - 1;
             while (di >= 0) : (di -= 1) {
@@ -9022,8 +9051,8 @@ fn collectElementOwnDeclarationsImpl(
     defer JS_FreeValue(ctx, parse_fn);
     const has_parse_fn = JS_IsFunction(ctx, parse_fn);
 
-    let slotted_imp_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
-    let host_imp_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
+    let slotted_imp_layers = ManagedVec<RwScopedLayerGroup>.init(alloc);
+    let host_imp_layers = ManagedVec<RwScopedLayerGroup>.init(alloc);
 
     const el_nt = rwGetIntProp(ctx, element, "nodeType", 0);
     if (rwIsValidObj(element) && el_nt == 1) {
@@ -9041,12 +9070,12 @@ fn collectElementOwnDeclarationsImpl(
                     rwClearEx(ctx);
                 } else {
                     defer JS_FreeValue(ctx, rules_host);
-                    let matched_host_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
-                    let host_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                    let matched_host_decls = ManagedVec<RwScopedDecl>.init(alloc);
+                    let host_ls = RwScopedLayerState{ order_map: ManagedStringMap<i32>.init(alloc), layer_seq: 0, anon_seq: 0, decl_seq: 0 };
                     rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules_host, 0, element, normalized_pseudo, jsNull(), jsNull(), jsNull(), false, &host_ls, "", &matched_host_decls);
                     if (matched_host_decls.items.len > 0) {
                         rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &host_ls, matched_host_decls.items, "normal");
-                        host_imp_layers.append(alloc, RwScopedLayerGroup{ decls: matched_host_decls, ls: host_ls }) catch {};
+                        host_imp_layers.push(RwScopedLayerGroup{ decls: matched_host_decls, ls: host_ls }) catch {};
                     }
                 }
             }
@@ -9058,7 +9087,7 @@ fn collectElementOwnDeclarationsImpl(
         defer JS_FreeValue(ctx, get_slot_fn);
         const has_get_slot = JS_IsFunction(ctx, get_slot_fn);
 
-        let slot_chain: std.ArrayListUnmanaged(JSValue) = .empty;
+        let slot_chain = ManagedVec<JSValue>.init(alloc);
         defer {
             for (sl of slot_chain.items) JS_FreeValue(ctx, sl);
         }
@@ -9076,7 +9105,7 @@ fn collectElementOwnDeclarationsImpl(
 
         while (rwIsValidObj(cur_slot) && !rwSetHas(ctx, seen_slots, cur_slot)) {
             rwSetAdd(ctx, seen_slots, cur_slot);
-            slot_chain.append(alloc, cur_slot) catch { JS_FreeValue(ctx, cur_slot); break; };
+            slot_chain.push(cur_slot) catch { JS_FreeValue(ctx, cur_slot); break; };
             if (has_get_slot) {
                 let args: [2]JSValue = [cur_slot, jsBool(true)];
                 cur_slot = JS_Call(ctx, get_slot_fn, global_obj, 2, unsafe { @ptrCast(&args[0]) });
@@ -9107,12 +9136,12 @@ fn collectElementOwnDeclarationsImpl(
                     continue;
                 }
                 defer JS_FreeValue(ctx, rules);
-                let matched_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
-                let slot_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                let matched_decls = ManagedVec<RwScopedDecl>.init(alloc);
+                let slot_ls = RwScopedLayerState{ order_map: ManagedStringMap<i32>.init(alloc), layer_seq: 0, anon_seq: 0, decl_seq: 0 };
                 rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 1, element, normalized_pseudo, sl, sl_scope, jsNull(), false, &slot_ls, "", &matched_decls);
                 if (matched_decls.items.len > 0) {
                     rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &slot_ls, matched_decls.items, "normal");
-                    slotted_imp_layers.insert(alloc, 0, RwScopedLayerGroup{ decls: matched_decls, ls: slot_ls }) catch {};
+                    slotted_imp_layers.insert(0, RwScopedLayerGroup{ decls: matched_decls, ls: slot_ls }) catch {};
                 }
             }
         }
@@ -9138,7 +9167,7 @@ fn collectElementOwnDeclarationsImpl(
                 if (pi > pstart) rwSetAddStr(ctx, exposed_parts, raw_part_attr[pstart..pi]);
             }
             let cur_host = el_root_host;
-            let outer_layers: std.ArrayListUnmanaged(RwScopedLayerGroup) = .empty;
+            let outer_layers = ManagedVec<RwScopedLayerGroup>.init(alloc);
 
             while (rwIsValidObj(cur_host) && rwGetIntProp(ctx, exposed_parts, "size", 0) > 0) {
                 let cur_scope = rwGetRootNode(ctx, cur_host);
@@ -9162,11 +9191,11 @@ fn collectElementOwnDeclarationsImpl(
                             rwClearEx(ctx);
                         } else {
                             defer JS_FreeValue(ctx, rules);
-                            let matched_decls: std.ArrayListUnmanaged(RwScopedDecl) = .empty;
-                            let part_ls = RwScopedLayerState{ order_map: .empty, layer_seq: 0, anon_seq: 0, decl_seq: 0 };
+                            let matched_decls = ManagedVec<RwScopedDecl>.init(alloc);
+                            let part_ls = RwScopedLayerState{ order_map: ManagedStringMap<i32>.init(alloc), layer_seq: 0, anon_seq: 0, decl_seq: 0 };
                             rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, rules, 2, element, normalized_pseudo, cur_host, cur_scope, exposed_parts, false, &part_ls, "", &matched_decls);
                             if (matched_decls.items.len > 0) {
-                                outer_layers.append(alloc, RwScopedLayerGroup{ decls: matched_decls, ls: part_ls }) catch {};
+                                outer_layers.push(RwScopedLayerGroup{ decls: matched_decls, ls: part_ls }) catch {};
                             }
                         }
                     }
@@ -9295,7 +9324,7 @@ fn collectElementOwnDeclarationsImpl(
     rwCollectFontRelCustomProps(ctx, global_obj, alloc, element, sheet_texts, normalized_pseudo, target_map);
 }
 
-fn rwScanDeclsForFontRelCustomProps(alloc: std.mem.Allocator, decl_text: []const u8, out_map: *std.StringHashMapUnmanaged(bool)) {
+fn rwScanDeclsForFontRelCustomProps(alloc: std.mem.Allocator, decl_text: []const u8, out_map: *ManagedStringMap<bool>) {
     let i: usize = 0;
     let d_start: usize = 0;
     let p_depth: i32 = 0;
@@ -9331,7 +9360,7 @@ fn rwScanDeclsForFontRelCustomProps(alloc: std.mem.Allocator, decl_text: []const
                     if (rwEndsWithIgnoreCase(val_s, "!important")) {
                         val_s = rwTrim(val_s[0 .. val_s.len - 10]);
                     }
-                    out_map.put(alloc, prop_name, rwHasFontRelativeUnit(val_s)) catch {};
+                    out_map.put(prop_name, rwHasFontRelativeUnit(val_s)) catch {};
                 }
             }
         }
@@ -9346,7 +9375,7 @@ fn rwScanRulesForFontRelCustomProps(
     element: JSValue,
     pseudo: []const u8,
     rules_arr: JSValue,
-    out_map: *std.StringHashMapUnmanaged(bool),
+    out_map: *ManagedStringMap<bool>,
 ) {
     if (!rwIsValidObj(rules_arr)) return;
     const len = rwGetArrayLen(ctx, rules_arr);
@@ -9409,7 +9438,7 @@ fn rwCollectFontRelCustomProps(
     const fs_s = rwToAllocStr(ctx, alloc, fs_v) ?? "";
     if (!rwHasVarOrEnvCall(fs_s)) return;
 
-    let font_rel_map: std.StringHashMapUnmanaged(bool) = .empty;
+    let font_rel_map = ManagedStringMap<bool>.init(alloc);
     const parse_fn = rwGetPropStr(ctx, global_obj, "splitStylesheetRules");
     defer JS_FreeValue(ctx, parse_fn);
     if (JS_IsFunction(ctx, parse_fn) && JS_IsArray(sheet_texts)) {
@@ -9442,10 +9471,11 @@ fn rwCollectFontRelCustomProps(
     if (font_rel_map.count() > 0) {
         const arr = JS_NewArray(ctx);
         let ai: u32 = 0;
-        let it = font_rel_map.iterator();
-        while (entry := it.next()) {
-            if (entry.value_ptr.*) {
-                const j_k = jsNewString(ctx, entry.key_ptr.*);
+        let fsi: usize = 0;
+        while (fsi < font_rel_map.slotCount()) : (fsi += 1) {
+            if (!font_rel_map.isOccupied(fsi)) continue;
+            if (font_rel_map.valueAt(fsi)) {
+                const j_k = jsNewString(ctx, font_rel_map.keyAt(fsi));
                 rwArrayPush(ctx, arr, &ai, j_k);
                 JS_FreeValue(ctx, j_k);
             }
@@ -9709,18 +9739,19 @@ fn rwResolveVarStringQuickLookup(
     alloc: std.mem.Allocator,
     v_name: []const u8,
     map: JSValue,
-    visited: *std.StringHashMapUnmanaged(u8),
+    visited: *ManagedStringMap<u8>,
 ): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
-    let nv: std.StringHashMapUnmanaged(u8) = .empty;
-    let it = visited.iterator();
-    while (ent := it.next()) {
-        nv.put(alloc, ent.key_ptr.*, 1) catch {};
+    let nv = ManagedStringMap<u8>.init(alloc);
+    let vsi: usize = 0;
+    while (vsi < visited.slotCount()) : (vsi += 1) {
+        if (!visited.isOccupied(vsi)) continue;
+        nv.put(visited.keyAt(vsi), 1) catch {};
     }
-    nv.put(alloc, v_name, 1) catch {};
+    nv.put(v_name, 1) catch {};
     const raw_v = rwMapGetStr(ctx, alloc, map, v_name) ?? "";
     const res = rwResolveVarStringQuick(ctx, alloc, raw_v, map, &nv);
-    return alloc.dupe(u8, res) catch raw_v;
+    return unsafe { alloc.dupe(u8, res) } catch raw_v;
 }
 
 fn rwResolveVarStringQuick(
@@ -9728,23 +9759,23 @@ fn rwResolveVarStringQuick(
     alloc: std.mem.Allocator,
     str: []const u8,
     map: JSValue,
-    visited: *std.StringHashMapUnmanaged(u8),
+    visited: *ManagedStringMap<u8>,
 ): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     let cur = str;
     let pass: i32 = 0;
     while (pass < 8 && rwIndexOf(cur, "var(") != null) : (pass += 1) {
-        let out: std.ArrayListUnmanaged(u8) = .empty;
+        let out = OwnedBytes.init(alloc);
         let i: usize = 0;
         let changed = false;
         while (i < cur.len) {
             const idx_opt = rwIndexOfFrom(cur, "var(", i);
             if (idx_opt == null) {
-                out.appendSlice(alloc, cur[i..]) catch return cur;
+                out.appendSlice(cur[i..]) catch return cur;
                 break;
             }
             const idx = idx_opt.?;
-            out.appendSlice(alloc, cur[i..idx]) catch return cur;
+            out.appendSlice(cur[i..idx]) catch return cur;
             let depth: i32 = 1;
             let j: usize = idx + 4;
             let comma_idx: usize? = null;
@@ -9760,7 +9791,7 @@ fn rwResolveVarStringQuick(
                 j += 1;
             }
             if (depth != 0) {
-                out.appendSlice(alloc, cur[idx..]) catch return cur;
+                out.appendSlice(cur[idx..]) catch return cur;
                 break;
             }
             const v_name = rwTrim(cur[idx + 4 .. (comma_idx ?? j)]);
@@ -9772,10 +9803,10 @@ fn rwResolveVarStringQuick(
                 rep = rwResolveVarStringQuick(ctx, alloc, fb.?, map, visited);
             }
             if (r_s := rep) {
-                out.appendSlice(alloc, r_s) catch return cur;
+                out.appendSlice(r_s) catch return cur;
                 changed = true;
             } else {
-                out.appendSlice(alloc, cur[idx .. j + 1]) catch return cur;
+                out.appendSlice(cur[idx .. j + 1]) catch return cur;
             }
             i = j + 1;
         }
@@ -9808,13 +9839,13 @@ fn collectRawComputedMapReadonlyImpl(ctx: *JSContext, global_obj: JSValue, alloc
 }
 
 fn rwFormatPxStr(alloc: std.mem.Allocator, raw_v: f64): ([]const u8)? {
-    if (@abs(raw_v) < 1e-7) return alloc.dupe(u8, "0px") catch null;
+    if (@abs(raw_v) < 1e-7) return unsafe { alloc.dupe(u8, "0px") } catch null;
     const rounded = @round(raw_v);
     let buf: [64]u8 = [0; 64];
     if (@abs(raw_v - rounded) < 1e-6) {
         const iv: i64 = @intFromFloat(rounded);
         const s = std.fmt.bufPrint(&buf, "{d}px", .{iv}) catch return null;
-        return alloc.dupe(u8, s) catch null;
+        return unsafe { alloc.dupe(u8, s) } catch null;
     }
     const scaled = @round(raw_v * 1000000.0) / 1000000.0;
     const s = std.fmt.bufPrint(&buf, "{d:.6}", .{scaled}) catch return null;
@@ -9823,7 +9854,7 @@ fn rwFormatPxStr(alloc: std.mem.Allocator, raw_v: f64): ([]const u8)? {
         while (end > 0 && s[end - 1] == '0') : (end -= 1) {}
         if (end > 0 && s[end - 1] == '.') end -= 1;
     }
-    return std.fmt.allocPrint(alloc, "{s}px", .{s[0..end]}) catch null;
+    return unsafe { std.fmt.allocPrint(alloc, "{s}px", .{s[0..end]}) } catch null;
 }
 
 fn rwApplyAttrUaDefaults(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, el_tag_ua: []const u8, map: JSValue) {
@@ -10089,7 +10120,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     let hit_base_cache = false;
 
     if (can_use_full_cache || can_use_raw_cache) {
-        let sk_buf: std.ArrayListUnmanaged(u8) = .empty;
+        let sk_buf = OwnedBytes.init(alloc);
         let si: u32 = 0;
         while (si < sn_len) : (si += 1) {
             const sn = JS_GetPropertyUint32(ctx, style_nodes, si);
@@ -10128,11 +10159,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 * = JS_SetPropertyStr(ctx, sn, "_cachedHashText", jsNewString(ctx, t));
                 * = JS_SetPropertyStr(ctx, sn, "_cachedHashVal", jsFloat(@floatFromInt(h)));
             }
-            const len_str = std.fmt.allocPrint(alloc, "{d}", .{t.len}) catch "0";
-            sk_buf.appendSlice(alloc, len_str) catch {};
-            sk_buf.append(alloc, ':') catch {};
-            sk_buf.appendSlice(alloc, rwU32ToBase36(alloc, h)) catch {};
-            sk_buf.append(alloc, '|') catch {};
+            const len_str = unsafe { std.fmt.allocPrint(alloc, "{d}", .{t.len}) } catch "0";
+            sk_buf.appendSlice(len_str) catch {};
+            sk_buf.appendByte(':') catch {};
+            sk_buf.appendSlice(rwU32ToBase36(alloc, h)) catch {};
+            sk_buf.appendByte('|') catch {};
         }
         sheet_key = sk_buf.items;
 
@@ -10243,7 +10274,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         }
     }
 
-    let ancestors: std.ArrayListUnmanaged(JSValue) = .empty;
+    let ancestors = ManagedVec<JSValue>.init(alloc);
     defer {
         for (anc of ancestors.items) JS_FreeValue(ctx, anc);
     }
@@ -10253,7 +10284,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         let anc_cur = if (rwIsValidObj(p)) JS_DupValue(ctx, p) else jsNull();
         let has_details_anc = false;
         while (rwIsValidObj(anc_cur) && rwGetIntProp(ctx, anc_cur, "nodeType", 0) == 1) {
-            ancestors.append(alloc, anc_cur) catch { JS_FreeValue(ctx, anc_cur); break; };
+            ancestors.push(anc_cur) catch { JS_FreeValue(ctx, anc_cur); break; };
             if (!has_details_anc && std.mem.eql(u8, rwGetTagLower(ctx, alloc, anc_cur), "details")) {
                 has_details_anc = true;
             }
@@ -10467,7 +10498,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 let bi: u32 = 0;
                 while (bi < blen) : (bi += 1) {
                     const av = JS_GetPropertyUint32(ctx, b_anc, bi);
-                    ancestors.append(alloc, av) catch { JS_FreeValue(ctx, av); };
+                    ancestors.push(av) catch { JS_FreeValue(ctx, av); };
                 }
             }
         }
@@ -10662,8 +10693,8 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         if (av.tag == JS_TAG_STRING) {
             const av_s = rwToAllocStr(ctx, alloc, av) ?? "";
             if (rwIndexOf(av_s, "var(") != null) {
-                let vis: std.StringHashMapUnmanaged(u8) = .empty;
-                vis.put(alloc, anim_k, 1) catch {};
+                let vis = ManagedStringMap<u8>.init(alloc);
+                vis.put(anim_k, 1) catch {};
                 const res = rwResolveVarStringQuick(ctx, alloc, av_s, computed_map, &vis);
                 rwMapSetStr(ctx, computed_map, anim_k, res);
             }
@@ -10984,7 +11015,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         const c_raw = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "content") ?? "");
         const split_fn = rwGetPropStr(ctx, global_obj, "__capsurf_splitCssTokens");
         defer JS_FreeValue(ctx, split_fn);
-        let out_content: std.ArrayListUnmanaged(u8) = .empty;
+        let out_content = OwnedBytes.init(alloc);
         if (JS_IsFunction(ctx, split_fn)) {
             const j_cr = jsNewString(ctx, c_raw);
             let args: [1]JSValue = [j_cr];
@@ -10995,11 +11026,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 const tlen = rwGetArrayLen(ctx, toks);
                 let ti: u32 = 0;
                 while (ti < tlen) : (ti += 1) {
-                    if (ti > 0) out_content.append(alloc, ' ') catch {};
+                    if (ti > 0) out_content.appendByte(' ') catch {};
                     const tv = JS_GetPropertyUint32(ctx, toks, ti);
                     const ts = rwToStringOrEmpty(ctx, alloc, tv);
                     JS_FreeValue(ctx, tv);
-                    out_content.appendSlice(alloc, rwDecodeCssStringToken(alloc, ts)) catch {};
+                    out_content.appendSlice(rwDecodeCssStringToken(alloc, ts)) catch {};
                 }
                 rwMapSetStr(ctx, computed_map, "content", out_content.items);
             } else {

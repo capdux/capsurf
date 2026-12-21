@@ -2,6 +2,7 @@
 // Thin adapter bridging CapSurf's Arena DOM (Document) to cap:css/stylo (ElementView & StyleResolver)
 // Zero anyopaque, Pure CP
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { MediaQueryList, MediaEnv, MediaType } from "cap:css";
 import * as stylo from "cap:css/stylo";
@@ -161,13 +162,14 @@ pub fn resolveDocumentStyles(
     vh: f32,
 ): ([]stylo.ComputedValues)! {
     const node_count = doc.nodes.items.len;
-    let out_styles = alloc.alloc(stylo.ComputedValues, node_count)?;
-    errdefer alloc.free(out_styles);
+    let out_styles_vec = ManagedVec<stylo.ComputedValues>.init(alloc);
+    out_styles_vec.reserve(node_count)?;
 
     let i: usize = 0;
     while (i < node_count) : (i += 1) {
-        out_styles[i] = stylo.ComputedValues.initial();
+        out_styles_vec.push(stylo.ComputedValues.initial())?;
     }
+    let out_styles = out_styles_vec.asMutSlice();
 
     let resolver: stylo.StyleResolver = stylo.StyleResolver.init(alloc)?;
     defer resolver.deinit();
@@ -176,8 +178,7 @@ pub fn resolveDocumentStyles(
     resolver.addStylesheet(UA_DEFAULT_CSS, .UserAgent)?;
 
     // 2. Collect all <style> elements in document order
-    let style_buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer style_buf.deinit(alloc);
+    let style_buf = OwnedBytes.init(alloc);
 
     let ni: usize = 1;
     while (ni < node_count) : (ni += 1) {
@@ -201,12 +202,12 @@ pub fn resolveDocumentStyles(
             while (child != NULL_NODE && @as(usize, child) < node_count) {
                 const cn = doc.nodes.items[@as(usize, child)];
                 if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                    style_buf.appendSlice(alloc, cn.text_content)?;
+                    style_buf.appendSlice(cn.text_content)?;
                 }
                 child = cn.next_sibling;
             }
-            if (style_buf.items.len > 0) {
-                resolver.addStylesheet(style_buf.items, .Author)?;
+            if (style_buf.asSlice().len > 0) {
+                resolver.addStylesheet(style_buf.asSlice(), .Author)?;
             }
         }
     }
@@ -235,5 +236,5 @@ pub fn resolveDocumentStyles(
         resolver.resolveSubtree(&view, root, &ctx, out_styles)?;
     }
 
-    return out_styles;
+    return out_styles_vec.toOwnedSlice()?;
 }

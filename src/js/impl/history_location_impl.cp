@@ -1,6 +1,8 @@
 // src/js/impl/history_location_impl.cp
 // Native CP implementation for History & Location
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -90,29 +92,33 @@ struct NavState {
     document_referrer: []u8;
     refetch_on_pushstate: bool;
     scroll_restoration: u8; // 0 = "auto", 1 = "manual"
-    history_stack: std.ArrayListUnmanaged(HistoryEntry);
+    history_stack: ManagedVec<HistoryEntry>;
     history_idx: usize;
 }
 
 fn dupBytes(s: []const u8): []u8 {
-    const alloc = std.heap.c_allocator;
-    const buf = alloc.alloc(u8, s.len) catch {
+    let ob = OwnedBytes.fromSlice(std.heap.c_allocator, s) catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
-    if (s.len > 0) @memcpy(buf, s);
-    return buf;
+    defer ob.deinit();
+    return ob.toOwnedSlice() catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
 }
 
 fn freeBytes(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        // Frees heap string slice owned by NavState / HistoryEntry.
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
 fn createNavState(): (*NavState)? {
     const alloc = std.heap.c_allocator;
-    let nav = alloc.create(NavState) catch return null;
+    // QuickJS opaque state object released by GC finalizer (`releaseNavState`).
+    let nav = unsafe { alloc.create(NavState) } catch return null;
     nav.* = NavState {
         ref_count: 0,
         current_href: dupBytes("about:blank"),
@@ -120,10 +126,10 @@ fn createNavState(): (*NavState)? {
         document_referrer: dupBytes(""),
         refetch_on_pushstate: false,
         scroll_restoration: 0,
-        history_stack: std.ArrayListUnmanaged(HistoryEntry).empty,
+        history_stack: ManagedVec<HistoryEntry>.init(alloc),
         history_idx: 0,
     };
-    nav.history_stack.append(alloc, HistoryEntry {
+    nav.history_stack.push(HistoryEntry {
         state: jsNull(),
         url: dupBytes("about:blank"),
     }) catch {};
@@ -139,16 +145,16 @@ fn releaseNavState(rt: *JSRuntime, nav: *NavState) {
         nav.ref_count -= 1;
         return;
     }
-    const alloc = std.heap.c_allocator;
     for (entry of nav.history_stack.items) {
         JS_FreeValueRT(rt, entry.state);
         freeBytes(entry.url);
     }
-    nav.history_stack.deinit(alloc);
+    nav.history_stack.deinit();
     freeBytes(nav.current_href);
     freeBytes(nav.committed_doc_url);
     freeBytes(nav.document_referrer);
-    alloc.destroy(nav);
+    // QuickJS opaque state object freed when ref_count reaches 0.
+    unsafe { std.heap.c_allocator.destroy(nav); }
 }
 
 fn hlClearException(ctx: *JSContext, val: JSValue): JSValue {
@@ -267,8 +273,7 @@ fn hlNewUrlObject(ctx: *JSContext, global: JSValue, input: []const u8, base: ([]
     return JS_CallConstructor(ctx, url_ctor, 1, unsafe { @ptrCast(&arg) });
 }
 
-fn hlGetUrlPropSlice(ctx: *JSContext, url_obj: JSValue, prop: [*:0]const u8, out_buf: *std.ArrayListUnmanaged(u8)): bool {
-    const alloc = std.heap.c_allocator;
+fn hlGetUrlPropSlice(ctx: *JSContext, url_obj: JSValue, prop: [*:0]const u8, out_buf: *OwnedBytes): bool {
     const val = hlGetPropStr(ctx, url_obj, prop);
     if (jsIsException(val)) {
         * = hlClearException(ctx, val);
@@ -282,7 +287,7 @@ fn hlGetUrlPropSlice(ctx: *JSContext, url_obj: JSValue, prop: [*:0]const u8, out
     defer JS_FreeCString(ctx, cstr);
 
     out_buf.clearRetainingCapacity();
-    out_buf.appendSlice(alloc, unsafe { cstr.?[0..len] }) catch return false;
+    out_buf.appendSlice(unsafe { cstr.?[0..len] }) catch return false;
     return true;
 }
 
@@ -368,7 +373,7 @@ fn hlPushHistoryEntry(ctx: *JSContext, nav: *NavState, state_val: JSValue, url: 
         JS_FreeValue(ctx, last.state);
         freeBytes(last.url);
     }
-    nav.history_stack.append(alloc, HistoryEntry {
+    nav.history_stack.push(HistoryEntry {
         state: JS_DupValue(ctx, state_val),
         url: dupBytes(url),
     }) catch {};
@@ -579,24 +584,24 @@ fn hlHexDigit(c: u8): u8? {
 }
 
 fn hlPercentDecode(alloc: std.mem.Allocator, input: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < input.len) {
         if (input[i] == '%' && i + 2 < input.len) {
             if (hi := hlHexDigit(input[i + 1])) {
                 if (lo := hlHexDigit(input[i + 2])) {
-                    out.append(alloc, (hi << 4) | lo) catch {};
+                    out.appendByte((hi << 4) | lo) catch {};
                     i += 3;
                     continue;
                 }
             }
         }
-        out.append(alloc, input[i]) catch {};
+        out.appendByte(input[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, input) catch {
-        let empty: [0]u8 = [];
-        return empty[0..0];
+    return out.toOwnedSlice() catch {
+        return dupBytes(input);
     };
 }
 
@@ -622,7 +627,7 @@ fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8) {
 
     const alloc = std.heap.c_allocator;
     const decoded = hlPercentDecode(alloc, raw_frag);
-    defer if (decoded.len > 0) alloc.free(decoded);
+    defer freeBytes(decoded);
 
     // 1. Search document tree (light DOM only) for element with matching ID.
     let target = jsNull();
@@ -751,10 +756,11 @@ fn hlScheduleJsUrl(ctx: *JSContext, global: JSValue, code: []const u8) {
         return;
     }
     const alloc = std.heap.c_allocator;
-    let code_z = alloc.allocSentinel(u8, code.len, 0) catch return;
-    defer alloc.free(code_z);
-    if (code.len > 0) @memcpy(code_z[0..code.len], code);
-    const ev_res = JS_Eval(ctx, code_z.ptr, code.len, "<javascript-url>", 0);
+    let code_z = OwnedBytes.init(alloc);
+    defer code_z.deinit();
+    code_z.appendSlice(code) catch return;
+    code_z.appendByte(0) catch return;
+    const ev_res = JS_Eval(ctx, code_z.items.ptr, code.len, "<javascript-url>", 0);
     * = hlClearException(ctx, ev_res);
     if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
 }
@@ -772,8 +778,8 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     defer JS_FreeCString(ctx, tcstr);
     const target_str = unsafe { tcstr.?[0..tlen] };
 
-    let target_url_buf = std.ArrayListUnmanaged(u8).empty;
-    defer target_url_buf.deinit(alloc);
+    let target_url_buf = OwnedBytes.init(alloc);
+    defer target_url_buf.deinit();
     const resolved_obj = hlNewUrlObject(ctx, global, target_str, nav.current_href);
     if (jsIsException(resolved_obj)) {
         * = hlClearException(ctx, resolved_obj);
@@ -791,30 +797,30 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             raw_code = raw_code[0..hash_idx];
         }
         const decoded = hlPercentDecode(alloc, raw_code);
-        defer alloc.free(decoded);
+        defer freeBytes(decoded);
         hlScheduleJsUrl(ctx, global, decoded);
         return jsUndefined();
     }
 
     const same_doc = std.mem.eql(u8, hlSplitBeforeHash(target_url), hlSplitBeforeHash(nav.current_href));
 
-    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_host_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_hostname_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_host_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_hostname_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_origin_buf = OwnedBytes.init(alloc);
+    let cur_proto_buf = OwnedBytes.init(alloc);
+    let cur_host_buf = OwnedBytes.init(alloc);
+    let cur_hostname_buf = OwnedBytes.init(alloc);
+    let tgt_origin_buf = OwnedBytes.init(alloc);
+    let tgt_proto_buf = OwnedBytes.init(alloc);
+    let tgt_host_buf = OwnedBytes.init(alloc);
+    let tgt_hostname_buf = OwnedBytes.init(alloc);
     defer {
-        cur_origin_buf.deinit(alloc);
-        cur_proto_buf.deinit(alloc);
-        cur_host_buf.deinit(alloc);
-        cur_hostname_buf.deinit(alloc);
-        tgt_origin_buf.deinit(alloc);
-        tgt_proto_buf.deinit(alloc);
-        tgt_host_buf.deinit(alloc);
-        tgt_hostname_buf.deinit(alloc);
+        cur_origin_buf.deinit();
+        cur_proto_buf.deinit();
+        cur_host_buf.deinit();
+        cur_hostname_buf.deinit();
+        tgt_origin_buf.deinit();
+        tgt_proto_buf.deinit();
+        tgt_host_buf.deinit();
+        tgt_hostname_buf.deinit();
     }
 
     let parsed_both = false;
@@ -1151,25 +1157,25 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
 
     const alloc = std.heap.c_allocator;
     const base = hlSplitBeforeHash(nav.current_href);
-    let new_buf = std.ArrayListUnmanaged(u8).empty;
-    defer new_buf.deinit(alloc);
-    new_buf.appendSlice(alloc, base) catch return jsUndefined();
+    let new_buf = OwnedBytes.init(alloc);
+    defer new_buf.deinit();
+    new_buf.appendSlice(base) catch return jsUndefined();
     if (h.len == 0 || h[0] != '#') {
-        new_buf.append(alloc, '#') catch return jsUndefined();
+        new_buf.appendByte('#') catch return jsUndefined();
     }
     let hi: usize = 0;
     while (hi < h.len) {
         if (h[hi] == 0xED && hi + 2 < h.len && h[hi + 1] >= 0xA0 && h[hi + 1] <= 0xBF && h[hi + 2] >= 0x80 && h[hi + 2] <= 0xBF) {
             if (h[hi + 1] <= 0xAF && hi + 5 < h.len && h[hi + 3] == 0xED && h[hi + 4] >= 0xB0 && h[hi + 4] <= 0xBF && h[hi + 5] >= 0x80 && h[hi + 5] <= 0xBF) {
-                new_buf.appendSlice(alloc, h[hi .. hi + 6]) catch return jsUndefined();
+                new_buf.appendSlice(h[hi .. hi + 6]) catch return jsUndefined();
                 hi += 6;
                 continue;
             }
-            new_buf.appendSlice(alloc, "\xEF\xBF\xBD") catch return jsUndefined();
+            new_buf.appendSlice("\xEF\xBF\xBD") catch return jsUndefined();
             hi += 3;
             continue;
         }
-        new_buf.append(alloc, h[hi]) catch return jsUndefined();
+        new_buf.appendByte(h[hi]) catch return jsUndefined();
         hi += 1;
     }
 
@@ -1313,39 +1319,39 @@ fn hlHistoryGetNav(ctx: *JSContext, this_val: JSValue): (*NavState)? {
     return jsUndefined();
 }
 
-fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url: JSValue, method: []const u8, out_buf: *std.ArrayListUnmanaged(u8)): bool {
+fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url: JSValue, method: []const u8, out_buf: *OwnedBytes): bool {
     * = global;
     const alloc = std.heap.c_allocator;
     const base_str: []const u8 = if (nav.committed_doc_url.len > 0) nav.committed_doc_url else nav.current_href;
 
-    let cur_str_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_str_buf = OwnedBytes.init(alloc);
+    let cur_origin_buf = OwnedBytes.init(alloc);
+    let cur_proto_buf = OwnedBytes.init(alloc);
     defer {
-        cur_str_buf.deinit(alloc);
-        cur_origin_buf.deinit(alloc);
-        cur_proto_buf.deinit(alloc);
+        cur_str_buf.deinit();
+        cur_origin_buf.deinit();
+        cur_proto_buf.deinit();
     }
     const has_cur = urlExtractParts(alloc, base_str, null, &cur_str_buf, &cur_origin_buf, &cur_proto_buf, null, null, null);
 
     if (jsIsUndefined(raw_url) || jsIsNull(raw_url)) {
         if (nav.history_idx < nav.history_stack.items.len) {
-            out_buf.appendSlice(alloc, nav.history_stack.items[nav.history_idx].url) catch return false;
+            out_buf.appendSlice(nav.history_stack.items[nav.history_idx].url) catch return false;
             return true;
         }
         if (has_cur) {
-            out_buf.appendSlice(alloc, cur_str_buf.items) catch return false;
+            out_buf.appendSlice(cur_str_buf.items) catch return false;
             return true;
         }
         return true;
     }
 
     if (!has_cur) {
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
-        msg_buf.appendSlice(alloc, method) catch {};
-        msg_buf.appendSlice(alloc, "' on 'History': The current document URL is invalid.") catch {};
+        let msg_buf = OwnedBytes.init(alloc);
+        defer msg_buf.deinit();
+        msg_buf.appendSlice("Failed to execute '") catch {};
+        msg_buf.appendSlice(method) catch {};
+        msg_buf.appendSlice("' on 'History': The current document URL is invalid.") catch {};
         * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
         return false;
     }
@@ -1356,22 +1362,22 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
     defer JS_FreeCString(ctx, rcstr);
     const raw_s = unsafe { rcstr.?[0..rlen] };
 
-    let tgt_href_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
-    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_href_buf = OwnedBytes.init(alloc);
+    let tgt_origin_buf = OwnedBytes.init(alloc);
+    let tgt_proto_buf = OwnedBytes.init(alloc);
     defer {
-        tgt_href_buf.deinit(alloc);
-        tgt_origin_buf.deinit(alloc);
-        tgt_proto_buf.deinit(alloc);
+        tgt_href_buf.deinit();
+        tgt_origin_buf.deinit();
+        tgt_proto_buf.deinit();
     }
     if (!urlExtractParts(alloc, raw_s, cur_str_buf.items, &tgt_href_buf, &tgt_origin_buf, &tgt_proto_buf, null, null, null)) {
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
-        msg_buf.appendSlice(alloc, method) catch {};
-        msg_buf.appendSlice(alloc, "' on 'History': '") catch {};
-        msg_buf.appendSlice(alloc, raw_s) catch {};
-        msg_buf.appendSlice(alloc, "' could not be parsed as a URL.") catch {};
+        let msg_buf = OwnedBytes.init(alloc);
+        defer msg_buf.deinit();
+        msg_buf.appendSlice("Failed to execute '") catch {};
+        msg_buf.appendSlice(method) catch {};
+        msg_buf.appendSlice("' on 'History': '") catch {};
+        msg_buf.appendSlice(raw_s) catch {};
+        msg_buf.appendSlice("' could not be parsed as a URL.") catch {};
         * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
         return false;
     }
@@ -1383,33 +1389,33 @@ fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url
         if (!std.mem.eql(u8, cur_origin_buf.items, tgt_origin_buf.items) ||
             !std.mem.eql(u8, tgt_proto_buf.items, cur_proto_buf.items) ||
             !std.mem.eql(u8, tgt_base, cur_base)) {
-            let msg_buf = std.ArrayListUnmanaged(u8).empty;
-            defer msg_buf.deinit(alloc);
-            msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
-            msg_buf.appendSlice(alloc, method) catch {};
-            msg_buf.appendSlice(alloc, "' on 'History': A history state object cannot be created in an opaque-origin document with URL '") catch {};
-            msg_buf.appendSlice(alloc, tgt_href_buf.items) catch {};
-            msg_buf.appendSlice(alloc, "'.") catch {};
+            let msg_buf = OwnedBytes.init(alloc);
+            defer msg_buf.deinit();
+            msg_buf.appendSlice("Failed to execute '") catch {};
+            msg_buf.appendSlice(method) catch {};
+            msg_buf.appendSlice("' on 'History': A history state object cannot be created in an opaque-origin document with URL '") catch {};
+            msg_buf.appendSlice(tgt_href_buf.items) catch {};
+            msg_buf.appendSlice("'.") catch {};
             * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
             return false;
         }
     } else if (!std.mem.eql(u8, tgt_origin_buf.items, cur_origin_buf.items)) {
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
-        msg_buf.appendSlice(alloc, method) catch {};
-        msg_buf.appendSlice(alloc, "' on 'History': A history state object with URL '") catch {};
-        msg_buf.appendSlice(alloc, tgt_href_buf.items) catch {};
-        msg_buf.appendSlice(alloc, "' cannot be created in a document with origin '") catch {};
-        msg_buf.appendSlice(alloc, cur_origin_buf.items) catch {};
-        msg_buf.appendSlice(alloc, "' and URL '") catch {};
-        msg_buf.appendSlice(alloc, cur_str_buf.items) catch {};
-        msg_buf.appendSlice(alloc, "'.") catch {};
+        let msg_buf = OwnedBytes.init(alloc);
+        defer msg_buf.deinit();
+        msg_buf.appendSlice("Failed to execute '") catch {};
+        msg_buf.appendSlice(method) catch {};
+        msg_buf.appendSlice("' on 'History': A history state object with URL '") catch {};
+        msg_buf.appendSlice(tgt_href_buf.items) catch {};
+        msg_buf.appendSlice("' cannot be created in a document with origin '") catch {};
+        msg_buf.appendSlice(cur_origin_buf.items) catch {};
+        msg_buf.appendSlice("' and URL '") catch {};
+        msg_buf.appendSlice(cur_str_buf.items) catch {};
+        msg_buf.appendSlice("'.") catch {};
         * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
         return false;
     }
 
-    out_buf.appendSlice(alloc, tgt_href_buf.items) catch return false;
+    out_buf.appendSlice(tgt_href_buf.items) catch return false;
     return true;
 }
 
@@ -1417,19 +1423,19 @@ fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url
     * = ctx;
     * = global;
     const alloc = std.heap.c_allocator;
-    let f_orig = std.ArrayListUnmanaged(u8).empty;
-    let t_orig = std.ArrayListUnmanaged(u8).empty;
-    let f_path = std.ArrayListUnmanaged(u8).empty;
-    let t_path = std.ArrayListUnmanaged(u8).empty;
-    let f_srch = std.ArrayListUnmanaged(u8).empty;
-    let t_srch = std.ArrayListUnmanaged(u8).empty;
+    let f_orig = OwnedBytes.init(alloc);
+    let t_orig = OwnedBytes.init(alloc);
+    let f_path = OwnedBytes.init(alloc);
+    let t_path = OwnedBytes.init(alloc);
+    let f_srch = OwnedBytes.init(alloc);
+    let t_srch = OwnedBytes.init(alloc);
     defer {
-        f_orig.deinit(alloc);
-        t_orig.deinit(alloc);
-        f_path.deinit(alloc);
-        t_path.deinit(alloc);
-        f_srch.deinit(alloc);
-        t_srch.deinit(alloc);
+        f_orig.deinit();
+        t_orig.deinit();
+        f_path.deinit();
+        t_path.deinit();
+        f_srch.deinit();
+        t_srch.deinit();
     }
     if (!urlExtractParts(alloc, old_url, null, null, &f_orig, null, &f_path, &f_srch, null)) return false;
     if (!urlExtractParts(alloc, new_url, null, null, &t_orig, null, &t_path, &t_srch, null)) return false;
@@ -1451,8 +1457,8 @@ fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]con
     const raw_url = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const method_name: []const u8 = if (is_replace) "replaceState" else "pushState";
 
-    let target_buf = std.ArrayListUnmanaged(u8).empty;
-    defer target_buf.deinit(alloc);
+    let target_buf = OwnedBytes.init(alloc);
+    defer target_buf.deinit();
     if (!hlResolveHistoryUrl(ctx, global, nav, raw_url, method_name, &target_buf)) {
         return jsException();
     }
@@ -1654,7 +1660,7 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
         freeBytes(entry.url);
     }
     nav.history_stack.clearRetainingCapacity();
-    nav.history_stack.append(std.heap.c_allocator, HistoryEntry {
+    nav.history_stack.push(HistoryEntry {
         state: jsNull(),
         url: dupBytes(nav.current_href),
     }) catch {};

@@ -4,6 +4,7 @@
 // layout with text-node MeasureFn fallback, and exports an immutable
 // FrozenLayoutSnapshot with accumulated screen-space coordinates.
 
+import { ManagedVec } from "cap:col";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import {
     ComputedStyle,
@@ -629,12 +630,13 @@ pub struct TaffyLayoutBridge {
         defer tree.deinit();
 
         const node_count = doc.nodes.items.len;
-        let dom_to_taffy = _.allocator.alloc(u32, node_count)?;
-        defer _.allocator.free(dom_to_taffy);
+        let dom_to_taffy_vec = ManagedVec<u32>.init(_.allocator);
+        dom_to_taffy_vec.reserve(node_count)?;
         let i: usize = 0;
         while (i < node_count) : (i += 1) {
-            dom_to_taffy[i] = INVALID_TAFFY_NODE;
+            dom_to_taffy_vec.push(INVALID_TAFFY_NODE)?;
         }
+        let dom_to_taffy = dom_to_taffy_vec.asMutSlice();
 
         const root_tid = _.buildTaffyNode(*tree, doc, styles, root_dom_id, vw, vh, dom_to_taffy)?;
 

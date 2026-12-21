@@ -2,6 +2,7 @@
 // Dedicated Worker Lifecycle & CDP Target Multiplexing for CapSurf
 // Clean-room CP implementation with explicit state machine and per-item heap buffers.
 
+import { OwnedBytes } from "cap:col";
 import { CdpEvent } from "./types.cp";
 import { TargetRegistry } from "./target.cp";
 
@@ -23,7 +24,8 @@ pub struct WorkerMsgPacket {
 
     fn freeData(*_) {
         if (_.data.len > 0) {
-            std.heap.c_allocator.free(_.data);
+            // Fixed-size array element buffer owned via c_allocator (default-init safe).
+            unsafe { std.heap.c_allocator.free(_.data); }
             _.data = [];
         }
     }
@@ -38,7 +40,8 @@ pub struct WorkerCdpEventItem {
 
     fn freeParams(*_) {
         if (_.params_json.len > 0) {
-            std.heap.c_allocator.free(_.params_json);
+            // Fixed-size array element buffer owned via c_allocator (default-init safe).
+            unsafe { std.heap.c_allocator.free(_.params_json); }
             _.params_json = [];
         }
     }
@@ -54,62 +57,33 @@ pub struct WorkerCdpEventItem {
 
 fn dupeHeapBytes(src: []const u8): []u8 {
     if (src.len == 0) return [];
-    const dup = std.heap.c_allocator.alloc(u8, src.len) catch return [];
+    const dup = unsafe { std.heap.c_allocator.alloc(u8, src.len) } catch return [];
     @memcpy(dup, src);
     return dup;
 }
 
-fn formatEscapedJsonString(src: []const u8): []u8 {
-    let extra: usize = 0;
+fn appendEscapedJsonString(out: *OwnedBytes, src: []const u8) {
     let i: usize = 0;
     while (i < src.len) : (i += 1) {
         const c = src[i];
-        if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') {
-            extra += 1;
-        } else if (c < 0x20) {
-            extra += 5;
-        }
-    }
-    let out = std.heap.c_allocator.alloc(u8, src.len + extra) catch return [];
-    let pos: usize = 0;
-    i = 0;
-    while (i < src.len) : (i += 1) {
-        const c = src[i];
         if (c == '"') {
-            out[pos] = '\\';
-            out[pos + 1] = '"';
-            pos += 2;
+            out.appendSlice("\\\"") catch return;
         } else if (c == '\\') {
-            out[pos] = '\\';
-            out[pos + 1] = '\\';
-            pos += 2;
+            out.appendSlice("\\\\") catch return;
         } else if (c == '\n') {
-            out[pos] = '\\';
-            out[pos + 1] = 'n';
-            pos += 2;
+            out.appendSlice("\\n") catch return;
         } else if (c == '\r') {
-            out[pos] = '\\';
-            out[pos + 1] = 'r';
-            pos += 2;
+            out.appendSlice("\\r") catch return;
         } else if (c == '\t') {
-            out[pos] = '\\';
-            out[pos + 1] = 't';
-            pos += 2;
+            out.appendSlice("\\t") catch return;
         } else if (c < 0x20) {
             const hex = "0123456789abcdef";
-            out[pos] = '\\';
-            out[pos + 1] = 'u';
-            out[pos + 2] = '0';
-            out[pos + 3] = '0';
-            out[pos + 4] = hex[(c >> 4) & 0x0f];
-            out[pos + 5] = hex[c & 0x0f];
-            pos += 6;
+            let esc: [6]u8 = ['\\', 'u', '0', '0', hex[(c >> 4) & 0x0f], hex[c & 0x0f]];
+            out.appendSlice(esc[0..]) catch return;
         } else {
-            out[pos] = c;
-            pos += 1;
+            out.appendByte(c) catch return;
         }
     }
-    return out[0..pos];
 }
 
 pub struct DedicatedWorkerEntry {
@@ -388,10 +362,14 @@ pub struct DedicatedWorkerPool {
         if (tid_len > 0) @memcpy(entry.target_id[0..tid_len], tid[0..tid_len]);
         entry.target_id_len = tid_len;
 
-        const esc_title = formatEscapedJsonString(entry.getTitle());
-        defer if (esc_title.len > 0) std.heap.c_allocator.free(esc_title);
-        const esc_url = formatEscapedJsonString(entry.getUrl());
-        defer if (esc_url.len > 0) std.heap.c_allocator.free(esc_url);
+        let esc_title_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer esc_title_buf.deinit();
+        appendEscapedJsonString(&esc_title_buf, entry.getTitle());
+        const esc_title = esc_title_buf.asSlice();
+        let esc_url_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer esc_url_buf.deinit();
+        appendEscapedJsonString(&esc_url_buf, entry.getUrl());
+        const esc_url = esc_url_buf.asSlice();
 
         let tc_buf: [2048]u8 = [0; 2048];
         const tc_json = std.fmt.bufPrint(
@@ -556,17 +534,19 @@ pub struct DedicatedWorkerPool {
         const tid = entry.getTargetId();
         if (sid.len == 0) return false;
 
-        const escaped = formatEscapedJsonString(payload_json);
-        defer if (escaped.len > 0) std.heap.c_allocator.free(escaped);
+        let escaped_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer escaped_buf.deinit();
+        appendEscapedJsonString(&escaped_buf, payload_json);
+        const escaped = escaped_buf.asSlice();
 
-        const params_json = std.fmt.allocPrint(
-            std.heap.c_allocator,
+        let params_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer params_buf.deinit();
+        params_buf.appendFmt(
             "{{\"sessionId\":\"{s}\",\"message\":\"{s}\",\"targetId\":\"{s}\"}}",
             .{ sid, escaped, tid },
         ) catch return false;
-        defer std.heap.c_allocator.free(params_json);
 
-        return _.pushCdpEvent("Target.receivedMessageFromTarget", params_json, "");
+        return _.pushCdpEvent("Target.receivedMessageFromTarget", params_buf.asSlice(), "");
     }
 
     fn findWorker(*_, worker_id: u32): ((*DedicatedWorkerEntry)?) {

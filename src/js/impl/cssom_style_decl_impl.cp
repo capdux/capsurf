@@ -2,6 +2,8 @@
 // Native CP implementation for CSSStyleDeclaration and makeRuleStyleDeclaration
 // Migrated from src/js/shim/cssom.js (L10826-11693)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -102,7 +104,7 @@ fn dupSliceAlloc(s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = alloc.alloc(u8, s.len) catch {
+    const out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -112,12 +114,12 @@ fn dupSliceAlloc(s: []const u8): []u8 {
 
 fn freeSliceAlloc(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
 fn dupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return null;
     @memcpy(buf, s);
     return buf;
 }
@@ -137,7 +139,7 @@ fn jsValToAllocStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn jsValToSliceHeap(ctx: *JSContext, val: JSValue): ([]u8)? {
@@ -232,7 +234,7 @@ fn callGlobalStr2Out(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSVa
 fn cssPropCamelToKebab(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (s.len == 0 || std.mem.startsWith(u8, s, "--")) return s;
     if (s[0] == '-') {
-        return std.ascii.allocLowerString(alloc, s) catch s;
+        return unsafe { std.ascii.allocLowerString(alloc, s) } catch s;
     }
     let prefix: []const u8 = "";
     let body: []const u8 = s;
@@ -243,21 +245,21 @@ fn cssPropCamelToKebab(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         prefix = "-moz-";
         body = s[3..];
     }
-    let out = std.ArrayListUnmanaged(u8).empty;
-    out.appendSlice(alloc, prefix) catch return s;
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(prefix) catch return s;
     let i: usize = 0;
     while (i < body.len) : (i += 1) {
         const ch = body[i];
         if (i == 0) {
-            out.append(alloc, std.ascii.toLower(ch)) catch {};
+            out.appendByte(std.ascii.toLower(ch)) catch {};
         } else if (ch >= 'A' && ch <= 'Z') {
-            out.append(alloc, '-') catch {};
-            out.append(alloc, std.ascii.toLower(ch)) catch {};
+            out.appendByte('-') catch {};
+            out.appendByte(std.ascii.toLower(ch)) catch {};
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn isFontFaceDescriptor(alloc: std.mem.Allocator, prop: []const u8): bool {
@@ -400,7 +402,7 @@ fn hasInvalidVarCall(hay: []const u8): bool {
 }
 
 fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let start: usize = 0;
@@ -421,17 +423,17 @@ fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             } else if (c == ')' || c == ']' || c == '}') {
                 if (depth > 0) depth -= 1;
             } else if (c == ',' && depth == 0) {
-                out.append(alloc, s[start..i]) catch {};
+                out.push(s[start..i]) catch {};
                 start = i + 1;
             }
         }
     }
-    out.append(alloc, s[start..]) catch {};
-    return out.items;
+    out.push(s[start..]) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let start: usize? = null;
@@ -454,7 +456,7 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             if (depth > 0) depth -= 1;
         } else if (isWs(c) && depth == 0) {
             if (st := start) {
-                out.append(alloc, s[st..i]) catch {};
+                out.push(s[st..i]) catch {};
                 start = null;
             }
         } else {
@@ -462,13 +464,13 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
     }
     if (st := start) {
-        out.append(alloc, s[st..]) catch {};
+        out.push(s[st..]) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch [];
 }
 
 fn splitCssDeclarationsNativeFallback(alloc: std.mem.Allocator, block: []const u8): [][]const u8 {
-    let parts = std.ArrayListUnmanaged([]const u8).empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let brace_depth: i32 = 0;
     let quote: u8 = 0;
@@ -489,17 +491,17 @@ fn splitCssDeclarationsNativeFallback(alloc: std.mem.Allocator, block: []const u
         } else if (c == '}') {
             if (brace_depth > 0) brace_depth -= 1;
         } else if (c == ';' && depth == 0 && brace_depth == 0) {
-            parts.append(alloc, block[start..i]) catch {};
+            parts.push(block[start..i]) catch {};
             start = i + 1;
         }
     }
     if (start < block.len) {
-        parts.append(alloc, block[start..]) catch {};
+        parts.push(block[start..]) catch {};
     }
-    return parts.items;
+    return parts.toOwnedSlice() catch [];
 }
 
-fn getSplitCssDeclarations(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, text: []const u8, out: *std.ArrayListUnmanaged([]const u8)) {
+fn getSplitCssDeclarations(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, text: []const u8, out: *ManagedVec<[]const u8>) {
     const f = JS_GetPropertyStr(ctx, global_obj, "__capsurf_splitCssDeclarations");
     defer JS_FreeValue(ctx, f);
     if (JS_IsFunction(ctx, f)) {
@@ -517,7 +519,7 @@ fn getSplitCssDeclarations(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
                 const item = JS_GetPropertyUint32(ctx, res, i);
                 defer JS_FreeValue(ctx, item);
                 if (s := jsValToAllocStr(ctx, alloc, item)) {
-                    out.append(alloc, s) catch {};
+                    out.push(s) catch {};
                 }
             }
             return;
@@ -525,7 +527,7 @@ fn getSplitCssDeclarations(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
     }
     const fallback = splitCssDeclarationsNativeFallback(alloc, text);
     for (item of fallback) {
-        out.append(alloc, item) catch {};
+        out.push(item) catch {};
     }
 }
 
@@ -741,7 +743,7 @@ fn cmIsIdentCh(c: u8): bool {
 }
 
 fn cmSplitComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let start: usize = 0;
     let i: usize = 0;
@@ -749,12 +751,12 @@ fn cmSplitComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         if (s[i] == '(') depth += 1
         else if (s[i] == ')' && depth > 0) depth -= 1
         else if (s[i] == ',' && depth == 0) {
-            out.append(alloc, cmTrim(s[start..i])) catch {};
+            out.push(cmTrim(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, cmTrim(s[start..])) catch {};
-    return out.items;
+    out.push(cmTrim(s[start..])) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn cmParseSimpleNumUnit(alloc: std.mem.Allocator, raw: []const u8): CmNumUnit {
@@ -790,7 +792,7 @@ fn cmParseSimpleNumUnit(alloc: std.mem.Allocator, raw: []const u8): CmNumUnit {
             return CmNumUnit{ ok: false, num: 0.0, unit: "" };
         }
     }
-    const low_u = std.ascii.allocLowerString(alloc, raw_u) catch raw_u;
+    const low_u = unsafe { std.ascii.allocLowerString(alloc, raw_u) } catch raw_u;
     return CmNumUnit{ ok: true, num: n, unit: low_u };
 }
 
@@ -855,7 +857,7 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
     const raw_items = cmSplitComma(alloc, inner);
     if (raw_items.len == 0) return slice;
 
-    let items: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    let items = ManagedVec<CmMixItem>.init(alloc);
     let all_w_ok = true;
     let sum_given: f64 = 0.0;
     let missing_cnt: usize = 0;
@@ -866,24 +868,24 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         if (w_raw := parts.weight_expr) {
             if (std.mem.indexOfScalar(u8, w_raw, '(') != null || !std.mem.endsWith(u8, w_raw, "%")) {
                 all_w_ok = false;
-                items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
             } else {
                 const pv = std.fmt.parseFloat(f64, w_raw[0 .. w_raw.len - 1]) catch {
                     all_w_ok = false;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
                     continue;
                 };
                 if (!std.math.isFinite(pv)) {
                     all_w_ok = false;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
                 } else {
                     sum_given += pv;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: true, weight: pv }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: true, weight: pv }) catch return slice;
                 }
             }
         } else {
             missing_cnt += 1;
-            items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+            items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
         }
     }
 
@@ -910,9 +912,9 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         for (*it of items.items) it.weight = (it.weight * 100.0) / total_w;
     }
 
-    let kept: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    let kept = ManagedVec<CmMixItem>.init(alloc);
     for (it of items.items) {
-        if (it.weight > 0.0) kept.append(alloc, it) catch return slice;
+        if (it.weight > 0.0) kept.push(it) catch return slice;
     }
     if (kept.items.len == 0) return slice;
 
@@ -944,21 +946,21 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         return if (in_math_ctx) kept.items[0].val_expr else (std.fmt.allocPrint(alloc, "calc({s})", .{ kept.items[0].val_expr }) catch slice);
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(alloc, "calc-mix(") catch return slice;
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice("calc-mix(") catch return slice;
     let k: usize = 0;
     while (k < kept.items.len) : (k += 1) {
-        if (k > 0) out.appendSlice(alloc, ", ") catch return slice;
+        if (k > 0) out.appendSlice(", ") catch return slice;
         const item_s = std.fmt.allocPrint(alloc, "{s} {d}%", .{ kept.items[k].val_expr, kept.items[k].weight }) catch return slice;
-        out.appendSlice(alloc, item_s) catch return slice;
+        out.appendSlice(item_s) catch return slice;
     }
-    out.append(alloc, ')') catch return slice;
-    return out.items;
+    out.appendByte(')') catch return slice;
+    return out.toOwnedSlice() catch "";
 }
 
 fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     if (!containsCallIgnoreCase(raw, "calc-mix(")) return raw;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let depth: i32 = 0;
     let i: usize = 0;
     while (i < raw.len) {
@@ -974,17 +976,17 @@ fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
                 const inner_simp = cmSimplifyAll(alloc, raw[i + 9 .. j - 1]);
                 const rebuilt = std.fmt.allocPrint(alloc, "calc-mix({s})", .{ inner_simp }) catch raw[i..j];
                 const simp = cmSimplifySingle(alloc, rebuilt, depth > 0);
-                out.appendSlice(alloc, simp) catch return raw;
+                out.appendSlice(simp) catch return raw;
                 i = j;
                 continue;
             }
         }
         if (raw[i] == '(') depth += 1
         else if (raw[i] == ')' && depth > 0) depth -= 1;
-        out.append(alloc, raw[i]) catch return raw;
+        out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn serializeCssValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, raw_val: []const u8): []const u8 {
@@ -1226,19 +1228,19 @@ fn getExpandShorthandLonghands(ctx: *JSContext, alloc: std.mem.Allocator, global
     defer JS_FreeValue(ctx, len_val);
     let arr_len: u32 = 0;
     * = JS_ToUint32(ctx, &arr_len, len_val);
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let i: u32 = 0;
     while (i < arr_len) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, arr, i);
         defer JS_FreeValue(ctx, item);
         if (s := jsValToAllocStr(ctx, alloc, item)) {
-            out.append(alloc, s) catch {};
+            out.push(s) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch null;
 }
 
-fn getExpandShorthandLonghandsOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, out: *std.ArrayListUnmanaged([]const u8)): bool {
+fn getExpandShorthandLonghandsOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, out: *ManagedVec<[]const u8>): bool {
     const sh_map = JS_GetPropertyStr(ctx, global_obj, "__capsurf_shorthandLonghands");
     defer JS_FreeValue(ctx, sh_map);
     if (jsIsUndefined(sh_map) || jsIsNull(sh_map)) return false;
@@ -1255,7 +1257,7 @@ fn getExpandShorthandLonghandsOut(ctx: *JSContext, alloc: std.mem.Allocator, glo
         const item = JS_GetPropertyUint32(ctx, arr, i);
         defer JS_FreeValue(ctx, item);
         if (s := jsValToAllocStr(ctx, alloc, item)) {
-            out.append(alloc, s) catch {};
+            out.push(s) catch {};
         }
     }
     return true;
@@ -1282,7 +1284,7 @@ fn callExpandShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
     defer JS_FreeValue(ctx, len_val);
     let arr_len: u32 = 0;
     * = JS_ToUint32(ctx, &arr_len, len_val);
-    let out = std.ArrayListUnmanaged(ShorthandPair).empty;
+    let out = ManagedVec<ShorthandPair>.init(alloc);
     let i: u32 = 0;
     while (i < arr_len) : (i += 1) {
         const pair = JS_GetPropertyUint32(ctx, res, i);
@@ -1294,12 +1296,12 @@ fn callExpandShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
         defer JS_FreeValue(ctx, p1);
         const lh = jsValToAllocStr(ctx, alloc, p0) ?? continue;
         const lv = jsValToAllocStr(ctx, alloc, p1) ?? "";
-        out.append(alloc, ShorthandPair{ lh: lh, lv: lv }) catch {};
+        out.push(ShorthandPair{ lh: lh, lv: lv }) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch null;
 }
 
-fn callExpandShorthandOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8, out: *std.ArrayListUnmanaged(ShorthandPair)): bool {
+fn callExpandShorthandOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8, out: *ManagedVec<ShorthandPair>): bool {
     const f = JS_GetPropertyStr(ctx, global_obj, "__capsurf_expandShorthand");
     defer JS_FreeValue(ctx, f);
     if (!JS_IsFunction(ctx, f)) return false;
@@ -1326,7 +1328,7 @@ fn callExpandShorthandOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj:
         defer JS_FreeValue(ctx, p1);
         const lh = jsValToAllocStr(ctx, alloc, p0) ?? continue;
         const lv = jsValToAllocStr(ctx, alloc, p1) ?? "";
-        out.append(alloc, ShorthandPair{ lh: lh, lv: lv }) catch {};
+        out.push(ShorthandPair{ lh: lh, lv: lv }) catch {};
     }
     return true;
 }
@@ -1346,7 +1348,7 @@ fn freeCssStyleDeclData(rt: *JSRuntime, ptr: *!?) {
         freeSliceAlloc(data.css_text);
         JS_FreeValueRT(rt, data.parent_rule);
         JS_FreeValueRT(rt, data.extra_props);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1369,7 +1371,8 @@ fn freeCssStyleDeclData(rt: *JSRuntime, ptr: *!?) {
     const obj = JS_NewObjectClass(ctx, g_css_style_decl_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CssStyleDeclData) catch {
+    // QuickJS opaque state object; released in qjs_css_style_decl_finalizer.
+    let data = unsafe { alloc.create(CssStyleDeclData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -1602,7 +1605,7 @@ struct RuleDeclEntry {
 }
 
 struct RuleStyleDeclData {
-    entries: std.ArrayListUnmanaged(RuleDeclEntry),
+    entries: ManagedVec<RuleDeclEntry>,
     decl_seq: u64,
     context: []u8,
     on_mutate: JSValue,
@@ -1626,13 +1629,13 @@ fn freeRuleStyleDeclData(rt: *JSRuntime, ptr: *!?) {
         for (entry of data.entries.items) {
             freeRuleDeclEntry(entry);
         }
-        data.entries.deinit(std.heap.c_allocator);
+        data.entries.deinit();
         freeSliceAlloc(data.context);
         JS_FreeValueRT(rt, data.on_mutate);
         JS_FreeValueRT(rt, data.parent_rule);
         JS_FreeValueRT(rt, data.extra_props);
         JS_FreeValueRT(rt, data.proto_obj);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1682,7 +1685,7 @@ fn ruleDataSet(data: *RuleStyleDeclData, key: []const u8, name: []const u8, valu
         data.entries.items[idx].seq = seq;
         return;
     }
-    data.entries.append(std.heap.c_allocator, RuleDeclEntry{
+    data.entries.push(RuleDeclEntry{
         key: dupSliceAlloc(key),
         name: dupSliceAlloc(name),
         value: dupSliceAlloc(value),
@@ -1693,8 +1696,9 @@ fn ruleDataSet(data: *RuleStyleDeclData, key: []const u8, name: []const u8, valu
 
 fn ruleDataDelete(data: *RuleStyleDeclData, key: []const u8): bool {
     if (idx := ruleDataFindIdx(data, key)) {
-        const old = data.entries.orderedRemove(idx);
-        freeRuleDeclEntry(old);
+        if (old := data.entries.orderedRemove(idx)) {
+            freeRuleDeclEntry(old);
+        }
         return true;
     }
     return false;
@@ -1769,7 +1773,7 @@ fn isFontFaceSrcValidTech(t_item_in: []const u8): bool {
 
 fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const u8)? {
     const comps = splitTopLevelComma(alloc, val);
-    let kept = std.ArrayListUnmanaged([]const u8).empty;
+    let kept = ManagedVec<[]const u8>.init(alloc);
     for (comp_raw of comps) {
         const comp = trimAscii(comp_raw);
         if (comp.len == 0) continue;
@@ -1780,7 +1784,7 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
             const inner = trimAscii(toks[0][6 .. toks[0].len - 1]);
             if (inner.len == 0) continue;
             if ((inner[0] == '"' && inner[inner.len - 1] == '"') || (inner[0] == '\'' && inner[inner.len - 1] == '\'')) {
-                kept.append(alloc, comp) catch {};
+                kept.push(comp) catch {};
             } else {
                 const name_toks = splitCssTokens(alloc, inner);
                 if (name_toks.len == 0) continue;
@@ -1803,7 +1807,7 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
                 if (all_ok) {
                     const joined = std.mem.join(alloc, " ", name_toks) catch continue;
                     const item = std.fmt.allocPrint(alloc, "local({s})", .{joined}) catch continue;
-                    kept.append(alloc, item) catch {};
+                    kept.push(item) catch {};
                 }
             }
             continue;
@@ -1849,7 +1853,7 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
         if (u_rest.len > 0) {
             const mod_toks = splitCssTokens(alloc, u_rest);
             if (mod_toks.len == 0) continue;
-            let seen_mods = std.ArrayListUnmanaged([]const u8).empty;
+            let seen_mods = ManagedVec<[]const u8>.init(alloc);
             let mods_ok = true;
             for (mt of mod_toks) {
                 const mp_opt = std.mem.indexOfScalar(u8, mt, '(');
@@ -1917,15 +1921,15 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
                     mods_ok = false;
                     break;
                 }
-                seen_mods.append(alloc, lname) catch {};
+                seen_mods.push(lname) catch {};
             }
             if (!mods_ok) continue;
         }
         let ok = true;
         let seen_fmt = false;
         let seen_tech = false;
-        let norm_toks = std.ArrayListUnmanaged([]const u8).empty;
-        norm_toks.append(alloc, toks[0]) catch {};
+        let norm_toks = ManagedVec<[]const u8>.init(alloc);
+        norm_toks.push(toks[0]) catch {};
         let ti: usize = 1;
         while (ti < toks.len) : (ti += 1) {
             const tk = toks[ti];
@@ -1935,7 +1939,7 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
                     ok = false;
                     break;
                 }
-                norm_toks.append(alloc, tk) catch {};
+                norm_toks.push(tk) catch {};
             } else if (tk.len >= 6 && std.ascii.eqlIgnoreCase(tk[0..5], "tech(") && tk[tk.len - 1] == ')' && !seen_tech) {
                 seen_tech = true;
                 const t_items = splitTopLevelComma(alloc, tk[5 .. tk.len - 1]);
@@ -1943,19 +1947,19 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
                     ok = false;
                     break;
                 }
-                let lower_items = std.ArrayListUnmanaged([]const u8).empty;
+                let lower_items = ManagedVec<[]const u8>.init(alloc);
                 for (x of t_items) {
                     if (!isFontFaceSrcValidTech(x)) {
                         ok = false;
                         break;
                     }
                     const lx = std.ascii.allocLowerString(alloc, trimAscii(x)) catch "";
-                    lower_items.append(alloc, lx) catch {};
+                    lower_items.push(lx) catch {};
                 }
                 if (!ok) break;
                 const tj = std.mem.join(alloc, ", ", lower_items.items) catch "";
                 const t_str = std.fmt.allocPrint(alloc, "tech({s})", .{tj}) catch tk;
-                norm_toks.append(alloc, t_str) catch {};
+                norm_toks.push(t_str) catch {};
             } else {
                 ok = false;
                 break;
@@ -1963,7 +1967,7 @@ fn canonicalizeFontFaceSrc(alloc: std.mem.Allocator, val: []const u8): ([]const 
         }
         if (ok) {
             const comp_out = std.mem.join(alloc, " ", norm_toks.items) catch continue;
-            kept.append(alloc, comp_out) catch {};
+            kept.push(comp_out) catch {};
         }
     }
     if (kept.items.len == 0) return null;
@@ -1976,7 +1980,7 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let decls = std.ArrayListUnmanaged([]const u8).empty;
+    let decls = ManagedVec<[]const u8>.init(alloc);
     getSplitCssDeclarations(ctx, alloc, global_obj, text, &decls);
     for (d_raw of decls.items) {
         const d = trimAscii(d_raw);
@@ -2069,7 +2073,7 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
             (std.mem.eql(u8, key, "margin") || std.mem.eql(u8, key, "padding"))) ||
             (std.mem.eql(u8, data.context, "style") && std.mem.eql(u8, key, "columns"));
         if (should_expand) {
-            let expanded = std.ArrayListUnmanaged(ShorthandPair).empty;
+            let expanded = ManagedVec<ShorthandPair>.init(alloc);
             if (callExpandShorthandOut(ctx, alloc, global_obj, key, v5, &expanded)) {
                 * = ruleDataDelete(data, key);
                 for (pair of expanded.items) {
@@ -2174,7 +2178,7 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
     }
     if (longhands := getShorthandLonghands4(key)) {
         let pri: ([]const u8)? = null;
-        let vals = std.ArrayListUnmanaged([]const u8).empty;
+        let vals = ManagedVec<[]const u8>.init(alloc);
         for (lh_key of longhands) {
             const entry = ruleDataGet(data, lh_key) orelse return "";
             if (cur_pri := pri) {
@@ -2184,7 +2188,7 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
             }
             let sv: []const u8 = "";
             serializeCssValueOut(ctx, alloc, global_obj, entry.value, &sv);
-            vals.append(alloc, sv) catch {};
+            vals.push(sv) catch {};
         }
         if (vals.items.len == 4) {
             const v0 = vals.items[0];
@@ -2204,7 +2208,7 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
     if (std.mem.eql(u8, key, "all")) {
         return "";
     }
-    let lhs_list = std.ArrayListUnmanaged([]const u8).empty;
+    let lhs_list = ManagedVec<[]const u8>.init(alloc);
     if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, key, &lhs_list)) {
         const ser_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_serializeShorthandMap");
         defer JS_FreeValue(ctx, ser_fn);
@@ -2220,7 +2224,7 @@ fn ruleGetPropertyValueInternal(ctx: *JSContext, alloc: std.mem.Allocator, globa
             if (std.mem.eql(u8, key, "font")) {
                 const first_v = if (e0 := ruleDataGet(data, lhs_list.items[0])) e0.value else "";
                 const expected_fv: []const u8 = if (isCssWide5(first_v)) first_v else "normal";
-                let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
+                let fv_lhs = ManagedVec<[]const u8>.init(alloc);
                 if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
                     for (lh of fv_lhs.items) {
                         if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
@@ -2262,16 +2266,17 @@ fn ruleRemovePropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_
     let prev: []const u8 = "";
     if (std.mem.eql(u8, key, "all")) {
         if (ae := ruleDataGet(data, "all")) {
-            prev = alloc.dupe(u8, ae.value) catch "";
+            prev = unsafe { alloc.dupe(u8, ae.value) } catch "";
             * = ruleDataDelete(data, "all");
         }
         let i: usize = 0;
         while (i < data.entries.items.len) {
             const k = data.entries.items[i].key;
             if (!std.mem.startsWith(u8, k, "--") && !std.mem.eql(u8, k, "direction") && !std.mem.eql(u8, k, "unicode-bidi")) {
-                if (prev.len == 0) prev = alloc.dupe(u8, data.entries.items[i].value) catch "";
-                const old = data.entries.orderedRemove(i);
-                freeRuleDeclEntry(old);
+                if (prev.len == 0) prev = unsafe { alloc.dupe(u8, data.entries.items[i].value) } catch "";
+                if (old := data.entries.orderedRemove(i)) {
+                    freeRuleDeclEntry(old);
+                }
             } else {
                 i += 1;
             }
@@ -2280,13 +2285,13 @@ fn ruleRemovePropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_
         return prev;
     }
     if (e := ruleDataGet(data, key)) {
-        prev = alloc.dupe(u8, e.value) catch "";
+        prev = unsafe { alloc.dupe(u8, e.value) } catch "";
         * = ruleDataDelete(data, key);
     }
     if (longhands := getShorthandLonghands4(key)) {
         for (lh_key of longhands) {
             if (e := ruleDataGet(data, lh_key)) {
-                if (prev.len == 0) prev = alloc.dupe(u8, e.value) catch "";
+                if (prev.len == 0) prev = unsafe { alloc.dupe(u8, e.value) } catch "";
                 * = ruleDataDelete(data, lh_key);
             }
         }
@@ -2294,7 +2299,7 @@ fn ruleRemovePropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_
     if (lhs := getExpandShorthandLonghands(ctx, alloc, global_obj, key)) {
         for (lh_key of lhs) {
             if (e := ruleDataGet(data, lh_key)) {
-                if (prev.len == 0) prev = alloc.dupe(u8, e.value) catch "";
+                if (prev.len == 0) prev = unsafe { alloc.dupe(u8, e.value) } catch "";
                 * = ruleDataDelete(data, lh_key);
             }
         }
@@ -2374,7 +2379,7 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
         return;
     }
 
-    let expanded = std.ArrayListUnmanaged(ShorthandPair).empty;
+    let expanded = ManagedVec<ShorthandPair>.init(alloc);
     if (longhands := getShorthandLonghands4(key)) {
         for (lh_key of longhands) {
             ruleDataSet(data, lh_key, lh_key, v, p_priority);
@@ -2386,7 +2391,7 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
         }
         if (std.mem.eql(u8, key, "font")) {
             const fv_val: []const u8 = if (isCssWide5(v)) v else "normal";
-            let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
+            let fv_lhs = ManagedVec<[]const u8>.init(alloc);
             if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
                 for (lh_key of fv_lhs.items) {
                     if (std.mem.eql(u8, lh_key, "font-variant-caps")) continue;
@@ -2402,7 +2407,7 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
     ruleDataSet(data, key, entry_name, v, p_priority);
     if (std.mem.eql(u8, key, "font") && !containsCallIgnoreCase(v, "var(")) {
         const fv_val: []const u8 = if (isCssWide5(v)) v else "normal";
-        let fv_lhs = std.ArrayListUnmanaged([]const u8).empty;
+        let fv_lhs = ManagedVec<[]const u8>.init(alloc);
         if (getExpandShorthandLonghandsOut(ctx, alloc, global_obj, "font-variant", &fv_lhs)) {
             for (lh_key of fv_lhs.items) {
                 ruleDataSet(data, lh_key, lh_key, fv_val, p_priority);
@@ -2413,7 +2418,7 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
 }
 
 fn ruleGetOrderedIndices(alloc: std.mem.Allocator, data: *const RuleStyleDeclData): []usize {
-    let idxs = alloc.alloc(usize, data.entries.items.len) catch {
+    let idxs = unsafe { alloc.alloc(usize, data.entries.items.len) } catch {
         let empty: [0]usize = [];
         return empty[0..0];
     };
@@ -2437,7 +2442,7 @@ fn ruleGetOrderedIndices(alloc: std.mem.Allocator, data: *const RuleStyleDeclDat
 }
 
 fn ruleSerializeDecls(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, data: *const RuleStyleDeclData): []const u8 {
-    let parts = std.ArrayListUnmanaged([]const u8).empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     const idxs = ruleGetOrderedIndices(alloc, data);
 
     let collapse_margin = false;
@@ -2496,7 +2501,7 @@ fn ruleSerializeDecls(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
                     (std.fmt.allocPrint(alloc, "margin: {s} !{s}", .{ mv, mp }) catch "")
                 else
                     (std.fmt.allocPrint(alloc, "margin: {s}", .{mv}) catch "");
-                parts.append(alloc, s) catch {};
+                parts.push(s) catch {};
             }
             continue;
         }
@@ -2510,7 +2515,7 @@ fn ruleSerializeDecls(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
                     (std.fmt.allocPrint(alloc, "overflow: {s} !{s}", .{ ov, op }) catch "")
                 else
                     (std.fmt.allocPrint(alloc, "overflow: {s}", .{ov}) catch "");
-                parts.append(alloc, s) catch {};
+                parts.push(s) catch {};
             }
             continue;
         }
@@ -2524,7 +2529,7 @@ fn ruleSerializeDecls(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
                     (std.fmt.allocPrint(alloc, "gap: {s} !{s}", .{ gv, gp }) catch "")
                 else
                     (std.fmt.allocPrint(alloc, "gap: {s}", .{gv}) catch "");
-                parts.append(alloc, s) catch {};
+                parts.push(s) catch {};
             }
             continue;
         }
@@ -2538,7 +2543,7 @@ fn ruleSerializeDecls(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
             (std.fmt.allocPrint(alloc, "{s}: {s} !{s}", .{ name, v, entry.priority }) catch "")
         else
             (std.fmt.allocPrint(alloc, "{s}: {s}", .{ name, v }) catch "");
-        parts.append(alloc, s) catch {};
+        parts.push(s) catch {};
     }
     if (parts.items.len == 0) return "";
     const joined = std.mem.join(alloc, "; ", parts.items) catch return "";
@@ -3064,13 +3069,13 @@ let RULE_DECL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods{
     const sym_tag = JS_GetPropertyStr(ctx, sym_ctor, "toStringTag");
     defer JS_FreeValue(ctx, sym_tag);
 
-    let data = std.heap.c_allocator.create(RuleStyleDeclData) catch {
+    let data = unsafe { std.heap.c_allocator.create(RuleStyleDeclData) } catch {
         JS_FreeValue(ctx, proto);
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = RuleStyleDeclData{
-        entries: .empty,
+        entries: ManagedVec<RuleDeclEntry>.init(std.heap.c_allocator),
         decl_seq: 0,
         context: dupSliceAlloc(ctx_str),
         on_mutate: JS_DupValue(ctx, on_mutate),

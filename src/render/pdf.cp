@@ -3,6 +3,7 @@
 // Consumes Document, StyleSheet (@page margins), ComputedStyle (break-before/after/inside),
 // and LayoutTree to compute exact page breaks and emit a valid multi-page PDF binary.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { StyleSheet, ComputedStyle } from "../css/cascade.cp";
 import { BreakValue, BreakInsideValue } from "../css/paged_media.cp";
@@ -172,74 +173,65 @@ pub fn renderPdfAlloc(
     const mh: i32 = @max(@as(i32, 72), @as(i32, @intFromFloat(@round(media_height_pt))));
 
     const est_cap: usize = @as(usize, 2048) + @as(usize, n_pages) * @as(usize, 160);
-    let buf = allocator.alloc(u8, est_cap) catch return error.OutOfMemory;
-    let pos: usize = 0;
+    let buf = OwnedBytes.init(allocator);
+    buf.reserve(est_cap) catch return error.OutOfMemory;
 
-    let offsets_opt = allocator.alloc(usize, @as(usize, n_pages) + @as(usize, 3)) catch null;
-    if (offsets_opt == null) {
-        allocator.free(buf);
-        return error.OutOfMemory;
+    let offsets = ManagedVec<usize>.init(allocator);
+    const total_offset_slots: usize = @as(usize, n_pages) + @as(usize, 3);
+    offsets.reserve(total_offset_slots) catch return error.OutOfMemory;
+    let init_oi: usize = 0;
+    while (init_oi < total_offset_slots) : (init_oi += 1) {
+        offsets.push(0) catch return error.OutOfMemory;
     }
-    let offsets = offsets_opt.?;
-    defer allocator.free(offsets);
 
     const hdr = "%PDF-1.4\n";
-    @memcpy(buf[pos .. pos + hdr.len], hdr);
-    pos += hdr.len;
+    buf.appendSlice(hdr) catch return error.OutOfMemory;
 
     // Object 1: Catalog
-    offsets[1] = pos;
+    offsets.items[1] = buf.length();
     const obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
-    @memcpy(buf[pos .. pos + obj1.len], obj1);
-    pos += obj1.len;
+    buf.appendSlice(obj1) catch return error.OutOfMemory;
 
     // Object 2: Pages
-    offsets[2] = pos;
+    offsets.items[2] = buf.length();
     const obj2_pre = "2 0 obj\n<< /Type /Pages /Kids [";
-    @memcpy(buf[pos .. pos + obj2_pre.len], obj2_pre);
-    pos += obj2_pre.len;
+    buf.appendSlice(obj2_pre) catch return error.OutOfMemory;
 
     let p: u32 = 0;
     let tmp: [128]u8 = undefined;
     while (p < n_pages) : (p += 1) {
         if (p > 0) {
-            buf[pos] = ' ';
-            pos += 1;
+            buf.appendByte(' ') catch return error.OutOfMemory;
         }
         const kid = std.fmt.bufPrint(&tmp, "{d} 0 R", .{ p + 3 }) catch "";
-        @memcpy(buf[pos .. pos + kid.len], kid);
-        pos += kid.len;
+        buf.appendSlice(kid) catch return error.OutOfMemory;
     }
     const count_part = std.fmt.bufPrint(&tmp, "] /Count {d} >>\nendobj\n", .{ n_pages }) catch "";
-    @memcpy(buf[pos .. pos + count_part.len], count_part);
-    pos += count_part.len;
+    buf.appendSlice(count_part) catch return error.OutOfMemory;
 
     // Objects 3..(2 + n_pages): individual Page objects
     p = 0;
     while (p < n_pages) : (p += 1) {
         const obj_id = p + 3;
-        offsets[@as(usize, obj_id)] = pos;
+        offsets.items[@as(usize, obj_id)] = buf.length();
         const page_obj = std.fmt.bufPrint(
             &tmp,
             "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] >>\nendobj\n",
             .{ obj_id, mw, mh },
         ) catch "";
-        @memcpy(buf[pos .. pos + page_obj.len], page_obj);
-        pos += page_obj.len;
+        buf.appendSlice(page_obj) catch return error.OutOfMemory;
     }
 
     // XRef table
-    const xref_pos = pos;
+    const xref_pos = buf.length();
     const total_objs = n_pages + 3;
     const xref_hdr = std.fmt.bufPrint(&tmp, "xref\n0 {d}\n0000000000 65535 f \n", .{ total_objs }) catch "";
-    @memcpy(buf[pos .. pos + xref_hdr.len], xref_hdr);
-    pos += xref_hdr.len;
+    buf.appendSlice(xref_hdr) catch return error.OutOfMemory;
 
     let oi: usize = 1;
     while (oi < @as(usize, total_objs)) : (oi += 1) {
-        const entry = std.fmt.bufPrint(&tmp, "{d:0>10} 00000 n \n", .{ offsets[oi] }) catch "";
-        @memcpy(buf[pos .. pos + entry.len], entry);
-        pos += entry.len;
+        const entry = std.fmt.bufPrint(&tmp, "{d:0>10} 00000 n \n", .{ offsets.items[oi] }) catch "";
+        buf.appendSlice(entry) catch return error.OutOfMemory;
     }
 
     const trailer = std.fmt.bufPrint(
@@ -247,18 +239,9 @@ pub fn renderPdfAlloc(
         "trailer\n<< /Size {d} /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n",
         .{ total_objs, xref_pos },
     ) catch "";
-    @memcpy(buf[pos .. pos + trailer.len], trailer);
-    pos += trailer.len;
+    buf.appendSlice(trailer) catch return error.OutOfMemory;
 
-    const exact_opt = allocator.alloc(u8, pos) catch null;
-    if (exact_opt == null) {
-        allocator.free(buf);
-        return error.OutOfMemory;
-    }
-    const exact = exact_opt.?;
-    @memcpy(exact, buf[0..pos]);
-    allocator.free(buf);
-    return exact;
+    return buf.toOwnedSlice() catch return error.OutOfMemory;
 }
 
 fn fillRgbRect(
@@ -302,18 +285,18 @@ fn fillRgbRect(
     }
 }
 
-fn appendPdfEscapedText(out: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, text: []const u8): bool {
+fn appendPdfEscapedText(out: *OwnedBytes, text: []const u8): bool {
     let i: usize = 0;
     const limit = @min(text.len, @as(usize, 512));
     while (i < limit) : (i += 1) {
         const c = text[i];
         if (c == '(' || c == ')' || c == '\\') {
-            out.append(allocator, '\\') catch return false;
-            out.append(allocator, c) catch return false;
+            out.appendByte('\\') catch return false;
+            out.appendByte(c) catch return false;
         } else if (c >= 0x20 && c <= 0x7E) {
-            out.append(allocator, c) catch return false;
+            out.appendByte(c) catch return false;
         } else if (c == '\n' || c == '\r' || c == '\t') {
-            out.append(allocator, ' ') catch return false;
+            out.appendByte(' ') catch return false;
         }
     }
     return true;
@@ -341,59 +324,67 @@ pub fn renderPdfWithDocAlloc(
     const raster_pages: u32 = @min(n_pages, @as(u32, 16));
     const px_to_pt: f32 = 72.0 / 96.0;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
 
     // Objects 1..3: Catalog, Pages, Helvetica Font; then 3 objects per page (Page, Content, Image)
     const total_objs: u32 = @as(u32, 4) + n_pages * @as(u32, 3);
-    let offsets = allocator.alloc(usize, @as(usize, total_objs))?;
-    defer allocator.free(offsets);
+    let offsets = ManagedVec<usize>.init(allocator);
+    offsets.reserve(@as(usize, total_objs)) catch return error.OutOfMemory;
+    let init_oi: usize = 0;
+    while (init_oi < @as(usize, total_objs)) : (init_oi += 1) {
+        offsets.push(0) catch return error.OutOfMemory;
+    }
 
-    out.appendSlice(allocator, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n") catch return error.OutOfMemory;
+    out.appendSlice("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n") catch return error.OutOfMemory;
 
     let tmp: [512]u8 = undefined;
 
     // Object 1: Catalog
-    offsets[1] = out.items.len;
-    out.appendSlice(allocator, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n") catch return error.OutOfMemory;
+    offsets.items[1] = out.length();
+    out.appendSlice("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n") catch return error.OutOfMemory;
 
     // Object 2: Pages
-    offsets[2] = out.items.len;
-    out.appendSlice(allocator, "2 0 obj\n<< /Type /Pages /Kids [") catch return error.OutOfMemory;
+    offsets.items[2] = out.length();
+    out.appendSlice("2 0 obj\n<< /Type /Pages /Kids [") catch return error.OutOfMemory;
     let p: u32 = 0;
     while (p < n_pages) : (p += 1) {
         if (p > 0) {
-            out.append(allocator, ' ') catch return error.OutOfMemory;
+            out.appendByte(' ') catch return error.OutOfMemory;
         }
         const page_obj_id: u32 = @as(u32, 4) + p * @as(u32, 3);
         const kid = std.fmt.bufPrint(&tmp, "{d} 0 R", .{ page_obj_id }) catch "";
-        out.appendSlice(allocator, kid) catch return error.OutOfMemory;
+        out.appendSlice(kid) catch return error.OutOfMemory;
     }
     const count_part = std.fmt.bufPrint(&tmp, "] /Count {d} >>\nendobj\n", .{ n_pages }) catch "";
-    out.appendSlice(allocator, count_part) catch return error.OutOfMemory;
+    out.appendSlice(count_part) catch return error.OutOfMemory;
 
     // Object 3: Standard Type1 Helvetica Font
-    offsets[3] = out.items.len;
-    out.appendSlice(allocator, "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n") catch return error.OutOfMemory;
+    offsets.items[3] = out.length();
+    out.appendSlice("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n") catch return error.OutOfMemory;
 
     // Pre-allocate per-page RGB and zlib buffers
     const rgb_len: usize = @as(usize, page_w_px) * @as(usize, page_h_px) * 3;
     const z_bound: usize = compressBound(rgb_len);
-    let page_rgb = allocator.alloc(u8, rgb_len)?;
-    defer allocator.free(page_rgb);
-    let z_buf = allocator.alloc(u8, z_bound)?;
-    defer allocator.free(z_buf);
+    let page_rgb_vec = OwnedBytes.init(allocator);
+    page_rgb_vec.reserve(rgb_len) catch return error.OutOfMemory;
+    page_rgb_vec.len = rgb_len;
+    page_rgb_vec.items = page_rgb_vec.buf[0..rgb_len];
+    let page_rgb = page_rgb_vec.asMutSlice();
+    let z_buf_vec = OwnedBytes.init(allocator);
+    z_buf_vec.reserve(z_bound) catch return error.OutOfMemory;
+    z_buf_vec.len = z_bound;
+    z_buf_vec.items = z_buf_vec.buf[0..z_bound];
+    let z_buf = z_buf_vec.asMutSlice();
 
-    let stream_buf = std.ArrayListUnmanaged(u8).empty;
-    defer stream_buf.deinit(allocator);
+    let stream_buf = OwnedBytes.init(allocator);
 
     // Rasterize the full multi-page document once via painter.cp (includes <img>, text, backgrounds, borders)
     const node_count = doc.nodes.items.len;
-    let rects_buf = allocator.alloc(Rect, node_count)?;
-    defer allocator.free(rects_buf);
+    let rects_vec = ManagedVec<Rect>.init(allocator);
+    rects_vec.reserve(node_count) catch return error.OutOfMemory;
     let ri: usize = 0;
     while (ri < node_count) : (ri += 1) {
-        rects_buf[ri] = layout.getBoundingClientRect(@as(NodeId, @intCast(ri)));
+        rects_vec.push(layout.getBoundingClientRect(@as(NodeId, @intCast(ri)))) catch return error.OutOfMemory;
     }
     const full_h_px: u32 = raster_pages * page_h_px;
     const rgba_opts = ScreenshotOptions{
@@ -401,8 +392,13 @@ pub fn renderPdfWithDocAlloc(
         viewport_h: full_h_px,
         capture_beyond_viewport: true,
     };
-    const full_rgba_opt = renderDocumentToRgba(allocator, doc, styles, rects_buf[0..node_count], rgba_opts) catch null;
-    defer if (fr := full_rgba_opt) allocator.free(fr);
+    const full_rgba_opt = renderDocumentToRgba(allocator, doc, styles, rects_vec.asSlice(), rgba_opts) catch null;
+    // renderDocumentToRgba returns an owned slice allocated with allocator
+    defer {
+        if (fr := full_rgba_opt) {
+            unsafe { allocator.free(fr); }
+        }
+    }
 
     // Emit each page's Page object, Content stream, and Image XObject
     p = 0;
@@ -498,10 +494,10 @@ pub fn renderPdfWithDocAlloc(
 
         if (page_has_img) {
             const img_cmd = std.fmt.bufPrint(&tmp, "q\n{d} 0 0 {d} 0 0 cm\n/Im1 Do\nQ\n", .{ mw, mh }) catch "";
-            stream_buf.appendSlice(allocator, img_cmd) catch return error.OutOfMemory;
+            stream_buf.appendSlice(img_cmd) catch return error.OutOfMemory;
         } else {
             const bg_cmd = std.fmt.bufPrint(&tmp, "q\n1 1 1 rg\n0 0 {d} {d} re f\nQ\n", .{ mw, mh }) catch "";
-            stream_buf.appendSlice(allocator, bg_cmd) catch return error.OutOfMemory;
+            stream_buf.appendSlice(bg_cmd) catch return error.OutOfMemory;
         }
 
         // Emit selectable PDF text operators for Text nodes on this page
@@ -536,66 +532,66 @@ pub fn renderPdfWithDocAlloc(
                 "BT\n/F1 {d:.2} Tf\n{d:.3} {d:.3} {d:.3} rg\n{d:.2} {d:.2} Td\n(",
                 .{ fsz_pt, cr, cg, cb, tx_pt, ty_pt },
             ) catch "";
-            stream_buf.appendSlice(allocator, t_pre) catch return error.OutOfMemory;
-            if (!appendPdfEscapedText(&stream_buf, allocator, trimmed)) return error.OutOfMemory;
-            stream_buf.appendSlice(allocator, ") Tj\nET\n") catch return error.OutOfMemory;
+            stream_buf.appendSlice(t_pre) catch return error.OutOfMemory;
+            if (!appendPdfEscapedText(&stream_buf, trimmed)) return error.OutOfMemory;
+            stream_buf.appendSlice(") Tj\nET\n") catch return error.OutOfMemory;
         }
 
         // Page object
-        offsets[@as(usize, page_obj_id)] = out.items.len;
+        offsets.items[@as(usize, page_obj_id)] = out.length();
         if (page_has_img) {
             const p_str = std.fmt.bufPrint(
                 &tmp,
                 "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 {d} 0 R >> >> /Contents {d} 0 R >>\nendobj\n",
                 .{ page_obj_id, mw, mh, image_obj_id, content_obj_id },
             ) catch "";
-            out.appendSlice(allocator, p_str) catch return error.OutOfMemory;
+            out.appendSlice(p_str) catch return error.OutOfMemory;
         } else {
             const p_str = std.fmt.bufPrint(
                 &tmp,
                 "{d} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d} {d}] /Resources << /Font << /F1 3 0 R >> >> /Contents {d} 0 R >>\nendobj\n",
                 .{ page_obj_id, mw, mh, content_obj_id },
             ) catch "";
-            out.appendSlice(allocator, p_str) catch return error.OutOfMemory;
+            out.appendSlice(p_str) catch return error.OutOfMemory;
         }
 
         // Content stream object
-        offsets[@as(usize, content_obj_id)] = out.items.len;
+        offsets.items[@as(usize, content_obj_id)] = out.length();
         const c_hdr = std.fmt.bufPrint(
             &tmp,
             "{d} 0 obj\n<< /Length {d} >>\nstream\n",
-            .{ content_obj_id, stream_buf.items.len },
+            .{ content_obj_id, stream_buf.length() },
         ) catch "";
-        out.appendSlice(allocator, c_hdr) catch return error.OutOfMemory;
-        out.appendSlice(allocator, stream_buf.items) catch return error.OutOfMemory;
-        out.appendSlice(allocator, "\nendstream\nendobj\n") catch return error.OutOfMemory;
+        out.appendSlice(c_hdr) catch return error.OutOfMemory;
+        out.appendSlice(stream_buf.asSlice()) catch return error.OutOfMemory;
+        out.appendSlice("\nendstream\nendobj\n") catch return error.OutOfMemory;
 
         // Image XObject (or null placeholder object to keep xref contiguous)
-        offsets[@as(usize, image_obj_id)] = out.items.len;
+        offsets.items[@as(usize, image_obj_id)] = out.length();
         if (page_has_img) {
             const i_hdr = std.fmt.bufPrint(
                 &tmp,
                 "{d} 0 obj\n<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {d} >>\nstream\n",
                 .{ image_obj_id, page_w_px, page_h_px, z_len },
             ) catch "";
-            out.appendSlice(allocator, i_hdr) catch return error.OutOfMemory;
-            out.appendSlice(allocator, z_buf[0..z_len]) catch return error.OutOfMemory;
-            out.appendSlice(allocator, "\nendstream\nendobj\n") catch return error.OutOfMemory;
+            out.appendSlice(i_hdr) catch return error.OutOfMemory;
+            out.appendSlice(z_buf[0..z_len]) catch return error.OutOfMemory;
+            out.appendSlice("\nendstream\nendobj\n") catch return error.OutOfMemory;
         } else {
             const dummy = std.fmt.bufPrint(&tmp, "{d} 0 obj\nnull\nendobj\n", .{ image_obj_id }) catch "";
-            out.appendSlice(allocator, dummy) catch return error.OutOfMemory;
+            out.appendSlice(dummy) catch return error.OutOfMemory;
         }
     }
 
     // XRef table
-    const xref_pos = out.items.len;
+    const xref_pos = out.length();
     const xref_hdr = std.fmt.bufPrint(&tmp, "xref\n0 {d}\n0000000000 65535 f \n", .{ total_objs }) catch "";
-    out.appendSlice(allocator, xref_hdr) catch return error.OutOfMemory;
+    out.appendSlice(xref_hdr) catch return error.OutOfMemory;
 
     let oi: usize = 1;
     while (oi < @as(usize, total_objs)) : (oi += 1) {
-        const entry = std.fmt.bufPrint(&tmp, "{d:0>10} 00000 n \n", .{ offsets[oi] }) catch "";
-        out.appendSlice(allocator, entry) catch return error.OutOfMemory;
+        const entry = std.fmt.bufPrint(&tmp, "{d:0>10} 00000 n \n", .{ offsets.items[oi] }) catch "";
+        out.appendSlice(entry) catch return error.OutOfMemory;
     }
 
     const trailer = std.fmt.bufPrint(
@@ -603,7 +599,7 @@ pub fn renderPdfWithDocAlloc(
         "trailer\n<< /Size {d} /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n",
         .{ total_objs, xref_pos },
     ) catch "";
-    out.appendSlice(allocator, trailer) catch return error.OutOfMemory;
+    out.appendSlice(trailer) catch return error.OutOfMemory;
 
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice() catch return error.OutOfMemory;
 }

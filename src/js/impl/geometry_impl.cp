@@ -82,25 +82,26 @@ struct DomRectListData {
     items: []JSValue;
 }
 
+// QuickJS opaque state objects are owned by the JS GC and freed in finalizers.
 @c fn qjs_point_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_dompointro_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomPointData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*DomPointData, @ptrCast(ptr))); }
         return;
     }
     if (ptr := JS_GetOpaque(val, g_dompoint_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomPointData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*DomPointData, @ptrCast(ptr))); }
     }
 }
 
 @c fn qjs_rect_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_domrectro_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomRectData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*DomRectData, @ptrCast(ptr))); }
         return;
     }
     if (ptr := JS_GetOpaque(val, g_domrect_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DomRectData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*DomRectData, @ptrCast(ptr))); }
     }
 }
 
@@ -110,8 +111,10 @@ struct DomRectListData {
         for (it of data.items) {
             JS_FreeValueRT(rt, it);
         }
-        if (data.items.len > 0) std.heap.c_allocator.free(data.items);
-        std.heap.c_allocator.destroy(data);
+        unsafe {
+            if (data.items.len > 0) std.heap.c_allocator.free(data.items);
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
@@ -159,11 +162,12 @@ fn toNumDefault(ctx: *JSContext, val: JSValue, def_val: f64): f64 {
 
 fn makePointInstance(ctx: *JSContext, cid: u32, x: f64, y: f64, z: f64, w: f64): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomPointData) catch return jsException();
+    // Opaque object freed by qjs_point_finalizer.
+    let data = unsafe { alloc.create(DomPointData) } catch return jsException();
     data.* = DomPointData { x: x, y: y, z: z, w: w };
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -172,11 +176,12 @@ fn makePointInstance(ctx: *JSContext, cid: u32, x: f64, y: f64, z: f64, w: f64):
 
 fn makeRectInstance(ctx: *JSContext, cid: u32, x: f64, y: f64, width: f64, height: f64): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomRectData) catch return jsException();
+    // Opaque object freed by qjs_rect_finalizer.
+    let data = unsafe { alloc.create(DomRectData) } catch return jsException();
     data.* = DomRectData { x: x, y: y, width: width, height: height };
     const obj = JS_NewObjectClass(ctx, cid);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -506,24 +511,28 @@ fn fromRectImpl(ctx: *JSContext, cid: u32, argc: i32, argv: [*]const JSValue!): 
         JS_FreeValue(ctx, lv);
         if (n > 0) {
             const un = @as(usize, @intCast(n));
-            items = alloc.alloc(JSValue, un) catch return jsException();
+            // Opaque backing slice freed by qjs_rectlist_finalizer.
+            items = unsafe { alloc.alloc(JSValue, un) } catch return jsException();
             let i: usize = 0;
             while (i < un) : (i += 1) {
                 items[i] = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(i)));
             }
         }
     }
-    let data = alloc.create(DomRectListData) catch {
+    // Opaque object freed by qjs_rectlist_finalizer.
+    let data = unsafe { alloc.create(DomRectListData) } catch {
         for (it of items) JS_FreeValue(ctx, it);
-        if (items.len > 0) alloc.free(items);
+        unsafe { if (items.len > 0) alloc.free(items); }
         return jsException();
     };
     data.* = DomRectListData { items: items };
     const obj = JS_NewObjectClass(ctx, g_domrectlist_class_id);
     if (jsIsException(obj)) {
         for (it of items) JS_FreeValue(ctx, it);
-        if (items.len > 0) alloc.free(items);
-        alloc.destroy(data);
+        unsafe {
+            if (items.len > 0) alloc.free(items);
+            alloc.destroy(data);
+        }
         return obj;
     }
     * = JS_SetOpaque(obj, data);

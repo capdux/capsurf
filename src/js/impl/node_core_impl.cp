@@ -2,6 +2,7 @@
 // Native CP implementation for Node, CharacterData, Text, Comment, DocumentFragment,
 // ShadowRoot, MutationObserver, and MutationRecord.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -123,9 +124,9 @@ struct MutationRecordData {
 
 struct MutationObserverData {
     callback: JSValue;
-    records: std.ArrayListUnmanaged(JSValue) = .empty;
-    targets: std.ArrayListUnmanaged(MutationTargetSub) = .empty;
-    transient_targets: std.ArrayListUnmanaged(MutationTargetSub) = .empty;
+    records: ManagedVec<JSValue>;
+    targets: ManagedVec<MutationTargetSub>;
+    transient_targets: ManagedVec<MutationTargetSub>;
 }
 
 struct NodeCoreState {
@@ -148,7 +149,7 @@ struct NodeCoreState {
     native_el_next_sibling: JSValue;
     native_el_parent_node: JSValue;
     native_el_parent_node_set: JSValue;
-    active_observers: std.ArrayListUnmanaged(JSValue) = .empty;
+    active_observers: ManagedVec<JSValue>;
     mutation_scheduled: bool;
     root_order_seq: i32;
     clone_depth: i32;
@@ -183,8 +184,9 @@ struct NodeCoreState {
         for (obs of s.active_observers.items) {
             JS_FreeValueRT(rt, obs);
         }
-        s.active_observers.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(s);
+        s.active_observers.deinit();
+        // QuickJS opaque NodeCoreState is heap-allocated and released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -228,7 +230,8 @@ struct NodeCoreState {
         JS_FreeValueRT(rt, r.attribute_name);
         JS_FreeValueRT(rt, r.attribute_namespace);
         JS_FreeValueRT(rt, r.old_value);
-        std.heap.c_allocator.destroy(r);
+        // QuickJS opaque MutationRecordData is heap-allocated and released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(r); }
     }
 }
 
@@ -254,18 +257,19 @@ struct NodeCoreState {
         for (rec of mo.records.items) {
             JS_FreeValueRT(rt, rec);
         }
-        mo.records.deinit(std.heap.c_allocator);
+        mo.records.deinit();
         for (sub of mo.targets.items) {
             JS_FreeValueRT(rt, sub.target);
             JS_FreeValueRT(rt, sub.options);
         }
-        mo.targets.deinit(std.heap.c_allocator);
+        mo.targets.deinit();
         for (tsub of mo.transient_targets.items) {
             JS_FreeValueRT(rt, tsub.target);
             JS_FreeValueRT(rt, tsub.options);
         }
-        mo.transient_targets.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(mo);
+        mo.transient_targets.deinit();
+        // QuickJS opaque MutationObserverData is heap-allocated and released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(mo); }
     }
 }
 
@@ -337,37 +341,32 @@ fn jsSameObject(a: JSValue, b: JSValue): bool {
     return false;
 }
 
-fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return OwnedBytes.fromSlice(alloc, s) catch null;
 }
 
-fn jsStringOrEmpty(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): []u8 {
-    if (jsIsNull(val) || jsIsUndefined(val)) {
-        return alloc.alloc(u8, 0) catch {
-            let empty: [0]u8 = [];
-            return empty[0..0];
-        };
-    }
-    if (s := jsValToAllocSlice(ctx, val, alloc)) {
-        return s;
+fn jsStringOrEmpty(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes {
+    if (jsIsNull(val) || jsIsUndefined(val)) return OwnedBytes.init(alloc);
+    if (s_ob := jsValToAllocSlice(ctx, val, alloc)) {
+        return move s_ob;
     }
     clearPendingException(ctx);
-    let empty: [0]u8 = [];
-    return empty[0..0];
+    return OwnedBytes.init(alloc);
 }
 
 fn asciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+    let out = OwnedBytes.fromSlice(alloc, s) catch return null;
+    let ms = out.asMutSlice();
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        out[i] = std.ascii.toLower(s[i]);
+    while (i < ms.len) : (i += 1) {
+        ms[i] = std.ascii.toLower(ms[i]);
     }
-    return out;
+    return out.toOwnedSlice() catch null;
 }
 
 fn throwDomErrorWithCode(ctx: *JSContext, msg: []const u8, dom_name: []const u8, code: i32): JSValue {
@@ -692,16 +691,16 @@ fn getLowerTagName(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): ([
     const ln = JS_GetPropertyStr(ctx, node, "localName");
     defer JS_FreeValue(ctx, ln);
     if (ln.tag == JS_TAG_STRING) {
-        if (s := jsValToAllocSlice(ctx, ln, alloc)) {
-            defer alloc.free(s);
+        if (s_ob := jsValToAllocSlice(ctx, ln, alloc)) {
+            const s = s_ob.asSlice();
             return asciiLowerAlloc(alloc, s);
         }
     }
     const tn = JS_GetPropertyStr(ctx, node, "tagName");
     defer JS_FreeValue(ctx, tn);
     if (tn.tag == JS_TAG_STRING) {
-        if (s := jsValToAllocSlice(ctx, tn, alloc)) {
-            defer alloc.free(s);
+        if (s_ob := jsValToAllocSlice(ctx, tn, alloc)) {
+            const s = s_ob.asSlice();
             return asciiLowerAlloc(alloc, s);
         }
     }
@@ -887,7 +886,7 @@ fn createMutationRecord(ctx: *JSContext, mut_type: [*:0]const u8, target: JSValu
     const obj = JS_NewObjectClass(ctx, g_mutation_record_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    if (r := alloc.create(MutationRecordData) catch null) {
+    if (r := unsafe { alloc.create(MutationRecordData) } catch null) {
         r.* = MutationRecordData{
             mut_type: jsNewString(ctx, std.mem.span(mut_type)),
             target: JS_DupValue(ctx, target),
@@ -928,7 +927,7 @@ fn getMutationObserverData(ctx: *JSContext, val: JSValue): (*MutationObserverDat
     const obj = JS_NewObjectClass(ctx, g_mutation_record_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    if (r := alloc.create(MutationRecordData) catch null) {
+    if (r := unsafe { alloc.create(MutationRecordData) } catch null) {
         const arg0 = unsafe { argv[0] };
         const arg1 = if (argc >= 2) unsafe { argv[1] } else jsNull();
         r.* = MutationRecordData{
@@ -1022,9 +1021,8 @@ fn matchesObserverRecord(ctx: *JSContext, options: JSValue, rec: JSValue): bool 
     const rec_type = JS_GetPropertyStr(ctx, rec, "type");
     defer JS_FreeValue(ctx, rec_type);
     const alloc = std.heap.c_allocator;
-    const t_str = jsValToAllocSlice(ctx, rec_type, alloc) orelse return false;
-    defer alloc.free(t_str);
-
+    const t_str_ob = jsValToAllocSlice(ctx, rec_type, alloc) orelse return false;
+    const t_str = t_str_ob.asSlice();
     if (std.mem.eql(u8, t_str, "attributes")) {
         const opt_attr = JS_GetPropertyStr(ctx, options, "attributes");
         const b = jsToBool(ctx, opt_attr);
@@ -1036,16 +1034,14 @@ fn matchesObserverRecord(ctx: *JSContext, options: JSValue, rec: JSValue): bool 
         const attr_name = JS_GetPropertyStr(ctx, rec, "attributeName");
         defer JS_FreeValue(ctx, attr_name);
         const a_str = jsValToAllocSlice(ctx, attr_name, alloc) orelse return false;
-        defer alloc.free(a_str);
         const flen = getArrayLength(ctx, filter);
         let i: i32 = 0;
         while (i < flen) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, filter, @as(u32, @intCast(i)));
-            const item_s = jsValToAllocSlice(ctx, item, alloc);
+            const item_s_ob = jsValToAllocSlice(ctx, item, alloc);
             JS_FreeValue(ctx, item);
-            if (is_s := item_s) {
-                const eq = std.mem.eql(u8, is_s, a_str);
-                alloc.free(is_s);
+            if (is_ob := item_s_ob) {
+                const eq = std.mem.eql(u8, is_ob.asSlice(), a_str.asSlice());
                 if (eq) return true;
             }
         }
@@ -1075,9 +1071,9 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
     const obj = JS_NewObjectClass(ctx, g_mutation_record_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    if (r := alloc.create(MutationRecordData) catch null) {
-        const t_str = jsValToAllocSlice(ctx, rec_type, alloc);
-        defer if (s := t_str) alloc.free(s);
+    if (r := unsafe { alloc.create(MutationRecordData) } catch null) {
+        const t_str_ob = jsValToAllocSlice(ctx, rec_type, alloc);
+        const t_str = if (t_ob := t_str_ob) t_ob.asSlice() else null;
         let keep_old = false;
         if (s := t_str) {
             if (std.mem.eql(u8, s, "attributes")) {
@@ -1115,17 +1111,17 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
 
     const alloc = std.heap.c_allocator;
     // Snapshot only observers that currently have pending records (and clear transient targets).
-    let snapshot: std.ArrayListUnmanaged(JSValue) = .empty;
+    let snapshot = ManagedVec<JSValue>.init(alloc);
     defer {
         for (o of snapshot.items) {
             JS_FreeValue(ctx, o);
         }
-        snapshot.deinit(alloc);
+        snapshot.deinit();
     }
     for (obs of s.active_observers.items) {
         if (mo := getMutationObserverData(ctx, obs)) {
             if (mo.records.items.len > 0) {
-                snapshot.append(alloc, JS_DupValue(ctx, obs)) catch {};
+                snapshot.push(JS_DupValue(ctx, obs)) catch {};
             } else if (mo.transient_targets.items.len > 0) {
                 for (tsub of mo.transient_targets.items) {
                     JS_FreeValue(ctx, tsub.target);
@@ -1299,8 +1295,8 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     defer JS_FreeValue(ctx, removed);
 
     const alloc = std.heap.c_allocator;
-    const t_str = jsValToAllocSlice(ctx, rec_type, alloc);
-    defer if (ts := t_str) alloc.free(ts);
+    const t_str_ob = jsValToAllocSlice(ctx, rec_type, alloc);
+    const t_str = if (t_ob := t_str_ob) t_ob.asSlice() else null;
     const is_child_list = if (ts := t_str) std.mem.eql(u8, ts, "childList") else false;
     const is_attributes = if (ts := t_str) std.mem.eql(u8, ts, "attributes") else false;
     const rem_len = if (is_child_list && JS_IsArray(removed)) getArrayLength(ctx, removed) else 0;
@@ -1309,13 +1305,12 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     if (is_attributes && rec_target.tag == JS_TAG_OBJECT && getNodeType(ctx, rec_target) == ELEMENT_NODE) {
         const attr_name_v = JS_GetPropertyStr(ctx, record, "attributeName");
         defer JS_FreeValue(ctx, attr_name_v);
-        if (aname := jsValToAllocSlice(ctx, attr_name_v, alloc)) {
+        if (aname_ob := jsValToAllocSlice(ctx, attr_name_v, alloc)) {
+            const aname = aname_ob.asSlice();
             const is_name_attr = std.mem.eql(u8, aname, "name");
-            alloc.free(aname);
             if (is_name_attr) {
                 if (tag := getLowerTagName(ctx, rec_target, alloc)) {
                     const is_slot = std.mem.eql(u8, tag, "slot");
-                    alloc.free(tag);
                     if (is_slot) {
                         const rn = callMethod0(ctx, rec_target, "getRootNode");
                         defer JS_FreeValue(ctx, rn);
@@ -1378,7 +1373,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
                         while (ri < rem_len) : (ri += 1) {
                             const rn = JS_GetPropertyUint32(ctx, removed, @as(u32, @intCast(ri)));
                             if (rn.tag == JS_TAG_OBJECT) {
-                                mo.transient_targets.append(alloc, MutationTargetSub{
+                                mo.transient_targets.push(MutationTargetSub{
                                     target: rn,
                                     options: JS_DupValue(ctx, sub.options),
                                 }) catch {
@@ -1392,7 +1387,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
                     }
                     if (!matched && matchesObserverRecord(ctx, sub.options, record)) {
                         const cloned = cloneMutationRecordForObserver(ctx, record, sub.options);
-                        mo.records.append(alloc, cloned) catch {
+                        mo.records.push(cloned) catch {
                             JS_FreeValue(ctx, cloned);
                         };
                         scheduleMutationDelivery(ctx);
@@ -1409,7 +1404,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
                     if (isSameTarget(ctx, tsub.target, rec_target) || (is_subtree && nodeContains(ctx, tsub.target, rec_target))) {
                         if (matchesObserverRecord(ctx, tsub.options, record)) {
                             const cloned = cloneMutationRecordForObserver(ctx, record, tsub.options);
-                            mo.records.append(alloc, cloned) catch {
+                            mo.records.push(cloned) catch {
                                 JS_FreeValue(ctx, cloned);
                             };
                             scheduleMutationDelivery(ctx);
@@ -1451,12 +1446,12 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     const obj = JS_NewObjectClass(ctx, g_mutation_observer_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    if (mo := alloc.create(MutationObserverData) catch null) {
+    if (mo := unsafe { alloc.create(MutationObserverData) } catch null) {
         mo.* = MutationObserverData{
             callback: JS_DupValue(ctx, unsafe { argv[0] }),
-            records: .empty,
-            targets: .empty,
-            transient_targets: .empty,
+            records: ManagedVec<JSValue>.init(alloc),
+            targets: ManagedVec<MutationTargetSub>.init(alloc),
+            transient_targets: ManagedVec<MutationTargetSub>.init(alloc),
         };
         * = unsafe { JS_SetOpaque(obj, @ptrCast(mo)) };
     }
@@ -1552,7 +1547,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
         }
     }
     if (!updated) {
-        mo.targets.append(alloc, MutationTargetSub{
+        mo.targets.push(MutationTargetSub{
             target: JS_DupValue(ctx, target),
             options: JS_DupValue(ctx, norm_opts),
         }) catch {};
@@ -1567,7 +1562,7 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
             }
         }
         if (!found) {
-            s.active_observers.append(alloc, JS_DupValue(ctx, this_val)) catch {};
+            s.active_observers.push(JS_DupValue(ctx, this_val)) catch {};
         }
     }
     return jsUndefined();
@@ -1594,8 +1589,9 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
         let i: usize = 0;
         while (i < s.active_observers.items.len) {
             if (jsSameObject(s.active_observers.items[i], this_val)) {
-                const removed = s.active_observers.orderedRemove(i);
-                JS_FreeValue(ctx, removed);
+                if (removed := s.active_observers.orderedRemove(i)) {
+                    JS_FreeValue(ctx, removed);
+                }
             } else {
                 i += 1;
             }
@@ -1788,7 +1784,6 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
     if (nt == ELEMENT_NODE) {
         if (tag := getLowerTagName(ctx, child, alloc)) {
-            defer alloc.free(tag);
             if (std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "link")) {
                 * = JS_SetPropertyStr(ctx, child, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -1797,7 +1792,6 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
     }
     if (getNodeType(ctx, parent) == ELEMENT_NODE) {
         if (ptag := getLowerTagName(ctx, parent, alloc)) {
-            defer alloc.free(ptag);
             if (std.mem.eql(u8, ptag, "style")) {
                 * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -1815,7 +1809,6 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
         }
         if (nt == ELEMENT_NODE && nodeIsConnected(ctx, child)) {
             if (tag := getLowerTagName(ctx, child, alloc)) {
-                defer alloc.free(tag);
                 if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
                     callGlobal1(ctx, "__capsurf_on_iframe_connected", child);
                 }
@@ -1874,7 +1867,6 @@ fn ncCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
         const alloc = std.heap.c_allocator;
         if (tag := getLowerTagName(ctx, node, alloc)) {
             const is_slot = std.mem.eql(u8, tag, "slot");
-            alloc.free(tag);
             if (is_slot) {
                 ncAddPendingSlotToHost(ctx, host, node);
                 found = true;
@@ -1911,7 +1903,6 @@ fn ncNotifySlotTreeMutation(ctx: *JSContext, parent: JSValue, child: JSValue) {
         const alloc = std.heap.c_allocator;
         if (ptag := getLowerTagName(ctx, parent, alloc)) {
             const is_slot = std.mem.eql(u8, ptag, "slot");
-            alloc.free(ptag);
             if (is_slot) {
                 // Fallback content added/removed on a <slot>: mark this slot and any enclosing ancestor <slot>s dirty.
                 let cur = JS_DupValue(ctx, parent);
@@ -1920,7 +1911,6 @@ fn ncNotifySlotTreeMutation(ctx: *JSContext, parent: JSValue, child: JSValue) {
                     if (getNodeType(ctx, cur) == ELEMENT_NODE) {
                         if (ctag := getLowerTagName(ctx, cur, alloc)) {
                             const cur_is_slot = std.mem.eql(u8, ctag, "slot");
-                            alloc.free(ctag);
                             if (cur_is_slot) {
                                 * = JS_SetPropertyStr(ctx, cur, "_slotchangeDirty", jsBool(true));
                                 need_schedule = true;
@@ -2061,7 +2051,6 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     if (getNodeType(ctx, child) == ELEMENT_NODE) {
         const alloc = std.heap.c_allocator;
         if (tag := getLowerTagName(ctx, child, alloc)) {
-            defer alloc.free(tag);
             if (std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "link")) {
                 * = JS_SetPropertyStr(ctx, child, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -2071,7 +2060,6 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     if (getNodeType(ctx, parent) == ELEMENT_NODE) {
         const alloc = std.heap.c_allocator;
         if (ptag := getLowerTagName(ctx, parent, alloc)) {
-            defer alloc.free(ptag);
             if (std.mem.eql(u8, ptag, "style")) {
                 * = JS_SetPropertyStr(ctx, parent, "_sheet", jsNull());
                 bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -2320,14 +2308,14 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         defer JS_FreeValue(ctx, frag_kids);
         const klen = getArrayLength(ctx, frag_kids);
         const alloc = std.heap.c_allocator;
-        let saved: std.ArrayListUnmanaged(JSValue) = .empty;
+        let saved = ManagedVec<JSValue>.init(alloc);
         defer {
             for (k of saved.items) JS_FreeValue(ctx, k);
-            saved.deinit(alloc);
+            saved.deinit();
         }
         let ki: i32 = 0;
         while (ki < klen) : (ki += 1) {
-            saved.append(alloc, JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
+            saved.push(JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
         }
 
         const append_kids = ensureChildren(ctx, this_val);
@@ -2387,7 +2375,6 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
                 if (will_be_conn) callGlobal1(ctx, "notifyConnectedCustomElements", k);
                 if (getNodeType(ctx, k) == ELEMENT_NODE && nodeIsConnected(ctx, k)) {
                     if (tag := getLowerTagName(ctx, k, alloc)) {
-                        defer alloc.free(tag);
                         if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
                             callGlobal1(ctx, "__capsurf_on_iframe_connected", k);
                         }
@@ -2547,14 +2534,14 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         defer JS_FreeValue(ctx, frag_kids);
         const klen = getArrayLength(ctx, frag_kids);
         const alloc = std.heap.c_allocator;
-        let saved: std.ArrayListUnmanaged(JSValue) = .empty;
+        let saved = ManagedVec<JSValue>.init(alloc);
         defer {
             for (k of saved.items) JS_FreeValue(ctx, k);
-            saved.deinit(alloc);
+            saved.deinit();
         }
         let ki: i32 = 0;
         while (ki < klen) : (ki += 1) {
-            saved.append(alloc, JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
+            saved.push(JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
         }
 
         const prev_sib = if (idx > 0) JS_GetPropertyUint32(ctx, children, @as(u32, @intCast(idx - 1))) else jsNull();
@@ -2727,10 +2714,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     defer JS_FreeValue(ctx, next_sib);
 
     const alloc = std.heap.c_allocator;
-    let frag_saved: std.ArrayListUnmanaged(JSValue) = .empty;
+    let frag_saved = ManagedVec<JSValue>.init(alloc);
     defer {
         for (k of frag_saved.items) JS_FreeValue(ctx, k);
-        frag_saved.deinit(alloc);
+        frag_saved.deinit();
     }
     if (child_nt == DOCUMENT_FRAGMENT_NODE) {
         const frag_kids = ensureChildren(ctx, new_child);
@@ -2738,7 +2725,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         const klen = getArrayLength(ctx, frag_kids);
         let ki: i32 = 0;
         while (ki < klen) : (ki += 1) {
-            frag_saved.append(alloc, JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
+            frag_saved.push(JS_GetPropertyUint32(ctx, frag_kids, @as(u32, @intCast(ki)))) catch {};
         }
     }
 
@@ -2895,22 +2882,22 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     if (nt_a == ELEMENT_NODE) {
         const ns_a = JS_GetPropertyStr(ctx, a, "namespaceURI");
         const ns_b = JS_GetPropertyStr(ctx, b, "namespaceURI");
-        const s_ns_a = jsStringOrEmpty(ctx, ns_a, alloc);
-        const s_ns_b = jsStringOrEmpty(ctx, ns_b, alloc);
+        const s_ns_a_ob = jsStringOrEmpty(ctx, ns_a, alloc);
+        const s_ns_a = s_ns_a_ob.asSlice();
+        const s_ns_b_ob = jsStringOrEmpty(ctx, ns_b, alloc);
+        const s_ns_b = s_ns_b_ob.asSlice();
         const ns_eq = std.mem.eql(u8, s_ns_a, s_ns_b);
-        alloc.free(s_ns_a);
-        alloc.free(s_ns_b);
         JS_FreeValue(ctx, ns_a);
         JS_FreeValue(ctx, ns_b);
         if (!ns_eq) return false;
 
         const px_a = JS_GetPropertyStr(ctx, a, "prefix");
         const px_b = JS_GetPropertyStr(ctx, b, "prefix");
-        const s_px_a = jsStringOrEmpty(ctx, px_a, alloc);
-        const s_px_b = jsStringOrEmpty(ctx, px_b, alloc);
+        const s_px_a_ob = jsStringOrEmpty(ctx, px_a, alloc);
+        const s_px_a = s_px_a_ob.asSlice();
+        const s_px_b_ob = jsStringOrEmpty(ctx, px_b, alloc);
+        const s_px_b = s_px_b_ob.asSlice();
         const px_eq = std.mem.eql(u8, s_px_a, s_px_b);
-        alloc.free(s_px_a);
-        alloc.free(s_px_b);
         JS_FreeValue(ctx, px_a);
         JS_FreeValue(ctx, px_b);
         if (!px_eq) return false;
@@ -2925,11 +2912,11 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
             JS_FreeValue(ctx, ln_b);
             ln_b = JS_GetPropertyStr(ctx, b, "tagName");
         }
-        const s_ln_a = jsStringOrEmpty(ctx, ln_a, alloc);
-        const s_ln_b = jsStringOrEmpty(ctx, ln_b, alloc);
+        const s_ln_a_ob = jsStringOrEmpty(ctx, ln_a, alloc);
+        const s_ln_a = s_ln_a_ob.asSlice();
+        const s_ln_b_ob = jsStringOrEmpty(ctx, ln_b, alloc);
+        const s_ln_b = s_ln_b_ob.asSlice();
         const ln_eq = std.mem.eql(u8, s_ln_a, s_ln_b);
-        alloc.free(s_ln_a);
-        alloc.free(s_ln_b);
         JS_FreeValue(ctx, ln_a);
         JS_FreeValue(ctx, ln_b);
         if (!ln_eq) return false;
@@ -2950,9 +2937,12 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
             const at1_ln = JS_GetPropertyStr(ctx, at1, "localName");
             const at1_nm = JS_GetPropertyStr(ctx, at1, "name");
             const at1_val = JS_GetPropertyStr(ctx, at1, "value");
-            const s1_ns = jsStringOrEmpty(ctx, at1_ns, alloc);
-            const s1_ln = if (jsIsNull(at1_ln) || jsIsUndefined(at1_ln)) jsStringOrEmpty(ctx, at1_nm, alloc) else jsStringOrEmpty(ctx, at1_ln, alloc);
-            const s1_val = jsStringOrEmpty(ctx, at1_val, alloc);
+            const s1_ns_ob = jsStringOrEmpty(ctx, at1_ns, alloc);
+            const s1_ns = s1_ns_ob.asSlice();
+            const s1_ln_ob = if (jsIsNull(at1_ln) || jsIsUndefined(at1_ln)) jsStringOrEmpty(ctx, at1_nm, alloc) else jsStringOrEmpty(ctx, at1_ln, alloc);
+            const s1_ln = s1_ln_ob.asSlice();
+            const s1_val_ob = jsStringOrEmpty(ctx, at1_val, alloc);
+            const s1_val = s1_val_ob.asSlice();
             JS_FreeValue(ctx, at1_ns);
             JS_FreeValue(ctx, at1_ln);
             JS_FreeValue(ctx, at1_nm);
@@ -2967,9 +2957,12 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
                 const at2_ln = JS_GetPropertyStr(ctx, at2, "localName");
                 const at2_nm = JS_GetPropertyStr(ctx, at2, "name");
                 const at2_val = JS_GetPropertyStr(ctx, at2, "value");
-                const s2_ns = jsStringOrEmpty(ctx, at2_ns, alloc);
-                const s2_ln = if (jsIsNull(at2_ln) || jsIsUndefined(at2_ln)) jsStringOrEmpty(ctx, at2_nm, alloc) else jsStringOrEmpty(ctx, at2_ln, alloc);
-                const s2_val = jsStringOrEmpty(ctx, at2_val, alloc);
+                const s2_ns_ob = jsStringOrEmpty(ctx, at2_ns, alloc);
+                const s2_ns = s2_ns_ob.asSlice();
+                const s2_ln_ob = if (jsIsNull(at2_ln) || jsIsUndefined(at2_ln)) jsStringOrEmpty(ctx, at2_nm, alloc) else jsStringOrEmpty(ctx, at2_ln, alloc);
+                const s2_ln = s2_ln_ob.asSlice();
+                const s2_val_ob = jsStringOrEmpty(ctx, at2_val, alloc);
+                const s2_val = s2_val_ob.asSlice();
                 JS_FreeValue(ctx, at2_ns);
                 JS_FreeValue(ctx, at2_ln);
                 JS_FreeValue(ctx, at2_nm);
@@ -2978,68 +2971,62 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
                 if (std.mem.eql(u8, s1_ns, s2_ns) && std.mem.eql(u8, s1_ln, s2_ln) && std.mem.eql(u8, s1_val, s2_val)) {
                     matched = true;
                 }
-                alloc.free(s2_ns);
-                alloc.free(s2_ln);
-                alloc.free(s2_val);
                 if (matched) break;
             }
-            alloc.free(s1_ns);
-            alloc.free(s1_ln);
-            alloc.free(s1_val);
             if (!matched) return false;
         }
     } else if (nt_a == DOCUMENT_TYPE_NODE) {
         const va1 = JS_GetPropertyStr(ctx, a, "name");
         const vb1 = JS_GetPropertyStr(ctx, b, "name");
-        const sa1 = jsStringOrEmpty(ctx, va1, alloc);
-        const sb1 = jsStringOrEmpty(ctx, vb1, alloc);
+        const sa1_ob = jsStringOrEmpty(ctx, va1, alloc);
+        const sa1 = sa1_ob.asSlice();
+        const sb1_ob = jsStringOrEmpty(ctx, vb1, alloc);
+        const sb1 = sb1_ob.asSlice();
         const eq1 = std.mem.eql(u8, sa1, sb1);
-        alloc.free(sa1);
-        alloc.free(sb1);
         JS_FreeValue(ctx, va1);
         JS_FreeValue(ctx, vb1);
         if (!eq1) return false;
 
         const va2 = JS_GetPropertyStr(ctx, a, "publicId");
         const vb2 = JS_GetPropertyStr(ctx, b, "publicId");
-        const sa2 = jsStringOrEmpty(ctx, va2, alloc);
-        const sb2 = jsStringOrEmpty(ctx, vb2, alloc);
+        const sa2_ob = jsStringOrEmpty(ctx, va2, alloc);
+        const sa2 = sa2_ob.asSlice();
+        const sb2_ob = jsStringOrEmpty(ctx, vb2, alloc);
+        const sb2 = sb2_ob.asSlice();
         const eq2 = std.mem.eql(u8, sa2, sb2);
-        alloc.free(sa2);
-        alloc.free(sb2);
         JS_FreeValue(ctx, va2);
         JS_FreeValue(ctx, vb2);
         if (!eq2) return false;
 
         const va3 = JS_GetPropertyStr(ctx, a, "systemId");
         const vb3 = JS_GetPropertyStr(ctx, b, "systemId");
-        const sa3 = jsStringOrEmpty(ctx, va3, alloc);
-        const sb3 = jsStringOrEmpty(ctx, vb3, alloc);
+        const sa3_ob = jsStringOrEmpty(ctx, va3, alloc);
+        const sa3 = sa3_ob.asSlice();
+        const sb3_ob = jsStringOrEmpty(ctx, vb3, alloc);
+        const sb3 = sb3_ob.asSlice();
         const eq3 = std.mem.eql(u8, sa3, sb3);
-        alloc.free(sa3);
-        alloc.free(sb3);
         JS_FreeValue(ctx, va3);
         JS_FreeValue(ctx, vb3);
         if (!eq3) return false;
     } else if (nt_a == PROCESSING_INSTRUCTION_NODE) {
         const va1 = JS_GetPropertyStr(ctx, a, "target");
         const vb1 = JS_GetPropertyStr(ctx, b, "target");
-        const sa1 = jsStringOrEmpty(ctx, va1, alloc);
-        const sb1 = jsStringOrEmpty(ctx, vb1, alloc);
+        const sa1_ob = jsStringOrEmpty(ctx, va1, alloc);
+        const sa1 = sa1_ob.asSlice();
+        const sb1_ob = jsStringOrEmpty(ctx, vb1, alloc);
+        const sb1 = sb1_ob.asSlice();
         const eq1 = std.mem.eql(u8, sa1, sb1);
-        alloc.free(sa1);
-        alloc.free(sb1);
         JS_FreeValue(ctx, va1);
         JS_FreeValue(ctx, vb1);
         if (!eq1) return false;
 
         const va2 = JS_GetPropertyStr(ctx, a, "data");
         const vb2 = JS_GetPropertyStr(ctx, b, "data");
-        const sa2 = jsStringOrEmpty(ctx, va2, alloc);
-        const sb2 = jsStringOrEmpty(ctx, vb2, alloc);
+        const sa2_ob = jsStringOrEmpty(ctx, va2, alloc);
+        const sa2 = sa2_ob.asSlice();
+        const sb2_ob = jsStringOrEmpty(ctx, vb2, alloc);
+        const sb2 = sb2_ob.asSlice();
         const eq2 = std.mem.eql(u8, sa2, sb2);
-        alloc.free(sa2);
-        alloc.free(sb2);
         JS_FreeValue(ctx, va2);
         JS_FreeValue(ctx, vb2);
         if (!eq2) return false;
@@ -3054,22 +3041,22 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
             JS_FreeValue(ctx, vb);
             vb = JS_GetPropertyStr(ctx, b, "textContent");
         }
-        const sa = jsStringOrEmpty(ctx, va, alloc);
-        const sb = jsStringOrEmpty(ctx, vb, alloc);
+        const sa_ob = jsStringOrEmpty(ctx, va, alloc);
+        const sa = sa_ob.asSlice();
+        const sb_ob = jsStringOrEmpty(ctx, vb, alloc);
+        const sb = sb_ob.asSlice();
         const eq = std.mem.eql(u8, sa, sb);
-        alloc.free(sa);
-        alloc.free(sb);
         JS_FreeValue(ctx, va);
         JS_FreeValue(ctx, vb);
         if (!eq) return false;
     } else if (nt_a == ATTRIBUTE_NODE) {
         const va = JS_GetPropertyStr(ctx, a, "value");
         const vb = JS_GetPropertyStr(ctx, b, "value");
-        const sa = jsStringOrEmpty(ctx, va, alloc);
-        const sb = jsStringOrEmpty(ctx, vb, alloc);
+        const sa_ob = jsStringOrEmpty(ctx, va, alloc);
+        const sa = sa_ob.asSlice();
+        const sb_ob = jsStringOrEmpty(ctx, vb, alloc);
+        const sb = sb_ob.asSlice();
         const eq = std.mem.eql(u8, sa, sb);
-        alloc.free(sa);
-        alloc.free(sb);
         JS_FreeValue(ctx, va);
         JS_FreeValue(ctx, vb);
         if (!eq) return false;
@@ -3183,19 +3170,19 @@ fn getRootOrder(ctx: *JSContext, root: JSValue): i32 {
     }
 
     const alloc = std.heap.c_allocator;
-    let path_a: std.ArrayListUnmanaged(JSValue) = .empty;
-    let path_b: std.ArrayListUnmanaged(JSValue) = .empty;
+    let path_a = ManagedVec<JSValue>.init(alloc);
+    let path_b = ManagedVec<JSValue>.init(alloc);
     defer {
         for (v of path_a.items) JS_FreeValue(ctx, v);
-        path_a.deinit(alloc);
+        path_a.deinit();
         for (v of path_b.items) JS_FreeValue(ctx, v);
-        path_b.deinit(alloc);
+        path_b.deinit();
     }
 
     let ca = JS_DupValue(ctx, this_val);
     let ga: i32 = 0;
     while (ca.tag == JS_TAG_OBJECT && ga < 100000) : (ga += 1) {
-        path_a.append(alloc, ca) catch {
+        path_a.push(ca) catch {
             JS_FreeValue(ctx, ca);
             break;
         };
@@ -3210,7 +3197,7 @@ fn getRootOrder(ctx: *JSContext, root: JSValue): i32 {
     let cb = JS_DupValue(ctx, other);
     let gb: i32 = 0;
     while (cb.tag == JS_TAG_OBJECT && gb < 100000) : (gb += 1) {
-        path_b.append(alloc, cb) catch {
+        path_b.push(cb) catch {
             JS_FreeValue(ctx, cb);
             break;
         };
@@ -3280,14 +3267,14 @@ fn normalizeVisit(ctx: *JSContext, parent: JSValue) {
     if (len == 0) return;
 
     const alloc = std.heap.c_allocator;
-    let snapshot: std.ArrayListUnmanaged(JSValue) = .empty;
+    let snapshot = ManagedVec<JSValue>.init(alloc);
     defer {
         for (c of snapshot.items) JS_FreeValue(ctx, c);
-        snapshot.deinit(alloc);
+        snapshot.deinit();
     }
     let idx: i32 = 0;
     while (idx < len) : (idx += 1) {
-        snapshot.append(alloc, JS_GetPropertyUint32(ctx, kids_arr, @as(u32, @intCast(idx)))) catch {};
+        snapshot.push(JS_GetPropertyUint32(ctx, kids_arr, @as(u32, @intCast(idx)))) catch {};
     }
 
     let i: usize = 0;
@@ -3301,23 +3288,21 @@ fn normalizeVisit(ctx: *JSContext, parent: JSValue) {
                 JS_FreeValue(ctx, c_data_val);
                 c_data_val = JS_GetPropertyStr(ctx, c, "textContent");
             }
-            const c_str = jsStringOrEmpty(ctx, c_data_val, alloc);
+            const c_str_ob = jsStringOrEmpty(ctx, c_data_val, alloc);
+            const c_str = c_str_ob.asSlice();
             JS_FreeValue(ctx, c_data_val);
 
             if (c_str.len == 0) {
-                alloc.free(c_str);
                 const r = callMethod1(ctx, parent, "removeChild", c);
                 if (jsIsException(r)) clearPendingException(ctx);
                 JS_FreeValue(ctx, r);
                 continue;
             }
 
-            let merged: std.ArrayListUnmanaged(u8) = .empty;
-            defer merged.deinit(alloc);
-            merged.appendSlice(alloc, c_str) catch {};
+            let merged = OwnedBytes.init(alloc);
+            defer merged.deinit();
+            merged.appendSlice(c_str) catch {};
             const orig_len = c_str.len;
-            alloc.free(c_str);
-
             let j: usize = i + 1;
             while (j < snapshot.items.len) : (j += 1) {
                 const nx = snapshot.items[j];
@@ -3329,11 +3314,10 @@ fn normalizeVisit(ctx: *JSContext, parent: JSValue) {
                     JS_FreeValue(ctx, nx_data_val);
                     nx_data_val = JS_GetPropertyStr(ctx, nx, "textContent");
                 }
-                const nx_str = jsStringOrEmpty(ctx, nx_data_val, alloc);
+                const nx_str_ob = jsStringOrEmpty(ctx, nx_data_val, alloc);
+                const nx_str = nx_str_ob.asSlice();
                 JS_FreeValue(ctx, nx_data_val);
-                merged.appendSlice(alloc, nx_str) catch {};
-                alloc.free(nx_str);
-
+                merged.appendSlice(nx_str) catch {};
                 const r = callMethod1(ctx, parent, "removeChild", nx);
                 if (jsIsException(r)) clearPendingException(ctx);
                 JS_FreeValue(ctx, r);
@@ -3464,25 +3448,24 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         defer JS_FreeValue(ctx, loc_v);
         const tn_v = JS_GetPropertyStr(ctx, node, "tagName");
         defer JS_FreeValue(ctx, tn_v);
-        const el_pfx_s = jsStringOrEmpty(ctx, pfx_v, alloc);
-        defer alloc.free(el_pfx_s);
-        const el_loc_s = jsStringOrEmpty(ctx, loc_v, alloc);
-        defer alloc.free(el_loc_s);
+        const el_pfx_s_ob = jsStringOrEmpty(ctx, pfx_v, alloc);
+        const el_pfx_s = el_pfx_s_ob.asSlice();
+        const el_loc_s_ob = jsStringOrEmpty(ctx, loc_v, alloc);
+        const el_loc_s = el_loc_s_ob.asSlice();
         let qname = jsUndefined();
         if (pfx_v.tag == JS_TAG_STRING && el_pfx_s.len > 0 && loc_v.tag == JS_TAG_STRING && el_loc_s.len > 0) {
             const combined = std.fmt.allocPrint(alloc, "{s}:{s}", .{ el_pfx_s, el_loc_s }) catch "";
             qname = if (combined.len > 0) jsNewString(ctx, combined) else JS_DupValue(ctx, tn_v);
-            if (combined.len > 0) alloc.free(combined);
         } else if (loc_v.tag == JS_TAG_STRING && el_loc_s.len > 0) {
             qname = JS_DupValue(ctx, loc_v);
         } else {
             qname = JS_DupValue(ctx, tn_v);
         }
         defer JS_FreeValue(ctx, qname);
-        const ns_str = jsStringOrEmpty(ctx, ns, alloc);
-        defer alloc.free(ns_str);
-        const qname_str = jsStringOrEmpty(ctx, qname, alloc);
-        defer alloc.free(qname_str);
+        const ns_str_ob = jsStringOrEmpty(ctx, ns, alloc);
+        const ns_str = ns_str_ob.asSlice();
+        const qname_str_ob = jsStringOrEmpty(ctx, qname, alloc);
+        const qname_str = qname_str_ob.asSlice();
         const has_prefix = std.mem.indexOfScalar(u8, qname_str, ':') != null;
         const via_ns_v = JS_GetPropertyStr(ctx, node, "_viaNS");
         const is_via_ns = jsToBool(ctx, via_ns_v);
@@ -3501,11 +3484,11 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             if (!is_inert_tpl) {
                 const doc_ct_v = JS_GetPropertyStr(ctx, doc, "contentType");
                 if (doc_ct_v.tag == JS_TAG_STRING) {
-                    const doc_ct_s = jsStringOrEmpty(ctx, doc_ct_v, alloc);
+                    const doc_ct_s_ob = jsStringOrEmpty(ctx, doc_ct_v, alloc);
+                    const doc_ct_s = doc_ct_s_ob.asSlice();
                     if (doc_ct_s.len > 0 && !std.mem.eql(u8, doc_ct_s, "text/html")) {
                         is_non_html_doc = true;
                     }
-                    alloc.free(doc_ct_s);
                 }
                 JS_FreeValue(ctx, doc_ct_v);
             }
@@ -3518,7 +3501,6 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);
         } else {
             const tag = getLowerTagName(ctx, node, alloc);
-            defer if (t := tag) alloc.free(t);
             const tag_val = if (t := tag) jsNewString(ctx, t) else JS_DupValue(ctx, qname);
             clone = callMethod1(ctx, doc, "createElement", tag_val);
             JS_FreeValue(ctx, tag_val);
@@ -3537,26 +3519,26 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             const aname = JS_GetPropertyStr(ctx, at, "name");
             const aval = JS_GetPropertyStr(ctx, at, "value");
             const attr_ns = JS_GetPropertyStr(ctx, at, "namespaceURI");
-            const attr_ns_s = jsStringOrEmpty(ctx, attr_ns, alloc);
+            const attr_ns_s_ob = jsStringOrEmpty(ctx, attr_ns, alloc);
+            const attr_ns_s = attr_ns_s_ob.asSlice();
             if (attr_ns.tag == JS_TAG_STRING && attr_ns_s.len > 0) {
                 const attr_prefix = JS_GetPropertyStr(ctx, at, "prefix");
                 const attr_local = JS_GetPropertyStr(ctx, at, "localName");
-                const pfx_s = jsStringOrEmpty(ctx, attr_prefix, alloc);
-                const loc_s = jsStringOrEmpty(ctx, attr_local, alloc);
+                const pfx_s_ob = jsStringOrEmpty(ctx, attr_prefix, alloc);
+                const pfx_s = pfx_s_ob.asSlice();
+                const loc_s_ob = jsStringOrEmpty(ctx, attr_local, alloc);
+                const loc_s = loc_s_ob.asSlice();
                 let qn_val = jsUndefined();
                 if (attr_prefix.tag == JS_TAG_STRING && pfx_s.len > 0 && attr_local.tag == JS_TAG_STRING && loc_s.len > 0) {
                     const qbuf = std.fmt.allocPrint(alloc, "{s}:{s}", .{ pfx_s, loc_s }) catch null;
                     if (qb := qbuf) {
                         qn_val = jsNewString(ctx, qb);
-                        alloc.free(qb);
                     } else {
                         qn_val = JS_DupValue(ctx, aname);
                     }
                 } else {
                     qn_val = JS_DupValue(ctx, aname);
                 }
-                alloc.free(pfx_s);
-                alloc.free(loc_s);
                 JS_FreeValue(ctx, attr_prefix);
                 JS_FreeValue(ctx, attr_local);
                 const r = callMethod3(ctx, clone, "setAttributeNS", attr_ns, qn_val, aval);
@@ -3568,7 +3550,6 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                 if (jsIsException(r)) clearPendingException(ctx);
                 JS_FreeValue(ctx, r);
             }
-            alloc.free(attr_ns_s);
             JS_FreeValue(ctx, attr_ns);
             JS_FreeValue(ctx, aname);
             JS_FreeValue(ctx, aval);
@@ -3760,7 +3741,8 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const orig_ct = JS_GetPropertyStr(ctx, node, "contentType");
         defer JS_FreeValue(ctx, orig_ct);
         const alloc_doc = std.heap.c_allocator;
-        const orig_ct_s = jsStringOrEmpty(ctx, orig_ct, alloc_doc);
+        const orig_ct_s_ob = jsStringOrEmpty(ctx, orig_ct, alloc_doc);
+        const orig_ct_s = orig_ct_s_ob.asSlice();
         defer alloc_doc.free(orig_ct_s);
         if (!is_xml_doc && orig_is_html.tag == JS_TAG_BOOL && !jsToBool(ctx, orig_is_html) &&
             orig_ct.tag == JS_TAG_STRING && !std.mem.eql(u8, orig_ct_s, "text/html")) {
@@ -3991,7 +3973,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
     return jsUndefined();
 }
 
-fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator) {
+fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: std.mem.Allocator) {
     if (node.tag != JS_TAG_OBJECT) return;
     const nt = getNodeType(ctx, node);
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
@@ -4012,9 +3994,9 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
             }
         }
         if (d.tag == JS_TAG_STRING) {
-            if (s := jsValToAllocSlice(ctx, d, alloc)) {
-                out.appendSlice(alloc, s) catch {};
-                alloc.free(s);
+            if (s_ob := jsValToAllocSlice(ctx, d, alloc)) {
+                const s = s_ob.asSlice();
+                out.appendSlice(s) catch {};
             }
         }
         JS_FreeValue(ctx, d);
@@ -4061,8 +4043,8 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     defer JS_FreeValue(ctx, kids);
     if (getArrayLength(ctx, kids) > 0) {
         const alloc = std.heap.c_allocator;
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        defer out.deinit(alloc);
+        let out = OwnedBytes.init(alloc);
+        defer out.deinit();
         collectTextContent(ctx, this_val, &out, alloc);
         return jsNewString(ctx, out.items);
     }
@@ -4104,10 +4086,10 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     JS_FreeValue(ctx, global_for_hook);
     const need_mutation_record = has_observers || (old_len > 0 && has_iter_hook);
 
-    let old_kids: std.ArrayListUnmanaged(JSValue) = .empty;
+    let old_kids = ManagedVec<JSValue>.init(alloc);
     defer {
         for (k of old_kids.items) JS_FreeValue(ctx, k);
-        old_kids.deinit(alloc);
+        old_kids.deinit();
     }
     let i: i32 = 0;
     while (i < old_len) : (i += 1) {
@@ -4117,7 +4099,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
             * = JS_SetPropertyStr(ctx, k, "_ownerFragment", jsNull());
         }
         if (need_mutation_record) {
-            old_kids.append(alloc, k) catch {
+            old_kids.push(k) catch {
                 JS_FreeValue(ctx, k);
             };
         } else {
@@ -4125,8 +4107,9 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
         }
     }
 
-    const val_str = jsStringOrEmpty(ctx, unsafe { argv[0] }, alloc);
-    defer alloc.free(val_str);
+    const val_str_ob = jsStringOrEmpty(ctx, unsafe { argv[0] }, alloc);
+
+    const val_str = val_str_ob.asSlice();
     const val_js = jsNewString(ctx, val_str);
 
     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
@@ -4160,7 +4143,6 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     }
 
     if (tag := getLowerTagName(ctx, this_val, alloc)) {
-        defer alloc.free(tag);
         if (std.mem.eql(u8, tag, "style")) {
             * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());
             bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -4246,52 +4228,38 @@ fn ncToUint32(ctx: *JSContext, pres: *u32, val: JSValue): i32 {
     return 0;
 }
 
-fn ncToDomString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): ([]u8)? {
-    if (legacy_null_to_empty && jsIsNull(val)) {
-        return alloc.alloc(u8, 0) catch {
-            let empty: [0]u8 = [];
-            return empty[0..0];
-        };
-    }
+fn ncToDomString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): OwnedBytes? {
+    if (legacy_null_to_empty && jsIsNull(val)) return OwnedBytes.init(alloc);
     return jsValToAllocSlice(ctx, val, alloc);
 }
 
-fn ncToUtf16Alloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): ([]u16)? {
-    if (legacy_null_to_empty && jsIsNull(val)) {
-        return alloc.alloc(u16, 0) catch {
-            let empty: [0]u16 = [];
-            return empty[0..0];
-        };
-    }
+fn ncToUtf16Alloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, legacy_null_to_empty: bool): ManagedVec<u16>? {
+    if (legacy_null_to_empty && jsIsNull(val)) return ManagedVec<u16>.init(alloc);
     let len: usize = 0;
     const ptr = JS_ToCStringLenUTF16(ctx, &len, val);
     if (ptr == null) return null;
     defer JS_FreeCStringUTF16(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u16, s) catch null;
+    let out = ManagedVec<u16>.init(alloc);
+    out.appendSlice(s) catch return null;
+    return out;
 }
 
-fn ncUtf16OrEmpty(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): []u16 {
-    if (jsIsNull(val) || jsIsUndefined(val)) {
-        return alloc.alloc(u16, 0) catch {
-            let empty: [0]u16 = [];
-            return empty[0..0];
-        };
-    }
+fn ncUtf16OrEmpty(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ManagedVec<u16> {
+    if (jsIsNull(val) || jsIsUndefined(val)) return ManagedVec<u16>.init(alloc);
     if (s := ncToUtf16Alloc(ctx, val, alloc, false)) {
         return s;
     }
     clearPendingException(ctx);
-    let empty: [0]u16 = [];
-    return empty[0..0];
+    return ManagedVec<u16>.init(alloc);
 }
 
 fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, count: u32, data_val: JSValue, legacy_null_to_empty: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const cur_val = JS_GetPropertyStr(ctx, node, "data");
-    const cur_u16 = ncUtf16OrEmpty(ctx, cur_val, alloc);
+    const cur_u16_v = ncUtf16OrEmpty(ctx, cur_val, alloc);
+    const cur_u16 = cur_u16_v.asSlice();
     JS_FreeValue(ctx, cur_val);
-    defer alloc.free(cur_u16);
 
     const len_u16 = cur_u16.len;
     const off_u = @as(usize, offset);
@@ -4302,14 +4270,13 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
     const ins_u16_opt = ncToUtf16Alloc(ctx, data_val, alloc, legacy_null_to_empty);
     if (ins_u16_opt == null) return jsException();
-    const ins_u16 = ins_u16_opt.?;
-    defer alloc.free(ins_u16);
+    const ins_u16_v = ins_u16_opt.?;
+    const ins_u16 = ins_u16_v.asSlice();
 
-    let out: std.ArrayListUnmanaged(u16) = .empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, cur_u16[0..off_u]) catch {};
-    out.appendSlice(alloc, ins_u16) catch {};
-    out.appendSlice(alloc, cur_u16[end_u16..]) catch {};
+    let out = ManagedVec<u16>.init(alloc);
+    out.appendSlice(cur_u16[0..off_u]) catch {};
+    out.appendSlice(ins_u16) catch {};
+    out.appendSlice(cur_u16[end_u16..]) catch {};
 
     const new_js = jsNewStringUTF16(ctx, out.items);
     defer JS_FreeValue(ctx, new_js);
@@ -4329,12 +4296,11 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
     if (parent.tag == JS_TAG_OBJECT) {
         if (getNodeType(ctx, parent) == ELEMENT_NODE) {
             if (ptag := getLowerTagName(ctx, parent, alloc)) {
-                defer alloc.free(ptag);
                 if (std.mem.eql(u8, ptag, "style")) {
                     if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
                         const parent_tc = JS_GetPropertyStr(ctx, parent, "textContent");
-                        let tc_buf: std.ArrayListUnmanaged(u8) = .empty;
-                        defer tc_buf.deinit(alloc);
+                        let tc_buf = OwnedBytes.init(alloc);
+                        defer tc_buf.deinit();
                         let has_text_child = false;
                         const cnodes = JS_GetPropertyStr(ctx, parent, "childNodes");
                         if (cnodes.tag == JS_TAG_OBJECT) {
@@ -4350,9 +4316,9 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
                                         dv = JS_GetPropertyStr(ctx, ch, "data");
                                     }
                                     if (dv.tag == JS_TAG_STRING) {
-                                        if (ds := jsValToAllocSlice(ctx, dv, alloc)) {
-                                            tc_buf.appendSlice(alloc, ds) catch {};
-                                            alloc.free(ds);
+                                        if (ds_ob := jsValToAllocSlice(ctx, dv, alloc)) {
+                                            const ds = ds_ob.asSlice();
+                                            tc_buf.appendSlice(ds) catch {};
                                         }
                                     }
                                     JS_FreeValue(ctx, dv);
@@ -4365,11 +4331,11 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: u32, cou
                         let use_fallback = false;
                         if (parent_tc.tag != JS_TAG_STRING) {
                             use_fallback = true;
-                        } else if (ptc_s := jsValToAllocSlice(ctx, parent_tc, alloc)) {
+                        } else if (ptc_ob := jsValToAllocSlice(ctx, parent_tc, alloc)) {
+                            const ptc_s = ptc_ob.asSlice();
                             if (ptc_s.len == 0 || (has_text_child && !std.mem.eql(u8, ptc_s, tc_buf.items))) {
                                 use_fallback = true;
                             }
-                            alloc.free(ptc_s);
                         } else {
                             use_fallback = true;
                         }
@@ -4457,7 +4423,6 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     const alloc = std.heap.c_allocator;
     const old_s = ncUtf16OrEmpty(ctx, d, alloc);
     JS_FreeValue(ctx, d);
-    defer alloc.free(old_s);
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const old_u16_len = @as(u32, @intCast(old_s.len));
     return characterDataReplaceDataImpl(ctx, this_val, 0, old_u16_len, v, true);
@@ -4470,7 +4435,6 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = ncUtf16OrEmpty(ctx, d, alloc);
-    defer alloc.free(s);
     return jsInt(@as(i32, @intCast(s.len)));
 }
 
@@ -4484,7 +4448,6 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = ncUtf16OrEmpty(ctx, d, alloc);
-    defer alloc.free(s);
     const len_u16 = s.len;
     const off_u = @as(usize, offset);
     if (off_u > len_u16) {
@@ -4492,7 +4455,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     }
     const cnt_u = @as(usize, count);
     const end_u16 = if (cnt_u > len_u16 - off_u) len_u16 else off_u + cnt_u;
-    return jsNewStringUTF16(ctx, s[off_u..end_u16]);
+    return jsNewStringUTF16(ctx, s.items[off_u..end_u16]);
 }
 
 @c fn qjs_char_data_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4501,7 +4464,6 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = ncUtf16OrEmpty(ctx, d, alloc);
-    defer alloc.free(s);
     const len_u16 = @as(u32, @intCast(s.len));
     return characterDataReplaceDataImpl(ctx, this_val, len_u16, 0, unsafe { argv[0] }, false);
 }
@@ -4541,14 +4503,13 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
     const s = ncUtf16OrEmpty(ctx, d, alloc);
-    defer alloc.free(s);
     const len_u16 = s.len;
     const off_u = @as(usize, offset);
     if (off_u > len_u16) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'splitText' on 'Text': The offset is larger than the Text node's length.", "IndexSizeError", 1);
     }
 
-    const tail_s = jsNewStringUTF16(ctx, s[off_u..]);
+    const tail_s = jsNewStringUTF16(ctx, s.items[off_u..]);
     defer JS_FreeValue(ctx, tail_s);
     const global = JS_GetGlobalObject(ctx);
     const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
@@ -4571,7 +4532,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
         JS_FreeValue(ctx, kids);
     }
 
-    const head_s = jsNewStringUTF16(ctx, s[0..off_u]);
+    const head_s = jsNewStringUTF16(ctx, s.items[0..off_u]);
     * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, head_s));
     let st = getNodeCoreState(ctx);
     if (st != null && JS_IsFunction(ctx, st.?.native_el_set_text_content)) {
@@ -4640,15 +4601,15 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     }
 
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i = start;
     while (i <= end) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
         const d = qjs_char_data_get_data(ctx, k, 0, argv);
-        const s = jsStringOrEmpty(ctx, d, alloc);
-        out.appendSlice(alloc, s) catch {};
-        alloc.free(s);
+        const s_ob = jsStringOrEmpty(ctx, d, alloc);
+        const s = s_ob.asSlice();
+        out.appendSlice(s) catch {};
         JS_FreeValue(ctx, d);
         JS_FreeValue(ctx, k);
     }
@@ -4882,7 +4843,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     const wm_proto = JS_GetPropertyStr(ctx, wm_ctor, "prototype");
     let dummy: [1]JSValue = [jsUndefined()];
     const alloc = std.heap.c_allocator;
-    if (core := alloc.create(NodeCoreState) catch null) {
+    if (core := unsafe { alloc.create(NodeCoreState) } catch null) {
         core.* = NodeCoreState{
             children_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             suppressed_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
@@ -4903,7 +4864,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
             native_el_next_sibling: jsUndefined(),
             native_el_parent_node: jsUndefined(),
             native_el_parent_node_set: jsUndefined(),
-            active_observers: .empty,
+            active_observers: ManagedVec<JSValue>.init(alloc),
             mutation_scheduled: false,
             root_order_seq: 0,
             clone_depth: 0,

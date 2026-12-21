@@ -1,6 +1,7 @@
 // src/js/impl/fetch_impl.cp
 // Native CP implementation for Fetch API (Headers & Headers Iterator)
 
+import { ManagedVec } from "cap:col";
 import {
     isValidHeaderName,
     isValidHeaderValue,
@@ -97,8 +98,8 @@ pub struct HeaderKV {
 }
 
 pub struct HeadersData {
-    entries: std.ArrayListUnmanaged(HeaderKV) = .empty,
-    set_cookies: std.ArrayListUnmanaged([]u8) = .empty,
+    entries: ManagedVec<HeaderKV>,
+    set_cookies: ManagedVec<[]u8>,
     guard: HeadersGuard = .none,
 }
 
@@ -152,7 +153,8 @@ fn isValidByteStringUtf8(s: []const u8): bool {
 }
 
 fn allocLowercase(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let buf = alloc.alloc(u8, s.len) catch return null;
+    // QJS HeadersData owned lowercase string slice
+    let buf = unsafe { alloc.alloc(u8, s.len) } catch return null;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         buf[i] = std.ascii.toLower(s[i]);
@@ -161,7 +163,8 @@ fn allocLowercase(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
 }
 
 fn allocCopy(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    const buf = alloc.alloc(u8, s.len) catch return null;
+    // QJS HeadersData owned string slice
+    const buf = unsafe { alloc.alloc(u8, s.len) } catch return null;
     std.mem.copyForwards(u8, buf, s);
     return buf;
 }
@@ -205,7 +208,7 @@ fn insertSortedEntry(alloc: std.mem.Allocator, data: *HeadersData, lower_name: [
             break;
         }
     }
-    data.entries.insert(alloc, pos, HeaderKV{ name: lower_name, value: val_copy }) catch return false;
+    data.entries.insert(pos, HeaderKV{ name: lower_name, value: val_copy }) catch return false;
     return true;
 }
 
@@ -219,7 +222,8 @@ fn rebuildSetCookieJoined(alloc: std.mem.Allocator, data: *HeadersData): ([]u8)?
         if (i > 0) total_len += 2;
         total_len += data.set_cookies.items[i].len;
     }
-    let buf = alloc.alloc(u8, total_len) catch return null;
+    // QJS HeadersData owned joined set-cookie string
+    let buf = unsafe { alloc.alloc(u8, total_len) } catch return null;
     let off: usize = 0;
     i = 0;
     while (i < data.set_cookies.items.len) : (i += 1) {
@@ -238,15 +242,15 @@ fn rebuildSetCookieJoined(alloc: std.mem.Allocator, data: *HeadersData): ([]u8)?
 fn clearHeadersData(alloc: std.mem.Allocator, data: *HeadersData) {
     let i: usize = 0;
     while (i < data.entries.items.len) : (i += 1) {
-        alloc.free(data.entries.items[i].name);
-        alloc.free(data.entries.items[i].value);
+        unsafe { alloc.free(data.entries.items[i].name); }
+        unsafe { alloc.free(data.entries.items[i].value); }
     }
-    data.entries.deinit(alloc);
+    data.entries.deinit();
     i = 0;
     while (i < data.set_cookies.items.len) : (i += 1) {
-        alloc.free(data.set_cookies.items[i]);
+        unsafe { alloc.free(data.set_cookies.items[i]); }
     }
-    data.set_cookies.deinit(alloc);
+    data.set_cookies.deinit();
 }
 
 fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, raw_val: []const u8): bool {
@@ -258,7 +262,7 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
     const key = validateAndLowerName(ctx, alloc, raw_name) ?? return false;
     let key_owned = true;
     defer {
-        if (key_owned) alloc.free(key);
+        if (key_owned) unsafe { alloc.free(key); }
     }
 
     const val = validateAndNormalizeValue(ctx, raw_val) ?? return false;
@@ -272,11 +276,11 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
     if (data.guard == .request_no_cors) {
         if (idx := idx_opt) {
             const existing = data.entries.items[idx].value;
-            let comb = alloc.alloc(u8, existing.len + 2 + val.len) catch {
+            let comb = unsafe { alloc.alloc(u8, existing.len + 2 + val.len) } catch {
                 * = webidlThrowTypeError(ctx, "Failed to execute 'append' on 'Headers': Out of memory.");
                 return false;
             };
-            defer alloc.free(comb);
+            defer unsafe { alloc.free(comb); }
             std.mem.copyForwards(u8, comb[0..existing.len], existing);
             comb[existing.len] = ',';
             comb[existing.len + 1] = ' ';
@@ -302,8 +306,8 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
             return false;
         }
         const sc_copy = sc_copy_opt.?;
-        data.set_cookies.append(alloc, sc_copy) catch {
-            alloc.free(sc_copy);
+        data.set_cookies.push(sc_copy) catch {
+            unsafe { alloc.free(sc_copy); }
             * = webidlThrowTypeError(ctx, "Failed to execute 'append' on 'Headers': Out of memory.");
             return false;
         };
@@ -314,11 +318,11 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
         }
         const joined = joined_opt.?;
         if (idx := idx_opt) {
-            alloc.free(data.entries.items[idx].value);
+            unsafe { alloc.free(data.entries.items[idx].value); }
             data.entries.items[idx].value = joined;
         } else {
             if (!insertSortedEntry(alloc, data, key, joined)) {
-                alloc.free(joined);
+                unsafe { alloc.free(joined); }
                 * = webidlThrowTypeError(ctx, "Failed to execute 'append' on 'Headers': Out of memory.");
                 return false;
             }
@@ -329,7 +333,8 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
 
     if (idx := idx_opt) {
         const existing = data.entries.items[idx].value;
-        let comb = alloc.alloc(u8, existing.len + 2 + val.len) catch {
+        // QJS HeadersData owned combined value slice
+        let comb = unsafe { alloc.alloc(u8, existing.len + 2 + val.len) } catch {
             * = webidlThrowTypeError(ctx, "Failed to execute 'append' on 'Headers': Out of memory.");
             return false;
         };
@@ -337,7 +342,7 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
         comb[existing.len] = ',';
         comb[existing.len + 1] = ' ';
         std.mem.copyForwards(u8, comb[existing.len + 2 ..], val);
-        alloc.free(existing);
+        unsafe { alloc.free(existing); }
         data.entries.items[idx].value = comb;
     } else {
         const val_copy_opt = allocCopy(alloc, val);
@@ -347,7 +352,7 @@ fn headersAppendRaw(ctx: *JSContext, data: *HeadersData, raw_name: []const u8, r
         }
         const val_copy = val_copy_opt.?;
         if (!insertSortedEntry(alloc, data, key, val_copy)) {
-            alloc.free(val_copy);
+            unsafe { alloc.free(val_copy); }
             * = webidlThrowTypeError(ctx, "Failed to execute 'append' on 'Headers': Out of memory.");
             return false;
         }
@@ -382,7 +387,7 @@ fn headersAppendFromJS(ctx: *JSContext, data: *HeadersData, name_val: JSValue, v
         const data = unsafe { @as(*HeadersData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
         clearHeadersData(alloc, data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -507,8 +512,13 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
         return webidlThrowTypeError(ctx, "Constructor Headers requires 'new'");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(HeadersData) catch return jsException();
-    data.* = HeadersData{};
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(HeadersData) } catch return jsException();
+    data.* = HeadersData{
+        entries: ManagedVec<HeaderKV>.init(alloc),
+        set_cookies: ManagedVec<[]u8>.init(alloc),
+        guard: .none,
+    };
 
     let init_ok = true;
     if (argc >= 1) {
@@ -516,7 +526,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
         if (!jsIsUndefined(init_val)) {
             if (init_val.tag != JS_TAG_OBJECT || JS_IsFunction(ctx, init_val)) {
                 clearHeadersData(alloc, data);
-                alloc.destroy(data);
+                unsafe { alloc.destroy(data); }
                 return webidlThrowTypeError(ctx, "Failed to construct 'Headers': The provided value is not of type '(sequence<sequence<ByteString>> or record<ByteString, ByteString>)'");
             }
 
@@ -530,7 +540,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
                 iter_method = JS_GetProperty(ctx, init_val, iter_atom);
                 if (jsIsException(iter_method)) {
                     clearHeadersData(alloc, data);
-                    alloc.destroy(data);
+                    unsafe { alloc.destroy(data); }
                     return jsException();
                 }
             }
@@ -672,14 +682,14 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 
     if (!init_ok) {
         clearHeadersData(alloc, data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
 
     const obj = JS_NewObjectClass(ctx, g_headers_class_id);
     if (jsIsException(obj)) {
         clearHeadersData(alloc, data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
@@ -728,7 +738,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
     const key = validateAndLowerName(ctx, alloc, unsafe { nptr.?[0..nlen] }) ?? return jsException();
     let key_owned = true;
     defer {
-        if (key_owned) alloc.free(key);
+        if (key_owned) unsafe { alloc.free(key); }
     }
 
     const val = validateAndNormalizeValue(ctx, unsafe { vptr.?[0..vlen] }) ?? return jsException();
@@ -746,23 +756,23 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
     if (std.mem.eql(u8, key, "set-cookie")) {
         let si: usize = 0;
         while (si < data.set_cookies.items.len) : (si += 1) {
-            alloc.free(data.set_cookies.items[si]);
+            unsafe { alloc.free(data.set_cookies.items[si]); }
         }
         data.set_cookies.clearRetainingCapacity();
         const sc_copy = allocCopy(alloc, val) ?? return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'Headers': Out of memory.");
-        data.set_cookies.append(alloc, sc_copy) catch {
-            alloc.free(sc_copy);
+        data.set_cookies.push(sc_copy) catch {
+            unsafe { alloc.free(sc_copy); }
             return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'Headers': Out of memory.");
         };
     }
 
     const val_copy = allocCopy(alloc, val) ?? return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'Headers': Out of memory.");
     if (idx := findHeaderIndex(data, key)) {
-        alloc.free(data.entries.items[idx].value);
+        unsafe { alloc.free(data.entries.items[idx].value); }
         data.entries.items[idx].value = val_copy;
     } else {
         if (!insertSortedEntry(alloc, data, key, val_copy)) {
-            alloc.free(val_copy);
+            unsafe { alloc.free(val_copy); }
             return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'Headers': Out of memory.");
         }
         key_owned = false;
@@ -784,7 +794,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 
     const alloc = std.heap.c_allocator;
     const key = validateAndLowerName(ctx, alloc, unsafe { nptr.?[0..nlen] }) ?? return jsException();
-    defer alloc.free(key);
+    defer unsafe { alloc.free(key); }
 
     if (idx := findHeaderIndex(data, key)) {
         return jsNewString(ctx, data.entries.items[idx].value);
@@ -819,7 +829,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 
     const alloc = std.heap.c_allocator;
     const key = validateAndLowerName(ctx, alloc, unsafe { nptr.?[0..nlen] }) ?? return jsException();
-    defer alloc.free(key);
+    defer unsafe { alloc.free(key); }
 
     return jsBool(findHeaderIndex(data, key) != null);
 }
@@ -841,7 +851,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 
     const alloc = std.heap.c_allocator;
     const key = validateAndLowerName(ctx, alloc, unsafe { nptr.?[0..nlen] }) ?? return jsException();
-    defer alloc.free(key);
+    defer unsafe { alloc.free(key); }
 
     if (data.guard == .request && isForbiddenRequestHeader(key, "")) {
         return jsUndefined();
@@ -856,15 +866,16 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
     if (std.mem.eql(u8, key, "set-cookie")) {
         let si: usize = 0;
         while (si < data.set_cookies.items.len) : (si += 1) {
-            alloc.free(data.set_cookies.items[si]);
+            unsafe { alloc.free(data.set_cookies.items[si]); }
         }
         data.set_cookies.clearRetainingCapacity();
     }
 
     if (idx := findHeaderIndex(data, key)) {
-        const removed = data.entries.orderedRemove(idx);
-        alloc.free(removed.name);
-        alloc.free(removed.value);
+        if (removed := data.entries.orderedRemove(idx)) {
+            unsafe { alloc.free(removed.name); }
+            unsafe { alloc.free(removed.value); }
+        }
     }
     return jsUndefined();
 }
@@ -883,16 +894,14 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 
     // Snapshot entries so mutations inside callback do not invalidate slice
     const alloc = std.heap.c_allocator;
-    let snap_names = std.ArrayListUnmanaged([]u8).empty;
-    let snap_vals = std.ArrayListUnmanaged([]u8).empty;
+    let snap_names = ManagedVec<[]u8>.init(alloc);
+    let snap_vals = ManagedVec<[]u8>.init(alloc);
     defer {
         let j: usize = 0;
         while (j < snap_names.items.len) : (j += 1) {
-            alloc.free(snap_names.items[j]);
-            alloc.free(snap_vals.items[j]);
+            unsafe { alloc.free(snap_names.items[j]); }
+            unsafe { alloc.free(snap_vals.items[j]); }
         }
-        snap_names.deinit(alloc);
-        snap_vals.deinit(alloc);
     }
 
     let i: usize = 0;
@@ -904,17 +913,17 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
                 const nc = allocCopy(alloc, "set-cookie") ?? return jsException();
                 const vc_opt = allocCopy(alloc, data.set_cookies.items[sj]);
                 if (vc_opt == null) {
-                    alloc.free(nc);
+                    unsafe { alloc.free(nc); }
                     return jsException();
                 }
                 const vc = vc_opt.?;
-                snap_names.append(alloc, nc) catch {
-                    alloc.free(nc);
-                    alloc.free(vc);
+                snap_names.push(nc) catch {
+                    unsafe { alloc.free(nc); }
+                    unsafe { alloc.free(vc); }
                     return jsException();
                 };
-                snap_vals.append(alloc, vc) catch {
-                    alloc.free(vc);
+                snap_vals.push(vc) catch {
+                    unsafe { alloc.free(vc); }
                     return jsException();
                 };
             }
@@ -922,17 +931,17 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
             const nc = allocCopy(alloc, entry.name) ?? return jsException();
             const vc_opt = allocCopy(alloc, entry.value);
             if (vc_opt == null) {
-                alloc.free(nc);
+                unsafe { alloc.free(nc); }
                 return jsException();
             }
             const vc = vc_opt.?;
-            snap_names.append(alloc, nc) catch {
-                alloc.free(nc);
-                alloc.free(vc);
+            snap_names.push(nc) catch {
+                unsafe { alloc.free(nc); }
+                unsafe { alloc.free(vc); }
                 return jsException();
             };
-            snap_vals.append(alloc, vc) catch {
-                alloc.free(vc);
+            snap_vals.push(vc) catch {
+                unsafe { alloc.free(vc); }
                 return jsException();
             };
         }
@@ -962,7 +971,7 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
         if (!jsIsUndefined(data.headers_obj)) {
             JS_FreeValueRT(rt, data.headers_obj);
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1045,7 +1054,8 @@ fn fillFromPairIterator(ctx: *JSContext, data: *HeadersData, item: JSValue, iter
 fn makeHeadersIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     * = webidlCheckBrand(ctx, this_val, g_headers_class_id) ?? return jsException();
     const alloc = std.heap.c_allocator;
-    let iter_data = alloc.create(HeadersIterData) catch return jsException();
+    // QJS opaque state owned by GC finalizer
+    let iter_data = unsafe { alloc.create(HeadersIterData) } catch return jsException();
     iter_data.* = HeadersIterData{
         kind: kind,
         idx: 0,
@@ -1054,7 +1064,7 @@ fn makeHeadersIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_headers_iter_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, iter_data.headers_obj);
-        alloc.destroy(iter_data);
+        unsafe { alloc.destroy(iter_data); }
         return obj;
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(iter_data) });

@@ -3,6 +3,7 @@
 // HTMLAnchorElement, HTMLAreaElement, HTMLBaseElement, HTMLImageElement (+ Image),
 // HTMLCanvasElement, HTMLScriptElement, HTMLStyleElement, HTMLLinkElement
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -124,7 +125,8 @@ struct Batch2RealmState {
     if (ptr := JS_GetOpaque(val, g_batch2_realm_state_class_id)) {
         const s = unsafe { @as(*Batch2RealmState, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, s.dtl_cache);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS opaque realm state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -166,15 +168,13 @@ fn jsNewGlobalInstance(ctx: *JSContext, ctor_name: [*:0]const u8): JSValue {
     return JS_CallConstructor(ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
 }
 
-fn jsToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+fn jsToOwnedBytes(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const src = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, len) catch return null;
-    @memcpy(out, src);
-    return out;
+    return OwnedBytes.fromSlice(alloc, src) catch null;
 }
 
 fn callGetAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): JSValue {
@@ -356,17 +356,13 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
     defer JS_FreeValue(ctx, href_js);
 
     const alloc = std.heap.c_allocator;
-    const raw_opt = jsToSliceAlloc(ctx, raw_js, alloc);
-    const href_opt = jsToSliceAlloc(ctx, href_js, alloc);
+    let raw_opt = jsToOwnedBytes(ctx, raw_js, alloc);
+    let href_opt = jsToOwnedBytes(ctx, href_js, alloc);
     if (raw_opt == null || href_opt == null) {
-        if (r := raw_opt) alloc.free(r);
-        if (h := href_opt) alloc.free(h);
         return JS_DupValue(ctx, href_js);
     }
-    const raw_s = raw_opt.?;
-    const href_s = href_opt.?;
-    defer alloc.free(raw_s);
-    defer alloc.free(href_s);
+    const raw_s = raw_opt.?.asSlice();
+    const href_s = href_opt.?.asSlice();
 
     // Determine query charset
     const proto_js = unsafe { JS_GetPropertyStr(ctx, parsed, "protocol") };
@@ -441,9 +437,8 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
         href_query_opt = href_no_hash[(qp + 1)..];
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
-    out.appendSlice(alloc, base_part) catch return JS_DupValue(ctx, href_js);
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(base_part) catch return JS_DupValue(ctx, href_js);
 
     const q_to_enc: ([]const u8)? = if (raw_query_opt != null) raw_query_opt else href_query_opt;
     if (qs := q_to_enc) {
@@ -451,18 +446,17 @@ fn resolveHyperlinkHrefWithCharset(ctx: *JSContext, el: JSValue, raw_js: JSValue
         defer JS_FreeValue(ctx, qs_js);
         const enc_q_js = jsCall3(ctx, enc_query, jsUndefined(), qs_js, charset_js, jsBool(false));
         defer JS_FreeValue(ctx, enc_q_js);
-        if (enc_q := jsToSliceAlloc(ctx, enc_q_js, alloc)) {
-            defer alloc.free(enc_q);
-            out.append(alloc, '?') catch {};
-            out.appendSlice(alloc, enc_q) catch {};
+        if (enc_q_buf := jsToOwnedBytes(ctx, enc_q_js, alloc)) {
+            out.appendByte('?') catch {};
+            out.appendSlice(enc_q_buf.asSlice()) catch {};
         }
     }
 
     if (href_hash.len > 0) {
-        out.appendSlice(alloc, href_hash) catch {};
+        out.appendSlice(href_hash) catch {};
     }
 
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 fn isValidReferrerPolicy(s: []const u8): bool {
@@ -821,14 +815,14 @@ fn defineReflectUint(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, at
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
     const alloc = std.heap.c_allocator;
-    let lower = alloc.alloc(u8, len) catch return jsNewString(ctx, "");
-    defer alloc.free(lower);
+    let lower = OwnedBytes.init(alloc);
+    lower.reserve(len) catch return jsNewString(ctx, "");
     let i: usize = 0;
     while (i < len) : (i += 1) {
-        lower[i] = std.ascii.toLower(s[i]);
+        lower.appendByte(std.ascii.toLower(s[i])) catch return jsNewString(ctx, "");
     }
-    if (isValidReferrerPolicy(lower)) {
-        return jsNewString(ctx, lower);
+    if (isValidReferrerPolicy(lower.asSlice())) {
+        return jsNewString(ctx, lower.asSlice());
     }
     return jsNewString(ctx, "");
 }
@@ -1021,36 +1015,24 @@ fn b2HasCesu8Surrogate(s: []const u8): bool {
     return false;
 }
 
-fn b2SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = std.ArrayListUnmanaged(u8).empty;
+fn b2SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendSlice(s[i .. i + 6]) catch return null;
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendSlice("\xEF\xBF\xBD") catch return null;
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendByte(s[i]) catch return null;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out;
 }
 
 fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
@@ -1062,8 +1044,7 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     if (!b2HasCesu8Surrogate(slice)) return jsNewString(ctx, slice);
     const alloc = std.heap.c_allocator;
     const san = b2SanitizeUSVAlloc(slice, alloc) orelse return jsNewString(ctx, slice);
-    defer alloc.free(san);
-    return jsNewString(ctx, san);
+    return jsNewString(ctx, san.asSlice());
 }
 
 @c fn qjs_hyperlink_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1109,8 +1090,8 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
 
     if (idx == 8 || idx == 9) {
         const alloc = std.heap.c_allocator;
-        if (rs := jsToSliceAlloc(ctx, resolved, alloc)) {
-            defer alloc.free(rs);
+        if (rs_buf := jsToOwnedBytes(ctx, resolved, alloc)) {
+            const rs = rs_buf.asSlice();
             if (idx == 8) {
                 const no_hash = if (hi := std.mem.indexOfScalar(u8, rs, '#')) rs[0..hi] else rs;
                 if (qi := std.mem.indexOfScalar(u8, no_hash, '?')) {
@@ -1261,8 +1242,8 @@ fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
         return JS_DupValue(ctx, doc_url);
     }
     const alloc = std.heap.c_allocator;
-    if (rs := jsToSliceAlloc(ctx, raw, alloc)) {
-        defer alloc.free(rs);
+    if (rs_buf := jsToOwnedBytes(ctx, raw, alloc)) {
+        const rs = rs_buf.asSlice();
         const trimmed = std.mem.trim(u8, rs, " \t\n\r\x0c");
         if (trimmed.len == 0) return JS_DupValue(ctx, doc_url);
         const tr_js = jsNewString(ctx, trimmed);
@@ -1359,7 +1340,7 @@ fn b2IsBase64Char(c: u8): bool {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
 }
 
-fn b2DecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+fn b2DecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): OwnedBytes? {
     let tbl: [256]u8 = undefined;
     let k: usize = 0;
     while (k < 256) : (k += 1) tbl[k] = 0;
@@ -1373,8 +1354,8 @@ fn b2DecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
     }
     if (clean_len == 0) return null;
     const max_out = (clean_len * 3) / 4 + 4;
-    let out = alloc.alloc(u8, max_out) catch return null;
-    let p: usize = 0;
+    let out = OwnedBytes.init(alloc);
+    out.reserve(max_out) catch return null;
     let buf: u32 = 0;
     let bits: u5 = 0;
     for (ch of b64) {
@@ -1384,17 +1365,10 @@ fn b2DecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
         bits += 6;
         if (bits >= 8) {
             bits -= 8;
-            out[p] = @as(u8, @truncate(buf >> bits));
-            p += 1;
+            out.appendByte(@as(u8, @truncate(buf >> bits))) catch return null;
         }
     }
-    const res = alloc.alloc(u8, p) catch {
-        alloc.free(out);
-        return null;
-    };
-    @memcpy(res, out[0..p]);
-    alloc.free(out);
-    return res;
+    return out;
 }
 
 fn b2HexVal(c: u8): u8? {
@@ -1404,32 +1378,24 @@ fn b2HexVal(c: u8): u8? {
     return null;
 }
 
-fn b2DecodeUriComponentAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
-    let p: usize = 0;
+fn b2DecodeUriComponentAlloc(s: []const u8, alloc: std.mem.Allocator): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return null;
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '%' && i + 2 < s.len) {
             if (hi := b2HexVal(s[i + 1])) {
                 if (lo := b2HexVal(s[i + 2])) {
-                    out[p] = @as(u8, @intCast((hi << 4) | lo));
-                    p += 1;
+                    out.appendByte(@as(u8, @intCast((hi << 4) | lo))) catch return null;
                     i += 3;
                     continue;
                 }
             }
         }
-        out[p] = s[i];
-        p += 1;
+        out.appendByte(s[i]) catch return null;
         i += 1;
     }
-    const res = alloc.alloc(u8, p) catch {
-        alloc.free(out);
-        return null;
-    };
-    @memcpy(res, out[0..p]);
-    alloc.free(out);
-    return res;
+    return out;
 }
 
 fn b2FindSvgOpenTag(svg: []const u8): ([]const u8)? {
@@ -1509,22 +1475,19 @@ fn sniffDataUrlImageDims(url: []const u8): struct { ok: bool, w: u32, h: u32 } {
     }
     if (asciiContainsIgnoreCase(meta, "image/svg+xml")) {
         const alloc = std.heap.c_allocator;
-        let owned_svg: ([]u8)? = null;
-        defer {
-            if (sv := owned_svg) alloc.free(sv);
-        }
+        let owned_svg: OwnedBytes? = null;
         let svg_text: []const u8 = raw;
         if (asciiContainsIgnoreCase(meta, ";base64")) {
             if (dec_bytes := b2DecodeBase64ToBytes(raw, alloc)) {
                 owned_svg = dec_bytes;
-                svg_text = dec_bytes;
+                svg_text = owned_svg.?.asSlice();
             } else {
                 return .{ ok: false, w: 0, h: 0 };
             }
         } else {
             if (dec_str := b2DecodeUriComponentAlloc(raw, alloc)) {
                 owned_svg = dec_str;
-                svg_text = dec_str;
+                svg_text = owned_svg.?.asSlice();
             }
         }
 
@@ -1644,9 +1607,8 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
     defer JS_FreeValue(ctx, raw_src);
     if (!jsIsNull(raw_src) && !jsIsUndefined(raw_src)) {
         const alloc = std.heap.c_allocator;
-        if (s := jsToSliceAlloc(ctx, raw_src, alloc)) {
-            defer alloc.free(s);
-            const sd = sniffDataUrlImageDims(s);
+        if (s_buf := jsToOwnedBytes(ctx, raw_src, alloc)) {
+            const sd = sniffDataUrlImageDims(s_buf.asSlice());
             if (sd.ok) return .{ w: @as(i32, @intCast(sd.w)), h: @as(i32, @intCast(sd.h)) };
         }
     }
@@ -2244,12 +2206,13 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
     const b64 = if (ci := comma) du[(ci + 1)..] else "";
     const alloc = std.heap.c_allocator;
     const max_bytes = (b64.len * 3) / 4 + 4;
-    const buf = alloc.alloc(u8, max_bytes) catch {
+    let buf_vec = OwnedBytes.init(alloc);
+    buf_vec.reserve(max_bytes) catch {
         const err_res = jsCall1(ctx, cb, jsUndefined(), jsNull());
         JS_FreeValue(ctx, err_res);
         return jsUndefined();
     };
-    defer alloc.free(buf);
+    const buf = buf_vec.buf[0..max_bytes];
     const n = decodeBase64Prefix(b64, buf);
 
     const ab = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(buf.ptr), n) };
@@ -2408,9 +2371,8 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
     defer JS_FreeValue(ctx, raw_type);
     if (!jsIsNull(raw_type) && !jsIsUndefined(raw_type)) {
         const alloc = std.heap.c_allocator;
-        if (ts := jsToSliceAlloc(ctx, raw_type, alloc)) {
-            defer alloc.free(ts);
-            const trimmed = std.mem.trim(u8, ts, " \t\n\r\x0c");
+        if (ts_buf := jsToOwnedBytes(ctx, raw_type, alloc)) {
+            const trimmed = std.mem.trim(u8, ts_buf.asSlice(), " \t\n\r\x0c");
             if (trimmed.len > 0 && !asciiLowerEq(trimmed, "text/css")) {
                 unsafe { * = JS_SetPropertyStr(ctx, el, "_sheet", jsNull()); }
                 return jsNull();
@@ -2484,9 +2446,8 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
     defer JS_FreeValue(ctx, rel);
     if (jsIsNull(rel) || jsIsUndefined(rel)) return jsNull();
     const alloc = std.heap.c_allocator;
-    if (rs := jsToSliceAlloc(ctx, rel, alloc)) {
-        defer alloc.free(rs);
-        if (hasWhitespaceTokenLower(rs, "stylesheet")) {
+    if (rs_buf := jsToOwnedBytes(ctx, rel, alloc)) {
+        if (hasWhitespaceTokenLower(rs_buf.asSlice(), "stylesheet")) {
             return getSheetForElement(ctx, this_val);
         }
     }
@@ -3000,7 +2961,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         exotic: null,
     };
     * = JS_NewClass(rt, g_batch2_realm_state_class_id, &state_def);
-    const rs = std.heap.c_allocator.create(Batch2RealmState) catch null;
+    // QuickJS opaque realm state owned by JS GC finalizer.
+    const rs = unsafe { std.heap.c_allocator.create(Batch2RealmState) } catch null;
     if (state_ptr := rs) {
         state_ptr.* = Batch2RealmState {
             dtl_cache: jsNewGlobalInstance(ctx, "WeakMap"),
@@ -3011,7 +2973,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_batch2_realm_state", holder, 0); }
         } else {
             JS_FreeValue(ctx, state_ptr.dtl_cache);
-            std.heap.c_allocator.destroy(state_ptr);
+            unsafe { std.heap.c_allocator.destroy(state_ptr); }
         }
     }
 

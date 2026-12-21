@@ -5,6 +5,7 @@
 // O(N) linear array scanning for querySelector / querySelectorAll.
 
 import { HtmlParser } from "../html/parser.cp";
+import { OwnedBytes, ManagedVec, ManagedStringMap, RaiiColError } from "cap:col";
 
 pub type NodeId = u32;
 pub type StringSlice = []const u8;
@@ -18,17 +19,26 @@ pub const DEFAULT_STRING_SLAB_SIZE: usize = 4096;
 pub const MAX_STRING_SLAB_SIZE: usize = 65536;
 
 pub struct StringArena {
-    slabs: std.ArrayListUnmanaged([]u8) = std.ArrayListUnmanaged([]u8).empty;
+    slabs: ManagedVec<[]u8>;
     curr_idx: usize = 0;
     cursor: usize = 0;
     next_slab_size: usize = DEFAULT_STRING_SLAB_SIZE;
     total_bytes: usize = 0;
 
+    static fn init(allocator: std.mem.Allocator): StringArena {
+        return StringArena {
+            slabs: ManagedVec<[]u8>.init(allocator),
+        };
+    }
+
     fn deinit(*_, allocator: std.mem.Allocator) {
         for (slab of _.slabs.items) {
-            allocator.free(slab);
+            // Low-level slab arena allocator teardown.
+            unsafe {
+                allocator.free(slab);
+            }
         }
-        _.slabs.deinit(allocator);
+        _.slabs.deinit();
         _.curr_idx = 0;
         _.cursor = 0;
         _.total_bytes = 0;
@@ -36,7 +46,8 @@ pub struct StringArena {
 
     fn alloc(*_, allocator: std.mem.Allocator, len: usize): ([]u8)! {
         if (len == 0) {
-            return allocator.alloc(u8, 0);
+            // Low-level slab arena returns empty owned slice.
+            return unsafe { allocator.alloc(u8, 0) };
         }
         if (_.slabs.items.len > 0) {
             const curr = _.slabs.items[_.curr_idx];
@@ -51,9 +62,12 @@ pub struct StringArena {
         if (len > slab_size) {
             slab_size = len;
         }
-        const new_slab = allocator.alloc(u8, slab_size)?;
-        errdefer allocator.free(new_slab);
-        _.slabs.append(allocator, new_slab)?;
+        // Low-level slab arena allocation owned by `_.slabs`.
+        const new_slab = unsafe { allocator.alloc(u8, slab_size) }?;
+        errdefer unsafe {
+            allocator.free(new_slab);
+        }
+        _.slabs.push(new_slab)?;
         _.curr_idx = _.slabs.items.len - 1;
         _.cursor = len;
         _.total_bytes += len;
@@ -295,21 +309,21 @@ pub struct NodeData {
     }
 
     fn getAttributeNames(allocator: std.mem.Allocator): []StringSlice! {
-        let names = std.ArrayListUnmanaged(StringSlice).empty;
+        let names = ManagedVec<StringSlice>.init(allocator);
         let i: usize = 0;
         while (i < _.attr_count) : (i += 1) {
-            names.append(allocator, _.attrs[i].name) catch unreachable;
+            names.push(_.attrs[i].name) catch unreachable;
         }
         if (_.id_attr.len > 0 && !_.hasAttrInAttrs("id")) {
-            names.append(allocator, "id") catch unreachable;
+            names.push("id") catch unreachable;
         }
         if (_.class_attr.len > 0 && !_.hasAttrInAttrs("class")) {
-            names.append(allocator, "class") catch unreachable;
+            names.push("class") catch unreachable;
         }
         if (_.inline_style.len > 0 && !_.hasAttrInAttrs("style")) {
-            names.append(allocator, "style") catch unreachable;
+            names.push("style") catch unreachable;
         }
-        return names.toOwnedSlice(allocator);
+        return names.toOwnedSlice();
     }
 
     fn hasAttribute(attr_name: []const u8): bool {
@@ -628,12 +642,12 @@ pub struct ElementHandle {
 
 pub struct HtmlSerializer {
     doc: *const Document;
-    buf: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty;
+    buf: OwnedBytes;
 
     static fn init(doc: *const Document): HtmlSerializer {
         return HtmlSerializer {
             doc: doc,
-            buf: std.ArrayListUnmanaged(u8).empty,
+            buf: OwnedBytes.init(doc.allocator),
         };
     }
 
@@ -675,86 +689,86 @@ pub struct HtmlSerializer {
                     }
                 }
                 if (is_raw) {
-                    _.buf.appendSlice(_.doc.allocator, node.text_content)?;
+                    _.buf.appendSlice(node.text_content)?;
                 } else {
                     let i: usize = 0;
                     while (i < node.text_content.len) : (i += 1) {
                         const c = node.text_content[i];
                         if (c == 0xC2 && i + 1 < node.text_content.len && node.text_content[i + 1] == 0xA0) {
-                            _.buf.appendSlice(_.doc.allocator, "&nbsp;")?;
+                            _.buf.appendSlice("&nbsp;")?;
                             i += 1;
                             continue;
                         }
                         switch (c) {
-                            '&' => _.buf.appendSlice(_.doc.allocator, "&amp;")?,
-                            '<' => _.buf.appendSlice(_.doc.allocator, "&lt;")?,
-                            '>' => _.buf.appendSlice(_.doc.allocator, "&gt;")?,
-                            else => _.buf.append(_.doc.allocator, c)?,
+                            '&' => _.buf.appendSlice("&amp;")?,
+                            '<' => _.buf.appendSlice("&lt;")?,
+                            '>' => _.buf.appendSlice("&gt;")?,
+                            else => _.buf.appendByte(c)?,
                         }
                     }
                 }
             },
             NodeType.Comment => {
-                _.buf.appendSlice(_.doc.allocator, "<!--")?;
-                _.buf.appendSlice(_.doc.allocator, node.text_content)?;
-                _.buf.appendSlice(_.doc.allocator, "-->")?;
+                _.buf.appendSlice("<!--")?;
+                _.buf.appendSlice(node.text_content)?;
+                _.buf.appendSlice("-->")?;
             },
             NodeType.ProcessingInstruction => {
-                _.buf.appendSlice(_.doc.allocator, "<?")?;
-                _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
+                _.buf.appendSlice("<?")?;
+                _.buf.appendSlice(node.tag_name)?;
                 if (node.text_content.len > 0) {
-                    _.buf.append(_.doc.allocator, ' ')?;
-                    _.buf.appendSlice(_.doc.allocator, node.text_content)?;
+                    _.buf.appendByte(' ')?;
+                    _.buf.appendSlice(node.text_content)?;
                 }
-                _.buf.appendSlice(_.doc.allocator, "?>")?;
+                _.buf.appendSlice("?>")?;
             },
             NodeType.Element => {
-                _.buf.append(_.doc.allocator, '<')?;
-                _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
+                _.buf.appendByte('<')?;
+                _.buf.appendSlice(node.tag_name)?;
 
                 let i: usize = 0;
                 while (i < node.attr_count) : (i += 1) {
                     const aname = node.attrs[i].name;
                     const avalue = node.attrs[i].value;
-                    _.buf.append(_.doc.allocator, ' ')?;
-                    _.buf.appendSlice(_.doc.allocator, aname)?;
-                    _.buf.appendSlice(_.doc.allocator, "=\"")?;
+                    _.buf.appendByte(' ')?;
+                    _.buf.appendSlice(aname)?;
+                    _.buf.appendSlice("=\"")?;
                     let j: usize = 0;
                     while (j < avalue.len) : (j += 1) {
                         const ac = avalue[j];
                         if (ac == 0xC2 && j + 1 < avalue.len && avalue[j + 1] == 0xA0) {
-                            _.buf.appendSlice(_.doc.allocator, "&nbsp;")?;
+                            _.buf.appendSlice("&nbsp;")?;
                             j += 1;
                             continue;
                         }
                         switch (ac) {
-                            '&' => _.buf.appendSlice(_.doc.allocator, "&amp;")?,
-                            '"' => _.buf.appendSlice(_.doc.allocator, "&quot;")?,
-                            '<' => _.buf.appendSlice(_.doc.allocator, "&lt;")?,
-                            '>' => _.buf.appendSlice(_.doc.allocator, "&gt;")?,
-                            else => _.buf.append(_.doc.allocator, ac)?,
+                            '&' => _.buf.appendSlice("&amp;")?,
+                            '"' => _.buf.appendSlice("&quot;")?,
+                            '<' => _.buf.appendSlice("&lt;")?,
+                            '>' => _.buf.appendSlice("&gt;")?,
+                            else => _.buf.appendByte(ac)?,
                         }
                     }
-                    _.buf.append(_.doc.allocator, '"')?;
+                    _.buf.appendByte('"')?;
                 }
 
                 if (node.id_attr.len > 0 && !node.hasAttrInAttrs("id")) {
-                    _.buf.appendSlice(_.doc.allocator, " id=\"")?;
-                    _.buf.appendSlice(_.doc.allocator, node.id_attr)?;
-                    _.buf.append(_.doc.allocator, '"')?;
+                    _.buf.appendSlice(" id=\"")?;
+                    _.buf.appendSlice(node.id_attr)?;
+                    _.buf.appendByte('"')?;
                 }
                 if (node.class_attr.len > 0 && !node.hasAttrInAttrs("class")) {
-                    _.buf.appendSlice(_.doc.allocator, " class=\"")?;
-                    _.buf.appendSlice(_.doc.allocator, node.class_attr)?;
-                    _.buf.append(_.doc.allocator, '"')?;
+                    _.buf.appendSlice(" class=\"")?;
+                    _.buf.appendSlice(node.class_attr)?;
+                    _.buf.appendByte('"')?;
                 }
                 if (node.inline_style.len > 0 && !node.hasAttrInAttrs("style")) {
-                    _.buf.appendSlice(_.doc.allocator, " style=\"")?;
-                    _.buf.appendSlice(_.doc.allocator, node.inline_style)?;
-                    _.buf.append(_.doc.allocator, '"')?;
+                    _.buf.appendSlice(" style=\"")?;
+                    _.buf.appendSlice(node.inline_style)?;
+                    _.buf.appendByte('"')?;
                 }
 
-                _.buf.append(_.doc.allocator, '>')?;
+                _.buf.appendByte('>')?;
 
                 if (HtmlSerializer.isVoidTag(node.tag_name)) {
                     return;
@@ -767,9 +781,9 @@ pub struct HtmlSerializer {
                     child = next_child;
                 }
 
-                _.buf.appendSlice(_.doc.allocator, "</")?;
-                _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
-                _.buf.append(_.doc.allocator, '>')?;
+                _.buf.appendSlice("</")?;
+                _.buf.appendSlice(node.tag_name)?;
+                _.buf.appendByte('>')?;
             },
             NodeType.Document, NodeType.DocumentFragment => {
                 let child = node.first_child;
@@ -788,14 +802,37 @@ pub struct ManualSlotEntry {
     node_id: NodeId = NULL_NODE;
 }
 
+// Compatibility wrapper preserving `.items` and `.append(alloc, id)` for `tree_builder.cp`.
+pub struct LeadingCommentsList {
+    items: []NodeId = &.{};
+    buf: ManagedVec<NodeId>;
+
+    static fn init(allocator: std.mem.Allocator): LeadingCommentsList {
+        return LeadingCommentsList {
+            buf: ManagedVec<NodeId>.init(allocator),
+        };
+    }
+
+    fn append(*_, allocator: std.mem.Allocator, item: NodeId): RaiiColError!void {
+        * = allocator;
+        _.buf.push(item)?;
+        _.items = _.buf.items;
+    }
+
+    fn deinit(*_) {
+        _.buf.deinit();
+        _.items = _.buf.items;
+    }
+}
+
 pub struct Document {
     allocator: std.mem.Allocator;
-    str_arena: StringArena = StringArena{};
-    nodes: std.ArrayListUnmanaged(NodeData) = std.ArrayListUnmanaged(NodeData).empty;
-    damaged_nodes: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-    leading_comments: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
-    manual_slot_order: std.ArrayListUnmanaged(ManualSlotEntry) = std.ArrayListUnmanaged(ManualSlotEntry).empty;
-    id_map: std.StringHashMapUnmanaged(IdEntry) = std.StringHashMapUnmanaged(IdEntry).empty;
+    str_arena: StringArena;
+    nodes: ManagedVec<NodeData>;
+    damaged_nodes: ManagedVec<NodeId>;
+    leading_comments: LeadingCommentsList;
+    manual_slot_order: ManagedVec<ManualSlotEntry>;
+    id_map: ManagedStringMap<IdEntry>;
     paint_damage_marked: bool = false;
     mutation_seq: u32 = 1;
     root_element: NodeId = NULL_NODE;
@@ -811,10 +848,12 @@ pub struct Document {
     static fn init(allocator: std.mem.Allocator): Document! {
         let doc = Document {
             allocator: allocator,
-            str_arena: StringArena{},
-            nodes: std.ArrayListUnmanaged(NodeData).empty,
-            damaged_nodes: std.ArrayListUnmanaged(NodeId).empty,
-            id_map: std.StringHashMapUnmanaged(IdEntry).empty,
+            str_arena: StringArena.init(allocator),
+            nodes: ManagedVec<NodeData>.init(allocator),
+            damaged_nodes: ManagedVec<NodeId>.init(allocator),
+            leading_comments: LeadingCommentsList.init(allocator),
+            manual_slot_order: ManagedVec<ManualSlotEntry>.init(allocator),
+            id_map: ManagedStringMap<IdEntry>.init(allocator),
             paint_damage_marked: false,
             mutation_seq: 1,
             root_element: NULL_NODE,
@@ -822,7 +861,7 @@ pub struct Document {
             hovered_node: NULL_NODE,
         };
         // Slot 0 is reserved for NULL_NODE sentinel
-        doc.nodes.append(allocator, NodeData {
+        doc.nodes.push(NodeData {
             id: NULL_NODE,
             node_type: NodeType.Document,
             tag_name: "#null",
@@ -831,11 +870,11 @@ pub struct Document {
     }
 
     fn deinit(*_) {
-        _.id_map.deinit(_.allocator);
-        _.nodes.deinit(_.allocator);
-        _.damaged_nodes.deinit(_.allocator);
-        _.leading_comments.deinit(_.allocator);
-        _.manual_slot_order.deinit(_.allocator);
+        _.id_map.deinit();
+        _.nodes.deinit();
+        _.damaged_nodes.deinit();
+        _.leading_comments.deinit();
+        _.manual_slot_order.deinit();
         _.str_arena.deinit(_.allocator);
     }
 
@@ -856,8 +895,7 @@ pub struct Document {
             entry.dup_count += 1;
             return;
         }
-        const key_copy = _.str_arena.dupe(_.allocator, id_val) catch return;
-        _.id_map.put(_.allocator, key_copy, IdEntry {
+        _.id_map.put(id_val, IdEntry {
             primary: node_id,
             dup_count: 1,
         }) catch {};
@@ -904,7 +942,7 @@ pub struct Document {
             tag_name: tag_name,
             local_name_hash: NodeData.hashLowerAscii(local_name),
         };
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         if (_.root_element == NULL_NODE) {
             _.root_element = new_id;
         }
@@ -939,7 +977,7 @@ pub struct Document {
             tag_name: "#text",
             text_content: text,
         };
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         return new_id;
     }
 
@@ -951,7 +989,7 @@ pub struct Document {
             tag_name: "#comment",
             text_content: comment,
         };
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         return new_id;
     }
 
@@ -963,7 +1001,7 @@ pub struct Document {
             tag_name: target,
             text_content: data,
         };
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         return new_id;
     }
 
@@ -974,7 +1012,7 @@ pub struct Document {
             node_type: NodeType.DocumentFragment,
             tag_name: "#document-fragment",
         };
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         return new_id;
     }
 
@@ -993,7 +1031,7 @@ pub struct Document {
             parent: host_nid,
             tag_name: "#shadow-root",
         };
-        _.nodes.append(_.allocator, sr_node)?;
+        _.nodes.push(sr_node)?;
         _.nodes.items[@as(usize, host_nid)].shadow_root = new_id;
         _.mutation_seq += 1;
         _.recordDamage(host_nid);
@@ -1022,7 +1060,7 @@ pub struct Document {
             _.manual_slot_order.items[wi] = entry;
             wi += 1;
         }
-        _.manual_slot_order.items.len = wi;
+        _.manual_slot_order.truncate(wi);
 
         let ai: usize = 0;
         while (ai < assigned.len) : (ai += 1) {
@@ -1039,10 +1077,10 @@ pub struct Document {
                     _.manual_slot_order.items[swi] = e;
                     swi += 1;
                 }
-                _.manual_slot_order.items.len = swi;
+                _.manual_slot_order.truncate(swi);
             }
             _.nodes.items[@as(usize, nid)].manual_slot = slot_nid;
-            _.manual_slot_order.append(_.allocator, ManualSlotEntry { slot_id: slot_nid, node_id: nid }) catch {};
+            _.manual_slot_order.push(ManualSlotEntry { slot_id: slot_nid, node_id: nid }) catch {};
         }
         _.mutation_seq += 1;
         _.recordDamage(slot_nid);
@@ -1073,7 +1111,7 @@ pub struct Document {
             shadow_root: NULL_NODE,
         };
         const cloned_id = clone.id_attr;
-        _.nodes.append(_.allocator, clone)?;
+        _.nodes.push(clone)?;
         if (cloned_id.len > 0) {
             _.idMapAdd(cloned_id, new_id);
         }
@@ -1150,7 +1188,7 @@ pub struct Document {
         while (i < _.damaged_nodes.items.len) : (i += 1) {
             if (_.damaged_nodes.items[i] == node_id) return;
         }
-        _.damaged_nodes.append(_.allocator, node_id) catch {};
+        _.damaged_nodes.push(node_id) catch {};
     }
 
     fn isLineageOrSubtree(node_id: NodeId, target_id: NodeId): bool {
@@ -1663,7 +1701,8 @@ pub struct Document {
 
     fn getAttributeNames(node_id: NodeId): []StringSlice! {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
-            return _.allocator.alloc(StringSlice, 0);
+            // Return owned empty slice to match caller contract.
+            return unsafe { _.allocator.alloc(StringSlice, 0) };
         }
         return _.nodes.items[@as(usize, node_id)].getAttributeNames(_.allocator);
     }
@@ -1987,9 +2026,9 @@ pub struct Document {
 
     // 返回按文档节点顺序匹配的 NodeId 切片，调用方用 _.allocator 释放
     fn getElementsByName(target: []const u8): ([]NodeId)! {
-        let out = std.ArrayListUnmanaged(NodeId).empty;
+        let out = ManagedVec<NodeId>.init(_.allocator);
         if (target.len == 0) {
-            return out.toOwnedSlice(_.allocator);
+            return out.toOwnedSlice();
         }
         let i: usize = 1;
         while (i < _.nodes.items.len) : (i += 1) {
@@ -1997,12 +2036,12 @@ pub struct Document {
             if (node.node_type == NodeType.Element) {
                 if (v := node.getAttribute("name")) {
                     if (std.mem.eql(u8, v, target)) {
-                        out.append(_.allocator, @intCast(i))?;
+                        out.push(@intCast(i))?;
                     }
                 }
             }
         }
-        return out.toOwnedSlice(_.allocator);
+        return out.toOwnedSlice();
     }
 
     fn getFirstChild(node_id: NodeId): NodeId {
@@ -2035,16 +2074,16 @@ pub struct Document {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) return "";
         const n = &_.nodes.items[@as(usize, node_id)];
         if (n.text_content.len > 0) return n.text_content;
-        let buf = std.ArrayListUnmanaged(u8).empty;
+        let buf = OwnedBytes.init(allocator);
         let child = n.first_child;
         while (child != NULL_NODE && @as(usize, child) < _.nodes.items.len) {
             const cn = &_.nodes.items[@as(usize, child)];
             if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                buf.appendSlice(allocator, cn.text_content) catch break;
+                buf.appendSlice(cn.text_content) catch break;
             }
             child = cn.next_sibling;
         }
-        return buf.toOwnedSlice(allocator) catch "";
+        return buf.toOwnedSlice() catch "";
     }
 
     fn getAttribute(node_id: NodeId, name: []const u8): ([]const u8)? {
@@ -2153,10 +2192,10 @@ pub struct Document {
 
     fn getInnerHtml(*_, node_id: NodeId): ([]const u8)! {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
-            return _.allocator.dupe(u8, "");
+            // Return owned empty slice to match caller contract.
+            return unsafe { _.allocator.dupe(u8, "") };
         }
         let s = HtmlSerializer.init(_);
-        errdefer s.buf.deinit(_.allocator);
 
         let child = _.nodes.items[@as(usize, node_id)].first_child;
         while (child != NULL_NODE) {
@@ -2165,18 +2204,18 @@ pub struct Document {
             child = next_child;
         }
 
-        return s.buf.toOwnedSlice(_.allocator);
+        return s.buf.toOwnedSlice();
     }
 
     fn getOuterHtml(*_, node_id: NodeId): ([]const u8)! {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
-            return _.allocator.dupe(u8, "");
+            // Return owned empty slice to match caller contract.
+            return unsafe { _.allocator.dupe(u8, "") };
         }
         let s = HtmlSerializer.init(_);
-        errdefer s.buf.deinit(_.allocator);
 
         s.serializeNode(node_id)?;
-        return s.buf.toOwnedSlice(_.allocator);
+        return s.buf.toOwnedSlice();
     }
 }
 

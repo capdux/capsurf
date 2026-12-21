@@ -1,6 +1,7 @@
 // src/js/impl/attr_map_impl.cp
 // Native CP implementation for Attr and NamedNodeMap
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -93,7 +94,7 @@ struct NnmEntry {
 
 struct NamedNodeMapData {
     owner: JSValue;
-    entries: std.ArrayListUnmanaged(NnmEntry);
+    entries: ManagedVec<NnmEntry>;
 }
 
 fn dupSliceAlloc(s: []const u8): []u8 {
@@ -102,7 +103,8 @@ fn dupSliceAlloc(s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = alloc.alloc(u8, s.len) catch {
+    // Owned string slice stored inside QuickJS opaque AttrData/NnmEntry and freed by GC finalizer.
+    const out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -112,7 +114,8 @@ fn dupSliceAlloc(s: []const u8): []u8 {
 
 fn freeSliceAlloc(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        // Frees owned string slice owned by QuickJS opaque object.
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
@@ -135,7 +138,8 @@ fn toAsciiLowerAlloc(s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    let out = alloc.alloc(u8, s.len) catch {
+    // Owned lowercase slice stored inside QuickJS opaque objects or freed by caller.
+    let out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -170,9 +174,9 @@ fn newAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
         buf[s.len] = 0;
         return unsafe { JS_NewAtom(ctx, @ptrCast(&buf)) };
     }
-    const alloc = std.heap.c_allocator;
-    let buf = alloc.alloc(u8, s.len + 1) catch return 0;
-    defer alloc.free(buf);
+    let buf_owned = OwnedBytes.init(std.heap.c_allocator);
+    buf_owned.reserve(s.len + 1) catch return 0;
+    let buf = buf_owned.buf[0 .. s.len + 1];
     @memcpy(buf[0..s.len], s);
     buf[s.len] = 0;
     return unsafe { JS_NewAtom(ctx, @ptrCast(buf.ptr)) };
@@ -246,7 +250,8 @@ fn isHtmlNamespace(ctx: *JSContext, owner: JSValue): bool {
         freeOptSliceAlloc(data.prefix);
         JS_FreeValueRT(rt, data.owner_element);
         JS_FreeValueRT(rt, data.owner_document);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -268,7 +273,8 @@ fn createAttrObject(
     pfx: ([]const u8)?,
 ): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(AttrData) catch return jsException();
+    // QuickJS opaque object freed in qjs_attr_finalizer.
+    let data = unsafe { alloc.create(AttrData) } catch return jsException();
 
     let final_pfx: ([]u8)? = null;
     if (p := pfx) {
@@ -306,7 +312,7 @@ fn createAttrObject(
         freeOptSliceAlloc(data.local_name);
         freeOptSliceAlloc(data.prefix);
         JS_FreeValue(ctx, data.owner_element);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -662,9 +668,10 @@ fn createAttrObject(
             freeSliceAlloc(entry.key);
             JS_FreeValueRT(rt, entry.attr);
         }
-        data.entries.deinit(std.heap.c_allocator);
+        data.entries.deinit();
         JS_FreeValueRT(rt, data.owner);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -739,15 +746,16 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
     const arr_len: usize = if (arr_len_i > 0) @as(usize, @intCast(arr_len_i)) else 0;
 
     const alloc = std.heap.c_allocator;
-    let prev_entries = data.entries;
-    data.entries = .empty;
-
-    let reused = alloc.alloc(bool, prev_entries.items.len) catch {
-        data.entries = prev_entries;
-        return;
-    };
-    defer alloc.free(reused);
+    const prev_len = data.entries.items.len;
+    let reused_vec = ManagedVec<bool>.init(alloc);
+    reused_vec.reserve(prev_len) catch return;
+    reused_vec.len = prev_len;
+    reused_vec.items = if (prev_len == 0) reused_vec.buf[0..0] else reused_vec.buf[0..prev_len];
+    let reused = reused_vec.asMutSlice();
     @memset(reused, false);
+
+    let prev_entries = move data.entries;
+    data.entries = ManagedVec<NnmEntry>.init(alloc);
 
     const owner_doc = unsafe { JS_GetPropertyStr(ctx, data.owner, "ownerDocument") };
     defer JS_FreeValue(ctx, owner_doc);
@@ -844,7 +852,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
                 freeOptSliceAlloc(adata.prefix);
                 adata.prefix = if (p := pfx_s) dupSliceAlloc(p) else null;
             }
-            data.entries.append(alloc, NnmEntry {
+            data.entries.push(NnmEntry {
                 key: dupSliceAlloc(eff_name),
                 attr: JS_DupValue(ctx, reused_attr),
             }) catch {};
@@ -860,7 +868,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
                     adata.owner_document = if (!jsIsUndefined(owner_doc)) JS_DupValue(ctx, owner_doc) else jsNull();
                     adata.has_owner_document = true;
                 }
-                data.entries.append(alloc, NnmEntry {
+                data.entries.push(NnmEntry {
                     key: dupSliceAlloc(eff_name),
                     attr: attr_obj,
                 }) catch {
@@ -887,7 +895,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
         freeSliceAlloc(prev_entries.items[j].key);
         JS_FreeValue(ctx, prev_entries.items[j].attr);
     }
-    prev_entries.deinit(alloc);
+    prev_entries.deinit();
 }
 
 fn isNnmProtoProp(s: []const u8): bool {
@@ -1048,15 +1056,16 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_nnm_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(NamedNodeMapData) catch return jsException();
+    // QuickJS opaque object freed in qjs_nnm_finalizer.
+    let data = unsafe { alloc.create(NamedNodeMapData) } catch return jsException();
     data.* = NamedNodeMapData {
         owner: if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull(),
-        entries: .empty,
+        entries: ManagedVec<NnmEntry>.init(alloc),
     };
     const obj = JS_NewObjectClass(ctx, g_nnm_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, data.owner);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -1280,7 +1289,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         }
     }
     if (!replaced) {
-        data.entries.append(std.heap.c_allocator, NnmEntry {
+        data.entries.push(NnmEntry {
             key: eff_key,
             attr: JS_DupValue(ctx, attr_val),
         }) catch {

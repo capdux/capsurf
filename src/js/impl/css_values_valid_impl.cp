@@ -2,6 +2,7 @@
 // Native CP implementation of isValidCssValue(prop, value) from src/js/shim/cssom.js (L1212-5676).
 
 import { CssColor } from "cap:css";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -61,13 +62,23 @@ fn toLowerAscii(c: u8): u8 {
     return c;
 }
 
+fn appendClosingParens(alloc: std.mem.Allocator, src: []const u8, count: i32): []u8 {
+    let ob = OwnedBytes.fromSlice(alloc, src) catch return "";
+    let k: i32 = 0;
+    while (k < count) : (k += 1) {
+        ob.appendByte(')') catch return "";
+    }
+    return ob.toOwnedSlice() catch "";
+}
+
 fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return "";
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = toLowerAscii(s[i]);
+        out.appendByte(toLowerAscii(s[i])) catch return "";
     }
-    return out;
+    return out.toOwnedSlice() catch "";
 }
 
 fn eqlIgnoreCase(a: []const u8, b: []const u8): bool {
@@ -143,7 +154,8 @@ fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    let ob = OwnedBytes.fromSlice(alloc, s) catch return null;
+    return ob.toOwnedSlice() catch null;
 }
 
 fn callGlobalBool1(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8): bool? {
@@ -227,7 +239,7 @@ fn isValidColorLayers(vctx: CssValCtx, t: []const u8): bool {
 
 fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     if (!containsFuncIgnoreCase(raw, "clamp")) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < raw.len) {
@@ -257,14 +269,14 @@ fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): 
                     return null;
                 }
             }
-            out.appendSlice(alloc, "calc(") catch return null;
-            out.appendSlice(alloc, p1) catch return null;
-            out.append(alloc, ')') catch return null;
+            out.appendSlice("calc(") catch return null;
+            out.appendSlice(p1) catch return null;
+            out.appendByte(')') catch return null;
             changed = true;
             i = j;
             continue;
         }
-        out.append(alloc, raw[i]) catch return null;
+        out.appendByte(raw[i]) catch return null;
         i += 1;
     }
     return if (changed) out.items else null;
@@ -272,7 +284,7 @@ fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): 
 
 fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     if (!containsFuncIgnoreCase(raw, "random")) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < raw.len) {
@@ -300,14 +312,14 @@ fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8):
             const min_part = trimCss(parts[val_idx]);
             const max_part = trimCss(parts[val_idx + 1]);
             if (min_part.len == 0 || max_part.len == 0) return null;
-            out.appendSlice(alloc, "calc(") catch return null;
-            out.appendSlice(alloc, min_part) catch return null;
-            out.append(alloc, ')') catch return null;
+            out.appendSlice("calc(") catch return null;
+            out.appendSlice(min_part) catch return null;
+            out.appendByte(')') catch return null;
             changed = true;
             i = j;
             continue;
         }
-        out.append(alloc, raw[i]) catch return null;
+        out.appendByte(raw[i]) catch return null;
         i += 1;
     }
     return if (changed) out.items else null;
@@ -362,18 +374,18 @@ fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
 // =========================================================================
 
 fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
+    let buf = OwnedBytes.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (quote != 0) {
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                buf.append(alloc, s[i]) catch return [];
+                buf.appendByte(s[i]) catch return [];
                 continue;
             }
             if (ch == quote) quote = 0;
@@ -381,25 +393,25 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             continue;
         }
         if (ch == '\\' && i + 1 < s.len) {
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             if (isHexDigit(s[i + 1])) {
                 let hex_count: usize = 0;
                 while (i + 1 < s.len && hex_count < 6 && isHexDigit(s[i + 1])) {
                     i += 1;
-                    buf.append(alloc, s[i]) catch return [];
+                    buf.appendByte(s[i]) catch return [];
                     hex_count += 1;
                 }
                 if (i + 1 < s.len && isCssWs(s[i + 1])) {
                     i += 1;
-                    buf.append(alloc, s[i]) catch return [];
+                    buf.appendByte(s[i]) catch return [];
                 }
             } else {
                 i += 1;
-                buf.append(alloc, s[i]) catch return [];
+                buf.appendByte(s[i]) catch return [];
             }
             continue;
         }
@@ -407,20 +419,20 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         else if (ch == ')' && depth > 0) depth -= 1;
         if (depth == 0 && isCssWs(ch)) {
             if (buf.items.len > 0) {
-                list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+                list.push(buf.toOwnedSlice() catch return []) catch return [];
             }
         } else {
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
         }
     }
     if (buf.items.len > 0) {
-        list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+        list.push(buf.toOwnedSlice() catch return []) catch return [];
     }
-    return list.items;
+    return list.toOwnedSlice() catch [];
 }
 
 fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let quote: u8 = 0;
@@ -442,16 +454,16 @@ fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         if (ch == '(' || ch == '[' || ch == '{') depth += 1
         else if ((ch == ')' || ch == ']' || ch == '}') && depth > 0) depth -= 1
         else if (ch == ',' && depth == 0) {
-            list.append(alloc, trimCss(s[start..i])) catch return [];
+            list.push(trimCss(s[start..i])) catch return [];
             start = i + 1;
         }
     }
-    list.append(alloc, trimCss(s[start..])) catch return [];
-    return list.items;
+    list.push(trimCss(s[start..])) catch return [];
+    return list.toOwnedSlice() catch [];
 }
 
 fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth: i32 = 0;
     let quote: u8 = 0;
@@ -473,12 +485,12 @@ fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         if (ch == '(') depth += 1
         else if (ch == ')' && depth > 0) depth -= 1
         else if (ch == '/' && depth == 0) {
-            list.append(alloc, trimCss(s[start..i])) catch return [];
+            list.push(trimCss(s[start..i])) catch return [];
             start = i + 1;
         }
     }
-    list.append(alloc, trimCss(s[start..])) catch return [];
-    return list.items;
+    list.push(trimCss(s[start..])) catch return [];
+    return list.toOwnedSlice() catch [];
 }
 
 fn joinTokens(alloc: std.mem.Allocator, toks: []const []const u8, sep: []const u8): []const u8 {
@@ -864,8 +876,8 @@ fn isValidEnvCalls(alloc: std.mem.Allocator, val: []const u8): bool {
         }
         const open_idx = found_open orelse break;
         let j = open_idx + 1;
-        let stack: std.ArrayListUnmanaged(u8) = .empty;
-        stack.append(alloc, '(') catch return false;
+        let stack = OwnedBytes.init(alloc);
+        stack.appendByte('(') catch return false;
         let comma_idx: usize? = null;
         let in_str: u8 = 0;
         while (j < val.len && stack.items.len > 0) {
@@ -890,7 +902,7 @@ fn isValidEnvCalls(alloc: std.mem.Allocator, val: []const u8): bool {
                 continue;
             }
             if (ch == '(' || ch == '[' || ch == '{') {
-                stack.append(alloc, ch) catch return false;
+                stack.appendByte(ch) catch return false;
             } else if (ch == ')' || ch == ']' || ch == '}') {
                 if (stack.items.len == 0) return false;
                 const top = stack.items[stack.items.len - 1];
@@ -904,17 +916,17 @@ fn isValidEnvCalls(alloc: std.mem.Allocator, val: []const u8): bool {
         if (stack.items.len > 0 || in_str != 0) return false;
         const first_arg_raw = if (ci := comma_idx) val[open_idx + 1 .. ci] else val[open_idx + 1 .. j - 1];
         // Strip comments /* ... */
-        let cleaned: std.ArrayListUnmanaged(u8) = .empty;
+        let cleaned = OwnedBytes.init(alloc);
         let p: usize = 0;
         while (p < first_arg_raw.len) {
             if (first_arg_raw[p] == '/' && p + 1 < first_arg_raw.len && first_arg_raw[p + 1] == '*') {
                 if (ec := std.mem.indexOfPos(u8, first_arg_raw, p + 2, "*/")) {
-                    cleaned.append(alloc, ' ') catch return false;
+                    cleaned.appendByte(' ') catch return false;
                     p = ec + 2;
                     continue;
                 }
             }
-            cleaned.append(alloc, first_arg_raw[p]) catch return false;
+            cleaned.appendByte(first_arg_raw[p]) catch return false;
             p += 1;
         }
         const first_arg = trimCss(cleaned.items);
@@ -1081,7 +1093,7 @@ fn isRoundStrategyKw(s: []const u8): bool {
 
 fn padRoundDefaultStep(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (!containsFuncIgnoreCase(s, "round")) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 6 <= s.len && eqlIgnoreCase(s[i .. i + 6], "round(") && (i == 0 || !isIdentChar(s[i - 1]))) {
@@ -1094,38 +1106,39 @@ fn padRoundDefaultStep(alloc: std.mem.Allocator, s: []const u8): []const u8 {
             if (depth == 0) {
                 const inner = s[i + 6 .. j - 1];
                 const raw_args = splitTopLevelComma(alloc, inner);
-                out.appendSlice(alloc, s[i .. i + 6]) catch return s;
+                out.appendSlice(s[i .. i + 6]) catch return s;
                 if (raw_args.len == 1) {
                     const a0 = trimCss(raw_args[0]);
                     const p0 = padRoundDefaultStep(alloc, a0);
-                    out.appendSlice(alloc, p0) catch return s;
+                    out.appendSlice(p0) catch return s;
                     if (a0.len > 0 && !isRoundStrategyKw(a0)) {
-                        out.appendSlice(alloc, ", 1") catch return s;
+                        out.appendSlice(", 1") catch return s;
                     }
                 } else if (raw_args.len == 2) {
                     const a0 = trimCss(raw_args[0]);
                     const a1 = trimCss(raw_args[1]);
                     const p0 = padRoundDefaultStep(alloc, raw_args[0]);
                     const p1 = padRoundDefaultStep(alloc, raw_args[1]);
-                    out.appendSlice(alloc, p0) catch return s;
-                    out.append(alloc, ',') catch return s;
-                    out.appendSlice(alloc, p1) catch return s;
+                    out.appendSlice(p0) catch return s;
+                    out.appendByte(',') catch return s;
+                    out.appendSlice(p1) catch return s;
                     if (isRoundStrategyKw(a0) && a1.len > 0) {
-                        out.appendSlice(alloc, ", 1") catch return s;
+                        out.appendSlice(", 1") catch return s;
                     }
                 } else {
                     const p_inner = padRoundDefaultStep(alloc, inner);
-                    out.appendSlice(alloc, p_inner) catch return s;
+                    out.appendSlice(p_inner) catch return s;
                 }
-                out.append(alloc, ')') catch return s;
+                out.appendByte(')') catch return s;
                 i = j;
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch s;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn containsNonPctUnitToken(s: []const u8): bool {
@@ -1589,7 +1602,7 @@ fn hasNewViewportUnit(tok: []const u8): bool {
 
 fn stripValidClampNone(alloc: std.mem.Allocator, raw: []const u8, replacement: []const u8): ([]const u8)? {
     if (!containsWordIgnoreCase(raw, "none")) return raw;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         if (i + 6 <= raw.len && eqlIgnoreCase(raw[i .. i + 6], "clamp(") && (i == 0 || !isIdentChar(raw[i - 1]))) {
@@ -1604,25 +1617,25 @@ fn stripValidClampNone(alloc: std.mem.Allocator, raw: []const u8, replacement: [
             const inner = raw[i + 6 .. j - 1];
             const parts = splitTopLevelComma(alloc, inner);
             if (parts.len != 3) return null;
-            out.appendSlice(alloc, "clamp(") catch return null;
+            out.appendSlice("clamp(") catch return null;
             let pi: usize = 0;
             while (pi < 3) : (pi += 1) {
-                if (pi > 0) out.appendSlice(alloc, ", ") catch return null;
+                if (pi > 0) out.appendSlice(", ") catch return null;
                 const p_trim = trimCss(parts[pi]);
                 if (p_trim.len == 0) return null;
                 if (eqlIgnoreCase(p_trim, "none")) {
                     if (pi == 1) return null;
-                    out.appendSlice(alloc, replacement) catch return null;
+                    out.appendSlice(replacement) catch return null;
                 } else {
                     const sub_opt = stripValidClampNone(alloc, p_trim, replacement);
                     if (sub := sub_opt) {
-                        out.appendSlice(alloc, sub) catch return null;
+                        out.appendSlice(sub) catch return null;
                     } else {
                         return null;
                     }
                 }
             }
-            out.append(alloc, ')') catch return null;
+            out.appendByte(')') catch return null;
             i = j;
             continue;
         }
@@ -1631,10 +1644,10 @@ fn stripValidClampNone(alloc: std.mem.Allocator, raw: []const u8, replacement: [
             (i + 4 == raw.len || !isIdentChar(raw[i + 4]))) {
             return null;
         }
-        out.append(alloc, raw[i]) catch return null;
+        out.appendByte(raw[i]) catch return null;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch null;
 }
 
 fn hasResXUnit(tok: []const u8): bool {
@@ -1701,11 +1714,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         }
     }
     if (bal > 0) {
-        let buf = vctx.alloc.alloc(u8, tok.len + @as(usize, @intCast(bal))) catch return false;
-        @memcpy(buf[0..tok.len], tok);
-        let bk: usize = 0;
-        while (bk < @as(usize, @intCast(bal))) : (bk += 1) buf[tok.len + bk] = ')';
-        tok = buf;
+        tok = appendClosingParens(vctx.alloc, tok, bal);
     }
     if (hasTooManyCalcTerms(tok)) return false;
     if (containsWordIgnoreCase(tok, "none")) {
@@ -1757,7 +1766,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     let expect_val = true;
     let depth: i32 = 0;
     let top_commas: i32 = 0;
-    let top_add_terms: std.ArrayListUnmanaged([]const u8) = .empty;
+    let top_add_terms = ManagedVec<[]const u8>.init(vctx.alloc);
     let term_start: usize = 0;
 
     while (i < body.len) {
@@ -1787,7 +1796,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         }
         if ((ch == '+' || ch == '-') && !expect_val) {
             if (depth == 0) {
-                top_add_terms.append(vctx.alloc, trimCss(body[term_start..i])) catch return false;
+                top_add_terms.push(trimCss(body[term_start..i])) catch return false;
                 term_start = i + 1;
             }
             expect_val = true;
@@ -1879,7 +1888,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     }
     if (depth != 0 || expect_val) return false;
     if (std.mem.eql(u8, fn_name, "clamp") && top_commas != 2) return false;
-    top_add_terms.append(vctx.alloc, trimCss(body[term_start..])) catch return false;
+    top_add_terms.push(trimCss(body[term_start..])) catch return false;
     if (std.mem.eql(u8, fn_name, "calc") && top_add_terms.items.len > 1) {
         let has_num_only = false;
         let has_unit = false;
@@ -2312,11 +2321,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             else if (ch == ')') bal -= 1;
         }
         if (bal > 0) {
-            let buf = vctx.alloc.alloc(u8, tok.len + @as(usize, @intCast(bal))) catch return false;
-            @memcpy(buf[0..tok.len], tok);
-            let k: usize = 0;
-            while (k < @as(usize, @intCast(bal))) : (k += 1) buf[tok.len + k] = ')';
-            tok = buf;
+            tok = appendClosingParens(vctx.alloc, tok, bal);
         }
         if (hasTooManyCalcTerms(tok)) return false;
         if (containsWordIgnoreCase(tok, "none")) {
@@ -2416,23 +2421,26 @@ const OVERFLOW_WRAP_KW: [3][]const u8 = ["normal", "break-word", "anywhere"];
 const BREAK_PAGE_KW: [14][]const u8 = ["auto", "avoid", "always", "all", "avoid-page", "page", "left", "right", "recto", "verso", "avoid-column", "column", "avoid-region", "region"];
 
 fn replaceWordSizeWithPx(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    if (!containsWordIgnoreCase(s, "size")) return s;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 4 <= s.len && eqlIgnoreCase(s[i .. i + 4], "size") &&
             (i == 0 || !isIdentChar(s[i - 1])) &&
             (i + 4 == s.len || !isIdentChar(s[i + 4]))) {
-            out.appendSlice(alloc, "10px") catch return s;
+            out.appendSlice("10px") catch return s;
             i += 4;
             continue;
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
-fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool {
+fn isValidCalcSizeDepth(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8, depth: i32): bool {
+    if (depth > 16) return false;
     const t = trimCss(raw_tok);
     if (!startsWithIgnoreCase(t, "calc-size(") || t.len < 12 || t[t.len - 1] != ')') return false;
     let d: i32 = 0;
@@ -2453,16 +2461,16 @@ fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool
     const calc_sum = trimCss(args[1]);
     if (basis.len == 0 || calc_sum.len == 0) return false;
     let basis_is_any = false;
-    if (std.mem.eql(u8, basis, "any")) {
+    if (eqlIgnoreCase(basis, "any")) {
         basis_is_any = true;
-    } else if (std.mem.eql(u8, basis, "auto")) {
+    } else if (eqlIgnoreCase(basis, "auto")) {
         if (startsWith(prop, "max-")) return false;
-    } else if (std.mem.eql(u8, basis, "content")) {
+    } else if (eqlIgnoreCase(basis, "content")) {
         if (!std.mem.eql(u8, prop, "flex-basis")) return false;
-    } else if (std.mem.eql(u8, basis, "min-content") || std.mem.eql(u8, basis, "max-content") || std.mem.eql(u8, basis, "fit-content") || std.mem.eql(u8, basis, "stretch") || std.mem.eql(u8, basis, "contain")) {
+    } else if (eqlIgnoreCase(basis, "min-content") || eqlIgnoreCase(basis, "max-content") || eqlIgnoreCase(basis, "fit-content") || eqlIgnoreCase(basis, "stretch") || eqlIgnoreCase(basis, "contain")) {
         // valid intrinsic basis
     } else if (startsWithIgnoreCase(basis, "calc-size(")) {
-        if (!isValidCalcSize(vctx, prop, basis)) return false;
+        if (!isValidCalcSizeDepth(vctx, prop, basis, depth + 1)) return false;
     } else {
         if (isZeroLiteral(basis)) return false;
         if (!isValidLenPct(vctx, basis, true)) return false;
@@ -2473,6 +2481,10 @@ fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool
     const sum_rep = if (basis_is_any) calc_sum else replaceWordSizeWithPx(vctx.alloc, calc_sum);
     const wrapped = std.fmt.allocPrint(vctx.alloc, "calc({s})", .{ sum_rep }) catch return false;
     return isValidLenPct(vctx, wrapped, true);
+}
+
+fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool {
+    return isValidCalcSizeDepth(vctx, prop, raw_tok, 0);
 }
 
 fn isValidIdentFnCalls(raw: []const u8): bool {
@@ -2977,12 +2989,12 @@ fn isValidShapeFunc(vctx: CssValCtx, body: []const u8): bool {
     while (k < segs.len) : (k += 1) {
         const low_seg = toLowerAlloc(vctx.alloc, segs[k]);
         // Replace '/' with ' / '
-        let spaced: std.ArrayListUnmanaged(u8) = .empty;
+        let spaced = OwnedBytes.init(vctx.alloc);
         for (ch of low_seg) {
             if (ch == '/') {
-                spaced.appendSlice(vctx.alloc, " / ") catch return false;
+                spaced.appendSlice(" / ") catch return false;
             } else {
-                spaced.append(vctx.alloc, ch) catch return false;
+                spaced.appendByte(ch) catch return false;
             }
         }
         const st = splitCssTokens(vctx.alloc, spaced.items);
@@ -3303,8 +3315,8 @@ fn isValidContainIntrinsicSize(alloc: std.mem.Allocator, str: []const u8): bool 
 // =========================================================================
 
 fn splitGridTokens(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
+    let buf = OwnedBytes.init(alloc);
     let pd: i32 = 0;
     let bd: i32 = 0;
     let q: u8 = 0;
@@ -3312,20 +3324,20 @@ fn splitGridTokens(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
     while (i < str.len) : (i += 1) {
         const ch = str[i];
         if (q != 0) {
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             if (ch == '\\' && i + 1 < str.len) {
                 i += 1;
-                buf.append(alloc, str[i]) catch return [];
+                buf.appendByte(str[i]) catch return [];
             } else if (ch == q) {
                 q = 0;
-                list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+                list.push(buf.toOwnedSlice() catch return []) catch return [];
             }
             continue;
         }
         if (ch == '"' || ch == '\'') {
-            if (buf.items.len > 0) list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+            if (buf.items.len > 0) list.push(buf.toOwnedSlice() catch return []) catch return [];
             q = ch;
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             continue;
         }
         if (ch == '(') {
@@ -3333,24 +3345,24 @@ fn splitGridTokens(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
         } else if (ch == ')' && pd > 0) {
             pd -= 1;
         } else if (ch == '[' && pd == 0) {
-            if (buf.items.len > 0) list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+            if (buf.items.len > 0) list.push(buf.toOwnedSlice() catch return []) catch return [];
             bd += 1;
         } else if (ch == ']' && pd == 0 && bd > 0) {
             bd -= 1;
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
             if (bd == 0) {
-                list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+                list.push(buf.toOwnedSlice() catch return []) catch return [];
             }
             continue;
         }
         if (pd == 0 && bd == 0 && isCssWs(ch)) {
-            if (buf.items.len > 0) list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
+            if (buf.items.len > 0) list.push(buf.toOwnedSlice() catch return []) catch return [];
         } else {
-            buf.append(alloc, ch) catch return [];
+            buf.appendByte(ch) catch return [];
         }
     }
-    if (buf.items.len > 0) list.append(alloc, buf.toOwnedSlice(alloc) catch return []) catch return [];
-    return list.items;
+    if (buf.items.len > 0) list.push(buf.toOwnedSlice() catch return []) catch return [];
+    return list.toOwnedSlice() catch [];
 }
 
 fn isGridLineNames(alloc: std.mem.Allocator, t: []const u8): bool {
@@ -3515,7 +3527,7 @@ fn isValidGridAutoTracks(vctx: CssValCtx, trimmed: []const u8): bool {
 }
 
 fn splitTopLevelSlashGrid(alloc: std.mem.Allocator, s: []const u8): ([][]const u8)? {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let pd: i32 = 0;
     let bd: i32 = 0;
@@ -3534,13 +3546,13 @@ fn splitTopLevelSlashGrid(alloc: std.mem.Allocator, s: []const u8): ([][]const u
         else if (ch == '[' && pd == 0) bd += 1
         else if (ch == ']' && pd == 0 && bd > 0) bd -= 1;
         if (pd == 0 && bd == 0 && ch == '/') {
-            list.append(alloc, trimCss(s[start..i])) catch return null;
+            list.push(trimCss(s[start..i])) catch return null;
             start = i + 1;
         }
     }
     if (q != 0 || pd != 0 || bd != 0) return null;
-    list.append(alloc, trimCss(s[start..])) catch return null;
-    return list.items;
+    list.push(trimCss(s[start..])) catch return null;
+    return list.toOwnedSlice() catch null;
 }
 
 fn isValidGridTemplateShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
@@ -3644,7 +3656,7 @@ fn isValidGridLanesShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     let has_track_rev = false;
     let dir_done = false;
     let in_dir = false;
-    let track_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let track_toks = ManagedVec<[]const u8>.init(vctx.alloc);
     for (tk of toks) {
         const tl = toLowerAlloc(vctx.alloc, tk);
         if (isQuotedString(tk)) {
@@ -3671,7 +3683,7 @@ fn isValidGridLanesShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
             in_dir = true;
         } else {
             if (in_dir) { dir_done = true; in_dir = false; }
-            track_toks.append(vctx.alloc, tk) catch return false;
+            track_toks.push(tk) catch return false;
         }
     }
     if (track_toks.items.len > 0) {
@@ -3685,7 +3697,7 @@ fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool
     const s = trimCss(str);
     if (s.len == 0) return false;
     if (eqlIgnoreCase(s, "none")) return true;
-    let str_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let str_toks = ManagedVec<[]const u8>.init(alloc);
     let idx: usize = 0;
     while (idx < s.len) {
         while (idx < s.len && isCssWs(s[idx])) : (idx += 1) {}
@@ -3693,44 +3705,44 @@ fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool
         const q = s[idx];
         if (q != '"' && q != '\'') return false;
         idx += 1;
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(alloc);
         let closed = false;
         while (idx < s.len) {
             const ch = s[idx];
             idx += 1;
             if (ch == '\\' && idx < s.len) {
-                buf.append(alloc, s[idx]) catch return false;
+                buf.appendByte(s[idx]) catch return false;
                 idx += 1;
                 continue;
             }
             if (ch == q) { closed = true; break; }
-            buf.append(alloc, ch) catch return false;
+            buf.appendByte(ch) catch return false;
         }
         if (!closed) return false;
-        str_toks.append(alloc, buf.items) catch return false;
+        str_toks.push(buf.items) catch return false;
     }
     if (str_toks.items.len == 0) return false;
 
     
-    let rows: std.ArrayListUnmanaged([][]const u8) = .empty;
+    let rows = ManagedVec<[][]const u8>.init(alloc);
     let cols: usize? = null;
     let map = std.StringHashMap(AreaInfo).init(alloc);
 
     let r: usize = 0;
     while (r < str_toks.items.len) : (r += 1) {
         const inner = str_toks.items[r];
-        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let cells = ManagedVec<[]const u8>.init(alloc);
         let ci: usize = 0;
         while (ci < inner.len) {
             while (ci < inner.len && isCssWs(inner[ci])) : (ci += 1) {}
             if (ci >= inner.len) break;
             if (inner[ci] == '.') {
                 while (ci < inner.len && inner[ci] == '.') : (ci += 1) {}
-                cells.append(alloc, ".") catch return false;
+                cells.push(".") catch return false;
             } else if (isIdentChar(inner[ci]) || inner[ci] >= 0x80) {
                 const start = ci;
                 while (ci < inner.len && (isIdentChar(inner[ci]) || inner[ci] >= 0x80)) : (ci += 1) {}
-                cells.append(alloc, inner[start..ci]) catch return false;
+                cells.push(inner[start..ci]) catch return false;
             } else {
                 return false;
             }
@@ -3755,7 +3767,7 @@ fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool
                 map.put(cell, AreaInfo{ min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch return false;
             }
         }
-        rows.append(alloc, cells.items) catch return false;
+        rows.push(cells.items) catch return false;
     }
 
     let it = map.iterator();
@@ -3881,57 +3893,57 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     const SYS_FONTS: [6][]const u8 = ["caption", "icon", "menu", "message-box", "small-caption", "status-bar"];
     if (inStringList(low, SYS_FONTS[0..])) return true;
 
-    let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let toks = ManagedVec<[]const u8>.init(vctx.alloc);
+    let buf = OwnedBytes.init(vctx.alloc);
     let d: i32 = 0;
     let q: u8 = 0;
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
         const ch = trimmed[i];
         if (q != 0) {
-            buf.append(vctx.alloc, ch) catch return false;
+            buf.appendByte(ch) catch return false;
             if (ch == '\\' && i + 1 < trimmed.len) {
                 i += 1;
-                buf.append(vctx.alloc, trimmed[i]) catch return false;
+                buf.appendByte(trimmed[i]) catch return false;
             } else if (ch == q) {
                 q = 0;
             }
             continue;
         }
-        if (ch == '"' || ch == '\'') { q = ch; buf.append(vctx.alloc, ch) catch return false; continue; }
+        if (ch == '"' || ch == '\'') { q = ch; buf.appendByte(ch) catch return false; continue; }
         if (ch == '\\' && i + 1 < trimmed.len) {
-            buf.append(vctx.alloc, ch) catch return false;
+            buf.appendByte(ch) catch return false;
             if (isHexDigit(trimmed[i + 1])) {
                 let hex_count: usize = 0;
                 while (i + 1 < trimmed.len && hex_count < 6 && isHexDigit(trimmed[i + 1])) {
                     i += 1;
-                    buf.append(vctx.alloc, trimmed[i]) catch return false;
+                    buf.appendByte(trimmed[i]) catch return false;
                     hex_count += 1;
                 }
                 if (i + 1 < trimmed.len && isCssWs(trimmed[i + 1])) {
                     i += 1;
-                    buf.append(vctx.alloc, trimmed[i]) catch return false;
+                    buf.appendByte(trimmed[i]) catch return false;
                 }
             } else {
                 i += 1;
-                buf.append(vctx.alloc, trimmed[i]) catch return false;
+                buf.appendByte(trimmed[i]) catch return false;
             }
             continue;
         }
-        if (ch == '(') { d += 1; buf.append(vctx.alloc, ch) catch return false; continue; }
-        if (ch == ')' && d > 0) { d -= 1; buf.append(vctx.alloc, ch) catch return false; continue; }
+        if (ch == '(') { d += 1; buf.appendByte(ch) catch return false; continue; }
+        if (ch == ')' && d > 0) { d -= 1; buf.appendByte(ch) catch return false; continue; }
         if (d == 0 && isCssWs(ch)) {
-            if (buf.items.len > 0) toks.append(vctx.alloc, buf.toOwnedSlice(vctx.alloc) catch return false) catch return false;
+            if (buf.items.len > 0) toks.push(buf.toOwnedSlice() catch return false) catch return false;
             continue;
         }
         if (d == 0 && ch == '/') {
-            if (buf.items.len > 0) toks.append(vctx.alloc, buf.toOwnedSlice(vctx.alloc) catch return false) catch return false;
-            toks.append(vctx.alloc, "/") catch return false;
+            if (buf.items.len > 0) toks.push(buf.toOwnedSlice() catch return false) catch return false;
+            toks.push("/") catch return false;
             continue;
         }
-        buf.append(vctx.alloc, ch) catch return false;
+        buf.appendByte(ch) catch return false;
     }
-    if (buf.items.len > 0) toks.append(vctx.alloc, buf.toOwnedSlice(vctx.alloc) catch return false) catch return false;
+    if (buf.items.len > 0) toks.push(buf.toOwnedSlice() catch return false) catch return false;
     if (q != 0 || d != 0 || toks.items.len < 2) return false;
 
     const STRETCH_KW: [8][]const u8 = ["ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"];
@@ -4100,7 +4112,7 @@ fn isValidPositionTryFallbacks(alloc: std.mem.Allocator, val: []const u8): bool 
             return false;
         }
         let has_dashed = false;
-        let seen_t: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seen_t = ManagedVec<[]const u8>.init(alloc);
         let j: usize = 0;
         while (j < toks.len) : (j += 1) {
             const tk = toks[j];
@@ -4110,7 +4122,7 @@ fn isValidPositionTryFallbacks(alloc: std.mem.Allocator, val: []const u8): bool 
                 has_dashed = true;
             } else if (inStringList(tkl, TACTICS[0..])) {
                 if (inStringList(tkl, seen_t.items)) return false;
-                seen_t.append(alloc, tkl) catch return false;
+                seen_t.push(tkl) catch return false;
             } else {
                 return false;
             }
@@ -4391,10 +4403,10 @@ fn isValidGradientFull(vctx: CssValCtx, s: []const u8): bool {
         if (seen_at) {
             if (at_end == 0) at_end = first_toks.len;
             if (at_start >= at_end) return false;
-            let pos_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let pos_toks = ManagedVec<[]const u8>.init(vctx.alloc);
             let pi: usize = at_start;
             while (pi < at_end) : (pi += 1) {
-                pos_toks.append(vctx.alloc, toLowerAlloc(vctx.alloc, first_toks[pi])) catch {};
+                pos_toks.push(toLowerAlloc(vctx.alloc, first_toks[pi])) catch {};
             }
             if (!isValidCssPositionTokens(vctx, pos_toks.items, false)) return false;
         }
@@ -4478,11 +4490,11 @@ fn parseMaskLayerTokens(vctx: CssValCtx, st: *MaskLayerState, toks: []const []co
             st.seen_mode = true;
         } else if (isMaskPosTok(vctx, t)) {
             if (st.seen_pos) return false;
-            let ptoks: std.ArrayListUnmanaged([]const u8) = .empty;
-            ptoks.append(vctx.alloc, tl) catch return false;
+            let ptoks = ManagedVec<[]const u8>.init(vctx.alloc);
+            ptoks.push(tl) catch return false;
             while (ti + 1 < toks.len && isMaskPosTok(vctx, toks[ti + 1])) {
                 ti += 1;
-                ptoks.append(vctx.alloc, toLowerAlloc(vctx.alloc, toks[ti])) catch return false;
+                ptoks.push(toLowerAlloc(vctx.alloc, toks[ti])) catch return false;
             }
             if (!isValidCssPositionTokens(vctx, ptoks.items, false)) return false;
             st.seen_pos = true;
@@ -4511,11 +4523,7 @@ fn isValidMaskLayers(vctx: CssValCtx, raw: []const u8): bool {
         else if (ch == ')' && pd > 0) pd -= 1;
     }
     if (pd > 0) {
-        let buf = vctx.alloc.alloc(u8, s.len + @as(usize, @intCast(pd))) catch return false;
-        @memcpy(buf[0..s.len], s);
-        let k: usize = 0;
-        while (k < @as(usize, @intCast(pd))) : (k += 1) buf[s.len + k] = ')';
-        s = buf;
+        s = appendClosingParens(vctx.alloc, s, pd);
     }
     const layers = splitTopLevelComma(vctx.alloc, s);
     if (layers.len == 0) return false;
@@ -4537,9 +4545,9 @@ fn isValidMaskLayers(vctx: CssValCtx, raw: []const u8): bool {
             let pos_start = pos_end;
             while (pos_start > 0 && isMaskPosTok(vctx, left_toks[pos_start - 1])) : (pos_start -= 1) {}
             if (pos_start == pos_end) return false;
-            let ptoks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let ptoks = ManagedVec<[]const u8>.init(vctx.alloc);
             for (pt of left_toks[pos_start..pos_end]) {
-                ptoks.append(vctx.alloc, toLowerAlloc(vctx.alloc, pt)) catch return false;
+                ptoks.push(toLowerAlloc(vctx.alloc, pt)) catch return false;
             }
             if (!isValidCssPositionTokens(vctx, ptoks.items, false)) return false;
             st.seen_pos = true;
@@ -4764,7 +4772,7 @@ struct MathParser {
                     return MathRes{ ok: false, dim: .unknown };
                 }
                 if (std.mem.eql(u8, fn_name, "calc-mix")) {
-                    let cm_args: std.ArrayListUnmanaged(MathRes) = .empty;
+                    let cm_args = ManagedVec<MathRes>.init(_.alloc);
                     while (_.p < _.src.len) {
                         _.skip();
                         if (_.p >= _.src.len || _.src[_.p] == ')' || _.src[_.p] == ',') return MathRes{ ok: false, dim: .unknown };
@@ -4783,7 +4791,7 @@ struct MathParser {
                             }
                             _.skip();
                         }
-                        cm_args.append(_.alloc, val_res) catch return MathRes{ ok: false, dim: .unknown };
+                        cm_args.push(val_res) catch return MathRes{ ok: false, dim: .unknown };
                         if (_.p < _.src.len && _.src[_.p] == ',') {
                             _.p += 1;
                             _.skip();
@@ -4802,7 +4810,7 @@ struct MathParser {
                     }
                     return cur;
                 }
-                let args: std.ArrayListUnmanaged(MathRes) = .empty;
+                let args = ManagedVec<MathRes>.init(_.alloc);
                 _.skip();
                 if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
                 if (std.mem.eql(u8, fn_name, "round")) {
@@ -4834,7 +4842,7 @@ struct MathParser {
                 while (_.p < _.src.len) {
                     const a = _.parseE();
                     if (!a.ok) return a;
-                    args.append(_.alloc, a) catch return MathRes{ ok: false, dim: .unknown };
+                    args.push(a) catch return MathRes{ ok: false, dim: .unknown };
                     _.skip();
                     if (_.p < _.src.len && _.src[_.p] == ',') {
                         _.p += 1;
@@ -4966,11 +4974,7 @@ fn isValidTransformProp(vctx: CssValCtx, v_lower: []const u8): bool {
         else if (ch == ')' && td > 0) td -= 1;
     }
     if (td > 0) {
-        let buf = vctx.alloc.alloc(u8, bal_t.len + @as(usize, @intCast(td))) catch return false;
-        @memcpy(buf[0..bal_t.len], bal_t);
-        let k: usize = 0;
-        while (k < @as(usize, @intCast(td))) : (k += 1) buf[bal_t.len + k] = ')';
-        bal_t = buf;
+        bal_t = appendClosingParens(vctx.alloc, bal_t, td);
     }
     if (containsFuncIgnoreCase(bal_t, "translate") || containsFuncIgnoreCase(bal_t, "translatex") ||
         containsFuncIgnoreCase(bal_t, "translatey") || containsFuncIgnoreCase(bal_t, "translatez") ||
@@ -5260,16 +5264,16 @@ fn hasCalcDivByZero(expr_raw: []const u8): bool {
 
 fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (!containsStr(s, "/*")) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) {
         const ch = s[i];
         if (quote != 0) {
-            out.append(alloc, ch) catch return s;
+            out.appendByte(ch) catch return s;
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                out.append(alloc, s[i]) catch return s;
+                out.appendByte(s[i]) catch return s;
             } else if (ch == quote) {
                 quote = 0;
             }
@@ -5278,7 +5282,7 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            out.append(alloc, ch) catch return s;
+            out.appendByte(ch) catch return s;
             i += 1;
             continue;
         }
@@ -5288,10 +5292,10 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
             if (k < s.len && s[k] != '"' && s[k] != '\'') {
                 while (i < s.len) {
                     const uc = s[i];
-                    out.append(alloc, uc) catch return s;
+                    out.appendByte(uc) catch return s;
                     i += 1;
                     if (uc == '\\' && i < s.len) {
-                        out.append(alloc, s[i]) catch return s;
+                        out.appendByte(s[i]) catch return s;
                         i += 1;
                         continue;
                     }
@@ -5302,12 +5306,12 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         }
         if (i + 1 < s.len && ch == '/' && s[i + 1] == '*') {
             if (end_rel := std.mem.indexOf(u8, s[i + 2 ..], "*/")) {
-                out.append(alloc, ' ') catch return s;
+                out.appendByte(' ') catch return s;
                 i += 2 + end_rel + 2;
                 continue;
             }
         }
-        out.append(alloc, ch) catch return s;
+        out.appendByte(ch) catch return s;
         i += 1;
     }
     return trimCss(out.items);
@@ -6401,7 +6405,7 @@ fn isRotateNum(t: []const u8): bool {
 
 fn replaceValidSignForZIndex(vctx: CssValCtx, s: []const u8): []const u8 {
     if (!containsFuncIgnoreCase(s, "sign")) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(vctx.alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 5 <= s.len && eqlIgnoreCase(s[i .. i + 5], "sign(") && (i == 0 || !isIdentChar(s[i - 1]))) {
@@ -6417,17 +6421,18 @@ fn replaceValidSignForZIndex(vctx: CssValCtx, s: []const u8): []const u8 {
                     const inner_rep = replaceValidSignForZIndex(vctx, inner);
                     const wrapped = std.fmt.allocPrint(vctx.alloc, "calc({s})", .{inner_rep}) catch "";
                     if (wrapped.len > 0 && isValidCalcSyntax(vctx, wrapped)) {
-                        out.append(vctx.alloc, '1') catch {};
+                        out.appendByte('1') catch {};
                         i = j;
                         continue;
                     }
                 }
             }
         }
-        out.append(vctx.alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn isAngleOrMathTok(t: []const u8): bool {
@@ -6524,7 +6529,7 @@ fn isValidBorderImageShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     const seg0 = splitCssTokens(vctx.alloc, seg0_str);
     let src_val: []const u8 = "none";
     let has_src = false;
-    let slice_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let slice_toks = ManagedVec<[]const u8>.init(vctx.alloc);
     let i: usize = 0;
     while (i < seg0.len) : (i += 1) {
         const t = seg0[i];
@@ -6538,7 +6543,7 @@ fn isValidBorderImageShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
                 rep_cnt += 1;
             }
         } else {
-            slice_toks.append(vctx.alloc, t) catch return false;
+            slice_toks.push(t) catch return false;
         }
     }
     if (!isValidCssValueNative(vctx, "border-image-source", src_val)) return false;
@@ -6591,12 +6596,12 @@ fn isValidOffsetShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     const tail = toks[path_end..];
     if (tail.len > 0) {
         let seen_dist = false;
-        let rot_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let rot_toks = ManagedVec<[]const u8>.init(vctx.alloc);
         for (tt of tail) {
             if (!seen_dist && rot_toks.items.len == 0 && isValidLenPct(vctx, tt, true)) {
                 seen_dist = true;
             } else {
-                rot_toks.append(vctx.alloc, tt) catch return false;
+                rot_toks.push(tt) catch return false;
             }
         }
         if (rot_toks.items.len > 0) {
@@ -6705,13 +6710,13 @@ fn isInitialLetterNum(tok: []const u8, must_be_int: bool): bool {
     return v >= 1.0;
 }
 
-fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []const u8): bool {
+fn isFvaToken(vctx: CssValCtx, seen: *ManagedVec<[]const u8>, t: []const u8): bool {
     const FVA_SINGLE: [4][]const u8 = ["stylistic", "swash", "ornaments", "annotation"];
     const FVA_MULTI: [2][]const u8 = ["styleset", "character-variant"];
     const tl = toLowerAlloc(vctx.alloc, t);
     if (std.mem.eql(u8, tl, "historical-forms")) {
         if (inStringList("fva-hf", seen.items)) return false;
-        seen.append(vctx.alloc, "fva-hf") catch return false;
+        seen.push("fva-hf") catch return false;
         return true;
     }
     const open = std.mem.indexOfScalar(u8, tl, '(') orelse return false;
@@ -6723,7 +6728,7 @@ fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []c
         if (inStringList(fn_name, seen.items)) return false;
         const args = splitCssTokens(vctx.alloc, body);
         if (args.len != 1 || containsStr(args[0], ",") || !isValidCssIdent(args[0])) return false;
-        seen.append(vctx.alloc, fn_name) catch return false;
+        seen.push(fn_name) catch return false;
         return true;
     }
     if (inStringList(fn_name, FVA_MULTI[0..])) {
@@ -6734,7 +6739,7 @@ fn isFvaToken(vctx: CssValCtx, seen: *std.ArrayListUnmanaged([]const u8), t: []c
             const it_toks = splitCssTokens(vctx.alloc, it);
             if (it_toks.len != 1 || !isValidCssIdent(it_toks[0])) return false;
         }
-        seen.append(vctx.alloc, fn_name) catch return false;
+        seen.push(fn_name) catch return false;
         return true;
     }
     return false;
@@ -6762,7 +6767,7 @@ fn isValidRayFunction(vctx: CssValCtx, t: []const u8): bool {
             at_idx = rti;
         }
     }
-    let main_ray: std.ArrayListUnmanaged([]const u8) = .empty;
+    let main_ray = ManagedVec<[]const u8>.init(vctx.alloc);
     let pos_ray: []const []const u8 = [];
     if (ai := at_idx) {
         let pos_end = r_toks.len;
@@ -6774,10 +6779,10 @@ fn isValidRayFunction(vctx: CssValCtx, t: []const u8): bool {
         pos_ray = r_toks[ai + 1 .. pos_end];
         if (pos_ray.len == 0) return false;
         if (!isValidCssPositionTokens(vctx, pos_ray, false)) return false;
-        for (rt of r_toks[0..ai]) main_ray.append(vctx.alloc, rt) catch return false;
-        for (rt of r_toks[pos_end..]) main_ray.append(vctx.alloc, rt) catch return false;
+        for (rt of r_toks[0..ai]) main_ray.push(rt) catch return false;
+        for (rt of r_toks[pos_end..]) main_ray.push(rt) catch return false;
     } else {
-        for (rt of r_toks) main_ray.append(vctx.alloc, rt) catch return false;
+        for (rt of r_toks) main_ray.push(rt) catch return false;
     }
     let seen_angle = false;
     let seen_size = false;
@@ -6848,11 +6853,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             else if (ch == ')' && rot_open > 0) rot_open -= 1;
         }
         if (rot_open > 0) {
-            let buf = vctx.alloc.alloc(u8, rot_arg.len + @as(usize, @intCast(rot_open))) catch return false;
-            @memcpy(buf[0..rot_arg.len], rot_arg);
-            let k: usize = 0;
-            while (k < @as(usize, @intCast(rot_open))) : (k += 1) buf[rot_arg.len + k] = ')';
-            rot_arg = buf;
+            rot_arg = appendClosingParens(vctx.alloc, rot_arg, rot_open);
         }
         if (!containsFuncIgnoreCase(rot_arg, "sibling-index") && !containsFuncIgnoreCase(rot_arg, "sibling-count") && !containsFuncIgnoreCase(rot_arg, "progress")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_rotate", rot_arg)) return r;
@@ -6885,11 +6886,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             else if (ch == ')' && sc_open > 0) sc_open -= 1;
         }
         if (sc_open > 0) {
-            let buf = vctx.alloc.alloc(u8, sc_arg.len + @as(usize, @intCast(sc_open))) catch return false;
-            @memcpy(buf[0..sc_arg.len], sc_arg);
-            let k: usize = 0;
-            while (k < @as(usize, @intCast(sc_open))) : (k += 1) buf[sc_arg.len + k] = ')';
-            sc_arg = buf;
+            sc_arg = appendClosingParens(vctx.alloc, sc_arg, sc_open);
         }
         if (!containsWordIgnoreCase(sc_arg, "calc-mix") && !containsFuncIgnoreCase(sc_arg, "progress") && !containsWordIgnoreCase(sc_arg, "infinity") && !containsWordIgnoreCase(sc_arg, "nan")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_scale", sc_arg)) return r;
@@ -7052,11 +7049,11 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         }
         let trim_cnt: usize = 0;
         let norm_cnt: usize = 0;
-        let auto_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let auto_toks = ManagedVec<[]const u8>.init(vctx.alloc);
         for (t of toks) {
             if (inStringList(t, TRIM_KW[0..])) trim_cnt += 1
             else if (std.mem.eql(u8, t, "normal")) norm_cnt += 1
-            else auto_toks.append(vctx.alloc, t) catch return false;
+            else auto_toks.push(t) catch return false;
         }
         if (trim_cnt > 1 || trim_cnt + norm_cnt > 2) return false;
         if (auto_toks.items.len > 0) {
@@ -7481,10 +7478,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "aspect-ratio")) {
-        let spaced: std.ArrayListUnmanaged(u8) = .empty;
+        let spaced = OwnedBytes.init(vctx.alloc);
         for (ch of v_lower) {
-            if (ch == '/') spaced.appendSlice(vctx.alloc, " / ") catch return false
-            else spaced.append(vctx.alloc, ch) catch return false;
+            if (ch == '/') spaced.appendSlice(" / ") catch return false
+            else spaced.appendByte(ch) catch return false;
         }
         const toks = splitCssTokens(vctx.alloc, spaced.items);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "auto")) return true;
@@ -7641,10 +7638,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (toks.len == 1 && (std.mem.eql(u8, toks[0], "none") || std.mem.eql(u8, toks[0], "spelling-error") || std.mem.eql(u8, toks[0], "grammar-error"))) return true;
         if (toks.len < 1 || toks.len > 4) return false;
         const FLAGS: [4][]const u8 = ["underline", "overline", "line-through", "blink"];
-        let seen: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seen = ManagedVec<[]const u8>.init(vctx.alloc);
         for (t of toks) {
             if (!inStringList(t, FLAGS[0..]) || inStringList(t, seen.items)) return false;
-            seen.append(vctx.alloc, t) catch return false;
+            seen.push(t) catch return false;
         }
         return true;
     }
@@ -7891,10 +7888,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             const toks = splitCssTokens(vctx.alloc, layer);
             if (toks.len < 2 || toks.len > 4) return false;
             let color_cnt: usize = 0;
-            let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lens = ManagedVec<[]const u8>.init(vctx.alloc);
             for (tok of toks) {
                 if (!containsStr(tok, "%") && isValidLenPct(vctx, tok, true)) {
-                    lens.append(vctx.alloc, tok) catch return false;
+                    lens.push(tok) catch return false;
                 } else if (isValidColor(vctx, tok)) {
                     color_cnt += 1;
                     if (color_cnt > 1) return false;
@@ -7916,12 +7913,12 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             let color_cnt: usize = 0;
             let inset_cnt: usize = 0;
             let len_phase: usize = 0;
-            let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lens = ManagedVec<[]const u8>.init(vctx.alloc);
             for (tok of toks) {
                 if (!containsStr(tok, "%") && isValidLenPct(vctx, tok, true)) {
                     if (len_phase == 2) return false;
                     len_phase = 1;
-                    lens.append(vctx.alloc, tok) catch return false;
+                    lens.push(tok) catch return false;
                 } else {
                     if (len_phase == 1) len_phase = 2;
                     if (eqlIgnoreCase(tok, "inset")) {
@@ -8084,7 +8081,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         let seen_thick = false;
         let seen_lg = false;
         let in_lg = false;
-        let seen_lines: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seen_lines = ManagedVec<[]const u8>.init(vctx.alloc);
         for (t of toks) {
             const tl = toLowerAlloc(vctx.alloc, t);
             if (std.mem.eql(u8, tl, "none") || std.mem.eql(u8, tl, "spelling-error") || std.mem.eql(u8, tl, "grammar-error")) {
@@ -8092,7 +8089,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 seen_lg = true;
             } else if (inStringList(tl, LINES[0..])) {
                 if ((seen_lg && !in_lg) || inStringList(tl, seen_lines.items)) return false;
-                seen_lines.append(vctx.alloc, tl) catch return false;
+                seen_lines.push(tl) catch return false;
                 seen_lg = true;
                 in_lg = true;
             } else {
@@ -8308,11 +8305,11 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (std.mem.eql(u8, v_lower, "always")) return true;
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len < 1 || toks.len > 3) return false;
-        let seen: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seen = ManagedVec<[]const u8>.init(vctx.alloc);
         for (t of toks) {
             if (!std.mem.eql(u8, t, "anchors-valid") && !std.mem.eql(u8, t, "anchors-visible") && !std.mem.eql(u8, t, "no-overflow")) return false;
             if (inStringList(t, seen.items)) return false;
-            seen.append(vctx.alloc, t) catch return false;
+            seen.push(t) catch return false;
         }
         return true;
     }
@@ -8551,7 +8548,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (std.mem.eql(u8, v_lower, "normal") || (std.mem.eql(u8, prop, "font-variant") && std.mem.eql(u8, v_lower, "none"))) return true;
         const toks = splitCssTokens(vctx.alloc, trimmed);
         if (toks.len == 0) return false;
-        let seen: std.ArrayListUnmanaged([]const u8) = .empty;
+        let seen = ManagedVec<[]const u8>.init(vctx.alloc);
         if (std.mem.eql(u8, prop, "font-variant-alternates")) {
             for (t of toks) { if (!isFvaToken(vctx, &seen, t)) return false; }
             return true;
@@ -8583,7 +8580,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             }
             if (matched_grp.len > 0) {
                 if (inStringList(matched_grp, seen.items)) return false;
-                seen.append(vctx.alloc, matched_grp) catch return false;
+                seen.push(matched_grp) catch return false;
             } else if (!isFvaToken(vctx, &seen, t)) {
                 return false;
             }
@@ -8677,10 +8674,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 if (args.len == 1 && !isAngleOrMathTok(args[0])) return false;
             } else if (std.mem.eql(u8, fn_name, "drop-shadow")) {
                 if (args.len < 2 || args.len > 4) return false;
-                let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+                let lens = ManagedVec<[]const u8>.init(vctx.alloc);
                 let has_col = false;
                 for (a of args) {
-                    if (!endsWith(a, "%") && isValidLenPct(vctx, a, true)) lens.append(vctx.alloc, a) catch return false
+                    if (!endsWith(a, "%") && isValidLenPct(vctx, a, true)) lens.push(a) catch return false
                     else if (!has_col && isValidColor(vctx, a)) has_col = true
                     else return false;
                 }

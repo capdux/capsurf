@@ -95,12 +95,14 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
 }
 
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    // QJS opaque GC-finalizer owned slice
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn freeOptSlice(alloc: std.mem.Allocator, opt: ([]u8)?) {
+    // QJS opaque GC-finalizer owned optional slice
     if (s := opt) {
-        if (s.len > 0) alloc.free(s);
+        if (s.len > 0) unsafe { alloc.free(s); }
     }
 }
 
@@ -113,7 +115,8 @@ fn dupeJsValueToString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, 
     }
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return "";
-    const copy = alloc.alloc(u8, len) catch {
+    // QJS opaque GC-finalizer owned string copy
+    const copy = unsafe { alloc.alloc(u8, len) } catch {
         ok.* = false;
         return "";
     };
@@ -393,7 +396,7 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
         const data = unsafe { @as(*UIEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.view);
         JS_FreeValueRT(rt, data.pseudo_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -418,7 +421,8 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(UIEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(UIEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -426,7 +430,7 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     if (!initUIEventData(ctx, data, opts, &ok)) {
         JS_FreeValue(ctx, data.view);
         JS_FreeValue(ctx, data.pseudo_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -592,7 +596,7 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
         JS_FreeValueRT(rt, data.ui.view);
         JS_FreeValueRT(rt, data.ui.pseudo_target);
         JS_FreeValueRT(rt, data.related_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -618,7 +622,8 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(MouseEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(MouseEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -626,7 +631,7 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
     if (!initMouseEventData(ctx, data, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
         JS_FreeValue(ctx, data.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1296,7 +1301,7 @@ fn deriveKeyLocation(code: []const u8): f64 {
         JS_FreeValueRT(rt, data.ui.view);
         freeSlice(alloc, data.key);
         freeSlice(alloc, data.code);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1320,14 +1325,15 @@ fn deriveKeyLocation(code: []const u8): f64 {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(KeyboardEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(KeyboardEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1360,7 +1366,7 @@ fn deriveKeyLocation(code: []const u8): f64 {
         JS_FreeValue(ctx, data.ui.view);
         freeSlice(alloc, data.key);
         freeSlice(alloc, data.code);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1530,7 +1536,7 @@ struct FocusEventData {
         const data = unsafe { @as(*FocusEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.ui.view);
         JS_FreeValueRT(rt, data.related_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1555,14 +1561,15 @@ struct FocusEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(FocusEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(FocusEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1570,7 +1577,7 @@ struct FocusEventData {
     if (!ok) {
         JS_FreeValue(ctx, data.ui.view);
         JS_FreeValue(ctx, data.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1614,7 +1621,7 @@ struct InputEventData {
         freeSlice(alloc, data.input_type);
         JS_FreeValueRT(rt, data.data_transfer);
         JS_FreeValueRT(rt, data.target_ranges);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1640,14 +1647,15 @@ struct InputEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(InputEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(InputEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1710,7 +1718,7 @@ struct InputEventData {
         freeSlice(alloc, data.input_type);
         JS_FreeValue(ctx, data.data_transfer);
         JS_FreeValue(ctx, data.target_ranges);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1852,7 +1860,7 @@ struct CompositionEventData {
         const alloc = std.heap.c_allocator;
         JS_FreeValueRT(rt, data.ui.view);
         freeSlice(alloc, data.data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1876,14 +1884,15 @@ struct CompositionEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CompositionEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(CompositionEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1891,7 +1900,7 @@ struct CompositionEventData {
     if (!ok) {
         JS_FreeValue(ctx, data.ui.view);
         freeSlice(alloc, data.data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -1935,7 +1944,8 @@ struct CompositionEventData {
         d.data = dupeJsValueToString(ctx, unsafe { argv[4] }, alloc, &ok);
     } else {
         const s = "undefined";
-        const copy = alloc.alloc(u8, s.len) catch {
+        // QJS opaque GC-finalizer owned string copy
+        const copy = unsafe { alloc.alloc(u8, s.len) } catch {
             d.data = "";
             return jsUndefined();
         };
@@ -1960,7 +1970,7 @@ struct TextEventData {
         const alloc = std.heap.c_allocator;
         JS_FreeValueRT(rt, data.ui.view);
         freeSlice(alloc, data.data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -1992,14 +2002,15 @@ struct TextEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TextEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(TextEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2007,7 +2018,7 @@ struct TextEventData {
     if (!ok) {
         JS_FreeValue(ctx, data.ui.view);
         freeSlice(alloc, data.data);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2051,7 +2062,8 @@ struct TextEventData {
         d.data = dupeJsValueToString(ctx, unsafe { argv[4] }, alloc, &ok);
     } else {
         const s = "undefined";
-        const copy = alloc.alloc(u8, s.len) catch {
+        // QJS opaque GC-finalizer owned string copy
+        const copy = unsafe { alloc.alloc(u8, s.len) } catch {
             d.data = "";
             return jsUndefined();
         };
@@ -2079,7 +2091,7 @@ struct WheelEventData {
         const data = unsafe { @as(*WheelEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.mouse.ui.view);
         JS_FreeValueRT(rt, data.mouse.related_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2104,7 +2116,8 @@ struct WheelEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(WheelEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(WheelEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -2112,7 +2125,7 @@ struct WheelEventData {
     if (!initMouseEventData(ctx, &data.mouse, opts, &ok)) {
         JS_FreeValue(ctx, data.mouse.ui.view);
         JS_FreeValue(ctx, data.mouse.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2127,7 +2140,7 @@ struct WheelEventData {
     if (!ok) {
         JS_FreeValue(ctx, data.mouse.ui.view);
         JS_FreeValue(ctx, data.mouse.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2207,7 +2220,7 @@ struct PointerEventData {
         freeSlice(alloc, data.pointer_type);
         JS_FreeValueRT(rt, data.coalesced);
         JS_FreeValueRT(rt, data.predicted);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2234,7 +2247,8 @@ struct PointerEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(PointerEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(PointerEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -2242,7 +2256,7 @@ struct PointerEventData {
     if (!initMouseEventData(ctx, &data.mouse, opts, &ok)) {
         JS_FreeValue(ctx, data.mouse.ui.view);
         JS_FreeValue(ctx, data.mouse.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2285,7 +2299,7 @@ struct PointerEventData {
         freeSlice(alloc, data.pointer_type);
         JS_FreeValue(ctx, data.coalesced);
         JS_FreeValue(ctx, data.predicted);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2449,7 +2463,7 @@ struct DragEventData {
         JS_FreeValueRT(rt, data.mouse.ui.view);
         JS_FreeValueRT(rt, data.mouse.related_target);
         JS_FreeValueRT(rt, data.data_transfer);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2475,7 +2489,8 @@ struct DragEventData {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DragEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(DragEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -2483,7 +2498,7 @@ struct DragEventData {
     if (!initMouseEventData(ctx, &data.mouse, opts, &ok)) {
         JS_FreeValue(ctx, data.mouse.ui.view);
         JS_FreeValue(ctx, data.mouse.related_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2492,7 +2507,7 @@ struct DragEventData {
         JS_FreeValue(ctx, data.mouse.ui.view);
         JS_FreeValue(ctx, data.mouse.related_target);
         JS_FreeValue(ctx, data.data_transfer);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2559,7 +2574,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
         const data = unsafe { @as(*TouchData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.target);
         JS_FreeValueRT(rt, data.unretargeted_target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2608,7 +2623,8 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
     }
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TouchData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(TouchData) } catch {
         JS_FreeValue(ctx, target_val);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -2631,7 +2647,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
     if (!ok) {
         JS_FreeValue(ctx, data.target);
         JS_FreeValue(ctx, data.unretargeted_target);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2747,7 +2763,7 @@ struct TouchListData {
     if (ptr := JS_GetOpaque(val, g_touchlist_class_id)) {
         const data = unsafe { @as(*TouchListData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.items);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2767,7 +2783,8 @@ fn createTouchListFromArray(ctx: *JSContext, arr: JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_touchlist_class_id);
     if (jsIsException(obj)) return jsException();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TouchListData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(TouchListData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -2883,7 +2900,7 @@ fn toTouchList(ctx: *JSContext, input: JSValue, ok: *bool): JSValue {
         JS_FreeValueRT(rt, data.touches);
         JS_FreeValueRT(rt, data.target_touches);
         JS_FreeValueRT(rt, data.changed_touches);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QJS opaque GC finalizer
     }
 }
 
@@ -2913,14 +2930,15 @@ fn toTouchList(ctx: *JSContext, input: JSValue, ok: *bool): JSValue {
 
     const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(TouchEventData) catch {
+    // QJS opaque state owned by GC finalizer
+    let data = unsafe { alloc.create(TouchEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     let ok = true;
     if (!initUIEventData(ctx, &data.ui, opts, &ok)) {
         JS_FreeValue(ctx, data.ui.view);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }
@@ -2947,7 +2965,7 @@ fn toTouchList(ctx: *JSContext, input: JSValue, ok: *bool): JSValue {
         JS_FreeValue(ctx, data.touches);
         JS_FreeValue(ctx, data.target_touches);
         JS_FreeValue(ctx, data.changed_touches);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return jsException();
     }

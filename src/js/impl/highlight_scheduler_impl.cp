@@ -2,6 +2,8 @@
 // Native CP implementation for CSS Custom Highlight API (Highlight, HighlightRegistry)
 // and Prioritized Task Scheduling API (TaskSignal, TaskController, Scheduler)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -116,12 +118,9 @@ fn jsValToAllocString(ctx: *JSContext, val: JSValue): ([]u8)? {
     const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (cstr == null) return null;
     defer JS_FreeCString(ctx, cstr);
-    const buf = std.heap.c_allocator.alloc(u8, len) catch return null;
-    if (len > 0) {
-        const src = unsafe { cstr.?[0..len] };
-        @memcpy(buf, src);
-    }
-    return buf;
+    let ob = OwnedBytes.fromSlice(std.heap.c_allocator, unsafe { cstr.?[0..len] }) catch return null;
+    defer ob.deinit();
+    return ob.toOwnedSlice() catch return null;
 }
 
 fn createTypeErrorValue(ctx: *JSContext, msg: []const u8): JSValue {
@@ -268,7 +267,8 @@ struct HsIteratorData {
     if (ptr := JS_GetOpaque(val, g_hs_iter_class_id)) {
         const data = unsafe { @as(*HsIteratorData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.target);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -351,7 +351,8 @@ fn makeIterResult(ctx: *JSContext, val: JSValue, done: bool): JSValue {
 fn createHsIterator(ctx: *JSContext, target: JSValue, kind: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_hs_iter_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(HsIteratorData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_hs_iter_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(HsIteratorData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -369,7 +370,7 @@ fn createHsIterator(ctx: *JSContext, target: JSValue, kind: u8): JSValue {
 // ---------------------------------------------------------------------------
 
 struct HighlightData {
-    items: std.ArrayListUnmanaged(JSValue),
+    items: ManagedVec<JSValue>,
     priority: i32,
     hl_type: u8, // 0 = "highlight", 1 = "spelling-error", 2 = "grammar-error"
 }
@@ -423,8 +424,9 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
         for (item of data.items.items) {
             JS_FreeValueRT(rt, item);
         }
-        data.items.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.items.deinit();
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -441,7 +443,7 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'Highlight': Please use the 'new' operator.");
     }
-    let items: std.ArrayListUnmanaged(JSValue) = .empty;
+    let items = ManagedVec<JSValue>.init(std.heap.c_allocator);
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
         const r = unsafe { argv[@as(usize, @intCast(i))] };
@@ -449,20 +451,20 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
             for (item of items.items) {
                 JS_FreeValue(ctx, item);
             }
-            items.deinit(std.heap.c_allocator);
-            const msg = std.fmt.allocPrint(
-                std.heap.c_allocator,
+            items.deinit();
+            let msg_ob = OwnedBytes.init(std.heap.c_allocator);
+            defer msg_ob.deinit();
+            msg_ob.appendFmt(
                 "Failed to construct 'Highlight': parameter {d} is not of type 'AbstractRange'.",
                 .{ i + 1 },
             ) catch {
                 return webidlThrowTypeError(ctx, "Failed to construct 'Highlight': parameter is not of type 'AbstractRange'.");
             };
-            defer std.heap.c_allocator.free(msg);
-            return webidlThrowTypeError(ctx, msg);
+            return webidlThrowTypeError(ctx, msg_ob.asSlice());
         }
         if (items.items.len == 0) {
-            items.append(std.heap.c_allocator, JS_DupValue(ctx, r)) catch {
-                items.deinit(std.heap.c_allocator);
+            items.push(JS_DupValue(ctx, r)) catch {
+                items.deinit();
                 return jsException();
             };
         } else {
@@ -474,9 +476,9 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
                 }
             }
             if (!dup) {
-                items.append(std.heap.c_allocator, JS_DupValue(ctx, r)) catch {
+                items.push(JS_DupValue(ctx, r)) catch {
                     for (item of items.items) JS_FreeValue(ctx, item);
-                    items.deinit(std.heap.c_allocator);
+                    items.deinit();
                     return jsException();
                 };
             }
@@ -486,18 +488,19 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
     const obj = JS_NewObjectClass(ctx, g_highlight_class_id);
     if (jsIsException(obj)) {
         for (item of items.items) JS_FreeValue(ctx, item);
-        items.deinit(std.heap.c_allocator);
+        items.deinit();
         return obj;
     }
 
-    let data = std.heap.c_allocator.create(HighlightData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_highlight_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(HighlightData) } catch {
         for (item of items.items) JS_FreeValue(ctx, item);
-        items.deinit(std.heap.c_allocator);
+        items.deinit();
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = HighlightData{
-        items: items,
+        items: move items,
         priority: 0,
         hl_type: 0,
     };
@@ -589,7 +592,7 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
         return webidlThrowTypeError(ctx, "Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.");
     }
     if (highlightContains(ctx, data, val) == null) {
-        data.items.append(std.heap.c_allocator, JS_DupValue(ctx, val)) catch return jsException();
+        data.items.push(JS_DupValue(ctx, val)) catch return jsException();
     }
     return JS_DupValue(ctx, this_val);
 }
@@ -600,8 +603,9 @@ fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): u
     const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (idx := highlightContains(ctx, data, val)) {
-        const removed = data.items.orderedRemove(idx);
-        JS_FreeValue(ctx, removed);
+        if (removed := data.items.orderedRemove(idx)) {
+            JS_FreeValue(ctx, removed);
+        }
         return jsBool(true);
     }
     return jsBool(false);
@@ -664,7 +668,7 @@ struct RegistryEntry {
 }
 
 struct HighlightRegistryData {
-    entries: std.ArrayListUnmanaged(RegistryEntry),
+    entries: ManagedVec<RegistryEntry>,
 }
 
 fn findRegistryIndex(data: *const HighlightRegistryData, key: []const u8): usize? {
@@ -681,11 +685,12 @@ fn findRegistryIndex(data: *const HighlightRegistryData, key: []const u8): usize
     if (ptr := JS_GetOpaque(val, g_highlight_registry_class_id)) {
         const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr)) };
         for (ent of data.entries.items) {
-            std.heap.c_allocator.free(ent.key);
+            unsafe { std.heap.c_allocator.free(ent.key); }
             JS_FreeValueRT(rt, ent.val);
         }
-        data.entries.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.entries.deinit();
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -708,12 +713,13 @@ fn findRegistryIndex(data: *const HighlightRegistryData, key: []const u8): usize
 fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_highlight_registry_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(HighlightRegistryData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_hreg_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(HighlightRegistryData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = HighlightRegistryData{
-        entries: .empty,
+        entries: ManagedVec<RegistryEntry>.init(std.heap.c_allocator),
     };
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;
@@ -768,15 +774,15 @@ fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
     if (key_opt == null) return jsException();
     const key = key_opt.?;
     if (idx := findRegistryIndex(data, key)) {
-        std.heap.c_allocator.free(key);
+        unsafe { std.heap.c_allocator.free(key); }
         JS_FreeValue(ctx, data.entries.items[idx].val);
         data.entries.items[idx].val = JS_DupValue(ctx, v_val);
     } else {
-        data.entries.append(std.heap.c_allocator, RegistryEntry{
+        data.entries.push(RegistryEntry{
             key: key,
             val: JS_DupValue(ctx, v_val),
         }) catch {
-            std.heap.c_allocator.free(key);
+            unsafe { std.heap.c_allocator.free(key); }
             return jsException();
         };
     }
@@ -793,8 +799,8 @@ fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
     if (cstr == null) return jsException();
     defer JS_FreeCString(ctx, cstr);
     if (idx := findRegistryIndex(data, unsafe { cstr.?[0..len] })) {
-        const ent = data.entries.orderedRemove(idx);
-        std.heap.c_allocator.free(ent.key);
+        const ent = data.entries.orderedRemove(idx).?;
+        unsafe { std.heap.c_allocator.free(ent.key); }
         JS_FreeValue(ctx, ent.val);
         return jsBool(true);
     }
@@ -808,7 +814,7 @@ fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
     if (ptr == null) return jsException();
     const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
     for (ent of data.entries.items) {
-        std.heap.c_allocator.free(ent.key);
+        unsafe { std.heap.c_allocator.free(ent.key); }
         JS_FreeValue(ctx, ent.val);
     }
     data.entries.clearRetainingCapacity();
@@ -1384,10 +1390,10 @@ struct HighlightHitCandidate {
     }
 
     const alloc = std.heap.c_allocator;
-    let allowed_srs: std.ArrayListUnmanaged(JSValue) = .empty;
+    let allowed_srs = ManagedVec<JSValue>.init(alloc);
     defer {
         for (sr_it of allowed_srs.items) JS_FreeValue(ctx, sr_it);
-        allowed_srs.deinit(alloc);
+        allowed_srs.deinit();
     }
 
     if (argc >= 3) {
@@ -1410,7 +1416,7 @@ struct HighlightHitCandidate {
                         JS_FreeValue(ctx, item);
                         return webidlThrowTypeError(ctx, "Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': shadowRoots items must be ShadowRoot instances.");
                     }
-                    allowed_srs.append(alloc, item) catch {
+                    allowed_srs.push(item) catch {
                         JS_FreeValue(ctx, item);
                     };
                 }
@@ -1430,12 +1436,12 @@ struct HighlightHitCandidate {
     const hit_el = hregCallMethod2(ctx, doc, "elementFromPoint", jsFloat(vx), jsFloat(vy));
     defer JS_FreeValue(ctx, hit_el);
 
-    let hits: std.ArrayListUnmanaged(HighlightHitCandidate) = .empty;
+    let hits = ManagedVec<HighlightHitCandidate>.init(alloc);
     defer {
         for (h of hits.items) {
             JS_FreeValue(ctx, h.ranges_arr);
         }
-        hits.deinit(alloc);
+        hits.deinit();
     }
 
     let ei: usize = 0;
@@ -1457,7 +1463,7 @@ struct HighlightHitCandidate {
             }
         }
         if (m_count > 0) {
-            hits.append(alloc, HighlightHitCandidate{
+            hits.push(HighlightHitCandidate{
                 hl_val: ent.val,
                 priority: hl_data.priority,
                 reg_idx: ei,
@@ -1522,7 +1528,7 @@ struct TaskSignalData {
     priority: u8,
     onprioritychange: JSValue,
     priority_changing: bool,
-    dependents: std.ArrayListUnmanaged(JSValue),
+    dependents: ManagedVec<JSValue>,
 }
 
 struct TaskControllerData {
@@ -1538,8 +1544,9 @@ struct TaskControllerData {
         for (dep of data.dependents.items) {
             JS_FreeValueRT(rt, dep);
         }
-        data.dependents.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.dependents.deinit();
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1558,7 +1565,8 @@ struct TaskControllerData {
 fn createTaskSignalObj(ctx: *JSContext, priority: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_tasksignal_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(TaskSignalData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_tasksignal_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(TaskSignalData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -1569,7 +1577,7 @@ fn createTaskSignalObj(ctx: *JSContext, priority: u8): JSValue {
         priority: priority,
         onprioritychange: jsUndefined(),
         priority_changing: false,
-        dependents: .empty,
+        dependents: ManagedVec<JSValue>.init(std.heap.c_allocator),
     };
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;
@@ -1820,7 +1828,7 @@ fn abortTaskSignalInternal(ctx: *JSContext, sig_obj: JSValue, reason_arg: JSValu
         defer JS_FreeValue(ctx, s);
         if (ts_ptr := JS_GetOpaque(s, g_tasksignal_class_id)) {
             const ts_data = unsafe { @as(*TaskSignalData, @ptrCast(ts_ptr)) };
-            ts_data.dependents.append(std.heap.c_allocator, JS_DupValue(ctx, composite)) catch {};
+            ts_data.dependents.push(JS_DupValue(ctx, composite)) catch {};
         } else {
             const add_fn = unsafe { JS_GetPropertyStr(ctx, s, "addEventListener") };
             defer JS_FreeValue(ctx, add_fn);
@@ -1844,7 +1852,8 @@ fn abortTaskSignalInternal(ctx: *JSContext, sig_obj: JSValue, reason_arg: JSValu
     if (ptr := JS_GetOpaque(val, g_taskcontroller_class_id)) {
         const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.signal);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1890,7 +1899,8 @@ fn abortTaskSignalInternal(ctx: *JSContext, sig_obj: JSValue, reason_arg: JSValu
         JS_FreeValue(ctx, obj);
         return sig;
     }
-    let data = std.heap.c_allocator.create(TaskControllerData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_taskcontroller_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(TaskControllerData) } catch {
         JS_FreeValue(ctx, sig);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1979,10 +1989,10 @@ struct SchedulerTask {
 }
 
 struct SchedulerData {
-    q_blocking: std.ArrayListUnmanaged(*SchedulerTask!),
-    q_visible: std.ArrayListUnmanaged(*SchedulerTask!),
-    q_background: std.ArrayListUnmanaged(*SchedulerTask!),
-    delayed: std.ArrayListUnmanaged(*SchedulerTask!),
+    q_blocking: ManagedVec<*SchedulerTask!>,
+    q_visible: ManagedVec<*SchedulerTask!>,
+    q_background: ManagedVec<*SchedulerTask!>,
+    delayed: ManagedVec<*SchedulerTask!>,
     drain_timer_id: JSValue,
     drain_fn: JSValue,
 }
@@ -1994,7 +2004,8 @@ fn freeSchedulerTaskRT(rt: *JSRuntime, task: *SchedulerTask!) {
     JS_FreeValueRT(rt, task.signal);
     JS_FreeValueRT(rt, task.on_abort_fn);
     JS_FreeValueRT(rt, task.delay_timer_id);
-    std.heap.c_allocator.destroy(task);
+    // SchedulerTask is heap-allocated for QuickJS async queue lifetime.
+    unsafe { std.heap.c_allocator.destroy(task); }
 }
 
 fn markSchedulerTask(rt: *JSRuntime, task: *SchedulerTask!, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -2013,13 +2024,14 @@ fn markSchedulerTask(rt: *JSRuntime, task: *SchedulerTask!, mark_func: (@c fn(rt
         for (t of data.q_visible.items) freeSchedulerTaskRT(rt, t);
         for (t of data.q_background.items) freeSchedulerTaskRT(rt, t);
         for (t of data.delayed.items) freeSchedulerTaskRT(rt, t);
-        data.q_blocking.deinit(std.heap.c_allocator);
-        data.q_visible.deinit(std.heap.c_allocator);
-        data.q_background.deinit(std.heap.c_allocator);
-        data.delayed.deinit(std.heap.c_allocator);
+        data.q_blocking.deinit();
+        data.q_visible.deinit();
+        data.q_background.deinit();
+        data.delayed.deinit();
         JS_FreeValueRT(rt, data.drain_timer_id);
         JS_FreeValueRT(rt, data.drain_fn);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -2095,7 +2107,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
     // Pop first non-aborted task; clean up any aborted tasks safely with ctx
     let next_task: (*SchedulerTask!)? = null;
     while (data.q_blocking.items.len > 0) {
-        const t = data.q_blocking.orderedRemove(0);
+        const t = data.q_blocking.orderedRemove(0).?;
         if (!t.aborted) {
             next_task = t;
             break;
@@ -2106,11 +2118,11 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
         JS_FreeValue(ctx, t.signal);
         JS_FreeValue(ctx, t.on_abort_fn);
         JS_FreeValue(ctx, t.delay_timer_id);
-        std.heap.c_allocator.destroy(t);
+        unsafe { std.heap.c_allocator.destroy(t); }
     }
     if (next_task == null) {
         while (data.q_visible.items.len > 0) {
-            const t = data.q_visible.orderedRemove(0);
+            const t = data.q_visible.orderedRemove(0).?;
             if (!t.aborted) {
                 next_task = t;
                 break;
@@ -2121,12 +2133,12 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
             JS_FreeValue(ctx, t.signal);
             JS_FreeValue(ctx, t.on_abort_fn);
             JS_FreeValue(ctx, t.delay_timer_id);
-            std.heap.c_allocator.destroy(t);
+            unsafe { std.heap.c_allocator.destroy(t); }
         }
     }
     if (next_task == null) {
         while (data.q_background.items.len > 0) {
-            const t = data.q_background.orderedRemove(0);
+            const t = data.q_background.orderedRemove(0).?;
             if (!t.aborted) {
                 next_task = t;
                 break;
@@ -2137,7 +2149,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
             JS_FreeValue(ctx, t.signal);
             JS_FreeValue(ctx, t.on_abort_fn);
             JS_FreeValue(ctx, t.delay_timer_id);
-            std.heap.c_allocator.destroy(t);
+            unsafe { std.heap.c_allocator.destroy(t); }
         }
     }
 
@@ -2193,7 +2205,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
     JS_FreeValue(ctx, task.signal);
     JS_FreeValue(ctx, task.on_abort_fn);
     JS_FreeValue(ctx, task.delay_timer_id);
-    std.heap.c_allocator.destroy(task);
+    unsafe { std.heap.c_allocator.destroy(task); }
     return jsUndefined();
 }
 
@@ -2271,7 +2283,7 @@ fn markTaskAborted(ctx: *JSContext, task: *SchedulerTask) {
         }
     }
     if (found_idx == null) return jsUndefined();
-    let task = data.delayed.orderedRemove(found_idx.?);
+    let task = data.delayed.orderedRemove(found_idx.?) orelse return jsUndefined();
     JS_FreeValue(ctx, task.delay_timer_id);
     task.*.delay_timer_id = jsInt(0);
 
@@ -2282,16 +2294,16 @@ fn markTaskAborted(ctx: *JSContext, task: *SchedulerTask) {
         JS_FreeValue(ctx, task.signal);
         JS_FreeValue(ctx, task.on_abort_fn);
         JS_FreeValue(ctx, task.delay_timer_id);
-        std.heap.c_allocator.destroy(task);
+        unsafe { std.heap.c_allocator.destroy(task); }
         return jsUndefined();
     }
 
     if (task.priority == 0) {
-        data.q_blocking.append(std.heap.c_allocator, task) catch {};
+        data.q_blocking.push(task) catch {};
     } else if (task.priority == 2) {
-        data.q_background.append(std.heap.c_allocator, task) catch {};
+        data.q_background.push(task) catch {};
     } else {
-        data.q_visible.append(std.heap.c_allocator, task) catch {};
+        data.q_visible.push(task) catch {};
     }
     scheduleSchedulerDrain(ctx, sched_obj, data);
     return jsUndefined();
@@ -2307,15 +2319,16 @@ fn markTaskAborted(ctx: *JSContext, task: *SchedulerTask) {
 fn createSchedulerObj(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_scheduler_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(SchedulerData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_scheduler_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(SchedulerData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = SchedulerData{
-        q_blocking: .empty,
-        q_visible: .empty,
-        q_background: .empty,
-        delayed: .empty,
+        q_blocking: ManagedVec<*SchedulerTask!>.init(std.heap.c_allocator),
+        q_visible: ManagedVec<*SchedulerTask!>.init(std.heap.c_allocator),
+        q_background: ManagedVec<*SchedulerTask!>.init(std.heap.c_allocator),
+        delayed: ManagedVec<*SchedulerTask!>.init(std.heap.c_allocator),
         drain_timer_id: jsInt(0),
         drain_fn: jsUndefined(),
     };
@@ -2399,8 +2412,9 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
             const pstr = unsafe { pcstr.?[0..plen] };
             const parsed = parseTaskPriority(pstr);
             if (parsed == null) {
-                const msg = std.fmt.allocPrint(
-                    std.heap.c_allocator,
+                let msg_ob = OwnedBytes.init(std.heap.c_allocator);
+                defer msg_ob.deinit();
+                msg_ob.appendFmt(
                     "Failed to execute 'postTask' on 'Scheduler': The provided value '{s}' is not a valid enum value of type TaskPriority.",
                     .{ pstr },
                 ) catch {
@@ -2413,8 +2427,7 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
                 JS_FreeCString(ctx, pcstr);
                 JS_FreeValue(ctx, prio_val);
                 JS_FreeValue(ctx, sig);
-                rejectPromiseWithTypeError(ctx, &resolving, msg);
-                std.heap.c_allocator.free(msg);
+                rejectPromiseWithTypeError(ctx, &resolving, msg_ob.asSlice());
                 return promise;
             }
             JS_FreeCString(ctx, pcstr);
@@ -2477,7 +2490,8 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
         return promise;
     }
 
-    let task = std.heap.c_allocator.create(SchedulerTask) catch {
+    // SchedulerTask is heap-allocated for QuickJS async queue lifetime.
+    let task = unsafe { std.heap.c_allocator.create(SchedulerTask) } catch {
         JS_FreeValue(ctx, sig);
         JS_FreeValue(ctx, resolving[0]);
         JS_FreeValue(ctx, resolving[1]);
@@ -2516,13 +2530,13 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
     }
 
     if (delay_ms > 0.0) {
-        data.delayed.append(std.heap.c_allocator, task) catch {
+        data.delayed.push(task) catch {
             JS_FreeValue(ctx, task.cb);
             JS_FreeValue(ctx, task.resolve);
             JS_FreeValue(ctx, task.reject);
             JS_FreeValue(ctx, task.signal);
             JS_FreeValue(ctx, task.on_abort_fn);
-            std.heap.c_allocator.destroy(task);
+            unsafe { std.heap.c_allocator.destroy(task); }
             JS_FreeValue(ctx, promise);
             return jsException();
         };
@@ -2532,11 +2546,11 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
         JS_FreeValue(ctx, delay_cb);
     } else {
         if (prio == 0) {
-            data.q_blocking.append(std.heap.c_allocator, task) catch {};
+            data.q_blocking.push(task) catch {};
         } else if (prio == 2) {
-            data.q_background.append(std.heap.c_allocator, task) catch {};
+            data.q_background.push(task) catch {};
         } else {
-            data.q_visible.append(std.heap.c_allocator, task) catch {};
+            data.q_visible.push(task) catch {};
         }
         scheduleSchedulerDrain(ctx, this_val, data);
     }
@@ -2555,7 +2569,8 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
     const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&resolving[0])) };
     if (jsIsException(promise)) return promise;
 
-    let task = std.heap.c_allocator.create(SchedulerTask) catch {
+    // SchedulerTask is heap-allocated for QuickJS async queue lifetime.
+    let task = unsafe { std.heap.c_allocator.create(SchedulerTask) } catch {
         JS_FreeValue(ctx, resolving[0]);
         JS_FreeValue(ctx, resolving[1]);
         JS_FreeValue(ctx, promise);
@@ -2572,7 +2587,7 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
         aborted: false,
         is_yield: true,
     };
-    data.q_visible.append(std.heap.c_allocator, task) catch {};
+    data.q_visible.push(task) catch {};
     scheduleSchedulerDrain(ctx, this_val, data);
     return promise;
 }

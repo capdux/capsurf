@@ -5,6 +5,8 @@
 // unions/structs without JSON or Base64 overhead; CDP, WebDriver BiDi/Classic, and CLI
 // all sit as thin adapters on top of this native kernel contract.
 
+import { ManagedVec } from "cap:col";
+
 pub enum LayoutPolicy {
     /// Default structure-first mode: deterministic mock geometry, zero layout/paint cost
     mock,
@@ -100,23 +102,27 @@ pub struct FrozenLayoutSnapshot {
     fence: OutputFence = OutputFence{},
     viewport_width: f32 = 1280.0;
     viewport_height: f32 = 720.0;
-    boxes: std.ArrayListUnmanaged(FrozenBox) = .empty,
+    boxes: ManagedVec<FrozenBox> = ManagedVec<FrozenBox>.init(std.heap.page_allocator),
 
     static fn init(fence: OutputFence, vw: f32, vh: f32): FrozenLayoutSnapshot {
         return FrozenLayoutSnapshot{
             fence: fence,
             viewport_width: vw,
             viewport_height: vh,
-            boxes: .empty,
+            boxes: ManagedVec<FrozenBox>.init(std.heap.page_allocator),
         };
     }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.boxes.deinit(allocator);
+        * = allocator;
+        _.boxes.deinit();
     }
 
     fn pushBox(*_, allocator: std.mem.Allocator, box: FrozenBox)! {
-        _.boxes.append(allocator, box)?;
+        if (_.boxes.len == 0 && _.boxes.buf.len == 0) {
+            _.boxes.alloc = allocator;
+        }
+        _.boxes.push(box)?;
     }
 
     fn findBox(node_id: u32): FrozenBox? {

@@ -43,7 +43,7 @@ pub struct CanvasRenderingContext2D {
         let w = if (width > 0 && width <= MAX_CANVAS_WIDTH) width else 300;
         let h = if (height > 0 && height <= MAX_CANVAS_HEIGHT) height else 150;
         let byte_len = @as(usize, w) * @as(usize, h) * 4;
-        let px = allocator.alloc(u8, byte_len)?;
+        let px = unsafe { allocator.alloc(u8, byte_len) }?; // External RGBA pixel buffer ownership managed by CanvasRenderingContext2D.deinit
         // Initialize transparent black
         @memset(px, 0);
 
@@ -58,7 +58,7 @@ pub struct CanvasRenderingContext2D {
 
     fn deinit(*_) {
         if (_.pixels.len > 0) {
-            _.allocator.free(_.pixels);
+            unsafe { _.allocator.free(_.pixels); } // Releases RGBA buffer allocated in init()
             _.pixels = [];
         }
     }

@@ -1,3 +1,4 @@
+import { ManagedVec } from "cap:col";
 // src/js/impl/events_core_impl.cp
 // Native CP implementation for Event, CustomEvent, EventTarget, and DOM Event Dispatch Engine
 
@@ -163,16 +164,17 @@ struct ListenerEntry {
     removed: bool,
     signal: JSValue,
     on_abort: JSValue,
+    incumbent_win: JSValue,
     id: u64,
 }
 
 struct ListenerBucket {
     event_type: []u8,
-    entries: std.ArrayListUnmanaged(ListenerEntry),
+    entries: ManagedVec<ListenerEntry>,
 }
 
 struct ListenerMapData {
-    buckets: std.ArrayListUnmanaged(ListenerBucket),
+    buckets: ManagedVec<ListenerBucket>,
 }
 
 struct HandlerSlotEntry {
@@ -182,11 +184,11 @@ struct HandlerSlotEntry {
 }
 
 struct HandlerSlotsData {
-    slots: std.ArrayListUnmanaged(HandlerSlotEntry),
+    slots: ManagedVec<HandlerSlotEntry>,
 }
 
 struct HydratedSetData {
-    props: std.ArrayListUnmanaged([]u8),
+    props: ManagedVec<[]u8>,
 }
 
 struct ActivationInfo {
@@ -219,12 +221,12 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
 }
 
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    unsafe { if (s.len > 0) alloc.free(s); }
 }
 
 fn dupeLowerSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
     if (s.len == 0) return "";
-    let out = alloc.alloc(u8, s.len) catch return null;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return null;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
@@ -235,7 +237,7 @@ fn dupeLowerSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
 
 fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
     if (s.len == 0) return "";
-    const out = alloc.alloc(u8, s.len) catch return null;
+    const out = unsafe { alloc.alloc(u8, s.len) } catch return null;
     @memcpy(out, s);
     return out;
 }
@@ -368,7 +370,8 @@ fn currentTimestampMs(ctx: *JSContext): f64 {
         JS_FreeValueRT(rt, s.ws_delete);
         JS_FreeValueRT(rt, s.current_event);
         JS_FreeValueRT(rt, s.is_trusted_getter);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -402,7 +405,8 @@ fn freeEventStateFields(rt: *JSRuntime, s: *EventState) {
     JS_FreeValueRT(rt, s.related_target);
     JS_FreeValueRT(rt, s.path);
     JS_FreeValueRT(rt, s.closed_roots_snapshot);
-    alloc.destroy(s);
+    // QuickJS GC finalizer releases opaque Event/Listener state.
+    unsafe { alloc.destroy(s); }
 }
 
 fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -441,7 +445,8 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
     if (ptr := JS_GetOpaque(val, g_customevent_class_id)) {
         const s = unsafe { @as(*CustomEventState, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, s.detail);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -456,7 +461,8 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
     if (ptr := JS_GetOpaque(val, g_custom_event_state_class_id)) {
         const s = unsafe { @as(*CustomEventState, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, s.detail);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -480,12 +486,14 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
                 JS_FreeValueRT(rt, entry.callback);
                 JS_FreeValueRT(rt, entry.signal);
                 JS_FreeValueRT(rt, entry.on_abort);
+                JS_FreeValueRT(rt, entry.incumbent_win);
             }
-            b.entries.deinit(alloc);
+            b.entries.deinit();
             freeSlice(alloc, b.event_type);
         }
-        m.buckets.deinit(alloc);
-        alloc.destroy(m);
+        m.buckets.deinit();
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(m); }
     }
 }
 
@@ -501,6 +509,7 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
                 JS_MarkValue(rt, entry.callback, mark_func);
                 JS_MarkValue(rt, entry.signal, mark_func);
                 JS_MarkValue(rt, entry.on_abort, mark_func);
+                JS_MarkValue(rt, entry.incumbent_win, mark_func);
             }
         }
     }
@@ -517,8 +526,9 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
             JS_FreeValueRT(rt, slot.fn_val);
             JS_FreeValueRT(rt, slot.wrapper);
         }
-        d.slots.deinit(alloc);
-        alloc.destroy(d);
+        d.slots.deinit();
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -543,8 +553,9 @@ fn markEventStateFields(rt: *JSRuntime, s: *EventState, mark_func: (@c fn(rt: *J
         while (i < d.props.items.len) : (i += 1) {
             freeSlice(alloc, d.props.items[i]);
         }
-        d.props.deinit(alloc);
-        alloc.destroy(d);
+        d.props.deinit();
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -706,7 +717,7 @@ fn initEventStateForObj(
     direct_opaque: bool,
 ): bool {
     const alloc = std.heap.c_allocator;
-    let s = alloc.create(EventState) catch return false;
+    let s = unsafe { alloc.create(EventState) } catch return false;
     s.* = EventState{
         event_type: type_str,
         bubbles: bubbles,
@@ -1079,7 +1090,7 @@ fn initEventStateForObj(
 
 fn initCustomEventStateForObj(ctx: *JSContext, obj: JSValue, detail_val: JSValue, direct_opaque: bool): bool {
     const alloc = std.heap.c_allocator;
-    let s = alloc.create(CustomEventState) catch return false;
+    let s = unsafe { alloc.create(CustomEventState) } catch return false;
     s.* = CustomEventState{ detail: JS_DupValue(ctx, detail_val) };
     if (direct_opaque) {
         * = unsafe { JS_SetOpaque(obj, @ptrCast(s)) };
@@ -1088,7 +1099,8 @@ fn initCustomEventStateForObj(ctx: *JSContext, obj: JSValue, detail_val: JSValue
             const holder = JS_NewObjectClass(ctx, g_custom_event_state_class_id);
             if (jsIsException(holder) || jsIsUndefined(holder)) {
                 JS_FreeValue(ctx, s.detail);
-                alloc.destroy(s);
+                // QuickJS GC finalizer releases opaque Event/Listener state.
+                unsafe { alloc.destroy(s); }
                 return false;
             }
             * = unsafe { JS_SetOpaque(holder, @ptrCast(s)) };
@@ -1096,7 +1108,8 @@ fn initCustomEventStateForObj(ctx: *JSContext, obj: JSValue, detail_val: JSValue
             JS_FreeValue(ctx, holder);
         } else {
             JS_FreeValue(ctx, s.detail);
-            alloc.destroy(s);
+            // QuickJS GC finalizer releases opaque Event/Listener state.
+            unsafe { alloc.destroy(s); }
             return false;
         }
     }
@@ -1745,11 +1758,11 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
         const s = s_opt ?? "";
         defer if (s_opt != null) freeSlice(alloc, s_opt.?);
         const prefix = "Uncaught ";
-        if (buf := alloc.alloc(u8, prefix.len + s.len) catch null) {
+        if (buf := unsafe { alloc.alloc(u8, prefix.len + s.len) } catch null) {
             @memcpy(buf[0..prefix.len], prefix);
             @memcpy(buf[prefix.len..], s);
             msg_val = newJsStr(ctx, buf);
-            alloc.free(buf);
+            unsafe { alloc.free(buf); }
         } else {
             msg_val = newJsStr(ctx, "Uncaught ");
         }
@@ -1835,12 +1848,12 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
             let input_val = jsUndefined();
             if (std.mem.startsWith(u8, loc_file, "/")) {
                 input_val = newJsStr(ctx, loc_file);
-            } else if (pbuf_opt := alloc.alloc(u8, loc_file.len + 1) catch null) {
+            } else if (pbuf_opt := unsafe { alloc.alloc(u8, loc_file.len + 1) } catch null) {
                 let pbuf = pbuf_opt;
                 pbuf[0] = '/';
                 @memcpy(pbuf[1..], loc_file);
                 input_val = newJsStr(ctx, pbuf);
-                alloc.free(pbuf);
+                unsafe { alloc.free(pbuf); }
             } else {
                 input_val = newJsStr(ctx, loc_file);
             }
@@ -2008,11 +2021,12 @@ fn getHandlerSlotsData(ctx: *JSContext, core: *EventsCoreState, target: JSValue,
     }
     if (!create) return null;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(HandlerSlotsData) catch return null;
-    d.* = HandlerSlotsData{ slots: std.ArrayListUnmanaged(HandlerSlotEntry).empty };
+    let d = unsafe { alloc.create(HandlerSlotsData) } catch return null;
+    d.* = HandlerSlotsData{ slots: ManagedVec<HandlerSlotEntry>.init(alloc) };
     const new_holder = JS_NewObjectClass(ctx, g_handler_slots_class_id);
     if (jsIsException(new_holder)) {
-        alloc.destroy(d);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(d); }
         return null;
     }
     * = unsafe { JS_SetOpaque(new_holder, @ptrCast(d)) };
@@ -2034,11 +2048,12 @@ fn getHydratedSetData(ctx: *JSContext, core: *EventsCoreState, target: JSValue, 
     }
     if (!create) return null;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(HydratedSetData) catch return null;
-    d.* = HydratedSetData{ props: std.ArrayListUnmanaged([]u8).empty };
+    let d = unsafe { alloc.create(HydratedSetData) } catch return null;
+    d.* = HydratedSetData{ props: ManagedVec<[]u8>.init(alloc) };
     const new_holder = JS_NewObjectClass(ctx, g_hydrated_set_class_id);
     if (jsIsException(new_holder)) {
-        alloc.destroy(d);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(d); }
         return null;
     }
     * = unsafe { JS_SetOpaque(new_holder, @ptrCast(d)) };
@@ -2068,7 +2083,7 @@ fn markHydratedProp(d: *HydratedSetData, prop_name: []const u8) {
     if (hasHydratedProp(d, prop_name)) return;
     const alloc = std.heap.c_allocator;
     if (copy := dupeSlice(alloc, prop_name)) {
-        d.props.append(alloc, copy) catch freeSlice(alloc, copy);
+        d.props.push(copy) catch freeSlice(alloc, copy);
     }
 }
 
@@ -2259,7 +2274,7 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
                 fn_val: JS_DupValue(ctx, fn_val),
                 wrapper: JS_DupValue(ctx, wrapper),
             };
-            slots.slots.append(alloc, entry) catch {
+            slots.slots.push(entry) catch {
                 freeSlice(alloc, type_copy);
                 JS_FreeValue(ctx, entry.fn_val);
                 JS_FreeValue(ctx, entry.wrapper);
@@ -2279,7 +2294,7 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
         }
     } else if (found_idx >= 0) {
         const idx = @as(usize, @intCast(found_idx));
-        const existing = slots.slots.orderedRemove(idx);
+        const existing = slots.slots.orderedRemove(idx).?;
         const rem_fn = getPropStr(ctx, target, "removeEventListener");
         if (JS_IsFunction(ctx, rem_fn)) {
             const t_arg = newJsStr(ctx, ev_type_lower);
@@ -2359,8 +2374,8 @@ fn hydrateContentAttrHandler(ctx: *JSContext, core: *EventsCoreState, target: JS
     }
 
     const alloc = std.heap.c_allocator;
-    let prop_buf = alloc.alloc(u8, 2 + ev_type_lower.len) catch return;
-    defer alloc.free(prop_buf);
+    let prop_buf = unsafe { alloc.alloc(u8, 2 + ev_type_lower.len) } catch return;
+    defer unsafe { alloc.free(prop_buf); }
     prop_buf[0] = 'o';
     prop_buf[1] = 'n';
     @memcpy(prop_buf[2..], ev_type_lower);
@@ -2493,11 +2508,12 @@ fn getListenersMap(ctx: *JSContext, core: *EventsCoreState, target: JSValue, cre
     }
     if (!create) return null;
     const alloc = std.heap.c_allocator;
-    let m = alloc.create(ListenerMapData) catch return null;
-    m.* = ListenerMapData{ buckets: std.ArrayListUnmanaged(ListenerBucket).empty };
+    let m = unsafe { alloc.create(ListenerMapData) } catch return null;
+    m.* = ListenerMapData{ buckets: ManagedVec<ListenerBucket>.init(alloc) };
     const new_holder = JS_NewObjectClass(ctx, g_listener_map_class_id);
     if (jsIsException(new_holder)) {
-        alloc.destroy(m);
+        // QuickJS GC finalizer releases opaque Event/Listener state.
+        unsafe { alloc.destroy(m); }
         return null;
     }
     * = unsafe { JS_SetOpaque(new_holder, @ptrCast(m)) };
@@ -2518,9 +2534,9 @@ fn findOrCreateBucket(m: *ListenerMapData, ev_type: []const u8, create: bool): (
     const type_copy = dupeSlice(alloc, ev_type) ?? return null;
     const b = ListenerBucket{
         event_type: type_copy,
-        entries: std.ArrayListUnmanaged(ListenerEntry).empty,
+        entries: ManagedVec<ListenerEntry>.init(alloc),
     };
-    m.buckets.append(alloc, b) catch {
+    m.buckets.push(b) catch {
         freeSlice(alloc, type_copy);
         return null;
     };
@@ -2762,6 +2778,23 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         }
     }
 
+    let incumbent_win = jsUndefined();
+    const global_inc = JS_GetGlobalObject(ctx);
+    const stk_inc = getPropStr(ctx, global_inc, "__capsurf_active_window_stack");
+    if (JS_IsArray(stk_inc)) {
+        const slen_inc = getArrayLength(ctx, stk_inc);
+        if (slen_inc > 0) {
+            const top_inc = JS_GetPropertyUint32(ctx, stk_inc, slen_inc - 1);
+            if (top_inc.tag == JS_TAG_OBJECT) {
+                incumbent_win = top_inc;
+            } else {
+                JS_FreeValue(ctx, top_inc);
+            }
+        }
+    }
+    JS_FreeValue(ctx, stk_inc);
+    JS_FreeValue(ctx, global_inc);
+
     let entry = ListenerEntry{
         callback: JS_DupValue(ctx, cb_arg),
         capture: capture,
@@ -2770,6 +2803,7 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         removed: false,
         signal: jsUndefined(),
         on_abort: jsUndefined(),
+        incumbent_win: incumbent_win,
         id: core.next_listener_id,
     };
     core.next_listener_id += 1;
@@ -2798,9 +2832,10 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         JS_FreeValue(ctx, sig_add);
     }
 
-    bucket.entries.append(alloc, entry) catch {
+    bucket.entries.push(entry) catch {
         detachAbortFromEntry(ctx, &entry);
         JS_FreeValue(ctx, entry.callback);
+        JS_FreeValue(ctx, entry.incumbent_win);
     };
     return jsUndefined();
 }
@@ -2852,8 +2887,9 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         if (jsSameObj(e.callback, cb_arg) && e.capture == capture) {
             detachAbortFromEntry(ctx, &bucket.entries.items[i]);
             bucket.entries.items[i].removed = true;
-            const removed = bucket.entries.orderedRemove(i);
+            const removed = bucket.entries.orderedRemove(i).?;
             JS_FreeValue(ctx, removed.callback);
+            JS_FreeValue(ctx, removed.incumbent_win);
             return jsUndefined();
         }
     }
@@ -3321,13 +3357,14 @@ fn invokePhaseEntry(
                     const check_cap = (phase == PHASE_AT_TARGET);
 
                     // Snapshot entries (dup callbacks) so mutations during dispatch are safe
-                    let snap = alloc.alloc(ListenerEntry, bucket.entries.items.len) catch break;
+                    let snap = unsafe { alloc.alloc(ListenerEntry, bucket.entries.items.len) } catch break;
                     let si: usize = 0;
                     while (si < bucket.entries.items.len) : (si += 1) {
                         snap[si] = bucket.entries.items[si];
                         snap[si].callback = JS_DupValue(ctx, snap[si].callback);
                         snap[si].signal = JS_DupValue(ctx, snap[si].signal);
                         snap[si].on_abort = JS_DupValue(ctx, snap[si].on_abort);
+                        snap[si].incumbent_win = JS_DupValue(ctx, snap[si].incumbent_win);
                     }
                     defer {
                         let di: usize = 0;
@@ -3335,8 +3372,9 @@ fn invokePhaseEntry(
                             JS_FreeValue(ctx, snap[di].callback);
                             JS_FreeValue(ctx, snap[di].signal);
                             JS_FreeValue(ctx, snap[di].on_abort);
+                            JS_FreeValue(ctx, snap[di].incumbent_win);
                         }
-                        alloc.free(snap);
+                        unsafe { alloc.free(snap); }
                     }
 
                     let ei: usize = 0;
@@ -3409,6 +3447,24 @@ fn invokePhaseEntry(
                             * = unsafe { JS_SetPropertyStr(ctx, cb_realm, "event", if (entry_in_shadow) jsUndefined() else JS_DupValue(ctx, event)) };
                         }
 
+                        let inc_stk = jsUndefined();
+                        let inc_pushed = false;
+                        if (item.incumbent_win.tag == JS_TAG_OBJECT) {
+                            inc_stk = getPropStr(ctx, global, "__capsurf_active_window_stack");
+                            if (JS_IsArray(inc_stk)) {
+                                const push_fn = getPropStr(ctx, inc_stk, "push");
+                                if (JS_IsFunction(ctx, push_fn)) {
+                                    let pargs: [1]JSValue = [item.incumbent_win];
+                                    const pr = unsafe { JS_Call(ctx, push_fn, inc_stk, 1, @ptrCast(&pargs[0])) };
+                                    if (jsIsException(pr)) clearPendingException(ctx) else {
+                                        JS_FreeValue(ctx, pr);
+                                        inc_pushed = true;
+                                    }
+                                }
+                                JS_FreeValue(ctx, push_fn);
+                            }
+                        }
+
                         if (JS_IsFunction(ctx, item.callback)) {
                             let cargs: [1]JSValue = [event];
                             const cr = unsafe { JS_Call(ctx, item.callback, entry, 1, @ptrCast(&cargs[0])) };
@@ -3459,6 +3515,17 @@ fn invokePhaseEntry(
                             }
                         }
 
+                        if (inc_pushed) {
+                            const pop_fn = getPropStr(ctx, inc_stk, "pop");
+                            if (JS_IsFunction(ctx, pop_fn)) {
+                                let dummy: [1]JSValue = [jsUndefined()];
+                                const pop_r = unsafe { JS_Call(ctx, pop_fn, inc_stk, 0, @ptrCast(&dummy[0])) };
+                                if (jsIsException(pop_r)) clearPendingException(ctx) else JS_FreeValue(ctx, pop_r);
+                            }
+                            JS_FreeValue(ctx, pop_fn);
+                        }
+                        JS_FreeValue(ctx, inc_stk);
+
                         if (isGlobalOrWindow(ctx, cb_realm)) {
                             setGlobalCurrentEvent(ctx, core, saved_realm_ev);
                             JS_FreeValue(ctx, saved_realm_ev);
@@ -3493,13 +3560,13 @@ fn invokePhaseEntry(
     JS_FreeValue(ctx, handled_by_on_prop_val);
 
     if ((phase == PHASE_AT_TARGET || phase == PHASE_BUBBLING) && !handled_by_on_prop && !has_slot) {
-        let prop_buf = alloc.alloc(u8, 2 + event_type.len) catch return;
-        defer alloc.free(prop_buf);
+        let prop_buf = unsafe { alloc.alloc(u8, 2 + event_type.len) } catch return;
+        defer unsafe { alloc.free(prop_buf); }
         prop_buf[0] = 'o';
         prop_buf[1] = 'n';
         @memcpy(prop_buf[2..], event_type);
-        let prop_c = alloc.alloc(u8, prop_buf.len + 1) catch return;
-        defer alloc.free(prop_c);
+        let prop_c = unsafe { alloc.alloc(u8, prop_buf.len + 1) } catch return;
+        defer unsafe { alloc.free(prop_c); }
         @memcpy(prop_c[0..prop_buf.len], prop_buf);
         prop_c[prop_buf.len] = 0;
         const prop_cptr: [*c]const u8 = unsafe { @ptrCast(prop_c.ptr) };
@@ -3995,8 +4062,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     // 1. Build propagation path
     const path = JS_NewArray(ctx);
     const closed_snapshot = JS_NewArray(ctx);
-    let path_in_shadow = std.ArrayListUnmanaged(bool).empty;
-    defer path_in_shadow.deinit(alloc);
+    let path_in_shadow = ManagedVec<bool>.init(alloc);
 
     const win_obj = getPropStr(ctx, global, "window");
     const win_ref = if (win_obj.tag == JS_TAG_OBJECT) win_obj else JS_DupValue(ctx, global);
@@ -4021,7 +4087,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, cr);
         }
         JS_FreeValue(ctx, nt);
-        path_in_shadow.append(alloc, in_sh) catch {};
+        path_in_shadow.push(in_sh) catch {};
         * = JS_SetPropertyUint32(ctx, closed_snapshot, path_idx, getClosedShadowRootsForNode(ctx, curr));
         path_idx += 1;
 
@@ -4029,7 +4095,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         if (doc_obj.tag == JS_TAG_OBJECT && jsSameObj(curr, doc_obj)) {
             if (!arrayContainsObj(ctx, path, win_ref) && !std.mem.eql(u8, event_type, "load")) {
                 * = JS_SetPropertyUint32(ctx, path, path_idx, JS_DupValue(ctx, win_ref));
-                path_in_shadow.append(alloc, false) catch {};
+                path_in_shadow.push(false) catch {};
                 * = JS_SetPropertyUint32(ctx, closed_snapshot, path_idx, JS_NewArray(ctx));
                 path_idx += 1;
             }
@@ -4044,7 +4110,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 const dv = getPropStr(ctx, curr, "defaultView");
                 if (dv.tag == JS_TAG_OBJECT && !arrayContainsObj(ctx, path, dv) && !std.mem.eql(u8, event_type, "load")) {
                     * = JS_SetPropertyUint32(ctx, path, path_idx, dv);
-                    path_in_shadow.append(alloc, false) catch {};
+                    path_in_shadow.push(false) catch {};
                     * = JS_SetPropertyUint32(ctx, closed_snapshot, path_idx, JS_NewArray(ctx));
                     path_idx += 1;
                 } else {
@@ -4213,7 +4279,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             let has_std = false;
             let has_leg = false;
             let std_prop: []u8 = "";
-            const sp_opt = alloc.alloc(u8, 2 + event_type.len + 1) catch null;
+            const sp_opt = unsafe { alloc.alloc(u8, 2 + event_type.len + 1) } catch null;
             if (sp_opt != null) {
                 let sp_buf = sp_opt.?;
                 sp_buf[0] = 'o';
@@ -4895,7 +4961,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const ws_ctor = getPropStr(ctx, global_obj, "WeakSet");
     let dummy: [1]JSValue = [jsUndefined()];
     const alloc = std.heap.c_allocator;
-    if (core := alloc.create(EventsCoreState) catch null) {
+    if (core := unsafe { alloc.create(EventsCoreState) } catch null) {
         const wm_proto = getPropStr(ctx, wm_ctor, "prototype");
         const ws_proto = getPropStr(ctx, ws_ctor, "prototype");
         core.* = EventsCoreState{

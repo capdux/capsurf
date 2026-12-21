@@ -5,6 +5,7 @@
 
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import {
     LayoutDisplay,
@@ -1278,24 +1279,24 @@ pub fn validateSourceContract(
     }
 
     const total = source.nodeCount();
-    let seen = std.ArrayListUnmanaged(u8).empty;
-    defer seen.deinit(allocator);
-    seen.resize(allocator, total)?;
+    let seen = ManagedVec<u8>.init(allocator);
+    defer seen.deinit();
+    seen.reserve(total)?;
     let z: usize = 0;
     while (z < total) : (z += 1) {
-        seen.items[z] = 0;
+        seen.push(0)?;
     }
 
     // Iterative explicit stack to avoid unbounded recursion on deep DOM trees.
     // State: 0 = unvisited, 1 = active on current stack (cycle), 2 = finished (duplicate).
-    let stack_nodes = std.ArrayListUnmanaged(u32).empty;
-    defer stack_nodes.deinit(allocator);
-    let stack_parents = std.ArrayListUnmanaged(u32).empty;
-    defer stack_parents.deinit(allocator);
-    let stack_depths = std.ArrayListUnmanaged(u32).empty;
-    defer stack_depths.deinit(allocator);
-    let stack_next_child = std.ArrayListUnmanaged(u32).empty;
-    defer stack_next_child.deinit(allocator);
+    let stack_nodes = ManagedVec<u32>.init(allocator);
+    defer stack_nodes.deinit();
+    let stack_parents = ManagedVec<u32>.init(allocator);
+    defer stack_parents.deinit();
+    let stack_depths = ManagedVec<u32>.init(allocator);
+    defer stack_depths.deinit();
+    let stack_next_child = ManagedVec<u32>.init(allocator);
+    defer stack_next_child.deinit();
 
     let visited_count: u32 = 0;
     let max_depth_seen: u32 = 0;
@@ -1308,10 +1309,10 @@ pub fn validateSourceContract(
 
     seen.items[@as(usize, root)] = 1;
     visited_count += 1;
-    stack_nodes.append(allocator, root)?;
-    stack_parents.append(allocator, NULL_NODE)?;
-    stack_depths.append(allocator, 0)?;
-    stack_next_child.append(allocator, source.firstChild(root))?;
+    stack_nodes.push(root)?;
+    stack_parents.push(NULL_NODE)?;
+    stack_depths.push(0)?;
+    stack_next_child.push(source.firstChild(root))?;
 
     while (stack_nodes.items.len > 0) {
         const top_idx = stack_nodes.items.len - 1;
@@ -1372,22 +1373,23 @@ pub fn validateSourceContract(
 
         seen.items[c_idx] = 1;
         visited_count += 1;
-        stack_nodes.append(allocator, child)?;
-        stack_parents.append(allocator, cur_node)?;
-        stack_depths.append(allocator, next_depth)?;
-        stack_next_child.append(allocator, source.firstChild(child))?;
+        stack_nodes.push(child)?;
+        stack_parents.push(cur_node)?;
+        stack_depths.push(next_depth)?;
+        stack_next_child.push(source.firstChild(child))?;
     }
 
     return SourceContractReport.ok(visited_count, max_depth_seen);
 }
 
 /// Appends an ASCII decimal representation of `val` into `out`.
-fn br_appendU32Decimal(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), val: u32)! {
+fn br_appendU32Decimal(allocator: std.mem.Allocator, out: *OwnedBytes, val: u32)! {
+    * = allocator;
     let buf: [16]u8 = [0; 16];
     let n: u32 = val;
     let len: usize = 0;
     if (n == 0) {
-        out.append(allocator, '0')?;
+        out.appendByte('0')?;
         return;
     }
     while (n > 0 && len < 16) {
@@ -1398,7 +1400,7 @@ fn br_appendU32Decimal(allocator: std.mem.Allocator, out: *std.ArrayListUnmanage
     let i: usize = len;
     while (i > 0) {
         i -= 1;
-        out.append(allocator, buf[i])?;
+        out.appendByte(buf[i])?;
     }
 }
 
@@ -1407,33 +1409,33 @@ pub fn formatNormalizedSourceTree(
     allocator: std.mem.Allocator,
     source: *const DomLayoutSource,
 ): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    defer out.deinit();
 
-    out.appendSlice(allocator, "source-tree-schema=")?;
+    out.appendSlice("source-tree-schema=")?;
     br_appendU32Decimal(allocator, &out, NORMALIZED_SOURCE_TREE_SCHEMA_VERSION)?;
-    out.append(allocator, '\n')?;
+    out.appendByte('\n')?;
 
     const root = source.rootElement();
     if (root == NULL_NODE || !source.isValidDomNode(root)) {
-        return out.toOwnedSlice(allocator);
+        return out.toOwnedSlice();
     }
 
-    let path_buf = std.ArrayListUnmanaged(u32).empty;
-    defer path_buf.deinit(allocator);
-    path_buf.append(allocator, 0)?;
+    let path_buf = ManagedVec<u32>.init(allocator);
+    defer path_buf.deinit();
+    path_buf.push(0)?;
 
     br_formatSourceNodeRecursive(allocator, source, root, &path_buf, 0, &out)?;
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn br_formatSourceNodeRecursive(
     allocator: std.mem.Allocator,
     source: *const DomLayoutSource,
     dom_node: u32,
-    path: *std.ArrayListUnmanaged(u32),
+    path: *ManagedVec<u32>,
     depth: u32,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 )! {
     if (depth > MAX_RETAINED_TRAVERSAL_DEPTH) {
         return;
@@ -1442,44 +1444,44 @@ fn br_formatSourceNodeRecursive(
     // Indent 2 spaces per depth level.
     let d: u32 = 0;
     while (d < depth) : (d += 1) {
-        out.appendSlice(allocator, "  ")?;
+        out.appendSlice("  ")?;
     }
 
     const snap = source.snapshotNode(dom_node);
-    out.appendSlice(allocator, snap.kind.debugName())?;
-    out.appendSlice(allocator, " path=")?;
+    out.appendSlice(snap.kind.debugName())?;
+    out.appendSlice(" path=")?;
     let pi: usize = 0;
     while (pi < path.items.len) : (pi += 1) {
         if (pi > 0) {
-            out.append(allocator, '/')?;
+            out.appendByte('/')?;
         }
         br_appendU32Decimal(allocator, out, path.items[pi])?;
     }
 
     if (snap.kind == .Element) {
-        out.appendSlice(allocator, " element=html:")?;
-        out.appendSlice(allocator, snap.tag_name)?;
-        out.appendSlice(allocator, " category=")?;
-        out.appendSlice(allocator, snap.elementCategory().debugName())?;
+        out.appendSlice(" element=html:")?;
+        out.appendSlice(snap.tag_name)?;
+        out.appendSlice(" category=")?;
+        out.appendSlice(snap.elementCategory().debugName())?;
         if (snap.replaced_kind != .None) {
-            out.appendSlice(allocator, " replaced=")?;
-            out.appendSlice(allocator, snap.replaced_kind.debugName())?;
+            out.appendSlice(" replaced=")?;
+            out.appendSlice(snap.replaced_kind.debugName())?;
         }
         if (snap.form_kind != .None) {
-            out.appendSlice(allocator, " form=")?;
-            out.appendSlice(allocator, snap.form_kind.debugName())?;
+            out.appendSlice(" form=")?;
+            out.appendSlice(snap.form_kind.debugName())?;
         }
     } else if (snap.kind == .Text) {
-        out.appendSlice(allocator, " text=\"")?;
-        out.appendSlice(allocator, snap.text_slice)?;
-        out.append(allocator, '"')?;
+        out.appendSlice(" text=\"")?;
+        out.appendSlice(snap.text_slice)?;
+        out.appendByte('"')?;
     }
-    out.append(allocator, '\n')?;
+    out.appendByte('\n')?;
 
     let child_idx: u32 = 0;
     let cur = source.firstChild(dom_node);
     while (cur != NULL_NODE) {
-        path.append(allocator, child_idx)?;
+        path.push(child_idx)?;
         br_formatSourceNodeRecursive(allocator, source, cur, path, depth + 1, out)?;
         * = path.pop();
         child_idx += 1;
@@ -1624,8 +1626,8 @@ pub struct IbSplitPlan {
     inline_box_id: u32 = NULL_BOX_ID,
     parent_block_id: u32 = NULL_BOX_ID,
     owner_dom_node: u32 = NULL_NODE,
-    segments: std.ArrayListUnmanaged(IbSplitSegment) = std.ArrayListUnmanaged(IbSplitSegment).empty,
-    child_ids: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    segments: ManagedVec<IbSplitSegment>,
+    child_ids: ManagedVec<u32>,
     block_segment_count: u32 = 0,
     inline_segment_count: u32 = 0,
     allocator: std.mem.Allocator,
@@ -1640,8 +1642,8 @@ pub struct IbSplitPlan {
             inline_box_id: inline_box_id,
             parent_block_id: parent_block_id,
             owner_dom_node: owner_dom_node,
-            segments: std.ArrayListUnmanaged(IbSplitSegment).empty,
-            child_ids: std.ArrayListUnmanaged(u32).empty,
+            segments: ManagedVec<IbSplitSegment>.init(allocator),
+            child_ids: ManagedVec<u32>.init(allocator),
             block_segment_count: 0,
             inline_segment_count: 0,
             allocator: allocator,
@@ -1649,8 +1651,8 @@ pub struct IbSplitPlan {
     }
 
     fn deinit(*_) {
-        _.segments.deinit(_.allocator);
-        _.child_ids.deinit(_.allocator);
+        _.segments.deinit();
+        _.child_ids.deinit();
     }
 
     fn requiresSplit(): bool {
@@ -1684,7 +1686,7 @@ pub struct IbSplitPlan {
         // Snapshot child IDs in sibling order.
         let cur: u32 = box_tree.nodes.items[@as(usize, inline_box_id)].first_child;
         while (cur != NULL_BOX_ID && box_tree.isValid(cur)) {
-            plan.child_ids.append(allocator, cur)?;
+            plan.child_ids.push(cur)?;
             cur = box_tree.nodes.items[@as(usize, cur)].next_sibling;
         }
 
@@ -1719,7 +1721,7 @@ pub struct IbSplitPlan {
             if (br_isBlockInFlowBox(box_tree, cid)) {
                 if (!saw_first_block) {
                     // Flush leading BeforeBlock segment (may be empty if block is first child).
-                    plan.segments.append(allocator, IbSplitSegment{
+                    plan.segments.push(IbSplitSegment{
                         kind: .BeforeBlock,
                         start_child_index: run_start,
                         end_child_index: i,
@@ -1731,7 +1733,7 @@ pub struct IbSplitPlan {
                     saw_first_block = true;
                 } else if (i > run_start) {
                     // Flush intermediate inline continuation between two blocks.
-                    plan.segments.append(allocator, IbSplitSegment{
+                    plan.segments.push(IbSplitSegment{
                         kind: .AfterBlock,
                         start_child_index: run_start,
                         end_child_index: i,
@@ -1748,7 +1750,7 @@ pub struct IbSplitPlan {
                     i += 1;
                 }
                 const blk_end = i + 1;
-                plan.segments.append(allocator, IbSplitSegment{
+                plan.segments.push(IbSplitSegment{
                     kind: .BlockSegment,
                     start_child_index: blk_start,
                     end_child_index: blk_end,
@@ -1769,7 +1771,7 @@ pub struct IbSplitPlan {
 
         // Always emit trailing AfterBlock continuation so inline-end border/padding/margin
         // is preserved after the last promoted block (matches moli `builder.rs L756-760`).
-        plan.segments.append(allocator, IbSplitSegment{
+        plan.segments.push(IbSplitSegment{
             kind: .AfterBlock,
             start_child_index: run_start,
             end_child_index: total_children,
@@ -1995,8 +1997,8 @@ pub fn splitBlockInInlineDetailed(
     const owner_dom: u32 = if (orig_inline.dom_node != NULL_NODE) orig_inline.dom_node else orig_inline.owner_dom_node;
 
     // Snapshot parent's current children and locate `inline_box_id`.
-    let parent_children = std.ArrayListUnmanaged(u32).empty;
-    defer parent_children.deinit(allocator);
+    let parent_children = ManagedVec<u32>.init(allocator);
+    defer parent_children.deinit();
     let found_pos: usize = 0;
     let found_inline: bool = false;
     let p_cur: u32 = box_tree.nodes.items[@as(usize, parent_block_id)].first_child;
@@ -2005,7 +2007,7 @@ pub fn splitBlockInInlineDetailed(
             found_pos = parent_children.items.len;
             found_inline = true;
         }
-        parent_children.append(allocator, p_cur)?;
+        parent_children.push(p_cur)?;
         p_cur = box_tree.nodes.items[@as(usize, p_cur)].next_sibling;
     }
     if (!found_inline) {
@@ -2035,13 +2037,13 @@ pub fn splitBlockInInlineDetailed(
     box_tree.clearChildren(inline_box_id);
 
     // Build replacement child list for `parent_block_id`.
-    let new_parent_children = std.ArrayListUnmanaged(u32).empty;
-    defer new_parent_children.deinit(allocator);
+    let new_parent_children = ManagedVec<u32>.init(allocator);
+    defer new_parent_children.deinit();
 
     // 1. Preserve all parent children strictly before `left_inline_start`.
     let pre_idx: usize = 0;
     while (pre_idx < left_inline_start) : (pre_idx += 1) {
-        new_parent_children.append(allocator, parent_children.items[pre_idx])?;
+        new_parent_children.push(parent_children.items[pre_idx])?;
     }
 
     // 2. Emit each segment from `plan`.
@@ -2090,7 +2092,7 @@ pub fn splitBlockInInlineDetailed(
                     box_tree.appendChild(left_anon_id, parent_children.items[li]);
                 }
                 box_tree.appendChild(left_anon_id, inline_box_id);
-                new_parent_children.append(allocator, left_anon_id)?;
+                new_parent_children.push(left_anon_id)?;
             }
         } else if (seg.kind == .BlockSegment) {
             // Promote each block-level child directly into `parent_block_id`,
@@ -2103,7 +2105,7 @@ pub fn splitBlockInInlineDetailed(
                     if (p_blk.owner_dom_node == NULL_NODE || p_blk.owner_dom_node == p_blk.dom_node) {
                         p_blk.owner_dom_node = owner_dom;
                     }
-                    new_parent_children.append(allocator, blk_id)?;
+                    new_parent_children.push(blk_id)?;
                     summary.promoted_block_count += 1;
                 }
             }
@@ -2161,7 +2163,7 @@ pub fn splitBlockInInlineDetailed(
                         box_tree.appendChild(right_anon_id, parent_children.items[ri]);
                     }
                 }
-                new_parent_children.append(allocator, right_anon_id)?;
+                new_parent_children.push(right_anon_id)?;
             }
         }
 
@@ -2174,7 +2176,7 @@ pub fn splitBlockInInlineDetailed(
     // 3. Preserve all parent children strictly after `right_inline_end`.
     let post_idx: usize = right_inline_end;
     while (post_idx < parent_children.items.len) : (post_idx += 1) {
-        new_parent_children.append(allocator, parent_children.items[post_idx])?;
+        new_parent_children.push(parent_children.items[post_idx])?;
     }
 
     // Re-attach rewritten children to `parent_block_id` and mark parent as BFC (no direct IFC).
@@ -2204,10 +2206,10 @@ pub fn normalizeBlockInInlineTree(
 
     let pass: u32 = 0;
     while (pass < 16) : (pass += 1) {
-        let candidates = std.ArrayListUnmanaged(u32).empty;
-        defer candidates.deinit(allocator);
-        let candidate_parents = std.ArrayListUnmanaged(u32).empty;
-        defer candidate_parents.deinit(allocator);
+        let candidates = ManagedVec<u32>.init(allocator);
+        defer candidates.deinit();
+        let candidate_parents = ManagedVec<u32>.init(allocator);
+        defer candidate_parents.deinit();
 
         // Collect all inline boxes needing IB-Split in post-order (deepest first).
         br_collectIbCandidatesPostOrder(
@@ -2260,8 +2262,8 @@ fn br_collectIbCandidatesPostOrder(
     box_id: u32,
     parent_id: u32,
     depth: u32,
-    out_inline: *std.ArrayListUnmanaged(u32),
-    out_parent: *std.ArrayListUnmanaged(u32),
+    out_inline: *ManagedVec<u32>,
+    out_parent: *ManagedVec<u32>,
 )! {
     if (!box_tree.isValid(box_id) || depth > MAX_RETAINED_TRAVERSAL_DEPTH) {
         return;
@@ -2276,8 +2278,8 @@ fn br_collectIbCandidatesPostOrder(
         // Only split when the parent is a block/flow/flex/grid container or another inline
         // (for nested inline-in-inline, splitting lifts the block to the enclosing inline
         // and the next fixed-point pass lifts it again to the enclosing block).
-        out_inline.append(allocator, box_id)?;
-        out_parent.append(allocator, parent_id)?;
+        out_inline.push(box_id)?;
+        out_parent.push(parent_id)?;
     }
 }
 
@@ -2348,32 +2350,32 @@ pub fn formatNormalizedBoxTree(
     allocator: std.mem.Allocator,
     box_tree: *const BoxTree,
 ): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    defer out.deinit();
 
-    out.appendSlice(allocator, "box-tree-schema=")?;
+    out.appendSlice("box-tree-schema=")?;
     br_appendU32Decimal(allocator, &out, NORMALIZED_BOX_TREE_SCHEMA_VERSION)?;
-    out.append(allocator, '\n')?;
+    out.appendByte('\n')?;
 
     if (!box_tree.isValid(box_tree.root)) {
-        return out.toOwnedSlice(allocator);
+        return out.toOwnedSlice();
     }
 
-    let path_buf = std.ArrayListUnmanaged(u32).empty;
-    defer path_buf.deinit(allocator);
-    path_buf.append(allocator, 0)?;
+    let path_buf = ManagedVec<u32>.init(allocator);
+    defer path_buf.deinit();
+    path_buf.push(0)?;
 
     br_formatBoxNodeRecursive(allocator, box_tree, box_tree.root, &path_buf, 0, &out)?;
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn br_formatBoxNodeRecursive(
     allocator: std.mem.Allocator,
     box_tree: *const BoxTree,
     box_id: u32,
-    path: *std.ArrayListUnmanaged(u32),
+    path: *ManagedVec<u32>,
     depth: u32,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 )! {
     if (!box_tree.isValid(box_id) || depth > MAX_RETAINED_TRAVERSAL_DEPTH) {
         return;
@@ -2381,50 +2383,50 @@ fn br_formatBoxNodeRecursive(
 
     let d: u32 = 0;
     while (d < depth) : (d += 1) {
-        out.appendSlice(allocator, "  ")?;
+        out.appendSlice("  ")?;
     }
 
     const n = box_tree.nodes.items[@as(usize, box_id)];
-    out.appendSlice(allocator, n.kind.debugName())?;
-    out.appendSlice(allocator, " path=")?;
+    out.appendSlice(n.kind.debugName())?;
+    out.appendSlice(" path=")?;
     let pi: usize = 0;
     while (pi < path.items.len) : (pi += 1) {
         if (pi > 0) {
-            out.append(allocator, '/')?;
+            out.appendByte('/')?;
         }
         br_appendU32Decimal(allocator, out, path.items[pi])?;
     }
 
-    out.appendSlice(allocator, " display=")?;
-    out.appendSlice(allocator, n.style.display.debugName())?;
+    out.appendSlice(" display=")?;
+    out.appendSlice(n.style.display.debugName())?;
 
     if (n.tag_name.len > 0) {
-        out.appendSlice(allocator, " tag=")?;
-        out.appendSlice(allocator, n.tag_name)?;
+        out.appendSlice(" tag=")?;
+        out.appendSlice(n.tag_name)?;
     }
     if (n.anonymous_reason != .None) {
-        out.appendSlice(allocator, " anonymous=")?;
-        out.appendSlice(allocator, n.anonymous_reason.debugName())?;
+        out.appendSlice(" anonymous=")?;
+        out.appendSlice(n.anonymous_reason.debugName())?;
     }
     const fc = br_effectiveFormattingContext(&n);
     if (fc != .None) {
-        out.appendSlice(allocator, " fc=")?;
-        out.appendSlice(allocator, fc.debugName())?;
+        out.appendSlice(" fc=")?;
+        out.appendSlice(fc.debugName())?;
     }
     if (n.style.out_of_flow) {
-        out.appendSlice(allocator, " out-of-flow")?;
+        out.appendSlice(" out-of-flow")?;
     }
     if (n.kind == .Text && n.text_slice.len > 0) {
-        out.appendSlice(allocator, " text=\"")?;
-        out.appendSlice(allocator, n.text_slice)?;
-        out.append(allocator, '"')?;
+        out.appendSlice(" text=\"")?;
+        out.appendSlice(n.text_slice)?;
+        out.appendByte('"')?;
     }
-    out.append(allocator, '\n')?;
+    out.appendByte('\n')?;
 
     let child_idx: u32 = 0;
     let cur: u32 = n.first_child;
     while (cur != NULL_BOX_ID && box_tree.isValid(cur)) {
-        path.append(allocator, child_idx)?;
+        path.push(child_idx)?;
         br_formatBoxNodeRecursive(allocator, box_tree, cur, path, depth + 1, out)?;
         * = path.pop();
         child_idx += 1;
@@ -2677,30 +2679,32 @@ pub fn canRetainRootBox(tree: *const BoxTree): bool {
 /// Tracks ancestor dirty paths and dirty subtrees across DOM node indices so clean branches
 /// can be pruned in O(1) without descending (`builder/retained.rs::DirtyBoxPaths`).
 pub struct DirtyBoxPathTracker {
-    dirty_paths: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty,
-    dirty_subtrees: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty,
+    dirty_paths: ManagedVec<u8>,
+    dirty_subtrees: ManagedVec<u8>,
     allocator: std.mem.Allocator,
 
     static fn init(allocator: std.mem.Allocator): DirtyBoxPathTracker {
         return DirtyBoxPathTracker{
-            dirty_paths: std.ArrayListUnmanaged(u8).empty,
-            dirty_subtrees: std.ArrayListUnmanaged(u8).empty,
+            dirty_paths: ManagedVec<u8>.init(allocator),
+            dirty_subtrees: ManagedVec<u8>.init(allocator),
             allocator: allocator,
         };
     }
 
     fn deinit(*_) {
-        _.dirty_paths.deinit(_.allocator);
-        _.dirty_subtrees.deinit(_.allocator);
+        _.dirty_paths.deinit();
+        _.dirty_subtrees.deinit();
     }
 
     fn resetForDoc(*_, node_count: usize)! {
-        _.dirty_paths.resize(_.allocator, node_count)?;
-        _.dirty_subtrees.resize(_.allocator, node_count)?;
+        _.dirty_paths.clearRetainingCapacity();
+        _.dirty_subtrees.clearRetainingCapacity();
+        _.dirty_paths.reserve(node_count)?;
+        _.dirty_subtrees.reserve(node_count)?;
         let i: usize = 0;
         while (i < node_count) : (i += 1) {
-            _.dirty_paths.items[i] = 0;
-            _.dirty_subtrees.items[i] = 0;
+            _.dirty_paths.push(0)?;
+            _.dirty_subtrees.push(0)?;
         }
     }
 
@@ -2755,21 +2759,21 @@ pub struct DirtyBoxPathTracker {
 /// CSS 2.1 §9.2.1.1 IB-Split normalization on every built tree.
 pub struct RetainedBoxBuilder {
     allocator: std.mem.Allocator,
-    prev_keys: std.ArrayListUnmanaged(RetainedNodeKey) = std.ArrayListUnmanaged(RetainedNodeKey).empty,
+    prev_keys: ManagedVec<RetainedNodeKey>,
     last_stats: RetainedReuseStats = RetainedReuseStats{},
     generation: u64 = 0,
 
     static fn init(allocator: std.mem.Allocator): RetainedBoxBuilder {
         return RetainedBoxBuilder{
             allocator: allocator,
-            prev_keys: std.ArrayListUnmanaged(RetainedNodeKey).empty,
+            prev_keys: ManagedVec<RetainedNodeKey>.init(allocator),
             last_stats: RetainedReuseStats.zero(),
             generation: 0,
         };
     }
 
     fn deinit(*_) {
-        _.prev_keys.deinit(_.allocator);
+        _.prev_keys.deinit();
     }
 
     /// Clears all retained keys and resets generation telemetry.
@@ -2890,19 +2894,19 @@ pub struct RetainedBoxBuilder {
         let stats = RetainedReuseStats.zero();
         const total_dom = doc.nodes.items.len;
 
-        let next_keys = std.ArrayListUnmanaged(RetainedNodeKey).empty;
-        errdefer next_keys.deinit(_.allocator);
-        next_keys.resize(_.allocator, total_dom)?;
+        let next_keys = ManagedVec<RetainedNodeKey>.init(_.allocator);
+        defer next_keys.deinit();
+        next_keys.reserve(total_dom)?;
         let z: usize = 0;
         while (z < total_dom) : (z += 1) {
-            next_keys.items[z] = RetainedNodeKey{};
+            next_keys.push(RetainedNodeKey{})?;
         }
 
         // Traverse reachable DOM nodes from root to compute keys and reuse vs rebuild counts.
         if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < total_dom) {
-            let stack = std.ArrayListUnmanaged(u32).empty;
-            defer stack.deinit(_.allocator);
-            stack.append(_.allocator, doc.root_element)?;
+            let stack = ManagedVec<u32>.init(_.allocator);
+            defer stack.deinit();
+            stack.push(doc.root_element)?;
 
             while (stack.items.len > 0) {
                 const dom_id = stack.pop().?;
@@ -2930,7 +2934,7 @@ pub struct RetainedBoxBuilder {
 
                 let child = doc.nodes.items[idx].first_child;
                 while (child != NULL_NODE && @as(usize, child) < total_dom) {
-                    stack.append(_.allocator, child)?;
+                    stack.push(child)?;
                     child = doc.nodes.items[@as(usize, child)].next_sibling;
                 }
             }
@@ -2954,8 +2958,8 @@ pub struct RetainedBoxBuilder {
         stats.anonymous_boxes_created = anon_count;
 
         // Commit next retained key table and bump generation counter.
-        _.prev_keys.deinit(_.allocator);
-        _.prev_keys = next_keys;
+        _.prev_keys.clearRetainingCapacity();
+        _.prev_keys.appendSlice(next_keys.asSlice())?;
         _.generation += 1;
         _.last_stats = stats;
 
@@ -3056,9 +3060,9 @@ pub struct RetainedBoxBuilder {
         allocator: std.mem.Allocator,
         doc: *const Document,
         styles: []const stylo.ComputedValues,
-    ): std.ArrayListUnmanaged(RetainedSubtreeDiff)! {
-        let diffs = std.ArrayListUnmanaged(RetainedSubtreeDiff).empty;
-        errdefer diffs.deinit(allocator);
+    ): ManagedVec<RetainedSubtreeDiff>! {
+        let diffs = ManagedVec<RetainedSubtreeDiff>.init(allocator);
+        errdefer diffs.deinit();
 
         const total_dom = doc.nodes.items.len;
         let i: usize = 1;
@@ -3068,7 +3072,7 @@ pub struct RetainedBoxBuilder {
             if (prev := _.findPreviousKey(dom_id)) {
                 const s_chg = prev.structural_hash != next_key.structural_hash || prev.child_count != next_key.child_count;
                 const st_chg = prev.style_hash != next_key.style_hash;
-                diffs.append(allocator, RetainedSubtreeDiff{
+                diffs.push(RetainedSubtreeDiff{
                     dom_node: dom_id,
                     prev_structural_hash: prev.structural_hash,
                     next_structural_hash: next_key.structural_hash,
@@ -3079,7 +3083,7 @@ pub struct RetainedBoxBuilder {
                     can_reuse: !s_chg && !st_chg,
                 })?;
             } else {
-                diffs.append(allocator, RetainedSubtreeDiff{
+                diffs.push(RetainedSubtreeDiff{
                     dom_node: dom_id,
                     prev_structural_hash: 0,
                     next_structural_hash: next_key.structural_hash,

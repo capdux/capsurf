@@ -1,6 +1,7 @@
 // src/js/impl/html_input_impl.cp
 // Native CP implementation for HTMLInputElement (aligned with src/js/shim/element/forms/input.js, validity.js, selection.js)
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -110,7 +111,7 @@ struct InputRealmState {
         JS_FreeValueRT(rt, s.orig_set_attr);
         JS_FreeValueRT(rt, s.orig_remove_attr);
         JS_FreeValueRT(rt, s.ctor);
-        std.heap.c_allocator.destroy(s);
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -178,24 +179,24 @@ fn getRealmState(ctx: *JSContext): (*InputRealmState)? {
     return null;
 }
 
-fn jsValToList(ctx: *JSContext, val: JSValue): std.ArrayListUnmanaged(u8) {
-    let list: std.ArrayListUnmanaged(u8) = .empty;
+fn jsValToList(ctx: *JSContext, val: JSValue): OwnedBytes {
+    let list = OwnedBytes.init(std.heap.c_allocator);
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return list;
     defer JS_FreeCString(ctx, ptr);
     if (len > 0) {
-        list.appendSlice(std.heap.c_allocator, unsafe { ptr.?[0..len] }) catch {};
+        list.appendSlice(unsafe { ptr.?[0..len] }) catch {};
     }
     return list;
 }
 
-fn getAttrList(ctx: *JSContext, el: JSValue, attr: []const u8, has_out: *bool): std.ArrayListUnmanaged(u8) {
+fn getAttrList(ctx: *JSContext, el: JSValue, attr: []const u8, has_out: *bool): OwnedBytes {
     const v = getAttrVal(ctx, el, attr);
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) {
         has_out.* = false;
-        return .empty;
+        return OwnedBytes.init(std.heap.c_allocator);
     }
     has_out.* = true;
     return jsValToList(ctx, v);
@@ -206,7 +207,7 @@ fn jsValToAlloc(ctx: *JSContext, val: JSValue): ([]u8)? {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
-    const buf = std.heap.c_allocator.alloc(u8, len) catch return null;
+    const buf = unsafe { std.heap.c_allocator.alloc(u8, len) } catch return null;
     if (len > 0) {
         @memcpy(buf, unsafe { ptr.?[0..len] });
     }
@@ -236,7 +237,7 @@ fn asciiLowerSlice(src: []const u8, dst: []u8): []const u8 {
 }
 
 fn asciiLowerAlloc(src: []const u8): ([]u8)? {
-    let buf = std.heap.c_allocator.alloc(u8, src.len) catch return null;
+    let buf = unsafe { std.heap.c_allocator.alloc(u8, src.len) } catch return null;
     let i: usize = 0;
     while (i < src.len) : (i += 1) {
         const c = src[i];
@@ -954,7 +955,7 @@ fn resolvedInputStepBase(t: []const u8, min_attr: ([]const u8)?, val_attr: ([]co
 }
 
 fn stripNewlinesAlloc(s: []const u8): ([]u8)? {
-    let out = std.heap.c_allocator.alloc(u8, s.len) catch return null;
+    let out = unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch return null;
     let pos: usize = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
@@ -964,7 +965,7 @@ fn stripNewlinesAlloc(s: []const u8): ([]u8)? {
         }
     }
     if (pos == s.len) return out;
-    const trimmed = std.heap.c_allocator.realloc(out, pos) catch return out[0..pos];
+    const trimmed = unsafe { std.heap.c_allocator.realloc(out, pos) } catch return out[0..pos];
     return trimmed;
 }
 
@@ -982,47 +983,47 @@ fn sanitizeInputValueAlloc(
     }
     if (std.mem.eql(u8, t, "url")) {
         const no_nl = stripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer unsafe { std.heap.c_allocator.free(no_nl); }
         const tr = trimAsciiWs(no_nl);
-        const out = std.heap.c_allocator.alloc(u8, tr.len) catch return null;
+        const out = unsafe { std.heap.c_allocator.alloc(u8, tr.len) } catch return null;
         @memcpy(out, tr);
         return out;
     }
     if (std.mem.eql(u8, t, "email")) {
         const no_nl = stripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer unsafe { std.heap.c_allocator.free(no_nl); }
         if (!multiple) {
             const tr = trimAsciiWs(no_nl);
-            const out = std.heap.c_allocator.alloc(u8, tr.len) catch return null;
+            const out = unsafe { std.heap.c_allocator.alloc(u8, tr.len) } catch return null;
             @memcpy(out, tr);
             return out;
         }
-        let list: std.ArrayListUnmanaged(u8) = .empty;
+        let list = OwnedBytes.init(std.heap.c_allocator);
         let first = true;
         let it = std.mem.splitScalar(u8, no_nl, ',');
         while (part := it.next()) {
             if (!first) {
-                list.append(std.heap.c_allocator, ',') catch {};
+                list.appendByte(',') catch {};
             }
             first = false;
             const tr = trimAsciiWs(part);
-            list.appendSlice(std.heap.c_allocator, tr) catch {};
+            list.appendSlice(tr) catch {};
         }
-        return list.toOwnedSlice(std.heap.c_allocator) catch null;
+        return list.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "number")) {
         if (parseInputNumber(raw) == null) {
-            return std.heap.c_allocator.alloc(u8, 0) catch null;
+            return unsafe { std.heap.c_allocator.alloc(u8, 0) } catch null;
         }
-        const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
+        const out = unsafe { std.heap.c_allocator.alloc(u8, raw.len) } catch return null;
         @memcpy(out, raw);
         return out;
     }
     if (std.mem.eql(u8, t, "date") || std.mem.eql(u8, t, "month") || std.mem.eql(u8, t, "week") || std.mem.eql(u8, t, "time") || std.mem.eql(u8, t, "datetime-local")) {
         if (parseInputByType(t, raw) == null) {
-            return std.heap.c_allocator.alloc(u8, 0) catch null;
+            return unsafe { std.heap.c_allocator.alloc(u8, 0) } catch null;
         }
-        const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
+        const out = unsafe { std.heap.c_allocator.alloc(u8, raw.len) } catch return null;
         @memcpy(out, raw);
         return out;
     }
@@ -1067,13 +1068,13 @@ fn sanitizeInputValueAlloc(
         let num_buf: [64]u8 = [0; 64];
         const s_len = serializeNumberJsLen(ctx, n, num_buf[0..]);
         const s = num_buf[0..s_len];
-        const out = std.heap.c_allocator.alloc(u8, s.len) catch return null;
+        const out = unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch return null;
         @memcpy(out, s);
         return out;
     }
     if (std.mem.eql(u8, t, "color")) {
         const no_nl = stripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer unsafe { std.heap.c_allocator.free(no_nl); }
         let valid_hex = no_nl.len == 7 && no_nl[0] == '#';
         if (valid_hex) {
             let i: usize = 1;
@@ -1089,11 +1090,11 @@ fn sanitizeInputValueAlloc(
         if (valid_hex) {
             return asciiLowerAlloc(no_nl);
         }
-        const out = std.heap.c_allocator.alloc(u8, 7) catch return null;
+        const out = unsafe { std.heap.c_allocator.alloc(u8, 7) } catch return null;
         @memcpy(out, "#000000");
         return out;
     }
-    const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
+    const out = unsafe { std.heap.c_allocator.alloc(u8, raw.len) } catch return null;
     @memcpy(out, raw);
     return out;
 }
@@ -1103,28 +1104,24 @@ fn sanitizeForInputJs(ctx: *JSContext, el: JSValue, raw_val: JSValue): JSValue {
     const t_len = getElNormalizedTypeLen(ctx, el, type_buf[0..]);
     const t = type_buf[0..t_len];
     let raw_list = jsValToList(ctx, raw_val);
-    defer raw_list.deinit(std.heap.c_allocator);
     const multiple = hasAttrBool(ctx, el, "multiple");
 
     let has_min = false;
     let min_list = getAttrList(ctx, el, "min", &has_min);
-    defer min_list.deinit(std.heap.c_allocator);
 
     let has_max = false;
     let max_list = getAttrList(ctx, el, "max", &has_max);
-    defer max_list.deinit(std.heap.c_allocator);
 
     let has_step = false;
     let step_list = getAttrList(ctx, el, "step", &has_step);
-    defer step_list.deinit(std.heap.c_allocator);
 
-    const min_s: ([]const u8)? = if (has_min) min_list.items else null;
-    const max_s: ([]const u8)? = if (has_max) max_list.items else null;
-    const step_s: ([]const u8)? = if (has_step) step_list.items else null;
+    const min_s: ([]const u8)? = if (has_min) min_list.asSlice() else null;
+    const max_s: ([]const u8)? = if (has_max) max_list.asSlice() else null;
+    const step_s: ([]const u8)? = if (has_step) step_list.asSlice() else null;
 
-    const sanitized_opt = sanitizeInputValueAlloc(ctx, t, raw_list.items, multiple, min_s, max_s, step_s);
+    const sanitized_opt = sanitizeInputValueAlloc(ctx, t, raw_list.asSlice(), multiple, min_s, max_s, step_s);
     if (sanitized := sanitized_opt) {
-        defer std.heap.c_allocator.free(sanitized);
+        defer unsafe { std.heap.c_allocator.free(sanitized); }
         return jsNewString(ctx, sanitized);
     }
     return jsNewString(ctx, "");
@@ -1148,7 +1145,7 @@ fn walkFindFormById(ctx: *JSContext, node: JSValue, form_id: []const u8): JSValu
             defer JS_FreeValue(ctx, nid_v);
             if (!jsIsNull(nid_v) && !jsIsUndefined(nid_v)) {
                 if (nid_s := jsValToAlloc(ctx, nid_v)) {
-                    defer std.heap.c_allocator.free(nid_s);
+                    defer unsafe { std.heap.c_allocator.free(nid_s); }
                     if (std.mem.eql(u8, nid_s, form_id)) {
                         return JS_DupValue(ctx, node);
                     }
@@ -1184,7 +1181,7 @@ fn findAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
         defer JS_FreeValue(ctx, form_attr_v);
         if (jsIsNull(form_attr_v) || jsIsUndefined(form_attr_v)) return jsNull();
         const form_id = jsValToAlloc(ctx, form_attr_v) ?? return jsNull();
-        defer std.heap.c_allocator.free(form_id);
+        defer unsafe { std.heap.c_allocator.free(form_id); }
         if (form_id.len == 0) return jsNull();
 
         const root = callMethod0(ctx, element, "getRootNode");
@@ -1278,9 +1275,9 @@ fn getInputValueJs(ctx: *JSContext, el: JSValue): JSValue {
                 const name_v = unsafe { JS_GetPropertyStr(ctx, f0, "name") };
                 defer JS_FreeValue(ctx, name_v);
                 if (name_s := jsValToAlloc(ctx, name_v)) {
-                    defer std.heap.c_allocator.free(name_s);
-                    let out = std.heap.c_allocator.alloc(u8, 12 + name_s.len) catch return jsNewString(ctx, "");
-                    defer std.heap.c_allocator.free(out);
+                    defer unsafe { std.heap.c_allocator.free(name_s); }
+                    let out = unsafe { std.heap.c_allocator.alloc(u8, 12 + name_s.len) catch return jsNewString(ctx, "") };
+                    defer unsafe { std.heap.c_allocator.free(out); }
                     @memcpy(out[0..12], "C:\\fakepath\\");
                     @memcpy(out[12..], name_s);
                     return jsNewString(ctx, out);
@@ -1518,9 +1515,9 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
             const name_v = unsafe { JS_GetPropertyStr(ctx, f0, "name") };
             defer JS_FreeValue(ctx, name_v);
             if (name_s := jsValToAlloc(ctx, name_v)) {
-                defer std.heap.c_allocator.free(name_s);
-                let out = std.heap.c_allocator.alloc(u8, 12 + name_s.len) catch return jsUndefined();
-                defer std.heap.c_allocator.free(out);
+                defer unsafe { std.heap.c_allocator.free(name_s); }
+                let out = unsafe { std.heap.c_allocator.alloc(u8, 12 + name_s.len) catch return jsUndefined() };
+                defer unsafe { std.heap.c_allocator.free(out); }
                 @memcpy(out[0..12], "C:\\fakepath\\");
                 @memcpy(out[12..], name_s);
                 setPropStrVal(ctx, this_val, "_value", jsNewString(ctx, out));
@@ -1577,7 +1574,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
         const my_name_v = htmlReflectGetStr(ctx, this_val, "name");
         defer JS_FreeValue(ctx, my_name_v);
         const my_name = jsValToAlloc(ctx, my_name_v) ?? return jsUndefined();
-        defer std.heap.c_allocator.free(my_name);
+        defer unsafe { std.heap.c_allocator.free(my_name); }
         if (my_name.len == 0) return jsUndefined();
 
         const my_form = findAssociatedForm(ctx, this_val);
@@ -1614,7 +1611,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
                 let same_name = false;
                 if (r_name := jsValToAlloc(ctx, r_name_v)) {
                     same_name = std.mem.eql(u8, r_name, my_name);
-                    std.heap.c_allocator.free(r_name);
+                    unsafe { std.heap.c_allocator.free(r_name); }
                 }
                 JS_FreeValue(ctx, r_name_v);
                 if (same_name) {
@@ -1679,7 +1676,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
     const v = getInputValueJs(ctx, this_val);
     defer JS_FreeValue(ctx, v);
     const s = jsValToAlloc(ctx, v) ?? return jsFloat(std.math.nan(f64));
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     if (parsed := parseInputByType(t, s)) {
         return jsFloat(parsed);
     }
@@ -1727,7 +1724,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
     const v = getInputValueJs(ctx, this_val);
     defer JS_FreeValue(ctx, v);
     const s = jsValToAlloc(ctx, v) ?? return jsNull();
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     const n = parseInputByType(t, s) ?? return jsNull();
     if (std.mem.eql(u8, t, "month")) {
         const m_idx: i64 = @intFromFloat(@floor(n));
@@ -1801,8 +1798,7 @@ fn applyStep(ctx: *JSContext, input: JSValue, n_step: i32): JSValue {
 
     let has_step = false;
     let step_list = getAttrList(ctx, input, "step", &has_step);
-    defer step_list.deinit(std.heap.c_allocator);
-    const step_s: ([]const u8)? = if (has_step) step_list.items else null;
+    const step_s: ([]const u8)? = if (has_step) step_list.asSlice() else null;
 
     const step = resolvedInputStep(t, step_s) ?? {
         return webidlThrowDOMException(ctx, "stepUp/stepDown: step=any not supported", "InvalidStateError");
@@ -1810,18 +1806,15 @@ fn applyStep(ctx: *JSContext, input: JSValue, n_step: i32): JSValue {
 
     let has_min = false;
     let min_list = getAttrList(ctx, input, "min", &has_min);
-    defer min_list.deinit(std.heap.c_allocator);
-    const min_s: ([]const u8)? = if (has_min) min_list.items else null;
+    const min_s: ([]const u8)? = if (has_min) min_list.asSlice() else null;
 
     let has_max = false;
     let max_list = getAttrList(ctx, input, "max", &has_max);
-    defer max_list.deinit(std.heap.c_allocator);
-    const max_s: ([]const u8)? = if (has_max) max_list.items else null;
+    const max_s: ([]const u8)? = if (has_max) max_list.asSlice() else null;
 
     let has_va = false;
     let va_list = getAttrList(ctx, input, "value", &has_va);
-    defer va_list.deinit(std.heap.c_allocator);
-    const va_s: ([]const u8)? = if (has_va) va_list.items else null;
+    const va_s: ([]const u8)? = if (has_va) va_list.asSlice() else null;
 
     if (n_step == 0) return jsUndefined();
 
@@ -1842,7 +1835,7 @@ fn applyStep(ctx: *JSContext, input: JSValue, n_step: i32): JSValue {
     const cur_v = getInputValueJs(ctx, input);
     defer JS_FreeValue(ctx, cur_v);
     const cur_s = jsValToAlloc(ctx, cur_v) ?? "";
-    defer if (cur_s.len > 0) std.heap.c_allocator.free(cur_s);
+    defer if (cur_s.len > 0) unsafe { std.heap.c_allocator.free(cur_s); }
 
     let current: f64 = 0.0;
     if (parsed := parseInputByType(t, cur_s)) {
@@ -1934,26 +1927,25 @@ fn parseStepArg(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): i32 {
 @c fn qjs_input_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = argAt(argc, argv, 0);
     const s = jsValToAlloc(ctx, v) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     // Replace any lone CESU-8 surrogates (0xED 0xA0..0xBF 0x80..0xBF) with U+FFFD
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(std.heap.c_allocator);
+    let out = OwnedBytes.init(std.heap.c_allocator);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 2 < s.len && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(std.heap.c_allocator, s[i .. i + 6]) catch {};
+                out.appendSlice(s[i .. i + 6]) catch {};
                 i += 6;
                 continue;
             }
-            out.appendSlice(std.heap.c_allocator, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 3;
             continue;
         }
-        out.append(std.heap.c_allocator, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    setAttrStr(ctx, this_val, "name", out.items);
+    setAttrStr(ctx, this_val, "name", out.asSlice());
     return jsUndefined();
 }
 
@@ -2098,7 +2090,7 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return def_val;
     const s_raw = jsValToAlloc(ctx, av) ?? return def_val;
-    defer std.heap.c_allocator.free(s_raw);
+    defer unsafe { std.heap.c_allocator.free(s_raw); }
     const s = std.mem.trimStart(u8, s_raw, " \t\n\r\x0c");
     if (s.len == 0) return def_val;
     let i: usize = 0;
@@ -2180,7 +2172,7 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
     const s = jsValToAlloc(ctx, av) ?? return jsNewString(ctx, "");
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     if (std.ascii.eqlIgnoreCase(s, "multipart/form-data")) return jsNewString(ctx, "multipart/form-data");
     if (std.ascii.eqlIgnoreCase(s, "text/plain")) return jsNewString(ctx, "text/plain");
     return jsNewString(ctx, "application/x-www-form-urlencoded");
@@ -2196,7 +2188,7 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
     const s = jsValToAlloc(ctx, av) ?? return jsNewString(ctx, "");
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     if (std.ascii.eqlIgnoreCase(s, "post")) return jsNewString(ctx, "post");
     if (std.ascii.eqlIgnoreCase(s, "dialog")) return jsNewString(ctx, "dialog");
     return jsNewString(ctx, "get");
@@ -2342,7 +2334,7 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     defer JS_FreeValue(ctx, av);
     if (!jsIsNull(av) && !jsIsUndefined(av)) {
         if (s := jsValToAlloc(ctx, av)) {
-            defer std.heap.c_allocator.free(s);
+            defer unsafe { std.heap.c_allocator.free(s); }
             if (std.ascii.eqlIgnoreCase(s, "display-p3")) {
                 return jsNewString(ctx, "display-p3");
             }
@@ -2430,7 +2422,7 @@ fn walkFindById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue 
         defer JS_FreeValue(ctx, nid_v);
         if (!jsIsNull(nid_v) && !jsIsUndefined(nid_v)) {
             if (nid_s := jsValToAlloc(ctx, nid_v)) {
-                defer std.heap.c_allocator.free(nid_s);
+                defer unsafe { std.heap.c_allocator.free(nid_s); }
                 if (std.mem.eql(u8, nid_s, target_id)) {
                     return JS_DupValue(ctx, node);
                 }
@@ -2473,7 +2465,7 @@ fn walkFindById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue 
     defer JS_FreeValue(ctx, list_id_v);
     if (jsIsNull(list_id_v) || jsIsUndefined(list_id_v)) return jsNull();
     const list_id = jsValToAlloc(ctx, list_id_v) ?? return jsNull();
-    defer std.heap.c_allocator.free(list_id);
+    defer unsafe { std.heap.c_allocator.free(list_id); }
     if (list_id.len == 0) return jsNull();
 
     const root = callMethod0(ctx, this_val, "getRootNode");
@@ -2811,8 +2803,8 @@ fn testPatternRegexJs(ctx: *JSContext, pattern: []const u8, val: []const u8): bo
     }
     JS_FreeValue(ctx, check_re);
 
-    let wrapped = std.heap.c_allocator.alloc(u8, pattern.len + 6) catch return true;
-    defer std.heap.c_allocator.free(wrapped);
+    let wrapped = unsafe { std.heap.c_allocator.alloc(u8, pattern.len + 6) } catch return true;
+    defer unsafe { std.heap.c_allocator.free(wrapped); }
     @memcpy(wrapped[0..4], "^(?:");
     @memcpy(wrapped[4 .. 4 + pattern.len], pattern);
     @memcpy(wrapped[4 + pattern.len ..], ")$");
@@ -2871,7 +2863,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
     const val_v = getInputValueJs(ctx, control);
     defer JS_FreeValue(ctx, val_v);
     const val_s = jsValToAlloc(ctx, val_v) ?? "";
-    defer if (val_s.len > 0) std.heap.c_allocator.free(val_s);
+    defer if (val_s.len > 0) unsafe { std.heap.c_allocator.free(val_s); }
     const val_js_len = getPropU32(ctx, val_v, "length");
 
     const required = hasAttrBool(ctx, control, "required");
@@ -2899,7 +2891,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
                     const no_nl = stripNewlinesAlloc(part) ?? continue;
                     const tr = trimAsciiWs(no_nl);
                     const ok = isValidEmailAddress(tr);
-                    std.heap.c_allocator.free(no_nl);
+                    unsafe { std.heap.c_allocator.free(no_nl); }
                     if (!ok) {
                         f.type_mismatch = true;
                         break;
@@ -2909,13 +2901,13 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
                 const no_nl = stripNewlinesAlloc(val_s) ?? "";
                 const tr = trimAsciiWs(no_nl);
                 if (!isValidEmailAddress(tr)) f.type_mismatch = true;
-                if (no_nl.len > 0) std.heap.c_allocator.free(no_nl);
+                if (no_nl.len > 0) unsafe { std.heap.c_allocator.free(no_nl); }
             }
         } else if (std.mem.eql(u8, t, "url")) {
             const no_nl = stripNewlinesAlloc(val_s) ?? "";
             const tr = trimAsciiWs(no_nl);
             if (!isValidUrlString(ctx, tr)) f.type_mismatch = true;
-            if (no_nl.len > 0) std.heap.c_allocator.free(no_nl);
+            if (no_nl.len > 0) unsafe { std.heap.c_allocator.free(no_nl); }
         }
     }
 
@@ -2923,7 +2915,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
     defer JS_FreeValue(ctx, pat_v);
     if (val_s.len > 0 && !jsIsNull(pat_v) && !jsIsUndefined(pat_v)) {
         if (pat_s := jsValToAlloc(ctx, pat_v)) {
-            defer std.heap.c_allocator.free(pat_s);
+            defer unsafe { std.heap.c_allocator.free(pat_s); }
             if (pat_s.len > 0) {
                 if (std.mem.eql(u8, t, "email") && multiple) {
                     let it = std.mem.splitScalar(u8, val_s, ',');
@@ -2931,7 +2923,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
                         const no_nl = stripNewlinesAlloc(part) ?? continue;
                         const tr = trimAsciiWs(no_nl);
                         const ok = testPatternRegexJs(ctx, pat_s, tr);
-                        std.heap.c_allocator.free(no_nl);
+                        unsafe { std.heap.c_allocator.free(no_nl); }
                         if (!ok) {
                             f.pattern_mismatch = true;
                             break;
@@ -2964,14 +2956,14 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
             if (!jsIsNull(min_v) && !jsIsUndefined(min_v)) {
                 if (ms := jsValToAlloc(ctx, min_v)) {
                     if (ms.len > 0) min_n = parseInputByType(t, ms);
-                    std.heap.c_allocator.free(ms);
+                    unsafe { std.heap.c_allocator.free(ms); }
                 }
             }
             let max_n: f64? = null;
             if (!jsIsNull(max_v) && !jsIsUndefined(max_v)) {
                 if (mxs := jsValToAlloc(ctx, max_v)) {
                     if (mxs.len > 0) max_n = parseInputByType(t, mxs);
-                    std.heap.c_allocator.free(mxs);
+                    unsafe { std.heap.c_allocator.free(mxs); }
                 }
             }
             if (mn := min_n) {
@@ -2983,8 +2975,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 
             let has_step = false;
             let step_list = getAttrList(ctx, control, "step", &has_step);
-            defer step_list.deinit(std.heap.c_allocator);
-            const step_s: ([]const u8)? = if (has_step) step_list.items else null;
+            const step_s: ([]const u8)? = if (has_step) step_list.asSlice() else null;
 
             if (step := resolvedInputStep(t, step_s)) {
                 if (step > 0.0) {
@@ -3076,19 +3067,18 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
         return jsUndefined();
     }
     const s = jsValToAlloc(ctx, msg_v) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(s);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(std.heap.c_allocator);
+    defer unsafe { std.heap.c_allocator.free(s); }
+    let out = OwnedBytes.init(std.heap.c_allocator);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '\r') {
-            out.append(std.heap.c_allocator, '\n') catch {};
+            out.appendByte('\n') catch {};
             if (i + 1 < s.len && s[i + 1] == '\n') i += 1;
         } else {
-            out.append(std.heap.c_allocator, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
         }
     }
-    setPropStrVal(ctx, this_val, "_customValidityMessage", jsNewString(ctx, out.items));
+    setPropStrVal(ctx, this_val, "_customValidityMessage", jsNewString(ctx, out.asSlice()));
     return jsUndefined();
 }
 
@@ -3499,7 +3489,7 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     }
     * = JS_SetConstructor(ctx, ctor, proto);
 
-    const rs = std.heap.c_allocator.create(InputRealmState) catch null;
+    const rs = unsafe { std.heap.c_allocator.create(InputRealmState) } catch null;
     if (state_ptr := rs) {
         const orig_set = if (isObjectOrFunction(proto)) unsafe { JS_GetPropertyStr(ctx, proto, "setAttribute") } else jsUndefined();
         const orig_rem = if (isObjectOrFunction(proto)) unsafe { JS_GetPropertyStr(ctx, proto, "removeAttribute") } else jsUndefined();
@@ -3518,7 +3508,7 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
             JS_FreeValue(ctx, state_ptr.orig_set_attr);
             JS_FreeValue(ctx, state_ptr.orig_remove_attr);
             JS_FreeValue(ctx, state_ptr.ctor);
-            std.heap.c_allocator.destroy(state_ptr);
+            unsafe { std.heap.c_allocator.destroy(state_ptr); }
         }
     }
 

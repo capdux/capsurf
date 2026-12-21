@@ -2,6 +2,7 @@
 // Pure CP implementation of _applyUsedValuesToComputedMapImpl (Part 1: lines 4811..6398).
 // Sunk from src/js/shim/window.js.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -106,7 +107,7 @@ fn wpToLowerAscii(c: u8): u8 {
 }
 
 fn wpToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return s;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = wpToLowerAscii(s[i]);
@@ -148,48 +149,48 @@ fn wpContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 }
 
 fn wpDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return "";
     unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
 
 fn wpJoin(alloc: std.mem.Allocator, parts: []const []const u8, sep: []const u8): []const u8 {
     if (parts.len == 0) return "";
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < parts.len) : (i += 1) {
-        if (i > 0) out.appendSlice(alloc, sep) catch return "";
-        out.appendSlice(alloc, parts[i]) catch return "";
+        if (i > 0) out.appendSlice(sep) catch return "";
+        out.appendSlice(parts[i]) catch return "";
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpSplitWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         while (i < s.len && wpIsWs(s[i])) : (i += 1) {}
         if (i >= s.len) break;
         const start = i;
         while (i < s.len && !wpIsWs(s[i])) : (i += 1) {}
-        list.append(alloc, s[start..i]) catch return [];
+        list.push(s[start..i]) catch return [];
     }
-    return list.items;
+    return list.toOwnedSlice() catch [];
 }
 
 fn wpSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
+    let cur = OwnedBytes.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch return [];
+            cur.appendByte(ch) catch return [];
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                cur.append(alloc, s[i]) catch return [];
+                cur.appendByte(s[i]) catch return [];
             } else if (ch == quote) {
                 quote = 0;
             }
@@ -197,26 +198,25 @@ fn wpSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            cur.append(alloc, ch) catch return [];
+            cur.appendByte(ch) catch return [];
         } else if (ch == '(') {
             depth += 1;
-            cur.append(alloc, ch) catch return [];
+            cur.appendByte(ch) catch return [];
         } else if (ch == ')') {
             if (depth > 0) depth -= 1;
-            cur.append(alloc, ch) catch return [];
+            cur.appendByte(ch) catch return [];
         } else if (depth == 0 && wpIsWs(ch)) {
             if (cur.items.len > 0) {
-                list.append(alloc, cur.items) catch return [];
-                cur = .empty;
+                list.push(cur.toOwnedSlice() catch return []) catch return [];
             }
         } else {
-            cur.append(alloc, ch) catch return [];
+            cur.appendByte(ch) catch return [];
         }
     }
     if (cur.items.len > 0) {
-        list.append(alloc, cur.items) catch return [];
+        list.push(cur.items) catch return [];
     }
-    return list.items;
+    return list.toOwnedSlice() catch [];
 }
 
 fn wpFmtNum6(alloc: std.mem.Allocator, v: f64): []const u8 {
@@ -231,7 +231,7 @@ fn wpFmtNum6(alloc: std.mem.Allocator, v: f64): []const u8 {
     }
     if (end == 0) return "0";
     if (std.mem.eql(u8, raw[0..end], "-0")) return "0";
-    return alloc.dupe(u8, raw[0..end]) catch "0";
+    return unsafe { alloc.dupe(u8, raw[0..end]) } catch "0";
 }
 
 fn wpFmtPrecision6(alloc: std.mem.Allocator, v: f64): []const u8 {
@@ -262,7 +262,7 @@ fn wpFmtPrecision6(alloc: std.mem.Allocator, v: f64): []const u8 {
     }
     if (end == 0) return "0";
     if (std.mem.eql(u8, raw[0..end], "-0")) return "0";
-    return alloc.dupe(u8, raw[0..end]) catch "0";
+    return unsafe { alloc.dupe(u8, raw[0..end]) } catch "0";
 }
 
 fn wpIsPlainNumber(s: []const u8): bool {
@@ -362,7 +362,7 @@ fn wpGetStrProp(wctx: WpCtx, obj: JSValue, name: [*c]const u8): []const u8 {
     }
     defer JS_FreeCString(wctx.ctx, s_ptr);
     const slice = unsafe { s_ptr.?[0..s_len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wpJsToStr(wctx: WpCtx, v: JSValue): []const u8 {
@@ -375,7 +375,7 @@ fn wpJsToStr(wctx: WpCtx, v: JSValue): []const u8 {
     }
     defer JS_FreeCString(wctx.ctx, s_ptr);
     const slice = unsafe { s_ptr.?[0..s_len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wpJsToF64Opt(ctx: *JSContext, v: JSValue): f64? {
@@ -444,7 +444,7 @@ fn wpMapGetOpt(wctx: WpCtx, map_obj: JSValue, key: []const u8): ([]const u8)? {
     }
     defer JS_FreeCString(wctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return wctx.alloc.dupe(u8, s_slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, s_slice) } catch "";
 }
 
 fn wpMapGet(wctx: WpCtx, map_obj: JSValue, key: []const u8): []const u8 {
@@ -545,7 +545,7 @@ fn wpGetRootLineHeightPx(wctx: WpCtx, fallback_fs: f64): f64 {
 }
 
 fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let changed = false;
     let i: usize = 0;
     while (i < expr.len) {
@@ -556,7 +556,7 @@ fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
                 if (wpEqlIgnoreCase(p.unit, "rlh")) {
                     const px_s = std.fmt.allocPrint(wctx.alloc, "{s}px", .{wpFmtNum6(wctx.alloc, p.num * root_lh)}) catch "";
                     if (px_s.len > 0) {
-                        out.appendSlice(wctx.alloc, px_s) catch return expr;
+                        out.appendSlice(px_s) catch return expr;
                         changed = true;
                         i = p.end;
                         continue;
@@ -564,7 +564,7 @@ fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
                 }
             }
         }
-        out.append(wctx.alloc, ch) catch return expr;
+        out.appendByte(ch) catch return expr;
         i += 1;
     }
     return if (changed) out.items else expr;
@@ -609,7 +609,7 @@ fn wpFormatCssPx(wctx: WpCtx, px: f64): []const u8 {
         if (s_ptr != null) {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             const s_slice = unsafe { s_ptr.?[0..s_len] };
-            return wctx.alloc.dupe(u8, s_slice) catch "";
+            return unsafe { wctx.alloc.dupe(u8, s_slice) } catch "";
         }
     }
     const s = wpFmtNum6(wctx.alloc, px);
@@ -639,7 +639,7 @@ fn wpResolveMathArgsKeepingPct(wctx: WpCtx, val: []const u8, font_size: f64): []
     if (s.len <= prefix_len + 1) return val;
     const inner = s[prefix_len .. s.len - 1];
 
-    let args: std.ArrayListUnmanaged([]const u8) = .empty;
+    let args = ManagedVec<[]const u8>.init(wctx.alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let start: usize = 0;
@@ -661,21 +661,21 @@ fn wpResolveMathArgsKeepingPct(wctx: WpCtx, val: []const u8, font_size: f64): []
         } else if (ch == ')') {
             if (depth > 0) depth -= 1 else return val;
         } else if (depth == 0 && ch == ',') {
-            args.append(wctx.alloc, wpTrim(inner[start..i])) catch return val;
+            args.push(wpTrim(inner[start..i])) catch return val;
             start = i + 1;
         }
     }
     if (depth != 0 || quote != 0) return val;
-    args.append(wctx.alloc, wpTrim(inner[start..])) catch return val;
+    args.push(wpTrim(inner[start..])) catch return val;
     if (args.items.len == 0) return val;
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(wctx.alloc, fn_name) catch return val;
-    out.append(wctx.alloc, '(') catch return val;
+    let out = OwnedBytes.init(wctx.alloc);
+    out.appendSlice(fn_name) catch return val;
+    out.appendByte('(') catch return val;
 
     let ai: usize = 0;
     while (ai < args.items.len) : (ai += 1) {
-        if (ai > 0) out.appendSlice(wctx.alloc, ", ") catch return val;
+        if (ai > 0) out.appendSlice(", ") catch return val;
         const arg = args.items[ai];
         let resolved = arg;
         if (std.mem.indexOfScalar(u8, arg, '%') == null) {
@@ -715,11 +715,11 @@ fn wpResolveMathArgsKeepingPct(wctx: WpCtx, val: []const u8, font_size: f64): []
                 }
             }
         }
-        out.appendSlice(wctx.alloc, resolved) catch return val;
+        out.appendSlice(resolved) catch return val;
     }
 
-    out.append(wctx.alloc, ')') catch return val;
-    return out.items;
+    out.appendByte(')') catch return val;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpHasLayoutBox(wctx: WpCtx, el: JSValue, map_obj: JSValue): bool {
@@ -779,7 +779,7 @@ fn wpResolveTextShadowValue(wctx: WpCtx, val: []const u8, fs: f64, col: []const 
         if (s_ptr != null) {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             const s_slice = unsafe { s_ptr.?[0..s_len] };
-            return wctx.alloc.dupe(u8, s_slice) catch val;
+            return unsafe { wctx.alloc.dupe(u8, s_slice) } catch val;
         }
     }
     return val;
@@ -810,7 +810,7 @@ fn wpGetDefaultDisplay(wctx: WpCtx, el: JSValue): []const u8 {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             if (s_len > 0) {
                 const s_slice = unsafe { s_ptr.?[0..s_len] };
-                return wctx.alloc.dupe(u8, s_slice) catch "inline";
+                return unsafe { wctx.alloc.dupe(u8, s_slice) } catch "inline";
             }
         }
     }
@@ -852,7 +852,7 @@ fn wpIsCanonSrgbNone8(col: []const u8): bool {
 }
 
 fn wpSplitTopLevelCommaLocal(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let d: i32 = 0;
     let bd: i32 = 0;
@@ -874,17 +874,17 @@ fn wpSplitTopLevelCommaLocal(alloc: std.mem.Allocator, s: []const u8): [][]const
         else if (ch == '{') cd += 1
         else if (ch == '}') { if (cd > 0) cd -= 1; }
         else if (ch == ',' && d == 0 && bd == 0 && cd == 0) {
-            out.append(alloc, wpTrim(s[start..i])) catch {};
+            out.push(wpTrim(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, wpTrim(s[start..])) catch {};
-    return out.items;
+    out.push(wpTrim(s[start..])) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn wpDesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
     if (!wpContainsIgnoreCase(col, "clamp(")) return col;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < col.len) {
@@ -910,33 +910,33 @@ fn wpDesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
                     const n2_opt: f64? = if (is_none2) std.math.inf(f64) else (std.fmt.parseFloat(f64, p2) catch null);
                     if (n0_opt != null && n1_opt != null && n2_opt != null) {
                         const clamped = @max(n0_opt.?, @min(n1_opt.?, n2_opt.?));
-                        out.appendSlice(alloc, wpFmtNum6(alloc, clamped)) catch return col;
+                        out.appendSlice(wpFmtNum6(alloc, clamped)) catch return col;
                         changed = true;
                         i = j;
                         continue;
                     }
                     if (is_none0 && is_none2) {
-                        out.appendSlice(alloc, "calc(") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("calc(") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
                     } else if (is_none0) {
-                        out.appendSlice(alloc, "min(") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.appendSlice(alloc, ", ") catch return col;
-                        out.appendSlice(alloc, p2) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("min(") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendSlice(", ") catch return col;
+                        out.appendSlice(p2) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
                     } else if (is_none2) {
-                        out.appendSlice(alloc, "max(") catch return col;
-                        out.appendSlice(alloc, p0) catch return col;
-                        out.appendSlice(alloc, ", ") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("max(") catch return col;
+                        out.appendSlice(p0) catch return col;
+                        out.appendSlice(", ") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
@@ -944,7 +944,7 @@ fn wpDesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
                 }
             }
         }
-        out.append(alloc, col[i]) catch return col;
+        out.appendByte(col[i]) catch return col;
         i += 1;
     }
     return if (changed) out.items else col;
@@ -971,7 +971,7 @@ fn wpNormalizeSingleColor(wctx: WpCtx, col: []const u8): []const u8 {
         if (s_ptr != null) {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             const s_slice = unsafe { s_ptr.?[0..s_len] };
-            return wctx.alloc.dupe(u8, s_slice) catch col;
+            return unsafe { wctx.alloc.dupe(u8, s_slice) } catch col;
         }
     }
     return col;
@@ -997,7 +997,7 @@ fn wpCanonicalizeDisplay(wctx: WpCtx, disp: []const u8): ([]const u8)? {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             if (s_len > 0) {
                 const s_slice = unsafe { s_ptr.?[0..s_len] };
-                return wctx.alloc.dupe(u8, s_slice) catch null;
+                return unsafe { wctx.alloc.dupe(u8, s_slice) } catch null;
             }
         }
     }
@@ -1016,15 +1016,15 @@ fn wpSplitCssTokens(wctx: WpCtx, raw: []const u8): [][]const u8 {
             defer JS_FreeValue(wctx.ctx, res);
             if (wpIsArray(wctx.ctx, res)) {
                 const len_i = wpGetIntProp(wctx.ctx, res, "length", 0);
-                let out: std.ArrayListUnmanaged([]const u8) = .empty;
+                let out = ManagedVec<[]const u8>.init(wctx.alloc);
                 let i: i32 = 0;
                 while (i < len_i) : (i += 1) {
                     const item = JS_GetPropertyUint32(wctx.ctx, res, @as(u32, @intCast(i)));
                     defer JS_FreeValue(wctx.ctx, item);
                     const s = wpJsToStr(wctx, item);
-                    if (s.len > 0) out.append(wctx.alloc, s) catch return [];
+                    if (s.len > 0) out.push(s) catch return [];
                 }
-                return out.items;
+                return out.toOwnedSlice() catch [];
             }
         } else {
             wpClearEx(wctx.ctx);
@@ -1058,7 +1058,7 @@ fn wpGetComputedPropNative(wctx: WpCtx, el: JSValue, prop: []const u8): []const 
     }
     defer JS_FreeCString(wctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return wctx.alloc.dupe(u8, s_slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, s_slice) } catch "";
 }
 
 fn wpApplyUsedValuesRecursive(wctx: WpCtx, el: JSValue, map_obj: JSValue, pseudo: []const u8) {
@@ -1259,7 +1259,7 @@ fn wpHasSiblingCall(s: []const u8): bool {
 }
 
 fn wpReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i32): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (wpStartsWithIgnoreCase(s[i..], "sibling-index")) {
@@ -1270,7 +1270,7 @@ fn wpReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
                 while (j < s.len && wpIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
                     const num_s = std.fmt.allocPrint(alloc, "{d}", .{si}) catch "1";
-                    out.appendSlice(alloc, num_s) catch return s;
+                    out.appendSlice(num_s) catch return s;
                     i = j + 1;
                     continue;
                 }
@@ -1283,16 +1283,16 @@ fn wpReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
                 while (j < s.len && wpIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
                     const num_s = std.fmt.allocPrint(alloc, "{d}", .{sc}) catch "1";
-                    out.appendSlice(alloc, num_s) catch return s;
+                    out.appendSlice(num_s) catch return s;
                     i = j + 1;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpEvalAngleExprToRad(alloc: std.mem.Allocator, expr_raw: []const u8): f64? {
@@ -1319,11 +1319,11 @@ fn wpEvalAngleExprToRad(alloc: std.mem.Allocator, expr_raw: []const u8): f64? {
         return wpEvalAngleExprToRad(alloc, s[5 .. s.len - 1]);
     }
     // Convert angle units to radians in-place and evaluate arithmetic
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (wpStartsWithIgnoreCase(s[i..], "calc(")) {
-            out.append(alloc, '(') catch return null;
+            out.appendByte('(') catch return null;
             i += 5;
             continue;
         }
@@ -1334,30 +1334,30 @@ fn wpEvalAngleExprToRad(alloc: std.mem.Allocator, expr_raw: []const u8): f64? {
                 if (wpEqlIgnoreCase(p.unit, "deg")) {
                     const rad = p.num * std.math.pi / 180.0;
                     const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
-                    out.appendSlice(alloc, ns) catch return null;
+                    out.appendSlice(ns) catch return null;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "grad")) {
                     const rad = p.num * std.math.pi / 200.0;
                     const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
-                    out.appendSlice(alloc, ns) catch return null;
+                    out.appendSlice(ns) catch return null;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "turn")) {
                     const rad = p.num * 2.0 * std.math.pi;
                     const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{rad}) catch return null;
-                    out.appendSlice(alloc, ns) catch return null;
+                    out.appendSlice(ns) catch return null;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "rad")) {
                     const ns = std.fmt.allocPrint(alloc, "{d:.12}", .{p.num}) catch return null;
-                    out.appendSlice(alloc, ns) catch return null;
+                    out.appendSlice(ns) catch return null;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, ch) catch return null;
+        out.appendByte(ch) catch return null;
         i += 1;
     }
     return wpEvalArith(out.items);
@@ -1367,7 +1367,7 @@ fn wpEvalTrigCallsWithAngles(alloc: std.mem.Allocator, raw: []const u8): []const
     let cur = raw;
     let pass: i32 = 0;
     while (pass < 4) : (pass += 1) {
-        let out: std.ArrayListUnmanaged(u8) = .empty;
+        let out = OwnedBytes.init(alloc);
         let changed = false;
         let i: usize = 0;
         while (i < cur.len) {
@@ -1391,14 +1391,14 @@ fn wpEvalTrigCallsWithAngles(alloc: std.mem.Allocator, raw: []const u8): []const
                         let val: f64 = if (kind == 1) @sin(rad) else if (kind == 2) @cos(rad) else @tan(rad);
                         if (@abs(val) < 1.0e-12) val = 0.0;
                         const ns = wpFmtNum6(alloc, val);
-                        out.appendSlice(alloc, ns) catch return cur;
+                        out.appendSlice(ns) catch return cur;
                         changed = true;
                         i = j;
                         continue;
                     }
                 }
             }
-            out.append(alloc, cur[i]) catch return cur;
+            out.appendByte(cur[i]) catch return cur;
             i += 1;
         }
         if (!changed) break;
@@ -1479,27 +1479,27 @@ fn wpSimplifySingleCalcInner(alloc: std.mem.Allocator, inner_raw: []const u8): [
             if (la.end == lhs.len) {
                 if (rb := wpParseNumWithUnitAt(rhs, 0)) {
                     if (rb.end == rhs.len) {
-                        let out_buf: std.ArrayListUnmanaged(u8) = .empty;
+                        let out_buf = OwnedBytes.init(alloc);
                         if (wpEqlIgnoreCase(la.unit, rb.unit)) {
                             const val = if (split_op == '+') la.num + rb.num else la.num - rb.num;
                             const num_s = wpFmtNum6(alloc, val);
-                            out_buf.appendSlice(alloc, num_s) catch return inner_raw;
-                            out_buf.appendSlice(alloc, la.unit) catch return inner_raw;
-                            return out_buf.items;
+                            out_buf.appendSlice(num_s) catch return inner_raw;
+                            out_buf.appendSlice(la.unit) catch return inner_raw;
+                            return out_buf.toOwnedSlice() catch "";
                         }
                         // Normalize "A + -B" -> "A - B" and "A - -B" -> "A + B"
-                        out_buf.appendSlice(alloc, "calc(") catch return inner_raw;
-                        out_buf.appendSlice(alloc, lhs) catch return inner_raw;
+                        out_buf.appendSlice("calc(") catch return inner_raw;
+                        out_buf.appendSlice(lhs) catch return inner_raw;
                         if (rb.num < 0.0) {
-                            out_buf.appendSlice(alloc, if (split_op == '+') " - " else " + ") catch return inner_raw;
-                            out_buf.appendSlice(alloc, wpFmtNum6(alloc, -rb.num)) catch return inner_raw;
-                            out_buf.appendSlice(alloc, rb.unit) catch return inner_raw;
+                            out_buf.appendSlice(if (split_op == '+') " - " else " + ") catch return inner_raw;
+                            out_buf.appendSlice(wpFmtNum6(alloc, -rb.num)) catch return inner_raw;
+                            out_buf.appendSlice(rb.unit) catch return inner_raw;
                         } else {
-                            out_buf.appendSlice(alloc, if (split_op == '+') " + " else " - ") catch return inner_raw;
-                            out_buf.appendSlice(alloc, rhs) catch return inner_raw;
+                            out_buf.appendSlice(if (split_op == '+') " + " else " - ") catch return inner_raw;
+                            out_buf.appendSlice(rhs) catch return inner_raw;
                         }
-                        out_buf.append(alloc, ')') catch return inner_raw;
-                        return out_buf.items;
+                        out_buf.appendByte(')') catch return inner_raw;
+                        return out_buf.toOwnedSlice() catch "";
                     }
                 }
             }
@@ -1507,16 +1507,16 @@ fn wpSimplifySingleCalcInner(alloc: std.mem.Allocator, inner_raw: []const u8): [
     }
     if (p := wpParseNumWithUnitAt(s, 0)) {
         if (p.end == s.len) {
-            let out_buf: std.ArrayListUnmanaged(u8) = .empty;
-            out_buf.appendSlice(alloc, s) catch return inner_raw;
-            return out_buf.items;
+            let out_buf = OwnedBytes.init(alloc);
+            out_buf.appendSlice(s) catch return inner_raw;
+            return out_buf.toOwnedSlice() catch "";
         }
     }
-    let calc_buf: std.ArrayListUnmanaged(u8) = .empty;
-    calc_buf.appendSlice(alloc, "calc(") catch return inner_raw;
-    calc_buf.appendSlice(alloc, s) catch return inner_raw;
-    calc_buf.append(alloc, ')') catch return inner_raw;
-    return calc_buf.items;
+    let calc_buf = OwnedBytes.init(alloc);
+    calc_buf.appendSlice("calc(") catch return inner_raw;
+    calc_buf.appendSlice(s) catch return inner_raw;
+    calc_buf.appendByte(')') catch return inner_raw;
+    return calc_buf.toOwnedSlice() catch "";
 }
 
 fn wpSimplifySibCalc(alloc: std.mem.Allocator, str: []const u8): []const u8 {
@@ -1524,7 +1524,7 @@ fn wpSimplifySibCalc(alloc: std.mem.Allocator, str: []const u8): []const u8 {
     let pass: i32 = 0;
     while (pass < 6) : (pass += 1) {
         cur = wpEvalTrigCallsWithAngles(alloc, cur);
-        let out: std.ArrayListUnmanaged(u8) = .empty;
+        let out = OwnedBytes.init(alloc);
         let i: usize = 0;
         while (i < cur.len) {
             if (wpStartsWithIgnoreCase(cur[i..], "calc(")) {
@@ -1542,12 +1542,12 @@ fn wpSimplifySibCalc(alloc: std.mem.Allocator, str: []const u8): []const u8 {
                 if (!has_nested_fn && depth == 0) {
                     const inner = cur[i + 5 .. j - 1];
                     const simplified = wpSimplifySingleCalcInner(alloc, inner);
-                    out.appendSlice(alloc, simplified) catch return cur;
+                    out.appendSlice(simplified) catch return cur;
                     i = j;
                     continue;
                 }
             }
-            out.append(alloc, cur[i]) catch return cur;
+            out.appendByte(cur[i]) catch return cur;
             i += 1;
         }
         const next_s = wpEvalTrigCallsWithAngles(alloc, out.items);
@@ -1586,7 +1586,7 @@ fn wpResolveContainerW(wctx: WpCtx, el: JSValue): f64 {
 }
 
 fn wpReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inner.len) {
         const ch = inner[i];
@@ -1611,17 +1611,17 @@ fn wpReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64,
                     else if (wpEqlIgnoreCase(p.unit, "turn")) mult = 360.0;
                     if (m := mult) {
                         const val_s = std.fmt.allocPrint(alloc, "{d}", .{p.num * m}) catch "0";
-                        out.appendSlice(alloc, val_s) catch return inner;
+                        out.appendSlice(val_s) catch return inner;
                         i = p.end;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, ch) catch return inner;
+        out.appendByte(ch) catch return inner;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpGetRootFontSize(wctx: WpCtx, el: JSValue, fallback_fs: f64): f64 {
@@ -1724,7 +1724,7 @@ fn wpEvalSignCalls(wctx: WpCtx, raw_expr: []const u8, el: JSValue): []const u8 {
 
 fn wpEvalSignCallsInner(wctx: WpCtx, cur: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
     if (!wpContainsIgnoreCase(cur, "sign(")) return cur;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < cur.len) {
         const left_ok = i == 0 || (!wpIsAlpha(cur[i - 1]) && !wpIsDigit(cur[i - 1]) && cur[i - 1] != '-');
@@ -1741,16 +1741,16 @@ fn wpEvalSignCallsInner(wctx: WpCtx, cur: []const u8, cw: f64, fs: f64, root_fs:
                 const rep = wpReplaceSignUnitTokens(wctx.alloc, inner_eval, cw, fs, root_fs);
                 if (v := wpEvalArithAllowInf(rep)) {
                     const sign_s: []const u8 = if (v > 0.0) "1" else if (v < 0.0) "-1" else if (v == 0.0 && std.math.signbit(v)) "-0" else "0";
-                    out.appendSlice(wctx.alloc, sign_s) catch return cur;
+                    out.appendSlice(sign_s) catch return cur;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(wctx.alloc, cur[i]) catch return cur;
+        out.appendByte(cur[i]) catch return cur;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 // =========================================================================
@@ -1952,7 +1952,7 @@ fn wpExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
     if (depth_guard >= 16) return val;
     const trimmed = wpTrim(val);
     if (!wpContainsIgnoreCase(trimmed, "light-dark(")) return val;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < trimmed.len) {
@@ -1984,7 +1984,7 @@ fn wpExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
                         const dark_arg = wpTrim(trimmed[sidx + 1 .. cidx]);
                         const chosen = if (is_dark) dark_arg else light_arg;
                         const expanded = wpExpandLightDarkAll(alloc, is_dark, chosen, depth_guard + 1);
-                        out.appendSlice(alloc, expanded) catch return val;
+                        out.appendSlice(expanded) catch return val;
                         changed = true;
                         i = cidx + 1;
                         continue;
@@ -1992,7 +1992,7 @@ fn wpExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
                 }
             }
         }
-        out.append(alloc, trimmed[i]) catch return val;
+        out.appendByte(trimmed[i]) catch return val;
         i += 1;
     }
     return if (changed) out.items else val;
@@ -2016,7 +2016,7 @@ fn wpNormCol(wctx: WpCtx, is_dark: bool, val: []const u8): []const u8 {
     const sv = wpResolveSysColorForScheme(wctx, is_dark, val);
     const inp = if (wpContainsIgnoreCase(sv, "sign(")) wpEvalSignCalls(wctx, sv, wctx.element) else sv;
     const out = wpNormalizeSingleColor(wctx, inp);
-    return wctx.alloc.dupe(u8, out) catch "";
+    return unsafe { wctx.alloc.dupe(u8, out) } catch "";
 }
 
 fn wpIsRectColorSpace(s: []const u8): bool {
@@ -2048,7 +2048,7 @@ fn wpIsHueMethod(s: []const u8): bool {
 }
 
 fn wpReplaceTimeUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const ch = expr[i];
@@ -2057,25 +2057,25 @@ fn wpReplaceTimeUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []con
             if (p := wpParseNumWithUnitAt(expr, i)) {
                 if (wpEqlIgnoreCase(p.unit, "s")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "ms")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 1000.0}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, ch) catch return expr;
+        out.appendByte(ch) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpReplaceResolutionUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const ch = expr[i];
@@ -2084,30 +2084,30 @@ fn wpReplaceResolutionUnitsForArith(alloc: std.mem.Allocator, expr: []const u8):
             if (p := wpParseNumWithUnitAt(expr, i)) {
                 if (wpEqlIgnoreCase(p.unit, "dppx") || wpEqlIgnoreCase(p.unit, "x")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "dpi")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 96.0}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "dpcm")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{(p.num * 2.54) / 96.0}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, ch) catch return expr;
+        out.appendByte(ch) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpReplaceAngleUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const ch = expr[i];
@@ -2116,31 +2116,31 @@ fn wpReplaceAngleUnitsForArith(alloc: std.mem.Allocator, expr: []const u8): []co
             if (p := wpParseNumWithUnitAt(expr, i)) {
                 if (wpEqlIgnoreCase(p.unit, "deg")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "grad")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * 0.9}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "rad")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * 180.0 / std.math.pi}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "turn")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * 360.0}) catch "0";
-                    out.appendSlice(alloc, s) catch return expr;
+                    out.appendSlice(s) catch return expr;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, ch) catch return expr;
+        out.appendByte(ch) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpEvalGradientAng(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
@@ -2166,7 +2166,7 @@ fn wpEvalGradientAng(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
 }
 
 fn wpReplacePctEmPxForArith(alloc: std.mem.Allocator, inn: []const u8, pv: f64, xv: f64, font_size: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inn.len) {
         const ch = inn[i];
@@ -2175,26 +2175,26 @@ fn wpReplacePctEmPxForArith(alloc: std.mem.Allocator, inn: []const u8, pv: f64, 
             if (p := wpParseNumWithUnitAt(inn, i)) {
                 if (std.mem.eql(u8, p.unit, "%")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * pv}) catch "0";
-                    out.appendSlice(alloc, s) catch return inn;
+                    out.appendSlice(s) catch return inn;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "em")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * font_size * xv}) catch "0";
-                    out.appendSlice(alloc, s) catch return inn;
+                    out.appendSlice(s) catch return inn;
                     i = p.end;
                     continue;
                 } else if (wpEqlIgnoreCase(p.unit, "px")) {
                     const s = std.fmt.allocPrint(alloc, "{d}", .{p.num * xv}) catch "0";
-                    out.appendSlice(alloc, s) catch return inn;
+                    out.appendSlice(s) catch return inn;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, ch) catch return inn;
+        out.appendByte(ch) catch return inn;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpHasStopLenUnit(tl: []const u8): bool {
@@ -2229,10 +2229,10 @@ fn wpEvalGradientStopPos(wctx: WpCtx, font_size: f64, tok: []const u8, non_neg: 
             std.mem.indexOf(u8, inn, "em") != null ||
             std.mem.indexOf(u8, inn, "rem") != null;
         if (has_pct && !has_len) {
-            let no_pct: std.ArrayListUnmanaged(u8) = .empty;
+            let no_pct = OwnedBytes.init(wctx.alloc);
             let k: usize = 0;
             while (k < inn.len) : (k += 1) {
-                if (inn[k] != '%') no_pct.append(wctx.alloc, inn[k]) catch break;
+                if (inn[k] != '%') no_pct.appendByte(inn[k]) catch break;
             }
             if (v := wpEvalArith(no_pct.items)) {
                 return std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, v)}) catch tl;
@@ -2370,8 +2370,8 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
         return grad_raw;
     }
     const inner = t[open_idx + 1 .. t.len - 1];
-    let args: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let args = ManagedVec<[]const u8>.init(wctx.alloc);
+    let cur = OwnedBytes.init(wctx.alloc);
     let dpt: i32 = 0;
     let i: usize = 0;
     while (i < inner.len) : (i += 1) {
@@ -2379,14 +2379,13 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
         if (ch == '(') dpt += 1
         else if (ch == ')' && dpt > 0) dpt -= 1;
         if (dpt == 0 && ch == ',') {
-            args.append(wctx.alloc, wpTrim(cur.items)) catch return grad_raw;
-            cur = .empty;
+            args.push(wpTrim(cur.toOwnedSlice() catch return grad_raw)) catch return grad_raw;
         } else {
-            cur.append(wctx.alloc, ch) catch return grad_raw;
+            cur.appendByte(ch) catch return grad_raw;
         }
     }
     const last_arg = wpTrim(cur.items);
-    if (last_arg.len > 0) args.append(wctx.alloc, last_arg) catch return grad_raw;
+    if (last_arg.len > 0) args.push(last_arg) catch return grad_raw;
 
     let has_non_legacy = false;
     let k: usize = 1;
@@ -2404,7 +2403,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
         }
     }
 
-    let out_args: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_args = ManagedVec<[]const u8>.init(wctx.alloc);
     let ai: usize = 0;
     while (ai < args.items.len) : (ai += 1) {
         let toks = wpSplitTopLevelWs(wctx.alloc, args.items[ai]);
@@ -2425,10 +2424,10 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                     if (wpIsRectColorSpace(sp_l)) {
                         const sp_out = if (std.mem.eql(u8, sp_l, "xyz")) "xyz-d65" else sp_l;
                         interp_str = std.fmt.allocPrint(wctx.alloc, "in {s}", .{sp_out}) catch "";
-                        let rem: std.ArrayListUnmanaged([]const u8) = .empty;
+                        let rem = ManagedVec<[]const u8>.init(wctx.alloc);
                         let rj: usize = 0;
                         while (rj < toks.len) : (rj += 1) {
-                            if (rj < idx || rj >= idx + 2) rem.append(wctx.alloc, toks[rj]) catch break;
+                            if (rj < idx || rj >= idx + 2) rem.push(toks[rj]) catch break;
                         }
                         toks = rem.items;
                     } else if (wpIsPolarColorSpace(sp_l)) {
@@ -2448,10 +2447,10 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                             (std.fmt.allocPrint(wctx.alloc, "in {s} {s}", .{ sp_l, hue_part }) catch "")
                         else
                             (std.fmt.allocPrint(wctx.alloc, "in {s}", .{sp_l}) catch "");
-                        let rem: std.ArrayListUnmanaged([]const u8) = .empty;
+                        let rem = ManagedVec<[]const u8>.init(wctx.alloc);
                         let rj: usize = 0;
                         while (rj < toks.len) : (rj += 1) {
-                            if (rj < idx || rj >= end_idx) rem.append(wctx.alloc, toks[rj]) catch break;
+                            if (rj < idx || rj >= end_idx) rem.push(toks[rj]) catch break;
                         }
                         toks = rem.items;
                     }
@@ -2461,7 +2460,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                         interp_str = "";
                     }
                     if (toks.len == 0) {
-                        if (interp_str.len > 0) out_args.append(wctx.alloc, interp_str) catch return grad_raw;
+                        if (interp_str.len > 0) out_args.push(interp_str) catch return grad_raw;
                         continue;
                     }
                 }
@@ -2512,14 +2511,14 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
             } else {
                 comb = interp_str;
             }
-            if (comb.len > 0) out_args.append(wctx.alloc, comb) catch return grad_raw;
+            if (comb.len > 0) out_args.push(comb) catch return grad_raw;
             continue;
         }
 
         if (ai == 0 && is_conic && (std.mem.eql(u8, t0_low, "from") || std.mem.eql(u8, t0_low, "at"))) {
-            let c_out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let c_out = ManagedVec<[]const u8>.init(wctx.alloc);
             let in_at = false;
-            let at_pos: std.ArrayListUnmanaged([]const u8) = .empty;
+            let at_pos = ManagedVec<[]const u8>.init(wctx.alloc);
             let ti: usize = 0;
             while (ti < toks.len) : (ti += 1) {
                 const tl = wpToLowerAlloc(wctx.alloc, toks[ti]);
@@ -2528,7 +2527,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                     continue;
                 }
                 if (in_at) {
-                    at_pos.append(wctx.alloc, wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
+                    at_pos.push(wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
                     continue;
                 }
                 if (std.mem.eql(u8, tl, "from")) {
@@ -2536,24 +2535,24 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                         ti += 1;
                         const from_ang = wpEvalGradientAng(wctx.alloc, toks[ti]);
                         if (!std.mem.eql(u8, from_ang, "0deg")) {
-                            c_out.append(wctx.alloc, "from") catch break;
-                            c_out.append(wctx.alloc, from_ang) catch break;
+                            c_out.push("from") catch break;
+                            c_out.push(from_ang) catch break;
                         }
                     }
                     continue;
                 }
-                c_out.append(wctx.alloc, wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
+                c_out.push(wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
             }
             if (in_at && at_pos.items.len >= 1) {
                 const resolved = wpResolveGradientAtPos(wctx, font_size, at_pos.items);
                 if (!std.mem.eql(u8, resolved[0], "50%") || !std.mem.eql(u8, resolved[1], "50%")) {
-                    c_out.append(wctx.alloc, "at") catch return grad_raw;
-                    c_out.append(wctx.alloc, resolved[0]) catch return grad_raw;
-                    c_out.append(wctx.alloc, resolved[1]) catch return grad_raw;
+                    c_out.push("at") catch return grad_raw;
+                    c_out.push(resolved[0]) catch return grad_raw;
+                    c_out.push(resolved[1]) catch return grad_raw;
                 }
             }
-            if (interp_str.len > 0) c_out.append(wctx.alloc, interp_str) catch return grad_raw;
-            if (c_out.items.len > 0) out_args.append(wctx.alloc, wpJoin(wctx.alloc, c_out.items, " ")) catch return grad_raw;
+            if (interp_str.len > 0) c_out.push(interp_str) catch return grad_raw;
+            if (c_out.items.len > 0) out_args.push(wpJoin(wctx.alloc, c_out.items, " ")) catch return grad_raw;
             continue;
         }
 
@@ -2574,9 +2573,9 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
             (t0_low.len > 0 && (wpIsDigit(t0_low[0]) || t0_low[0] == '.' || t0_low[0] == '+' || t0_low[0] == '-'));
 
         if (ai == 0 && is_radial && (has_at_tok || is_rad_kw0 || (is_rad_num0 && all_non_color))) {
-            let r_out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let r_out = ManagedVec<[]const u8>.init(wctx.alloc);
             let in_at = false;
-            let at_pos: std.ArrayListUnmanaged([]const u8) = .empty;
+            let at_pos = ManagedVec<[]const u8>.init(wctx.alloc);
             let has_circle = false;
             let len_count: usize = 0;
             let ti: usize = 0;
@@ -2593,52 +2592,52 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                     continue;
                 }
                 if (in_at) {
-                    at_pos.append(wctx.alloc, wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
+                    at_pos.push(wpEvalGradientStopPos(wctx, font_size, toks[ti], false)) catch break;
                 } else {
                     const is_extent = wpStartsWithIgnoreCase(tl, "closest-") || wpStartsWithIgnoreCase(tl, "farthest-");
                     const ev = wpEvalGradientStopPos(wctx, font_size, toks[ti], !is_extent);
                     if (wpStartsWithIgnoreCase(ev, "calc(") || (ev.len > 0 && (wpIsDigit(ev[0]) || ev[0] == '.' || ev[0] == '+' || ev[0] == '-'))) {
                         len_count += 1;
                     }
-                    r_out.append(wctx.alloc, ev) catch break;
+                    r_out.push(ev) catch break;
                 }
             }
             if (has_circle && len_count == 0) {
-                r_out.insert(wctx.alloc, 0, "circle") catch return grad_raw;
+                r_out.insert(0, "circle") catch return grad_raw;
             }
             if (in_at && at_pos.items.len >= 1) {
                 const resolved = wpResolveGradientAtPos(wctx, font_size, at_pos.items);
                 if (!std.mem.eql(u8, resolved[0], "50%") || !std.mem.eql(u8, resolved[1], "50%")) {
-                    r_out.append(wctx.alloc, "at") catch return grad_raw;
-                    r_out.append(wctx.alloc, resolved[0]) catch return grad_raw;
-                    r_out.append(wctx.alloc, resolved[1]) catch return grad_raw;
+                    r_out.push("at") catch return grad_raw;
+                    r_out.push(resolved[0]) catch return grad_raw;
+                    r_out.push(resolved[1]) catch return grad_raw;
                 }
             }
-            if (interp_str.len > 0) r_out.append(wctx.alloc, interp_str) catch return grad_raw;
-            if (r_out.items.len > 0) out_args.append(wctx.alloc, wpJoin(wctx.alloc, r_out.items, " ")) catch return grad_raw;
+            if (interp_str.len > 0) r_out.push(interp_str) catch return grad_raw;
+            if (r_out.items.len > 0) out_args.push(wpJoin(wctx.alloc, r_out.items, " ")) catch return grad_raw;
             continue;
         }
 
         if (toks.len == 1 && (wpStartsWithIgnoreCase(toks[0], "calc(") ||
             (toks[0].len > 0 && (wpIsDigit(toks[0][0]) || toks[0][0] == '.' || toks[0][0] == '+' || toks[0][0] == '-'))))
         {
-            out_args.append(wctx.alloc, wpEvalGradientStopPos(wctx, font_size, toks[0], false)) catch return grad_raw;
+            out_args.push(wpEvalGradientStopPos(wctx, font_size, toks[0], false)) catch return grad_raw;
             continue;
         }
 
         const col = wpNormCol(wctx, is_dark, toks[0]);
         if (toks.len == 1) {
-            out_args.append(wctx.alloc, col) catch return grad_raw;
+            out_args.push(col) catch return grad_raw;
         } else if (toks.len == 2) {
             const p1 = wpEvalGradientStopPos(wctx, font_size, toks[1], false);
-            out_args.append(wctx.alloc, std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p1 }) catch col) catch return grad_raw;
+            out_args.push(std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p1 }) catch col) catch return grad_raw;
         } else if (toks.len == 3) {
             const p1 = wpEvalGradientStopPos(wctx, font_size, toks[1], false);
             const p2 = wpEvalGradientStopPos(wctx, font_size, toks[2], false);
-            out_args.append(wctx.alloc, std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p1 }) catch col) catch return grad_raw;
-            out_args.append(wctx.alloc, std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p2 }) catch col) catch return grad_raw;
+            out_args.push(std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p1 }) catch col) catch return grad_raw;
+            out_args.push(std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ col, p2 }) catch col) catch return grad_raw;
         } else {
-            out_args.append(wctx.alloc, args.items[ai]) catch return grad_raw;
+            out_args.push(args.items[ai]) catch return grad_raw;
         }
     }
     return std.fmt.allocPrint(wctx.alloc, "{s}({s})", .{ fn_name, wpJoin(wctx.alloc, out_args.items, ", ") }) catch grad_raw;
@@ -2666,7 +2665,7 @@ fn wpResolveContentGradients(wctx: WpCtx, font_size: f64, is_dark: bool) {
             while (end > 0 && cnt_raw[end - 1] == ';') : (end -= 1) {}
             const clean_cnt = cnt_raw[0..end];
             const c_toks = wpSplitCssTokens(wctx, clean_cnt);
-            let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_toks = ManagedVec<[]const u8>.init(wctx.alloc);
             let i: usize = 0;
             while (i < c_toks.len) : (i += 1) {
                 const tk = c_toks[i];
@@ -2675,9 +2674,9 @@ fn wpResolveContentGradients(wctx: WpCtx, font_size: f64, is_dark: bool) {
                     wpStartsWithIgnoreCase(tk, "conic-gradient("))
                 {
                     const closed = if (tk.len > 0 && tk[tk.len - 1] == ')') tk else (std.fmt.allocPrint(wctx.alloc, "{s})", .{tk}) catch tk);
-                    out_toks.append(wctx.alloc, wpEvalGradientComputed(wctx, font_size, is_dark, closed)) catch break;
+                    out_toks.push(wpEvalGradientComputed(wctx, font_size, is_dark, closed)) catch break;
                 } else {
-                    out_toks.append(wctx.alloc, tk) catch break;
+                    out_toks.push(tk) catch break;
                 }
             }
             if (out_toks.items.len > 0) {
@@ -2691,18 +2690,18 @@ fn wpResolveContentGradients(wctx: WpCtx, font_size: f64, is_dark: bool) {
         const img_prop = img_props[ip];
         const img_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, img_prop));
         if (img_raw.len == 0 || !wpIsGradientStr(img_raw)) continue;
-        let layers: std.ArrayListUnmanaged([]const u8) = .empty;
-        let cur: std.ArrayListUnmanaged(u8) = .empty;
+        let layers = ManagedVec<[]const u8>.init(wctx.alloc);
+        let cur = OwnedBytes.init(wctx.alloc);
         let depth: i32 = 0;
         let quote: u8 = 0;
         let i: usize = 0;
         while (i < img_raw.len) : (i += 1) {
             const ch = img_raw[i];
             if (quote != 0) {
-                cur.append(wctx.alloc, ch) catch break;
+                cur.appendByte(ch) catch break;
                 if (ch == '\\' && i + 1 < img_raw.len) {
                     i += 1;
-                    cur.append(wctx.alloc, img_raw[i]) catch break;
+                    cur.appendByte(img_raw[i]) catch break;
                 } else if (ch == quote) {
                     quote = 0;
                 }
@@ -2710,32 +2709,31 @@ fn wpResolveContentGradients(wctx: WpCtx, font_size: f64, is_dark: bool) {
             }
             if (ch == '"' || ch == '\'') {
                 quote = ch;
-                cur.append(wctx.alloc, ch) catch break;
+                cur.appendByte(ch) catch break;
             } else if (ch == '(') {
                 depth += 1;
-                cur.append(wctx.alloc, ch) catch break;
+                cur.appendByte(ch) catch break;
             } else if (ch == ')' && depth > 0) {
                 depth -= 1;
-                cur.append(wctx.alloc, ch) catch break;
+                cur.appendByte(ch) catch break;
             } else if (ch == ',' && depth == 0) {
-                const lt = wpTrim(cur.items);
-                if (lt.len > 0) layers.append(wctx.alloc, lt) catch break;
-                cur = .empty;
+                const lt = wpTrim(cur.toOwnedSlice() catch break);
+                if (lt.len > 0) layers.push(lt) catch break;
             } else {
-                cur.append(wctx.alloc, ch) catch break;
+                cur.appendByte(ch) catch break;
             }
         }
         const last_l = wpTrim(cur.items);
-        if (last_l.len > 0) layers.append(wctx.alloc, last_l) catch return;
+        if (last_l.len > 0) layers.push(last_l) catch return;
 
-        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_layers = ManagedVec<[]const u8>.init(wctx.alloc);
         let li: usize = 0;
         while (li < layers.items.len) : (li += 1) {
             const layer = layers.items[li];
             if (wpStartsWithGradientFn(layer)) {
-                out_layers.append(wctx.alloc, wpEvalGradientComputed(wctx, font_size, is_dark, layer)) catch break;
+                out_layers.push(wpEvalGradientComputed(wctx, font_size, is_dark, layer)) catch break;
             } else {
-                out_layers.append(wctx.alloc, layer) catch break;
+                out_layers.push(layer) catch break;
             }
         }
         wpMapSet(wctx.ctx, wctx.computed_map, img_prop, wpJoin(wctx.alloc, out_layers.items, ", "));
@@ -2803,7 +2801,7 @@ fn wpHasCssMathFnAt(s: []const u8, i: usize): usize {
 }
 
 fn wpStripSignAbsCalls(alloc: std.mem.Allocator, sub: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < sub.len) {
         const prev_ok = (i == 0) || (!wpIsAlpha(sub[i - 1]) && !wpIsDigit(sub[i - 1]) && sub[i - 1] != '_' && sub[i - 1] != '-');
@@ -2823,10 +2821,10 @@ fn wpStripSignAbsCalls(alloc: std.mem.Allocator, sub: []const u8): []const u8 {
                 continue;
             }
         }
-        out.append(alloc, sub[i]) catch return sub;
+        out.appendByte(sub[i]) catch return sub;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpContainsUnitWord(s: []const u8, unit: []const u8): bool {
@@ -2854,7 +2852,7 @@ fn wpHasAnyLenUnit(s: []const u8): bool {
 }
 
 fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let pos: usize = 0;
     while (pos < raw_val.len) {
         let found_idx: usize? = null;
@@ -2869,7 +2867,7 @@ fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []con
             }
         }
         if (fn_start := found_idx) {
-            out.appendSlice(wctx.alloc, raw_val[pos..fn_start]) catch return raw_val;
+            out.appendSlice(raw_val[pos..fn_start]) catch return raw_val;
             let i = fn_start + found_len;
             let d: i32 = 1;
             while (i < raw_val.len && d > 0) : (i += 1) {
@@ -2886,23 +2884,23 @@ fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []con
                 if (av := wpEvalCssLengthExpr(wctx, norm_sub, 0.0, font_size, null)) {
                     if (!std.math.isNan(av) && !std.math.isInf(av)) {
                         const s = std.fmt.allocPrint(wctx.alloc, "{s}deg", .{wpFmtNum6(wctx.alloc, av)}) catch sub;
-                        out.appendSlice(wctx.alloc, s) catch return raw_val;
+                        out.appendSlice(s) catch return raw_val;
                     } else {
-                        out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                        out.appendSlice(sub) catch return raw_val;
                     }
                 } else {
-                    out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                    out.appendSlice(sub) catch return raw_val;
                 }
             } else if (!has_len && has_pct) {
                 if (lv := wpEvalCssLengthExpr(wctx, sub, 100.0, font_size, null)) {
                     if (!std.math.isNan(lv) && !std.math.isInf(lv)) {
                         const s = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, lv)}) catch sub;
-                        out.appendSlice(wctx.alloc, s) catch return raw_val;
+                        out.appendSlice(s) catch return raw_val;
                     } else {
-                        out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                        out.appendSlice(sub) catch return raw_val;
                     }
                 } else {
-                    out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                    out.appendSlice(sub) catch return raw_val;
                 }
             } else {
                 if (lv := wpEvalCssLengthExpr(wctx, sub, 0.0, font_size, null)) {
@@ -2911,21 +2909,21 @@ fn wpEvalCssMathInValue(wctx: WpCtx, font_size: f64, raw_val: []const u8): []con
                             (std.fmt.allocPrint(wctx.alloc, "{s}px", .{wpFmtNum6(wctx.alloc, lv)}) catch sub)
                         else
                             wpFmtNum6(wctx.alloc, lv);
-                        out.appendSlice(wctx.alloc, s) catch return raw_val;
+                        out.appendSlice(s) catch return raw_val;
                     } else {
-                        out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                        out.appendSlice(sub) catch return raw_val;
                     }
                 } else {
-                    out.appendSlice(wctx.alloc, sub) catch return raw_val;
+                    out.appendSlice(sub) catch return raw_val;
                 }
             }
             pos = i;
         } else {
-            out.appendSlice(wctx.alloc, raw_val[pos..]) catch return raw_val;
+            out.appendSlice(raw_val[pos..]) catch return raw_val;
             break;
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpFmtMat6(alloc: std.mem.Allocator, arr: [6]f64): []const u8 {
@@ -3020,8 +3018,8 @@ fn wpApplySiblingFunctions(wctx: WpCtx) {
     defer JS_FreeValue(wctx.ctx, next_fn);
     if (!JS_IsFunction(wctx.ctx, next_fn)) return;
 
-    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
-    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_k = ManagedVec<[]const u8>.init(wctx.alloc);
+    let updates_v = ManagedVec<[]const u8>.init(wctx.alloc);
     while (true) {
         const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
         if (jsIsException(step)) {
@@ -3046,8 +3044,8 @@ fn wpApplySiblingFunctions(wctx: WpCtx) {
                 const key = wpJsToStr(wctx, j_k);
                 let nv = wpReplaceSiblingCalls(wctx.alloc, raw_v, si, sc);
                 nv = wpSimplifySibCalc(wctx.alloc, nv);
-                updates_k.append(wctx.alloc, key) catch break;
-                updates_v.append(wctx.alloc, nv) catch break;
+                updates_k.push(key) catch break;
+                updates_v.push(nv) catch break;
             }
         }
     }
@@ -3198,7 +3196,7 @@ fn wpGetCbH(wctx: WpCtx, st: *WpState, parent_el: JSValue): f64 {
 }
 
 fn wpReplacePctDiv100(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const prev_ok = (i == 0) || (!wpIsAlpha(s[i - 1]) && !wpIsDigit(s[i - 1]) && s[i - 1] != '.');
@@ -3206,16 +3204,16 @@ fn wpReplacePctDiv100(alloc: std.mem.Allocator, s: []const u8): []const u8 {
             if (p := wpParseNumWithUnitAt(s, i)) {
                 if (std.mem.eql(u8, p.unit, "%")) {
                     const num_s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 100.0}) catch "0";
-                    out.appendSlice(alloc, num_s) catch return s;
+                    out.appendSlice(num_s) catch return s;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wpLookupRegisteredProp(wctx: WpCtx, reg_map: JSValue, prop: []const u8): JSValue {
@@ -3315,8 +3313,8 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
     const canon_fn = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_canonicalizeRegisteredPropVal");
     defer JS_FreeValue(wctx.ctx, canon_fn);
 
-    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
-    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_k = ManagedVec<[]const u8>.init(wctx.alloc);
+    let updates_v = ManagedVec<[]const u8>.init(wctx.alloc);
     while (true) {
         const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
         if (jsIsException(step)) {
@@ -3358,8 +3356,8 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
                 if (!std.math.isNan(tv) && !std.math.isInf(tv)) {
                     const nv = std.fmt.allocPrint(wctx.alloc, "{s}s", .{wpFmtNum6(wctx.alloc, tv)}) catch raw_v;
                     if (!std.mem.eql(u8, nv, raw_v)) {
-                        updates_k.append(wctx.alloc, key) catch break;
-                        updates_v.append(wctx.alloc, nv) catch break;
+                        updates_k.push(key) catch break;
+                        updates_v.push(nv) catch break;
                     }
                 }
             }
@@ -3369,16 +3367,16 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
                 if (!std.math.isNan(rv) && !std.math.isInf(rv)) {
                     const nv = std.fmt.allocPrint(wctx.alloc, "{s}dppx", .{wpFmtNum6(wctx.alloc, rv)}) catch raw_v;
                     if (!std.mem.eql(u8, nv, raw_v)) {
-                        updates_k.append(wctx.alloc, key) catch break;
-                        updates_v.append(wctx.alloc, nv) catch break;
+                        updates_k.push(key) catch break;
+                        updates_v.push(nv) catch break;
                     }
                 }
             }
         } else if (std.mem.eql(u8, syn, "<color>") && wpStartsWithIgnoreCase(raw_v, "color(srgb ")) {
             if (nv := wpEvalColorSrgbCalc(wctx, raw_v, font_size)) {
                 if (!std.mem.eql(u8, nv, raw_v)) {
-                    updates_k.append(wctx.alloc, key) catch break;
-                    updates_v.append(wctx.alloc, nv) catch break;
+                    updates_k.push(key) catch break;
+                    updates_v.push(nv) catch break;
                 }
             }
         } else if (JS_IsFunction(wctx.ctx, canon_fn)) {
@@ -3393,8 +3391,8 @@ fn wpEvalRegisteredCustomProps(wctx: WpCtx, font_size: f64) {
                 if (cr.tag == JS_TAG_STRING) {
                     const nv = wpJsToStr(wctx, cr);
                     if (nv.len > 0 && !std.mem.eql(u8, nv, raw_v)) {
-                        updates_k.append(wctx.alloc, key) catch break;
-                        updates_v.append(wctx.alloc, nv) catch break;
+                        updates_k.push(key) catch break;
+                        updates_v.push(nv) catch break;
                     }
                 }
             } else {
@@ -3430,7 +3428,7 @@ fn wpResolveInheritInStr(wctx: WpCtx, el: JSValue, raw: []const u8, depth: i32):
     }
     defer JS_FreeValue(wctx.ctx, parent_map);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const prev_ok = (i == 0) || (!wpIsAlpha(raw[i - 1]) && !wpIsDigit(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
@@ -3453,21 +3451,21 @@ fn wpResolveInheritInStr(wctx: WpCtx, el: JSValue, raw: []const u8, depth: i32):
                         const pvt = wpTrim(pv);
                         if (pvt.len > 0) {
                             const rv = wpResolveInheritInStr(wctx, parent_el, pvt, depth + 1);
-                            out.appendSlice(wctx.alloc, rv) catch return raw;
+                            out.appendSlice(rv) catch return raw;
                             found_parent = true;
                         }
                     }
                 }
                 if (!found_parent) {
                     if (fb := fallback_opt) {
-                        out.appendSlice(wctx.alloc, wpResolveInheritInStr(wctx, el, fb, depth + 1)) catch return raw;
+                        out.appendSlice(wpResolveInheritInStr(wctx, el, fb, depth + 1)) catch return raw;
                     }
                 }
                 i = j;
                 continue;
             }
         }
-        out.append(wctx.alloc, raw[i]) catch return raw;
+        out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
     return wpTrim(out.items);
@@ -3575,7 +3573,7 @@ fn wpHasRandomItemCall(s: []const u8): bool {
 
 fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const u8)? {
     if (depth > 8 || !wpHasRandomItemCall(raw)) return raw;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const prev_ok = (i == 0) || (!wpIsAlpha(raw[i - 1]) && !wpIsDigit(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
@@ -3621,13 +3619,13 @@ fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const 
                     }
                     const sub = wpResolveRandomItemInStr(wctx, chosen, depth + 1) ?? return null;
                     if (wpContainsIgnoreCase(sub, "var(")) return null;
-                    out.appendSlice(wctx.alloc, sub) catch return raw;
+                    out.appendSlice(sub) catch return raw;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(wctx.alloc, raw[i]) catch return raw;
+        out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
     return wpTrim(out.items);
@@ -3647,9 +3645,9 @@ fn wpApplyRandomItemFunctions(wctx: WpCtx) {
     defer JS_FreeValue(wctx.ctx, next_fn);
     if (!JS_IsFunction(wctx.ctx, next_fn)) return;
 
-    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
-    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
-    let deletes_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_k = ManagedVec<[]const u8>.init(wctx.alloc);
+    let updates_v = ManagedVec<[]const u8>.init(wctx.alloc);
+    let deletes_k = ManagedVec<[]const u8>.init(wctx.alloc);
     while (true) {
         const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
         if (jsIsException(step)) {
@@ -3674,10 +3672,10 @@ fn wpApplyRandomItemFunctions(wctx: WpCtx) {
                 const key = wpJsToStr(wctx, j_k);
                 if (std.mem.startsWith(u8, key, "--")) continue;
                 if (nv := wpResolveRandomItemInStr(wctx, raw_v, 0)) {
-                    updates_k.append(wctx.alloc, key) catch break;
-                    updates_v.append(wctx.alloc, nv) catch break;
+                    updates_k.push(key) catch break;
+                    updates_v.push(nv) catch break;
                 } else {
-                    deletes_k.append(wctx.alloc, key) catch break;
+                    deletes_k.push(key) catch break;
                 }
             }
         }
@@ -3728,8 +3726,8 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
     defer JS_FreeValue(wctx.ctx, next_fn);
     if (!JS_IsFunction(wctx.ctx, next_fn)) return;
 
-    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
-    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_k = ManagedVec<[]const u8>.init(wctx.alloc);
+    let updates_v = ManagedVec<[]const u8>.init(wctx.alloc);
     while (true) {
         const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
         if (jsIsException(step)) {
@@ -3755,8 +3753,8 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
                 let nv = wpResolveInheritInStr(wctx, wctx.element, raw_v, 0);
                 if (if_res := wpEvalSimpleCssIf(wctx, nv)) nv = if_res;
                 nv = wpSimplifySibCalc(wctx.alloc, nv);
-                updates_k.append(wctx.alloc, key) catch break;
-                updates_v.append(wctx.alloc, nv) catch break;
+                updates_k.push(key) catch break;
+                updates_v.push(nv) catch break;
             }
         }
     }
@@ -4515,12 +4513,12 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             } else if (!has_size && !has_inline_size && has_layout && has_style && has_paint) {
                 wpMapSet(wctx.ctx, wctx.computed_map, "contain", "content");
             } else {
-                let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-                if (has_size) parts.append(wctx.alloc, "size") catch return true
-                else if (has_inline_size) parts.append(wctx.alloc, "inline-size") catch return true;
-                if (has_layout) parts.append(wctx.alloc, "layout") catch return true;
-                if (has_style) parts.append(wctx.alloc, "style") catch return true;
-                if (has_paint) parts.append(wctx.alloc, "paint") catch return true;
+                let parts = ManagedVec<[]const u8>.init(wctx.alloc);
+                if (has_size) parts.push("size") catch return true
+                else if (has_inline_size) parts.push("inline-size") catch return true;
+                if (has_layout) parts.push("layout") catch return true;
+                if (has_style) parts.push("style") catch return true;
+                if (has_paint) parts.push("paint") catch return true;
                 wpMapSet(wctx.ctx, wctx.computed_map, "contain", if (parts.items.len > 0) wpJoin(wctx.alloc, parts.items, " ") else "none");
             }
         }
@@ -4775,16 +4773,16 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     }
     if (wpMapHas(wctx.ctx, wctx.computed_map, "border-spacing")) {
         const bsp = wpSplitTopLevelWs(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "border-spacing")));
-        let out_bsp: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_bsp = ManagedVec<[]const u8>.init(wctx.alloc);
         let bsi: usize = 0;
         while (bsi < bsp.len) : (bsi += 1) {
             if (px := wpEvalCssLengthExpr(wctx, bsp[bsi], null, font_size, null)) {
                 if (!std.math.isNan(px) && !std.math.isInf(px)) {
-                    out_bsp.append(wctx.alloc, wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px)) catch break;
+                    out_bsp.push(wpFormatCssPx(wctx, if (px < 0.0) 0.0 else px)) catch break;
                     continue;
                 }
             }
-            out_bsp.append(wctx.alloc, bsp[bsi]) catch break;
+            out_bsp.push(bsp[bsi]) catch break;
         }
         if (out_bsp.items.len == 2 && std.mem.eql(u8, out_bsp.items[0], out_bsp.items[1])) {
             * = out_bsp.pop();
@@ -5190,7 +5188,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             std.mem.eql(u8, disp, "table-cell");
         if (!is_table_internal) {
             if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
-                const pa_anc = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "normal");
+                const pa_anc = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "auto");
                 const has_valid_anc = pa_anc.len > 2 && pa_anc[0] == '-' && pa_anc[1] == '-';
                 if (has_valid_anc) {
                     const pa_area = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-area") ?? "none"));
@@ -5548,10 +5546,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 else if (tf_val[k] == ')' && td > 0) td -= 1;
             }
             if (td > 0) {
-                let buf: std.ArrayListUnmanaged(u8) = .empty;
-                buf.appendSlice(wctx.alloc, tf_val) catch return true;
+                let buf = OwnedBytes.init(wctx.alloc);
+                buf.appendSlice(tf_val) catch return true;
                 let p: i32 = 0;
-                while (p < td) : (p += 1) buf.append(wctx.alloc, ')') catch break;
+                while (p < td) : (p += 1) buf.appendByte(')') catch break;
                 tf_val = buf.items;
             }
         }
@@ -5735,10 +5733,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             ti_len = wpResolveMathArgsKeepingPct(wctx, ti_len, font_size);
         }
         if (ti_len.len > 0) {
-            let out: std.ArrayListUnmanaged(u8) = .empty;
-            out.appendSlice(wctx.alloc, ti_len) catch return true;
-            if (has_hang) out.appendSlice(wctx.alloc, " hanging") catch return true;
-            if (has_each) out.appendSlice(wctx.alloc, " each-line") catch return true;
+            let out = OwnedBytes.init(wctx.alloc);
+            out.appendSlice(ti_len) catch return true;
+            if (has_hang) out.appendSlice(" hanging") catch return true;
+            if (has_each) out.appendSlice(" each-line") catch return true;
             wpMapSet(wctx.ctx, wctx.computed_map, "text-indent", out.items);
         }
     }
@@ -5838,7 +5836,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             if (ptr != null) {
                 defer JS_FreeCString(ctx, ptr);
                 const slice = unsafe { ptr.?[0..len] };
-                norm_pseudo = alloc.dupe(u8, slice) catch "";
+                norm_pseudo = unsafe { alloc.dupe(u8, slice) } catch "";
             } else {
                 wpClearEx(ctx);
             }
@@ -5879,7 +5877,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         wpClearEx(ctx);
         return jsUndefined();
     }
-    const grad_raw = alloc.dupe(u8, unsafe { g_ptr.?[0..g_len] }) catch "";
+    const grad_raw = unsafe { alloc.dupe(u8, g_ptr.?[0..g_len]) } catch "";
     JS_FreeCString(ctx, g_ptr);
 
     let font_size: f64 = 16.0;

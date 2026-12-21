@@ -13,6 +13,7 @@ import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { TaffyLayoutBridge } from "../layout/taffy_bridge.cp";
 import { SemanticTree } from "../ax/semantic_tree.cp";
 import { htmlToMarkdownDefault } from "cap:markdown/html2md";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     LayoutPolicy,
     DumpFormat,
@@ -80,18 +81,18 @@ pub struct PageActor {
 
         let sheet = StyleSheet.parse("", _.viewport_width, false);
         const node_count = @max(@as(usize, 1), _.doc.nodeCount());
-        let styles = _.allocator.alloc(ComputedStyle, node_count)?;
-        defer _.allocator.free(styles);
+        let styles = ManagedVec<ComputedStyle>.init(_.allocator);
+        styles.reserve(node_count)?;
 
         let si: usize = 0;
-        while (si < styles.len) : (si += 1) {
-            styles[si] = ComputedStyle{};
+        while (si < node_count) : (si += 1) {
+            styles.push(ComputedStyle{})?;
         }
-        Cascade.computeStyles(&_.doc, &sheet, styles[0.._.doc.nodeCount()], 16.0);
+        Cascade.computeStyles(&_.doc, &sheet, styles.items[0.._.doc.nodeCount()], 16.0);
 
         _.fence.layout_gen += 1;
         const bridge = TaffyLayoutBridge.init(_.allocator);
-        const snap = bridge.computeSnapshot(&_.doc, styles[0.._.doc.nodeCount()], _.viewport_width, _.viewport_height, _.fence)?;
+        const snap = bridge.computeSnapshot(&_.doc, styles.items[0.._.doc.nodeCount()], _.viewport_width, _.viewport_height, _.fence)?;
         _.frozen_layout = snap;
     }
 
@@ -113,9 +114,11 @@ pub struct PageActor {
         }
         if (fmt == DumpFormat.html) {
             const raw = _.doc.getInnerHtml(1)?;
-            return out_alloc.dupe(u8, raw);
+            let owned = OwnedBytes.fromSlice(out_alloc, raw)?;
+            return owned.toOwnedSlice();
         }
-        return out_alloc.dupe(u8, "");
+        let empty = OwnedBytes.init(out_alloc);
+        return empty.toOwnedSlice();
     }
 
     /// Execute a typed Beam Actor PageCommand and return a zero-copy PageReply.

@@ -4,6 +4,7 @@
 //  ALIGN_FAST_PROPS, getComputedStyle, and global/window/globalThis registration).
 // Sunk from src/js/shim/window.js (lines 9755..11055, 11723..11731).
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -236,7 +237,7 @@ fn gcsToLowerAscii(c: u8): u8 {
 }
 
 fn gcsToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = gcsToLowerAscii(s[i]);
@@ -249,8 +250,8 @@ fn gcsToKebabAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     for (c of s) {
         if (c >= 'A' && c <= 'Z') extra += 1;
     }
-    if (extra == 0) return alloc.dupe(u8, s) catch "";
-    let out = alloc.alloc(u8, s.len + extra) catch return "";
+    if (extra == 0) return unsafe { alloc.dupe(u8, s) } catch "";
+    let out = unsafe { alloc.alloc(u8, s.len + extra) } catch return "";
     let j: usize = 0;
     for (c of s) {
         if (c >= 'A' && c <= 'Z') {
@@ -365,18 +366,18 @@ fn gcsHasWordCI(s: []const u8, word: []const u8): bool {
 }
 
 fn gcsSplitTopLevelWs(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let cur = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const ch = str[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < str.len) {
                 i += 1;
-                cur.append(alloc, str[i]) catch {};
+                cur.appendByte(str[i]) catch {};
             } else if (ch == quote) {
                 quote = 0;
             }
@@ -384,60 +385,60 @@ fn gcsSplitTopLevelWs(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
         }
         if (ch == '\'' || ch == '"') {
             quote = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (ch == '(') {
             depth += 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (ch == ')') {
             if (depth > 0) depth -= 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (depth == 0 && gcsIsWs(ch)) {
             if (cur.items.len > 0) {
-                const s = alloc.dupe(u8, cur.items) catch "";
-                parts.append(alloc, s) catch {};
-                cur.items.len = 0;
+                const s = unsafe { alloc.dupe(u8, cur.items) } catch "";
+                parts.push(s) catch {};
+                cur.clearRetainingCapacity();
             }
             continue;
         }
-        cur.append(alloc, ch) catch {};
+        cur.appendByte(ch) catch {};
     }
     if (cur.items.len > 0) {
-        const s = alloc.dupe(u8, cur.items) catch "";
-        parts.append(alloc, s) catch {};
+        const s = unsafe { alloc.dupe(u8, cur.items) } catch "";
+        parts.push(s) catch {};
     }
-    return parts.toOwnedSlice(alloc) catch [];
+    return parts.toOwnedSlice() catch [];
 }
 
 fn gcsSplitWs(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     while (i < str.len) {
         while (i < str.len && gcsIsWs(str[i])) : (i += 1) {}
         if (i >= str.len) break;
         const start = i;
         while (i < str.len && !gcsIsWs(str[i])) : (i += 1) {}
-        parts.append(alloc, str[start..i]) catch {};
+        parts.push(str[start..i]) catch {};
     }
-    return parts.toOwnedSlice(alloc) catch [];
+    return parts.toOwnedSlice() catch [];
 }
 
 fn gcsSplitCommaTrim(alloc: std.mem.Allocator, str: []const u8): [][]const u8 {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let i: usize = 0;
     while (i <= str.len) : (i += 1) {
         if (i == str.len || str[i] == ',') {
-            parts.append(alloc, gcsTrim(str[start..i])) catch {};
+            parts.push(gcsTrim(str[start..i])) catch {};
             start = i + 1;
         }
     }
-    return parts.toOwnedSlice(alloc) catch [];
+    return parts.toOwnedSlice() catch [];
 }
 
 // =========================================================================
@@ -467,7 +468,7 @@ fn gcsToStr(ctx_raw: *JSContext!, alloc: std.mem.Allocator, val: JSValue): []con
     }
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, slice) catch "";
+    return unsafe { alloc.dupe(u8, slice) } catch "";
 }
 
 fn gcsToStrOpt(ctx_raw: *JSContext!, alloc: std.mem.Allocator, val: JSValue): ([]const u8)? {
@@ -481,7 +482,7 @@ fn gcsToStrOpt(ctx_raw: *JSContext!, alloc: std.mem.Allocator, val: JSValue): ([
     }
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, slice) catch null;
+    return unsafe { alloc.dupe(u8, slice) } catch null;
 }
 
 fn gcsGetStrProp(ctx_raw: *JSContext!, alloc: std.mem.Allocator, obj: JSValue, name: [*c]const u8): []const u8 {
@@ -498,7 +499,7 @@ fn gcsGetStrProp(ctx_raw: *JSContext!, alloc: std.mem.Allocator, obj: JSValue, n
     }
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, slice) catch "";
+    return unsafe { alloc.dupe(u8, slice) } catch "";
 }
 
 fn gcsGetNumProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8): f64 {
@@ -548,7 +549,7 @@ fn gcsGetAttrStr(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue, at
     }
     defer JS_FreeCString(ctx, sptr);
     const sslice = unsafe { sptr.?[0..slen] };
-    return alloc.dupe(u8, sslice) catch "";
+    return unsafe { alloc.dupe(u8, sslice) } catch "";
 }
 
 fn gcsHasAttr(ctx: *JSContext, el: JSValue, attr_name: []const u8): bool {
@@ -730,7 +731,7 @@ fn gcsMapGetOpt(ctx_raw: *JSContext!, alloc: std.mem.Allocator, map_obj: JSValue
     }
     defer JS_FreeCString(ctx, sptr);
     const sslice = unsafe { sptr.?[0..slen] };
-    return alloc.dupe(u8, sslice) catch null;
+    return unsafe { alloc.dupe(u8, sslice) } catch null;
 }
 
 fn gcsMapGetDef(ctx_raw: *JSContext!, alloc: std.mem.Allocator, map_obj: JSValue, key: []const u8, def_val: []const u8): []const u8 {
@@ -927,7 +928,7 @@ fn gcsFormatCssPx(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JS
     }
     defer JS_FreeCString(ctx, sptr);
     const sslice = unsafe { sptr.?[0..slen] };
-    return alloc.dupe(u8, sslice) catch "0px";
+    return unsafe { alloc.dupe(u8, sslice) } catch "0px";
 }
 
 fn gcsComputeUsedWidthPx(ctx: *JSContext, global_obj: JSValue, el: JSValue, fallback: f64): f64 {
@@ -1027,12 +1028,12 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
     if (raw == null) return;
     const st: *GcsState! = unsafe { @ptrCast(@alignCast(raw.?)) };
     if (st.normalized_pseudo.len > 0) {
-        std.heap.c_allocator.free(st.normalized_pseudo);
+        unsafe { std.heap.c_allocator.free(st.normalized_pseudo); }
     }
     if (st.last_style_attr.len > 0) {
-        std.heap.c_allocator.free(st.last_style_attr);
+        unsafe { std.heap.c_allocator.free(st.last_style_attr); }
     }
-    std.heap.c_allocator.destroy(st);
+    unsafe { std.heap.c_allocator.destroy(st); }
 }
 
 fn gcsGetNativeState(state_obj: JSValue): (*GcsState!)? {
@@ -1044,11 +1045,11 @@ fn gcsGetNativeState(state_obj: JSValue): (*GcsState!)? {
 
 fn gcsReplaceOwnedStr(dst: *[]const u8, new_s: []const u8) {
     if (dst.*.len > 0) {
-        std.heap.c_allocator.free(dst.*);
+        unsafe { std.heap.c_allocator.free(dst.*); }
         dst.* = "";
     }
     if (new_s.len > 0) {
-        dst.* = std.heap.c_allocator.dupe(u8, new_s) catch "";
+        dst.* = unsafe { std.heap.c_allocator.dupe(u8, new_s) } catch "";
     }
 }
 
@@ -1773,11 +1774,11 @@ fn gcsTryNativeComputedProp(
          std.mem.eql(u8, kebab_prop, "min-block-size") || std.mem.eql(u8, kebab_prop, "min-inline-size") ||
          std.mem.eql(u8, kebab_prop, "z-index")) &&
         std.mem.eql(u8, res, "auto")) {
-        alloc.free(res);
+        unsafe { alloc.free(res); }
         return null;
     }
     if (std.mem.eql(u8, kebab_prop, "rotate") && std.mem.eql(u8, res, "none")) {
-        alloc.free(res);
+        unsafe { alloc.free(res); }
         return null;
     }
 
@@ -1797,7 +1798,7 @@ fn gcsTryNativeComputedProp(
     if (std.mem.eql(u8, kebab_prop, "padding-left")) {
         const tag_pl = gcsGetStrProp(ctx, alloc, element, "tagName");
         if (gcsEqlCI(tag_pl, "permission") || gcsEqlCI(tag_pl, "usermedia") || gcsEqlCI(tag_pl, "geolocation") || gcsEqlCI(tag_pl, "install")) {
-            alloc.free(res);
+            unsafe { alloc.free(res); }
             return null;
         }
     }
@@ -2191,7 +2192,7 @@ fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
     if (t.len >= 4 && gcsEqlCI(t[0..4], "span") && (t.len == 4 || gcsIsWs(t[4]))) {
         const rest = gcsTrim(t[4..]);
         const toks = gcsSplitWs(std.heap.c_allocator, rest);
-        defer std.heap.c_allocator.free(toks);
+        defer unsafe { std.heap.c_allocator.free(toks); }
         for (tk of toks) {
             if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
                 if (n > 0) return GcsSubgridPlacementTok{ is_span: true, has_int: true, val: n };
@@ -2200,7 +2201,7 @@ fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
         return GcsSubgridPlacementTok{ is_span: true, has_int: false, val: 1 };
     }
     const toks = gcsSplitWs(std.heap.c_allocator, t);
-    defer std.heap.c_allocator.free(toks);
+    defer unsafe { std.heap.c_allocator.free(toks); }
     for (tk of toks) {
         if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
             if (n != 0) return GcsSubgridPlacementTok{ is_span: false, has_int: true, val: n };
@@ -2224,19 +2225,19 @@ fn gcsComputeSubgridSpan(start_str: []const u8, end_str: []const u8): usize {
 fn gcsNormalizeSubgridLineGroup(alloc: std.mem.Allocator, inner: []const u8): []const u8 {
     const toks = gcsSplitWs(alloc, inner);
     if (toks.len == 0) return "[]";
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    * = out.append(alloc, '[') catch {};
+    let out = OwnedBytes.init(alloc);
+    * = out.appendByte('[') catch {};
     let idx: usize = 0;
     for (tk of toks) {
-        if (idx > 0) * = out.append(alloc, ' ') catch {};
-        * = out.appendSlice(alloc, tk) catch {};
+        if (idx > 0) * = out.appendByte(' ') catch {};
+        * = out.appendSlice(tk) catch {};
         idx += 1;
     }
-    * = out.append(alloc, ']') catch {};
-    return out.items;
+    * = out.appendByte(']') catch {};
+    return out.toOwnedSlice() catch "[]";
 }
 
-fn gcsAppendSubgridBracketGroups(alloc: std.mem.Allocator, src: []const u8, dst: *std.ArrayListUnmanaged([]const u8)) {
+fn gcsAppendSubgridBracketGroups(alloc: std.mem.Allocator, src: []const u8, dst: *ManagedVec<[]const u8>) {
     let i: usize = 0;
     while (i < src.len) {
         while (i < src.len && gcsIsWs(src[i])) : (i += 1) {}
@@ -2246,7 +2247,7 @@ fn gcsAppendSubgridBracketGroups(alloc: std.mem.Allocator, src: []const u8, dst:
             let j = start;
             while (j < src.len && src[j] != ']') : (j += 1) {}
             const norm = gcsNormalizeSubgridLineGroup(alloc, src[start..j]);
-            * = dst.append(alloc, norm) catch {};
+            * = dst.push(norm) catch {};
             i = if (j < src.len) j + 1 else src.len;
         } else {
             i += 1;
@@ -2259,9 +2260,9 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
     const t = gcsTrim(raw_val);
     const rest = if (t.len > 7) gcsTrim(t[7..]) else "";
 
-    let before_auto: std.ArrayListUnmanaged([]const u8) = .empty;
-    let auto_pattern: std.ArrayListUnmanaged([]const u8) = .empty;
-    let after_auto: std.ArrayListUnmanaged([]const u8) = .empty;
+    let before_auto = ManagedVec<[]const u8>.init(alloc);
+    let auto_pattern = ManagedVec<[]const u8>.init(alloc);
+    let after_auto = ManagedVec<[]const u8>.init(alloc);
     let has_auto_fill = false;
 
     let i: usize = 0;
@@ -2274,9 +2275,9 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
             while (j < rest.len && rest[j] != ']') : (j += 1) {}
             const norm = gcsNormalizeSubgridLineGroup(alloc, rest[start..j]);
             if (has_auto_fill) {
-                * = after_auto.append(alloc, norm) catch {};
+                * = after_auto.push(norm) catch {};
             } else {
-                * = before_auto.append(alloc, norm) catch {};
+                * = before_auto.push(norm) catch {};
             }
             i = if (j < rest.len) j + 1 else rest.len;
         } else if (i + 7 <= rest.len && gcsEqlCI(rest[i .. i + 7], "repeat(")) {
@@ -2295,12 +2296,12 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
             if (comma := std.mem.indexOfScalar(u8, args, ',')) {
                 const cnt_str = gcsTrim(args[0..comma]);
                 const body_str = gcsTrim(args[comma + 1 ..]);
-                let body_groups: std.ArrayListUnmanaged([]const u8) = .empty;
+                let body_groups = ManagedVec<[]const u8>.init(alloc);
                 gcsAppendSubgridBracketGroups(alloc, body_str, *body_groups);
                 if (gcsEqlCI(cnt_str, "auto-fill")) {
                     has_auto_fill = true;
                     for (bg of body_groups.items) {
-                        * = auto_pattern.append(alloc, bg) catch {};
+                        * = auto_pattern.push(bg) catch {};
                     }
                 } else if (n := std.fmt.parseInt(usize, cnt_str, 10) catch null) {
                     const cap_n = @min(n, target_lines + 16);
@@ -2308,9 +2309,9 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
                     while (r_i < cap_n) : (r_i += 1) {
                         for (bg of body_groups.items) {
                             if (has_auto_fill) {
-                                * = after_auto.append(alloc, bg) catch {};
+                                * = after_auto.push(bg) catch {};
                             } else {
-                                * = before_auto.append(alloc, bg) catch {};
+                                * = before_auto.push(bg) catch {};
                             }
                         }
                     }
@@ -2322,29 +2323,29 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
         }
     }
 
-    let lines: std.ArrayListUnmanaged([]const u8) = .empty;
+    let lines = ManagedVec<[]const u8>.init(alloc);
     if (!has_auto_fill) {
         for (bg of before_auto.items) {
             if (lines.items.len >= target_lines) break;
-            * = lines.append(alloc, bg) catch {};
+            * = lines.push(bg) catch {};
         }
         while (lines.items.len < target_lines) {
-            * = lines.append(alloc, "[]") catch {};
+            * = lines.push("[]") catch {};
         }
     } else {
         const fixed_len = before_auto.items.len + after_auto.items.len;
         if (fixed_len >= target_lines) {
             for (bg of before_auto.items) {
                 if (lines.items.len >= target_lines) break;
-                * = lines.append(alloc, bg) catch {};
+                * = lines.push(bg) catch {};
             }
             for (bg of after_auto.items) {
                 if (lines.items.len >= target_lines) break;
-                * = lines.append(alloc, bg) catch {};
+                * = lines.push(bg) catch {};
             }
         } else {
             for (bg of before_auto.items) {
-                * = lines.append(alloc, bg) catch {};
+                * = lines.push(bg) catch {};
             }
             const rem = target_lines - fixed_len;
             if (auto_pattern.items.len > 0) {
@@ -2352,27 +2353,27 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
                 let r_i: usize = 0;
                 while (r_i < reps) : (r_i += 1) {
                     for (bg of auto_pattern.items) {
-                        * = lines.append(alloc, bg) catch {};
+                        * = lines.push(bg) catch {};
                     }
                 }
             }
             for (bg of after_auto.items) {
                 if (lines.items.len >= target_lines) break;
-                * = lines.append(alloc, bg) catch {};
+                * = lines.push(bg) catch {};
             }
             while (lines.items.len < target_lines) {
-                * = lines.append(alloc, "[]") catch {};
+                * = lines.push("[]") catch {};
             }
         }
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    * = out.appendSlice(alloc, "subgrid") catch {};
+    let out = OwnedBytes.init(alloc);
+    * = out.appendSlice("subgrid") catch {};
     for (ln of lines.items) {
-        * = out.append(alloc, ' ') catch {};
-        * = out.appendSlice(alloc, ln) catch {};
+        * = out.appendByte(' ') catch {};
+        * = out.appendSlice(ln) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch "subgrid";
 }
 
 fn gcsIsVerticalWritingMode(wm: []const u8): bool {
@@ -2528,7 +2529,7 @@ fn gcsResolveUrlBaseHref(
                 if (h.len == 0) h = gcsGetStrProp(ctx, alloc, sn, "href");
                 if (h.len == 0) h = gcsGetAttrStr(ctx, alloc, sn, "href");
                 if (h.len > 0 && !gcsEqlCI(h, "about:blank")) {
-                    sheet_href = alloc.dupe(u8, h) catch "";
+                    sheet_href = unsafe { alloc.dupe(u8, h) } catch "";
                     break;
                 }
             }
@@ -2551,7 +2552,7 @@ fn gcsResolveUrlBaseHref(
                 } else {
                     defer JS_FreeValue(ctx, uo);
                     const abs_h = gcsGetStrProp(ctx, alloc, uo, "href");
-                    if (abs_h.len > 0) return alloc.dupe(u8, abs_h) catch "";
+                    if (abs_h.len > 0) return unsafe { alloc.dupe(u8, abs_h) } catch "";
                 }
             }
         }
@@ -2574,7 +2575,7 @@ fn gcsResolveUrlsDirect(
     const j_base = jsNewString(ctx, base_href);
     defer JS_FreeValue(ctx, j_base);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < css_s.len) {
         if (i + 4 <= css_s.len && gcsStartsWithCI(css_s[i..], "url(") && (i == 0 || !gcsIsIdentChar(css_s[i - 1]))) {
@@ -2629,11 +2630,11 @@ fn gcsResolveUrlsDirect(
                         const abs_h = gcsGetStrProp(ctx, alloc, uo, "href");
                         if (abs_h.len > 0) {
                             const qch: u8 = if (q == '\'') '\'' else '"';
-                            * = out.appendSlice(alloc, "url(") catch {};
-                            * = out.append(alloc, qch) catch {};
-                            * = out.appendSlice(alloc, abs_h) catch {};
-                            * = out.append(alloc, qch) catch {};
-                            * = out.append(alloc, ')') catch {};
+                            * = out.appendSlice("url(") catch {};
+                            * = out.appendByte(qch) catch {};
+                            * = out.appendSlice(abs_h) catch {};
+                            * = out.appendByte(qch) catch {};
+                            * = out.appendByte(')') catch {};
                             i = close_at;
                             continue;
                         }
@@ -2641,10 +2642,11 @@ fn gcsResolveUrlsDirect(
                 }
             }
         }
-        * = out.append(alloc, css_s[i]) catch {};
+        * = out.appendByte(css_s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return css_s;
+    return owned;
 }
 
 fn gcsCanonicalizeUrlWithModifiers(
@@ -2661,19 +2663,19 @@ fn gcsCanonicalizeUrlWithModifiers(
     }
 
     let inner = gcsTrim(t[4 .. t.len - 1]);
+    let unesc = OwnedBytes.init(alloc);
     // Unwrap cssom_norm outer quote wrapper if present: url("\"http://...\" cross-origin(...)")
     if (inner.len >= 4 && inner[0] == '"' && inner[inner.len - 1] == '"') {
         const unwrapped = inner[1 .. inner.len - 1];
         if (unwrapped.len >= 2 && (unwrapped[0] == '"' || unwrapped[0] == '\'' || (unwrapped[0] == '\\' && (unwrapped[1] == '"' || unwrapped[1] == '\'')))) {
-            let unesc: std.ArrayListUnmanaged(u8) = .empty;
             let ui: usize = 0;
             while (ui < unwrapped.len) : (ui += 1) {
                 if (unwrapped[ui] == '\\' && ui + 1 < unwrapped.len && (unwrapped[ui + 1] == '"' || unwrapped[ui + 1] == '\\')) {
                     ui += 1;
                 }
-                unesc.append(alloc, unwrapped[ui]) catch return null;
+                unesc.appendByte(unwrapped[ui]) catch return null;
             }
-            inner = gcsTrim(unesc.items);
+            inner = gcsTrim(unesc.asSlice());
         }
     }
 
@@ -2770,30 +2772,30 @@ fn gcsCanonicalizeUrlWithModifiers(
                 } else {
                     defer JS_FreeValue(ctx, uobj);
                     const href_s = gcsGetStrProp(ctx, alloc, uobj, "href");
-                    if (href_s.len > 0) resolved_url = alloc.dupe(u8, href_s) catch resolved_url;
+                    if (href_s.len > 0) resolved_url = unsafe { alloc.dupe(u8, href_s) } catch resolved_url;
                 }
             }
         }
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(alloc, "url(\"") catch return null;
-    out.appendSlice(alloc, resolved_url) catch return null;
-    out.append(alloc, '"') catch return null;
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice("url(\"") catch return null;
+    out.appendSlice(resolved_url) catch return null;
+    out.appendByte('"') catch return null;
     if (co_mod.len > 0) {
-        out.append(alloc, ' ') catch return null;
-        out.appendSlice(alloc, co_mod) catch return null;
+        out.appendByte(' ') catch return null;
+        out.appendSlice(co_mod) catch return null;
     }
     if (int_mod.len > 0) {
-        out.append(alloc, ' ') catch return null;
-        out.appendSlice(alloc, int_mod) catch return null;
+        out.appendByte(' ') catch return null;
+        out.appendSlice(int_mod) catch return null;
     }
     if (rp_mod.len > 0) {
-        out.append(alloc, ' ') catch return null;
-        out.appendSlice(alloc, rp_mod) catch return null;
+        out.appendByte(' ') catch return null;
+        out.appendSlice(rp_mod) catch return null;
     }
-    out.append(alloc, ')') catch return null;
-    return out.items;
+    out.appendByte(')') catch return null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn gcsBuildLiveComputedMap(
@@ -3143,10 +3145,8 @@ fn gcsBuildLiveComputedMap(
 
     const anim_re_map = gcsNewMap(ctx, global_obj, jsNull());
     defer JS_FreeValue(ctx, anim_re_map);
-    let anim_re_keys = std.ArrayListUnmanaged([]const u8).empty;
-    defer anim_re_keys.deinit(alloc);
-    let anim_re_wrapped = std.ArrayListUnmanaged(bool).empty;
-    defer anim_re_wrapped.deinit(alloc);
+    let anim_re_keys = ManagedVec<[]const u8>.init(alloc);
+    let anim_re_wrapped = ManagedVec<bool>.init(alloc);
     let mki_anim: usize = 0;
     while (mki_anim < mk_len) : (mki_anim += 1) {
         const kv = JS_GetPropertyUint32(ctx, map_keys, u32(mki_anim));
@@ -3158,6 +3158,10 @@ fn gcsBuildLiveComputedMap(
         const mv = mv_opt.?;
         const is_sizing_used = std.mem.eql(u8, ks, "width") || std.mem.eql(u8, ks, "height") ||
             std.mem.eql(u8, ks, "inline-size") || std.mem.eql(u8, ks, "block-size");
+        const is_minmax_sizing = std.mem.eql(u8, ks, "min-width") || std.mem.eql(u8, ks, "max-width") ||
+            std.mem.eql(u8, ks, "min-height") || std.mem.eql(u8, ks, "max-height") ||
+            std.mem.eql(u8, ks, "min-inline-size") || std.mem.eql(u8, ks, "max-inline-size") ||
+            std.mem.eql(u8, ks, "min-block-size") || std.mem.eql(u8, ks, "max-block-size");
         const mv_trim = gcsTrim(mv);
         const is_intrinsic_kw = is_sizing_used &&
             (std.ascii.eqlIgnoreCase(mv_trim, "auto") ||
@@ -3165,7 +3169,7 @@ fn gcsBuildLiveComputedMap(
              std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
              std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
              std.ascii.eqlIgnoreCase(mv_trim, "stretch"));
-        const is_calc_size_used = is_sizing_used && gcsContainsAsciiCI(mv, "calc-size(");
+        const is_calc_size_used = (is_sizing_used || is_minmax_sizing) && gcsContainsAsciiCI(mv, "calc-size(");
         const is_math_or_shape = gcsContainsAsciiCI(mv, "calc(") || gcsContainsAsciiCI(mv, "sibling-") ||
             gcsContainsAsciiCI(mv, "min(") || gcsContainsAsciiCI(mv, "max(") ||
             gcsContainsAsciiCI(mv, "clamp(") ||
@@ -3175,7 +3179,7 @@ fn gcsBuildLiveComputedMap(
         const changed_by_anim = (pv_opt == null) || !std.mem.eql(u8, mv, pv_opt.?);
         const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, ks);
         let non_lazy_sizing = false;
-        if (is_calc_size_used || is_intrinsic_kw) {
+        if (is_sizing_used && (is_calc_size_used || is_intrinsic_kw)) {
             const lazy_prop = if (std.mem.eql(u8, ks, "width")) "_lazyWidth"
                 else if (std.mem.eql(u8, ks, "height")) "_lazyHeight"
                 else if (std.mem.eql(u8, ks, "block-size")) "_lazyBlockSize"
@@ -3189,12 +3193,12 @@ fn gcsBuildLiveComputedMap(
             if (is_intrinsic_kw) {
                 const wrapped = std.fmt.allocPrint(alloc, "calc-size({s}, size)", .{mv_trim}) catch mv;
                 gcsMapSetStr(ctx, anim_re_map, ks, wrapped);
-                * = anim_re_keys.append(alloc, ks) catch {};
-                * = anim_re_wrapped.append(alloc, true) catch {};
+                * = anim_re_keys.push(ks) catch {};
+                * = anim_re_wrapped.push(true) catch {};
             } else {
                 gcsMapSetStr(ctx, anim_re_map, ks, mv);
-                * = anim_re_keys.append(alloc, ks) catch {};
-                * = anim_re_wrapped.append(alloc, false) catch {};
+                * = anim_re_keys.push(ks) catch {};
+                * = anim_re_wrapped.push(false) catch {};
             }
         }
     }
@@ -3383,7 +3387,7 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
         }
         defer JS_FreeValue(ctx, cache_map);
 
-        let c_key_z = alloc.allocSentinel(u8, st.normalized_pseudo.len, 0) catch return jsNull();
+        let c_key_z = unsafe { alloc.allocSentinel(u8, st.normalized_pseudo.len, 0) } catch return jsNull();
         if (c_key_z.len > 0) unsafe { @memcpy(c_key_z[0..st.normalized_pseudo.len], st.normalized_pseudo); }
         let hit_map = jsNull();
         if (gcsIsObj(cache_map) && c_key_z.len >= 0) {
@@ -3704,7 +3708,7 @@ fn gcsCallSerializeShorthand(ctx_raw: *JSContext!, alloc: std.mem.Allocator, glo
     }
     defer JS_FreeCString(ctx, sptr);
     const sslice = unsafe { sptr.?[0..slen] };
-    return alloc.dupe(u8, sslice) catch null;
+    return unsafe { alloc.dupe(u8, sslice) } catch null;
 }
 
 fn gcsIsRangeKeyword(s: []const u8): bool {
@@ -3924,21 +3928,22 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const fsz = gcsMapGetDef(ctx, alloc, cmap, "font-size", "16px");
         const lh = gcsMapGetDef(ctx, alloc, cmap, "line-height", "normal");
         const ff = gcsMapGetDef(ctx, alloc, cmap, "font-family", "sans-serif");
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
-        if (!std.mem.eql(u8, fst, "normal")) { buf.appendSlice(alloc, fst) catch {}; buf.append(alloc, ' ') catch {}; }
-        if (std.mem.eql(u8, fvc, "small-caps")) { buf.appendSlice(alloc, "small-caps ") catch {}; }
-        if (!std.mem.eql(u8, fwt, "400") && !std.mem.eql(u8, fwt, "normal")) { buf.appendSlice(alloc, fwt) catch {}; buf.append(alloc, ' ') catch {}; }
-        if (!std.mem.eql(u8, fwd, "100%") && !std.mem.eql(u8, fwd, "normal")) { buf.appendSlice(alloc, fwd) catch {}; buf.append(alloc, ' ') catch {}; }
+        let buf = OwnedBytes.init(alloc);
+        if (!std.mem.eql(u8, fst, "normal")) { buf.appendSlice(fst) catch {}; buf.appendByte(' ') catch {}; }
+        if (std.mem.eql(u8, fvc, "small-caps")) { buf.appendSlice("small-caps ") catch {}; }
+        if (!std.mem.eql(u8, fwt, "400") && !std.mem.eql(u8, fwt, "normal")) { buf.appendSlice(fwt) catch {}; buf.appendByte(' ') catch {}; }
+        if (!std.mem.eql(u8, fwd, "100%") && !std.mem.eql(u8, fwd, "normal")) { buf.appendSlice(fwd) catch {}; buf.appendByte(' ') catch {}; }
         if (!std.mem.eql(u8, lh, "normal")) {
-            buf.appendSlice(alloc, fsz) catch {};
-            buf.appendSlice(alloc, " / ") catch {};
-            buf.appendSlice(alloc, lh) catch {};
+            buf.appendSlice(fsz) catch {};
+            buf.appendSlice(" / ") catch {};
+            buf.appendSlice(lh) catch {};
         } else {
-            buf.appendSlice(alloc, fsz) catch {};
+            buf.appendSlice(fsz) catch {};
         }
-        buf.append(alloc, ' ') catch {};
-        buf.appendSlice(alloc, ff) catch {};
-        return buf.toOwnedSlice(alloc) catch fsz;
+        buf.appendByte(' ') catch {};
+        buf.appendSlice(ff) catch {};
+        const owned = buf.toOwnedSlice() catch return fsz;
+    return owned;
     }
     if (std.mem.eql(u8, name, "font-variant")) {
         if (res := gcsCallSerializeShorthand(ctx, alloc, global_obj, cmap, "font-variant", 4)) return res;
@@ -3947,30 +3952,30 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const rs_arr = gcsSplitCommaTrim(alloc, gcsMapGetDef(ctx, alloc, cmap, "animation-range-start", "normal"));
         const re_arr = gcsSplitCommaTrim(alloc, gcsMapGetDef(ctx, alloc, cmap, "animation-range-end", "normal"));
         const n = if (rs_arr.len > re_arr.len) rs_arr.len else re_arr.len;
-        let out: std.ArrayListUnmanaged(u8) = .empty;
+        let out = OwnedBytes.init(alloc);
         let i: usize = 0;
         while (i < n) : (i += 1) {
-            if (i > 0) out.appendSlice(alloc, ", ") catch {};
+            if (i > 0) out.appendSlice(", ") catch {};
             const rs = if (rs_arr.len > 0 && rs_arr[i % rs_arr.len].len > 0) rs_arr[i % rs_arr.len] else "normal";
             const re = if (re_arr.len > 0 && re_arr[i % re_arr.len].len > 0) re_arr[i % re_arr.len] else "normal";
             const rs_toks = gcsSplitWs(alloc, rs);
             const re_toks = gcsSplitWs(alloc, re);
             const rs_range = if (rs_toks.len >= 1 && gcsIsRangeKeyword(rs_toks[0])) gcsToLowerAlloc(alloc, rs_toks[0]) else "";
             if (std.mem.eql(u8, rs, "normal") && std.mem.eql(u8, re, "normal")) {
-                out.appendSlice(alloc, "normal") catch {};
+                out.appendSlice("normal") catch {};
             } else if (std.mem.eql(u8, re, "normal") && rs_range.len == 0 && rs_toks.len == 1) {
-                out.appendSlice(alloc, rs) catch {};
+                out.appendSlice(rs) catch {};
             } else if (rs_range.len > 0 && rs_toks.len == 1 &&
                        ((re_toks.len == 1 && gcsEqlCI(re_toks[0], rs_range)) ||
                         (re_toks.len == 2 && gcsEqlCI(re_toks[0], rs_range) && std.mem.eql(u8, re_toks[1], "100%")))) {
-                out.appendSlice(alloc, rs) catch {};
+                out.appendSlice(rs) catch {};
             } else {
-                out.appendSlice(alloc, rs) catch {};
-                out.append(alloc, ' ') catch {};
-                out.appendSlice(alloc, re) catch {};
+                out.appendSlice(rs) catch {};
+                out.appendByte(' ') catch {};
+                out.appendSlice(re) catch {};
             }
         }
-        return out.toOwnedSlice(alloc) catch "normal";
+        return out.toOwnedSlice() catch "normal";
     }
     if (std.mem.eql(u8, name, "text-decoration")) {
         const el_col = gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)");
@@ -3978,15 +3983,15 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const tds = gcsMapGetDef(ctx, alloc, cmap, "text-decoration-style", "solid");
         const tdt = gcsMapGetDef(ctx, alloc, cmap, "text-decoration-thickness", "auto");
         const tdc = gcsMapGetDef(ctx, alloc, cmap, "text-decoration-color", el_col);
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        if (!std.mem.eql(u8, tdl, "none")) out.appendSlice(alloc, tdl) catch {};
-        if (!std.mem.eql(u8, tds, "solid")) { if (out.items.len > 0) out.append(alloc, ' ') catch {}; out.appendSlice(alloc, tds) catch {}; }
-        if (!std.mem.eql(u8, tdt, "auto")) { if (out.items.len > 0) out.append(alloc, ' ') catch {}; out.appendSlice(alloc, tdt) catch {}; }
+        let out = OwnedBytes.init(alloc);
+        if (!std.mem.eql(u8, tdl, "none")) out.appendSlice(tdl) catch {};
+        if (!std.mem.eql(u8, tds, "solid")) { if (out.items.len > 0) out.appendByte(' ') catch {}; out.appendSlice(tds) catch {}; }
+        if (!std.mem.eql(u8, tdt, "auto")) { if (out.items.len > 0) out.appendByte(' ') catch {}; out.appendSlice(tdt) catch {}; }
         if (!std.mem.eql(u8, tdc, "currentcolor") && !std.mem.eql(u8, tdc, el_col)) {
-            if (out.items.len > 0) out.append(alloc, ' ') catch {};
-            out.appendSlice(alloc, tdc) catch {};
+            if (out.items.len > 0) out.appendByte(' ') catch {};
+            out.appendSlice(tdc) catch {};
         }
-        return if (out.items.len > 0) (out.toOwnedSlice(alloc) catch "none") else "none";
+        return if (out.items.len > 0) (out.toOwnedSlice() catch "none") else "none";
     }
     if (std.mem.eql(u8, name, "text-emphasis")) {
         const el_col = gcsMapGetDef(ctx, alloc, cmap, "color", "rgb(0, 0, 0)");
@@ -3999,11 +4004,11 @@ fn gcsGetShorthandComputed(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         const pos = gcsMapGetDef(ctx, alloc, cmap, "list-style-position", "outside");
         const img = gcsMapGetDef(ctx, alloc, cmap, "list-style-image", "none");
         const typ = gcsMapGetDef(ctx, alloc, cmap, "list-style-type", "disc");
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        if (!std.mem.eql(u8, pos, "outside")) out.appendSlice(alloc, pos) catch {};
-        if (!std.mem.eql(u8, img, "none")) { if (out.items.len > 0) out.append(alloc, ' ') catch {}; out.appendSlice(alloc, img) catch {}; }
-        if (!std.mem.eql(u8, typ, "disc")) { if (out.items.len > 0) out.append(alloc, ' ') catch {}; out.appendSlice(alloc, typ) catch {}; }
-        return if (out.items.len > 0) (out.toOwnedSlice(alloc) catch "outside none disc") else "outside none disc";
+        let out = OwnedBytes.init(alloc);
+        if (!std.mem.eql(u8, pos, "outside")) out.appendSlice(pos) catch {};
+        if (!std.mem.eql(u8, img, "none")) { if (out.items.len > 0) out.appendByte(' ') catch {}; out.appendSlice(img) catch {}; }
+        if (!std.mem.eql(u8, typ, "disc")) { if (out.items.len > 0) out.appendByte(' ') catch {}; out.appendSlice(typ) catch {}; }
+        return if (out.items.len > 0) (out.toOwnedSlice() catch "outside none disc") else "outside none disc";
     }
     if (std.mem.eql(u8, name, "column-rule") || std.mem.eql(u8, name, "row-rule") || std.mem.eql(u8, name, "rule")) {
         const w = gcsMapGetDef(ctx, alloc, cmap, std.fmt.allocPrint(alloc, "{s}-width", .{ name }) catch "", "0px");
@@ -4496,7 +4501,7 @@ fn gcsValidateAndNormSvgPaintAttr(
         }
         const ns = gcsToStr(ctx, alloc, nr);
         JS_FreeValue(ctx, nr);
-        if (ns.len > 0) return alloc.dupe(u8, ns) catch t;
+        if (ns.len > 0) return unsafe { alloc.dupe(u8, ns) } catch t;
     }
     return t;
 }
@@ -4562,9 +4567,9 @@ fn gcsCanonicalizeGridLanesDirection(alloc: std.mem.Allocator, raw: []const u8):
 fn gcsSerializeGridLanes(alloc: std.mem.Allocator, r: []const u8, c: []const u8, a: []const u8, d: []const u8): []const u8 {
     const is_row = std.mem.eql(u8, d, "row") || std.mem.startsWith(u8, d, "row ");
     const tracks = if (is_row) r else c;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     if (a.len > 0 && !std.mem.eql(u8, a, "none")) {
-        let cells: std.ArrayListUnmanaged([]const u8) = .empty;
+        let cells = ManagedVec<[]const u8>.init(alloc);
         let i: usize = 0;
         while (i < a.len) {
             while (i < a.len && (a[i] == ' ' || a[i] == '\t' || a[i] == '\n' || a[i] == '\r')) : (i += 1) {}
@@ -4577,32 +4582,33 @@ fn gcsSerializeGridLanes(alloc: std.mem.Allocator, r: []const u8, c: []const u8,
                 const inner = gcsTrim(a[start..i]);
                 if (i < a.len) i += 1;
                 for (cell of gcsSplitWs(alloc, inner)) {
-                    cells.append(alloc, cell) catch {};
+                    cells.push(cell) catch {};
                 }
             } else {
                 i += 1;
             }
         }
         if (cells.items.len > 0) {
-            out.append(alloc, '"') catch {};
+            out.appendByte('"') catch {};
             let idx: usize = 0;
             for (ci of cells.items) {
-                if (idx > 0) out.append(alloc, ' ') catch {};
-                out.appendSlice(alloc, ci) catch {};
+                if (idx > 0) out.appendByte(' ') catch {};
+                out.appendSlice(ci) catch {};
                 idx += 1;
             }
-            out.append(alloc, '"') catch {};
+            out.appendByte('"') catch {};
         }
     }
     if (tracks.len > 0 && !std.mem.eql(u8, tracks, "none")) {
-        if (out.items.len > 0) out.append(alloc, ' ') catch {};
-        out.appendSlice(alloc, tracks) catch {};
+        if (out.items.len > 0) out.appendByte(' ') catch {};
+        out.appendSlice(tracks) catch {};
     }
     if (d.len > 0) {
-        if (out.items.len > 0) out.append(alloc, ' ') catch {};
-        out.appendSlice(alloc, d) catch {};
+        if (out.items.len > 0) out.appendByte(' ') catch {};
+        out.appendSlice(d) catch {};
     }
-    return out.toOwnedSlice(alloc) catch d;
+    const owned = out.toOwnedSlice() catch return d;
+    return owned;
 }
 
 fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue, prop_raw: []const u8): JSValue {
@@ -5368,10 +5374,10 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
     if (jsIsException(state_obj)) return state_obj;
     defer JS_FreeValue(ctx, state_obj);
 
-    let native_st = std.heap.c_allocator.create(GcsState) catch return jsNull();
+    let native_st = unsafe { std.heap.c_allocator.create(GcsState) } catch return jsNull();
     native_st.* = GcsState{
-        normalized_pseudo: if (normalized_pseudo.len > 0) (std.heap.c_allocator.dupe(u8, normalized_pseudo) catch "") else "",
-        last_style_attr: if (last_style_attr.len > 0) (std.heap.c_allocator.dupe(u8, last_style_attr) catch "") else "",
+        normalized_pseudo: if (normalized_pseudo.len > 0) (unsafe { std.heap.c_allocator.dupe(u8, normalized_pseudo) } catch "") else "",
+        last_style_attr: if (last_style_attr.len > 0) (unsafe { std.heap.c_allocator.dupe(u8, last_style_attr) } catch "") else "",
         last_dom_epoch: last_dom_epoch,
         last_cssom_epoch: last_cssom_epoch,
         last_hovered_nid: last_hovered_nid,

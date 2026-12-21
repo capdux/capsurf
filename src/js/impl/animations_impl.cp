@@ -164,19 +164,20 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
     return unsafe { JS_NewStringLen(ctx, @ptrCast(s.ptr), s.len) };
 }
 
+// Opaque string slices stored inside QuickJS animation objects and freed by GC finalizers.
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn freeOptSlice(alloc: std.mem.Allocator, opt: ([]u8)?) {
     if (s := opt) {
-        if (s.len > 0) alloc.free(s);
+        if (s.len > 0) unsafe { alloc.free(s); }
     }
 }
 
 fn dupeStr(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
     if (s.len == 0) return "";
-    const copy = alloc.alloc(u8, s.len) catch return null;
+    const copy = unsafe { alloc.alloc(u8, s.len) } catch return null;
     @memcpy(copy, s);
     return copy;
 }
@@ -195,7 +196,8 @@ fn dupeJsValueToString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, 
     }
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return "";
-    const copy = alloc.alloc(u8, len) catch {
+    // Owned string slice stored in QuickJS opaque object and freed by GC finalizer.
+    const copy = unsafe { alloc.alloc(u8, len) } catch {
         ok.* = false;
         return "";
     };
@@ -561,7 +563,8 @@ struct DocumentTimelineData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_doc_timeline_class_id)) {
         const data = unsafe { @as(*DocumentTimelineData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -593,7 +596,8 @@ struct DocumentTimelineData {
     if (jsIsException(obj)) return jsException();
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DocumentTimelineData) catch {
+    // QuickJS opaque object freed in qjs_doc_timeline_finalizer.
+    let data = unsafe { alloc.create(DocumentTimelineData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -617,7 +621,8 @@ fn createDefaultDocumentTimeline(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_doc_timeline_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DocumentTimelineData) catch {
+    // QuickJS opaque object freed in qjs_doc_timeline_finalizer.
+    let data = unsafe { alloc.create(DocumentTimelineData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -668,7 +673,8 @@ struct KeyframeEffectData {
         freeSlice(alloc, data.fill);
         freeSlice(alloc, data.direction);
         freeSlice(alloc, data.easing);
-        alloc.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -928,7 +934,8 @@ fn normalizeKeyframes(ctx: *JSContext, input: JSValue, alloc: std.mem.Allocator)
                 const src = unsafe { @as(*KeyframeEffectData, @ptrCast(src_ptr)) };
                 const obj = createSubclassInstance(ctx, g_keyframe_effect_class_id, new_target);
                 if (jsIsException(obj)) return jsException();
-                let data = alloc.create(KeyframeEffectData) catch {
+                // QuickJS opaque object freed in qjs_keyframe_effect_finalizer.
+    let data = unsafe { alloc.create(KeyframeEffectData) } catch {
                     JS_FreeValue(ctx, obj);
                     return jsException();
                 };
@@ -1200,7 +1207,8 @@ fn normalizeKeyframes(ctx: *JSContext, input: JSValue, alloc: std.mem.Allocator)
         return jsException();
     }
 
-    let data = alloc.create(KeyframeEffectData) catch {
+    // QuickJS opaque object freed in qjs_keyframe_effect_finalizer.
+    let data = unsafe { alloc.create(KeyframeEffectData) } catch {
         freeOptSlice(alloc, pseudo_str);
         freeSlice(alloc, fill_str); freeSlice(alloc, dir_str); freeSlice(alloc, easing_str); freeSlice(alloc, comp_str); freeSlice(alloc, iter_comp_str);
         JS_FreeValue(ctx, target_val); JS_FreeValue(ctx, norm_kfs);
@@ -1690,7 +1698,8 @@ struct AnimationData {
         freeSlice(alloc, data.id);
         freeSlice(alloc, data.play_state);
         freeSlice(alloc, data.replace_state);
-        alloc.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -1940,7 +1949,8 @@ fn scheduleAnimationFinishTimer(ctx: *JSContext, anim_obj: JSValue, d: *Animatio
     }
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(AnimationData) catch {
+    // QuickJS opaque object freed in qjs_animation_finalizer.
+    let data = unsafe { alloc.create(AnimationData) } catch {
         JS_FreeValue(ctx, tl);
         JS_FreeValue(ctx, ready_p);
         JS_FreeValue(ctx, resolving_ready[0]);
@@ -2460,7 +2470,8 @@ struct AnimationPlaybackEventData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_anim_playback_event_class_id)) {
         const data = unsafe { @as(*AnimationPlaybackEventData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -2499,7 +2510,8 @@ struct AnimationPlaybackEventData {
     }
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(AnimationPlaybackEventData) catch {
+    // QuickJS opaque object freed in qjs_anim_playback_event_finalizer.
+    let data = unsafe { alloc.create(AnimationPlaybackEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -2542,7 +2554,8 @@ struct AnimEventData {
         const alloc = std.heap.c_allocator;
         freeSlice(alloc, data.animation_name);
         freeSlice(alloc, data.pseudo_element);
-        alloc.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -2587,7 +2600,8 @@ struct AnimEventData {
         return jsException();
     }
 
-    let data = alloc.create(AnimEventData) catch {
+    // QuickJS opaque object freed in qjs_anim_event_finalizer.
+    let data = unsafe { alloc.create(AnimEventData) } catch {
         freeSlice(alloc, anim_name);
         freeSlice(alloc, pseudo_el);
         JS_FreeValue(ctx, obj);

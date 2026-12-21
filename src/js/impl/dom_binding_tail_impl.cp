@@ -70,6 +70,8 @@ import {
     webidlThrowTypeError,
 } from "../webidl_runtime.cp";
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 @c {
     "quickjs.h",
     fn JS_NewProxy(ctx: *JSContext, target: JSValue, handler: JSValue): JSValue;
@@ -103,7 +105,7 @@ fn dtlEmptyU8(): []u8 {
 // ============================================================================
 
 fn dtlGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
-    if (idx < argc) return unsafe { argv[idx] };
+    if (idx < argc) return unsafe { argv[idx]; }
     return jsUndefined();
 }
 
@@ -131,7 +133,7 @@ fn dtlIsStr(v: JSValue): bool {
 
 fn dtlSameVal(a: JSValue, b: JSValue): bool {
     if (a.tag != b.tag) return false;
-    return unsafe { a.u.uint64 == b.u.uint64 };
+    return unsafe { a.u.uint64 == b.u.uint64; }
 }
 
 fn dtlClearExc(ctx: *JSContext) {
@@ -156,8 +158,8 @@ fn dtlToOwnedSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u
         return empty[0..0];
     }
     defer JS_FreeCString(ctx, ptr);
-    const s = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, s.len) catch {
+    const s = unsafe { ptr.?[0..len]; }
+    const out = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -311,7 +313,7 @@ fn dtlHasAttr(ctx: *JSContext, el: JSValue, attr: [*c]const u8): bool {
 fn dtlBase64Encode(alloc: std.mem.Allocator, data: []const u8): []u8 {
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const out_len = ((data.len + 2) / 3) * 4;
-    let out = alloc.alloc(u8, out_len) catch {
+    let out = unsafe { alloc.alloc(u8, out_len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -451,7 +453,7 @@ fn dtlAddIsolatedOid(ctx: *JSContext, global: JSValue, oid: JSValue) {
         const id_ptr = JS_ToCStringLen2(ctx, &id_len, id_val, 0);
         if (id_ptr != null) {
             defer JS_FreeCString(ctx, id_ptr);
-            const id_s = unsafe { id_ptr.?[0..id_len] };
+            const id_s = unsafe { id_ptr.?[0..id_len]; }
             if (std.mem.eql(u8, id_s, "global") || std.mem.eql(u8, id_s, "globalThis")) {
                 return JS_DupValue(ctx, global);
             }
@@ -470,18 +472,17 @@ fn dtlAddIsolatedOid(ctx: *JSContext, global: JSValue, oid: JSValue) {
                     const doc = JS_GetPropertyStr(ctx, global, "document");
                     if (dtlIsObj(doc)) {
                         const alloc = std.heap.c_allocator;
-                        let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+                        let stack = ManagedVec<JSValue>.init(alloc);
                         defer {
                             for (it of stack.items) JS_FreeValue(ctx, it);
-                            stack.deinit(alloc);
                         }
-                        stack.append(alloc, doc) catch JS_FreeValue(ctx, doc);
+                        stack.push(doc) catch JS_FreeValue(ctx, doc);
                         while (stack.items.len > 0) {
                             const cur = stack.pop().?;
                             if (dtlGetNid(ctx, cur) == nid) return cur;
                             const sr = JS_GetPropertyStr(ctx, cur, "shadowRoot");
                             if (dtlIsObj(sr)) {
-                                stack.append(alloc, sr) catch JS_FreeValue(ctx, sr);
+                                stack.push(sr) catch JS_FreeValue(ctx, sr);
                             } else {
                                 JS_FreeValue(ctx, sr);
                             }
@@ -494,7 +495,7 @@ fn dtlAddIsolatedOid(ctx: *JSContext, global: JSValue, oid: JSValue) {
                                     while (ci >= 0) : (ci -= 1) {
                                         const child = JS_GetPropertyUint32(ctx, ch, u32(ci));
                                         if (dtlIsObj(child)) {
-                                            stack.append(alloc, child) catch JS_FreeValue(ctx, child);
+                                            stack.push(child) catch JS_FreeValue(ctx, child);
                                         } else {
                                             JS_FreeValue(ctx, child);
                                         }
@@ -519,11 +520,11 @@ fn dtlAddIsolatedOid(ctx: *JSContext, global: JSValue, oid: JSValue) {
                             if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, wc, DTL_GPN_STRING_ENUM) == 0) {
                                 let wi: u32 = 0;
                                 while (wi < plen) : (wi += 1) {
-                                    const atom = unsafe { ptab.?[wi].atom };
+                                    const atom = unsafe { ptab.?[wi].atom; }
                                     let klen: usize = 0;
                                     const kp = JS_AtomToCStringLen(ctx, &klen, atom);
                                     if (kp != null) {
-                                        const ks = unsafe { kp.?[0..klen] };
+                                        const ks = unsafe { kp.?[0..klen]; }
                                         const match_suf = std.mem.endsWith(u8, ks, suffix);
                                         JS_FreeCString(ctx, kp);
                                         if (match_suf) {
@@ -549,11 +550,11 @@ fn dtlAddIsolatedOid(ctx: *JSContext, global: JSValue, oid: JSValue) {
                             if (JS_GetOwnPropertyNames(ctx, &ptab2, &plen2, wwc, DTL_GPN_STRING_ENUM) == 0) {
                                 let wi2: u32 = 0;
                                 while (wi2 < plen2) : (wi2 += 1) {
-                                    const atom = unsafe { ptab2.?[wi2].atom };
+                                    const atom = unsafe { ptab2.?[wi2].atom; }
                                     let klen: usize = 0;
                                     const kp = JS_AtomToCStringLen(ctx, &klen, atom);
                                     if (kp != null) {
-                                        const ks = unsafe { kp.?[0..klen] };
+                                        const ks = unsafe { kp.?[0..klen]; }
                                         const match_suf = std.mem.endsWith(u8, ks, suffix);
                                         JS_FreeCString(ctx, kp);
                                         if (match_suf) {
@@ -652,7 +653,7 @@ fn dtlGetClassNameHelper(ctx: *JSContext, global: JSValue, val: JSValue): JSValu
                         let slen: usize = 0;
                         const sp = JS_ToCStringLen2(ctx, &slen, s_val, 0);
                         if (sp != null) {
-                            const ss = unsafe { sp.?[0..slen] };
+                            const ss = unsafe { sp.?[0..slen]; }
                             if (ss.len > 9 && std.mem.startsWith(u8, ss, "[object ") && ss[ss.len - 1] == ']') {
                                 const out = jsNewString(ctx, ss[8..(ss.len - 1)]);
                                 JS_FreeCString(ctx, sp);
@@ -1125,7 +1126,7 @@ fn dtlDeepSer(
         if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, v, DTL_GPN_STRING_ENUM) == 0) {
             let pi: u32 = 0;
             while (pi < plen) : (pi += 1) {
-                const atom = unsafe { ptab.?[pi].atom };
+                const atom = unsafe { ptab.?[pi].atom; }
                 let klen: usize = 0;
                 const kp = JS_AtomToCStringLen(ctx, &klen, atom);
                 const k_js = if (kp != null) jsNewString(ctx, unsafe { kp.?[0..klen] }) else jsNewString(ctx, "");
@@ -1182,7 +1183,7 @@ fn dtlDeepDeserializeHelper(ctx: *JSContext, global: JSValue, dsv: JSValue): JSV
     let tlen: usize = 0;
     const tp = JS_ToCStringLen2(ctx, &tlen, tv, 0);
     if (tp == null) return JS_GetPropertyStr(ctx, dsv, "value");
-    const ts = unsafe { tp.?[0..tlen] };
+    const ts = unsafe { tp.?[0..tlen]; }
     defer JS_FreeCString(ctx, tp);
 
     if (std.mem.eql(u8, ts, "undefined")) return jsUndefined();
@@ -1196,7 +1197,7 @@ fn dtlDeepDeserializeHelper(ctx: *JSContext, global: JSValue, dsv: JSValue): JSV
             let vlen: usize = 0;
             const vp = JS_ToCStringLen2(ctx, &vlen, v, 0);
             if (vp != null) {
-                const vs = unsafe { vp.?[0..vlen] };
+                const vs = unsafe { vp.?[0..vlen]; }
                 defer JS_FreeCString(ctx, vp);
                 if (std.mem.eql(u8, vs, "NaN")) {
                     JS_FreeValue(ctx, v);
@@ -1446,7 +1447,7 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
         if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, x, DTL_GPN_STRING_ENUM) == 0) {
             let i: u32 = 0;
             while (i < plen) : (i += 1) {
-                const atom = unsafe { ptab.?[i].atom };
+                const atom = unsafe { ptab.?[i].atom; }
                 const pv = JS_GetProperty(ctx, x, atom);
                 ok = dtlCheckDepth(ctx, seen_ws, pv, depth + 1);
                 JS_FreeValue(ctx, pv);
@@ -1480,7 +1481,7 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
         let slen: usize = 0;
         const sp = JS_ToCStringLen2(ctx, &slen, ser_mode_val, 0);
         if (sp != null) {
-            const ss = unsafe { sp.?[0..slen] };
+            const ss = unsafe { sp.?[0..slen]; }
             if (std.mem.eql(u8, ss, "json")) return_by_value = true
             else if (std.mem.eql(u8, ss, "idOnly")) return_by_value = false
             else if (std.mem.eql(u8, ss, "deep")) is_deep = true;
@@ -1562,11 +1563,10 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
         const alloc = std.heap.c_allocator;
         const sl = dtlToOwnedSlice(ctx, alloc, s);
         JS_FreeValue(ctx, s);
-        defer if (sl.len > 0) alloc.free(sl);
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer buf.deinit(alloc);
-        * = buf.appendSlice(alloc, sl) catch {};
-        * = buf.append(alloc, 'n') catch {};
+        defer if (sl.len > 0) { unsafe { alloc.free(sl); } } // QuickJS/cross-fn owned slice free
+        let buf = OwnedBytes.init(alloc);
+        * = buf.appendSlice(sl) catch {};
+        * = buf.appendByte('n') catch {};
         const o = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, o, "type", jsNewString(ctx, "bigint"));
         * = JS_SetPropertyStr(ctx, o, "unserializableValue", jsNewString(ctx, buf.items));
@@ -1676,8 +1676,8 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
             JS_FreeValue(ctx, raw_s);
             const rep = std.mem.replaceOwned(u8, alloc, raw_sl, "at evaluate (", "at UtilityScript.evaluate (") catch raw_sl;
             desc_val = jsNewString(ctx, rep);
-            if (unsafe { @intFromPtr(rep.ptr) != @intFromPtr(raw_sl.ptr) } and rep.len > 0) alloc.free(rep);
-            if (raw_sl.len > 0) alloc.free(raw_sl);
+            if (unsafe { @intFromPtr(rep.ptr) != @intFromPtr(raw_sl.ptr) } && rep.len > 0) unsafe { alloc.free(rep); }
+            if (raw_sl.len > 0) unsafe { alloc.free(raw_sl); }
         } else if (std.mem.eql(u8, subtype, "array")) {
             const lv = JS_GetPropertyStr(ctx, val, "length");
             let alen: i32 = 0;
@@ -1700,7 +1700,7 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
                 const limit: u32 = @min(plen, 100);
                 let pi: u32 = 0;
                 while (pi < limit) : (pi += 1) {
-                    const atom = unsafe { ptab.?[pi].atom };
+                    const atom = unsafe { ptab.?[pi].atom; }
                     let klen: usize = 0;
                     const kp = JS_AtomToCStringLen(ctx, &klen, atom);
                     const pk_js = if (kp != null) jsNewString(ctx, unsafe { kp.?[0..klen] }) else jsNewString(ctx, "");
@@ -1784,7 +1784,7 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
 ): JSValue {
     * = this_val;
     * = magic;
-    const orig_stringify = unsafe { func_data[0] };
+    const orig_stringify = unsafe { func_data[0]; }
     const v = dtlGetArg(argc, argv, 0);
 
     const global = JS_GetGlobalObject(ctx);
@@ -1859,7 +1859,7 @@ fn dtlCheckDepth(ctx: *JSContext, seen_ws: JSValue, x: JSValue, depth: i32): boo
     * = this_val;
     const is_reject = magic != 0;
     const val = dtlGetArg(argc, argv, 0);
-    const state = unsafe { func_data[0] };
+    const state = unsafe { func_data[0]; }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
@@ -1925,7 +1925,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
 ): JSValue {
     * = this_val;
     * = magic;
-    const orig_parse = unsafe { func_data[0] };
+    const orig_parse = unsafe { func_data[0]; }
     const id_val = dtlGetArg(argc, argv, 0);
     const fn_decl_val = dtlGetArg(argc, argv, 1);
     const args_json_val = dtlGetArg(argc, argv, 2);
@@ -1935,31 +1935,29 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
 
     const alloc = std.heap.c_allocator;
     const id_slice = dtlToOwnedSlice(ctx, alloc, id_val);
-    defer if (id_slice.len > 0) alloc.free(id_slice);
+    defer if (id_slice.len > 0) { unsafe { alloc.free(id_slice); } } // QuickJS/cross-fn owned slice free
 
     let g_args: [1]JSValue = [id_val];
     const target = dtlGetObject(ctx, global, 1, unsafe { @ptrCast(&g_args[0]) });
     defer JS_FreeValue(ctx, target);
     if (!dtlIsTruthy(ctx, target) && !std.mem.eql(u8, id_slice, "global") && !std.mem.eql(u8, id_slice, "globalThis")) {
-        let ebuf: std.ArrayListUnmanaged(u8) = .empty;
-        defer ebuf.deinit(alloc);
-        * = ebuf.appendSlice(alloc, "Could not find object with id ") catch {};
-        * = ebuf.appendSlice(alloc, id_slice) catch {};
+        let ebuf = OwnedBytes.init(alloc);
+        * = ebuf.appendSlice("Could not find object with id ") catch {};
+        * = ebuf.appendSlice(id_slice) catch {};
         return dtlThrowError(ctx, ebuf.items);
     }
 
     const fn_decl_slice = dtlToOwnedSlice(ctx, alloc, fn_decl_val);
-    defer if (fn_decl_slice.len > 0) alloc.free(fn_decl_slice);
+    defer if (fn_decl_slice.len > 0) { unsafe { alloc.free(fn_decl_slice); } } // QuickJS/cross-fn owned slice free
 
     let fn_val = jsUndefined();
     {
-        let src_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer src_buf.deinit(alloc);
-        * = src_buf.append(alloc, '(') catch {};
-        * = src_buf.appendSlice(alloc, fn_decl_slice) catch {};
-        * = src_buf.appendSlice(alloc, ")\x00") catch {};
+        let src_buf = OwnedBytes.init(alloc);
+        * = src_buf.appendByte('(') catch {};
+        * = src_buf.appendSlice(fn_decl_slice) catch {};
+        * = src_buf.appendSlice(")\x00") catch {};
         if (src_buf.items.len > 0) {
-            fn_val = unsafe { JS_Eval(ctx, @ptrCast(src_buf.items.ptr), src_buf.items.len - 1, "<call_fn>", 0) };
+            fn_val = unsafe { JS_Eval(ctx, @ptrCast(src_buf.items.ptr), src_buf.items.len - 1, "<call_fn>", 0); }
         }
     }
     if (jsIsException(fn_val)) {
@@ -1970,11 +1968,10 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         }
         JS_FreeValue(ctx, exc);
 
-        let obj_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer obj_buf.deinit(alloc);
-        * = obj_buf.appendSlice(alloc, "({") catch {};
-        * = obj_buf.appendSlice(alloc, fn_decl_slice) catch {};
-        * = obj_buf.appendSlice(alloc, "})\x00") catch {};
+        let obj_buf = OwnedBytes.init(alloc);
+        * = obj_buf.appendSlice("({") catch {};
+        * = obj_buf.appendSlice(fn_decl_slice) catch {};
+        * = obj_buf.appendSlice("})\x00") catch {};
         const obj_val = if (obj_buf.items.len > 0) unsafe { JS_Eval(ctx, @ptrCast(obj_buf.items.ptr), obj_buf.items.len - 1, "<call_fn_method>", 0) } else jsException();
         if (jsIsException(obj_val)) return obj_val;
         defer JS_FreeValue(ctx, obj_val);
@@ -1982,7 +1979,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         let plen: u32 = 0;
         if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, obj_val, DTL_GPN_STRING_ENUM) == 0) {
             if (plen == 1) {
-                const atom = unsafe { ptab.?[0].atom };
+                const atom = unsafe { ptab.?[0].atom; }
                 fn_val = JS_GetProperty(ctx, obj_val, atom);
             } else {
                 fn_val = jsUndefined();
@@ -2026,10 +2023,9 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
     }
     defer JS_FreeValue(ctx, raw_args);
 
-    let call_args: std.ArrayListUnmanaged(JSValue) = .empty;
+    let call_args = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of call_args.items) JS_FreeValue(ctx, it);
-        call_args.deinit(alloc);
     }
 
     const rlv = JS_GetPropertyStr(ctx, raw_args, "length");
@@ -2064,16 +2060,15 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
             let r_args: [1]JSValue = [oid];
             const resolved = dtlGetObject(ctx, global, 1, unsafe { @ptrCast(&r_args[0]) });
             const oid_sl = dtlToOwnedSlice(ctx, alloc, oid);
-            defer if (oid_sl.len > 0) alloc.free(oid_sl);
+            defer if (oid_sl.len > 0) { unsafe { alloc.free(oid_sl); } } // QuickJS/cross-fn owned slice free
             if (jsIsUndefined(resolved) && !std.mem.eql(u8, oid_sl, "global") && !std.mem.eql(u8, oid_sl, "globalThis")) {
                 JS_FreeValue(ctx, resolved);
-                let ebuf: std.ArrayListUnmanaged(u8) = .empty;
-                defer ebuf.deinit(alloc);
-                * = ebuf.appendSlice(alloc, "Could not find object with id ") catch {};
-                * = ebuf.appendSlice(alloc, oid_sl) catch {};
+                let ebuf = OwnedBytes.init(alloc);
+                * = ebuf.appendSlice("Could not find object with id ") catch {};
+                * = ebuf.appendSlice(oid_sl) catch {};
                 return dtlThrowError(ctx, ebuf.items);
             }
-            call_args.append(alloc, resolved) catch JS_FreeValue(ctx, resolved);
+            call_args.push(resolved) catch JS_FreeValue(ctx, resolved);
             continue;
         }
         JS_FreeValue(ctx, oid);
@@ -2082,7 +2077,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         if (!jsIsUndefined(unserv)) {
             defer JS_FreeValue(ctx, unserv);
             const us = dtlToOwnedSlice(ctx, alloc, unserv);
-            defer if (us.len > 0) alloc.free(us);
+            defer if (us.len > 0) { unsafe { alloc.free(us); } } // QuickJS/cross-fn owned slice free
             let push_v = jsUndefined();
             if (std.mem.eql(u8, us, "NaN")) push_v = jsFloat(std.math.nan(f64))
             else if (std.mem.eql(u8, us, "-0")) push_v = jsFloat(-0.0)
@@ -2098,7 +2093,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
                 }
                 JS_FreeValue(ctx, bi_fn);
             }
-            call_args.append(alloc, push_v) catch JS_FreeValue(ctx, push_v);
+            call_args.push(push_v) catch JS_FreeValue(ctx, push_v);
             continue;
         }
         JS_FreeValue(ctx, unserv);
@@ -2107,7 +2102,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         if (!jsIsUndefined(dsv)) {
             defer JS_FreeValue(ctx, dsv);
             const dv = dtlDeepDeserializeHelper(ctx, global, dsv);
-            call_args.append(alloc, dv) catch JS_FreeValue(ctx, dv);
+            call_args.push(dv) catch JS_FreeValue(ctx, dv);
             continue;
         }
         JS_FreeValue(ctx, dsv);
@@ -2116,7 +2111,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         if (dtlIsStr(subt)) {
             const sub_sl = dtlToOwnedSlice(ctx, alloc, subt);
             const is_re = std.mem.eql(u8, sub_sl, "regexp");
-            if (sub_sl.len > 0) alloc.free(sub_sl);
+            if (sub_sl.len > 0) unsafe { alloc.free(sub_sl); }
             if (is_re) {
                 const rv = JS_GetPropertyStr(ctx, arg, "value");
                 if (dtlIsObj(rv)) {
@@ -2134,7 +2129,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
                             JS_FreeValue(ctx, pat);
                             JS_FreeValue(ctx, rv);
                             JS_FreeValue(ctx, subt);
-                            call_args.append(alloc, re_obj) catch JS_FreeValue(ctx, re_obj);
+                            call_args.push(re_obj) catch JS_FreeValue(ctx, re_obj);
                             continue;
                         }
                         JS_FreeValue(ctx, re_ctor);
@@ -2152,10 +2147,10 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
         const has_val_prop = JS_GetProperty(ctx, arg, atom_v);
         JS_FreeAtom(ctx, atom_v);
         if (!jsIsUndefined(has_val_prop)) {
-            call_args.append(alloc, has_val_prop) catch JS_FreeValue(ctx, has_val_prop);
+            call_args.push(has_val_prop) catch JS_FreeValue(ctx, has_val_prop);
         } else {
             JS_FreeValue(ctx, has_val_prop);
-            call_args.append(alloc, jsUndefined()) catch {};
+            call_args.push(jsUndefined()) catch {};
         }
     }
 
@@ -2205,7 +2200,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
 
     const this_arg = if (dtlIsTruthy(ctx, target)) target else global;
     const argc_call = i32(call_args.items.len);
-    const argv_call: [*]const JSValue! = if (argc_call > 0) unsafe { @ptrCast(call_args.items.ptr) } else unsafe { @ptrCast(&dtl_dummy_argv[0]) };
+    const argv_call: [*]const JSValue! = if (argc_call > 0) unsafe { @ptrCast(call_args.items.ptr) } else unsafe { @ptrCast(&dtl_dummy_argv[0]); }
     const res = JS_Call(ctx, fn_val, this_arg, argc_call, argv_call);
     if (jsIsException(res)) {
         dtlRestoreIsoState(ctx, global, iso_state);
@@ -2293,7 +2288,7 @@ fn dtlRestoreIsoState(ctx: *JSContext, global: JSValue, state: JSValue) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_siv = unsafe { func_data[0] };
+    const orig_siv = unsafe { func_data[0]; }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(true));
@@ -2446,22 +2441,22 @@ fn dtlNormColor(alloc: std.mem.Allocator, raw: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    let low = alloc.alloc(u8, trimmed.len) catch {
+    let low = unsafe { alloc.alloc(u8, trimmed.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
-    defer alloc.free(low);
+    defer unsafe { alloc.free(low); } // QuickJS/cross-fn owned slice free
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) low[i] = std.ascii.toLower(trimmed[i]);
 
     if (std.mem.eql(u8, low, "auto")) {
-        return alloc.dupe(u8, "auto") catch {
+        return unsafe { alloc.dupe(u8, "auto") } catch {
             let empty: [0]u8 = [];
             return empty[0..0];
         };
     }
     if (named := dtlLookupNamedColor(low)) {
-        return alloc.dupe(u8, named) catch {
+        return unsafe { alloc.dupe(u8, named) } catch {
             let empty: [0]u8 = [];
             return empty[0..0];
         };
@@ -2490,7 +2485,7 @@ fn dtlNormColor(alloc: std.mem.Allocator, raw: []const u8): []u8 {
             }
         }
     }
-    return alloc.dupe(u8, trimmed) catch {
+    return unsafe { alloc.dupe(u8, trimmed) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -2517,11 +2512,11 @@ fn dtlCsGetPropValue(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue, pro
 fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSValue, cs: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const direct = dtlCsGetPropValue(ctx, alloc, cs, "accent-color");
-    defer if (direct.len > 0) alloc.free(direct);
+    defer if (direct.len > 0) { unsafe { alloc.free(direct); } } // QuickJS/cross-fn owned slice free
     const direct_t = dtlTrimAscii(direct);
     if (direct_t.len > 0 && !dtlAsciiLowerEql(direct_t, "auto")) {
         const nc = dtlNormColor(alloc, direct);
-        defer if (nc.len > 0) alloc.free(nc);
+        defer if (nc.len > 0) { unsafe { alloc.free(nc); } } // QuickJS/cross-fn owned slice free
         return jsNewString(ctx, nc);
     }
     if (dtlIsObj(el)) {
@@ -2529,7 +2524,7 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
         if (dtlIsObj(inline_st)) {
             const iv = dtlCsGetPropValue(ctx, alloc, inline_st, "accent-color");
             JS_FreeValue(ctx, inline_st);
-            defer if (iv.len > 0) alloc.free(iv);
+            defer if (iv.len > 0) { unsafe { alloc.free(iv); } } // QuickJS/cross-fn owned slice free
             const iv_t = dtlTrimAscii(iv);
             if (dtlAsciiLowerEql(iv_t, "auto") || dtlAsciiLowerEql(iv_t, "initial")) {
                 return jsNewString(ctx, "auto");
@@ -2549,13 +2544,13 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
             const pv_t = dtlTrimAscii(pv);
             if (pv_t.len > 0 && !dtlAsciiLowerEql(pv_t, "auto")) {
                 const nc = dtlNormColor(alloc, pv);
-                alloc.free(pv);
+                unsafe { alloc.free(pv); }
                 JS_FreeValue(ctx, p);
                 const out = jsNewString(ctx, nc);
-                if (nc.len > 0) alloc.free(nc);
+                if (nc.len > 0) unsafe { alloc.free(nc); }
                 return out;
             }
-            if (pv.len > 0) alloc.free(pv);
+            if (pv.len > 0) unsafe { alloc.free(pv); }
         } else {
             dtlClearExc(ctx);
         }
@@ -2569,7 +2564,7 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
     const tag = tbuf[0..dtlGetTagLower(ctx, el, &tbuf)];
     if (std.mem.eql(u8, tag, "input")) {
         const tp = dtlGetAttrSlice(ctx, alloc, el, "type");
-        defer if (tp.len > 0) alloc.free(tp);
+        defer if (tp.len > 0) { unsafe { alloc.free(tp); } } // QuickJS/cross-fn owned slice free
         if (dtlAsciiLowerEql(dtlTrimAscii(tp), "range")) {
             const doc = JS_GetPropertyStr(ctx, global, "document");
             defer JS_FreeValue(ctx, doc);
@@ -2588,7 +2583,7 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
                         * = JS_ToInt32(ctx, &slen, lv);
                         JS_FreeValue(ctx, lv);
                         let found: []u8 = dtlEmptyU8();
-                        defer if (found.len > 0) alloc.free(found);
+                        defer if (found.len > 0) { unsafe { alloc.free(found); } } // QuickJS/cross-fn owned slice free
                         const matches_fn = JS_GetPropertyStr(ctx, el, "matches");
                         defer JS_FreeValue(ctx, matches_fn);
                         let si: i32 = 0;
@@ -2598,7 +2593,7 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
                             const txt = if (dtlIsTruthy(ctx, tc)) dtlToOwnedSlice(ctx, alloc, tc) else dtlEmptyU8();
                             JS_FreeValue(ctx, tc);
                             JS_FreeValue(ctx, st);
-                            defer if (txt.len > 0) alloc.free(txt);
+                            defer if (txt.len > 0) { unsafe { alloc.free(txt); } } // QuickJS/cross-fn owned slice free
 
                             let pos: usize = 0;
                             while (pos < txt.len) {
@@ -2642,12 +2637,12 @@ fn dtlResolveAccent(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, el: JSV
                                             const raw_pv = dtlTrimAscii(decl[(col + 1)..]);
                                             const pv_clean = std.mem.replaceOwned(u8, alloc, raw_pv, "!important", "") catch raw_pv;
                                             const nc = dtlNormColor(alloc, pv_clean);
-                                            if (unsafe { @intFromPtr(pv_clean.ptr) != @intFromPtr(raw_pv.ptr) } and pv_clean.len > 0) alloc.free(pv_clean);
+                                            if (unsafe { @intFromPtr(pv_clean.ptr) != @intFromPtr(raw_pv.ptr) } && pv_clean.len > 0) unsafe { alloc.free(pv_clean); }
                                             if (nc.len > 0 && !std.mem.eql(u8, nc, "auto")) {
-                                                if (found.len > 0) alloc.free(found);
+                                                if (found.len > 0) unsafe { alloc.free(found); }
                                                 found = nc;
                                             } else if (nc.len > 0) {
-                                                alloc.free(nc);
+                                                unsafe { alloc.free(nc); }
                                             }
                                         }
                                     }
@@ -2694,7 +2689,7 @@ fn dtlHasContainerRules(ctx: *JSContext, global: JSValue): bool {
         JS_FreeValue(ctx, tc);
         JS_FreeValue(ctx, st);
         const has = std.mem.indexOf(u8, txt, "@container") != null;
-        if (txt.len > 0) alloc.free(txt);
+        if (txt.len > 0) unsafe { alloc.free(txt); }
         if (has) return true;
     }
     return false;
@@ -2729,7 +2724,7 @@ fn dtlHasTransitionRules(ctx: *JSContext, global: JSValue): bool {
         JS_FreeValue(ctx, tc);
         JS_FreeValue(ctx, st);
         const has = std.mem.indexOf(u8, txt, "transition") != null;
-        if (txt.len > 0) alloc.free(txt);
+        if (txt.len > 0) unsafe { alloc.free(txt); }
         if (has) return true;
     }
     return false;
@@ -2763,12 +2758,12 @@ fn dtlIsCssWideKeyword(s: []const u8): bool {
 
 fn dtlDecodeNumEntities(alloc: std.mem.Allocator, s: []const u8): []u8 {
     if (std.mem.indexOf(u8, s, "&#") == null) {
-        return alloc.dupe(u8, s) catch {
+        return unsafe { alloc.dupe(u8, s) } catch {
             let empty: [0]u8 = [];
             return empty[0..0];
         };
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (i + 3 < s.len && s[i] == '&' && s[i + 1] == '#') {
@@ -2786,7 +2781,7 @@ fn dtlDecodeNumEntities(alloc: std.mem.Allocator, s: []const u8): []u8 {
                     let ubuf: [4]u8 = undefined;
                     const ulen = std.unicode.utf8Encode(@intCast(cp_hex), ubuf[0..]) catch 0;
                     if (ulen > 0) {
-                        * = out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                        * = out.appendSlice(ubuf[0..ulen]) catch {};
                         i = j + 1;
                         continue;
                     }
@@ -2803,18 +2798,17 @@ fn dtlDecodeNumEntities(alloc: std.mem.Allocator, s: []const u8): []u8 {
                     let ubuf: [4]u8 = undefined;
                     const ulen = std.unicode.utf8Encode(@intCast(cp_dec), ubuf[0..]) catch 0;
                     if (ulen > 0) {
-                        * = out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                        * = out.appendSlice(ubuf[0..ulen]) catch {};
                         i = j + 1;
                         continue;
                     }
                 }
             }
         }
-        * = out.append(alloc, s[i]) catch {};
+        * = out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -2823,7 +2817,7 @@ fn dtlDecodeNumEntities(alloc: std.mem.Allocator, s: []const u8): []u8 {
 fn dtlFirstStrongDir(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     if (raw.len == 0) return null;
     const decoded = dtlDecodeNumEntities(alloc, raw);
-    defer if (decoded.len > 0) alloc.free(decoded);
+    defer if (decoded.len > 0) { unsafe { alloc.free(decoded); } } // QuickJS/cross-fn owned slice free
     let view = std.unicode.Utf8View.initUnchecked(decoded);
     let it = view.iterator();
     while (cp := it.nextCodepoint()) {
@@ -2853,8 +2847,8 @@ fn dtlFormDirAuto(ctx: *JSContext, el: JSValue): ([]const u8)? {
         const tp_attr = dtlGetAttrSlice(ctx, alloc, el, "type");
         let tp_s: []const u8 = dtlTrimAscii(tp_attr);
         let tp_prop: []u8 = dtlEmptyU8();
-        defer if (tp_attr.len > 0) alloc.free(tp_attr);
-        defer if (tp_prop.len > 0) alloc.free(tp_prop);
+        defer if (tp_attr.len > 0) { unsafe { alloc.free(tp_attr); } } // QuickJS/cross-fn owned slice free
+        defer if (tp_prop.len > 0) { unsafe { alloc.free(tp_prop); } } // QuickJS/cross-fn owned slice free
         if (tp_s.len == 0) {
             const tv = JS_GetPropertyStr(ctx, el, "type");
             if (dtlIsTruthy(ctx, tv)) tp_prop = dtlToOwnedSlice(ctx, alloc, tv);
@@ -2863,7 +2857,7 @@ fn dtlFormDirAuto(ctx: *JSContext, el: JSValue): ([]const u8)? {
             if (tp_s.len == 0) tp_s = "text";
         }
         const da_raw = dtlGetAttrSlice(ctx, alloc, el, "dir");
-        defer if (da_raw.len > 0) alloc.free(da_raw);
+        defer if (da_raw.len > 0) { unsafe { alloc.free(da_raw); } } // QuickJS/cross-fn owned slice free
         const da = dtlTrimAscii(da_raw);
 
         if (dtlAsciiLowerEql(da, "auto")) {
@@ -2872,7 +2866,7 @@ fn dtlFormDirAuto(ctx: *JSContext, el: JSValue): ([]const u8)? {
                 const is_dirty = jsToBool(ctx, vd);
                 JS_FreeValue(ctx, vd);
                 let val_sl: []u8 = dtlEmptyU8();
-                defer if (val_sl.len > 0) alloc.free(val_sl);
+                defer if (val_sl.len > 0) { unsafe { alloc.free(val_sl); } } // QuickJS/cross-fn owned slice free
                 if (is_dirty) {
                     const vv = JS_GetPropertyStr(ctx, el, "value");
                     if (dtlIsTruthy(ctx, vv)) val_sl = dtlToOwnedSlice(ctx, alloc, vv);
@@ -2897,13 +2891,13 @@ fn dtlFormDirAuto(ctx: *JSContext, el: JSValue): ([]const u8)? {
 
     if (std.mem.eql(u8, tag, "textarea")) {
         const da_raw = dtlGetAttrSlice(ctx, alloc, el, "dir");
-        defer if (da_raw.len > 0) alloc.free(da_raw);
+        defer if (da_raw.len > 0) { unsafe { alloc.free(da_raw); } } // QuickJS/cross-fn owned slice free
         if (!dtlAsciiLowerEql(dtlTrimAscii(da_raw), "auto")) return null;
         const vd = JS_GetPropertyStr(ctx, el, "_valueDirty");
         const is_dirty = jsToBool(ctx, vd);
         JS_FreeValue(ctx, vd);
         let val_sl: []u8 = dtlEmptyU8();
-        defer if (val_sl.len > 0) alloc.free(val_sl);
+        defer if (val_sl.len > 0) { unsafe { alloc.free(val_sl); } } // QuickJS/cross-fn owned slice free
         const vv = JS_GetPropertyStr(ctx, el, "value");
         if (dtlIsTruthy(ctx, vv)) val_sl = dtlToOwnedSlice(ctx, alloc, vv);
         JS_FreeValue(ctx, vv);
@@ -2920,7 +2914,7 @@ fn dtlFormDirAuto(ctx: *JSContext, el: JSValue): ([]const u8)? {
 fn dtlLinkMediaMatches(ctx: *JSContext, global: JSValue, link_el: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const m_raw = dtlGetAttrSlice(ctx, alloc, link_el, "media");
-    defer if (m_raw.len > 0) alloc.free(m_raw);
+    defer if (m_raw.len > 0) { unsafe { alloc.free(m_raw); } } // QuickJS/cross-fn owned slice free
     const m = dtlTrimAscii(m_raw);
     if (m.len == 0) return true;
 
@@ -2947,8 +2941,8 @@ fn dtlLinkMediaMatches(ctx: *JSContext, global: JSValue, link_el: JSValue): bool
     }
     JS_FreeValue(ctx, win);
 
-    let lm = alloc.alloc(u8, m.len) catch return true;
-    defer alloc.free(lm);
+    let lm = unsafe { alloc.alloc(u8, m.len) } catch return true;
+    defer unsafe { alloc.free(lm); } // QuickJS/cross-fn owned slice free
     let i: usize = 0;
     while (i < m.len) : (i += 1) lm[i] = std.ascii.toLower(m[i]);
     const has_print_or_speech = std.mem.indexOf(u8, lm, "print") != null || std.mem.indexOf(u8, lm, "speech") != null;
@@ -2969,7 +2963,7 @@ fn dtlLinkMediaMatches(ctx: *JSContext, global: JSValue, link_el: JSValue): bool
     * = argc;
     * = argv;
     * = magic;
-    const orig_sync = unsafe { func_data[0] };
+    const orig_sync = unsafe { func_data[0]; }
     const r = JS_Call(ctx, orig_sync, this_val, 0, unsafe { @ptrCast(&dtl_dummy_argv[0]) });
     if (jsIsException(r)) return r;
     JS_FreeValue(ctx, r);
@@ -3080,7 +3074,7 @@ fn dtlUsedColorSchemeDark(ctx: *JSContext, global: JSValue, orig_gcs: JSValue, e
         }
         const parsed = dtlParseColorSchemeDark(raw);
         const both = dtlHasBothLightDark(raw);
-        if (raw.len > 0) alloc.free(raw);
+        if (raw.len > 0) unsafe { alloc.free(raw); }
         if (is_dark := parsed) {
             JS_FreeValue(ctx, cur);
             return is_dark;
@@ -3107,8 +3101,8 @@ fn dtlResolveLightDark(
     prop_name: []const u8,
 ): JSValue {
     const alloc = std.heap.c_allocator;
-    let cur = alloc.dupe(u8, dtlTrimAscii(raw)) catch return jsNewString(ctx, raw);
-    defer if (cur.len > 0) alloc.free(cur);
+    let cur = unsafe { alloc.dupe(u8, dtlTrimAscii(raw)) } catch return jsNewString(ctx, raw);
+    defer if (cur.len > 0) { unsafe { alloc.free(cur); } } // QuickJS/cross-fn owned slice free
 
     let iter: i32 = 0;
     while (iter < 16) : (iter += 1) {
@@ -3132,8 +3126,8 @@ fn dtlResolveLightDark(
         const light_arg = dtlTrimAscii(inner[0..sidx]);
         const dark_arg = dtlTrimAscii(inner[(sidx + 1)..]);
         const chosen = if (dtlUsedColorSchemeDark(ctx, global, orig_gcs, el)) dark_arg else light_arg;
-        const next_cur = alloc.dupe(u8, chosen) catch break;
-        alloc.free(cur);
+        const next_cur = unsafe { alloc.dupe(u8, chosen) } catch break;
+        unsafe { alloc.free(cur); }
         cur = next_cur;
     }
 
@@ -3275,7 +3269,7 @@ fn dtlResolveLightDark(
     }
 
     const nc = dtlNormColor(alloc, cur);
-    defer if (nc.len > 0) alloc.free(nc);
+    defer if (nc.len > 0) { unsafe { alloc.free(nc); } } // QuickJS/cross-fn owned slice free
     return jsNewString(ctx, nc);
 }
 
@@ -3305,15 +3299,15 @@ fn dtlHasLinkSheets(ctx: *JSContext, global: JSValue): bool {
         const lk = JS_GetPropertyUint32(ctx, ls, u32(i));
         const rel = dtlGetAttrSlice(ctx, alloc, lk, "rel");
         JS_FreeValue(ctx, lk);
-        let low = alloc.alloc(u8, rel.len) catch {
-            if (rel.len > 0) alloc.free(rel);
+        let low = unsafe { alloc.alloc(u8, rel.len) } catch {
+            if (rel.len > 0) unsafe { alloc.free(rel); }
             continue;
         };
         let j: usize = 0;
         while (j < rel.len) : (j += 1) low[j] = std.ascii.toLower(rel[j]);
-        if (rel.len > 0) alloc.free(rel);
+        if (rel.len > 0) unsafe { alloc.free(rel); }
         const has = std.mem.indexOf(u8, low, "stylesheet") != null;
-        alloc.free(low);
+        unsafe { alloc.free(low); }
         if (has) return true;
     }
     return false;
@@ -3333,14 +3327,13 @@ fn dtlResolveAutoMargin(ctx: *JSContext, global: JSValue, el: JSValue, target: J
     if (!JS_IsFunction(ctx, get_box_fn)) return null;
 
     const alloc = std.heap.c_allocator;
-    let kebab: std.ArrayListUnmanaged(u8) = .empty;
-    defer kebab.deinit(alloc);
+    let kebab = OwnedBytes.init(alloc);
     for (ch of prop_name) {
         if (ch >= 'A' && ch <= 'Z') {
-            * = kebab.append(alloc, '-') catch {};
-            * = kebab.append(alloc, std.ascii.toLower(ch)) catch {};
+            * = kebab.appendByte('-') catch {};
+            * = kebab.appendByte(std.ascii.toLower(ch)) catch {};
         } else {
-            * = kebab.append(alloc, std.ascii.toLower(ch)) catch {};
+            * = kebab.appendByte(std.ascii.toLower(ch)) catch {};
         }
     }
     const p = kebab.items;
@@ -3354,12 +3347,12 @@ fn dtlResolveAutoMargin(ctx: *JSContext, global: JSValue, el: JSValue, target: J
     else if (std.mem.eql(u8, p, "margin-block-start") || std.mem.eql(u8, p, "margin-block-end") || std.mem.eql(u8, p, "margin-inline-start") || std.mem.eql(u8, p, "margin-inline-end")) {
         let wm_sl = dtlToOwnedSlice(ctx, alloc, JS_GetPropertyStr(ctx, target, "writingMode"));
         if (wm_sl.len == 0) wm_sl = dtlCsGetPropValue(ctx, alloc, target, "writing-mode");
-        defer if (wm_sl.len > 0) alloc.free(wm_sl);
+        defer if (wm_sl.len > 0) { unsafe { alloc.free(wm_sl); } } // QuickJS/cross-fn owned slice free
         const wm = dtlTrimAscii(wm_sl);
 
         let dir_sl = dtlToOwnedSlice(ctx, alloc, JS_GetPropertyStr(ctx, target, "direction"));
         if (dir_sl.len == 0) dir_sl = dtlCsGetPropValue(ctx, alloc, target, "direction");
-        defer if (dir_sl.len > 0) alloc.free(dir_sl);
+        defer if (dir_sl.len > 0) { unsafe { alloc.free(dir_sl); } } // QuickJS/cross-fn owned slice free
         const is_rtl = dtlAsciiLowerEql(dtlTrimAscii(dir_sl), "rtl");
 
         if (dtlAsciiLowerEql(wm, "vertical-rl") || dtlAsciiLowerEql(wm, "sideways-rl")) {
@@ -3418,7 +3411,7 @@ fn dtlElementHasInlineDir(ctx: *JSContext, el: JSValue): bool {
     if (!dtlIsObj(st)) return false;
     const alloc = std.heap.c_allocator;
     const idir = dtlCsGetPropValue(ctx, alloc, st, "direction");
-    defer if (idir.len > 0) alloc.free(idir);
+    defer if (idir.len > 0) { unsafe { alloc.free(idir); } } // QuickJS/cross-fn owned slice free
     const t = dtlTrimAscii(idir);
     return dtlAsciiLowerEql(t, "ltr") || dtlAsciiLowerEql(t, "rtl");
 }
@@ -3442,19 +3435,19 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 ): JSValue {
     * = this_val;
     * = magic;
-    const target = unsafe { func_data[0] };
-    const el = unsafe { func_data[1] };
-    const orig_gcs = unsafe { func_data[2] };
-    const wrapped_gcs = unsafe { func_data[3] };
+    const target = unsafe { func_data[0]; }
+    const el = unsafe { func_data[1]; }
+    const orig_gcs = unsafe { func_data[2]; }
+    const wrapped_gcs = unsafe { func_data[3]; }
     const name_val = dtlGetArg(argc, argv, 0);
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const alloc = std.heap.c_allocator;
     const name_raw = dtlToOwnedSlice(ctx, alloc, name_val);
-    defer if (name_raw.len > 0) alloc.free(name_raw);
-    let ln = alloc.alloc(u8, name_raw.len) catch return jsNewString(ctx, "");
-    defer alloc.free(ln);
+    defer if (name_raw.len > 0) { unsafe { alloc.free(name_raw); } } // QuickJS/cross-fn owned slice free
+    let ln = unsafe { alloc.alloc(u8, name_raw.len) } catch return jsNewString(ctx, "");
+    defer unsafe { alloc.free(ln); } // QuickJS/cross-fn owned slice free
     const trimmed = dtlTrimAscii(name_raw);
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) ln[i] = std.ascii.toLower(trimmed[i]);
@@ -3472,7 +3465,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         const cv = dtlCpProp(ctx, global, el, ln_s);
         const cv_sl = dtlToOwnedSlice(ctx, alloc, cv);
         const valid = cv_sl.len > 0 && !dtlIsCssWideKeyword(cv_sl);
-        if (cv_sl.len > 0) alloc.free(cv_sl);
+        if (cv_sl.len > 0) unsafe { alloc.free(cv_sl); }
         if (valid) return cv;
         JS_FreeValue(ctx, cv);
     }
@@ -3501,7 +3494,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 
     if (dtlIsStr(res)) {
         const r_sl = dtlToOwnedSlice(ctx, alloc, res);
-        defer if (r_sl.len > 0) alloc.free(r_sl);
+        defer if (r_sl.len > 0) { unsafe { alloc.free(r_sl); } } // QuickJS/cross-fn owned slice free
         if (std.mem.eql(u8, r_sl, "auto")) {
             if (am := dtlResolveAutoMargin(ctx, global, el, target, ln_s)) {
                 JS_FreeValue(ctx, res);
@@ -3522,7 +3515,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         const cv = dtlCpProp(ctx, global, el, "background-color");
         const cv_sl = dtlToOwnedSlice(ctx, alloc, cv);
         const non_trans = cv_sl.len > 0 && !std.mem.eql(u8, cv_sl, "rgba(0, 0, 0, 0)");
-        if (cv_sl.len > 0) alloc.free(cv_sl);
+        if (cv_sl.len > 0) unsafe { alloc.free(cv_sl); }
         if (non_trans) {
             JS_FreeValue(ctx, res);
             return cv;
@@ -3544,9 +3537,9 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     * = magic;
     const target = dtlGetArg(argc, argv, 0);
     const prop_val = dtlGetArg(argc, argv, 1);
-    const el = unsafe { func_data[0] };
-    const orig_gcs = unsafe { func_data[1] };
-    const wrapped_gcs = unsafe { func_data[2] };
+    const el = unsafe { func_data[0]; }
+    const orig_gcs = unsafe { func_data[1]; }
+    const wrapped_gcs = unsafe { func_data[2]; }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3554,7 +3547,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     if (dtlIsStr(prop_val)) {
         const alloc = std.heap.c_allocator;
         const prop = dtlToOwnedSlice(ctx, alloc, prop_val);
-        defer if (prop.len > 0) alloc.free(prop);
+        defer if (prop.len > 0) { unsafe { alloc.free(prop); } } // QuickJS/cross-fn owned slice free
 
         if (std.mem.eql(u8, prop, "getPropertyValue")) {
             let fdata: [4]JSValue = [target, el, orig_gcs, wrapped_gcs];
@@ -3572,7 +3565,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
             const cv = dtlCpProp(ctx, global, el, "container-type");
             const cv_sl = dtlToOwnedSlice(ctx, alloc, cv);
             const valid = cv_sl.len > 0 && !dtlIsCssWideKeyword(cv_sl);
-            if (cv_sl.len > 0) alloc.free(cv_sl);
+            if (cv_sl.len > 0) unsafe { alloc.free(cv_sl); }
             if (valid) return cv;
             JS_FreeValue(ctx, cv);
         }
@@ -3580,7 +3573,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
             const cv = dtlCpProp(ctx, global, el, "container-name");
             const cv_sl = dtlToOwnedSlice(ctx, alloc, cv);
             const valid = cv_sl.len > 0 && !dtlIsCssWideKeyword(cv_sl);
-            if (cv_sl.len > 0) alloc.free(cv_sl);
+            if (cv_sl.len > 0) unsafe { alloc.free(cv_sl); }
             if (valid) return cv;
             JS_FreeValue(ctx, cv);
         }
@@ -3603,8 +3596,8 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         const alloc = std.heap.c_allocator;
         const prop = dtlToOwnedSlice(ctx, alloc, prop_val);
         const v_sl = dtlToOwnedSlice(ctx, alloc, v);
-        defer if (prop.len > 0) alloc.free(prop);
-        defer if (v_sl.len > 0) alloc.free(v_sl);
+        defer if (prop.len > 0) { unsafe { alloc.free(prop); } } // QuickJS/cross-fn owned slice free
+        defer if (v_sl.len > 0) { unsafe { alloc.free(v_sl); } } // QuickJS/cross-fn owned slice free
         if (std.mem.eql(u8, v_sl, "auto")) {
             if (am := dtlResolveAutoMargin(ctx, global, el, target, prop)) {
                 JS_FreeValue(ctx, v);
@@ -3620,7 +3613,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     if (!dtlIsTruthy(ctx, v) && dtlIsStr(prop_val)) {
         const alloc = std.heap.c_allocator;
         const prop = dtlToOwnedSlice(ctx, alloc, prop_val);
-        defer if (prop.len > 0) alloc.free(prop);
+        defer if (prop.len > 0) { unsafe { alloc.free(prop); } } // QuickJS/cross-fn owned slice free
         if (std.mem.eql(u8, prop, "visibility")) {
             JS_FreeValue(ctx, v);
             return jsNewString(ctx, "visible");
@@ -3629,7 +3622,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
             const cv = dtlCpProp(ctx, global, el, "background-color");
             const cv_sl = dtlToOwnedSlice(ctx, alloc, cv);
             const non_trans = cv_sl.len > 0 && !std.mem.eql(u8, cv_sl, "rgba(0, 0, 0, 0)");
-            if (cv_sl.len > 0) alloc.free(cv_sl);
+            if (cv_sl.len > 0) unsafe { alloc.free(cv_sl); }
             if (non_trans) {
                 JS_FreeValue(ctx, v);
                 return cv;
@@ -3666,8 +3659,8 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 ): JSValue {
     * = this_val;
     * = magic;
-    const orig_gcs = unsafe { func_data[0] };
-    const self_box = unsafe { func_data[1] };
+    const orig_gcs = unsafe { func_data[0]; }
+    const self_box = unsafe { func_data[1]; }
     const wrapped_fn = JS_GetPropertyStr(ctx, self_box, "fn");
     defer JS_FreeValue(ctx, wrapped_fn);
 
@@ -3744,7 +3737,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_fetch = unsafe { func_data[0] };
+    const orig_fetch = unsafe { func_data[0]; }
     const input = dtlGetArg(argc, argv, 0);
     const alloc = std.heap.c_allocator;
 
@@ -3758,7 +3751,7 @@ fn dtlContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     } else if (!jsIsUndefined(input) && !jsIsNull(input)) {
         raw_url = dtlToOwnedSlice(ctx, alloc, input);
     }
-    defer if (raw_url.len > 0) alloc.free(raw_url);
+    defer if (raw_url.len > 0) { unsafe { alloc.free(raw_url); } } // QuickJS/cross-fn owned slice free
 
     let pth = raw_url;
     if (pth.len >= 7 && (dtlAsciiLowerEql(pth[0..7], "http://") || (pth.len >= 8 && dtlAsciiLowerEql(pth[0..8], "https://")))) {
@@ -3848,7 +3841,7 @@ fn dtlIsNoBox(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValu
     defer JS_FreeValue(ctx, dv);
     const alloc = std.heap.c_allocator;
     const d_sl = dtlToOwnedSlice(ctx, alloc, dv);
-    defer if (d_sl.len > 0) alloc.free(d_sl);
+    defer if (d_sl.len > 0) { unsafe { alloc.free(d_sl); } } // QuickJS/cross-fn owned slice free
     const d = dtlTrimAscii(d_sl);
     return dtlAsciiLowerEql(d, "none") || dtlAsciiLowerEql(d, "contents");
 }
@@ -3860,7 +3853,7 @@ fn dtlGetPos(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue
         if (dtlIsStr(pv)) {
             const p_sl = dtlToOwnedSlice(ctx, alloc, pv);
             JS_FreeValue(ctx, pv);
-            defer if (p_sl.len > 0) alloc.free(p_sl);
+            defer if (p_sl.len > 0) { unsafe { alloc.free(p_sl); } } // QuickJS/cross-fn owned slice free
             return dtlLowerInto(out_buf[0..], dtlTrimAscii(p_sl)).len;
         }
         JS_FreeValue(ctx, pv);
@@ -3880,7 +3873,7 @@ fn dtlGetPos(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue
         return 6;
     }
     const p_sl = dtlToOwnedSlice(ctx, alloc, pv);
-    defer if (p_sl.len > 0) alloc.free(p_sl);
+    defer if (p_sl.len > 0) { unsafe { alloc.free(p_sl); } } // QuickJS/cross-fn owned slice free
     const trimmed = dtlTrimAscii(p_sl);
     if (trimmed.len == 0) {
         @memcpy(out_buf[0..6], "static");
@@ -3963,7 +3956,7 @@ fn dtlFindSlotInShadowSubtree(ctx: *JSContext, root: JSValue, want_slot: []const
                     }
                     JS_FreeValue(ctx, ga);
                     const matched = std.mem.eql(u8, sname_sl, want_slot);
-                    if (sname_sl.len > 0) alloc.free(sname_sl);
+                    if (sname_sl.len > 0) unsafe { alloc.free(sname_sl); }
                     if (matched) return k;
                 }
                 const sub = dtlFindSlotInShadowSubtree(ctx, k, want_slot, depth + 1);
@@ -4022,7 +4015,7 @@ fn dtlGetFlatTreeParentElement(ctx: *JSContext, el: JSValue): JSValue {
             }
             JS_FreeValue(ctx, ga);
             const slot_el = dtlFindSlotInShadowSubtree(ctx, sr, want_sl, 0);
-            if (want_sl.len > 0) alloc.free(want_sl);
+            if (want_sl.len > 0) unsafe { alloc.free(want_sl); }
             JS_FreeValue(ctx, sr);
             JS_FreeValue(ctx, p);
             if (dtlIsObj(slot_el)) return slot_el;
@@ -4062,7 +4055,7 @@ fn dtlIsFixedContainingBlock(ctx: *JSContext, global: JSValue, wrapped_gcs: JSVa
             JS_FreeValue(ctx, pv);
             const trimmed = dtlTrimAscii(sl);
             const is_cb = trimmed.len > 0 && !dtlAsciiLowerEql(trimmed, "none");
-            if (sl.len > 0) alloc.free(sl);
+            if (sl.len > 0) unsafe { alloc.free(sl); }
             if (is_cb) return true;
         } else {
             JS_FreeValue(ctx, pv);
@@ -4077,7 +4070,7 @@ fn dtlIsFixedContainingBlock(ctx: *JSContext, global: JSValue, wrapped_gcs: JSVa
             (std.mem.indexOf(u8, trimmed, "layout") != null) ||
             (std.mem.indexOf(u8, trimmed, "strict") != null) ||
             (std.mem.indexOf(u8, trimmed, "content") != null);
-        if (sl.len > 0) alloc.free(sl);
+        if (sl.len > 0) unsafe { alloc.free(sl); }
         if (is_cb) return true;
     } else {
         JS_FreeValue(ctx, contain_v);
@@ -4092,7 +4085,7 @@ fn dtlIsFixedContainingBlock(ctx: *JSContext, global: JSValue, wrapped_gcs: JSVa
             (std.mem.indexOf(u8, trimmed, "filter") != null) ||
             (std.mem.indexOf(u8, trimmed, "backdrop-filter") != null) ||
             (std.mem.indexOf(u8, trimmed, "contain") != null);
-        if (sl.len > 0) alloc.free(sl);
+        if (sl.len > 0) unsafe { alloc.free(sl); }
         if (is_cb) return true;
     } else {
         JS_FreeValue(ctx, wc_v);
@@ -4251,7 +4244,7 @@ fn dtlIsInFlatTree(ctx: *JSContext, el: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
-    const wrapped_gcs = unsafe { func_data[0] };
+    const wrapped_gcs = unsafe { func_data[0]; }
     if (!dtlIsObj(this_val)) return jsNull();
     const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
     let nt: i32 = 0;
@@ -4323,7 +4316,7 @@ fn dtlGetTransformTranslate(ctx: *JSContext, global: JSValue, wrapped_gcs: JSVal
     if (!dtlIsStr(tv)) return 0.0;
     const alloc = std.heap.c_allocator;
     const sl = dtlToOwnedSlice(ctx, alloc, tv);
-    defer if (sl.len > 0) alloc.free(sl);
+    defer if (sl.len > 0) { unsafe { alloc.free(sl); } } // QuickJS/cross-fn owned slice free
     const trimmed = dtlTrimAscii(sl);
     if (trimmed.len == 0 || dtlAsciiLowerEql(trimmed, "none")) return 0.0;
 
@@ -4494,8 +4487,8 @@ fn dtlIsWideCp(cp: u21): bool {
     * = argc;
     * = argv;
     * = magic;
-    const orig_gcr = unsafe { func_data[0] };
-    const orig_gcs = unsafe { func_data[1] };
+    const orig_gcr = unsafe { func_data[0]; }
+    const orig_gcs = unsafe { func_data[1]; }
 
     const list = JS_Call(ctx, orig_gcr, this_val, 0, unsafe { @ptrCast(&dtl_dummy_argv[0]) });
     if (jsIsException(list)) return list;
@@ -4533,7 +4526,7 @@ fn dtlIsWideCp(cp: u21): bool {
 
     const alloc = std.heap.c_allocator;
     let txt: []u8 = dtlEmptyU8();
-    defer if (txt.len > 0) alloc.free(txt);
+    defer if (txt.len > 0) { unsafe { alloc.free(txt); } } // QuickJS/cross-fn owned slice free
     let host_el = jsNull();
     defer JS_FreeValue(ctx, host_el);
 
@@ -4821,7 +4814,7 @@ fn dtlRegisterCssGcsPatches(ctx: *JSContext, global: JSValue) {
 ): JSValue {
     * = this_val;
     * = magic;
-    const iframe_bitmaps = unsafe { func_data[0] };
+    const iframe_bitmaps = unsafe { func_data[0]; }
     const node_id_v = dtlGetArg(argc, argv, 0);
     const w_v = dtlGetArg(argc, argv, 1);
     const h_v = dtlGetArg(argc, argv, 2);
@@ -4876,10 +4869,10 @@ fn dtlRegisterCssGcsPatches(ctx: *JSContext, global: JSValue) {
 
     const alloc = std.heap.c_allocator;
     const b64 = dtlBase64Encode(alloc, unsafe { bptr.?[0..need] });
-    defer if (b64.len > 0) alloc.free(b64);
+    defer if (b64.len > 0) { unsafe { alloc.free(b64); } } // QuickJS/cross-fn owned slice free
 
     const entry_str = std.fmt.allocPrint(alloc, "{d}:{d}:{d}:{s}", .{ @as(i64, @intFromFloat(nid_f)), w_i, h_i, b64 }) catch return jsInt(-1);
-    defer alloc.free(entry_str);
+    defer unsafe { alloc.free(entry_str); } // QuickJS/cross-fn owned slice free
     const entry_js = jsNewString(ctx, entry_str);
 
     const set_fn = JS_GetPropertyStr(ctx, iframe_bitmaps, "set");
@@ -4909,24 +4902,23 @@ fn dtlReadU32LE(bytes: []const u8, off: usize): u32 {
     * = argc;
     * = argv;
     * = magic;
-    const orig_fn = unsafe { func_data[0] };
-    const iframe_bitmaps = unsafe { func_data[1] };
-    const ks_sym = unsafe { func_data[2] };
+    const orig_fn = unsafe { func_data[0]; }
+    const iframe_bitmaps = unsafe { func_data[1]; }
+    const ks_sym = unsafe { func_data[2]; }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const alloc = std.heap.c_allocator;
 
-    let res_buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer res_buf.deinit(alloc);
+    let res_buf = OwnedBytes.init(alloc);
 
     if (JS_IsFunction(ctx, orig_fn)) {
         const orig_r = JS_Call(ctx, orig_fn, global, 0, unsafe { @ptrCast(&dtl_dummy_argv[0]) });
         if (!jsIsException(orig_r)) {
             if (dtlIsTruthy(ctx, orig_r)) {
                 const s = dtlToOwnedSlice(ctx, alloc, orig_r);
-                * = res_buf.appendSlice(alloc, s) catch {};
-                if (s.len > 0) alloc.free(s);
+                * = res_buf.appendSlice(s) catch {};
+                if (s.len > 0) unsafe { alloc.free(s); }
             }
             JS_FreeValue(ctx, orig_r);
         } else {
@@ -4958,9 +4950,9 @@ fn dtlReadU32LE(bytes: []const u8, off: usize): u32 {
                         const es = dtlToOwnedSlice(ctx, alloc, ev);
                         JS_FreeValue(ctx, ev);
                         if (es.len > 0) {
-                            if (res_buf.items.len > 0) * = res_buf.append(alloc, ';') catch {};
-                            * = res_buf.appendSlice(alloc, es) catch {};
-                            alloc.free(es);
+                            if (res_buf.items.len > 0) * = res_buf.appendByte(';') catch {};
+                            * = res_buf.appendSlice(es) catch {};
+                            unsafe { alloc.free(es); }
                         }
                     }
                     JS_FreeValue(ctx, varr);
@@ -5004,19 +4996,18 @@ fn dtlReadU32LE(bytes: []const u8, off: usize): u32 {
                     * = JS_ToInt32(ctx, &ilen, lv);
                     JS_FreeValue(ctx, lv);
 
-                    let img_nids: std.ArrayListUnmanaged(u32) = .empty;
-                    defer img_nids.deinit(alloc);
+                    let img_nids = ManagedVec<u32>.init(alloc);
                     let i: i32 = 0;
                     while (i < ilen) : (i += 1) {
                         const im = JS_GetPropertyUint32(ctx, all_imgs, u32(i));
                         const nid = dtlGetNid(ctx, im);
                         JS_FreeValue(ctx, im);
-                        if (nid > 0) * = img_nids.append(alloc, u32(nid)) catch {};
+                        if (nid > 0) * = img_nids.push(u32(nid)) catch {};
                     }
                     if (img_nids.items.len > 0) {
-                        const hb_opt: ([]u8)? = alloc.alloc(u8, img_nids.items.len * 8) catch null;
+                        const hb_opt: ([]u8)? = unsafe { alloc.alloc(u8, img_nids.items.len * 8) } catch null;
                         if (*hash_bytes := hb_opt) {
-                            defer alloc.free(hash_bytes);
+                            defer unsafe { alloc.free(hash_bytes); } // QuickJS/cross-fn owned slice free
                             @memset(hash_bytes, 0);
                             let hi: usize = 0;
                             while (hi < img_nids.items.len) : (hi += 1) {
@@ -5041,7 +5032,7 @@ fn dtlReadU32LE(bytes: []const u8, off: usize): u32 {
                                 let out_len: usize = 0;
                                 const out_ptr = JS_GetUint8Array(ctx, &out_len, out_v);
                                 if (out_ptr != null && out_len >= 4) {
-                                    const out_bytes = unsafe { out_ptr.?[0..out_len] };
+                                    const out_bytes = unsafe { out_ptr.?[0..out_len]; }
                                     const count = dtlReadU32LE(out_bytes, 0);
                                     let pos: usize = 4;
                                     let ci: u32 = 0;
@@ -5059,11 +5050,11 @@ fn dtlReadU32LE(bytes: []const u8, off: usize): u32 {
                                                 if (nid > 0) {
                                                     const b64 = dtlBase64Encode(alloc, out_bytes[rgba_off..(rgba_off + need)]);
                                                     const item = std.fmt.allocPrint(alloc, "{d}:{d}:{d}:{s}", .{ nid, w, h, b64 }) catch dtlEmptyU8();
-                                                    if (b64.len > 0) alloc.free(b64);
+                                                    if (b64.len > 0) unsafe { alloc.free(b64); }
                                                     if (item.len > 0) {
-                                                        if (res_buf.items.len > 0) * = res_buf.append(alloc, ';') catch {};
-                                                        * = res_buf.appendSlice(alloc, item) catch {};
-                                                        alloc.free(item);
+                                                        if (res_buf.items.len > 0) * = res_buf.appendByte(';') catch {};
+                                                        * = res_buf.appendSlice(item) catch {};
+                                                        unsafe { alloc.free(item); }
                                                     }
                                                 }
                                             }
@@ -5193,7 +5184,7 @@ fn dtlOpenSelectDropdown(ctx: *JSContext, global: JSValue, state: JSValue, sel: 
     if (dtlIsObj(ov_st) && css_str.len > 0) {
         * = JS_SetPropertyStr(ctx, ov_st, "cssText", jsNewString(ctx, css_str));
     }
-    if (css_str.len > 0) alloc.free(css_str);
+    if (css_str.len > 0) unsafe { alloc.free(css_str); }
     JS_FreeValue(ctx, ov_st);
 
     const qsa = JS_GetPropertyStr(ctx, sel, "querySelectorAll");
@@ -5380,7 +5371,7 @@ fn dtlHandleSelectEvent(ctx: *JSContext, global: JSValue, state: JSValue, ev: JS
     defer JS_FreeValue(ctx, et_v);
     const alloc = std.heap.c_allocator;
     const et = dtlToOwnedSlice(ctx, alloc, et_v);
-    defer if (et.len > 0) alloc.free(et);
+    defer if (et.len > 0) { unsafe { alloc.free(et); } } // QuickJS/cross-fn owned slice free
     if (!std.mem.eql(u8, et, "mousedown") && !std.mem.eql(u8, et, "click")) return;
 
     * = JS_SetPropertyStr(ctx, ev, "_ksSelectHandled", jsBool(true));
@@ -5441,7 +5432,7 @@ fn dtlHandleSelectEvent(ctx: *JSContext, global: JSValue, state: JSValue, ev: JS
                     if (dtlHasAttr(ctx, opt, "value")) {
                         const va = dtlGetAttrSlice(ctx, alloc, opt, "value");
                         new_val = jsNewString(ctx, va);
-                        if (va.len > 0) alloc.free(va);
+                        if (va.len > 0) unsafe { alloc.free(va); }
                     } else {
                         const tc = JS_GetPropertyStr(ctx, opt, "textContent");
                         new_val = if (dtlIsTruthy(ctx, tc)) tc else jsNewString(ctx, "");
@@ -5519,8 +5510,8 @@ fn dtlHandleSelectEvent(ctx: *JSContext, global: JSValue, state: JSValue, ev: JS
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_dispatch = unsafe { func_data[0] };
-    const state = unsafe { func_data[1] };
+    const orig_dispatch = unsafe { func_data[0]; }
+    const state = unsafe { func_data[1]; }
     const ev = dtlGetArg(argc, argv, 0);
 
     let d_args: [1]JSValue = [ev];
@@ -5584,9 +5575,9 @@ fn dtlIsFetchableImgUrl(u: []const u8): bool {
     * = argc;
     * = argv;
     const is_error = magic != 0;
-    const el = unsafe { func_data[0] };
-    const seq_v = unsafe { func_data[1] };
-    const cand_v = unsafe { func_data[2] };
+    const el = unsafe { func_data[0]; }
+    const seq_v = unsafe { func_data[1]; }
+    const cand_v = unsafe { func_data[2]; }
 
     const cur_seq_v = JS_GetPropertyStr(ctx, el, "_imgLoadSeq");
     const same_seq = dtlSameVal(cur_seq_v, seq_v);
@@ -5649,7 +5640,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_set_attr = unsafe { func_data[0] };
+    const orig_set_attr = unsafe { func_data[0]; }
     const name_v = dtlGetArg(argc, argv, 0);
     const val_v = dtlGetArg(argc, argv, 1);
 
@@ -5663,12 +5654,12 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 
     if (std.mem.eql(u8, tag, "img")) {
         const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
-        defer if (ln_raw.len > 0) alloc.free(ln_raw);
+        defer if (ln_raw.len > 0) { unsafe { alloc.free(ln_raw); } } // QuickJS/cross-fn owned slice free
         if (dtlAsciiLowerEql(ln_raw, "srcset") || dtlAsciiLowerEql(ln_raw, "src")) {
             const srcset_raw = dtlGetAttrSlice(ctx, alloc, this_val, "srcset");
             const src_raw = dtlGetAttrSlice(ctx, alloc, this_val, "src");
-            defer if (srcset_raw.len > 0) alloc.free(srcset_raw);
-            defer if (src_raw.len > 0) alloc.free(src_raw);
+            defer if (srcset_raw.len > 0) { unsafe { alloc.free(srcset_raw); } } // QuickJS/cross-fn owned slice free
+            defer if (src_raw.len > 0) { unsafe { alloc.free(src_raw); } } // QuickJS/cross-fn owned slice free
 
             const candidate = if (srcset_raw.len > 0) dtlParseFirstSrcsetUrl(srcset_raw) else src_raw;
             if (src_raw.len == 0 && srcset_raw.len == 0) {
@@ -5706,7 +5697,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
                 const lc = dtlToOwnedSlice(ctx, alloc, lc_v);
                 JS_FreeValue(ctx, lc_v);
                 const match_last = lc.len > 0 && (std.mem.eql(u8, candidate, lc) || std.mem.eql(u8, src_raw, lc));
-                if (lc.len > 0) alloc.free(lc);
+                if (lc.len > 0) unsafe { alloc.free(lc); }
                 if (match_last) {
                     * = JS_SetPropertyStr(ctx, this_val, "_imgComplete", jsBool(false));
                     const prev_seq_v = JS_GetPropertyStr(ctx, this_val, "_imgLoadSeq");
@@ -5735,7 +5726,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
         }
     } else if (std.mem.eql(u8, tag, "source")) {
         const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
-        defer if (ln_raw.len > 0) alloc.free(ln_raw);
+        defer if (ln_raw.len > 0) { unsafe { alloc.free(ln_raw); } } // QuickJS/cross-fn owned slice free
         if (dtlAsciiLowerEql(ln_raw, "srcset") || dtlAsciiLowerEql(ln_raw, "src") || dtlAsciiLowerEql(ln_raw, "type") || dtlAsciiLowerEql(ln_raw, "media")) {
             const pic = JS_GetPropertyStr(ctx, this_val, "parentElement");
             defer JS_FreeValue(ctx, pic);
@@ -5778,7 +5769,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
         }
     } else if (std.mem.eql(u8, tag, "input")) {
         const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
-        defer if (ln_raw.len > 0) alloc.free(ln_raw);
+        defer if (ln_raw.len > 0) { unsafe { alloc.free(ln_raw); } } // QuickJS/cross-fn owned slice free
         if (dtlAsciiLowerEql(ln_raw, "checked")) {
             const cd_v = JS_GetPropertyStr(ctx, this_val, "_checkedDirty");
             const ub_v = JS_GetPropertyStr(ctx, this_val, "_uncheckedByRadioAttr");
@@ -5791,8 +5782,8 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
                 dtlSyncCheckedState(ctx, this_val, true);
                 const itype = dtlGetAttrSlice(ctx, alloc, this_val, "type");
                 const rname = dtlGetAttrSlice(ctx, alloc, this_val, "name");
-                defer if (itype.len > 0) alloc.free(itype);
-                defer if (rname.len > 0) alloc.free(rname);
+                defer if (itype.len > 0) { unsafe { alloc.free(itype); } } // QuickJS/cross-fn owned slice free
+                defer if (rname.len > 0) { unsafe { alloc.free(rname); } } // QuickJS/cross-fn owned slice free
                 if (dtlAsciiLowerEql(itype, "radio") && rname.len > 0) {
                     const global = JS_GetGlobalObject(ctx);
                     defer JS_FreeValue(ctx, global);
@@ -5832,7 +5823,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
                                     if (!dtlSameVal(rr, this_val)) {
                                         const rr_name = dtlGetAttrSlice(ctx, alloc, rr, "name");
                                         const same_name = std.mem.eql(u8, rr_name, rname);
-                                        if (rr_name.len > 0) alloc.free(rr_name);
+                                        if (rr_name.len > 0) unsafe { alloc.free(rr_name); }
                                         if (same_name) {
                                             const rcd = JS_GetPropertyStr(ctx, rr, "_checkedDirty");
                                             if (!jsToBool(ctx, rcd)) {
@@ -5870,7 +5861,7 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_rm_attr = unsafe { func_data[0] };
+    const orig_rm_attr = unsafe { func_data[0]; }
     const name_v = dtlGetArg(argc, argv, 0);
 
     let r_args: [1]JSValue = [name_v];
@@ -5882,13 +5873,13 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
     if (std.mem.eql(u8, tag, "img")) {
         const alloc = std.heap.c_allocator;
         const ln_raw = dtlToOwnedSlice(ctx, alloc, name_v);
-        defer if (ln_raw.len > 0) alloc.free(ln_raw);
+        defer if (ln_raw.len > 0) { unsafe { alloc.free(ln_raw); } } // QuickJS/cross-fn owned slice free
         if (dtlAsciiLowerEql(ln_raw, "src") || dtlAsciiLowerEql(ln_raw, "srcset")) {
             const s_raw = dtlGetAttrSlice(ctx, alloc, this_val, "src");
             const ss_raw = dtlGetAttrSlice(ctx, alloc, this_val, "srcset");
             const both_empty = (s_raw.len == 0 && ss_raw.len == 0);
-            if (s_raw.len > 0) alloc.free(s_raw);
-            if (ss_raw.len > 0) alloc.free(ss_raw);
+            if (s_raw.len > 0) unsafe { alloc.free(s_raw); }
+            if (ss_raw.len > 0) unsafe { alloc.free(ss_raw); }
             if (both_empty) {
                 const prev_seq_v = JS_GetPropertyStr(ctx, this_val, "_imgLoadSeq");
                 let prev_seq: i32 = 0;
@@ -6095,7 +6086,7 @@ fn dtlWalkGetElementById(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValu
         if (dtlGetNodeType(ctx, ch) == 1) {
             const cid = dtlGetAttrSlice(ctx, alloc, ch, "id");
             const matched = cid.len == want_id.len && std.mem.eql(u8, cid, want_id);
-            if (cid.len > 0) alloc.free(cid);
+            if (cid.len > 0) unsafe { alloc.free(cid); }
             if (matched) return ch;
             const sub = dtlWalkGetElementById(ctx, alloc, ch, want_id, depth + 1);
             JS_FreeValue(ctx, ch);
@@ -6118,7 +6109,7 @@ fn dtlWalkGetElementById(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValu
     const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "undefined");
     defer if (argc < 1) JS_FreeValue(ctx, arg0);
     const want_id = dtlToOwnedSlice(ctx, alloc, arg0);
-    defer if (want_id.len > 0) alloc.free(want_id);
+    defer if (want_id.len > 0) { unsafe { alloc.free(want_id); } } // QuickJS/cross-fn owned slice free
     if (want_id.len == 0) return jsNull();
     return dtlWalkGetElementById(ctx, alloc, this_val, want_id, 0);
 }
@@ -6146,7 +6137,7 @@ fn dtlScanDirAutoWithCdata(
         }
         defer JS_FreeValue(ctx, txt_v);
         const txt = dtlToOwnedSlice(ctx, alloc, txt_v);
-        defer if (txt.len > 0) alloc.free(txt);
+        defer if (txt.len > 0) { unsafe { alloc.free(txt); } } // QuickJS/cross-fn owned slice free
         return dtlFirstStrongDir(alloc, txt);
     }
     if (nt != 1 && nt != 11) return null;
@@ -6162,7 +6153,7 @@ fn dtlScanDirAutoWithCdata(
         const da_raw = dtlGetAttrSlice(ctx, alloc, node, "dir");
         const da = dtlTrimAscii(da_raw);
         const has_valid_dir = dtlAsciiLowerEql(da, "ltr") || dtlAsciiLowerEql(da, "rtl") || dtlAsciiLowerEql(da, "auto");
-        if (da_raw.len > 0) alloc.free(da_raw);
+        if (da_raw.len > 0) unsafe { alloc.free(da_raw); }
         if (has_valid_dir) return null;
     }
 
@@ -6195,7 +6186,7 @@ fn dtlScanDirAutoWithCdata(
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_fn = unsafe { func_data[0] };
+    const orig_fn = unsafe { func_data[0]; }
     const el = dtlGetArg(argc, argv, 0);
     if (dtlIsObj(el)) {
         const alloc = std.heap.c_allocator;
@@ -6209,7 +6200,7 @@ fn dtlScanDirAutoWithCdata(
                 const is_ltr = dtlAsciiLowerEql(da, "ltr");
                 const is_rtl = dtlAsciiLowerEql(da, "rtl");
                 const is_auto = dtlAsciiLowerEql(da, "auto");
-                if (da_raw.len > 0) alloc.free(da_raw);
+                if (da_raw.len > 0) unsafe { alloc.free(da_raw); }
                 if (is_ltr || is_rtl) break;
 
                 let tbuf: [64]u8 = undefined;
@@ -6251,7 +6242,7 @@ fn dtlScanDirAutoWithCdata(
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    const orig_matches = unsafe { func_data[0] };
+    const orig_matches = unsafe { func_data[0]; }
     if (argc >= 1) {
         const alloc = std.heap.c_allocator;
         const sel_raw = dtlToOwnedSlice(ctx, alloc, unsafe { argv[0] });
@@ -6264,7 +6255,7 @@ fn dtlScanDirAutoWithCdata(
                 break;
             }
         }
-        if (sel_raw.len > 0) alloc.free(sel_raw);
+        if (sel_raw.len > 0) unsafe { alloc.free(sel_raw); }
         if (has_lang || has_ns) {
             let in_shadow = false;
             const grn = JS_GetPropertyStr(ctx, this_val, "getRootNode");

@@ -1,6 +1,7 @@
 // src/js/impl/storage_impl.cp
 // Native CP implementation for Web Storage (Storage, localStorage, sessionStorage)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -59,12 +60,12 @@ const STORAGE_QUOTA_BYTES: usize = 5 * 1024 * 1024;
 const JS_TAG_SYMBOL_VAL: i64 = -8;
 
 struct StorageEntry {
-    key: []u8;
-    val: []u8;
+    key: OwnedBytes;
+    val: OwnedBytes;
 }
 
 struct StorageData {
-    entries: std.ArrayListUnmanaged(StorageEntry);
+    entries: ManagedVec<StorageEntry>;
     total_bytes: usize;
 }
 
@@ -88,7 +89,7 @@ fn isStorageProtoProp(k: []const u8): bool {
 fn storageFindIndex(data: *const StorageData, k: []const u8): usize? {
     let i: usize = 0;
     while (i < data.entries.items.len) : (i += 1) {
-        if (std.mem.eql(u8, data.entries.items[i].key, k)) {
+        if (std.mem.eql(u8, data.entries.items[i].key.asSlice(), k)) {
             return i;
         }
     }
@@ -100,53 +101,50 @@ fn storageSetItemInternal(ctx: *JSContext, data: *StorageData, k: []const u8, v:
     const existing_idx = storageFindIndex(data, k);
     let new_total: usize = data.total_bytes + v.len;
     if (idx := existing_idx) {
-        new_total = data.total_bytes - data.entries.items[idx].val.len + v.len;
+        new_total = data.total_bytes - data.entries.items[idx].val.length() + v.len;
     }
 
     if (new_total > STORAGE_QUOTA_BYTES) {
         const prefix = "Failed to execute 'setItem' on 'Storage': Setting the value of '";
         const suffix = "' exceeded the quota.";
-        let msg_buf = std.ArrayListUnmanaged(u8).empty;
-        defer msg_buf.deinit(alloc);
-        msg_buf.appendSlice(alloc, prefix) catch {
+        let msg_buf = OwnedBytes.init(alloc);
+        msg_buf.appendSlice(prefix) catch {
             * = webidlThrowDOMException(ctx, "Setting the value exceeded the quota.", "QuotaExceededError");
             return false;
         };
-        msg_buf.appendSlice(alloc, k) catch {
+        msg_buf.appendSlice(k) catch {
             * = webidlThrowDOMException(ctx, "Setting the value exceeded the quota.", "QuotaExceededError");
             return false;
         };
-        msg_buf.appendSlice(alloc, suffix) catch {
+        msg_buf.appendSlice(suffix) catch {
             * = webidlThrowDOMException(ctx, "Setting the value exceeded the quota.", "QuotaExceededError");
             return false;
         };
-        * = webidlThrowDOMException(ctx, msg_buf.items, "QuotaExceededError");
+        * = webidlThrowDOMException(ctx, msg_buf.asSlice(), "QuotaExceededError");
         return false;
     }
 
-    const v_copy = alloc.alloc(u8, v.len) catch {
-        * = webidlThrowDOMException(ctx, "Out of memory", "QuotaExceededError");
-        return false;
-    };
-    if (v.len > 0) @memcpy(v_copy, v);
-
     if (idx := existing_idx) {
-        alloc.free(data.entries.items[idx].val);
-        data.entries.items[idx].val = v_copy;
+        let v_copy = OwnedBytes.fromSlice(alloc, v) catch {
+            * = webidlThrowDOMException(ctx, "Out of memory", "QuotaExceededError");
+            return false;
+        };
+        data.entries.items[idx].val.deinit();
+        data.entries.items[idx].val = move v_copy;
         data.total_bytes = new_total;
         return true;
     }
 
-    const k_copy = alloc.alloc(u8, k.len) catch {
-        alloc.free(v_copy);
+    let k_copy = OwnedBytes.fromSlice(alloc, k) catch {
         * = webidlThrowDOMException(ctx, "Out of memory", "QuotaExceededError");
         return false;
     };
-    if (k.len > 0) @memcpy(k_copy, k);
+    let v_copy2 = OwnedBytes.fromSlice(alloc, v) catch {
+        * = webidlThrowDOMException(ctx, "Out of memory", "QuotaExceededError");
+        return false;
+    };
 
-    data.entries.append(alloc, StorageEntry { key: k_copy, val: v_copy }) catch {
-        alloc.free(k_copy);
-        alloc.free(v_copy);
+    data.entries.push(StorageEntry { key: move k_copy, val: move v_copy2 }) catch {
         * = webidlThrowDOMException(ctx, "Out of memory", "QuotaExceededError");
         return false;
     };
@@ -156,19 +154,18 @@ fn storageSetItemInternal(ctx: *JSContext, data: *StorageData, k: []const u8, v:
 
 fn storageRemoveItemInternal(data: *StorageData, k: []const u8) {
     if (idx := storageFindIndex(data, k)) {
-        const alloc = std.heap.c_allocator;
-        const removed = data.entries.orderedRemove(idx);
-        data.total_bytes -= removed.val.len;
-        alloc.free(removed.key);
-        alloc.free(removed.val);
+        const removed_len = data.entries.items[idx].val.length();
+        data.entries.items[idx].key.deinit();
+        data.entries.items[idx].val.deinit();
+        * = data.entries.orderedRemove(idx);
+        data.total_bytes -= removed_len;
     }
 }
 
 fn storageClearInternal(data: *StorageData) {
-    const alloc = std.heap.c_allocator;
-    for (entry of data.entries.items) {
-        alloc.free(entry.key);
-        alloc.free(entry.val);
+    for (*entry of data.entries.items) {
+        entry.key.deinit();
+        entry.val.deinit();
     }
     data.entries.clearRetainingCapacity();
     data.total_bytes = 0;
@@ -178,13 +175,13 @@ fn storageClearInternal(data: *StorageData) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_storage_class_id)) {
         const data = unsafe { @as(*StorageData, @ptrCast(ptr)) };
-        const alloc = std.heap.c_allocator;
-        for (entry of data.entries.items) {
-            alloc.free(entry.key);
-            alloc.free(entry.val);
+        for (*entry of data.entries.items) {
+            entry.key.deinit();
+            entry.val.deinit();
         }
-        data.entries.deinit(alloc);
-        alloc.destroy(data);
+        data.entries.deinit();
+        // QuickJS opaque StorageData is heap-allocated and released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -205,7 +202,7 @@ fn storageClearInternal(data: *StorageData) {
     if (idx := storageFindIndex(data, k)) {
         if (d := desc) {
             d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
-            d.value = jsNewString(ctx, data.entries.items[idx].val);
+            d.value = jsNewString(ctx, data.entries.items[idx].val.asSlice());
             d.getter = jsUndefined();
             d.setter = jsUndefined();
         }
@@ -235,11 +232,11 @@ fn storageClearInternal(data: *StorageData) {
     let tab = unsafe { @as([*]JSPropertyEnum, @ptrCast(tab_ptr.?)) };
     let i: u32 = 0;
     while (i < n) : (i += 1) {
-        const entry = data.entries.items[@as(usize, i)];
+        const key_slice = data.entries.items[@as(usize, i)].key.asSlice();
         unsafe {
             tab[i] = JSPropertyEnum {
                 is_enumerable: true,
-                atom: JS_NewAtomLen(ctx, @ptrCast(entry.key.ptr), entry.key.len),
+                atom: JS_NewAtomLen(ctx, @ptrCast(key_slice.ptr), key_slice.len),
             };
         }
     }
@@ -331,14 +328,15 @@ let STORAGE_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 
 fn createStorageInstance(ctx: *JSContext): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(StorageData) catch return jsException();
+    // QuickJS opaque StorageData is heap-allocated and released in qjs_storage_finalizer
+    let data = unsafe { alloc.create(StorageData) } catch return jsException();
     data.* = StorageData {
-        entries: std.ArrayListUnmanaged(StorageEntry).empty,
+        entries: ManagedVec<StorageEntry>.init(alloc),
         total_bytes: 0,
     };
     const obj = JS_NewObjectClass(ctx, g_storage_class_id);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -372,7 +370,7 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
     if (idx < 0 || @as(usize, @intCast(idx)) >= data.entries.items.len) {
         return jsNull();
     }
-    return jsNewString(ctx, data.entries.items[@as(usize, @intCast(idx))].key);
+    return jsNewString(ctx, data.entries.items[@as(usize, @intCast(idx))].key.asSlice());
 }
 
 @c fn qjs_storage_get_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -391,7 +389,7 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
     defer if (kcstr != null) JS_FreeCString(ctx, kcstr);
 
     if (idx := storageFindIndex(data, k)) {
-        return jsNewString(ctx, data.entries.items[idx].val);
+        return jsNewString(ctx, data.entries.items[idx].val.asSlice());
     }
     return jsNull();
 }

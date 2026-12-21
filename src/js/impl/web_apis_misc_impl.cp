@@ -3,6 +3,8 @@
 // ServiceWorkerRegistration, VisualViewport (+ global.visualViewport),
 // VTTRegion, NavigateEvent, Navigation (+ global.navigation), CookieChangeEvent.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -415,7 +417,8 @@ struct VTTRegionData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_vtt_region_class_id)) {
         const data = unsafe { @as(*VTTRegionData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque VTTRegionData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -424,7 +427,8 @@ struct VTTRegionData {
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
     const obj = JS_NewObjectClass(ctx, g_vtt_region_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(VTTRegionData) catch {
+    // QuickJS opaque state object; released in qjs_vtt_region_finalizer.
+    let data = unsafe { std.heap.c_allocator.create(VTTRegionData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -1047,10 +1051,10 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
     defer JS_FreeValue(ctx, open_fn);
     if (!JS_IsFunction(ctx, open_fn)) return null;
     const alloc = std.heap.c_allocator;
-    const msg_s = if (jsIsUndefined(msg_val)) alloc.dupe(u8, "") catch unreachable else csToSlice(ctx, alloc, msg_val);
-    defer alloc.free(msg_s);
-    const def_s = if (!has_def || jsIsUndefined(def_val)) alloc.dupe(u8, "") catch unreachable else csToSlice(ctx, alloc, def_val);
-    defer alloc.free(def_s);
+    const msg_s = if (jsIsUndefined(msg_val)) unsafe { alloc.dupe(u8, "") } catch unreachable else csToSlice(ctx, alloc, msg_val);
+    defer unsafe { alloc.free(msg_s); }
+    const def_s = if (!has_def || jsIsUndefined(def_val)) unsafe { alloc.dupe(u8, "") } catch unreachable else csToSlice(ctx, alloc, def_val);
+    defer unsafe { alloc.free(def_s); }
     let args: [3]JSValue = [jsNewString(ctx, std.mem.span(kind)), jsNewString(ctx, msg_s), jsNewString(ctx, def_s)];
     const r = unsafe { JS_Call(ctx, open_fn, g, 3, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, args[0]);
@@ -1114,10 +1118,10 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
     }
     defer JS_FreeValue(ctx, q);
     const alloc = std.heap.c_allocator;
-    const n_s = if (argc >= 1) csToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(n_s);
-    const p_s = if (argc >= 2) csToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "undefined") catch unreachable;
-    defer alloc.free(p_s);
+    const n_s = if (argc >= 1) csToSlice(ctx, alloc, unsafe { argv[0] }) else unsafe { alloc.dupe(u8, "undefined") } catch unreachable;
+    defer unsafe { alloc.free(n_s); }
+    const p_s = if (argc >= 2) csToSlice(ctx, alloc, unsafe { argv[1] }) else unsafe { alloc.dupe(u8, "undefined") } catch unreachable;
+    defer unsafe { alloc.free(p_s); }
     const item = JS_NewObject(ctx);
     * = unsafe { JS_SetPropertyStr(ctx, item, "name", jsNewString(ctx, n_s)) };
     * = unsafe { JS_SetPropertyStr(ctx, item, "payload", jsNewString(ctx, p_s)) };
@@ -1203,7 +1207,7 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
     }
     const alloc = std.heap.c_allocator;
     const s = csToSlice(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     const g = JS_GetGlobalObject(ctx);
     * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_clipboard_text", jsNewString(ctx, s)) };
     JS_FreeValue(ctx, g);
@@ -1227,25 +1231,28 @@ struct CookieEntry {
 }
 
 struct CookieStoreData {
-    entries: std.ArrayListUnmanaged(CookieEntry) = .empty;
+    entries: ManagedVec<CookieEntry>;
     onchange: JSValue;
     onchange_wrapper: JSValue;
 }
 
 fn csFreeEntry(alloc: std.mem.Allocator, e: *CookieEntry) {
-    alloc.free(e.name);
-    alloc.free(e.value);
-    if (d := e.domain) alloc.free(d);
-    alloc.free(e.path);
-    alloc.free(e.same_site);
+    // CookieEntry slices are heap-owned by CookieStoreData (freed on remove/finalizer).
+    unsafe {
+        alloc.free(e.name);
+        alloc.free(e.value);
+        if (d := e.domain) alloc.free(d);
+        alloc.free(e.path);
+        alloc.free(e.same_site);
+    }
 }
 
 fn csToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) return unsafe { alloc.dupe(u8, "") } catch unreachable;
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    const out = unsafe { alloc.alloc(u8, len) } catch return unsafe { alloc.dupe(u8, "") } catch unreachable;
     unsafe { @memcpy(out, ptr.?[0..len]); }
     return out;
 }
@@ -1311,10 +1318,11 @@ fn csResolveValue(ctx: *JSContext, val: JSValue): JSValue {
         while (i < d.entries.items.len) : (i += 1) {
             csFreeEntry(alloc, &d.entries.items[i]);
         }
-        d.entries.deinit(alloc);
+        d.entries.deinit();
         JS_FreeValueRT(rt, d.onchange);
         JS_FreeValueRT(rt, d.onchange_wrapper);
-        alloc.destroy(d);
+        // QuickJS GC finalizer releases opaque CookieStoreData.
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -1342,8 +1350,9 @@ fn csResolveValue(ctx: *JSContext, val: JSValue): JSValue {
     }
     JS_FreeValue(ctx, et_ctor);
     JS_FreeValue(ctx, g);
-    let d = std.heap.c_allocator.create(CookieStoreData) catch return jsException();
-    d.* = CookieStoreData{ entries: .empty, onchange: jsNull(), onchange_wrapper: jsNull() };
+    // QuickJS opaque state object; released in qjs_cookie_store_finalizer.
+    let d = unsafe { std.heap.c_allocator.create(CookieStoreData) } catch return jsException();
+    d.* = CookieStoreData{ entries: ManagedVec<CookieEntry>.init(std.heap.c_allocator), onchange: jsNull(), onchange_wrapper: jsNull() };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
     return obj;
 }
@@ -1422,7 +1431,7 @@ fn csExtractNameOpt(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const name = csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) orelse return csResolveValue(ctx, jsNull());
-    defer alloc.free(name);
+    defer unsafe { alloc.free(name); }
     if (name.len == 0) return csResolveValue(ctx, jsNull());
 
     const now = @as(f64, @floatFromInt(getHostMilliTimestamp()));
@@ -1430,8 +1439,10 @@ fn csExtractNameOpt(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     while (i < d.entries.items.len) : (i += 1) {
         if (std.mem.eql(u8, d.entries.items[i].name, name)) {
             if (d.entries.items[i].has_expires && d.entries.items[i].expires <= now) {
-                let rem = d.entries.orderedRemove(i);
-                csFreeEntry(alloc, &rem);
+                if (rem_val := d.entries.orderedRemove(i)) {
+                    let rem = rem_val;
+                    csFreeEntry(alloc, &rem);
+                }
                 return csResolveValue(ctx, jsNull());
             }
             const js_obj = csEntryToJS(ctx, d.entries.items[i], true);
@@ -1452,7 +1463,7 @@ fn csExtractNameOpt(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const name_opt = if (argc >= 1) csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) else null;
-    defer if (n := name_opt) alloc.free(n);
+    defer if (n := name_opt) unsafe { alloc.free(n); }
 
     const now = @as(f64, @floatFromInt(getHostMilliTimestamp()));
     const out = JS_NewArray(ctx);
@@ -1460,8 +1471,10 @@ fn csExtractNameOpt(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     let i: usize = 0;
     while (i < d.entries.items.len) {
         if (d.entries.items[i].has_expires && d.entries.items[i].expires <= now) {
-            let rem = d.entries.orderedRemove(i);
-            csFreeEntry(alloc, &rem);
+            if (rem_val := d.entries.orderedRemove(i)) {
+                let rem = rem_val;
+                csFreeEntry(alloc, &rem);
+            }
             continue;
         }
         const is_match = if (n := name_opt) (n.len == 0 || std.mem.eql(u8, d.entries.items[i].name, n)) else true;
@@ -1537,8 +1550,8 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
     let name: []u8 = undefined;
     let value: []u8 = undefined;
     let domain: ([]u8)? = null;
-    let path: []u8 = alloc.dupe(u8, "/") catch unreachable;
-    let same_site: []u8 = alloc.dupe(u8, "strict") catch unreachable;
+    let path: []u8 = unsafe { alloc.dupe(u8, "/") } catch unreachable;
+    let same_site: []u8 = unsafe { alloc.dupe(u8, "strict") } catch unreachable;
     let has_expires = false;
     let expires: f64 = 0.0;
     let partitioned = false;
@@ -1557,15 +1570,17 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
         if (has_ma && has_ex) {
             JS_FreeValue(ctx, ma_v);
             JS_FreeValue(ctx, ex_v);
-            alloc.free(path);
-            alloc.free(same_site);
+            unsafe {
+                alloc.free(path);
+                alloc.free(same_site);
+            }
             return csRejectTypeError(ctx, "Failed to execute 'set' on 'CookieStore': Cannot specify both 'maxAge' and 'expires'.");
         }
         const nv = unsafe { JS_GetPropertyStr(ctx, arg0, "name") };
-        name = if (!jsIsUndefined(nv) && !jsIsNull(nv)) csToSlice(ctx, alloc, nv) else alloc.dupe(u8, "") catch unreachable;
+        name = if (!jsIsUndefined(nv) && !jsIsNull(nv)) csToSlice(ctx, alloc, nv) else unsafe { alloc.dupe(u8, "") } catch unreachable;
         JS_FreeValue(ctx, nv);
         const vv = unsafe { JS_GetPropertyStr(ctx, arg0, "value") };
-        value = if (!jsIsUndefined(vv) && !jsIsNull(vv)) csToSlice(ctx, alloc, vv) else alloc.dupe(u8, "") catch unreachable;
+        value = if (!jsIsUndefined(vv) && !jsIsNull(vv)) csToSlice(ctx, alloc, vv) else unsafe { alloc.dupe(u8, "") } catch unreachable;
         JS_FreeValue(ctx, vv);
 
         if (has_ma) {
@@ -1577,15 +1592,19 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
                 let i: usize = 0;
                 while (i < d.entries.items.len) : (i += 1) {
                     if (std.mem.eql(u8, d.entries.items[i].name, name)) {
-                        let rem = d.entries.orderedRemove(i);
-                        csFreeEntry(alloc, &rem);
+                        if (rem_val := d.entries.orderedRemove(i)) {
+                            let rem = rem_val;
+                            csFreeEntry(alloc, &rem);
+                        }
                         break;
                     }
                 }
-                alloc.free(name);
-                alloc.free(value);
-                alloc.free(path);
-                alloc.free(same_site);
+                unsafe {
+                    alloc.free(name);
+                    alloc.free(value);
+                    alloc.free(path);
+                    alloc.free(same_site);
+                }
                 return csResolveValue(ctx, jsUndefined());
             }
             has_expires = true;
@@ -1605,14 +1624,14 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
 
         const pv = unsafe { JS_GetPropertyStr(ctx, arg0, "path") };
         if (!jsIsUndefined(pv) && !jsIsNull(pv)) {
-            alloc.free(path);
+            unsafe { alloc.free(path); }
             path = csToSlice(ctx, alloc, pv);
         }
         JS_FreeValue(ctx, pv);
 
         const ssv = unsafe { JS_GetPropertyStr(ctx, arg0, "sameSite") };
         if (!jsIsUndefined(ssv) && !jsIsNull(ssv)) {
-            alloc.free(same_site);
+            unsafe { alloc.free(same_site); }
             same_site = csToSlice(ctx, alloc, ssv);
         }
         JS_FreeValue(ctx, ssv);
@@ -1627,7 +1646,7 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
     } else {
         name = csToSlice(ctx, alloc, arg0);
         const arg1 = wmGetArg(argc, argv, 1);
-        value = if (!jsIsUndefined(arg1) && !jsIsNull(arg1)) csToSlice(ctx, alloc, arg1) else alloc.dupe(u8, "") catch unreachable;
+        value = if (!jsIsUndefined(arg1) && !jsIsNull(arg1)) csToSlice(ctx, alloc, arg1) else unsafe { alloc.dupe(u8, "") } catch unreachable;
     }
 
     const entry = CookieEntry{
@@ -1653,15 +1672,15 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
         }
     }
     if (!replaced) {
-        d.entries.append(alloc, entry) catch {};
+        d.entries.push(entry) catch {};
     }
 
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
     if (doc.tag == JS_TAG_OBJECT) {
-        const cookie_line = std.fmt.allocPrint(alloc, "{s}={s}", .{ entry.name, entry.value }) catch null;
-        if (cl := cookie_line) {
-            * = unsafe { JS_SetPropertyStr(ctx, doc, "cookie", jsNewString(ctx, cl)) };
-            alloc.free(cl);
+        let cookie_line = OwnedBytes.init(alloc);
+        cookie_line.appendFmt("{s}={s}", .{ entry.name, entry.value }) catch {};
+        if (cookie_line.len > 0) {
+            * = unsafe { JS_SetPropertyStr(ctx, doc, "cookie", jsNewString(ctx, cookie_line.asSlice())) };
         }
     }
     JS_FreeValue(ctx, doc);
@@ -1680,20 +1699,22 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
     const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return csResolveValue(ctx, jsUndefined());
     let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
-    const name = if (argc >= 1) (csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) orelse alloc.dupe(u8, "") catch unreachable) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(name);
+    const name = if (argc >= 1) (csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) orelse unsafe { alloc.dupe(u8, "") } catch unreachable) else unsafe { alloc.dupe(u8, "") } catch unreachable;
+    defer unsafe { alloc.free(name); }
 
     let i: usize = 0;
     while (i < d.entries.items.len) : (i += 1) {
         if (std.mem.eql(u8, d.entries.items[i].name, name)) {
-            let rem = d.entries.orderedRemove(i);
-            const ch_arr = JS_NewArray(ctx);
-            const del_arr = JS_NewArray(ctx);
-            * = unsafe { JS_SetPropertyUint32(ctx, del_arr, 0, csEntryToJS(ctx, rem, false)) };
-            csScheduleChangeEvent(ctx, this_val, ch_arr, del_arr);
-            JS_FreeValue(ctx, ch_arr);
-            JS_FreeValue(ctx, del_arr);
-            csFreeEntry(alloc, &rem);
+            if (rem_val := d.entries.orderedRemove(i)) {
+                let rem = rem_val;
+                const ch_arr = JS_NewArray(ctx);
+                const del_arr = JS_NewArray(ctx);
+                * = unsafe { JS_SetPropertyUint32(ctx, del_arr, 0, csEntryToJS(ctx, rem, false)) };
+                csScheduleChangeEvent(ctx, this_val, ch_arr, del_arr);
+                JS_FreeValue(ctx, ch_arr);
+                JS_FreeValue(ctx, del_arr);
+                csFreeEntry(alloc, &rem);
+            }
             break;
         }
     }
@@ -1835,7 +1856,7 @@ fn wmContainsScriptTag(s: []const u8): bool {
     JS_FreeValue(ctx, r);
     const alloc = std.heap.c_allocator;
     const s = csToSlice(ctx, alloc, v);
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     if (wmContainsScriptTag(s)) {
         wmMarkSubtreeScripts(ctx, this_val);
     }

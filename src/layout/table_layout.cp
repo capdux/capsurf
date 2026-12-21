@@ -3,6 +3,7 @@
 // row height distribution with rowspan support, and CSS 2.1 §17.6.2.1 collapsed border resolution.
 
 import * as stylo from "cap:css/stylo";
+import { ManagedVec } from "cap:col";
 import { LayoutRect, EdgeSizes } from "./layout_model.cp";
 
 // ============================================================================
@@ -104,18 +105,18 @@ pub struct TableLayoutConfig {
 /// Pass-owned output of `computeTableLayout`.
 pub struct TableLayoutResult {
     allocator: std.mem.Allocator,
-    col_widths: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    row_heights: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
-    cells: std.ArrayListUnmanaged(TableCellLayout) = std.ArrayListUnmanaged(TableCellLayout).empty,
+    col_widths: ManagedVec<f32>,
+    row_heights: ManagedVec<f32>,
+    cells: ManagedVec<TableCellLayout>,
     table_width: f32 = 0.0,
     table_height: f32 = 0.0,
     num_rows: u32 = 0,
     num_cols: u32 = 0,
 
     fn deinit(*_) {
-        _.col_widths.deinit(_.allocator);
-        _.row_heights.deinit(_.allocator);
-        _.cells.deinit(_.allocator);
+        _.col_widths.deinit();
+        _.row_heights.deinit();
+        _.cells.deinit();
     }
 }
 
@@ -298,14 +299,16 @@ fn tblComputeFixedColumnWidths(
     out_widths: []f32,
 )! {
     const ncol: usize = @as(usize, num_cols);
-    let col_is_fixed = allocator.alloc(bool, ncol)?;
-    defer allocator.free(col_is_fixed);
+    let col_is_fixed_vec = ManagedVec<bool>.init(allocator);
+    col_is_fixed_vec.reserve(ncol)?;
+    let init_i: usize = 0;
+    while (init_i < ncol) : (init_i += 1) {
+        col_is_fixed_vec.appendAssumeCapacity(false);
+        out_widths[init_i] = 0.0;
+    }
+    let col_is_fixed = col_is_fixed_vec.asMutSlice();
 
     let i: usize = 0;
-    while (i < ncol) : (i += 1) {
-        col_is_fixed[i] = false;
-        out_widths[i] = 0.0;
-    }
 
     // CSS 2.1 §17.5.2.1: Fixed table layout inspects the first row's explicit widths.
     let ci: usize = 0;
@@ -380,17 +383,20 @@ fn tblComputeAutoColumnWidths(
     out_widths: []f32,
 )! {
     const ncol: usize = @as(usize, num_cols);
-    let col_min = allocator.alloc(f32, ncol)?;
-    defer allocator.free(col_min);
-    let col_max = allocator.alloc(f32, ncol)?;
-    defer allocator.free(col_max);
+    let col_min_vec = ManagedVec<f32>.init(allocator);
+    let col_max_vec = ManagedVec<f32>.init(allocator);
+    col_min_vec.reserve(ncol)?;
+    col_max_vec.reserve(ncol)?;
+    let init_i: usize = 0;
+    while (init_i < ncol) : (init_i += 1) {
+        col_min_vec.appendAssumeCapacity(0.0);
+        col_max_vec.appendAssumeCapacity(0.0);
+        out_widths[init_i] = 0.0;
+    }
+    let col_min = col_min_vec.asMutSlice();
+    let col_max = col_max_vec.asMutSlice();
 
     let i: usize = 0;
-    while (i < ncol) : (i += 1) {
-        col_min[i] = 0.0;
-        col_max[i] = 0.0;
-        out_widths[i] = 0.0;
-    }
 
     // Pass 1: Single-column cells (colspan == 1).
     let max_cspan: u32 = 1;
@@ -610,15 +616,14 @@ pub fn computeTableLayout(
 ): TableLayoutResult! {
     let result = TableLayoutResult{
         allocator: allocator,
-        col_widths: std.ArrayListUnmanaged(f32).empty,
-        row_heights: std.ArrayListUnmanaged(f32).empty,
-        cells: std.ArrayListUnmanaged(TableCellLayout).empty,
+        col_widths: ManagedVec<f32>.init(allocator),
+        row_heights: ManagedVec<f32>.init(allocator),
+        cells: ManagedVec<TableCellLayout>.init(allocator),
         table_width: 0.0,
         table_height: 0.0,
         num_rows: 0,
         num_cols: 0,
     };
-    errdefer result.deinit();
 
     const caption_top = tblSanitizeNonNegative(cfg.caption_top_height);
     const caption_bottom = tblSanitizeNonNegative(cfg.caption_bottom_height);
@@ -635,9 +640,8 @@ pub fn computeTableLayout(
     // ------------------------------------------------------------------------
     // Stage 1: Automatic slot occupancy matrix (colspan / rowspan avoidance)
     // ------------------------------------------------------------------------
-    let placed = std.ArrayListUnmanaged(PlacedCell).empty;
-    defer placed.deinit(allocator);
-    placed.ensureTotalCapacity(allocator, cells_in.len)?;
+    let placed = ManagedVec<PlacedCell>.init(allocator);
+    placed.reserve(cells_in.len)?;
 
     let num_rows: u32 = 0;
     let num_cols: u32 = 0;
@@ -673,8 +677,16 @@ pub fn computeTableLayout(
     const nrow: usize = @as(usize, num_rows);
     const ncol: usize = @as(usize, num_cols);
 
-    result.col_widths.resize(allocator, ncol)?;
-    result.row_heights.resize(allocator, nrow)?;
+    result.col_widths.reserve(ncol)?;
+    let cw_init: usize = 0;
+    while (cw_init < ncol) : (cw_init += 1) {
+        result.col_widths.appendAssumeCapacity(0.0);
+    }
+    result.row_heights.reserve(nrow)?;
+    let rh_init: usize = 0;
+    while (rh_init < nrow) : (rh_init += 1) {
+        result.row_heights.appendAssumeCapacity(0.0);
+    }
 
     // ------------------------------------------------------------------------
     // Stage 2: Fixed vs Auto column width distribution
@@ -740,20 +752,26 @@ pub fn computeTableLayout(
         v_edges_len = nrow * (ncol + 1);
     }
 
-    let h_edges = allocator.alloc(BorderGridSlot, h_edges_len)?;
-    defer allocator.free(h_edges);
-    let v_edges = allocator.alloc(BorderGridSlot, v_edges_len)?;
-    defer allocator.free(v_edges);
+    let h_edges_vec = ManagedVec<BorderGridSlot>.init(allocator);
+    let v_edges_vec = ManagedVec<BorderGridSlot>.init(allocator);
+    if (h_edges_len > 0) {
+        h_edges_vec.reserve(h_edges_len)?;
+        let hi: usize = 0;
+        while (hi < h_edges_len) : (hi += 1) {
+            h_edges_vec.appendAssumeCapacity(BorderGridSlot{});
+        }
+    }
+    if (v_edges_len > 0) {
+        v_edges_vec.reserve(v_edges_len)?;
+        let vi: usize = 0;
+        while (vi < v_edges_len) : (vi += 1) {
+            v_edges_vec.appendAssumeCapacity(BorderGridSlot{});
+        }
+    }
+    let h_edges = h_edges_vec.asMutSlice();
+    let v_edges = v_edges_vec.asMutSlice();
 
     if (cfg.border_collapse) {
-        let hi: usize = 0;
-        while (hi < h_edges.len) : (hi += 1) {
-            h_edges[hi] = BorderGridSlot{};
-        }
-        let vi: usize = 0;
-        while (vi < v_edges.len) : (vi += 1) {
-            v_edges[vi] = BorderGridSlot{};
-        }
 
         // Merge every cell's 4 edges into the shared horizontal/vertical border grid.
         let ci: usize = 0;
@@ -805,17 +823,18 @@ pub fn computeTableLayout(
     // ------------------------------------------------------------------------
     // Stage 5: Final cell geometry rectangles and overall table dimensions
     // ------------------------------------------------------------------------
-    let col_x = allocator.alloc(f32, ncol)?;
-    defer allocator.free(col_x);
-    let row_y = allocator.alloc(f32, nrow)?;
-    defer allocator.free(row_y);
+    let col_x_vec = ManagedVec<f32>.init(allocator);
+    col_x_vec.reserve(ncol)?;
+    let row_y_vec = ManagedVec<f32>.init(allocator);
+    row_y_vec.reserve(nrow)?;
 
     let x_cursor: f32 = if (cfg.border_collapse) table_strut.left else spacing_x;
     let c_idx: usize = 0;
     while (c_idx < ncol) : (c_idx += 1) {
-        col_x[c_idx] = x_cursor;
+        col_x_vec.appendAssumeCapacity(x_cursor);
         x_cursor += result.col_widths.items[c_idx] + spacing_x;
     }
+    let col_x = col_x_vec.asSlice();
     let total_table_w = if (cfg.border_collapse) x_cursor + table_strut.right else x_cursor;
     if (ew := cfg.explicit_width) {
         const clean_ew = tblSanitizeNonNegative(ew);
@@ -828,12 +847,13 @@ pub fn computeTableLayout(
     let y_cursor: f32 = caption_top + (if (cfg.border_collapse) table_strut.top else spacing_y);
     let r_idx: usize = 0;
     while (r_idx < nrow) : (r_idx += 1) {
-        row_y[r_idx] = y_cursor;
+        row_y_vec.appendAssumeCapacity(y_cursor);
         y_cursor += result.row_heights.items[r_idx] + spacing_y;
     }
+    let row_y = row_y_vec.asSlice();
     result.table_height = y_cursor + (if (cfg.border_collapse) table_strut.bottom else 0.0) + caption_bottom;
 
-    result.cells.ensureTotalCapacity(allocator, placed.items.len)?;
+    result.cells.reserve(placed.items.len)?;
 
     let ci: usize = 0;
     while (ci < placed.items.len) : (ci += 1) {

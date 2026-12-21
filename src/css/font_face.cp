@@ -447,6 +447,7 @@ pub struct CssCounterEntry {
     name_len: usize = 0;
     value: i32 = 0;
     reversed: bool = false;
+    depth: u32 = 0;
 }
 
 pub struct CssCounterStack {
@@ -455,10 +456,14 @@ pub struct CssCounterStack {
     quote_depth: i32 = 0;
 
     fn pushReset(*_, name: []const u8, val: i32) {
-        _.pushResetScoped(name, val, false, _.count);
+        _.pushResetScopedDepth(name, val, false, _.count, 0);
     }
 
     fn pushResetScoped(*_, name: []const u8, val: i32, reversed: bool, scope_base: usize) {
+        _.pushResetScopedDepth(name, val, reversed, scope_base, 0);
+    }
+
+    fn pushResetScopedDepth(*_, name: []const u8, val: i32, reversed: bool, scope_base: usize, depth: u32) {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
         if (trimmed.len == 0) return;
         let i = _.count;
@@ -468,6 +473,7 @@ pub struct CssCounterStack {
             if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
                 e.value = val;
                 e.reversed = reversed;
+                e.depth = depth;
                 return;
             }
         }
@@ -478,11 +484,16 @@ pub struct CssCounterStack {
         entry.name_len = copy_len;
         entry.value = val;
         entry.reversed = reversed;
+        entry.depth = depth;
         _.entries[_.count] = entry;
         _.count += 1;
     }
 
     fn setCounter(*_, name: []const u8, val: i32) {
+        _.setCounterDepth(name, val, 0);
+    }
+
+    fn setCounterDepth(*_, name: []const u8, val: i32, depth: u32) {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
         if (trimmed.len == 0) return;
         let i = _.count;
@@ -494,7 +505,7 @@ pub struct CssCounterStack {
                 return;
             }
         }
-        _.pushReset(trimmed, val);
+        _.pushResetScopedDepth(trimmed, val, false, _.count, depth);
     }
 
     fn getCounterValue(name: []const u8): i32? {
@@ -526,6 +537,10 @@ pub struct CssCounterStack {
     }
 
     fn increment(*_, name: []const u8, delta: i32) {
+        _.incrementDepth(name, delta, 0);
+    }
+
+    fn incrementDepth(*_, name: []const u8, delta: i32, depth: u32) {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
         if (trimmed.len == 0) return;
         let i = _.count;
@@ -539,7 +554,7 @@ pub struct CssCounterStack {
                 return;
             }
         }
-        _.pushReset(trimmed, delta);
+        _.pushResetScopedDepth(trimmed, delta, false, _.count, depth);
     }
 
     fn formatCounter(name: []const u8, out_buf: []u8): []const u8 {

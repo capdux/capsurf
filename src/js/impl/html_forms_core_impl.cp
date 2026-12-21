@@ -1,3 +1,5 @@
+import { OwnedBytes } from "cap:col";
+
 // src/js/impl/html_forms_core_impl.cp
 // Native CP implementation for HTMLFormElement, HTMLOptionElement, HTMLOptGroupElement,
 // HTMLSelectElement, and HTMLTextAreaElement
@@ -160,13 +162,22 @@ struct FormsCoreRealmState {
         JS_FreeValueRT(rt, s.open_select_overlay);
         JS_FreeValueRT(rt, s.open_select_el);
         JS_FreeValueRT(rt, s.open_select_listener);
-        std.heap.c_allocator.destroy(s);
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
 // ============================================================================
 // JS Value, Property & String Helpers
 // ============================================================================
+
+// Heap helpers for QuickJS C-string copies and opaque GC-finalized form state objects.
+fn hfCAlloc(n: usize): ([]u8)? {
+    return unsafe { std.heap.c_allocator.alloc(u8, n) } catch null;
+}
+
+fn hfCFree(s: []const u8) {
+    unsafe { std.heap.c_allocator.free(s); }
+}
 
 fn fcIsObj(v: JSValue): bool {
     return v.tag == JS_TAG_OBJECT;
@@ -285,7 +296,7 @@ fn fcJsValToAlloc(ctx: *JSContext, val: JSValue): ([]u8)? {
     const c_ptr = unsafe { JS_ToCStringLen2(ctx, &len, val, 0) };
     if (c_ptr == null) return null;
     defer JS_FreeCString(ctx, c_ptr);
-    const buf = std.heap.c_allocator.alloc(u8, len) catch return null;
+    const buf = hfCAlloc(len) orelse return null;
     if (len > 0) {
         const src = unsafe { @as([*]const u8, @ptrCast(c_ptr))[0..len] };
         @memcpy(buf, src);
@@ -369,7 +380,7 @@ fn fcGetTagLowerLen(ctx: *JSContext, el: JSValue, buf: []u8): usize {
     if (!jsIsNull(tv) && !jsIsUndefined(tv)) {
         if (s := fcJsValToAlloc(ctx, tv)) {
             const n = fcAsciiLowerLen(s, buf);
-            std.heap.c_allocator.free(s);
+            hfCFree(s);
             return n;
         }
     }
@@ -378,7 +389,7 @@ fn fcGetTagLowerLen(ctx: *JSContext, el: JSValue, buf: []u8): usize {
     if (!jsIsNull(lv) && !jsIsUndefined(lv)) {
         if (s := fcJsValToAlloc(ctx, lv)) {
             const n = fcAsciiLowerLen(s, buf);
-            std.heap.c_allocator.free(s);
+            hfCFree(s);
             return n;
         }
     }
@@ -538,7 +549,7 @@ fn walkFindFormById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSVa
                     defer JS_FreeValue(ctx, id_v);
                     if (jsIsNull(id_v) || jsIsUndefined(id_v)) break :blk false;
                     if (id_s := fcJsValToAlloc(ctx, id_v)) {
-                        defer std.heap.c_allocator.free(id_s);
+                        defer hfCFree(id_s);
                         break :blk std.mem.eql(u8, id_s, target_id);
                     }
                     break :blk false;
@@ -571,7 +582,7 @@ fn fcFindAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
         defer JS_FreeValue(ctx, form_attr_v);
         if (jsIsNull(form_attr_v) || jsIsUndefined(form_attr_v)) return jsNull();
         const form_id = fcJsValToAlloc(ctx, form_attr_v) ?? return jsNull();
-        defer std.heap.c_allocator.free(form_id);
+        defer hfCFree(form_id);
         if (form_id.len == 0) return jsNull();
 
         const root = fcCallMethod0(ctx, element, "getRootNode");
@@ -794,7 +805,7 @@ fn fcComputeValidityFlags(ctx: *JSContext, control: JSValue): FcValidityFlags {
             defer JS_FreeValue(ctx, val_v);
             const val_s = fcJsValToAlloc(ctx, val_v) ?? "";
             const is_alloc = !jsIsNull(val_v) && !jsIsUndefined(val_v);
-            defer if (is_alloc) std.heap.c_allocator.free(val_s);
+            defer if (is_alloc) hfCFree(val_s);
             if (fcGetPropBool(ctx, control, "required") && val_s.len == 0) {
                 f.value_missing = true;
             }
@@ -813,7 +824,7 @@ fn fcComputeValidityFlags(ctx: *JSContext, control: JSValue): FcValidityFlags {
             if (jsIsNull(val_v) || jsIsUndefined(val_v)) {
                 f.value_missing = true;
             } else if (s := fcJsValToAlloc(ctx, val_v)) {
-                defer std.heap.c_allocator.free(s);
+                defer hfCFree(s);
                 if (s.len == 0) f.value_missing = true;
             }
         }
@@ -878,7 +889,7 @@ fn fcComputeValidityFlags(ctx: *JSContext, control: JSValue): FcValidityFlags {
         return jsUndefined();
     }
     const s = fcJsValToAlloc(ctx, msg_v) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     fcSetProp(ctx, this_val, "_customValidityMessage", jsNewString(ctx, s));
     return jsUndefined();
 }
@@ -1073,29 +1084,29 @@ fn resolveBaseUrl(ctx: *JSContext): JSValue {
     return jsNewString(ctx, "about:blank");
 }
 
-fn appendEscapedHtml(out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn appendEscapedHtml(out: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
         if (c == '&') {
-            out.appendSlice(std.heap.c_allocator, "&amp;") catch {};
+            out.appendSlice("&amp;") catch {};
         } else if (c == '<') {
-            out.appendSlice(std.heap.c_allocator, "&lt;") catch {};
+            out.appendSlice("&lt;") catch {};
         } else if (c == '>') {
-            out.appendSlice(std.heap.c_allocator, "&gt;") catch {};
+            out.appendSlice("&gt;") catch {};
         } else {
-            out.append(std.heap.c_allocator, c) catch {};
+            out.appendByte(c) catch {};
         }
     }
 }
 
-fn appendReplaceQuotes(out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn appendReplaceQuotes(out: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '"') {
-            out.appendSlice(std.heap.c_allocator, "%22") catch {};
+            out.appendSlice("%22") catch {};
         } else {
-            out.append(std.heap.c_allocator, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
         }
     }
 }
@@ -1147,7 +1158,7 @@ fn utf8BytesToJsStr(ctx: *JSContext, u8_arr: JSValue): JSValue {
     } else {
         fcSetProp(ctx, ent, "file", jsNull());
         if (s := fcJsValToAlloc(ctx, val)) {
-            defer std.heap.c_allocator.free(s);
+            defer hfCFree(s);
             fcSetProp(ctx, ent, "value", jsNewString(ctx, s));
         } else {
             fcSetProp(ctx, ent, "value", jsNewString(ctx, ""));
@@ -1259,7 +1270,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     const m_attr = fcGetAttrVal(ctx, form, "method");
     if (!jsIsNull(m_attr) && !jsIsUndefined(m_attr)) {
         if (ms := fcJsValToAlloc(ctx, m_attr)) {
-            defer std.heap.c_allocator.free(ms);
+            defer hfCFree(ms);
             const trimmed = fcTrimAscii(ms);
             if (fcAsciiEqIgnoreCase(trimmed, "post")) is_post = true;
             * = fcAsciiLowerBuf(trimmed, method_buf[0..]);
@@ -1270,7 +1281,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         const fm_attr = fcGetAttrVal(ctx, submitter, "formmethod");
         if (!jsIsNull(fm_attr) && !jsIsUndefined(fm_attr)) {
             if (fms := fcJsValToAlloc(ctx, fm_attr)) {
-                defer std.heap.c_allocator.free(fms);
+                defer hfCFree(fms);
                 const trimmed = fcTrimAscii(fms);
                 if (trimmed.len > 0) {
                     is_post = fcAsciiEqIgnoreCase(trimmed, "post");
@@ -1343,7 +1354,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     const enc_attr = fcGetAttrVal(ctx, form, "enctype");
     if (!jsIsNull(enc_attr) && !jsIsUndefined(enc_attr)) {
         if (es := fcJsValToAlloc(ctx, enc_attr)) {
-            defer std.heap.c_allocator.free(es);
+            defer hfCFree(es);
             const t = fcTrimAscii(es);
             if (fcAsciiEqIgnoreCase(t, "multipart/form-data")) enctype_kind = 1
             else if (fcAsciiEqIgnoreCase(t, "text/plain")) enctype_kind = 2;
@@ -1354,7 +1365,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         const fe_attr = fcGetAttrVal(ctx, submitter, "formenctype");
         if (!jsIsNull(fe_attr) && !jsIsUndefined(fe_attr)) {
             if (fes := fcJsValToAlloc(ctx, fe_attr)) {
-                defer std.heap.c_allocator.free(fes);
+                defer hfCFree(fes);
                 const t = fcTrimAscii(fes);
                 if (t.len > 0) {
                     if (fcAsciiEqIgnoreCase(t, "multipart/form-data")) enctype_kind = 1
@@ -1409,7 +1420,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         const res_enc_fn = unsafe { JS_GetPropertyStr(ctx, holder, "__capsurf_resolveEncodingLabel") };
         if (JS_IsFunction(ctx, res_enc_fn)) {
             if (acs := fcJsValToAlloc(ctx, accept_cs_v)) {
-                defer std.heap.c_allocator.free(acs);
+                defer hfCFree(acs);
                 let i: usize = 0;
                 while (i < acs.len) {
                     while (i < acs.len && (acs[i] == ' ' || acs[i] == '\t' || acs[i] == '\n' || acs[i] == '\r' || acs[i] == ',')) : (i += 1) {}
@@ -1459,8 +1470,8 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     defer JS_FreeValue(ctx, enc_form_fn);
     const has_enc_form = JS_IsFunction(ctx, enc_form_fn);
 
-    let encoded_buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer encoded_buf.deinit(std.heap.c_allocator);
+    let encoded_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer encoded_buf.deinit();
     const entries_len = fcGetPropU32(ctx, entries, "length");
     let ei: u32 = 0;
     while (ei < entries_len) : (ei += 1) {
@@ -1469,15 +1480,15 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         const v_v = unsafe { JS_GetPropertyStr(ctx, ent, "value") };
         const k_enc = if (has_enc_form) fcCall3(ctx, enc_form_fn, holder, k_v, submit_charset_v, jsBool(true)) else encodeUriComponentJs(ctx, k_v);
         const v_enc = if (has_enc_form) fcCall3(ctx, enc_form_fn, holder, v_v, submit_charset_v, jsBool(true)) else encodeUriComponentJs(ctx, v_v);
-        if (ei > 0) encoded_buf.append(std.heap.c_allocator, '&') catch {};
+        if (ei > 0) encoded_buf.appendByte('&') catch {};
         if (ks := fcJsValToAlloc(ctx, k_enc)) {
-            encoded_buf.appendSlice(std.heap.c_allocator, ks) catch {};
-            std.heap.c_allocator.free(ks);
+            encoded_buf.appendSlice(ks) catch {};
+            hfCFree(ks);
         }
-        encoded_buf.append(std.heap.c_allocator, '=') catch {};
+        encoded_buf.appendByte('=') catch {};
         if (vs := fcJsValToAlloc(ctx, v_enc)) {
-            encoded_buf.appendSlice(std.heap.c_allocator, vs) catch {};
-            std.heap.c_allocator.free(vs);
+            encoded_buf.appendSlice(vs) catch {};
+            hfCFree(vs);
         }
         JS_FreeValue(ctx, k_enc);
         JS_FreeValue(ctx, v_enc);
@@ -1502,17 +1513,17 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         if (!jsIsNull(sft_attr) && !jsIsUndefined(sft_attr)) {
             if (s := fcJsValToAlloc(ctx, sft_attr)) {
                 if (fcTrimAscii(s).len > 0) {
-                    if (has_form_target_alloc) std.heap.c_allocator.free(form_target_s);
+                    if (has_form_target_alloc) hfCFree(form_target_s);
                     form_target_s = s;
                     has_form_target_alloc = true;
                 } else {
-                    std.heap.c_allocator.free(s);
+                    hfCFree(s);
                 }
             }
         }
         JS_FreeValue(ctx, sft_attr);
     }
-    defer if (has_form_target_alloc) std.heap.c_allocator.free(form_target_s);
+    defer if (has_form_target_alloc) hfCFree(form_target_s);
     const ft_trimmed = fcTrimAscii(form_target_s);
 
     const nav_iframe_fn = unsafe { JS_GetPropertyStr(ctx, holder, "__capsurf_navigate_iframe") };
@@ -1541,7 +1552,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
                         if (!jsIsNull(fn_v) && !jsIsUndefined(fn_v)) {
                             if (fns := fcJsValToAlloc(ctx, fn_v)) {
                                 matched = std.mem.eql(u8, fns, ft_trimmed);
-                                std.heap.c_allocator.free(fns);
+                                hfCFree(fns);
                             }
                         }
                         JS_FreeValue(ctx, fn_v);
@@ -1576,7 +1587,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     defer JS_FreeValue(ctx, target_iframe);
 
     const target_url_s = fcJsValToAlloc(ctx, target_url_v) ?? return;
-    defer std.heap.c_allocator.free(target_url_s);
+    defer hfCFree(target_url_s);
 
     if (!is_post) {
         // GET submission
@@ -1584,12 +1595,12 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         if (q_idx := std.mem.indexOfScalar(u8, target_url_s, '?')) base_end = q_idx;
         if (h_idx := std.mem.indexOfScalar(u8, target_url_s[0..base_end], '#')) base_end = h_idx;
 
-        let final_url_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer final_url_buf.deinit(std.heap.c_allocator);
-        final_url_buf.appendSlice(std.heap.c_allocator, target_url_s[0..base_end]) catch {};
+        let final_url_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer final_url_buf.deinit();
+        final_url_buf.appendSlice(target_url_s[0..base_end]) catch {};
         if (encoded_buf.items.len > 0) {
-            final_url_buf.append(std.heap.c_allocator, '?') catch {};
-            final_url_buf.appendSlice(std.heap.c_allocator, encoded_buf.items) catch {};
+            final_url_buf.appendByte('?') catch {};
+            final_url_buf.appendSlice(encoded_buf.items) catch {};
         }
         const final_url_v = jsNewString(ctx, final_url_buf.items);
         defer JS_FreeValue(ctx, final_url_v);
@@ -1619,23 +1630,23 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
 
     if (enctype_kind == 2) {
         // text/plain
-        let lines_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer lines_buf.deinit(std.heap.c_allocator);
+        let lines_buf = OwnedBytes.init(std.heap.c_allocator);
+        defer lines_buf.deinit();
         let li: u32 = 0;
         while (li < entries_len) : (li += 1) {
             const ent = JS_GetPropertyUint32(ctx, entries, li);
             const k_v = unsafe { JS_GetPropertyStr(ctx, ent, "name") };
             const v_v = unsafe { JS_GetPropertyStr(ctx, ent, "value") };
             if (ks := fcJsValToAlloc(ctx, k_v)) {
-                lines_buf.appendSlice(std.heap.c_allocator, ks) catch {};
-                std.heap.c_allocator.free(ks);
+                lines_buf.appendSlice(ks) catch {};
+                hfCFree(ks);
             }
-            lines_buf.append(std.heap.c_allocator, '=') catch {};
+            lines_buf.appendByte('=') catch {};
             if (vs := fcJsValToAlloc(ctx, v_v)) {
-                lines_buf.appendSlice(std.heap.c_allocator, vs) catch {};
-                std.heap.c_allocator.free(vs);
+                lines_buf.appendSlice(vs) catch {};
+                hfCFree(vs);
             }
-            lines_buf.appendSlice(std.heap.c_allocator, "\r\n") catch {};
+            lines_buf.appendSlice("\r\n") catch {};
             JS_FreeValue(ctx, k_v);
             JS_FreeValue(ctx, v_v);
             JS_FreeValue(ctx, ent);
@@ -1676,30 +1687,30 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             if (fcIsObj(f_v)) {
                 const fn_v = unsafe { JS_GetPropertyStr(ctx, f_v, "name") };
                 const ft_v = unsafe { JS_GetPropertyStr(ctx, f_v, "type") };
-                let hdr: std.ArrayListUnmanaged(u8) = .empty;
-                hdr.appendSlice(std.heap.c_allocator, "--") catch {};
-                hdr.appendSlice(std.heap.c_allocator, boundary) catch {};
-                hdr.appendSlice(std.heap.c_allocator, "\r\nContent-Disposition: form-data; name=\"") catch {};
+                let hdr = OwnedBytes.init(std.heap.c_allocator);
+                hdr.appendSlice("--") catch {};
+                hdr.appendSlice(boundary) catch {};
+                hdr.appendSlice("\r\nContent-Disposition: form-data; name=\"") catch {};
                 appendReplaceQuotes(&hdr, n_s);
-                hdr.appendSlice(std.heap.c_allocator, "\"; filename=\"") catch {};
+                hdr.appendSlice("\"; filename=\"") catch {};
                 if (!jsIsNull(fn_v) && !jsIsUndefined(fn_v)) {
                     if (fns := fcJsValToAlloc(ctx, fn_v)) {
                         appendReplaceQuotes(&hdr, fns);
-                        std.heap.c_allocator.free(fns);
+                        hfCFree(fns);
                     }
                 }
-                hdr.appendSlice(std.heap.c_allocator, "\"\r\nContent-Type: ") catch {};
+                hdr.appendSlice("\"\r\nContent-Type: ") catch {};
                 if (webidlToBoolean(ctx, ft_v)) {
                     if (fts := fcJsValToAlloc(ctx, ft_v)) {
-                        hdr.appendSlice(std.heap.c_allocator, fts) catch {};
-                        std.heap.c_allocator.free(fts);
+                        hdr.appendSlice(fts) catch {};
+                        hfCFree(fts);
                     }
                 } else {
-                    hdr.appendSlice(std.heap.c_allocator, "application/octet-stream") catch {};
+                    hdr.appendSlice("application/octet-stream") catch {};
                 }
-                hdr.appendSlice(std.heap.c_allocator, "\r\n\r\n") catch {};
+                hdr.appendSlice("\r\n\r\n") catch {};
                 const hdr_js = jsNewString(ctx, hdr.items);
-                hdr.deinit(std.heap.c_allocator);
+                hdr.deinit();
                 const hdr_u8 = fcCallMethod1(ctx, enc, "encode", hdr_js);
                 JS_FreeValue(ctx, hdr_js);
                 if (fcIsObj(hdr_u8)) {
@@ -1739,17 +1750,17 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             } else {
                 const val_s = fcJsValToAlloc(ctx, v_v) ?? "";
                 const has_v = !jsIsNull(v_v) && !jsIsUndefined(v_v);
-                let part: std.ArrayListUnmanaged(u8) = .empty;
-                part.appendSlice(std.heap.c_allocator, "--") catch {};
-                part.appendSlice(std.heap.c_allocator, boundary) catch {};
-                part.appendSlice(std.heap.c_allocator, "\r\nContent-Disposition: form-data; name=\"") catch {};
+                let part = OwnedBytes.init(std.heap.c_allocator);
+                part.appendSlice("--") catch {};
+                part.appendSlice(boundary) catch {};
+                part.appendSlice("\r\nContent-Disposition: form-data; name=\"") catch {};
                 appendReplaceQuotes(&part, n_s);
-                part.appendSlice(std.heap.c_allocator, "\"\r\n\r\n") catch {};
-                part.appendSlice(std.heap.c_allocator, val_s) catch {};
-                part.appendSlice(std.heap.c_allocator, "\r\n") catch {};
-                if (has_v) std.heap.c_allocator.free(val_s);
+                part.appendSlice("\"\r\n\r\n") catch {};
+                part.appendSlice(val_s) catch {};
+                part.appendSlice("\r\n") catch {};
+                if (has_v) hfCFree(val_s);
                 const part_js = jsNewString(ctx, part.items);
-                part.deinit(std.heap.c_allocator);
+                part.deinit();
                 const part_u8 = fcCallMethod1(ctx, enc, "encode", part_js);
                 JS_FreeValue(ctx, part_js);
                 if (fcIsObj(part_u8)) {
@@ -1760,7 +1771,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
                     JS_FreeValue(ctx, part_u8);
                 }
             }
-            if (has_n) std.heap.c_allocator.free(n_s);
+            if (has_n) hfCFree(n_s);
             JS_FreeValue(ctx, f_v);
             JS_FreeValue(ctx, n_v);
             JS_FreeValue(ctx, v_v);
@@ -1827,21 +1838,21 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         if (q_idx := std.mem.indexOfScalar(u8, target_url_s[0..post_end], '?')) {
             req_query = target_url_s[q_idx..post_end];
         }
-        let echo: std.ArrayListUnmanaged(u8) = .empty;
-        defer echo.deinit(std.heap.c_allocator);
-        echo.appendSlice(std.heap.c_allocator, "<!doctype html><html><body><div id=\"method\">POST</div><div id=\"ctype\">") catch {};
+        let echo = OwnedBytes.init(std.heap.c_allocator);
+        defer echo.deinit();
+        echo.appendSlice("<!doctype html><html><body><div id=\"method\">POST</div><div id=\"ctype\">") catch {};
         if (cts := fcJsValToAlloc(ctx, content_type_v)) {
             appendEscapedHtml(&echo, cts);
-            std.heap.c_allocator.free(cts);
+            hfCFree(cts);
         }
-        echo.appendSlice(std.heap.c_allocator, "</div><div id=\"body\">") catch {};
+        echo.appendSlice("</div><div id=\"body\">") catch {};
         if (bs := fcJsValToAlloc(ctx, body_str_v)) {
             appendEscapedHtml(&echo, bs);
-            std.heap.c_allocator.free(bs);
+            hfCFree(bs);
         }
-        echo.appendSlice(std.heap.c_allocator, "</div><div id=\"query\">") catch {};
+        echo.appendSlice("</div><div id=\"query\">") catch {};
         appendEscapedHtml(&echo, req_query);
-        echo.appendSlice(std.heap.c_allocator, "</div></body></html>") catch {};
+        echo.appendSlice("</div></body></html>") catch {};
 
         const echo_v = jsNewString(ctx, echo.items);
         defer JS_FreeValue(ctx, echo_v);
@@ -1874,7 +1885,7 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
                     eff_method = s;
                     has_eff_alloc = true;
                 } else {
-                    std.heap.c_allocator.free(s);
+                    hfCFree(s);
                 }
             }
         }
@@ -1890,7 +1901,7 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         }
         JS_FreeValue(ctx, fm);
     }
-    defer if (has_eff_alloc) std.heap.c_allocator.free(eff_method);
+    defer if (has_eff_alloc) hfCFree(eff_method);
     const is_dialog = fcAsciiEqIgnoreCase(eff_method, "dialog");
 
     const ev_type = jsNewString(ctx, "submit");
@@ -2036,7 +2047,7 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
                 if (!jsIsNull(tv) && !jsIsUndefined(tv)) {
                     if (ts := fcJsValToAlloc(ctx, tv)) {
                         is_img = fcAsciiEqIgnoreCase(ts, "image");
-                        std.heap.c_allocator.free(ts);
+                        hfCFree(ts);
                     }
                 }
                 JS_FreeValue(ctx, tv);
@@ -2082,7 +2093,7 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "get");
     const s = fcJsValToAlloc(ctx, v) ?? return jsNewString(ctx, "get");
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     if (fcAsciiEqIgnoreCase(s, "post")) return jsNewString(ctx, "post");
     if (fcAsciiEqIgnoreCase(s, "dialog")) return jsNewString(ctx, "dialog");
     return jsNewString(ctx, "get");
@@ -2098,7 +2109,7 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "on");
     const s = fcJsValToAlloc(ctx, v) ?? return jsNewString(ctx, "on");
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     if (fcAsciiEqIgnoreCase(s, "off")) return jsNewString(ctx, "off");
     return jsNewString(ctx, "on");
 }
@@ -2141,7 +2152,7 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
         return JS_DupValue(ctx, doc_url);
     }
     const raw_s = fcJsValToAlloc(ctx, raw) ?? return raw;
-    defer std.heap.c_allocator.free(raw_s);
+    defer hfCFree(raw_s);
     const raw_trimmed = fcTrimAscii(raw_s);
     if (raw_trimmed.len == 0) {
         JS_FreeValue(ctx, raw);
@@ -2173,7 +2184,7 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                         }
                         JS_FreeValue(ctx, u);
                     }
-                    std.heap.c_allocator.free(bs);
+                    hfCFree(bs);
                 }
             }
             JS_FreeValue(ctx, b_href);
@@ -2200,9 +2211,9 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
     const el = fcArgAt(argc, argv, 0);
     const attr_v = fcArgAt(argc, argv, 1);
     const attr_s = fcJsValToAlloc(ctx, attr_v) ?? return jsNewString(ctx, "about:blank");
-    defer std.heap.c_allocator.free(attr_s);
+    defer hfCFree(attr_s);
     const c_name = std.heap.c_allocator.allocSentinel(u8, attr_s.len, 0) catch return jsNewString(ctx, "about:blank");
-    defer std.heap.c_allocator.free(c_name);
+    defer hfCFree(c_name);
     unsafe { @memcpy(c_name[0..attr_s.len], attr_s); }
     return resolveFormActionUrlImpl(ctx, el, c_name.ptr);
 }
@@ -2222,7 +2233,7 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
     defer JS_FreeValue(ctx, v);
     if (!jsIsNull(v) && !jsIsUndefined(v)) {
         if (s := fcJsValToAlloc(ctx, v)) {
-            defer std.heap.c_allocator.free(s);
+            defer hfCFree(s);
             if (fcAsciiEqIgnoreCase(s, "multipart/form-data")) return jsNewString(ctx, "multipart/form-data");
             if (fcAsciiEqIgnoreCase(s, "text/plain")) return jsNewString(ctx, "text/plain");
         }
@@ -2298,7 +2309,7 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
         if (!jsIsNull(type_v) && !jsIsUndefined(type_v)) {
             if (ts := fcJsValToAlloc(ctx, type_v)) {
                 type_n = fcAsciiLowerLen(ts, type_buf[0..]);
-                std.heap.c_allocator.free(ts);
+                hfCFree(ts);
             }
         }
         const type_s = type_buf[0..type_n];
@@ -2335,7 +2346,7 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
         if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
             if (ns := fcJsValToAlloc(ctx, ns_v)) {
                 if (ns.len > 0 && !std.mem.eql(u8, ns, HTML_NS)) valid_ns = false;
-                std.heap.c_allocator.free(ns);
+                hfCFree(ns);
             }
         }
         JS_FreeValue(ctx, ns_v);
@@ -2403,10 +2414,10 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                                         fcSetAttrStr(ctx, c, "value", pre_s);
                                     }
                                 }
-                                std.heap.c_allocator.free(cur_s);
+                                hfCFree(cur_s);
                             }
                         }
-                        if (has_pre_alloc) std.heap.c_allocator.free(pre_s);
+                        if (has_pre_alloc) hfCFree(pre_s);
                         JS_FreeValue(ctx, cur_attr);
                         fcDeleteProp(ctx, c, "_capsurfPreEnterAttr");
                     }
@@ -2587,7 +2598,7 @@ fn lookupFormNamedProperty(ctx: *JSContext, form: JSValue, prop: []const u8): JS
             if (!jsIsNull(n_v) && !jsIsUndefined(n_v)) {
                 if (ns := fcJsValToAlloc(ctx, n_v)) {
                     if (std.mem.eql(u8, ns, prop)) matched = true;
-                    std.heap.c_allocator.free(ns);
+                    hfCFree(ns);
                 }
             }
             JS_FreeValue(ctx, n_v);
@@ -2596,7 +2607,7 @@ fn lookupFormNamedProperty(ctx: *JSContext, form: JSValue, prop: []const u8): JS
                 if (!jsIsNull(id_v) && !jsIsUndefined(id_v)) {
                     if (ids := fcJsValToAlloc(ctx, id_v)) {
                         if (std.mem.eql(u8, ids, prop)) matched = true;
-                        std.heap.c_allocator.free(ids);
+                        hfCFree(ids);
                     }
                 }
                 JS_FreeValue(ctx, id_v);
@@ -2651,7 +2662,7 @@ fn reflectGet(ctx: *JSContext, target: JSValue, prop: JSValue, receiver: JSValue
     }
 
     const prop_s = fcJsValToAlloc(ctx, prop) ?? return reflectGet(ctx, target, prop, receiver);
-    defer std.heap.c_allocator.free(prop_s);
+    defer hfCFree(prop_s);
 
     if ((prop_s.len > 0 && prop_s[0] == '_') || isFormOwnKeep(prop_s)) {
         return reflectGet(ctx, target, prop, receiver);
@@ -2730,7 +2741,7 @@ fn findOwnerSelect(ctx: *JSContext, opt: JSValue): JSValue {
     return jsNull();
 }
 
-fn collectOptionTextRec(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanaged(u8)) {
+fn collectOptionTextRec(ctx: *JSContext, node: JSValue, out: *OwnedBytes) {
     const kids = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
     defer JS_FreeValue(ctx, kids);
     if (!fcIsObj(kids)) return;
@@ -2748,8 +2759,8 @@ fn collectOptionTextRec(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnman
                 }
                 if (!jsIsNull(d) && !jsIsUndefined(d)) {
                     if (s := fcJsValToAlloc(ctx, d)) {
-                        out.appendSlice(std.heap.c_allocator, s) catch {};
-                        std.heap.c_allocator.free(s);
+                        out.appendSlice(s) catch {};
+                        hfCFree(s);
                     }
                 }
                 JS_FreeValue(ctx, d);
@@ -2764,7 +2775,7 @@ fn collectOptionTextRec(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnman
 }
 
 fn collapseOptionWhitespace(src: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(std.heap.c_allocator);
     let in_ws = false;
     let i: usize = 0;
     while (i < src.len) : (i += 1) {
@@ -2773,13 +2784,13 @@ fn collapseOptionWhitespace(src: []const u8): []u8 {
             if (out.items.len > 0) in_ws = true;
         } else {
             if (in_ws) {
-                out.append(std.heap.c_allocator, ' ') catch {};
+                out.appendByte(' ') catch {};
                 in_ws = false;
             }
-            out.append(std.heap.c_allocator, c) catch {};
+            out.appendByte(c) catch {};
         }
     }
-    return out.toOwnedSlice(std.heap.c_allocator) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
@@ -2925,7 +2936,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     if (!jsIsUndefined(text)) {
         if (ts := fcJsValToAlloc(ctx, text)) {
             if (ts.len > 0) fcSetProp(ctx, opt, "text", jsNewString(ctx, ts));
-            std.heap.c_allocator.free(ts);
+            hfCFree(ts);
         }
     }
     if (!jsIsUndefined(value)) {
@@ -2959,7 +2970,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
 @c fn qjs_option_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = fcArgAt(argc, argv, 0);
     const s = fcJsValToAlloc(ctx, v) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     const ost = getOptionState(ctx, this_val);
     fcSetProp(ctx, ost, "value", jsNewString(ctx, s));
     JS_FreeValue(ctx, ost);
@@ -2969,12 +2980,12 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
 
 @c fn qjs_option_get_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    let raw: std.ArrayListUnmanaged(u8) = .empty;
-    defer raw.deinit(std.heap.c_allocator);
+    let raw = OwnedBytes.init(std.heap.c_allocator);
+    defer raw.deinit();
     collectOptionTextRec(ctx, this_val, &raw);
     const collapsed = collapseOptionWhitespace(raw.items);
     const res = jsNewString(ctx, collapsed);
-    if (collapsed.len > 0) std.heap.c_allocator.free(collapsed);
+    if (collapsed.len > 0) hfCFree(collapsed);
     return res;
 }
 
@@ -2982,7 +2993,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     const v = fcArgAt(argc, argv, 0);
     if (s := fcJsValToAlloc(ctx, v)) {
         fcSetProp(ctx, this_val, "textContent", jsNewString(ctx, s));
-        std.heap.c_allocator.free(s);
+        hfCFree(s);
     }
     return jsUndefined();
 }
@@ -3205,7 +3216,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
         }
     }
     if (ns := fcJsValToAlloc(ctx, name_v)) {
-        defer std.heap.c_allocator.free(ns);
+        defer hfCFree(ns);
         if (fcAsciiEqIgnoreCase(ns, "selected")) {
             fcSyncOptionSelectedAttr(ctx, this_val, true);
         }
@@ -3222,7 +3233,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
         }
     }
     if (ns := fcJsValToAlloc(ctx, name_v)) {
-        defer std.heap.c_allocator.free(ns);
+        defer hfCFree(ns);
         if (fcAsciiEqIgnoreCase(ns, "selected")) {
             fcSyncOptionSelectedAttr(ctx, this_val, false);
         }
@@ -3284,7 +3295,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(0);
     const s = fcJsValToAlloc(ctx, raw) ?? return jsInt(0);
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     const v = fcParseHtmlNonNegInt(s);
     if (v < 0 || v > 2147483647) return jsInt(0);
     return jsInt(@as(i32, @intCast(v)));
@@ -3403,7 +3414,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const s = fcJsValToAlloc(ctx, fcArgAt(argc, argv, 0)) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     const len = fcGetPropU32(ctx, opts, "length");
@@ -3415,7 +3426,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
         if (!jsIsNull(ov) && !jsIsUndefined(ov)) {
             if (os := fcJsValToAlloc(ctx, ov)) {
                 matched = std.mem.eql(u8, os, s);
-                std.heap.c_allocator.free(os);
+                hfCFree(os);
             }
         }
         JS_FreeValue(ctx, ov);
@@ -3779,12 +3790,12 @@ fn openSelectDropdownImpl(ctx: *JSContext, select_el: JSValue) {
                 }
                 JS_FreeValue(ctx, pn);
             }
-            let r_style: std.ArrayListUnmanaged(u8) = .empty;
-            r_style.appendSlice(std.heap.c_allocator, "padding:3px 8px;white-space:nowrap;cursor:default;display:block;height:24px;line-height:24px;") catch {};
-            if (is_sel) r_style.appendSlice(std.heap.c_allocator, "background:#1e6fd9;color:#fff;") catch {};
-            if (is_dis) r_style.appendSlice(std.heap.c_allocator, "color:#999;") catch {};
+            let r_style = OwnedBytes.init(std.heap.c_allocator);
+            r_style.appendSlice("padding:3px 8px;white-space:nowrap;cursor:default;display:block;height:24px;line-height:24px;") catch {};
+            if (is_sel) r_style.appendSlice("background:#1e6fd9;color:#fff;") catch {};
+            if (is_dis) r_style.appendSlice("color:#999;") catch {};
             fcSetAttrStr(ctx, row, "style", r_style.items);
-            r_style.deinit(std.heap.c_allocator);
+            r_style.deinit();
 
             let txt = unsafe { JS_GetPropertyStr(ctx, opt, "text") };
             if (!webidlToBoolean(ctx, txt)) {
@@ -3876,7 +3887,7 @@ fn isAllDigits(s: []const u8): bool {
 
     if (prop.tag == JS_TAG_STRING) {
         if (ps := fcJsValToAlloc(ctx, prop)) {
-            defer std.heap.c_allocator.free(ps);
+            defer hfCFree(ps);
             if (isAllDigits(ps)) {
                 const idx = std.fmt.parseInt(u32, ps, 10) catch 0xFFFF_FFFF;
                 const opts = if (fcIsObj(receiver)) unsafe { JS_GetPropertyStr(ctx, receiver, "options") } else jsUndefined();
@@ -3896,17 +3907,17 @@ fn isAllDigits(s: []const u8): bool {
 // ============================================================================
 
 fn normalizeLineEndingsAlloc(src: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(std.heap.c_allocator);
     let i: usize = 0;
     while (i < src.len) : (i += 1) {
         if (src[i] == '\r') {
-            out.append(std.heap.c_allocator, '\n') catch {};
+            out.appendByte('\n') catch {};
             if (i + 1 < src.len && src[i + 1] == '\n') i += 1;
         } else {
-            out.append(std.heap.c_allocator, src[i]) catch {};
+            out.appendByte(src[i]) catch {};
         }
     }
-    return out.toOwnedSlice(std.heap.c_allocator) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
@@ -3915,8 +3926,8 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     if (fcIsObj(kids)) {
         const len = fcGetPropU32(ctx, kids, "length");
         if (len > 0) {
-            let out: std.ArrayListUnmanaged(u8) = .empty;
-            defer out.deinit(std.heap.c_allocator);
+            let out = OwnedBytes.init(std.heap.c_allocator);
+            defer out.deinit();
             let i: u32 = 0;
             while (i < len) : (i += 1) {
                 const k = JS_GetPropertyUint32(ctx, kids, i);
@@ -3930,8 +3941,8 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
                         }
                         if (!jsIsNull(d) && !jsIsUndefined(d)) {
                             if (s := fcJsValToAlloc(ctx, d)) {
-                                out.appendSlice(std.heap.c_allocator, s) catch {};
-                                std.heap.c_allocator.free(s);
+                                out.appendSlice(s) catch {};
+                                hfCFree(s);
                             }
                         }
                         JS_FreeValue(ctx, d);
@@ -3980,10 +3991,10 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     const def_v = getTextAreaDefaultValueJs(ctx, this_val);
     defer JS_FreeValue(ctx, def_v);
     const def_s = fcJsValToAlloc(ctx, def_v) ?? return jsNewString(ctx, "");
-    defer std.heap.c_allocator.free(def_s);
+    defer hfCFree(def_s);
     const norm = normalizeLineEndingsAlloc(def_s);
     const res = jsNewString(ctx, norm);
-    if (norm.len > 0) std.heap.c_allocator.free(norm);
+    if (norm.len > 0) hfCFree(norm);
     return res;
 }
 
@@ -3992,14 +4003,14 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     defer JS_FreeValue(ctx, cur_v);
     const cur_s = fcJsValToAlloc(ctx, cur_v) ?? "";
     const has_cur = !jsIsNull(cur_v) && !jsIsUndefined(cur_v);
-    defer if (has_cur) std.heap.c_allocator.free(cur_s);
+    defer if (has_cur) hfCFree(cur_s);
 
     const new_raw = fcJsValToAlloc(ctx, fcArgAt(argc, argv, 0)) ?? "";
     const has_new = !jsIsNull(fcArgAt(argc, argv, 0)) && !jsIsUndefined(fcArgAt(argc, argv, 0));
-    defer if (has_new) std.heap.c_allocator.free(new_raw);
+    defer if (has_new) hfCFree(new_raw);
 
     const next_s = normalizeLineEndingsAlloc(new_raw);
-    defer if (next_s.len > 0) std.heap.c_allocator.free(next_s);
+    defer if (next_s.len > 0) hfCFree(next_s);
 
     const next_js = jsNewString(ctx, next_s);
     const next_len = fcGetPropU32(ctx, next_js, "length");
@@ -4023,22 +4034,22 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     const prev_raw = fcJsValToAlloc(ctx, prev_v) ?? "";
     const has_prev = !jsIsNull(prev_v) && !jsIsUndefined(prev_v);
     const prev_norm = normalizeLineEndingsAlloc(prev_raw);
-    if (has_prev) std.heap.c_allocator.free(prev_raw);
+    if (has_prev) hfCFree(prev_raw);
     JS_FreeValue(ctx, prev_v);
-    defer if (prev_norm.len > 0) std.heap.c_allocator.free(prev_norm);
+    defer if (prev_norm.len > 0) hfCFree(prev_norm);
 
     const arg_s = fcJsValToAlloc(ctx, fcArgAt(argc, argv, 0)) ?? "";
     const has_arg = !jsIsNull(fcArgAt(argc, argv, 0)) && !jsIsUndefined(fcArgAt(argc, argv, 0));
     fcSetProp(ctx, this_val, "textContent", jsNewString(ctx, arg_s));
-    if (has_arg) std.heap.c_allocator.free(arg_s);
+    if (has_arg) hfCFree(arg_s);
 
     const next_v = getTextAreaDefaultValueJs(ctx, this_val);
     const next_raw = fcJsValToAlloc(ctx, next_v) ?? "";
     const has_next = !jsIsNull(next_v) && !jsIsUndefined(next_v);
     const next_norm = normalizeLineEndingsAlloc(next_raw);
-    if (has_next) std.heap.c_allocator.free(next_raw);
+    if (has_next) hfCFree(next_raw);
     JS_FreeValue(ctx, next_v);
-    defer if (next_norm.len > 0) std.heap.c_allocator.free(next_norm);
+    defer if (next_norm.len > 0) hfCFree(next_norm);
 
     if (!fcGetPropBool(ctx, this_val, "_valueDirty") && !std.mem.eql(u8, next_norm, prev_norm)) {
         fcSetProp(ctx, this_val, "_selectionStart", jsInt(0));
@@ -4089,7 +4100,7 @@ fn fcReflectGetPosU32(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8, d
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(default_val);
     const s = fcJsValToAlloc(ctx, raw) ?? return jsInt(default_val);
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     const v = fcParseHtmlNonNegInt(s);
     if (v <= 0) return jsInt(default_val);
     return jsInt(@as(i32, @intCast(v)));
@@ -4190,7 +4201,7 @@ fn getLengthAttr(ctx: *JSContext, el: JSValue, attr: [*:0]const u8): i32 {
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return -1;
     const s = fcJsValToAlloc(ctx, v) ?? return -1;
-    defer std.heap.c_allocator.free(s);
+    defer hfCFree(s);
     const n = fcParseHtmlNonNegInt(s);
     if (n < 0 || n > 2147483647) return -1;
     return @as(i32, @intCast(n));
@@ -4262,7 +4273,7 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
         if (ds := fcJsValToAlloc(ctx, dir_v)) {
             if (std.mem.eql(u8, ds, "forward")) dir_str = "forward"
             else if (std.mem.eql(u8, ds, "backward")) dir_str = "backward";
-            std.heap.c_allocator.free(ds);
+            hfCFree(ds);
         }
     }
 
@@ -4272,7 +4283,7 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     let prev_dir_changed = false;
     if (pds := fcJsValToAlloc(ctx, prev_dir_v)) {
         prev_dir_changed = !std.mem.eql(u8, pds, dir_str);
-        std.heap.c_allocator.free(pds);
+        hfCFree(pds);
     } else {
         prev_dir_changed = true;
     }
@@ -4387,7 +4398,7 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setRangeText': 1 argument required.");
     const repl_v = fcArgAt(argc, argv, 0);
     const repl_s = fcJsValToAlloc(ctx, repl_v) ?? return jsUndefined();
-    defer std.heap.c_allocator.free(repl_s);
+    defer hfCFree(repl_s);
 
     const cur_v = unsafe { JS_GetPropertyStr(ctx, this_val, "value") };
     defer JS_FreeValue(ctx, cur_v);
@@ -4419,7 +4430,7 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     let mode: []const u8 = "preserve";
     if (argc >= 4 && !jsIsUndefined(fcArgAt(argc, argv, 3))) {
         if (ms := fcJsValToAlloc(ctx, fcArgAt(argc, argv, 3))) {
-            defer std.heap.c_allocator.free(ms);
+            defer hfCFree(ms);
             if (std.mem.eql(u8, ms, "select")) mode = "select"
             else if (std.mem.eql(u8, ms, "start")) mode = "start"
             else if (std.mem.eql(u8, ms, "end")) mode = "end"
@@ -4448,19 +4459,19 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     JS_FreeValue(ctx, head_v);
     JS_FreeValue(ctx, tail_v);
 
-    let next_buf: std.ArrayListUnmanaged(u8) = .empty;
-    next_buf.appendSlice(std.heap.c_allocator, head_s) catch {};
-    next_buf.appendSlice(std.heap.c_allocator, repl_s) catch {};
-    next_buf.appendSlice(std.heap.c_allocator, tail_s) catch {};
-    if (has_h) std.heap.c_allocator.free(head_s);
-    if (has_t) std.heap.c_allocator.free(tail_s);
+    let next_buf = OwnedBytes.init(std.heap.c_allocator);
+    next_buf.appendSlice(head_s) catch {};
+    next_buf.appendSlice(repl_s) catch {};
+    next_buf.appendSlice(tail_s) catch {};
+    if (has_h) hfCFree(head_s);
+    if (has_t) hfCFree(tail_s);
 
     const repl_js = jsNewString(ctx, repl_s);
     const repl_len = fcGetPropU32(ctx, repl_js, "length");
     JS_FreeValue(ctx, repl_js);
 
     fcSetProp(ctx, this_val, "value", jsNewString(ctx, next_buf.items));
-    next_buf.deinit(std.heap.c_allocator);
+    next_buf.deinit();
 
     let new_start: u32 = old_start;
     let new_end: u32 = old_end;
@@ -4797,7 +4808,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLTextAreaElement", ta_ctor, JS_PROP_C_W_E); }
 
     // Store RealmState
-    const rs = std.heap.c_allocator.create(FormsCoreRealmState) catch null;
+    const rs = unsafe { std.heap.c_allocator.create(FormsCoreRealmState) } catch null;
     if (state_ptr := rs) {
         state_ptr.* = FormsCoreRealmState{
             form_elements_map: fcNewGlobal0(ctx, "WeakMap"),
@@ -4838,7 +4849,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
             JS_FreeValue(ctx, state_ptr.select_ctor);
             JS_FreeValue(ctx, state_ptr.select_proto);
             JS_FreeValue(ctx, state_ptr.textarea_ctor);
-            std.heap.c_allocator.destroy(state_ptr);
+            unsafe { std.heap.c_allocator.destroy(state_ptr); }
         }
     } else {
         JS_FreeValue(ctx, orig_opt_set_attr);

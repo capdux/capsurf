@@ -4,6 +4,7 @@
 // while in use, and parks idle images via pure-CP `cap:pack` (`Lz4Block`) compression
 // to keep RSS minimal for million-agent workloads.
 
+import { ManagedVec } from "cap:col";
 import { Lz4Block } from "cap:pack";
 
 pub enum ParkableState {
@@ -31,7 +32,8 @@ pub struct ParkableImage {
     ): ParkableImage! {
         let owned_raw: ([]u8)? = null;
         if (rgba.len > 0) {
-            const buf = allocator.alloc(u8, rgba.len) catch return error.OutOfMemory;
+            // Raw RGBA buffer is swapped directly with Lz4Block allocator-owned compressed buffer on park/unpark.
+            const buf = unsafe { allocator.alloc(u8, rgba.len) } catch return error.OutOfMemory;
             @memcpy(buf[0..rgba.len], rgba[0..rgba.len]);
             owned_raw = buf;
         }
@@ -51,11 +53,11 @@ pub struct ParkableImage {
     /// Releases all owned pixel buffers (both raw and compressed).
     fn deinit(*_) {
         if (raw := _.raw_pixels) {
-            _.allocator.free(raw);
+            unsafe { _.allocator.free(raw); }
             _.raw_pixels = null;
         }
         if (comp := _.compressed_pixels) {
-            _.allocator.free(comp);
+            unsafe { _.allocator.free(comp); }
             _.compressed_pixels = null;
         }
         _.lock_count = 0;
@@ -119,16 +121,16 @@ pub struct ParkableImage {
         if (raw := _.raw_pixels) {
             const comp = Lz4Block.compress(_.allocator, raw) catch return false;
             if (comp.len == 0) {
-                _.allocator.free(comp);
+                unsafe { _.allocator.free(comp); }
                 return false;
             }
 
             if (old_comp := _.compressed_pixels) {
-                _.allocator.free(old_comp);
+                unsafe { _.allocator.free(old_comp); }
             }
             _.compressed_pixels = comp;
 
-            _.allocator.free(raw);
+            unsafe { _.allocator.free(raw); }
             _.raw_pixels = null;
             _.state = .parked;
             return true;
@@ -150,11 +152,11 @@ pub struct ParkableImage {
         if (comp := _.compressed_pixels) {
             const out = Lz4Block.decompress(_.allocator, comp, _.raw_size) catch return false;
             if (out.len != _.raw_size) {
-                _.allocator.free(out);
+                unsafe { _.allocator.free(out); }
                 return false;
             }
 
-            _.allocator.free(comp);
+            unsafe { _.allocator.free(comp); }
             _.compressed_pixels = null;
             _.raw_pixels = out;
             _.state = .unparked;
@@ -178,7 +180,7 @@ pub struct ParkableImage {
 
 pub struct ParkableImageManager {
     allocator: std.mem.Allocator,
-    images: std.ArrayListUnmanaged(ParkableImage),
+    images: ManagedVec<ParkableImage>,
     budget_bytes: usize,
     min_size_to_park: usize,
 
@@ -187,7 +189,7 @@ pub struct ParkableImageManager {
     static fn init(allocator: std.mem.Allocator, budget_bytes: usize): ParkableImageManager {
         return ParkableImageManager{
             allocator: allocator,
-            images: std.ArrayListUnmanaged(ParkableImage).empty,
+            images: ManagedVec<ParkableImage>.init(allocator),
             budget_bytes: budget_bytes,
             min_size_to_park: 0,
         };
@@ -198,13 +200,13 @@ pub struct ParkableImageManager {
         for (*img of _.images.items) {
             img.deinit();
         }
-        _.images.deinit(_.allocator);
+        _.images.deinit();
     }
 
     /// Registers a new decoded RGBA image in the pool and returns its pool index.
     fn addImage(*_, width: u32, height: u32, rgba: []const u8): usize! {
         let img = ParkableImage.init(_.allocator, width, height, rgba)?;
-        _.images.append(_.allocator, img) catch {
+        _.images.push(img) catch {
             img.deinit();
             return error.OutOfMemory;
         };

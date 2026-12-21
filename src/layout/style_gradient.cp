@@ -9,6 +9,7 @@
 //                Oklab, Oklch, HSL, HWB, Lab, Lch), Blink/Moli stop resolution & 9-point
 //                interpolation-hint expansion, full CSS gradient string parsing, and pixel sampling.
 
+import { ManagedVec } from "cap:col";
 import * as stylo from "cap:css/stylo";
 import * as taffy from "taffy";
 import * as sb from "./style_bridge.cp";
@@ -1009,7 +1010,8 @@ pub struct NumericGridTrack {
             return _.toTaffy();
         }
         const n: usize = _.repeat_len as usize;
-        let buf = allocator.alloc(taffy.TrackSizingFunction, n)?;
+        // Taffy ABI slice transferred into TrackSizingFunction.
+        let buf = unsafe { allocator.alloc(taffy.TrackSizingFunction, n) }?;
         let idx: usize = 0;
         while (idx < n) : (idx += 1) {
             buf[idx] = _.repeat_tracks[idx].toTaffy();
@@ -1342,24 +1344,39 @@ pub enum NumericGridAutoFlow: u8 {
 /// Result of parsing a CSS `grid-template-columns` or `grid-template-rows` track list,
 /// capturing both tracks and any bracketed `[line-name ...]` declarations.
 pub struct ParsedGridTrackList {
-    tracks: std.ArrayListUnmanaged(NumericGridTrack) = .empty,
-    line_names: std.ArrayListUnmanaged(NumericGridLineName) = .empty,
+    tracks: ManagedVec<NumericGridTrack> = ManagedVec<NumericGridTrack>.init(std.heap.page_allocator),
+    line_names: ManagedVec<NumericGridLineName> = ManagedVec<NumericGridLineName>.init(std.heap.page_allocator),
+
+    static fn init(allocator: std.mem.Allocator): ParsedGridTrackList {
+        return ParsedGridTrackList{
+            tracks: ManagedVec<NumericGridTrack>.init(allocator),
+            line_names: ManagedVec<NumericGridLineName>.init(allocator),
+        };
+    }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.tracks.deinit(allocator);
-        _.line_names.deinit(allocator);
+        * = allocator;
+        _.tracks.deinit();
+        _.line_names.deinit();
     }
 }
 
 /// Result of parsing a CSS `grid-template-areas` string list.
 pub struct ParsedGridAreas {
-    areas: std.ArrayListUnmanaged(NumericGridArea) = .empty,
+    areas: ManagedVec<NumericGridArea> = ManagedVec<NumericGridArea>.init(std.heap.page_allocator),
     row_count: u16 = 0,
     column_count: u16 = 0,
     valid: bool = true,
 
+    static fn init(allocator: std.mem.Allocator): ParsedGridAreas {
+        return ParsedGridAreas{
+            areas: ManagedVec<NumericGridArea>.init(allocator),
+        };
+    }
+
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.areas.deinit(allocator);
+        * = allocator;
+        _.areas.deinit();
     }
 }
 
@@ -1613,7 +1630,7 @@ pub fn parseGridTrackItem(raw: []const u8): NumericGridTrack? {
 /// Parses a full CSS `grid-template-columns` / `grid-template-rows` raw declaration
 /// into `NumericGridTrack` entries and associated 1-based named grid lines.
 pub fn parseGridTrackList(allocator: std.mem.Allocator, raw: []const u8): ParsedGridTrackList! {
-    let result = ParsedGridTrackList{};
+    let result = ParsedGridTrackList.init(allocator);
     const trimmed = sg_trimAscii(raw);
     if (trimmed.len == 0 || sg_asciiEqlIgnoreCase(trimmed, "none")) {
         return result;
@@ -1645,7 +1662,7 @@ pub fn parseGridTrackList(allocator: std.mem.Allocator, raw: []const u8): Parsed
                 while (npos < names_slice.len && !sg_isWhitespace(names_slice[npos])) : (npos += 1) {}
                 const lname = names_slice[nstart..npos];
                 if (lname.len > 0) {
-                    result.line_names.append(allocator, NumericGridLineName{
+                    result.line_names.push(NumericGridLineName{
                         name: lname,
                         line: current_line,
                     })?;
@@ -1668,7 +1685,7 @@ pub fn parseGridTrackList(allocator: std.mem.Allocator, raw: []const u8): Parsed
         }
         const seg = trimmed[start..pos];
         if (track := parseGridTrackItem(seg)) {
-            result.tracks.append(allocator, track)?;
+            result.tracks.push(track)?;
             current_line += 1;
         }
     }
@@ -1678,7 +1695,7 @@ pub fn parseGridTrackList(allocator: std.mem.Allocator, raw: []const u8): Parsed
 /// Parses CSS `grid-template-areas` strings such as `"header header" "nav main" "footer ."`.
 /// Validates uniform column counts and rectangularity of each named area per CSS Grid 1.
 pub fn parseGridTemplateAreas(allocator: std.mem.Allocator, raw: []const u8): ParsedGridAreas! {
-    let result = ParsedGridAreas{};
+    let result = ParsedGridAreas.init(allocator);
     const trimmed = sg_trimAscii(raw);
     if (trimmed.len == 0 || sg_asciiEqlIgnoreCase(trimmed, "none")) {
         return result;
@@ -1758,7 +1775,7 @@ pub fn parseGridTemplateAreas(allocator: std.mem.Allocator, raw: []const u8): Pa
                     area_ptr.column_end = cur_col + 1;
                 }
             } else {
-                result.areas.append(allocator, NumericGridArea{
+                result.areas.push(NumericGridArea{
                     name: cell_name,
                     row_start: cur_row,
                     row_end: cur_row + 1,
@@ -1940,15 +1957,15 @@ pub struct GridTrackIter {
 /// supporting Stylo extraction, bidirectional Taffy conversion, structural track
 /// comparison, and deterministic 64-bit FNV-1a fingerprinting.
 pub struct NumericGridStyle {
-    template_columns: std.ArrayListUnmanaged(NumericGridTrack) = .empty,
-    template_rows: std.ArrayListUnmanaged(NumericGridTrack) = .empty,
-    template_areas: std.ArrayListUnmanaged(NumericGridArea) = .empty,
+    template_columns: ManagedVec<NumericGridTrack> = ManagedVec<NumericGridTrack>.init(std.heap.page_allocator),
+    template_rows: ManagedVec<NumericGridTrack> = ManagedVec<NumericGridTrack>.init(std.heap.page_allocator),
+    template_areas: ManagedVec<NumericGridArea> = ManagedVec<NumericGridArea>.init(std.heap.page_allocator),
     template_area_row_count: u16 = 0,
     template_area_column_count: u16 = 0,
-    column_line_names: std.ArrayListUnmanaged(NumericGridLineName) = .empty,
-    row_line_names: std.ArrayListUnmanaged(NumericGridLineName) = .empty,
-    auto_columns: std.ArrayListUnmanaged(NumericGridTrack) = .empty,
-    auto_rows: std.ArrayListUnmanaged(NumericGridTrack) = .empty,
+    column_line_names: ManagedVec<NumericGridLineName> = ManagedVec<NumericGridLineName>.init(std.heap.page_allocator),
+    row_line_names: ManagedVec<NumericGridLineName> = ManagedVec<NumericGridLineName>.init(std.heap.page_allocator),
+    auto_columns: ManagedVec<NumericGridTrack> = ManagedVec<NumericGridTrack>.init(std.heap.page_allocator),
+    auto_rows: ManagedVec<NumericGridTrack> = ManagedVec<NumericGridTrack>.init(std.heap.page_allocator),
     auto_flow: NumericGridAutoFlow = .Row,
     grid_column: NumericGridLine = NumericGridLine.auto(),
     grid_row: NumericGridLine = NumericGridLine.auto(),
@@ -1961,17 +1978,25 @@ pub struct NumericGridStyle {
     }
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.template_columns.deinit(allocator);
-        _.template_rows.deinit(allocator);
-        _.template_areas.deinit(allocator);
-        _.column_line_names.deinit(allocator);
-        _.row_line_names.deinit(allocator);
-        _.auto_columns.deinit(allocator);
-        _.auto_rows.deinit(allocator);
+        * = allocator;
+        _.template_columns.deinit();
+        _.template_rows.deinit();
+        _.template_areas.deinit();
+        _.column_line_names.deinit();
+        _.row_line_names.deinit();
+        _.auto_columns.deinit();
+        _.auto_rows.deinit();
     }
 
     fn clone(allocator: std.mem.Allocator): NumericGridStyle! {
         let out = NumericGridStyle{
+            template_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            template_rows: ManagedVec<NumericGridTrack>.init(allocator),
+            template_areas: ManagedVec<NumericGridArea>.init(allocator),
+            column_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            row_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            auto_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            auto_rows: ManagedVec<NumericGridTrack>.init(allocator),
             template_area_row_count: _.template_area_row_count,
             template_area_column_count: _.template_area_column_count,
             auto_flow: _.auto_flow,
@@ -1982,25 +2007,25 @@ pub struct NumericGridStyle {
             raw_template_rows: _.raw_template_rows,
         };
         if (_.template_columns.items.len > 0) {
-            out.template_columns.appendSlice(allocator, _.template_columns.items)?;
+            out.template_columns.appendSlice(_.template_columns.items)?;
         }
         if (_.template_rows.items.len > 0) {
-            out.template_rows.appendSlice(allocator, _.template_rows.items)?;
+            out.template_rows.appendSlice(_.template_rows.items)?;
         }
         if (_.template_areas.items.len > 0) {
-            out.template_areas.appendSlice(allocator, _.template_areas.items)?;
+            out.template_areas.appendSlice(_.template_areas.items)?;
         }
         if (_.column_line_names.items.len > 0) {
-            out.column_line_names.appendSlice(allocator, _.column_line_names.items)?;
+            out.column_line_names.appendSlice(_.column_line_names.items)?;
         }
         if (_.row_line_names.items.len > 0) {
-            out.row_line_names.appendSlice(allocator, _.row_line_names.items)?;
+            out.row_line_names.appendSlice(_.row_line_names.items)?;
         }
         if (_.auto_columns.items.len > 0) {
-            out.auto_columns.appendSlice(allocator, _.auto_columns.items)?;
+            out.auto_columns.appendSlice(_.auto_columns.items)?;
         }
         if (_.auto_rows.items.len > 0) {
-            out.auto_rows.appendSlice(allocator, _.auto_rows.items)?;
+            out.auto_rows.appendSlice(_.auto_rows.items)?;
         }
         return out;
     }
@@ -2008,19 +2033,26 @@ pub struct NumericGridStyle {
     /// Extracts grid track definitions, line names, and auto-flow from `stylo.ComputedValues`.
     static fn fromStylo(allocator: std.mem.Allocator, cv: *const stylo.ComputedValues): NumericGridStyle! {
         let out = NumericGridStyle{
+            template_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            template_rows: ManagedVec<NumericGridTrack>.init(allocator),
+            template_areas: ManagedVec<NumericGridArea>.init(allocator),
+            column_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            row_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            auto_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            auto_rows: ManagedVec<NumericGridTrack>.init(allocator),
             auto_flow: NumericGridAutoFlow.fromStylo(cv),
             raw_template_columns: cv.grid_extra.grid_template_columns_raw,
             raw_template_rows: cv.grid_extra.grid_template_rows_raw,
         };
         if (cv.grid_extra.grid_template_columns_raw.len > 0) {
             let parsed_cols = parseGridTrackList(allocator, cv.grid_extra.grid_template_columns_raw)?;
-            out.template_columns = parsed_cols.tracks;
-            out.column_line_names = parsed_cols.line_names;
+            out.template_columns.appendSlice(parsed_cols.tracks.asSlice())?;
+            out.column_line_names.appendSlice(parsed_cols.line_names.asSlice())?;
         }
         if (cv.grid_extra.grid_template_rows_raw.len > 0) {
             let parsed_rows = parseGridTrackList(allocator, cv.grid_extra.grid_template_rows_raw)?;
-            out.template_rows = parsed_rows.tracks;
-            out.row_line_names = parsed_rows.line_names;
+            out.template_rows.appendSlice(parsed_rows.tracks.asSlice())?;
+            out.row_line_names.appendSlice(parsed_rows.line_names.asSlice())?;
         }
         return out;
     }
@@ -2028,6 +2060,13 @@ pub struct NumericGridStyle {
     /// Extracts all grid container and item properties from a `taffy.Style`.
     static fn fromTaffyStyle(allocator: std.mem.Allocator, ts: *const taffy.Style): NumericGridStyle! {
         let out = NumericGridStyle{
+            template_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            template_rows: ManagedVec<NumericGridTrack>.init(allocator),
+            template_areas: ManagedVec<NumericGridArea>.init(allocator),
+            column_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            row_line_names: ManagedVec<NumericGridLineName>.init(allocator),
+            auto_columns: ManagedVec<NumericGridTrack>.init(allocator),
+            auto_rows: ManagedVec<NumericGridTrack>.init(allocator),
             auto_flow: NumericGridAutoFlow.fromTaffy(ts.grid_auto_flow),
             grid_column: NumericGridLine.fromTaffy(ts.grid_column),
             grid_row: NumericGridLine.fromTaffy(ts.grid_row),
@@ -2035,25 +2074,25 @@ pub struct NumericGridStyle {
         };
         let ci: usize = 0;
         while (ci < ts.grid_template_columns.len) : (ci += 1) {
-            out.template_columns.append(allocator, NumericGridTrack.fromTaffy(ts.grid_template_columns[ci]))?;
+            out.template_columns.push(NumericGridTrack.fromTaffy(ts.grid_template_columns[ci]))?;
         }
         let ri: usize = 0;
         while (ri < ts.grid_template_rows.len) : (ri += 1) {
-            out.template_rows.append(allocator, NumericGridTrack.fromTaffy(ts.grid_template_rows[ri]))?;
+            out.template_rows.push(NumericGridTrack.fromTaffy(ts.grid_template_rows[ri]))?;
         }
         let cn: usize = 0;
         while (cn < ts.grid_template_column_names.len) : (cn += 1) {
-            out.column_line_names.append(allocator, NumericGridLineName.fromTaffy(ts.grid_template_column_names[cn]))?;
+            out.column_line_names.push(NumericGridLineName.fromTaffy(ts.grid_template_column_names[cn]))?;
         }
         let rn: usize = 0;
         while (rn < ts.grid_template_row_names.len) : (rn += 1) {
-            out.row_line_names.append(allocator, NumericGridLineName.fromTaffy(ts.grid_template_row_names[rn]))?;
+            out.row_line_names.push(NumericGridLineName.fromTaffy(ts.grid_template_row_names[rn]))?;
         }
         if (ts.grid_auto_columns.kind != .Auto) {
-            out.auto_columns.append(allocator, NumericGridTrack.fromTaffy(ts.grid_auto_columns))?;
+            out.auto_columns.push(NumericGridTrack.fromTaffy(ts.grid_auto_columns))?;
         }
         if (ts.grid_auto_rows.kind != .Auto) {
-            out.auto_rows.append(allocator, NumericGridTrack.fromTaffy(ts.grid_auto_rows))?;
+            out.auto_rows.push(NumericGridTrack.fromTaffy(ts.grid_auto_rows))?;
         }
         return out;
     }
@@ -2066,7 +2105,8 @@ pub struct NumericGridStyle {
         target.grid_area = _.grid_area_name;
 
         if (_.template_columns.items.len > 0) {
-            let cols = allocator.alloc(taffy.TrackSizingFunction, _.template_columns.items.len)?;
+            // Taffy ABI slice transferred into taffy.Style.
+            let cols = unsafe { allocator.alloc(taffy.TrackSizingFunction, _.template_columns.items.len) }?;
             let idx: usize = 0;
             while (idx < _.template_columns.items.len) : (idx += 1) {
                 cols[idx] = _.template_columns.items[idx].toTaffyWithAllocator(allocator)?;
@@ -2074,7 +2114,8 @@ pub struct NumericGridStyle {
             target.grid_template_columns = cols;
         }
         if (_.template_rows.items.len > 0) {
-            let rows = allocator.alloc(taffy.TrackSizingFunction, _.template_rows.items.len)?;
+            // Taffy ABI slice transferred into taffy.Style.
+            let rows = unsafe { allocator.alloc(taffy.TrackSizingFunction, _.template_rows.items.len) }?;
             let idx: usize = 0;
             while (idx < _.template_rows.items.len) : (idx += 1) {
                 rows[idx] = _.template_rows.items[idx].toTaffyWithAllocator(allocator)?;
@@ -2082,7 +2123,8 @@ pub struct NumericGridStyle {
             target.grid_template_rows = rows;
         }
         if (_.column_line_names.items.len > 0) {
-            let cnames = allocator.alloc(taffy.NamedGridLine, _.column_line_names.items.len)?;
+            // Taffy ABI slice transferred into taffy.Style.
+            let cnames = unsafe { allocator.alloc(taffy.NamedGridLine, _.column_line_names.items.len) }?;
             let idx: usize = 0;
             while (idx < _.column_line_names.items.len) : (idx += 1) {
                 cnames[idx] = _.column_line_names.items[idx].toTaffy();
@@ -2090,7 +2132,8 @@ pub struct NumericGridStyle {
             target.grid_template_column_names = cnames;
         }
         if (_.row_line_names.items.len > 0) {
-            let rnames = allocator.alloc(taffy.NamedGridLine, _.row_line_names.items.len)?;
+            // Taffy ABI slice transferred into taffy.Style.
+            let rnames = unsafe { allocator.alloc(taffy.NamedGridLine, _.row_line_names.items.len) }?;
             let idx: usize = 0;
             while (idx < _.row_line_names.items.len) : (idx += 1) {
                 rnames[idx] = _.row_line_names.items[idx].toTaffy();
@@ -2113,7 +2156,7 @@ pub struct NumericGridStyle {
         _.template_areas.clearRetainingCapacity();
         let parsed = parseGridTemplateAreas(allocator, raw)?;
         if (parsed.valid) {
-            _.template_areas = parsed.areas;
+            _.template_areas.appendSlice(parsed.areas.asSlice())?;
             _.template_area_row_count = parsed.row_count;
             _.template_area_column_count = parsed.column_count;
         } else {
@@ -4808,13 +4851,14 @@ pub struct ResolvedColorStop {
 
 /// Result of resolving, hint-expanding, and normalizing CSS gradient stops.
 pub struct ResolvedStopsResult {
-    stops: std.ArrayListUnmanaged(ResolvedColorStop) = .empty,
+    stops: ManagedVec<ResolvedColorStop> = ManagedVec<ResolvedColorStop>.init(std.heap.page_allocator),
     first_offset: f32 = 0.0,
     last_offset: f32 = 1.0,
     normalized: bool = false,
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.stops.deinit(allocator);
+        * = allocator;
+        _.stops.deinit();
     }
 }
 
@@ -4842,11 +4886,12 @@ fn sg_resolveRawOffset(kind: RawStopOffsetKind, value: f32, axis_len: f32): f32?
 
 fn sg_appendSolidStops(
     allocator: std.mem.Allocator,
-    out: *std.ArrayListUnmanaged(ResolvedColorStop),
+    out: *ManagedVec<ResolvedColorStop>,
     color: stylo.RgbaColor,
 )! {
-    out.append(allocator, ResolvedColorStop{ offset: 0.0, color: color })?;
-    out.append(allocator, ResolvedColorStop{ offset: 1.0, color: color })?;
+    * = allocator;
+    out.push(ResolvedColorStop{ offset: 0.0, color: color })?;
+    out.push(ResolvedColorStop{ offset: 1.0, color: color })?;
 }
 
 /// 1:1 port of `append_interpolation_hint_stops` from `moli-layout/src/gradient/stops.rs` L136-199.
@@ -4854,7 +4899,7 @@ fn sg_appendSolidStops(
 /// matching Blink's `CSSGradientValue::NormalizeAndAddStops` power-curve sampling.
 fn sg_appendInterpolationHintStops(
     allocator: std.mem.Allocator,
-    stops: *std.ArrayListUnmanaged(ResolvedColorStop),
+    stops: *ManagedVec<ResolvedColorStop>,
     left: ResolvedColorStop,
     right: ResolvedColorStop,
     hint_offset: f32,
@@ -4868,14 +4913,14 @@ fn sg_appendInterpolationHintStops(
         return;
     }
     if (sg_nearlyEqual(left_distance, 0.0)) {
-        stops.append(allocator, ResolvedColorStop{
+        stops.push(ResolvedColorStop{
             offset: hint_offset,
             color: right.color,
         })?;
         return;
     }
     if (sg_nearlyEqual(right_distance, 0.0)) {
-        stops.append(allocator, ResolvedColorStop{
+        stops.push(ResolvedColorStop{
             offset: hint_offset,
             color: left.color,
         })?;
@@ -4914,7 +4959,7 @@ fn sg_appendInterpolationHintStops(
         const weight64: f64 = std.math.pow(f64, point_rel, exponent);
         const weight: f32 = @floatCast(weight64);
         if (sg_isFiniteF32(weight)) {
-            stops.append(allocator, ResolvedColorStop{
+            stops.push(ResolvedColorStop{
                 offset: off,
                 color: interpolateGradientColor(left.color, right.color, sg_clamp01(weight), space, hue_method),
             })?;
@@ -5018,27 +5063,27 @@ pub fn clipStopsToUnitDomain(
     stops: []const ResolvedColorStop,
     space: ColorSpaceKind,
     hue_method: HueInterpolationMethod,
-): std.ArrayListUnmanaged(ResolvedColorStop)! {
-    let clipped = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+): ManagedVec<ResolvedColorStop>! {
+    let clipped = ManagedVec<ResolvedColorStop>.init(allocator);
     if (stops.len == 0) {
         return clipped;
     }
     if (stops[0].offset >= 0.0 && stops[stops.len - 1].offset <= 1.0) {
-        clipped.appendSlice(allocator, stops)?;
+        clipped.appendSlice(stops)?;
         return clipped;
     }
 
-    clipped.append(allocator, ResolvedColorStop{
+    clipped.push(ResolvedColorStop{
         offset: 0.0,
         color: colorAtOffset(stops, 0.0, space, hue_method),
     })?;
     let idx: usize = 0;
     while (idx < stops.len) : (idx += 1) {
         if (stops[idx].offset > 0.0 && stops[idx].offset < 1.0) {
-            clipped.append(allocator, stops[idx])?;
+            clipped.push(stops[idx])?;
         }
     }
-    clipped.append(allocator, ResolvedColorStop{
+    clipped.push(ResolvedColorStop{
         offset: 1.0,
         color: colorAtOffset(stops, 1.0, space, hue_method),
     })?;
@@ -5056,9 +5101,9 @@ pub fn normalizeStops(
     const last_offset = if (stops.len > 0) stops[stops.len - 1].offset else 1.0;
 
     if (!required) {
-        let out_stops = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+        let out_stops = ManagedVec<ResolvedColorStop>.init(allocator);
         if (stops.len > 0) {
-            out_stops.appendSlice(allocator, stops)?;
+            out_stops.appendSlice(stops)?;
         }
         return ResolvedStopsResult{
             stops: out_stops,
@@ -5074,12 +5119,12 @@ pub fn normalizeStops(
         const first_color = if (stops.len > 0) stops[0].color else TRANSPARENT_RGBA;
         const last_color = if (stops.len > 0) stops[stops.len - 1].color else TRANSPARENT_RGBA;
         const clamped_offset = sg_clamp01(first_offset);
-        let out_stops = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+        let out_stops = ManagedVec<ResolvedColorStop>.init(allocator);
         if (is_repeating) {
             sg_appendSolidStops(allocator, *out_stops, last_color)?;
         } else {
-            out_stops.append(allocator, ResolvedColorStop{ offset: clamped_offset, color: first_color })?;
-            out_stops.append(allocator, ResolvedColorStop{ offset: clamped_offset, color: last_color })?;
+            out_stops.push(ResolvedColorStop{ offset: clamped_offset, color: first_color })?;
+            out_stops.push(ResolvedColorStop{ offset: clamped_offset, color: last_color })?;
         }
         return ResolvedStopsResult{
             stops: out_stops,
@@ -5089,11 +5134,11 @@ pub fn normalizeStops(
         };
     }
 
-    let out_stops = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+    let out_stops = ManagedVec<ResolvedColorStop>.init(allocator);
     let idx: usize = 0;
     while (idx < stops.len) : (idx += 1) {
         const norm_off = sg_clamp01((stops[idx].offset - first_offset) / span);
-        out_stops.append(allocator, ResolvedColorStop{
+        out_stops.push(ResolvedColorStop{
             offset: norm_off,
             color: stops[idx].color,
         })?;
@@ -5118,28 +5163,27 @@ pub fn resolveUnnormalizedStops(
     axis_len: f32,
     space: ColorSpaceKind,
     hue_method: HueInterpolationMethod,
-): std.ArrayListUnmanaged(ResolvedColorStop)! {
-    let positioned = std.ArrayListUnmanaged(PositionedStopItem).empty;
-    defer positioned.deinit(allocator);
+): ManagedVec<ResolvedColorStop>! {
+    let positioned = ManagedVec<PositionedStopItem>.init(allocator);
 
     let i: usize = 0;
     while (i < raw_stops.len) : (i += 1) {
         const item = raw_stops[i];
         if (item.kind == .InterpolationHint) {
             const off = sg_resolveRawOffset(item.offset_kind, item.offset_value, axis_len);
-            positioned.append(allocator, PositionedStopItem{
+            positioned.push(PositionedStopItem{
                 offset: sg_finiteOrZero(off),
                 color: null,
             })?;
         } else {
             const off1 = sg_resolveRawOffset(item.offset_kind, item.offset_value, axis_len);
-            positioned.append(allocator, PositionedStopItem{
+            positioned.push(PositionedStopItem{
                 offset: off1,
                 color: item.color,
             })?;
             if (item.has_second_offset) {
                 const off2 = sg_resolveRawOffset(item.second_offset_kind, item.second_offset_value, axis_len);
-                positioned.append(allocator, PositionedStopItem{
+                positioned.push(PositionedStopItem{
                     offset: off2,
                     color: item.color,
                 })?;
@@ -5147,7 +5191,7 @@ pub fn resolveUnnormalizedStops(
         }
     }
 
-    let stops = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+    let stops = ManagedVec<ResolvedColorStop>.init(allocator);
     if (positioned.items.len == 0) {
         sg_appendSolidStops(allocator, *stops, TRANSPARENT_RGBA)?;
         return stops;
@@ -5201,7 +5245,7 @@ pub fn resolveUnnormalizedStops(
         const item = positioned.items[i];
         const off = item.offset ?? 0.0;
         if (col := item.color) {
-            stops.append(allocator, ResolvedColorStop{ offset: off, color: col })?;
+            stops.push(ResolvedColorStop{ offset: off, color: col })?;
             continue;
         }
         if (stops.items.len == 0 || i + 1 >= positioned.items.len) {
@@ -5262,12 +5306,12 @@ pub fn sampleInterpolationStops(
     stops: []const ResolvedColorStop,
     space: ColorSpaceKind,
     hue_method: HueInterpolationMethod,
-): std.ArrayListUnmanaged(ResolvedColorStop)! {
-    let sampled = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+): ManagedVec<ResolvedColorStop>! {
+    let sampled = ManagedVec<ResolvedColorStop>.init(allocator);
     if (stops.len == 0) {
         return sampled;
     }
-    sampled.append(allocator, ResolvedColorStop{
+    sampled.push(ResolvedColorStop{
         offset: sg_clamp01(stops[0].offset),
         color: stops[0].color,
     })?;
@@ -5277,7 +5321,7 @@ pub fn sampleInterpolationStops(
         const left = stops[i];
         const right = stops[i + 1];
         if (right.offset <= left.offset) {
-            sampled.append(allocator, ResolvedColorStop{
+            sampled.push(ResolvedColorStop{
                 offset: sg_clamp01(right.offset),
                 color: right.color,
             })?;
@@ -5289,7 +5333,7 @@ pub fn sampleInterpolationStops(
             const total_f: f32 = @floatFromInt(UNSUPPORTED_INTERPOLATION_SAMPLE_STEPS);
             const progress = step_f / total_f;
             const off = sg_clamp01(left.offset + (right.offset - left.offset) * progress);
-            sampled.append(allocator, ResolvedColorStop{
+            sampled.push(ResolvedColorStop{
                 offset: off,
                 color: interpolateGradientColor(left.color, right.color, progress, space, hue_method),
             })?;
@@ -5306,14 +5350,14 @@ pub fn finalizeGradientStops(
     stops: []const ResolvedColorStop,
     spec: ColorInterpolationSpec,
     is_repeating: bool,
-): std.ArrayListUnmanaged(ResolvedColorStop)! {
-    let out = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+): ManagedVec<ResolvedColorStop>! {
+    let out = ManagedVec<ResolvedColorStop>.init(allocator);
     if (spec.requiresSamplingFallback()) {
         out = sampleInterpolationStops(allocator, stops, spec.space, spec.hue)?;
     } else {
         let i: usize = 0;
         while (i < stops.len) : (i += 1) {
-            out.append(allocator, ResolvedColorStop{
+            out.push(ResolvedColorStop{
                 offset: sg_clamp01(stops[i].offset),
                 color: stops[i].color,
             })?;
@@ -5333,11 +5377,11 @@ pub fn finalizeGradientStops(
     if (!is_repeating) {
         if (out.items[0].offset > 0.0) {
             const first_col = out.items[0].color;
-            out.insert(allocator, 0, ResolvedColorStop{ offset: 0.0, color: first_col })?;
+            out.insert(0, ResolvedColorStop{ offset: 0.0, color: first_col })?;
         }
         const last_stop = out.items[out.items.len - 1];
         if (last_stop.offset < 1.0) {
-            out.append(allocator, ResolvedColorStop{ offset: 1.0, color: last_stop.color })?;
+            out.push(ResolvedColorStop{ offset: 1.0, color: last_stop.color })?;
         }
     }
     return out;
@@ -5356,10 +5400,11 @@ pub struct ParsedGradient {
     linear_dir: LinearDirection = LinearDirection.toBottom(),
     radial_spec: RadialSpec = RadialSpec.defaultSpec(),
     conic_spec: ConicSpec = ConicSpec.defaultSpec(),
-    raw_stops: std.ArrayListUnmanaged(RawColorStop) = .empty,
+    raw_stops: ManagedVec<RawColorStop> = ManagedVec<RawColorStop>.init(std.heap.page_allocator),
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.raw_stops.deinit(allocator);
+        * = allocator;
+        _.raw_stops.deinit();
     }
 
     fn isRepeating(): bool {
@@ -5505,7 +5550,7 @@ pub struct ParsedGradient {
 
         let start_angle_rad: f32 = 0.0;
         let end_angle_rad: f32 = F32_TAU;
-        let final_stops = std.ArrayListUnmanaged(ResolvedColorStop).empty;
+        let final_stops = ManagedVec<ResolvedColorStop>.init(allocator);
 
         if (repeating) {
             let norm = normalizeStops(allocator, abs_stops.items, true, true)?;
@@ -5574,10 +5619,11 @@ pub struct ResolvedGradient {
     end_angle_rad: f32 = F32_TAU,
     transform: lm.LayoutTransform2D = lm.LayoutTransform2D.identity(),
 
-    stops: std.ArrayListUnmanaged(ResolvedColorStop) = .empty,
+    stops: ManagedVec<ResolvedColorStop> = ManagedVec<ResolvedColorStop>.init(std.heap.page_allocator),
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        _.stops.deinit(allocator);
+        * = allocator;
+        _.stops.deinit();
     }
 }
 
@@ -6253,8 +6299,7 @@ pub fn parseCssGradient(
     }
 
     // Split top-level comma-separated arguments (respecting nested color function parens).
-    let args = std.ArrayListUnmanaged([]const u8).empty;
-    defer args.deinit(allocator);
+    let args = ManagedVec<[]const u8>.init(allocator);
     let pos: usize = 0;
     let seg_start: usize = 0;
     let depth: usize = 0;
@@ -6265,11 +6310,11 @@ pub fn parseCssGradient(
         } else if (ch == ')' && depth > 0) {
             depth -= 1;
         } else if (ch == ',' && depth == 0) {
-            args.append(allocator, sg_trimAscii(inner[seg_start..pos])) catch return null;
+            args.push(sg_trimAscii(inner[seg_start..pos])) catch return null;
             seg_start = pos + 1;
         }
     }
-    args.append(allocator, sg_trimAscii(inner[seg_start..inner.len])) catch return null;
+    args.push(sg_trimAscii(inner[seg_start..inner.len])) catch return null;
     if (args.items.len == 0) {
         return null;
     }
@@ -6281,7 +6326,7 @@ pub fn parseCssGradient(
         linear_dir: LinearDirection.toBottom(),
         radial_spec: RadialSpec.defaultSpec(),
         conic_spec: ConicSpec.defaultSpec(),
-        raw_stops: .empty,
+        raw_stops: ManagedVec<RawColorStop>.init(allocator),
     };
 
     // Inspect first argument to determine if it is a prelude (direction/shape/from/at/in).
@@ -6447,14 +6492,14 @@ pub fn parseCssGradient(
         }
         if (scount == 1) {
             if (col := parseGradientColor(stoks[0], current_color)) {
-                out.raw_stops.append(allocator, RawColorStop.simple(col)) catch {
+                out.raw_stops.push(RawColorStop.simple(col)) catch {
                     out.deinit(allocator);
                     return null;
                 };
                 continue;
             }
             if (hint := sg_parseStopOffsetToken(stoks[0], is_conic)) {
-                out.raw_stops.append(allocator, RawColorStop{
+                out.raw_stops.push(RawColorStop{
                     kind: .InterpolationHint,
                     color: TRANSPARENT_RGBA,
                     offset_kind: hint.kind,
@@ -6494,7 +6539,7 @@ pub fn parseCssGradient(
                 stop.second_offset_value = off2.value;
             }
         }
-        out.raw_stops.append(allocator, stop) catch {
+        out.raw_stops.push(stop) catch {
             out.deinit(allocator);
             return null;
         };

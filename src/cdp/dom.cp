@@ -3,6 +3,7 @@
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/dom.ts
 
 import { CdpRequest, CdpResponse, CdpEvent, CdpBoxModel, extractJsonString, extractJsonInt, extractJsonFloat, MAX_CDP_EVENTS } from "./types.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { CdpPageSession } from "./session.cp";
 import { hitTest } from "./input.cp";
 import { clearLearnedScripts } from "./session_hooks.cp";
@@ -30,46 +31,49 @@ fn formatQuad(quad: [8]f32, buf: []u8): []const u8 {
     ) catch "[]";
 }
 
-pub fn appendJsonEscaped(allocator: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8), str: []const u8)! {
-    list.append(allocator, '"')?;
+pub fn appendJsonEscaped(allocator: std.mem.Allocator, list: *OwnedBytes, str: []const u8)! {
+    * = allocator;
+    list.appendByte('"')?;
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const c = str[i];
         if (c == '"') {
-            list.appendSlice(allocator, "\\\"")?;
+            list.appendSlice("\\\"")?;
         } else if (c == '\\') {
-            list.appendSlice(allocator, "\\\\")?;
+            list.appendSlice("\\\\")?;
         } else if (c == '\n') {
-            list.appendSlice(allocator, "\\n")?;
+            list.appendSlice("\\n")?;
         } else if (c == '\r') {
-            list.appendSlice(allocator, "\\r")?;
+            list.appendSlice("\\r")?;
         } else if (c == '\t') {
-            list.appendSlice(allocator, "\\t")?;
+            list.appendSlice("\\t")?;
         } else if (c == '\x08') {
-            list.appendSlice(allocator, "\\b")?;
+            list.appendSlice("\\b")?;
         } else if (c == '\x0c') {
-            list.appendSlice(allocator, "\\f")?;
+            list.appendSlice("\\f")?;
         } else if (c < 0x20) {
             const hex = "0123456789abcdef";
             let esc: [6]u8 = [ '\\', 'u', '0', '0', hex[(c >> 4) & 0xF], hex[c & 0xF] ];
-            list.appendSlice(allocator, &esc)?;
+            list.appendSlice(&esc)?;
         } else {
-            list.append(allocator, c)?;
+            list.appendByte(c)?;
         }
     }
-    list.append(allocator, '"')?;
+    list.appendByte('"')?;
 }
 
 fn appendFileToDataTransferJs(
     allocator: std.mem.Allocator,
-    js_list: *std.ArrayListUnmanaged(u8),
+    js_list: *OwnedBytes,
     file_path: []const u8,
     base_name: []const u8,
     rel_path: []const u8,
 )! {
     let fbytes_opt: ([]const u8)? = null;
-    let f_alloc: ([]u8)? = allocator.alloc(u8, 262144) catch null;
-    defer if (f_alloc != null) allocator.free(f_alloc.?);
+    let f_buf = OwnedBytes.init(allocator);
+    defer f_buf.deinit();
+    f_buf.reserve(262144) catch {};
+    let f_alloc: ([]u8)? = if (f_buf.buf.len >= 262144) f_buf.buf[0..262144] else null;
     defer if (fb_free := fbytes_opt) {
         if (fb_free.len > 0) {
             let from_tmp = false;
@@ -77,7 +81,8 @@ fn appendFileToDataTransferJs(
                 if (unsafe { @intFromPtr(fb_free.ptr) == @intFromPtr(fb_tmp.ptr) }) from_tmp = true;
             }
             if (!from_tmp) {
-                std.heap.page_allocator.free(fb_free);
+                // Frees oversized file buffer allocated by MockFixtures.readFileContent on page_allocator.
+                unsafe { std.heap.page_allocator.free(fb_free); }
             }
         }
     }
@@ -91,26 +96,28 @@ fn appendFileToDataTransferJs(
         }
     }
 
-    js_list.appendSlice(allocator, "{ const b = atob('")?;
+    js_list.appendSlice("{ const b = atob('")?;
     if (fb := fbytes_opt) {
         const enc_len = std.base64.standard.Encoder.calcSize(fb.len);
-        if (b64_buf := allocator.alloc(u8, enc_len) catch null) {
-            defer allocator.free(b64_buf);
-            const b64 = std.base64.standard.Encoder.encode(b64_buf, fb);
-            js_list.appendSlice(allocator, b64)?;
+        let b64_vec = OwnedBytes.init(allocator);
+        defer b64_vec.deinit();
+        b64_vec.reserve(enc_len) catch {};
+        if (b64_vec.buf.len >= enc_len) {
+            const b64 = std.base64.standard.Encoder.encode(b64_vec.buf[0..enc_len], fb);
+            js_list.appendSlice(b64)?;
         }
     }
     const mime_type = mimeTypeFromFilename(base_name);
-    js_list.appendSlice(allocator, "'); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const f = new File([u], ")?;
+    js_list.appendSlice("'); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const f = new File([u], ")?;
     appendJsonEscaped(allocator, js_list, base_name)?;
-    js_list.appendSlice(allocator, ", { type: \"")?;
-    js_list.appendSlice(allocator, mime_type)?;
-    js_list.appendSlice(allocator, "\"")?;
+    js_list.appendSlice(", { type: \"")?;
+    js_list.appendSlice(mime_type)?;
+    js_list.appendSlice("\"")?;
     if (rel_path.len > 0) {
-        js_list.appendSlice(allocator, ", webkitRelativePath: ")?;
+        js_list.appendSlice(", webkitRelativePath: ")?;
         appendJsonEscaped(allocator, js_list, rel_path)?;
     }
-    js_list.appendSlice(allocator, " }); dt.items.add(f); } ")?;
+    js_list.appendSlice(" }); dt.items.add(f); } ")?;
 }
 
 fn tryOpenDirC(path: []const u8): (*std.c.DIR)? {
@@ -123,7 +130,7 @@ fn tryOpenDirC(path: []const u8): (*std.c.DIR)? {
 
 fn appendDirToDataTransferJs(
     allocator: std.mem.Allocator,
-    js_list: *std.ArrayListUnmanaged(u8),
+    js_list: *OwnedBytes,
     fs_dir_path: []const u8,
     rel_prefix: []const u8,
     depth: usize,
@@ -136,10 +143,14 @@ fn appendDirToDataTransferJs(
     while (entry := unsafe { std.c.readdir(dir) }) {
         const name_slice = std.mem.sliceTo(&entry.name, 0);
         if (std.mem.eql(u8, name_slice, ".") || std.mem.eql(u8, name_slice, "..")) continue;
-        const child_fs = std.fmt.allocPrint(allocator, "{s}/{s}", .{ fs_dir_path, name_slice }) catch continue;
-        defer allocator.free(child_fs);
-        const child_rel = std.fmt.allocPrint(allocator, "{s}/{s}", .{ rel_prefix, name_slice }) catch continue;
-        defer allocator.free(child_rel);
+        let child_fs_buf = OwnedBytes.init(allocator);
+        defer child_fs_buf.deinit();
+        child_fs_buf.appendFmt("{s}/{s}", .{ fs_dir_path, name_slice }) catch continue;
+        let child_rel_buf = OwnedBytes.init(allocator);
+        defer child_rel_buf.deinit();
+        child_rel_buf.appendFmt("{s}/{s}", .{ rel_prefix, name_slice }) catch continue;
+        const child_fs = child_fs_buf.asSlice();
+        const child_rel = child_rel_buf.asSlice();
         if (entry.type == 4) {
             appendDirToDataTransferJs(allocator, js_list, child_fs, child_rel, depth + 1)?;
         } else if (entry.type == 8 || entry.type == 0) {
@@ -239,7 +250,7 @@ fn collectDocIframeEntries(session: *CdpPageSession, out_entries: *[32]IframeFra
     return count;
 }
 
-pub fn serializeCdpNode(allocator: std.mem.Allocator, doc: *const Document, nid: NodeId, depth: i64, list: *std.ArrayListUnmanaged(u8))! {
+pub fn serializeCdpNode(allocator: std.mem.Allocator, doc: *const Document, nid: NodeId, depth: i64, list: *OwnedBytes)! {
     const empty_sr: []const ShadowRootEntry = [];
     const empty_ifr: []const IframeFrameEntry = [];
     const in_svg = isNodeInSvg(doc, nid);
@@ -254,7 +265,7 @@ pub fn serializeCdpNodeWithOptions(
     in_svg: bool,
     shadow_roots: []const ShadowRootEntry,
     iframe_frames: []const IframeFrameEntry,
-    list: *std.ArrayListUnmanaged(u8),
+    list: *OwnedBytes,
 )! {
     if (nid == NULL_NODE || @as(usize, nid) >= doc.nodes.items.len) return;
     const node = &doc.nodes.items[@as(usize, nid)];
@@ -268,15 +279,15 @@ pub fn serializeCdpNodeWithOptions(
 
     let buf: [256]u8 = undefined;
     const header = std.fmt.bufPrint(&buf, "{{\"nodeId\":{d},\"backendNodeId\":{d},", .{ nid, nid }) catch return;
-    list.appendSlice(allocator, header)?;
+    list.appendSlice(header)?;
 
     let child_in_svg = in_svg;
     switch (node.node_type) {
         .Document => {
-            list.appendSlice(allocator, "\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",")?;
+            list.appendSlice("\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",")?;
         },
         .DocumentFragment => {
-            list.appendSlice(allocator, "\"nodeType\":11,\"nodeName\":\"#document-fragment\",\"localName\":\"\",\"nodeValue\":\"\",")?;
+            list.appendSlice("\"nodeType\":11,\"nodeName\":\"#document-fragment\",\"localName\":\"\",\"nodeValue\":\"\",")?;
         },
         .Element => {
             const tag = node.tag_name;
@@ -290,9 +301,9 @@ pub fn serializeCdpNodeWithOptions(
             const node_name = if (elem_in_svg) tag else upper_buf[0..upper_len];
             let el_buf: [256]u8 = undefined;
             const el_header = std.fmt.bufPrint(&el_buf, "\"nodeType\":1,\"nodeName\":\"{s}\",\"localName\":\"{s}\",\"nodeValue\":\"\",", .{ node_name, tag }) catch return;
-            list.appendSlice(allocator, el_header)?;
+            list.appendSlice(el_header)?;
 
-            list.appendSlice(allocator, "\"attributes\":[")?;
+            list.appendSlice("\"attributes\":[")?;
             let attr_first = true;
             let has_id = false;
             let has_class = false;
@@ -303,90 +314,90 @@ pub fn serializeCdpNodeWithOptions(
                 if (std.ascii.eqlIgnoreCase(attr.name, "id")) has_id = true;
                 if (std.ascii.eqlIgnoreCase(attr.name, "class")) has_class = true;
                 if (std.ascii.eqlIgnoreCase(attr.name, "style")) has_style = true;
-                if (!attr_first) list.append(allocator, ',')?;
+                if (!attr_first) list.appendByte(',')?;
                 appendJsonEscaped(allocator, list, attr.name)?;
-                list.append(allocator, ',')?;
+                list.appendByte(',')?;
                 appendJsonEscaped(allocator, list, attr.value)?;
                 attr_first = false;
             }
             if (!has_id && node.id_attr.len > 0) {
-                if (!attr_first) list.append(allocator, ',')?;
-                list.appendSlice(allocator, "\"id\",")?;
+                if (!attr_first) list.appendByte(',')?;
+                list.appendSlice("\"id\",")?;
                 appendJsonEscaped(allocator, list, node.id_attr)?;
                 attr_first = false;
             }
             if (!has_class && node.class_attr.len > 0) {
-                if (!attr_first) list.append(allocator, ',')?;
-                list.appendSlice(allocator, "\"class\",")?;
+                if (!attr_first) list.appendByte(',')?;
+                list.appendSlice("\"class\",")?;
                 appendJsonEscaped(allocator, list, node.class_attr)?;
                 attr_first = false;
             }
             if (!has_style && node.inline_style.len > 0) {
-                if (!attr_first) list.append(allocator, ',')?;
-                list.appendSlice(allocator, "\"style\",")?;
+                if (!attr_first) list.appendByte(',')?;
+                list.appendSlice("\"style\",")?;
                 appendJsonEscaped(allocator, list, node.inline_style)?;
                 attr_first = false;
             }
-            list.appendSlice(allocator, "],")?;
+            list.appendSlice("],")?;
             if (std.ascii.eqlIgnoreCase(tag, "iframe") || std.ascii.eqlIgnoreCase(tag, "frame")) {
                 if (fid := findIframeFrameId(iframe_frames, nid)) {
-                    list.appendSlice(allocator, "\"frameId\":")?;
+                    list.appendSlice("\"frameId\":")?;
                     appendJsonEscaped(allocator, list, fid)?;
-                    list.append(allocator, ',')?;
+                    list.appendByte(',')?;
                 }
             }
         },
         .Text => {
-            list.appendSlice(allocator, "\"nodeType\":3,\"nodeName\":\"#text\",\"localName\":\"\",\"nodeValue\":")?;
+            list.appendSlice("\"nodeType\":3,\"nodeName\":\"#text\",\"localName\":\"\",\"nodeValue\":")?;
             appendJsonEscaped(allocator, list, node.text_content)?;
-            list.append(allocator, ',')?;
+            list.appendByte(',')?;
         },
         .Comment => {
-            list.appendSlice(allocator, "\"nodeType\":8,\"nodeName\":\"#comment\",\"localName\":\"\",\"nodeValue\":")?;
+            list.appendSlice("\"nodeType\":8,\"nodeName\":\"#comment\",\"localName\":\"\",\"nodeValue\":")?;
             appendJsonEscaped(allocator, list, node.text_content)?;
-            list.append(allocator, ',')?;
+            list.appendByte(',')?;
         },
         .ProcessingInstruction => {
-            list.appendSlice(allocator, "\"nodeType\":7,\"nodeName\":")?;
+            list.appendSlice("\"nodeType\":7,\"nodeName\":")?;
             appendJsonEscaped(allocator, list, node.tag_name)?;
-            list.appendSlice(allocator, ",\"localName\":\"\",\"nodeValue\":")?;
+            list.appendSlice(",\"localName\":\"\",\"nodeValue\":")?;
             appendJsonEscaped(allocator, list, node.text_content)?;
-            list.append(allocator, ',')?;
+            list.appendByte(',')?;
         },
     }
 
     let cnt_buf: [64]u8 = undefined;
     const cnt_s = std.fmt.bufPrint(&cnt_buf, "\"childNodeCount\":{d}", .{child_count}) catch return;
-    list.appendSlice(allocator, cnt_s)?;
+    list.appendSlice(cnt_s)?;
 
     if (depth != 0 && child_count > 0) {
-        list.appendSlice(allocator, ",\"children\":[")?;
+        list.appendSlice(",\"children\":[")?;
         let first_kid = true;
         let kid = node.first_child;
         const next_depth = if (depth > 0) depth - 1 else -1;
         while (kid != NULL_NODE && @as(usize, kid) < doc.nodes.items.len) {
-            if (!first_kid) list.append(allocator, ',')?;
+            if (!first_kid) list.appendByte(',')?;
             first_kid = false;
             serializeCdpNodeWithOptions(allocator, doc, kid, next_depth, child_in_svg, shadow_roots, iframe_frames, list)?;
             kid = doc.nodes.items[@as(usize, kid)].next_sibling;
         }
-        list.append(allocator, ']')?;
+        list.appendByte(']')?;
     }
 
     if (depth != 0) {
         if (sr_json := findShadowRootJson(shadow_roots, nid)) {
-            list.appendSlice(allocator, ",\"shadowRoots\":[")?;
-            list.appendSlice(allocator, sr_json)?;
-            list.append(allocator, ']')?;
+            list.appendSlice(",\"shadowRoots\":[")?;
+            list.appendSlice(sr_json)?;
+            list.appendByte(']')?;
         }
     }
 
-    list.append(allocator, '}')?;
+    list.appendByte('}')?;
 }
 
 pub type ByteSlice = []u8;
 
-pub fn drainDomMutationEvents(session: *CdpPageSession, out_msgs: *std.ArrayListUnmanaged(ByteSlice)) {
+pub fn drainDomMutationEvents(session: *CdpPageSession, out_msgs: *ManagedVec<ByteSlice>) {
     if (session.dom_ctx == null) return;
     let dom_ctx = session.dom_ctx.?;
     if (!session.dom_document_sent) {
@@ -400,70 +411,86 @@ pub fn drainDomMutationEvents(session: *CdpPageSession, out_msgs: *std.ArrayList
         switch (rec.kind) {
             .AttrModified => {
                 if (!session.isDomNodeKnown(rec.node_id)) continue;
-                let msg = std.ArrayListUnmanaged(u8).empty;
+                let msg = OwnedBytes.init(alloc);
+                defer msg.deinit();
                 let hdr_buf: [128]u8 = undefined;
                 const hdr = std.fmt.bufPrint(&hdr_buf, "{{\"method\":\"DOM.attributeModified\",\"params\":{{\"nodeId\":{d},\"name\":", .{rec.node_id}) catch continue;
-                msg.appendSlice(alloc, hdr) catch { msg.deinit(alloc); continue; };
-                appendJsonEscaped(alloc, &msg, rec.getName()) catch { msg.deinit(alloc); continue; };
-                msg.appendSlice(alloc, ",\"value\":") catch { msg.deinit(alloc); continue; };
-                appendJsonEscaped(alloc, &msg, rec.getValue()) catch { msg.deinit(alloc); continue; };
-                msg.appendSlice(alloc, "}}") catch { msg.deinit(alloc); continue; };
-                const slice = msg.toOwnedSlice(alloc) catch { msg.deinit(alloc); continue; };
-                out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                msg.appendSlice(hdr) catch continue;
+                appendJsonEscaped(alloc, &msg, rec.getName()) catch continue;
+                msg.appendSlice(",\"value\":") catch continue;
+                appendJsonEscaped(alloc, &msg, rec.getValue()) catch continue;
+                msg.appendSlice("}}") catch continue;
+                const slice = msg.toOwnedSlice() catch continue;
+                out_msgs.push(slice) catch {
+                    // Roll back ownership if push fails.
+                    unsafe { alloc.free(slice); }
+                };
             },
             .AttrRemoved => {
                 if (!session.isDomNodeKnown(rec.node_id)) continue;
-                let msg = std.ArrayListUnmanaged(u8).empty;
+                let msg = OwnedBytes.init(alloc);
+                defer msg.deinit();
                 let hdr_buf: [128]u8 = undefined;
                 const hdr = std.fmt.bufPrint(&hdr_buf, "{{\"method\":\"DOM.attributeRemoved\",\"params\":{{\"nodeId\":{d},\"name\":", .{rec.node_id}) catch continue;
-                msg.appendSlice(alloc, hdr) catch { msg.deinit(alloc); continue; };
-                appendJsonEscaped(alloc, &msg, rec.getName()) catch { msg.deinit(alloc); continue; };
-                msg.appendSlice(alloc, "}}") catch { msg.deinit(alloc); continue; };
-                const slice = msg.toOwnedSlice(alloc) catch { msg.deinit(alloc); continue; };
-                out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                msg.appendSlice(hdr) catch continue;
+                appendJsonEscaped(alloc, &msg, rec.getName()) catch continue;
+                msg.appendSlice("}}") catch continue;
+                const slice = msg.toOwnedSlice() catch continue;
+                out_msgs.push(slice) catch {
+                    unsafe { alloc.free(slice); }
+                };
             },
             .CharDataModified => {
                 if (!session.isDomNodeKnown(rec.node_id)) continue;
-                let msg = std.ArrayListUnmanaged(u8).empty;
+                let msg = OwnedBytes.init(alloc);
+                defer msg.deinit();
                 let hdr_buf: [128]u8 = undefined;
                 const hdr = std.fmt.bufPrint(&hdr_buf, "{{\"method\":\"DOM.characterDataModified\",\"params\":{{\"nodeId\":{d},\"characterData\":", .{rec.node_id}) catch continue;
-                msg.appendSlice(alloc, hdr) catch { msg.deinit(alloc); continue; };
-                appendJsonEscaped(alloc, &msg, rec.getValue()) catch { msg.deinit(alloc); continue; };
-                msg.appendSlice(alloc, "}}") catch { msg.deinit(alloc); continue; };
-                const slice = msg.toOwnedSlice(alloc) catch { msg.deinit(alloc); continue; };
-                out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                msg.appendSlice(hdr) catch continue;
+                appendJsonEscaped(alloc, &msg, rec.getValue()) catch continue;
+                msg.appendSlice("}}") catch continue;
+                const slice = msg.toOwnedSlice() catch continue;
+                out_msgs.push(slice) catch {
+                    unsafe { alloc.free(slice); }
+                };
             },
             .ChildInserted => {
                 if (!session.isDomNodeKnown(rec.parent_id)) continue;
                 if (rec.node_id == NULL_NODE || @as(usize, rec.node_id) >= session.doc.nodes.items.len) continue;
-                let msg = std.ArrayListUnmanaged(u8).empty;
+                let msg = OwnedBytes.init(alloc);
+                defer msg.deinit();
                 let hdr_buf: [160]u8 = undefined;
                 const hdr = std.fmt.bufPrint(
                     &hdr_buf,
                     "{{\"method\":\"DOM.childNodeInserted\",\"params\":{{\"parentNodeId\":{d},\"previousNodeId\":{d},\"node\":",
                     .{ rec.parent_id, rec.prev_node_id },
                 ) catch continue;
-                msg.appendSlice(alloc, hdr) catch { msg.deinit(alloc); continue; };
-                serializeCdpNode(alloc, &session.doc, rec.node_id, -1, &msg) catch { msg.deinit(alloc); continue; };
-                msg.appendSlice(alloc, "}}") catch { msg.deinit(alloc); continue; };
+                msg.appendSlice(hdr) catch continue;
+                serializeCdpNode(alloc, &session.doc, rec.node_id, -1, &msg) catch continue;
+                msg.appendSlice("}}") catch continue;
                 session.markDomSubtreeKnown(rec.node_id, -1, true);
-                const slice = msg.toOwnedSlice(alloc) catch { msg.deinit(alloc); continue; };
-                out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                const slice = msg.toOwnedSlice() catch continue;
+                out_msgs.push(slice) catch {
+                    unsafe { alloc.free(slice); }
+                };
             },
             .ChildRemoved => {
                 if (!session.isDomNodeKnown(rec.parent_id)) continue;
                 if (!session.isDomNodeKnown(rec.node_id)) continue;
                 session.markDomSubtreeKnown(rec.node_id, -1, false);
-                let msg = std.ArrayListUnmanaged(u8).empty;
+                let msg = OwnedBytes.init(alloc);
+                defer msg.deinit();
                 let hdr_buf: [160]u8 = undefined;
                 const hdr = std.fmt.bufPrint(
                     &hdr_buf,
                     "{{\"method\":\"DOM.childNodeRemoved\",\"params\":{{\"parentNodeId\":{d},\"nodeId\":{d}}}}}",
                     .{ rec.parent_id, rec.node_id },
                 ) catch continue;
-                msg.appendSlice(alloc, hdr) catch { msg.deinit(alloc); continue; };
-                const slice = msg.toOwnedSlice(alloc) catch { msg.deinit(alloc); continue; };
-                out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                msg.appendSlice(hdr) catch continue;
+                const slice = msg.toOwnedSlice() catch continue;
+                out_msgs.push(slice) catch {
+                    unsafe { alloc.free(slice); }
+                };
             },
             .InnerHtmlRebuilt => {
                 if (!session.isDomNodeKnown(rec.node_id)) continue;
@@ -478,7 +505,8 @@ pub fn drainDomMutationEvents(session: *CdpPageSession, out_msgs: *std.ArrayList
 
                 // 1. DOM.childNodeCountUpdated
                 {
-                    let cnt_msg = std.ArrayListUnmanaged(u8).empty;
+                    let cnt_msg = OwnedBytes.init(alloc);
+                    defer cnt_msg.deinit();
                     let cnt_buf: [160]u8 = undefined;
                     const cnt_s = std.fmt.bufPrint(
                         &cnt_buf,
@@ -486,39 +514,45 @@ pub fn drainDomMutationEvents(session: *CdpPageSession, out_msgs: *std.ArrayList
                         .{ rec.node_id, child_count },
                     ) catch "";
                     if (cnt_s.len > 0) {
-                        cnt_msg.appendSlice(alloc, cnt_s) catch { cnt_msg.deinit(alloc); };
+                        cnt_msg.appendSlice(cnt_s) catch {};
                         if (cnt_msg.items.len > 0) {
-                            const slice = cnt_msg.toOwnedSlice(alloc) catch { cnt_msg.deinit(alloc); continue; };
-                            out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                            const slice = cnt_msg.toOwnedSlice() catch continue;
+                            out_msgs.push(slice) catch {
+                                unsafe { alloc.free(slice); }
+                            };
                         }
                     }
                 }
 
                 // 2. DOM.setChildNodes
                 {
-                    let set_msg = std.ArrayListUnmanaged(u8).empty;
+                    let set_msg = OwnedBytes.init(alloc);
+                    defer set_msg.deinit();
                     let set_buf: [160]u8 = undefined;
                     const set_hdr = std.fmt.bufPrint(
                         &set_buf,
                         "{{\"method\":\"DOM.setChildNodes\",\"params\":{{\"parentId\":{d},\"nodes\":[",
                         .{rec.node_id},
                     ) catch continue;
-                    set_msg.appendSlice(alloc, set_hdr) catch { set_msg.deinit(alloc); continue; };
+                    set_msg.appendSlice(set_hdr) catch continue;
                     let first_kid = true;
+                    let ok = true;
                     let kid = parent_node.first_child;
                     while (kid != NULL_NODE && @as(usize, kid) < session.doc.nodes.items.len) {
                         if (!first_kid) {
-                            set_msg.append(alloc, ',') catch { set_msg.deinit(alloc); break; };
+                            set_msg.appendByte(',') catch { ok = false; break; };
                         }
                         first_kid = false;
-                        serializeCdpNode(alloc, &session.doc, kid, -1, &set_msg) catch { set_msg.deinit(alloc); break; };
+                        serializeCdpNode(alloc, &session.doc, kid, -1, &set_msg) catch { ok = false; break; };
                         session.markDomSubtreeKnown(kid, -1, true);
                         kid = session.doc.nodes.items[@as(usize, kid)].next_sibling;
                     }
-                    if (set_msg.items.len > 0) {
-                        set_msg.appendSlice(alloc, "]}}") catch { set_msg.deinit(alloc); continue; };
-                        const slice = set_msg.toOwnedSlice(alloc) catch { set_msg.deinit(alloc); continue; };
-                        out_msgs.append(alloc, slice) catch { alloc.free(slice); };
+                    if (ok && set_msg.items.len > 0) {
+                        set_msg.appendSlice("]}}") catch continue;
+                        const slice = set_msg.toOwnedSlice() catch continue;
+                        out_msgs.push(slice) catch {
+                            unsafe { alloc.free(slice); }
+                        };
                     }
                 }
             },
@@ -1018,13 +1052,13 @@ pub struct DomHandler {
             }
 
             const root_node = session.doc.root_element;
-            let list = std.ArrayListUnmanaged(u8).empty;
-            defer list.deinit(session.allocator);
+            let list = OwnedBytes.init(session.allocator);
+            defer list.deinit();
 
             let sr_entries: [32]ShadowRootEntry = [ShadowRootEntry{}; 32];
             let sr_count: usize = 0;
-            let sr_raw_owned: ([]u8)? = null;
-            defer if (sr_raw_owned != null) session.allocator.free(sr_raw_owned.?);
+            let sr_raw_owned = OwnedBytes.init(session.allocator);
+            defer sr_raw_owned.deinit();
 
             if (depth != 0 && session.has_document) {
                 const sr_script =
@@ -1060,10 +1094,8 @@ pub struct DomHandler {
                 defer session.ctx.freeValue(sr_val);
                 const sr_slice = session.ctx.toCString(sr_val);
                 if (sr_slice.len > 0) {
-                    const duped = session.allocator.dupe(u8, sr_slice) catch null;
-                    if (duped != null) {
-                        sr_raw_owned = duped;
-                        let rec_it = std.mem.splitScalar(u8, duped.?, 0x1f);
+                    if (sr_raw_owned.appendSlice(sr_slice) catch null != null) {
+                        let rec_it = std.mem.splitScalar(u8, sr_raw_owned.asSlice(), 0x1f);
                         while (rec := rec_it.next()) {
                             if (rec.len == 0 || sr_count >= sr_entries.len) continue;
                             if (sep := std.mem.indexOfScalar(u8, rec, 0x1e)) {
@@ -1091,17 +1123,17 @@ pub struct DomHandler {
                 "{{\"root\":{{\"nodeId\":{d},\"backendNodeId\":{d},\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",\"documentURL\":",
                 .{ root_node, root_node },
             ) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-            list.appendSlice(session.allocator, root_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            list.appendSlice(root_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             appendJsonEscaped(session.allocator, &list, session.url) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             let cnt_buf: [64]u8 = undefined;
             const cnt_s = std.fmt.bufPrint(&cnt_buf, ",\"childNodeCount\":{d}", .{cnt}) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-            list.appendSlice(session.allocator, cnt_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            list.appendSlice(cnt_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             if (depth != 0 && root_node != NULL_NODE) {
-                list.appendSlice(session.allocator, ",\"children\":[") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                list.appendSlice(",\"children\":[") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 serializeCdpNodeWithOptions(session.allocator, &session.doc, root_node, depth, false, sr_entries[0..sr_count], iframe_entries[0..iframe_count], &list) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-                list.appendSlice(session.allocator, "]") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                list.appendSlice("]") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             }
-            list.appendSlice(session.allocator, "}}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            list.appendSlice("}}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             session.markDocumentObserved(depth);
             const res = std.fmt.bufPrint(out_buf, "{s}", .{list.items}) catch return CdpResponse.err(req.id, -32000, "Buffer overflow");
             return CdpResponse.ok(req.id, res);
@@ -1411,8 +1443,8 @@ pub struct DomHandler {
         if (std.mem.eql(u8, req.method, "DOM.getFlattenedDocument")) {
             const root_node = session.doc.root_element;
             const depth = extractJsonInt(req.params_raw, "depth") ?? -1;
-            let list = std.ArrayListUnmanaged(u8).empty;
-            defer list.deinit(session.allocator);
+            let list = OwnedBytes.init(session.allocator);
+            defer list.deinit();
             const cnt: u32 = if (root_node != NULL_NODE) 1 else 0;
             let root_buf: [256]u8 = undefined;
             const root_s = std.fmt.bufPrint(
@@ -1420,13 +1452,13 @@ pub struct DomHandler {
                 "{{\"nodes\":[{{\"nodeId\":{d},\"backendNodeId\":{d},\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",\"childNodeCount\":{d}",
                 .{ root_node, root_node, cnt },
             ) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-            list.appendSlice(session.allocator, root_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            list.appendSlice(root_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             if (depth != 0 && root_node != NULL_NODE) {
-                list.appendSlice(session.allocator, ",\"children\":[") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                list.appendSlice(",\"children\":[") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 serializeCdpNode(session.allocator, &session.doc, root_node, depth, &list) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-                list.appendSlice(session.allocator, "]") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                list.appendSlice("]") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             }
-            list.appendSlice(session.allocator, "}]}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            list.appendSlice("}]}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             const res = std.fmt.bufPrint(out_buf, "{s}", .{list.items}) catch return CdpResponse.err(req.id, -32000, "Buffer overflow");
             return CdpResponse.ok(req.id, res);
         }
@@ -1580,8 +1612,8 @@ pub struct DomHandler {
             const include_doctype = std.mem.indexOf(u8, req.params_raw, "\"includeDoctype\":true") != null ||
                 std.mem.indexOf(u8, req.params_raw, "\"includeDoctype\": true") != null;
 
-            let html_list = std.ArrayListUnmanaged(u8).empty;
-            defer html_list.deinit(session.allocator);
+            let html_list = OwnedBytes.init(session.allocator);
+            defer html_list.deinit();
 
             if (nid == 0) {
                 if (include_doctype && session.raw_html.len > 0) {
@@ -1603,9 +1635,9 @@ pub struct DomHandler {
                         if (p + 9 <= raw.len && std.ascii.eqlIgnoreCase(raw[p .. p + 9], "<!doctype")) {
                             if (gt := std.mem.indexOfPos(u8, raw, p + 9, ">")) {
                                 // Emit prefix before <!doctype (preserving comments/newlines)
-                                html_list.appendSlice(session.allocator, raw[0..p]) catch {};
-                                html_list.appendSlice(session.allocator, "<!DOCTYPE") catch {};
-                                html_list.appendSlice(session.allocator, raw[p + 9 .. gt + 1]) catch {};
+                                html_list.appendSlice(raw[0..p]) catch {};
+                                html_list.appendSlice("<!DOCTYPE") catch {};
+                                html_list.appendSlice(raw[p + 9 .. gt + 1]) catch {};
                                 doctype_end = gt + 1;
                                 found_doctype = true;
                             }
@@ -1628,27 +1660,28 @@ pub struct DomHandler {
                 }
                 if (html_nid != NULL_NODE) {
                     if (ser := session.doc.getOuterHtml(html_nid) catch null) {
-                        defer session.allocator.free(ser);
-                        html_list.appendSlice(session.allocator, ser) catch {};
+                        // Frees heap slice returned by Document.getOuterHtml.
+                        defer unsafe { session.allocator.free(ser); }
+                        html_list.appendSlice(ser) catch {};
                     }
                 } else if (session.doc.nodes.items.len > 1) {
                     if (ser := session.doc.getOuterHtml(1) catch null) {
-                        defer session.allocator.free(ser);
-                        html_list.appendSlice(session.allocator, ser) catch {};
+                        defer unsafe { session.allocator.free(ser); }
+                        html_list.appendSlice(ser) catch {};
                     }
                 }
             } else if (nid < session.doc.nodeCount()) {
                 if (ser := session.doc.getOuterHtml(nid) catch null) {
-                    defer session.allocator.free(ser);
-                    html_list.appendSlice(session.allocator, ser) catch {};
+                    defer unsafe { session.allocator.free(ser); }
+                    html_list.appendSlice(ser) catch {};
                 }
             }
 
-            let resp_list = std.ArrayListUnmanaged(u8).empty;
-            defer resp_list.deinit(session.allocator);
-            resp_list.appendSlice(session.allocator, "{\"outerHTML\":") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            let resp_list = OwnedBytes.init(session.allocator);
+            defer resp_list.deinit();
+            resp_list.appendSlice("{\"outerHTML\":") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
             appendJsonEscaped(session.allocator, &resp_list, html_list.items) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-            resp_list.append(session.allocator, '}') catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+            resp_list.appendByte('}') catch return CdpResponse.err(req.id, -32000, "Alloc failed");
 
             if (resp_list.items.len > out_buf.len) {
                 return CdpResponse.err(req.id, -32000, "Buffer overflow");
@@ -1726,13 +1759,13 @@ pub struct DomHandler {
                 }
             }
             if (nid != NULL_NODE && session.has_document) {
-                let js_list = std.ArrayListUnmanaged(u8).empty;
-                defer js_list.deinit(session.allocator);
-                js_list.appendSlice(session.allocator, "(() => { const el = (typeof __capsurf_get_object === 'function') ? __capsurf_get_object('node:") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                let js_list = OwnedBytes.init(session.allocator);
+                defer js_list.deinit();
+                js_list.appendSlice("(() => { const el = (typeof __capsurf_get_object === 'function') ? __capsurf_get_object('node:") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 let nid_buf: [32]u8 = [0; 32];
                 const nid_s = std.fmt.bufPrint(&nid_buf, "{d}", .{nid}) catch "0";
-                js_list.appendSlice(session.allocator, nid_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-                js_list.appendSlice(session.allocator, "') : null; if (!el) return; const dt = new DataTransfer(); ") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                js_list.appendSlice(nid_s) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                js_list.appendSlice("') : null; if (!el) return; const dt = new DataTransfer(); ") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
 
                 if (f_key := std.mem.indexOf(u8, req.params_raw, "\"files\"")) {
                     if (arr_start := std.mem.indexOfScalarPos(u8, req.params_raw, f_key + 7, '[')) {
@@ -1787,7 +1820,7 @@ pub struct DomHandler {
                         }
                     }
                 }
-                js_list.appendSlice(session.allocator, "el.files = dt.files; if (typeof el.dispatchEvent === 'function') { el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } })()") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                js_list.appendSlice("el.files = dt.files; if (typeof el.dispatchEvent === 'function') { el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } })()") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 const v = session.ctx.eval(js_list.items);
                 session.ctx.freeValue(v);
             }
@@ -1807,9 +1840,9 @@ pub struct DomHandler {
             const depth = extractJsonInt(req.params_raw, "depth") ?? 0;
             if (node_id_val > 0 && @as(usize, @intCast(node_id_val)) < session.doc.nodes.items.len) {
                 const node_id: NodeId = @as(NodeId, @intCast(node_id_val));
-                let list = std.ArrayListUnmanaged(u8).empty;
-                defer list.deinit(session.allocator);
-                list.appendSlice(session.allocator, "{\"node\":") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                let list = OwnedBytes.init(session.allocator);
+                defer list.deinit();
+                list.appendSlice("{\"node\":") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 let iframe_entries: [32]IframeFrameEntry = [IframeFrameEntry{}; 32];
                 let iframe_count = collectDocIframeEntries(session, &iframe_entries);
                 const nd_ref = &session.doc.nodes.items[node_id];
@@ -1826,15 +1859,17 @@ pub struct DomHandler {
                             let fi: usize = 0;
                             while (fi < iframe_count) : (fi += 1) {
                                 if (iframe_entries[fi].nid == node_id) {
-                                    iframe_entries[fi].frame_id = session.allocator.dupe(u8, fid_cstr) catch fid_cstr;
+                                    let dup_fid = OwnedBytes.fromSlice(session.allocator, fid_cstr) catch null;
+                                    iframe_entries[fi].frame_id = if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch fid_cstr) else fid_cstr;
                                     matched_slot = true;
                                     break;
                                 }
                             }
                             if (!matched_slot && iframe_count < iframe_entries.len) {
+                                let dup_fid = OwnedBytes.fromSlice(session.allocator, fid_cstr) catch null;
                                 iframe_entries[iframe_count] = IframeFrameEntry{
                                     nid: node_id,
-                                    frame_id: session.allocator.dupe(u8, fid_cstr) catch fid_cstr,
+                                    frame_id: if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch fid_cstr) else fid_cstr,
                                 };
                                 iframe_count += 1;
                             }
@@ -1844,12 +1879,12 @@ pub struct DomHandler {
                 const empty_sr: []const ShadowRootEntry = [];
                 serializeCdpNodeWithOptions(session.allocator, &session.doc, node_id, depth, isNodeInSvg(&session.doc, node_id), empty_sr, iframe_entries[0..iframe_count], &list) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 if (session.frame_id.len > 0 && list.items.len > 1 && list.items[list.items.len - 1] == '}' && std.mem.indexOf(u8, list.items, "\"frameId\"") == null) {
-                    list.items.len -= 1;
-                    list.appendSlice(session.allocator, ",\"frameId\":\"") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-                    list.appendSlice(session.allocator, session.frame_id) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
-                    list.appendSlice(session.allocator, "\"}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                    list.truncate(list.items.len - 1);
+                    list.appendSlice(",\"frameId\":\"") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                    list.appendSlice(session.frame_id) catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                    list.appendSlice("\"}") catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 }
-                list.append(session.allocator, '}') catch return CdpResponse.err(req.id, -32000, "Alloc failed");
+                list.appendByte('}') catch return CdpResponse.err(req.id, -32000, "Alloc failed");
                 const res = std.fmt.bufPrint(out_buf, "{s}", .{list.items}) catch return CdpResponse.err(req.id, -32000, "Buffer overflow");
                 return CdpResponse.ok(req.id, res);
             }

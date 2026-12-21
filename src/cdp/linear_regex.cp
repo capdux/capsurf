@@ -2,6 +2,8 @@
 // Pure CP Pike VM Linear-time Regular Expression Engine for CapSurf CDP Egress Filters
 // Strictly O(input_len * program_size), backtracking-free and ReDoS immune.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 pub const MAX_REPEAT: usize = 1000;
 pub const MAX_PROGRAM: usize = 8192;
 pub const SIZE_LIMIT: usize = MAX_PROGRAM + 1;
@@ -200,23 +202,35 @@ pub struct Parser {
     src: []const u8 = "",
     i: usize = 0,
     allocator: std.mem.Allocator,
-    nodes: std.ArrayListUnmanaged(AstNode) = std.ArrayListUnmanaged(AstNode).empty,
-    children: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
-    ranges: std.ArrayListUnmanaged(Range) = std.ArrayListUnmanaged(Range).empty,
-    temp_ranges: std.ArrayListUnmanaged(Range) = std.ArrayListUnmanaged(Range).empty,
-    program: std.ArrayListUnmanaged(Inst) = std.ArrayListUnmanaged(Inst).empty,
+    nodes: ManagedVec<AstNode>,
+    children: ManagedVec<u32>,
+    ranges: ManagedVec<Range>,
+    temp_ranges: ManagedVec<Range>,
+    program: ManagedVec<Inst>,
+
+    static fn init(src: []const u8, allocator: std.mem.Allocator): Parser {
+        return Parser{
+            .src = src,
+            .allocator = allocator,
+            .nodes = ManagedVec<AstNode>.init(allocator),
+            .children = ManagedVec<u32>.init(allocator),
+            .ranges = ManagedVec<Range>.init(allocator),
+            .temp_ranges = ManagedVec<Range>.init(allocator),
+            .program = ManagedVec<Inst>.init(allocator),
+        };
+    }
 
     fn deinit(*_) {
-        _.nodes.deinit(_.allocator);
-        _.children.deinit(_.allocator);
-        _.ranges.deinit(_.allocator);
-        _.temp_ranges.deinit(_.allocator);
-        _.program.deinit(_.allocator);
+        _.nodes.deinit();
+        _.children.deinit();
+        _.ranges.deinit();
+        _.temp_ranges.deinit();
+        _.program.deinit();
     }
 
     fn allocNode(*_, kind: NodeKind): (u32)! {
         const idx = @as(u32, @intCast(_.nodes.items.len));
-        _.nodes.append(_.allocator, AstNode{ .kind = kind })?;
+        _.nodes.push(AstNode{ .kind = kind })?;
         return idx;
     }
 
@@ -230,20 +244,19 @@ pub struct Parser {
         const first = _.concat()?;
         if (_.i >= _.src.len || _.src[_.i] != '|') return first;
 
-        let items = std.ArrayListUnmanaged(u32).empty;
-        defer items.deinit(_.allocator);
-        items.append(_.allocator, first)?;
+        let items = ManagedVec<u32>.init(_.allocator);
+        items.push(first)?;
 
         while (_.i < _.src.len && _.src[_.i] == '|') {
             _.i += 1;
             const next_item = _.concat()?;
-            items.append(_.allocator, next_item)?;
+            items.push(next_item)?;
         }
 
         const start_child = @as(u32, @intCast(_.children.items.len));
         let i: usize = 0;
         while (i < items.items.len) : (i += 1) {
-            _.children.append(_.allocator, items.items[i])?;
+            _.children.push(items.items[i])?;
         }
         const count = @as(u32, @intCast(items.items.len));
 
@@ -254,14 +267,13 @@ pub struct Parser {
     }
 
     fn concat(*_): (u32)! {
-        let items = std.ArrayListUnmanaged(u32).empty;
-        defer items.deinit(_.allocator);
+        let items = ManagedVec<u32>.init(_.allocator);
 
         while (_.i < _.src.len) {
             const ch = _.src[_.i];
             if (ch == '|' || ch == ')') break;
             const t = _.term()?;
-            items.append(_.allocator, t)?;
+            items.push(t)?;
         }
 
         if (items.items.len == 0) {
@@ -274,7 +286,7 @@ pub struct Parser {
         const start_child = @as(u32, @intCast(_.children.items.len));
         let i: usize = 0;
         while (i < items.items.len) : (i += 1) {
-            _.children.append(_.allocator, items.items[i])?;
+            _.children.push(items.items[i])?;
         }
         const count = @as(u32, @intCast(items.items.len));
 
@@ -317,7 +329,7 @@ pub struct Parser {
             _.readEscape()?;
             let k = r_save;
             while (k < _.temp_ranges.items.len) : (k += 1) {
-                _.ranges.append(_.allocator, _.temp_ranges.items[k])?;
+                _.ranges.push(_.temp_ranges.items[k])?;
             }
             _.temp_ranges.items.len = r_save;
             const r_count = @as(u32, @intCast(_.ranges.items.len)) - r_start;
@@ -413,7 +425,7 @@ pub struct Parser {
         if (!is_range) {
             let k = low_start;
             while (k < _.temp_ranges.items.len) : (k += 1) {
-                _.ranges.append(_.allocator, _.temp_ranges.items[k])?;
+                _.ranges.push(_.temp_ranges.items[k])?;
             }
             _.temp_ranges.items.len = low_start;
             return;
@@ -436,12 +448,12 @@ pub struct Parser {
         if (low_code == null || high_code == null) {
             let k = low_start;
             while (k < high_start) : (k += 1) {
-                _.ranges.append(_.allocator, _.temp_ranges.items[k])?;
+                _.ranges.push(_.temp_ranges.items[k])?;
             }
-            _.ranges.append(_.allocator, Range{ .low = 0x2d, .high = 0x2d })?;
+            _.ranges.push(Range{ .low = 0x2d, .high = 0x2d })?;
             k = high_start;
             while (k < _.temp_ranges.items.len) : (k += 1) {
-                _.ranges.append(_.allocator, _.temp_ranges.items[k])?;
+                _.ranges.push(_.temp_ranges.items[k])?;
             }
             _.temp_ranges.items.len = low_start;
             return;
@@ -451,7 +463,7 @@ pub struct Parser {
             return error.CharClassRangeOutOfOrder;
         }
 
-        _.ranges.append(_.allocator, Range{ .low = low_code.?, .high = high_code.? })?;
+        _.ranges.push(Range{ .low = low_code.?, .high = high_code.? })?;
         _.temp_ranges.items.len = low_start;
     }
 
@@ -467,7 +479,7 @@ pub struct Parser {
         }
         const code = @as(u32, _.src[_.i]);
         _.i += 1;
-        _.temp_ranges.append(_.allocator, Range{ .low = code, .high = code })?;
+        _.temp_ranges.push(Range{ .low = code, .high = code })?;
     }
 
     fn classControlEscape(*_)! {
@@ -476,11 +488,11 @@ pub struct Parser {
             (letter >= '0' && letter <= '9') || letter == '_') {
             _.i += 3;
             const code = @as(u32, letter % 32);
-            _.temp_ranges.append(_.allocator, Range{ .low = code, .high = code })?;
+            _.temp_ranges.push(Range{ .low = code, .high = code })?;
             return;
         }
         _.i += 1;
-        _.temp_ranges.append(_.allocator, Range{ .low = 0x5c, .high = 0x5c })?;
+        _.temp_ranges.push(Range{ .low = 0x5c, .high = 0x5c })?;
     }
 
     fn readEscape(*_)! {
@@ -494,95 +506,95 @@ pub struct Parser {
             'd' => {
                 let k: usize = 0;
                 while (k < DIGITS_RANGES.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, DIGITS_RANGES[k])?;
+                    _.temp_ranges.push(DIGITS_RANGES[k])?;
                 }
                 return;
             },
             'D' => {
                 let k: usize = 0;
                 while (k < DIGITS_COMPLEMENT.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, DIGITS_COMPLEMENT[k])?;
+                    _.temp_ranges.push(DIGITS_COMPLEMENT[k])?;
                 }
                 return;
             },
             'w' => {
                 let k: usize = 0;
                 while (k < WORD_RANGES.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, WORD_RANGES[k])?;
+                    _.temp_ranges.push(WORD_RANGES[k])?;
                 }
                 return;
             },
             'W' => {
                 let k: usize = 0;
                 while (k < WORD_COMPLEMENT.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, WORD_COMPLEMENT[k])?;
+                    _.temp_ranges.push(WORD_COMPLEMENT[k])?;
                 }
                 return;
             },
             's' => {
                 let k: usize = 0;
                 while (k < SPACES_RANGES.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, SPACES_RANGES[k])?;
+                    _.temp_ranges.push(SPACES_RANGES[k])?;
                 }
                 return;
             },
             'S' => {
                 let k: usize = 0;
                 while (k < SPACES_COMPLEMENT.len) : (k += 1) {
-                    _.temp_ranges.append(_.allocator, SPACES_COMPLEMENT[k])?;
+                    _.temp_ranges.push(SPACES_COMPLEMENT[k])?;
                 }
                 return;
             },
             'b' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x08, .high = 0x08 })?;
+                _.temp_ranges.push(Range{ .low = 0x08, .high = 0x08 })?;
                 return;
             },
             'B' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x42, .high = 0x42 })?;
+                _.temp_ranges.push(Range{ .low = 0x42, .high = 0x42 })?;
                 return;
             },
             't' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x09, .high = 0x09 })?;
+                _.temp_ranges.push(Range{ .low = 0x09, .high = 0x09 })?;
                 return;
             },
             'n' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x0a, .high = 0x0a })?;
+                _.temp_ranges.push(Range{ .low = 0x0a, .high = 0x0a })?;
                 return;
             },
             'v' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x0b, .high = 0x0b })?;
+                _.temp_ranges.push(Range{ .low = 0x0b, .high = 0x0b })?;
                 return;
             },
             'f' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x0c, .high = 0x0c })?;
+                _.temp_ranges.push(Range{ .low = 0x0c, .high = 0x0c })?;
                 return;
             },
             'r' => {
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x0d, .high = 0x0d })?;
+                _.temp_ranges.push(Range{ .low = 0x0d, .high = 0x0d })?;
                 return;
             },
             '0' => {
                 if (_.i < _.src.len && isDigitByte(_.src[_.i])) {
                     return error.OctalNotSupported;
                 }
-                _.temp_ranges.append(_.allocator, Range{ .low = 0x00, .high = 0x00 })?;
+                _.temp_ranges.push(Range{ .low = 0x00, .high = 0x00 })?;
                 return;
             },
             'x' => {
                 const hex_opt = _.readHex(2);
                 if (val := hex_opt) {
-                    _.temp_ranges.append(_.allocator, Range{ .low = val, .high = val })?;
+                    _.temp_ranges.push(Range{ .low = val, .high = val })?;
                 } else {
-                    _.temp_ranges.append(_.allocator, Range{ .low = 0x78, .high = 0x78 })?;
+                    _.temp_ranges.push(Range{ .low = 0x78, .high = 0x78 })?;
                 }
                 return;
             },
             'u' => {
                 const hex_opt = _.readHex(4);
                 if (val := hex_opt) {
-                    _.temp_ranges.append(_.allocator, Range{ .low = val, .high = val })?;
+                    _.temp_ranges.push(Range{ .low = val, .high = val })?;
                 } else {
-                    _.temp_ranges.append(_.allocator, Range{ .low = 0x75, .high = 0x75 })?;
+                    _.temp_ranges.push(Range{ .low = 0x75, .high = 0x75 })?;
                 }
                 return;
             },
@@ -591,7 +603,7 @@ pub struct Parser {
 
         if (code >= 0x31 && code <= 0x37) return error.BackreferencesNotSupported;
         if (ch == 'k') return error.BackreferencesNotSupported;
-        _.temp_ranges.append(_.allocator, Range{ .low = code, .high = code })?;
+        _.temp_ranges.push(Range{ .low = code, .high = code })?;
     }
 
     fn readHex(*_, digits: usize): (u32)? {
@@ -712,16 +724,16 @@ pub struct Parser {
         switch (node.kind) {
             .Empty => {},
             .Char => {
-                _.program.append(_.allocator, Inst{ .op = InstOp.Char, .c = node.c })?;
+                _.program.push(Inst{ .op = InstOp.Char, .c = node.c })?;
             },
             .Any => {
-                _.program.append(_.allocator, Inst{ .op = InstOp.Any })?;
+                _.program.push(Inst{ .op = InstOp.Any })?;
             },
             .Word => {
-                _.program.append(_.allocator, Inst{ .op = InstOp.Word, .neg = node.neg })?;
+                _.program.push(Inst{ .op = InstOp.Word, .neg = node.neg })?;
             },
             .Class => {
-                _.program.append(_.allocator, Inst{
+                _.program.push(Inst{
                     .op = InstOp.Class,
                     .neg = node.neg,
                     .ranges_start = node.ranges_start,
@@ -729,10 +741,10 @@ pub struct Parser {
                 })?;
             },
             .Bol => {
-                _.program.append(_.allocator, Inst{ .op = InstOp.Bol })?;
+                _.program.push(Inst{ .op = InstOp.Bol })?;
             },
             .Eol => {
-                _.program.append(_.allocator, Inst{ .op = InstOp.Eol })?;
+                _.program.push(Inst{ .op = InstOp.Eol })?;
             },
             .Cat => {
                 let i: usize = 0;
@@ -751,8 +763,7 @@ pub struct Parser {
     }
 
     fn emitAlternation(*_, node: *const AstNode)! {
-        let jumps = std.ArrayListUnmanaged(usize).empty;
-        defer jumps.deinit(_.allocator);
+        let jumps = ManagedVec<usize>.init(_.allocator);
 
         const last = node.children_count - 1;
         let i: usize = 0;
@@ -763,18 +774,18 @@ pub struct Parser {
                 break;
             }
             const split_idx = _.program.items.len;
-            _.program.append(_.allocator, Inst{
+            _.program.push(Inst{
                 .op = InstOp.Split,
                 .x = @as(i32, @intCast(split_idx + 1)),
                 .y = -1,
             })?;
             _.emit(item_idx)?;
             const jump_idx = _.program.items.len;
-            _.program.append(_.allocator, Inst{
+            _.program.push(Inst{
                 .op = InstOp.Jmp,
                 .x = -1,
             })?;
-            jumps.append(_.allocator, jump_idx)?;
+            jumps.push(jump_idx)?;
             _.program.items[split_idx].y = @as(i32, @intCast(_.program.items.len));
         }
         let j: usize = 0;
@@ -793,13 +804,13 @@ pub struct Parser {
         if (max == INFINITY_REPEAT) {
             const start = @as(i32, @intCast(_.program.items.len));
             const split_idx = _.program.items.len;
-            _.program.append(_.allocator, Inst{
+            _.program.push(Inst{
                 .op = InstOp.Split,
                 .x = start + 1,
                 .y = -1,
             })?;
             _.emit(body_idx)?;
-            _.program.append(_.allocator, Inst{
+            _.program.push(Inst{
                 .op = InstOp.Jmp,
                 .x = start,
             })?;
@@ -809,7 +820,7 @@ pub struct Parser {
         count = min;
         while (count < max) : (count += 1) {
             const split_idx = _.program.items.len;
-            _.program.append(_.allocator, Inst{
+            _.program.push(Inst{
                 .op = InstOp.Split,
                 .x = @as(i32, @intCast(split_idx + 1)),
                 .y = -1,
@@ -821,29 +832,30 @@ pub struct Parser {
 }
 
 fn isStartAnchored(program: []const Inst, allocator: std.mem.Allocator): bool {
-    let seen = allocator.alloc(u8, program.len) catch return false;
-    defer allocator.free(seen);
-    @memset(seen, 0);
+    let seen = OwnedBytes.init(allocator);
+    seen.reserve(program.len) catch return false;
+    let si: usize = 0;
+    while (si < program.len) : (si += 1) {
+        seen.appendByte(0) catch return false;
+    }
 
-    let stack = std.ArrayListUnmanaged(usize).empty;
-    defer stack.deinit(allocator);
+    let stack = ManagedVec<usize>.init(allocator);
 
-    stack.append(allocator, 0) catch return false;
+    stack.push(0) catch return false;
     while (stack.items.len > 0) {
-        const at = stack.items[stack.items.len - 1];
-        stack.items.len -= 1;
+        const at = stack.pop().?;
         if (at >= program.len) return false;
-        if (seen[at] == 1) continue;
-        seen[at] = 1;
+        if (seen.items[at] == 1) continue;
+        seen.items[at] = 1;
         const inst = &program[at];
         if (inst.op == .Bol) continue;
         if (inst.op == .Split) {
-            if (inst.y >= 0) stack.append(allocator, @as(usize, @intCast(inst.y))) catch return false;
-            if (inst.x >= 0) stack.append(allocator, @as(usize, @intCast(inst.x))) catch return false;
+            if (inst.y >= 0) stack.push(@as(usize, @intCast(inst.y))) catch return false;
+            if (inst.x >= 0) stack.push(@as(usize, @intCast(inst.x))) catch return false;
             continue;
         }
         if (inst.op == .Jmp) {
-            if (inst.x >= 0) stack.append(allocator, @as(usize, @intCast(inst.x))) catch return false;
+            if (inst.x >= 0) stack.push(@as(usize, @intCast(inst.x))) catch return false;
             continue;
         }
         return false;
@@ -855,45 +867,46 @@ fn buildStartSet(program: []const Inst, allocator: std.mem.Allocator): (StartSet
     let ascii: [128]u8 = [0; 128];
     let non_ascii = false;
 
-    let stack = std.ArrayListUnmanaged(usize).empty;
-    defer stack.deinit(allocator);
+    let stack = ManagedVec<usize>.init(allocator);
 
-    let seen = allocator.alloc(u8, program.len)?;
-    defer allocator.free(seen);
-    @memset(seen, 0);
+    let seen = OwnedBytes.init(allocator);
+    seen.reserve(program.len)?;
+    let si: usize = 0;
+    while (si < program.len) : (si += 1) {
+        seen.appendByte(0)?;
+    }
 
-    let order = std.ArrayListUnmanaged(usize).empty;
+    let order = ManagedVec<usize>.init(allocator);
 
     let position_dependent = false;
     let has_match = false;
 
-    stack.append(allocator, 0)?;
+    stack.push(0)?;
     while (stack.items.len > 0) {
-        const at = stack.items[stack.items.len - 1];
-        stack.items.len -= 1;
+        const at = stack.pop().?;
         if (at >= program.len) continue;
-        if (seen[at] == 1) continue;
-        seen[at] = 1;
+        if (seen.items[at] == 1) continue;
+        seen.items[at] = 1;
         const inst = &program[at];
         if (inst.op == .Split) {
-            if (inst.y >= 0) stack.append(allocator, @as(usize, @intCast(inst.y)))?;
-            if (inst.x >= 0) stack.append(allocator, @as(usize, @intCast(inst.x)))?;
+            if (inst.y >= 0) stack.push(@as(usize, @intCast(inst.y)))?;
+            if (inst.x >= 0) stack.push(@as(usize, @intCast(inst.x)))?;
             continue;
         }
         if (inst.op == .Jmp) {
-            if (inst.x >= 0) stack.append(allocator, @as(usize, @intCast(inst.x)))?;
+            if (inst.x >= 0) stack.push(@as(usize, @intCast(inst.x)))?;
             continue;
         }
         if (inst.op == .Bol || inst.op == .Eol || inst.op == .Word) {
             position_dependent = true;
-            stack.append(allocator, at + 1)?;
+            stack.push(at + 1)?;
             continue;
         }
         if (inst.op == .Match) {
             has_match = true;
             continue;
         }
-        order.append(allocator, at)?;
+        order.push(at)?;
         if (inst.op == .Any) {
             let c: usize = 0;
             while (c < 128) : (c += 1) {
@@ -943,9 +956,7 @@ fn buildStartSet(program: []const Inst, allocator: std.mem.Allocator): (StartSet
 
     let seed_slice: []usize = [];
     if (!position_dependent) {
-        seed_slice = order.toOwnedSlice(allocator)?;
-    } else {
-        order.deinit(allocator);
+        seed_slice = order.toOwnedSlice()?;
     }
 
     const anchored = isStartAnchored(program, allocator);
@@ -1137,14 +1148,17 @@ pub struct LinearRegex {
 
     fn deinit(*_) {
         if (alloc := _.allocator) {
-            if (_.program.len > 0) alloc.free(_.program);
-            if (_.seen.len > 0) alloc.free(_.seen);
-            if (_.list_buf_0.len > 0) alloc.free(_.list_buf_0);
-            if (_.list_buf_1.len > 0) alloc.free(_.list_buf_1);
-            if (_.stack.len > 0) alloc.free(_.stack);
-            if (_.start.seed.len > 0) alloc.free(_.start.seed);
-            if (_.range_pool.len > 0) alloc.free(_.range_pool);
-            if (_.source.len > 0) alloc.free(_.source);
+            // Owned compiled regex buffers allocated in compileInternal()
+            unsafe {
+                if (_.program.len > 0) alloc.free(_.program);
+                if (_.seen.len > 0) alloc.free(_.seen);
+                if (_.list_buf_0.len > 0) alloc.free(_.list_buf_0);
+                if (_.list_buf_1.len > 0) alloc.free(_.list_buf_1);
+                if (_.stack.len > 0) alloc.free(_.stack);
+                if (_.start.seed.len > 0) alloc.free(_.start.seed);
+                if (_.range_pool.len > 0) alloc.free(_.range_pool);
+                if (_.source.len > 0) alloc.free(_.source);
+            }
             _.program = [];
             _.seen = [];
             _.list_buf_0 = [];
@@ -1165,10 +1179,7 @@ pub struct CompileResult {
 }
 
 fn compileInternal(source: []const u8, allocator: std.mem.Allocator): (LinearRegex)! {
-    let parser = Parser{
-        .src = source,
-        .allocator = allocator,
-    };
+    let parser = Parser.init(source, allocator);
     defer parser.deinit();
 
     const root = parser.parse()?;
@@ -1177,9 +1188,9 @@ fn compileInternal(source: []const u8, allocator: std.mem.Allocator): (LinearReg
     }
 
     parser.emit(root)?;
-    parser.program.append(allocator, Inst{ .op = InstOp.Match })?;
+    parser.program.push(Inst{ .op = InstOp.Match })?;
 
-    const range_pool = parser.ranges.toOwnedSlice(allocator)?;
+    const range_pool = parser.ranges.toOwnedSlice()?;
 
     let i: usize = 0;
     while (i < parser.program.items.len) : (i += 1) {
@@ -1193,15 +1204,16 @@ fn compileInternal(source: []const u8, allocator: std.mem.Allocator): (LinearReg
     const start_set = buildStartSet(parser.program.items, allocator)?;
 
     const prog_len = parser.program.items.len;
-    const seen = allocator.alloc(i32, prog_len)?;
+    // Owned compiled regex execution buffers freed in LinearRegex.deinit()
+    const seen = unsafe { allocator.alloc(i32, prog_len) }?;
     @memset(seen, -1);
 
-    const list_buf_0 = allocator.alloc(usize, prog_len)?;
-    const list_buf_1 = allocator.alloc(usize, prog_len)?;
-    const stack = allocator.alloc(usize, prog_len * 2 + 16)?;
+    const list_buf_0 = unsafe { allocator.alloc(usize, prog_len) }?;
+    const list_buf_1 = unsafe { allocator.alloc(usize, prog_len) }?;
+    const stack = unsafe { allocator.alloc(usize, prog_len * 2 + 16) }?;
 
-    const source_dup = allocator.dupe(u8, source)?;
-    const owned_program = parser.program.toOwnedSlice(allocator)?;
+    const source_dup = unsafe { allocator.dupe(u8, source) }?;
+    const owned_program = parser.program.toOwnedSlice()?;
 
     return LinearRegex{
         .source = source_dup,

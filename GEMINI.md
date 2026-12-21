@@ -789,4 +789,25 @@
     - **放宽超时重跑防漏网大用例**：`20s` 批跑脚本曾误掩盖 `quirks/table-cell-width-calculation.html` (`15/15 PASS`, `108s`) 与 `dom/ranges/Range-mutations-dataChange.html` (`2,808/2,808 PASS`, `395s`)；定期对历史 `TIMEOUT` 用例以 `timeout 180+` 单跑回收真实 `PASS`。
     - **验证回退必当轮 `git checkout`**：如 `Batch2349b` `taffy_driver.cp` 使 `inline-block-list` 从 `10,211 -> 13,441px` 反弹，立刻回退保证主干零退化。
 
+---
+
+## Safe CP 零手工内存管理（RAII）铁律（`--strict-raii` / `CPC_STRICT_RAII=1`）
+
+业务代码严禁把 CP 当 Zig 写！所有新增与重构的 `.cp` 源码必须满足新版 Release `cpc` 的 `--strict-raii` 硬门禁（`raw_alloc: 0, zig_unmanaged: 0`）：
+
+1. **禁止 `unsafe {}` 之外的手工分配与释放（`E0230`）**：
+   - 在 `unsafe { ... }` 之外，严禁调用 `Allocator.{alloc,dupe,dupeZ,free,create,destroy,realloc}`。
+2. **禁止无析构裸容器（`E0231`）**：
+   - 在 `unsafe { ... }` 之外，严禁直接使用 `std.ArrayListUnmanaged` / `std.ArrayList` / `std.StringHashMapUnmanaged` / `std.AutoHashMapUnmanaged`。
+3. **强制使用 CP 原生 RAII 容器与作用域管理**：
+   - `alloc.dupe(u8, s)` + `errdefer alloc.free(...)` -> 改为 `cap:col` 的 `OwnedStr.fromSlice(alloc, s)` 或 `OwnedBytes`（支持 `FailingAllocator` / `ArenaAllocator`，自带双重幂等 `~init()` 自动释放，零手写 `free`/`errdefer`）。
+   - `std.ArrayListUnmanaged(T)` + 手写 `deinit(alloc)` -> 改为 `ManagedVec<T>.init(alloc)` 或 `CpVec<T>`。
+   - 临时请求级缓冲 -> 使用 `@arena` 函数修饰器或自带 `~init()` / `~errinit()` 的 `struct`/`class`。
+   - 极少数确需直接操作原始内存的底层模块 -> 显式隔离在 `unsafe { ... }` 内，并对外封装为带 `~init()` 的安全 RAII 类型。
+4. **`defer` / `errdefer` 使用边界**：
+   - 保留 `defer` / `errdefer` 仅用于安全业务逻辑收尾（如事务回滚、耗时统计、状态复位、锁释放等），不再用于手工内存 `free`/`deinit`。
+5. **验收门禁**：
+   - 所有重构文件须通过 `/data/dev/cp/cap/bin/cpc brief --strict-raii -n 8 <files...>`（确认 `raw_alloc: 0, zig_unmanaged: 0`）。
+
+
 

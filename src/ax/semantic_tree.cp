@@ -5,6 +5,22 @@
 // cross-frame attachment, iterative text rendering, and compact JSON output.
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE, containsDisplayNone } from "../dom/dom.cp";
+import { ManagedVec, OwnedBytes, ManagedAutoMap } from "cap:col";
+
+fn axAllocEmpty(allocator: std.mem.Allocator): ([]u8)! {
+    // Public API returns owned []u8 slices released by caller or SemanticTree.deinit.
+    return unsafe { axAllocEmpty(allocator) };
+}
+
+fn axDupeBytes(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
+    return unsafe { axDupeBytes(allocator, s) };
+}
+
+fn axFreeBytes(allocator: std.mem.Allocator, s: []u8) {
+    if (s.len > 0) {
+        unsafe { allocator.free(s); }
+    }
+}
 
 pub struct SemanticNode {
     node_id: u32 = 0;
@@ -35,9 +51,9 @@ pub struct SemanticNode {
     haspopup: []const u8 = "";
     autocomplete: []const u8 = "";
     placeholder: []const u8 = "";
-    owns: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
+    owns: ManagedVec<u32>;
     parent_id: u32 = 0;
-    child_ids: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
+    child_ids: ManagedVec<u32>;
 }
 
 struct RenderStackItem {
@@ -90,26 +106,26 @@ fn axHasNonWhitespace(s: []const u8): bool {
 }
 
 fn axNormalizeWhitespace(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
     let in_space: bool = true;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
         if (axIsAsciiSpace(c)) {
             if (!in_space) {
-                out.append(allocator, ' ')?;
+                out.appendByte(' ')?;
                 in_space = true;
             }
         } else {
-            out.append(allocator, c)?;
+            out.appendByte(c)?;
             in_space = false;
         }
     }
     if (out.items.len > 0 && out.items[out.items.len - 1] == ' ') {
         * = out.pop();
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn axContainsVisibilityHidden(style: []const u8): bool {
@@ -719,7 +735,7 @@ fn axCollectVisibleText(
     root_id: NodeId,
     skip_nid: NodeId,
     include_hidden_root: bool,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
     depth: u32,
 )! {
     if (depth > 64 || root_id == NULL_NODE || @as(usize, root_id) >= doc.nodes.items.len) return;
@@ -728,9 +744,9 @@ fn axCollectVisibleText(
     if (node.node_type == NodeType.Text) {
         if (node.text_content.len > 0) {
             if (out.items.len > 0 && !axIsAsciiSpace(out.items[out.items.len - 1]) && !axIsAsciiSpace(node.text_content[0])) {
-                out.append(allocator, ' ')?;
+                out.appendByte(' ')?;
             }
-            out.appendSlice(allocator, node.text_content)?;
+            out.appendSlice(node.text_content)?;
         }
         return;
     }
@@ -741,9 +757,9 @@ fn axCollectVisibleText(
                 const t = axTrimAscii(alt);
                 if (t.len > 0) {
                     if (out.items.len > 0 && !axIsAsciiSpace(out.items[out.items.len - 1])) {
-                        out.append(allocator, ' ')?;
+                        out.appendByte(' ')?;
                     }
-                    out.appendSlice(allocator, t)?;
+                    out.appendSlice(t)?;
                 }
             }
             return;
@@ -761,25 +777,25 @@ fn axFindDocumentTitle(allocator: std.mem.Allocator, doc: *const Document): ([]u
     while (i < doc.nodes.items.len) : (i += 1) {
         const node = &doc.nodes.items[i];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "title")) {
-            let buf = std.ArrayListUnmanaged(u8).empty;
-            defer buf.deinit(allocator);
+            let buf = OwnedBytes.init(allocator);
+            defer buf.deinit();
             let child = node.first_child;
             while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
                 const cn = &doc.nodes.items[@as(usize, child)];
                 if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                    buf.appendSlice(allocator, cn.text_content)?;
+                    buf.appendSlice(cn.text_content)?;
                 }
                 child = cn.next_sibling;
             }
             return axNormalizeWhitespace(allocator, buf.items);
         }
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeLabelText(allocator: std.mem.Allocator, doc: *const Document, nid: NodeId, node: *const NodeData): ([]u8)! {
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    defer buf.deinit(allocator);
+    let buf = OwnedBytes.init(allocator);
+    defer buf.deinit();
 
     // 1. <label for="id">
     if (node.id_attr.len > 0) {
@@ -822,12 +838,12 @@ fn axComputeLabelText(allocator: std.mem.Allocator, doc: *const Document, nid: N
         curr = anc.parent;
     }
 
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axResolveIdRefListText(allocator: std.mem.Allocator, doc: *const Document, id_list: []const u8): ([]u8)! {
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    defer buf.deinit(allocator);
+    let buf = OwnedBytes.init(allocator);
+    defer buf.deinit();
     let i: usize = 0;
     while (i < id_list.len) {
         while (i < id_list.len && axIsAsciiSpace(id_list[i])) : (i += 1) {}
@@ -839,12 +855,12 @@ fn axResolveIdRefListText(allocator: std.mem.Allocator, doc: *const Document, id
             if (target != NULL_NODE && @as(usize, target) < doc.nodes.items.len) {
                 const tnode = &doc.nodes.items[@as(usize, target)];
                 if (buf.items.len > 0) {
-                    buf.append(allocator, ' ')?;
+                    buf.appendByte(' ')?;
                 }
                 if (tal := tnode.getAttribute("aria-label")) {
                     const trimmed_tal = axTrimAscii(tal);
                     if (trimmed_tal.len > 0) {
-                        buf.appendSlice(allocator, trimmed_tal)?;
+                        buf.appendSlice(trimmed_tal)?;
                         continue;
                     }
                 }
@@ -861,15 +877,15 @@ fn axDirectChildTagText(allocator: std.mem.Allocator, doc: *const Document, node
         const cn = &doc.nodes.items[@as(usize, child)];
         if (cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, child_tag)) {
             if (!axIsHiddenElement(cn)) {
-                let buf = std.ArrayListUnmanaged(u8).empty;
-                defer buf.deinit(allocator);
+                let buf = OwnedBytes.init(allocator);
+                defer buf.deinit();
                 axCollectVisibleText(allocator, doc, child, NULL_NODE, false, &buf, 0)?;
                 return axNormalizeWhitespace(allocator, buf.items);
             }
         }
         child = cn.next_sibling;
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeName(
@@ -883,38 +899,38 @@ fn axComputeName(
     if (al := node.getAttribute("aria-label")) {
         const norm = axNormalizeWhitespace(allocator, al)?;
         if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
     // 2. aria-labelledby (multi-ID space-separated lookup by id)
     if (alb := node.getAttribute("aria-labelledby")) {
         const norm = axResolveIdRefListText(allocator, doc, alb)?;
         if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
     // 3. <label for=...> / ancestor <label>
     if (axIsLabelableTag(node.tag_name)) {
         const lbl = axComputeLabelText(allocator, doc, nid, node)?;
         if (lbl.len > 0) return NameResult{ text: lbl, from_title: false };
-        allocator.free(lbl);
+        axFreeBytes(allocator, lbl);
     }
 
     // 3b. Native container naming: <fieldset>/<legend>, <figure>/<figcaption>, <table>/<caption>
     if (std.ascii.eqlIgnoreCase(node.tag_name, "fieldset")) {
         const leg = axDirectChildTagText(allocator, doc, node, "legend")?;
         if (leg.len > 0) return NameResult{ text: leg, from_title: false };
-        allocator.free(leg);
+        axFreeBytes(allocator, leg);
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "figure")) {
         const fc = axDirectChildTagText(allocator, doc, node, "figcaption")?;
         if (fc.len > 0) return NameResult{ text: fc, from_title: false };
-        allocator.free(fc);
+        axFreeBytes(allocator, fc);
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "table")) {
         const cap = axDirectChildTagText(allocator, doc, node, "caption")?;
         if (cap.len > 0) return NameResult{ text: cap, from_title: false };
-        allocator.free(cap);
+        axFreeBytes(allocator, cap);
     }
 
     // 4. alt (img / area / input[type=image])
@@ -925,7 +941,7 @@ fn axComputeName(
         if (alt := node.getAttribute("alt")) {
             const norm = axNormalizeWhitespace(allocator, alt)?;
             if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-            allocator.free(norm);
+            axFreeBytes(allocator, norm);
         }
     }
 
@@ -934,16 +950,16 @@ fn axComputeName(
         if (val := node.getAttribute("value")) {
             const norm = axNormalizeWhitespace(allocator, val)?;
             if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-            allocator.free(norm);
+            axFreeBytes(allocator, norm);
         }
         if (t := node.getAttribute("type")) {
             const trimmed = axTrimAscii(t);
             if (std.ascii.eqlIgnoreCase(trimmed, "submit")) {
-                const dup = allocator.dupe(u8, "Submit")?;
+                const dup = axDupeBytes(allocator, "Submit")?;
                 return NameResult{ text: dup, from_title: false };
             }
             if (std.ascii.eqlIgnoreCase(trimmed, "reset")) {
-                const dup = allocator.dupe(u8, "Reset")?;
+                const dup = axDupeBytes(allocator, "Reset")?;
                 return NameResult{ text: dup, from_title: false };
             }
         }
@@ -953,18 +969,18 @@ fn axComputeName(
     if (ph := node.getAttribute("placeholder")) {
         const norm = axNormalizeWhitespace(allocator, ph)?;
         if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
     if (ttl := node.getAttribute("title")) {
         const norm = axNormalizeWhitespace(allocator, ttl)?;
         if (norm.len > 0) return NameResult{ text: norm, from_title: true };
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
     // 6. descendant visible text (for nameFrom: contents roles)
     if (axNameFromContents(role, node.tag_name)) {
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        defer buf.deinit(allocator);
+        let buf = OwnedBytes.init(allocator);
+        defer buf.deinit();
         let child = node.first_child;
         while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
             axCollectVisibleText(allocator, doc, child, NULL_NODE, false, &buf, 0)?;
@@ -972,10 +988,10 @@ fn axComputeName(
         }
         const norm = axNormalizeWhitespace(allocator, buf.items)?;
         if (norm.len > 0) return NameResult{ text: norm, from_title: false };
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
-    const empty_buf = allocator.alloc(u8, 0)?;
+    const empty_buf = axAllocEmpty(allocator)?;
     return NameResult{ text: empty_buf, from_title: false };
 }
 
@@ -989,14 +1005,14 @@ fn axComputeDescription(
     if (adb := node.getAttribute("aria-describedby")) {
         const norm = axResolveIdRefListText(allocator, doc, adb)?;
         if (norm.len > 0) return norm;
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
     // 2. aria-description
     if (adesc := node.getAttribute("aria-description")) {
         const norm = axNormalizeWhitespace(allocator, adesc)?;
         if (norm.len > 0) return norm;
-        allocator.free(norm);
+        axFreeBytes(allocator, norm);
     }
 
     // 3. title fallback (only if title was not already consumed as accessible name)
@@ -1004,54 +1020,54 @@ fn axComputeDescription(
         if (ttl := node.getAttribute("title")) {
             const norm = axNormalizeWhitespace(allocator, ttl)?;
             if (norm.len > 0) return norm;
-            allocator.free(norm);
+            axFreeBytes(allocator, norm);
         }
     }
 
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeValue(allocator: std.mem.Allocator, doc: *const Document, node: *const NodeData): ([]u8)! {
     if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
         if (axIsButtonInput(node)) {
-            return allocator.alloc(u8, 0);
+            return axAllocEmpty(allocator);
         }
         if (t := node.getAttribute("type")) {
             const trimmed = axTrimAscii(t);
             if (std.ascii.eqlIgnoreCase(trimmed, "checkbox") || std.ascii.eqlIgnoreCase(trimmed, "radio")) {
-                return allocator.alloc(u8, 0);
+                return axAllocEmpty(allocator);
             }
         }
         if (val := node.getAttribute("value")) {
-            return allocator.dupe(u8, val);
+            return axDupeBytes(allocator, val);
         }
-        return allocator.alloc(u8, 0);
+        return axAllocEmpty(allocator);
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "textarea")) {
         if (val := node.getAttribute("value")) {
-            if (val.len > 0) return allocator.dupe(u8, val);
+            if (val.len > 0) return axDupeBytes(allocator, val);
         }
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        defer buf.deinit(allocator);
+        let buf = OwnedBytes.init(allocator);
+        defer buf.deinit();
         let child = node.first_child;
         while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
             const cn = &doc.nodes.items[@as(usize, child)];
             if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                buf.appendSlice(allocator, cn.text_content)?;
+                buf.appendSlice(cn.text_content)?;
             }
             child = cn.next_sibling;
         }
-        return buf.toOwnedSlice(allocator);
+        return buf.toOwnedSlice();
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "select")) {
         let first_text: ([]u8)? = null;
-        defer if (ft := first_text) allocator.free(ft);
+        defer if (ft := first_text) axFreeBytes(allocator, ft);
         let child = node.first_child;
         while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
             const cn = &doc.nodes.items[@as(usize, child)];
             if (cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, "option")) {
-                let obuf = std.ArrayListUnmanaged(u8).empty;
-                defer obuf.deinit(allocator);
+                let obuf = OwnedBytes.init(allocator);
+                defer obuf.deinit();
                 axCollectVisibleText(allocator, doc, child, NULL_NODE, false, &obuf, 0)?;
                 const opt_text = axNormalizeWhitespace(allocator, obuf.items)?;
                 if (cn.hasAttribute("selected")) {
@@ -1060,23 +1076,23 @@ fn axComputeValue(allocator: std.mem.Allocator, doc: *const Document, node: *con
                 if (first_text == null) {
                     first_text = opt_text;
                 } else {
-                    allocator.free(opt_text);
+                    axFreeBytes(allocator, opt_text);
                 }
             }
             child = cn.next_sibling;
         }
         if (ft := first_text) {
-            const copy = allocator.dupe(u8, ft)?;
+            const copy = axDupeBytes(allocator, ft)?;
             return copy;
         }
     }
     if (av := node.getAttribute("aria-valuetext")) {
-        if (av.len > 0) return allocator.dupe(u8, av);
+        if (av.len > 0) return axDupeBytes(allocator, av);
     }
     if (an := node.getAttribute("aria-valuenow")) {
-        if (an.len > 0) return allocator.dupe(u8, an);
+        if (an.len > 0) return axDupeBytes(allocator, an);
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeChecked(node: *const NodeData, role: []const u8): bool? {
@@ -1217,57 +1233,57 @@ fn axIsRangeValueElement(node: *const NodeData): bool {
 fn axComputeValueNow(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (v := node.getAttribute("aria-valuenow")) {
         const t = axTrimAscii(v);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
     if (axIsRangeValueElement(node)) {
         if (v := node.getAttribute("value")) {
             const t = axTrimAscii(v);
-            if (t.len > 0) return allocator.dupe(u8, t);
+            if (t.len > 0) return axDupeBytes(allocator, t);
         }
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeValueMin(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (v := node.getAttribute("aria-valuemin")) {
         const t = axTrimAscii(v);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "progress")) {
-        if (node.hasAttribute("value") || node.hasAttribute("max")) return allocator.dupe(u8, "0");
+        if (node.hasAttribute("value") || node.hasAttribute("max")) return axDupeBytes(allocator, "0");
     }
     if (axIsRangeValueElement(node)) {
         if (v := node.getAttribute("min")) {
             const t = axTrimAscii(v);
-            if (t.len > 0) return allocator.dupe(u8, t);
+            if (t.len > 0) return axDupeBytes(allocator, t);
         }
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeValueMax(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (v := node.getAttribute("aria-valuemax")) {
         const t = axTrimAscii(v);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
     if (axIsRangeValueElement(node)) {
         if (v := node.getAttribute("max")) {
             const t = axTrimAscii(v);
-            if (t.len > 0) return allocator.dupe(u8, t);
+            if (t.len > 0) return axDupeBytes(allocator, t);
         }
     }
     if (std.ascii.eqlIgnoreCase(node.tag_name, "progress") && node.hasAttribute("value")) {
-        return allocator.dupe(u8, "1");
+        return axDupeBytes(allocator, "1");
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeValueText(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (v := node.getAttribute("aria-valuetext")) {
         const t = axTrimAscii(v);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputeLive(node: *const NodeData, role: []const u8): []const u8 {
@@ -1325,115 +1341,115 @@ fn axComputeHasPopup(node: *const NodeData): []const u8 {
 fn axComputeAutocomplete(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (aa := node.getAttribute("aria-autocomplete")) {
         const t = axTrimAscii(aa);
-        if (std.ascii.eqlIgnoreCase(t, "inline")) return allocator.dupe(u8, "inline");
-        if (std.ascii.eqlIgnoreCase(t, "list")) return allocator.dupe(u8, "list");
-        if (std.ascii.eqlIgnoreCase(t, "both")) return allocator.dupe(u8, "both");
+        if (std.ascii.eqlIgnoreCase(t, "inline")) return axDupeBytes(allocator, "inline");
+        if (std.ascii.eqlIgnoreCase(t, "list")) return axDupeBytes(allocator, "list");
+        if (std.ascii.eqlIgnoreCase(t, "both")) return axDupeBytes(allocator, "both");
     }
     if (ac := node.getAttribute("autocomplete")) {
         const t = axTrimAscii(ac);
-        if (t.len > 0 && !std.ascii.eqlIgnoreCase(t, "off")) return allocator.dupe(u8, t);
+        if (t.len > 0 && !std.ascii.eqlIgnoreCase(t, "off")) return axDupeBytes(allocator, t);
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
 fn axComputePlaceholder(allocator: std.mem.Allocator, node: *const NodeData): ([]u8)! {
     if (ap := node.getAttribute("aria-placeholder")) {
         const t = axTrimAscii(ap);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
     if (ph := node.getAttribute("placeholder")) {
         const t = axTrimAscii(ph);
-        if (t.len > 0) return allocator.dupe(u8, t);
+        if (t.len > 0) return axDupeBytes(allocator, t);
     }
-    return allocator.alloc(u8, 0);
+    return axAllocEmpty(allocator);
 }
 
-fn axAppendJsonEscaped(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8)! {
-    out.append(allocator, '"')?;
+fn axAppendJsonEscaped(allocator: std.mem.Allocator, out: *OwnedBytes, s: []const u8)! {
+    out.appendByte('"')?;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
         if (c == '"') {
-            out.appendSlice(allocator, "\\\"")?;
+            out.appendSlice("\\\"")?;
         } else if (c == '\\') {
-            out.appendSlice(allocator, "\\\\")?;
+            out.appendSlice("\\\\")?;
         } else if (c == '\n') {
-            out.appendSlice(allocator, "\\n")?;
+            out.appendSlice("\\n")?;
         } else if (c == '\r') {
-            out.appendSlice(allocator, "\\r")?;
+            out.appendSlice("\\r")?;
         } else if (c == '\t') {
-            out.appendSlice(allocator, "\\t")?;
+            out.appendSlice("\\t")?;
         } else if (c < 0x20) {
             const hex = "0123456789abcdef";
             let esc: [6]u8 = [ '\\', 'u', '0', '0', hex[@as(usize, c >> 4)], hex[@as(usize, c & 0x0f)] ];
-            out.appendSlice(allocator, esc[0..6])?;
+            out.appendSlice(esc[0..6])?;
         } else {
-            out.append(allocator, c)?;
+            out.appendByte(c)?;
         }
     }
-    out.append(allocator, '"')?;
+    out.appendByte('"')?;
 }
 
-fn axAppendU32(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), val: u32)! {
+fn axAppendU32(allocator: std.mem.Allocator, out: *OwnedBytes, val: u32)! {
     let buf: [16]u8 = [0; 16];
     const s = std.fmt.bufPrint(&buf, "{d}", .{val}) catch unreachable;
-    out.appendSlice(allocator, s)?;
+    out.appendSlice(s)?;
 }
 
 // --- SemanticTree ---
 
 pub struct SemanticTree {
     allocator: std.mem.Allocator;
-    nodes: std.ArrayListUnmanaged(SemanticNode) = std.ArrayListUnmanaged(SemanticNode).empty;
-    owned_strs: std.ArrayListUnmanaged([]u8) = std.ArrayListUnmanaged([]u8).empty;
+    nodes: ManagedVec<SemanticNode>;
+    owned_strs: ManagedVec<[]u8>;
 
     static fn initEmpty(allocator: std.mem.Allocator): SemanticTree {
         return SemanticTree{
             allocator: allocator,
-            nodes: std.ArrayListUnmanaged(SemanticNode).empty,
-            owned_strs: std.ArrayListUnmanaged([]u8).empty,
+            nodes: ManagedVec<SemanticNode>.init(allocator),
+            owned_strs: ManagedVec<[]u8>.init(allocator),
         };
     }
 
     fn deinit(*_) {
         for (*n of _.nodes.items) {
-            n.child_ids.deinit(_.allocator);
-            n.owns.deinit(_.allocator);
+            n.child_ids.deinit();
+            n.owns.deinit();
         }
-        _.nodes.deinit(_.allocator);
+        _.nodes.deinit();
         for (s of _.owned_strs.items) {
-            _.allocator.free(s);
+            axFreeBytes(_.allocator, s);
         }
-        _.owned_strs.deinit(_.allocator);
+        _.owned_strs.deinit();
     }
 
     fn keepStr(*_, buf: []u8): ([]const u8)! {
         if (buf.len == 0) {
-            _.allocator.free(buf);
+            axFreeBytes(_.allocator, buf);
             return "";
         }
-        _.owned_strs.append(_.allocator, buf)?;
+        _.owned_strs.push(buf)?;
         return buf;
     }
 
     fn dupeStr(*_, s: []const u8): ([]const u8)! {
         if (s.len == 0) return "";
-        const copy = _.allocator.dupe(u8, s)?;
-        errdefer _.allocator.free(copy);
-        _.owned_strs.append(_.allocator, copy)?;
+        const copy = axDupeBytes(_.allocator, s)?;
+        errdefer axFreeBytes(_.allocator, copy);
+        _.owned_strs.push(copy)?;
         return copy;
     }
 
     fn addNode(*_, node: SemanticNode): u32! {
         const idx = _.nodes.items.len;
         const new_id: u32 = @intCast(idx + 1);
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         _.nodes.items[idx].node_id = new_id;
         const parent_id = _.nodes.items[idx].parent_id;
         if (parent_id > 0) {
             const p_idx: usize = @as(usize, parent_id) - 1;
             if (p_idx < _.nodes.items.len) {
-                _.nodes.items[p_idx].child_ids.append(_.allocator, new_id)?;
+                _.nodes.items[p_idx].child_ids.push(new_id)?;
             }
         }
         return new_id;
@@ -1446,8 +1462,8 @@ pub struct SemanticTree {
         parent_ax_id: u32,
         suppress_text: bool,
         depth: u32,
-        dom_to_ax: *std.AutoHashMapUnmanaged(NodeId, u32),
-        owned_dom_ids: *const std.AutoHashMapUnmanaged(NodeId, bool),
+        dom_to_ax: *ManagedAutoMap<NodeId, u32>,
+        owned_dom_ids: *const ManagedAutoMap<NodeId, bool>,
     )! {
         if (depth > 256 || dom_nid == NULL_NODE || @as(usize, dom_nid) >= doc.nodes.items.len) return;
         const dnode = &doc.nodes.items[@as(usize, dom_nid)];
@@ -1467,6 +1483,8 @@ pub struct SemanticTree {
                 role: "StaticText",
                 name: kept,
                 parent_id: parent_ax_id,
+                owns: ManagedVec<u32>.init(_.allocator),
+                child_ids: ManagedVec<u32>.init(_.allocator),
             })?;
             return;
         }
@@ -1554,6 +1572,8 @@ pub struct SemanticTree {
 
         const this_ax_id = _.addNode(SemanticNode{
             backend_node_id: dom_nid,
+            owns: ManagedVec<u32>.init(_.allocator),
+            child_ids: ManagedVec<u32>.init(_.allocator),
             role: final_role,
             name: name_slice,
             value: val_slice,
@@ -1582,7 +1602,7 @@ pub struct SemanticTree {
             placeholder: placeholder,
             parent_id: parent_ax_id,
         })?;
-        dom_to_ax.put(_.allocator, dom_nid, this_ax_id)?;
+        dom_to_ax.put(dom_nid, this_ax_id)?;
 
         // For form inputs/textarea/img, do not emit internal text noise
         if (std.ascii.eqlIgnoreCase(dnode.tag_name, "textarea") ||
@@ -1613,7 +1633,7 @@ pub struct SemanticTree {
         return false;
     }
 
-    fn applyAriaOwns(*_, doc: *const Document, dom_to_ax: *const std.AutoHashMapUnmanaged(NodeId, u32))! {
+    fn applyAriaOwns(*_, doc: *const Document, dom_to_ax: *const ManagedAutoMap<NodeId, u32>)! {
         let owner_idx: usize = 0;
         while (owner_idx < _.nodes.items.len) : (owner_idx += 1) {
             const owner_dom = _.nodes.items[owner_idx].backend_node_id;
@@ -1670,9 +1690,9 @@ pub struct SemanticTree {
                         }
                     }
                     if (!already_child) {
-                        _.nodes.items[owner_idx].child_ids.append(_.allocator, target_ax_id)?;
+                        _.nodes.items[owner_idx].child_ids.push(target_ax_id)?;
                     }
-                    _.nodes.items[owner_idx].owns.append(_.allocator, target_ax_id)?;
+                    _.nodes.items[owner_idx].owns.push(target_ax_id)?;
                 }
             }
         }
@@ -1690,10 +1710,12 @@ pub struct SemanticTree {
             role: "RootWebArea",
             name: title_slice,
             parent_id: 0,
+            owns: ManagedVec<u32>.init(allocator),
+            child_ids: ManagedVec<u32>.init(allocator),
         })?;
 
-        let owned_dom_ids = std.AutoHashMapUnmanaged(NodeId, bool).empty;
-        defer owned_dom_ids.deinit(allocator);
+        let owned_dom_ids = ManagedAutoMap<NodeId, bool>.init(allocator);
+        defer owned_dom_ids.deinit();
         let ni: usize = 1;
         while (ni < doc.nodes.items.len) : (ni += 1) {
             const dn = &doc.nodes.items[ni];
@@ -1707,7 +1729,7 @@ pub struct SemanticTree {
                         if (i > start) {
                             const target_dom = doc.getElementById(owns_attr[start..i]);
                             if (target_dom != NULL_NODE) {
-                                owned_dom_ids.put(allocator, target_dom, true)?;
+                                owned_dom_ids.put(target_dom, true)?;
                             }
                         }
                     }
@@ -1715,8 +1737,8 @@ pub struct SemanticTree {
             }
         }
 
-        let dom_to_ax = std.AutoHashMapUnmanaged(NodeId, u32).empty;
-        defer dom_to_ax.deinit(allocator);
+        let dom_to_ax = ManagedAutoMap<NodeId, u32>.init(allocator);
+        defer dom_to_ax.deinit();
 
         if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < doc.nodes.items.len) {
             tree.projectSubtree(doc, doc.root_element, root_ax_id, false, 0, &dom_to_ax, &owned_dom_ids)?;
@@ -1774,23 +1796,21 @@ pub struct SemanticTree {
             }
         }
         if (!already_linked) {
-            _.nodes.items[owner_idx].child_ids.append(_.allocator, child_root_new_id)?;
+            _.nodes.items[owner_idx].child_ids.push(child_root_new_id)?;
         }
 
         // Deep-copy child nodes into this tree with remapped node_ids
         let ci: usize = 0;
         while (ci < child_nodes.len) : (ci += 1) {
             const src = &child_nodes[ci];
-            let new_children = std.ArrayListUnmanaged(u32).empty;
-            errdefer new_children.deinit(_.allocator);
+            let new_children = ManagedVec<u32>.init(_.allocator);
             for (scid of src.child_ids.items) {
-                new_children.append(_.allocator, scid + offset)?;
+                new_children.push(scid + offset)?;
             }
 
-            let new_owns = std.ArrayListUnmanaged(u32).empty;
-            errdefer new_owns.deinit(_.allocator);
+            let new_owns = ManagedVec<u32>.init(_.allocator);
             for (soid of src.owns.items) {
-                new_owns.append(_.allocator, soid + offset)?;
+                new_owns.push(soid + offset)?;
             }
 
             const new_parent: u32 = if (ci == 0) owner_node_id else (if (src.parent_id > 0) src.parent_id + offset else owner_node_id);
@@ -1828,7 +1848,7 @@ pub struct SemanticTree {
                 parent_id: new_parent,
                 child_ids: new_children,
             };
-            _.nodes.append(_.allocator, copy_node)?;
+            _.nodes.push(copy_node)?;
         }
     }
 
@@ -1836,23 +1856,22 @@ pub struct SemanticTree {
     //   - <role>: <name> = <value> → <url> [backendNodeId=<id>]
     fn renderText(allocator: std.mem.Allocator): ([]u8)! {
         if (_.nodes.items.len == 0) {
-            return allocator.alloc(u8, 0);
+            return axAllocEmpty(allocator);
         }
 
-        let by_id = std.AutoHashMapUnmanaged(u32, usize).empty;
-        defer by_id.deinit(allocator);
+        let by_id = ManagedAutoMap<u32, usize>.init(allocator);
+        defer by_id.deinit();
         let idx: usize = 0;
         while (idx < _.nodes.items.len) : (idx += 1) {
-            by_id.put(allocator, _.nodes.items[idx].node_id, idx)?;
+            by_id.put(_.nodes.items[idx].node_id, idx)?;
         }
 
-        let out = std.ArrayListUnmanaged(u8).empty;
-        errdefer out.deinit(allocator);
+        let out = OwnedBytes.init(allocator);
 
-        let pending = std.ArrayListUnmanaged(RenderStackItem).empty;
-        defer pending.deinit(allocator);
+        let pending = ManagedVec<RenderStackItem>.init(allocator);
+        defer pending.deinit();
 
-        pending.append(allocator, RenderStackItem{
+        pending.push(RenderStackItem{
             node_id: _.nodes.items[0].node_id,
             depth: 0,
         })?;
@@ -1864,77 +1883,77 @@ pub struct SemanticTree {
 
             let d: usize = 0;
             while (d < item.depth) : (d += 1) {
-                out.appendSlice(allocator, "  ")?;
+                out.appendSlice("  ")?;
             }
-            out.appendSlice(allocator, "- ")?;
-            out.appendSlice(allocator, node.role)?;
+            out.appendSlice("- ")?;
+            out.appendSlice(node.role)?;
 
             if (node.name.len > 0) {
-                out.appendSlice(allocator, ": ")?;
-                out.appendSlice(allocator, node.name)?;
+                out.appendSlice(": ")?;
+                out.appendSlice(node.name)?;
             }
             if (node.value.len > 0) {
-                out.appendSlice(allocator, " = ")?;
-                out.appendSlice(allocator, node.value)?;
+                out.appendSlice(" = ")?;
+                out.appendSlice(node.value)?;
             }
             if (axIsLinkRole(node.role) && node.url.len > 0) {
-                out.appendSlice(allocator, " → ")?;
-                out.appendSlice(allocator, node.url)?;
+                out.appendSlice(" → ")?;
+                out.appendSlice(node.url)?;
             }
             if (node.level > 0) {
-                out.appendSlice(allocator, " [level=")?;
+                out.appendSlice(" [level=")?;
                 axAppendU32(allocator, &out, @as(u32, node.level))?;
-                out.append(allocator, ']')?;
+                out.appendByte(']')?;
             }
             if (node.disabled) {
-                out.appendSlice(allocator, " [disabled]")?;
+                out.appendSlice(" [disabled]")?;
             }
             if (c := node.checked) {
                 if (c) {
-                    out.appendSlice(allocator, " [checked]")?;
+                    out.appendSlice(" [checked]")?;
                 }
             }
             if (node.required) {
-                out.appendSlice(allocator, " [required]")?;
+                out.appendSlice(" [required]")?;
             }
             if (node.readonly) {
-                out.appendSlice(allocator, " [readonly]")?;
+                out.appendSlice(" [readonly]")?;
             }
             if (ex := node.expanded) {
-                out.appendSlice(allocator, if (ex) " [expanded=true]" else " [expanded=false]")?;
+                out.appendSlice(if (ex) " [expanded=true]" else " [expanded=false]")?;
             }
             if (sel := node.selected) {
                 if (sel) {
-                    out.appendSlice(allocator, " [selected]")?;
+                    out.appendSlice(" [selected]")?;
                 }
             }
             if (node.pressed.len > 0) {
-                out.appendSlice(allocator, " [pressed=")?;
-                out.appendSlice(allocator, node.pressed)?;
-                out.append(allocator, ']')?;
+                out.appendSlice(" [pressed=")?;
+                out.appendSlice(node.pressed)?;
+                out.appendByte(']')?;
             }
             if (node.invalid.len > 0) {
-                out.appendSlice(allocator, " [invalid=")?;
-                out.appendSlice(allocator, node.invalid)?;
-                out.append(allocator, ']')?;
+                out.appendSlice(" [invalid=")?;
+                out.appendSlice(node.invalid)?;
+                out.appendByte(']')?;
             }
             if (node.description.len > 0) {
-                out.appendSlice(allocator, " [description=")?;
-                out.appendSlice(allocator, node.description)?;
-                out.append(allocator, ']')?;
+                out.appendSlice(" [description=")?;
+                out.appendSlice(node.description)?;
+                out.appendByte(']')?;
             }
             if (node.backend_node_id > 0) {
-                out.appendSlice(allocator, " [backendNodeId=")?;
+                out.appendSlice(" [backendNodeId=")?;
                 axAppendU32(allocator, &out, node.backend_node_id)?;
-                out.append(allocator, ']')?;
+                out.appendByte(']')?;
             }
-            out.append(allocator, '\n')?;
+            out.appendByte('\n')?;
 
             // Push children in reverse order so first child is popped first
             let ci: usize = node.child_ids.items.len;
             while (ci > 0) {
                 ci -= 1;
-                pending.append(allocator, RenderStackItem{
+                pending.push(RenderStackItem{
                     node_id: node.child_ids.items[ci],
                     depth: item.depth + 1,
                 })?;
@@ -1945,144 +1964,143 @@ pub struct SemanticTree {
         while (out.items.len > 0 && axIsAsciiSpace(out.items[out.items.len - 1])) {
             * = out.pop();
         }
-        return out.toOwnedSlice(allocator);
+        return out.toOwnedSlice();
     }
 
     // Compact JSON array of SemanticNode objects
     fn renderJson(allocator: std.mem.Allocator): ([]u8)! {
-        let out = std.ArrayListUnmanaged(u8).empty;
-        errdefer out.deinit(allocator);
+        let out = OwnedBytes.init(allocator);
 
-        out.append(allocator, '[')?;
+        out.appendByte('[')?;
         let i: usize = 0;
         while (i < _.nodes.items.len) : (i += 1) {
             if (i > 0) {
-                out.append(allocator, ',')?;
+                out.appendByte(',')?;
             }
             const n = &_.nodes.items[i];
-            out.appendSlice(allocator, "{\"nodeId\":")?;
+            out.appendSlice("{\"nodeId\":")?;
             axAppendU32(allocator, &out, n.node_id)?;
 
             if (n.backend_node_id > 0) {
-                out.appendSlice(allocator, ",\"backendNodeId\":")?;
+                out.appendSlice(",\"backendNodeId\":")?;
                 axAppendU32(allocator, &out, n.backend_node_id)?;
             }
-            out.appendSlice(allocator, ",\"role\":")?;
+            out.appendSlice(",\"role\":")?;
             axAppendJsonEscaped(allocator, &out, n.role)?;
 
             if (n.name.len > 0) {
-                out.appendSlice(allocator, ",\"name\":")?;
+                out.appendSlice(",\"name\":")?;
                 axAppendJsonEscaped(allocator, &out, n.name)?;
             }
             if (n.value.len > 0) {
-                out.appendSlice(allocator, ",\"value\":")?;
+                out.appendSlice(",\"value\":")?;
                 axAppendJsonEscaped(allocator, &out, n.value)?;
             }
             if (n.url.len > 0) {
-                out.appendSlice(allocator, ",\"url\":")?;
+                out.appendSlice(",\"url\":")?;
                 axAppendJsonEscaped(allocator, &out, n.url)?;
             }
             if (c := n.checked) {
-                out.appendSlice(allocator, if (c) ",\"checked\":true" else ",\"checked\":false")?;
+                out.appendSlice(if (c) ",\"checked\":true" else ",\"checked\":false")?;
             }
             if (n.disabled) {
-                out.appendSlice(allocator, ",\"disabled\":true")?;
+                out.appendSlice(",\"disabled\":true")?;
             }
             if (ex := n.expanded) {
-                out.appendSlice(allocator, if (ex) ",\"expanded\":true" else ",\"expanded\":false")?;
+                out.appendSlice(if (ex) ",\"expanded\":true" else ",\"expanded\":false")?;
             }
             if (sel := n.selected) {
-                out.appendSlice(allocator, if (sel) ",\"selected\":true" else ",\"selected\":false")?;
+                out.appendSlice(if (sel) ",\"selected\":true" else ",\"selected\":false")?;
             }
             if (n.level > 0) {
-                out.appendSlice(allocator, ",\"level\":")?;
+                out.appendSlice(",\"level\":")?;
                 axAppendU32(allocator, &out, @as(u32, n.level))?;
             }
             if (n.required) {
-                out.appendSlice(allocator, ",\"required\":true")?;
+                out.appendSlice(",\"required\":true")?;
             }
             if (n.invalid.len > 0) {
-                out.appendSlice(allocator, ",\"invalid\":")?;
+                out.appendSlice(",\"invalid\":")?;
                 axAppendJsonEscaped(allocator, &out, n.invalid)?;
             }
             if (n.readonly) {
-                out.appendSlice(allocator, ",\"readonly\":true")?;
+                out.appendSlice(",\"readonly\":true")?;
             }
             if (n.multiselectable) {
-                out.appendSlice(allocator, ",\"multiselectable\":true")?;
+                out.appendSlice(",\"multiselectable\":true")?;
             }
             if (n.orientation.len > 0) {
-                out.appendSlice(allocator, ",\"orientation\":")?;
+                out.appendSlice(",\"orientation\":")?;
                 axAppendJsonEscaped(allocator, &out, n.orientation)?;
             }
             if (n.valuenow.len > 0) {
-                out.appendSlice(allocator, ",\"valuenow\":")?;
+                out.appendSlice(",\"valuenow\":")?;
                 axAppendJsonEscaped(allocator, &out, n.valuenow)?;
             }
             if (n.valuemin.len > 0) {
-                out.appendSlice(allocator, ",\"valuemin\":")?;
+                out.appendSlice(",\"valuemin\":")?;
                 axAppendJsonEscaped(allocator, &out, n.valuemin)?;
             }
             if (n.valuemax.len > 0) {
-                out.appendSlice(allocator, ",\"valuemax\":")?;
+                out.appendSlice(",\"valuemax\":")?;
                 axAppendJsonEscaped(allocator, &out, n.valuemax)?;
             }
             if (n.valuetext.len > 0) {
-                out.appendSlice(allocator, ",\"valuetext\":")?;
+                out.appendSlice(",\"valuetext\":")?;
                 axAppendJsonEscaped(allocator, &out, n.valuetext)?;
             }
             if (n.live.len > 0) {
-                out.appendSlice(allocator, ",\"live\":")?;
+                out.appendSlice(",\"live\":")?;
                 axAppendJsonEscaped(allocator, &out, n.live)?;
             }
             if (n.busy) {
-                out.appendSlice(allocator, ",\"busy\":true")?;
+                out.appendSlice(",\"busy\":true")?;
             }
             if (n.modal) {
-                out.appendSlice(allocator, ",\"modal\":true")?;
+                out.appendSlice(",\"modal\":true")?;
             }
             if (n.description.len > 0) {
-                out.appendSlice(allocator, ",\"description\":")?;
+                out.appendSlice(",\"description\":")?;
                 axAppendJsonEscaped(allocator, &out, n.description)?;
             }
             if (n.pressed.len > 0) {
-                out.appendSlice(allocator, ",\"pressed\":")?;
+                out.appendSlice(",\"pressed\":")?;
                 axAppendJsonEscaped(allocator, &out, n.pressed)?;
             }
             if (n.haspopup.len > 0) {
-                out.appendSlice(allocator, ",\"haspopup\":")?;
+                out.appendSlice(",\"haspopup\":")?;
                 axAppendJsonEscaped(allocator, &out, n.haspopup)?;
             }
             if (n.autocomplete.len > 0) {
-                out.appendSlice(allocator, ",\"autocomplete\":")?;
+                out.appendSlice(",\"autocomplete\":")?;
                 axAppendJsonEscaped(allocator, &out, n.autocomplete)?;
             }
             if (n.placeholder.len > 0) {
-                out.appendSlice(allocator, ",\"placeholder\":")?;
+                out.appendSlice(",\"placeholder\":")?;
                 axAppendJsonEscaped(allocator, &out, n.placeholder)?;
             }
             if (n.owns.items.len > 0) {
-                out.appendSlice(allocator, ",\"owns\":[")?;
+                out.appendSlice(",\"owns\":[")?;
                 let oi: usize = 0;
                 while (oi < n.owns.items.len) : (oi += 1) {
-                    if (oi > 0) out.append(allocator, ',')?;
+                    if (oi > 0) out.appendByte(',')?;
                     axAppendU32(allocator, &out, n.owns.items[oi])?;
                 }
-                out.append(allocator, ']')?;
+                out.appendByte(']')?;
             }
             if (n.parent_id > 0) {
-                out.appendSlice(allocator, ",\"parentId\":")?;
+                out.appendSlice(",\"parentId\":")?;
                 axAppendU32(allocator, &out, n.parent_id)?;
             }
-            out.appendSlice(allocator, ",\"childIds\":[")?;
+            out.appendSlice(",\"childIds\":[")?;
             let ci: usize = 0;
             while (ci < n.child_ids.items.len) : (ci += 1) {
-                if (ci > 0) out.append(allocator, ',')?;
+                if (ci > 0) out.appendByte(',')?;
                 axAppendU32(allocator, &out, n.child_ids.items[ci])?;
             }
-            out.appendSlice(allocator, "]}")?;
+            out.appendSlice("]}")?;
         }
-        out.append(allocator, ']')?;
-        return out.toOwnedSlice(allocator);
+        out.appendByte(']')?;
+        return out.toOwnedSlice();
     }
 }

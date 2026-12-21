@@ -3,6 +3,7 @@
 // and `cap:doc` (print-grade PDF 1.4 writer with URI link annotations) with CapSurf's
 // `FrozenLayoutSnapshot` / `FrozenBox` geometry.
 
+import { OwnedBytes } from "cap:col";
 import {
     ColorRgba,
     ClipRect,
@@ -441,9 +442,10 @@ pub fn renderStyledSceneToPng(
     boxes: []const StyledBox,
 ): ([]u8)! {
     const rgba = renderStyledSceneToRgba(allocator, width, height, boxes)?;
-    defer allocator.free(rgba);
+    defer unsafe { allocator.free(rgba); } // Releases caller-owned RGBA buffer returned by renderStyledSceneToRgba
 
     const encoded = Png.encodeRgba(rgba, width, height);
     if (encoded.len == 0) return error.PngEncodeFailed;
-    return allocator.dupe(u8, encoded)?;
+    let out = OwnedBytes.fromSlice(allocator, encoded)?;
+    return out.toOwnedSlice()?;
 }

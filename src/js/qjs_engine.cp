@@ -2,6 +2,8 @@
 // CapSurf QuickJS-NG Native JavaScript Engine Wrapper
 // Zero-GC FFI bindings with Reductions preemptive interrupt control and memory limits.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 pub @c {
     @opaque struct JSRuntime {}
     @opaque struct JSContext {}
@@ -242,7 +244,8 @@ pub fn jsToSlice(ctx: *const JSContext, val: JSValue): []const u8 {
     const str_ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (str_ptr != null) {
         defer JS_FreeCString(ctx, str_ptr);
-        return std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
+        // Cross-module owned slice returned to callers (caller manages lifetime)
+        return unsafe { std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) } catch "";
     }
     return "";
 }
@@ -253,7 +256,8 @@ pub fn jsJsonStringify(ctx: *JSContext, val: JSValue): []const u8 {
     const str_ptr = JS_ToCStringLen2(ctx, &len, jval, 0);
     if (str_ptr != null) {
         defer JS_FreeCString(ctx, str_ptr);
-        const dup = std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
+        // Cross-module owned slice returned to callers (caller manages lifetime)
+        const dup = unsafe { std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) } catch "";
         JS_FreeValue(ctx, jval);
         return dup;
     }
@@ -319,7 +323,7 @@ pub struct ReductionState {
     reduction_limit: u32 = 100000,
     reduction_count: u32 = 0,
     interrupted: bool = false,
-    unhandled_rejections: std.ArrayListUnmanaged(UnhandledRejection) = std.ArrayListUnmanaged(UnhandledRejection).empty,
+    unhandled_rejections: ManagedVec<UnhandledRejection> = ManagedVec<UnhandledRejection>.init(std.heap.c_allocator),
 }
 
 /// Reduction counter and timeout interrupt handler preventing infinite loops.
@@ -366,7 +370,7 @@ pub struct ReductionState {
     }
     const dup_p = JS_DupValue(ctx, promise);
     const dup_r = JS_DupValue(ctx, reason);
-    state.unhandled_rejections.append(std.heap.c_allocator, UnhandledRejection {
+    state.unhandled_rejections.push(UnhandledRejection {
         ctx: ctx,
         promise: dup_p,
         reason: dup_r,
@@ -443,9 +447,9 @@ pub struct ScheduledTask {
 }
 
 pub struct TaskScheduler {
-    front: std.ArrayListUnmanaged(ScheduledTask) = std.ArrayListUnmanaged(ScheduledTask).empty,
-    immediate: std.ArrayListUnmanaged(ScheduledTask) = std.ArrayListUnmanaged(ScheduledTask).empty,
-    timed: std.ArrayListUnmanaged(ScheduledTask) = std.ArrayListUnmanaged(ScheduledTask).empty,
+    front: ManagedVec<ScheduledTask> = ManagedVec<ScheduledTask>.init(std.heap.c_allocator),
+    immediate: ManagedVec<ScheduledTask> = ManagedVec<ScheduledTask>.init(std.heap.c_allocator),
+    timed: ManagedVec<ScheduledTask> = ManagedVec<ScheduledTask>.init(std.heap.c_allocator),
     generation: u64 = 1,
     next_id: u64 = 1,
     next_seq: u64 = 1,
@@ -458,13 +462,12 @@ pub struct TaskScheduler {
         return _.generation;
     }
 
-    fn deinitQueue(*_, queue: *std.ArrayListUnmanaged(ScheduledTask), raw_ctx: *JSContext) {
+    fn deinitQueue(*_, queue: *ManagedVec<ScheduledTask>, raw_ctx: *JSContext) {
         let i: usize = 0;
         while (i < queue.items.len) : (i += 1) {
             queue.items[i].deinitValues(raw_ctx);
         }
-        queue.deinit(std.heap.c_allocator);
-        queue.* = std.ArrayListUnmanaged(ScheduledTask).empty;
+        queue.deinit();
     }
 
     fn deinitValues(*_, raw_ctx: *JSContext) {
@@ -509,19 +512,19 @@ pub struct TaskScheduler {
 
         switch (effective_kind) {
             .Front => {
-                _.front.append(std.heap.c_allocator, task) catch {
+                _.front.push(task) catch {
                     JS_FreeValue(raw_ctx, task.cb);
                     return 0;
                 };
             },
             .Immediate => {
-                _.immediate.append(std.heap.c_allocator, task) catch {
+                _.immediate.push(task) catch {
                     JS_FreeValue(raw_ctx, task.cb);
                     return 0;
                 };
             },
             .Timed => {
-                _.timed.append(std.heap.c_allocator, task) catch {
+                _.timed.push(task) catch {
                     JS_FreeValue(raw_ctx, task.cb);
                     return 0;
                 };
@@ -530,12 +533,14 @@ pub struct TaskScheduler {
         return id;
     }
 
-    fn cancelFromQueue(*_, queue: *std.ArrayListUnmanaged(ScheduledTask), raw_ctx: *JSContext, id: u64): bool {
+    fn cancelFromQueue(*_, queue: *ManagedVec<ScheduledTask>, raw_ctx: *JSContext, id: u64): bool {
         let i: usize = 0;
         while (i < queue.items.len) : (i += 1) {
             if (queue.items[i].id == id) {
-                let removed = queue.orderedRemove(i);
-                removed.deinitValues(raw_ctx);
+                if (removed := queue.orderedRemove(i)) {
+                    let r = removed;
+                    r.deinitValues(raw_ctx);
+                }
                 return true;
             }
         }
@@ -554,14 +559,17 @@ pub struct TaskScheduler {
         return false;
     }
 
-    fn popFifoReady(*_, queue: *std.ArrayListUnmanaged(ScheduledTask), raw_ctx: *JSContext): ScheduledTask? {
+    fn popFifoReady(*_, queue: *ManagedVec<ScheduledTask>, raw_ctx: *JSContext): ScheduledTask? {
         while (queue.items.len > 0) {
-            let task = queue.orderedRemove(0);
-            if (task.generation != _.generation) {
-                task.deinitValues(raw_ctx);
-                continue;
+            if (task := queue.orderedRemove(0)) {
+                if (task.generation != _.generation) {
+                    let t = task;
+                    t.deinitValues(raw_ctx);
+                    continue;
+                }
+                return task;
             }
-            return task;
+            break;
         }
         return null;
     }
@@ -576,8 +584,10 @@ pub struct TaskScheduler {
         let found = false;
         while (i < _.timed.items.len) {
             if (_.timed.items[i].generation != _.generation) {
-                let stale = _.timed.orderedRemove(i);
-                stale.deinitValues(raw_ctx);
+                if (stale := _.timed.orderedRemove(i)) {
+                    let s = stale;
+                    s.deinitValues(raw_ctx);
+                }
                 continue;
             }
             const item = _.timed.items[i];
@@ -638,7 +648,7 @@ pub struct TaskScheduler {
                     blocks_done: task.blocks_done,
                     cb: task.cb,
                 };
-                _.timed.append(std.heap.c_allocator, next_task) catch {
+                _.timed.push(next_task) catch {
                     JS_FreeValue(raw_ctx, task.cb);
                 };
             } else {
@@ -663,7 +673,8 @@ pub struct JsRuntime {
             JS_SetMemoryLimit(rt, mem_limit_bytes);
         }
         JS_SetMaxStackSize(rt, 1024 * 1024); // 1MB JS stack cap (resetReductions calls JS_UpdateStackTop)
-        let st = std.heap.c_allocator.create(ReductionState) catch return error.ReductionStateAllocFailed;
+        // QuickJS opaque ReductionState is heap-allocated and destroyed in JsRuntime.deinit
+        let st = unsafe { std.heap.c_allocator.create(ReductionState) } catch return error.ReductionStateAllocFailed;
         st.* = ReductionState {
             reduction_limit: reduction_slice,
             reduction_count: 0,
@@ -690,9 +701,10 @@ pub struct JsRuntime {
             JS_FreeValue(entry.ctx, entry.promise);
             JS_FreeValue(entry.ctx, entry.reason);
         }
-        _.state.unhandled_rejections.deinit(std.heap.c_allocator);
+        _.state.unhandled_rejections.deinit();
         JS_FreeRuntime(_.raw_rt);
-        std.heap.c_allocator.destroy(_.state);
+        // QuickJS opaque ReductionState cleanup after runtime teardown
+        unsafe { std.heap.c_allocator.destroy(_.state); }
     }
 
     fn runGC() {
@@ -754,29 +766,25 @@ pub struct JsContext {
             buf[code.len] = 0;
             return JS_Eval(_.raw_ctx, buf[0..code.len].ptr, code.len, filename, 0);
         }
-        let zbuf = std.heap.c_allocator.alloc(u8, code.len + 1) catch return JS_Eval(_.raw_ctx, code.ptr, code.len, filename, 0);
-        defer std.heap.c_allocator.free(zbuf);
-        @memcpy(zbuf[0..code.len], code);
-        zbuf[code.len] = 0;
-        return JS_Eval(_.raw_ctx, zbuf[0..code.len].ptr, code.len, filename, 0);
+        let zbuf = OwnedBytes.init(std.heap.c_allocator);
+        zbuf.appendSlice(code) catch return JS_Eval(_.raw_ctx, code.ptr, code.len, filename, 0);
+        zbuf.appendByte(0) catch return JS_Eval(_.raw_ctx, code.ptr, code.len, filename, 0);
+        return JS_Eval(_.raw_ctx, zbuf.asSlice()[0..code.len].ptr, code.len, filename, 0);
     }
 
     fn compileModule(*_, code: []const u8, module_name: [*c]const u8): (*JSModuleDef)? {
         _.runtime.resetReductions();
         let stack_buf: [4096]u8 = [0; 4096];
-        let heap_buf: ([]u8)? = null;
-        defer if (heap_buf != null) std.heap.c_allocator.free(heap_buf.?);
+        let heap_buf = OwnedBytes.init(std.heap.c_allocator);
         let code_ptr = code.ptr;
         if (code.len + 1 <= stack_buf.len) {
             @memcpy(stack_buf[0..code.len], code);
             stack_buf[code.len] = 0;
             code_ptr = stack_buf[0..code.len].ptr;
         } else {
-            let zbuf = std.heap.c_allocator.alloc(u8, code.len + 1) catch return null;
-            @memcpy(zbuf[0..code.len], code);
-            zbuf[code.len] = 0;
-            heap_buf = zbuf;
-            code_ptr = zbuf[0..code.len].ptr;
+            heap_buf.appendSlice(code) catch return null;
+            heap_buf.appendByte(0) catch return null;
+            code_ptr = heap_buf.asSlice()[0..code.len].ptr;
         }
         const val = JS_Eval(_.raw_ctx, code_ptr, code.len, module_name, 33);
         if (jsIsException(val)) {

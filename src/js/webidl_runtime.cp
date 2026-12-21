@@ -2,6 +2,7 @@
 // WebIDL Runtime Helpers for QuickJS-CP Generated Bindings
 // Mirrors Moli's brand registry + argument validation + exception semantics.
 
+import { OwnedBytes } from "cap:col";
 import {
     JSContext,
     JSRuntime,
@@ -267,7 +268,8 @@ pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allo
     if (!jsIsException(view_ab)) {
         defer JS_FreeValue(ctx, view_ab);
         if (byte_len == 0) {
-            return allocator.alloc(u8, 0) catch null;
+            let empty = OwnedBytes.init(allocator);
+            return empty.toOwnedSlice() catch null;
         }
         let full_len: usize = 0;
         const full_ptr = JS_GetArrayBuffer(ctx, &full_len, view_ab);
@@ -279,11 +281,11 @@ pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allo
             return null;
         }
         if (offset + byte_len <= full_len) {
-            const out = allocator.alloc(u8, byte_len) catch return null;
-            @memcpy(out, unsafe { full_ptr.?[offset .. offset + byte_len] });
-            return out;
+            let out = OwnedBytes.fromSlice(allocator, unsafe { full_ptr.?[offset .. offset + byte_len] }) catch return null;
+            return out.toOwnedSlice() catch null;
         }
-        return allocator.alloc(u8, 0) catch null;
+        let empty = OwnedBytes.init(allocator);
+        return empty.toOwnedSlice() catch null;
     }
     const ta_exc = JS_GetException(ctx);
     JS_FreeValue(ctx, ta_exc);
@@ -291,11 +293,11 @@ pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allo
     let ab_len: usize = 0;
     const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, val);
     if (ab_ptr != null) {
-        const out = allocator.alloc(u8, ab_len) catch return null;
+        let out = OwnedBytes.init(allocator);
         if (ab_len > 0) {
-            @memcpy(out, unsafe { ab_ptr.?[0..ab_len] });
+            out.appendSlice(unsafe { ab_ptr.?[0..ab_len] }) catch return null;
         }
-        return out;
+        return out.toOwnedSlice() catch null;
     }
     if (JS_HasException(ctx) != 0) {
         const ab_exc = JS_GetException(ctx);
@@ -303,7 +305,8 @@ pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allo
         return null;
     }
     // Valid 0-byte ArrayBuffer (ab_ptr == null, no exception)
-    return allocator.alloc(u8, 0) catch null;
+    let empty = OwnedBytes.init(allocator);
+    return empty.toOwnedSlice() catch null;
 }
 
 pub fn webidlDefineToStringTag(ctx: *JSContext, proto: JSValue, name: []const u8) {

@@ -1,4 +1,5 @@
 // src/js/impl/traversal_impl.cp
+import { ManagedVec } from "cap:col";
 // Native CP implementation for NodeFilter, TreeWalker & NodeIterator
 
 import {
@@ -98,10 +99,10 @@ struct NodeIteratorData {
     active: bool,
 }
 
-let g_live_iterators: std.ArrayListUnmanaged(*NodeIteratorData) = .empty;
+let g_live_iterators: ManagedVec<*NodeIteratorData> = ManagedVec<*NodeIteratorData>{ alloc: std.heap.c_allocator };
 
 fn liveIteratorAdd(ptr: *NodeIteratorData) {
-    * = g_live_iterators.append(std.heap.c_allocator, ptr) catch return;
+    * = g_live_iterators.push(ptr) catch return;
 }
 
 fn liveIteratorRemove(ptr: *NodeIteratorData) {
@@ -382,7 +383,8 @@ fn filterNode(
         JS_FreeValueRT(rt, data.filter);
         JS_FreeValueRT(rt, data.filter_realm);
         JS_FreeValueRT(rt, data.current_node);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -427,7 +429,8 @@ fn checkTreeWalker(ctx: *JSContext, this_val: JSValue): (*TreeWalkerData)? {
     }
     const filter_realm = getFilterRealm(ctx, filter);
 
-    let data = std.heap.c_allocator.create(TreeWalkerData) catch {
+    // QuickJS opaque state owned by JS object and freed by qjs_tw_finalizer.
+    let data = unsafe { std.heap.c_allocator.create(TreeWalkerData) } catch {
         JS_FreeValue(ctx, filter);
         JS_FreeValue(ctx, filter_realm);
         return jsException();
@@ -447,7 +450,7 @@ fn checkTreeWalker(ctx: *JSContext, this_val: JSValue): (*TreeWalkerData)? {
         JS_FreeValue(ctx, data.filter);
         JS_FreeValue(ctx, data.filter_realm);
         JS_FreeValue(ctx, data.current_node);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return jsException();
     }
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
@@ -842,7 +845,8 @@ fn twTraverseSiblings(ctx: *JSContext, data: *TreeWalkerData, is_next: bool): JS
         JS_FreeValueRT(rt, data.filter);
         JS_FreeValueRT(rt, data.filter_realm);
         JS_FreeValueRT(rt, data.reference_node);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -887,7 +891,8 @@ fn checkNodeIterator(ctx: *JSContext, this_val: JSValue): (*NodeIteratorData)? {
     }
     const filter_realm = getFilterRealm(ctx, filter);
 
-    let data = std.heap.c_allocator.create(NodeIteratorData) catch {
+    // QuickJS opaque state owned by JS object and freed by qjs_ni_finalizer.
+    let data = unsafe { std.heap.c_allocator.create(NodeIteratorData) } catch {
         JS_FreeValue(ctx, filter);
         JS_FreeValue(ctx, filter_realm);
         return jsException();
@@ -908,7 +913,7 @@ fn checkNodeIterator(ctx: *JSContext, this_val: JSValue): (*NodeIteratorData)? {
         JS_FreeValue(ctx, data.filter);
         JS_FreeValue(ctx, data.filter_realm);
         JS_FreeValue(ctx, data.reference_node);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return jsException();
     }
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }

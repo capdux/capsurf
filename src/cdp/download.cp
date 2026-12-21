@@ -1,3 +1,4 @@
+import { OwnedBytes } from "cap:col";
 // src/cdp/download.cp
 // Clean-room CDP Download Engine for CapSurf
 
@@ -329,7 +330,13 @@ fn pushDownloadEvent(
     if (event_count.* >= out_events.len) return;
     let ev = CdpEvent.create(method, params_json);
     if (session_id.len > 0) {
-        ev.session_id = allocator.dupe(u8, session_id) catch "";
+        let sid_owned = OwnedBytes.fromSlice(allocator, session_id) catch {
+            ev.session_id = "";
+            out_events[event_count.*] = ev;
+            event_count.* += 1;
+            return;
+        };
+        ev.session_id = sid_owned.toOwnedSlice() catch "";
     }
     out_events[event_count.*] = ev;
     event_count.* += 1;

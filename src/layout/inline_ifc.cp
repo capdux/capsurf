@@ -8,6 +8,7 @@
 import * as taffy from "taffy";
 import * as parley from "parley";
 import { ParleyTextStyle } from "./style_bridge.cp";
+import { ManagedVec } from "cap:col";
 import { EdgeSizes, LayoutRect, NULL_DOM_NODE } from "./layout_model.cp";
 import {
     measureEllipsisWidth,
@@ -1362,14 +1363,17 @@ pub struct IfcLayoutResult {
     first_baseline: f32 = 0.0,
     last_baseline: f32 = 0.0,
     clamped: bool = false,
-    lines: std.ArrayListUnmanaged(LineBox) = .empty,
-    fragments: std.ArrayListUnmanaged(InlineFragment) = .empty,
-    client_rects: std.ArrayListUnmanaged(InlineClientRect) = .empty,
+    lines: ManagedVec<LineBox> = ManagedVec<LineBox>.init(std.heap.page_allocator),
+    fragments: ManagedVec<InlineFragment> = ManagedVec<InlineFragment>.init(std.heap.page_allocator),
+    client_rects: ManagedVec<InlineClientRect> = ManagedVec<InlineClientRect>.init(std.heap.page_allocator),
     allocator: std.mem.Allocator = undefined,
     has_allocator: bool = false,
 
     static fn empty(allocator: std.mem.Allocator): IfcLayoutResult {
         return IfcLayoutResult{
+            lines: ManagedVec<LineBox>.init(allocator),
+            fragments: ManagedVec<InlineFragment>.init(allocator),
+            client_rects: ManagedVec<InlineClientRect>.init(allocator),
             allocator: allocator,
             has_allocator: true,
         };
@@ -1377,9 +1381,9 @@ pub struct IfcLayoutResult {
 
     fn deinit(*_) {
         if (!_.has_allocator) return;
-        _.lines.deinit(_.allocator);
-        _.fragments.deinit(_.allocator);
-        _.client_rects.deinit(_.allocator);
+        _.lines.deinit();
+        _.fragments.deinit();
+        _.client_rects.deinit();
         _.has_allocator = false;
     }
 
@@ -1395,13 +1399,13 @@ pub struct IfcLayoutResult {
     /// multi-line `<span>` boxes via `client_rects` and atomic/text nodes via `fragments`).
     fn getClientRectsForNode(
         dom_node: u32,
-        out_rects: *std.ArrayListUnmanaged(LayoutRect),
+        out_rects: *ManagedVec<LayoutRect>,
         allocator: std.mem.Allocator,
     )! {
         let found_span_rects: bool = false;
         for (cr of _.client_rects.items) {
             if (cr.dom_node == dom_node) {
-                out_rects.append(allocator, cr.rect)?;
+                out_rects.push(cr.rect)?;
                 found_span_rects = true;
             }
         }
@@ -1409,7 +1413,7 @@ pub struct IfcLayoutResult {
 
         for (frag of _.fragments.items) {
             if (frag.dom_node == dom_node && frag.kind != .InlineBoxChrome) {
-                out_rects.append(allocator, frag.rect())?;
+                out_rects.push(frag.rect())?;
             }
         }
     }
@@ -1566,7 +1570,7 @@ fn ifc_tokenizeItems(
     spans: []const InlineBoxSpan,
     container_style: *const ParleyTextStyle,
     root_metrics: ResolvedFontMetrics,
-    tokens: *std.ArrayListUnmanaged(IfcToken),
+    tokens: *ManagedVec<IfcToken>,
 )! {
     let prev_was_collapsible_space: bool = false;
     let prev_was_open_punct: bool = false;
@@ -1590,7 +1594,7 @@ fn ifc_tokenizeItems(
                     start_w = spans[@as(usize, item.span_idx)].startChromeWidth();
                     va = spans[@as(usize, item.span_idx)].vertical_align;
                 }
-                tokens.append(allocator, IfcToken{
+                tokens.push(IfcToken{
                     kind: .OpenSpan,
                     item_idx: item_idx,
                     dom_node: item.dom_node,
@@ -1613,7 +1617,7 @@ fn ifc_tokenizeItems(
                     end_w = spans[@as(usize, item.span_idx)].endChromeWidth();
                     va = spans[@as(usize, item.span_idx)].vertical_align;
                 }
-                tokens.append(allocator, IfcToken{
+                tokens.push(IfcToken{
                     kind: .CloseSpan,
                     item_idx: item_idx,
                     dom_node: item.dom_node,
@@ -1631,7 +1635,7 @@ fn ifc_tokenizeItems(
             },
             .LineBreak => {
                 prev_was_collapsible_space = false;
-                tokens.append(allocator, IfcToken{
+                tokens.push(IfcToken{
                     kind: .HardBreak,
                     item_idx: item_idx,
                     dom_node: item.dom_node,
@@ -1649,7 +1653,7 @@ fn ifc_tokenizeItems(
             },
             .FloatExclusion => {
                 if (item.clear != .None) {
-                    tokens.append(allocator, IfcToken{
+                    tokens.push(IfcToken{
                         kind: .ClearOnly,
                         item_idx: item_idx,
                         dom_node: item.dom_node,
@@ -1664,7 +1668,7 @@ fn ifc_tokenizeItems(
             .TabStop => {
                 prev_was_collapsible_space = false;
                 const sp_w = measureCodepointAdvance(' ', style, is_mono);
-                tokens.append(allocator, IfcToken{
+                tokens.push(IfcToken{
                     kind: .Tab,
                     item_idx: item_idx,
                     dom_node: item.dom_node,
@@ -1693,7 +1697,7 @@ fn ifc_tokenizeItems(
                     asc = item.atomic_margin.top + bl;
                     dsc = total_h - asc;
                 }
-                tokens.append(allocator, IfcToken{
+                tokens.push(IfcToken{
                     kind: .Atomic,
                     item_idx: item_idx,
                     dom_node: item.dom_node,
@@ -1732,7 +1736,7 @@ fn ifc_tokenizeItems(
                         }
                         if (preserve_newlines) {
                             prev_was_collapsible_space = false;
-                            tokens.append(allocator, IfcToken{
+                            tokens.push(IfcToken{
                                 kind: .HardBreak,
                                 item_idx: item_idx,
                                 dom_node: item.dom_node,
@@ -1753,7 +1757,7 @@ fn ifc_tokenizeItems(
                             if (!prev_was_collapsible_space) {
                                 prev_was_collapsible_space = true;
                                 const sp_w = measureCodepointAdvance(' ', style, is_mono);
-                                tokens.append(allocator, IfcToken{
+                                tokens.push(IfcToken{
                                     kind: .Space,
                                     item_idx: item_idx,
                                     dom_node: item.dom_node,
@@ -1780,7 +1784,7 @@ fn ifc_tokenizeItems(
                         if (preserve_spaces) {
                             prev_was_collapsible_space = false;
                             const sp_w = measureCodepointAdvance(' ', style, is_mono);
-                            tokens.append(allocator, IfcToken{
+                            tokens.push(IfcToken{
                                 kind: .Tab,
                                 item_idx: item_idx,
                                 dom_node: item.dom_node,
@@ -1800,7 +1804,7 @@ fn ifc_tokenizeItems(
                             if (!prev_was_collapsible_space) {
                                 prev_was_collapsible_space = true;
                                 const sp_w = measureCodepointAdvance(' ', style, is_mono);
-                                tokens.append(allocator, IfcToken{
+                                tokens.push(IfcToken{
                                     kind: .Space,
                                     item_idx: item_idx,
                                     dom_node: item.dom_node,
@@ -1827,7 +1831,7 @@ fn ifc_tokenizeItems(
                         if (preserve_spaces) {
                             prev_was_collapsible_space = false;
                             const sp_w = measureCodepointAdvance(cp, style, is_mono);
-                            tokens.append(allocator, IfcToken{
+                            tokens.push(IfcToken{
                                 kind: .Space,
                                 item_idx: item_idx,
                                 dom_node: item.dom_node,
@@ -1847,7 +1851,7 @@ fn ifc_tokenizeItems(
                             if (!prev_was_collapsible_space) {
                                 prev_was_collapsible_space = true;
                                 const sp_w = measureCodepointAdvance(' ', style, is_mono);
-                                tokens.append(allocator, IfcToken{
+                                tokens.push(IfcToken{
                                     kind: .Space,
                                     item_idx: item_idx,
                                     dom_node: item.dom_node,
@@ -1926,7 +1930,7 @@ fn ifc_tokenizeItems(
                         }
                     }
 
-                    tokens.append(allocator, IfcToken{
+                    tokens.push(IfcToken{
                         kind: .Word,
                         item_idx: item_idx,
                         dom_node: item.dom_node,
@@ -2095,8 +2099,8 @@ fn ifc_emitLineSpanChromeAndClientRects(
     line: *LineBox,
     spans: []const InlineBoxSpan,
     active_spans: []const IfcActiveSpanTrack,
-    fragments: *std.ArrayListUnmanaged(InlineFragment),
-    client_rects: *std.ArrayListUnmanaged(InlineClientRect),
+    fragments: *ManagedVec<InlineFragment>,
+    client_rects: *ManagedVec<InlineClientRect>,
     root_metrics: ResolvedFontMetrics,
 )! {
     const line_y: f32 = line.y;
@@ -2153,7 +2157,7 @@ fn ifc_emitLineSpanChromeAndClientRects(
         const box_h: f32 = ifc_maxF32(0.0, fm.textBoxHeight() + sp.verticalBorderPadding());
 
         // Emit `InlineClientRect` for CSSOM View `getClientRects()`.
-        client_rects.append(allocator, InlineClientRect{
+        client_rects.push(InlineClientRect{
             dom_node: sp.dom_node,
             span_idx: track.span_idx,
             line_index: line.line_index,
@@ -2164,7 +2168,7 @@ fn ifc_emitLineSpanChromeAndClientRects(
 
         // Emit `InlineBoxChrome` fragment when the span has visual chrome or box decoration.
         if (sp.has_background_or_border || left_chrome > 0.0 || right_chrome > 0.0) {
-            fragments.append(allocator, InlineFragment{
+            fragments.push(InlineFragment{
                 kind: .InlineBoxChrome,
                 x: box_x,
                 y: box_top,
@@ -2236,8 +2240,7 @@ fn ifc_solveLineVerticalAlignment(
     }
 
     // Build per-line `LineInlineBoxState` table for all spans referenced on this line.
-    let states = std.ArrayListUnmanaged(LineInlineBoxState).empty;
-    defer states.deinit(allocator);
+    let states = ManagedVec<LineInlineBoxState>.init(allocator);
 
     for (frag of line_frags) {
         if (frag.kind == .InlineBoxChrome) continue;
@@ -2249,7 +2252,7 @@ fn ifc_solveLineVerticalAlignment(
             if (ifc_findStateIndex(states.items, cur) == IFC_NO_SPAN) {
                 const sp = spans[s_idx];
                 const fm = ifc_effectiveMetrics(cur, spans, root_metrics);
-                states.append(allocator, LineInlineBoxState{
+                states.push(LineInlineBoxState{
                     span_idx: cur,
                     parent_state_idx: IFC_NO_SPAN,
                     depth: ifc_computeSpanDepth(cur, spans),
@@ -2280,27 +2283,23 @@ fn ifc_solveLineVerticalAlignment(
     }
 
     // Allocate per-fragment anchor & relative offset scratch arrays.
-    let frag_anchors = std.ArrayListUnmanaged(LineVerticalAnchor).empty;
-    defer frag_anchors.deinit(allocator);
-    let frag_rel_offsets = std.ArrayListUnmanaged(f32).empty;
-    defer frag_rel_offsets.deinit(allocator);
-    let frag_bounds = std.ArrayListUnmanaged(InlineVerticalBounds).empty;
-    defer frag_bounds.deinit(allocator);
+    let frag_anchors = ManagedVec<LineVerticalAnchor>.init(allocator);
+    let frag_rel_offsets = ManagedVec<f32>.init(allocator);
+    let frag_bounds = ManagedVec<InlineVerticalBounds>.init(allocator);
 
     let fi: usize = 0;
     while (fi < line_frags.len) : (fi += 1) {
         const f = line_frags[fi];
-        frag_anchors.append(allocator, LineVerticalAnchor.root())?;
-        frag_rel_offsets.append(allocator, 0.0)?;
-        frag_bounds.append(allocator, InlineVerticalBounds.fromAscentDescent(f.ascent, f.descent))?;
+        frag_anchors.push(LineVerticalAnchor.root())?;
+        frag_rel_offsets.push(0.0)?;
+        frag_bounds.push(InlineVerticalBounds.fromAscentDescent(f.ascent, f.descent))?;
     }
 
     // Root strut always participates in standards-mode line box height (CSS2.1 §10.8.1).
     let has_root_bounds: bool = true;
     let root_bounds: InlineVerticalBounds = InlineVerticalBounds.fromStrut(root_metrics);
 
-    let root_pending = std.ArrayListUnmanaged(PendingLineAlignment).empty;
-    defer root_pending.deinit(allocator);
+    let root_pending = ManagedVec<PendingLineAlignment>.init(allocator);
 
     // Pass 1A: Place each fragment relative to its immediate parent span (or root) and
     // accumulate baseline-aligned vertical bounds; defer `top`/`bottom` fragments.
@@ -2328,7 +2327,7 @@ fn ifc_solveLineVerticalAlignment(
 
         if (va.isLineRelative()) {
             // Defer `top` / `bottom` atomic inline to pass 2.
-            root_pending.append(allocator, PendingLineAlignment{
+            root_pending.push(PendingLineAlignment{
                 member_kind: .Fragment,
                 member_index: @as(u32, @intCast(fi)),
                 bounds: b,
@@ -2388,7 +2387,7 @@ fn ifc_solveLineVerticalAlignment(
                 // Check if enclosed by an outer `top`/`bottom` span; otherwise defer to root.
                 const tb_target = ifc_nearestTopOrBottomTarget(states.items, p_state);
                 if (tb_target == IFC_NO_SPAN) {
-                    root_pending.append(allocator, PendingLineAlignment{
+                    root_pending.push(PendingLineAlignment{
                         member_kind: .SpanState,
                         member_index: @as(u32, @intCast(si)),
                         bounds: state_bounds,
@@ -2852,7 +2851,7 @@ fn ifc_applyLineClampTruncation(
     // Append synthetic ellipsis fragment at `cur_right`.
     if (ellipsis_w > 0.0) {
         const ell_x: f32 = ifc_minF32(cur_right, last_line.x + max_content_w);
-        result.fragments.append(allocator, InlineFragment{
+        result.fragments.push(InlineFragment{
             kind: .Text,
             x: ell_x,
             y: last_line.baseline_offset - root_metrics.line_ascent,
@@ -2925,8 +2924,7 @@ pub fn computeIfcIntrinsicWidths(
     }
 
     const root_metrics = resolveStrutMetrics(container_style);
-    let tokens = std.ArrayListUnmanaged(IfcToken).empty;
-    defer tokens.deinit(allocator);
+    let tokens = ManagedVec<IfcToken>.init(allocator);
     ifc_tokenizeItems(allocator, items, spans, container_style, root_metrics, &tokens)?;
 
     let out = IfcIntrinsicWidths{};
@@ -3370,7 +3368,7 @@ struct InlineOwnerCacheBucket {
 /// relayout reuse across Taffy size probes and repeated layout passes
 /// (1:1 port of `inline/numeric_reuse.rs::InlineNumericReuse` + `measurement.rs::InlineMeasurements`).
 pub struct InlineMeasurementCache {
-    buckets: std.ArrayListUnmanaged(InlineOwnerCacheBucket) = .empty,
+    buckets: ManagedVec<InlineOwnerCacheBucket> = ManagedVec<InlineOwnerCacheBucket>.init(std.heap.page_allocator),
     allocator: std.mem.Allocator = undefined,
     has_allocator: bool = false,
     retained_hits: usize = 0,
@@ -3392,7 +3390,7 @@ pub struct InlineMeasurementCache {
 
     fn deinit(*_) {
         if (!_.has_allocator) return;
-        _.buckets.deinit(_.allocator);
+        _.buckets.deinit();
         _.has_allocator = false;
     }
 
@@ -3507,7 +3505,7 @@ pub struct InlineMeasurementCache {
         if (existing := _.findBucketIndex(key.owner_box_id)) {
             bucket_idx = existing;
         } else {
-            _.buckets.append(_.allocator, InlineOwnerCacheBucket{
+            _.buckets.push(InlineOwnerCacheBucket{
                 owner_box_id: key.owner_box_id,
                 len: 0,
                 last_pass_gen: _.pass_generation,
@@ -3574,7 +3572,7 @@ pub struct InlineMeasurementCache {
 /// Helper to push an open span onto the current line's active-span tracking list.
 fn ifc_trackSpanOpenOnLine(
     allocator: std.mem.Allocator,
-    active_spans: *std.ArrayListUnmanaged(IfcActiveSpanTrack),
+    active_spans: *ManagedVec<IfcActiveSpanTrack>,
     span_idx: u32,
     dom_node: u32,
     opened_here: bool,
@@ -3587,7 +3585,7 @@ fn ifc_trackSpanOpenOnLine(
             return;
         }
     }
-    active_spans.append(allocator, IfcActiveSpanTrack{
+    active_spans.push(IfcActiveSpanTrack{
         span_idx: span_idx,
         dom_node: dom_node,
         opened_on_this_line: opened_here,
@@ -3599,7 +3597,7 @@ fn ifc_trackSpanOpenOnLine(
 }
 
 fn ifc_trackSpanCloseOnLine(
-    active_spans: *std.ArrayListUnmanaged(IfcActiveSpanTrack),
+    active_spans: *ManagedVec<IfcActiveSpanTrack>,
     span_idx: u32,
     end_x: f32,
 ) {
@@ -3614,7 +3612,7 @@ fn ifc_trackSpanCloseOnLine(
     }
 }
 
-fn ifc_popOpenSpanStack(stack: *std.ArrayListUnmanaged(u32), span_idx: u32) {
+fn ifc_popOpenSpanStack(stack: *ManagedVec<u32>, span_idx: u32) {
     if (stack.items.len == 0) return;
     let i: usize = stack.items.len;
     while (i > 0) {
@@ -3624,7 +3622,7 @@ fn ifc_popOpenSpanStack(stack: *std.ArrayListUnmanaged(u32), span_idx: u32) {
             while (j + 1 < stack.items.len) : (j += 1) {
                 stack.items[j] = stack.items[j + 1];
             }
-            stack.items.len -= 1;
+            stack.truncate(stack.items.len - 1);
             return;
         }
     }
@@ -3669,8 +3667,7 @@ pub fn layoutInlineFormattingContext(
     result.min_content_width = intrinsic.min_content;
     result.max_content_width = intrinsic.max_content;
 
-    let tokens = std.ArrayListUnmanaged(IfcToken).empty;
-    defer tokens.deinit(allocator);
+    let tokens = ManagedVec<IfcToken>.init(allocator);
     ifc_tokenizeItems(allocator, items, spans, container_style, root_metrics, &tokens)?;
 
     if (tokens.items.len == 0) {
@@ -3679,11 +3676,9 @@ pub fn layoutInlineFormattingContext(
 
     // Track currently open inline `<span>` stack across line boundaries so multi-line
     // spans emit middle-line and last-line `InlineClientRect` / `InlineBoxChrome` entries.
-    let open_span_stack = std.ArrayListUnmanaged(u32).empty;
-    defer open_span_stack.deinit(allocator);
+    let open_span_stack = ManagedVec<u32>.init(allocator);
 
-    let line_active_spans = std.ArrayListUnmanaged(IfcActiveSpanTrack).empty;
-    defer line_active_spans.deinit(allocator);
+    let line_active_spans = ManagedVec<IfcActiveSpanTrack>.init(allocator);
 
     const safe_avail_w: f32 = if (std.math.isFinite(available_width) && available_width >= 0.0)
         available_width
@@ -3697,7 +3692,7 @@ pub fn layoutInlineFormattingContext(
     while (tok_idx < tokens.items.len) {
         const line_idx: u32 = @as(u32, @intCast(result.lines.items.len));
         const first_frag_idx: u32 = @as(u32, @intCast(result.fragments.items.len));
-        line_active_spans.items.len = 0;
+        line_active_spans.clearRetainingCapacity();
 
         // Compute leading unbreakable token width for CSS2.1 §9.5 float-avoidance check.
         const lead_w: f32 = ifc_leadingUnbreakableWidth(tokens.items, tok_idx, spans, container_style);
@@ -3784,7 +3779,7 @@ pub fn layoutInlineFormattingContext(
                 {
                     break;
                 }
-                open_span_stack.append(allocator, tok.span_idx)?;
+                open_span_stack.push(tok.span_idx)?;
                 ifc_trackSpanOpenOnLine(allocator, &line_active_spans, tok.span_idx, tok.dom_node, true, pen_x)?;
                 pen_x += tok.width;
                 if (tok.width > 0.0) {
@@ -3821,7 +3816,7 @@ pub fn layoutInlineFormattingContext(
                 {
                     break;
                 }
-                result.fragments.append(allocator, InlineFragment{
+                result.fragments.push(InlineFragment{
                     kind: .Text,
                     x: pen_x,
                     y: cursor_y,
@@ -3861,7 +3856,7 @@ pub fn layoutInlineFormattingContext(
                 if (allows_wrap && line_has_content && (pen_x - slot_x) + tab_w > slot_w + IFC_FIT_TOLERANCE) {
                     break;
                 }
-                result.fragments.append(allocator, InlineFragment{
+                result.fragments.push(InlineFragment{
                     kind: .Text,
                     x: pen_x,
                     y: cursor_y,
@@ -3904,7 +3899,7 @@ pub fn layoutInlineFormattingContext(
             // If this is the very first word on a line and it still overflows, check
             // `overflow-wrap: break-word | anywhere` character-level fallback split.
             const frag_kind: InlineFragmentKind = if (tok.kind == .Atomic) .Atomic else .Text;
-            result.fragments.append(allocator, InlineFragment{
+            result.fragments.push(InlineFragment{
                 kind: frag_kind,
                 x: pen_x,
                 y: cursor_y,
@@ -3950,7 +3945,7 @@ pub fn layoutInlineFormattingContext(
             tok_idx += 1;
         }
 
-        result.lines.append(allocator, LineBox{
+        result.lines.push(LineBox{
             line_index: line_idx,
             x: slot_x,
             y: cursor_y,

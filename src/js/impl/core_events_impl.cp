@@ -110,10 +110,13 @@ fn lookupDomExceptionCode(name: []const u8): u16 {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_domexception_class_id)) {
         const data = unsafe { @as(*DomExceptionData, @ptrCast(ptr)) };
-        const alloc = std.heap.c_allocator;
-        if (data.name.len > 0) alloc.free(data.name);
-        if (data.message.len > 0) alloc.free(data.message);
-        alloc.destroy(data);
+        // QuickJS GC finalizer owns heap-allocated opaque DomExceptionData.
+        unsafe {
+            const alloc = std.heap.c_allocator;
+            if (data.name.len > 0) alloc.free(data.name);
+            if (data.message.len > 0) alloc.free(data.message);
+            alloc.destroy(data);
+        }
     }
 }
 
@@ -147,19 +150,25 @@ fn lookupDomExceptionCode(name: []const u8): u16 {
     }
     defer if (name_ptr != null) JS_FreeCString(ctx, name_ptr);
 
-    const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomExceptionData) catch return jsException();
-    const name_copy = alloc.alloc(u8, name_slice.len) catch {
-        alloc.destroy(data);
-        return jsException();
-    };
-    @memcpy(name_copy, name_slice);
-    const msg_copy = alloc.alloc(u8, msg_slice.len) catch {
-        alloc.free(name_copy);
-        alloc.destroy(data);
-        return jsException();
-    };
-    @memcpy(msg_copy, msg_slice);
+    // Allocate opaque DomExceptionData transferred to QuickJS GC finalizer.
+    let data: *DomExceptionData = undefined;
+    let name_copy: []u8 = undefined;
+    let msg_copy: []u8 = undefined;
+    unsafe {
+        const alloc = std.heap.c_allocator;
+        data = alloc.create(DomExceptionData) catch return jsException();
+        name_copy = alloc.alloc(u8, name_slice.len) catch {
+            alloc.destroy(data);
+            return jsException();
+        };
+        @memcpy(name_copy, name_slice);
+        msg_copy = alloc.alloc(u8, msg_slice.len) catch {
+            alloc.free(name_copy);
+            alloc.destroy(data);
+            return jsException();
+        };
+        @memcpy(msg_copy, msg_slice);
+    }
 
     data.* = DomExceptionData{
         name: name_copy,
@@ -173,9 +182,12 @@ fn lookupDomExceptionCode(name: []const u8): u16 {
 
     const obj = JS_NewObjectClass(ctx, g_domexception_class_id);
     if (jsIsUndefined(obj)) {
-        alloc.free(name_copy);
-        alloc.free(msg_copy);
-        alloc.destroy(data);
+        unsafe {
+            const alloc = std.heap.c_allocator;
+            alloc.free(name_copy);
+            alloc.free(msg_copy);
+            alloc.destroy(data);
+        }
         return jsException();
     }
     const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -328,10 +340,13 @@ pub fn registerNativeDomException(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = rt;
     if (ptr := JS_GetOpaque(val, g_quota_exceeded_error_class_id)) {
         const data = unsafe { @as(*DomExceptionData, @ptrCast(ptr)) };
-        const alloc = std.heap.c_allocator;
-        if (data.name.len > 0) alloc.free(data.name);
-        if (data.message.len > 0) alloc.free(data.message);
-        alloc.destroy(data);
+        // QuickJS GC finalizer owns heap-allocated opaque DomExceptionData.
+        unsafe {
+            const alloc = std.heap.c_allocator;
+            if (data.name.len > 0) alloc.free(data.name);
+            if (data.message.len > 0) alloc.free(data.message);
+            alloc.destroy(data);
+        }
     }
 }
 
@@ -378,19 +393,25 @@ pub fn registerNativeDomException(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     }
 
     const qee_name: []const u8 = "QuotaExceededError";
-    const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomExceptionData) catch return jsException();
-    const name_copy = alloc.alloc(u8, qee_name.len) catch {
-        alloc.destroy(data);
-        return jsException();
-    };
-    @memcpy(name_copy, qee_name);
-    const msg_copy = alloc.alloc(u8, msg_slice.len) catch {
-        alloc.free(name_copy);
-        alloc.destroy(data);
-        return jsException();
-    };
-    @memcpy(msg_copy, msg_slice);
+    // Allocate opaque DomExceptionData transferred to QuickJS GC finalizer.
+    let data: *DomExceptionData = undefined;
+    let name_copy: []u8 = undefined;
+    let msg_copy: []u8 = undefined;
+    unsafe {
+        const alloc = std.heap.c_allocator;
+        data = alloc.create(DomExceptionData) catch return jsException();
+        name_copy = alloc.alloc(u8, qee_name.len) catch {
+            alloc.destroy(data);
+            return jsException();
+        };
+        @memcpy(name_copy, qee_name);
+        msg_copy = alloc.alloc(u8, msg_slice.len) catch {
+            alloc.free(name_copy);
+            alloc.destroy(data);
+            return jsException();
+        };
+        @memcpy(msg_copy, msg_slice);
+    }
 
     data.* = DomExceptionData{
         name: name_copy,
@@ -404,9 +425,12 @@ pub fn registerNativeDomException(ctx: *JSContext, rt: *JSRuntime, global_obj: J
 
     const obj = JS_NewObjectClass(ctx, g_quota_exceeded_error_class_id);
     if (jsIsUndefined(obj)) {
-        alloc.free(name_copy);
-        alloc.free(msg_copy);
-        alloc.destroy(data);
+        unsafe {
+            const alloc = std.heap.c_allocator;
+            alloc.free(name_copy);
+            alloc.free(msg_copy);
+            alloc.destroy(data);
+        }
         return jsException();
     }
     const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };

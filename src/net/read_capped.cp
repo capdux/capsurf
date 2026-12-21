@@ -1,6 +1,8 @@
 // Migrated from vendor/kitesurf/packages/engine/src/read-capped.ts
 // CapSurf Streaming Byte Budget & In-Flight Resource Protection
 
+import { OwnedBytes } from "cap:col";
+
 pub const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_STYLESHEET_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_CONCURRENT_READ_BYTES: usize = 48 * 1024 * 1024;
@@ -288,13 +290,13 @@ pub struct ReadLease {
 pub struct CappedBuffer {
     data: []u8 = [],
     len: usize = 0,
-    allocator: (std.mem.Allocator)? = null,
+    owned: OwnedBytes? = null,
 
     static fn fromSlice(storage: []u8): CappedBuffer {
         return CappedBuffer{
             data: storage,
             len: 0,
-            allocator: null,
+            owned: null,
         };
     }
 
@@ -302,29 +304,37 @@ pub struct CappedBuffer {
         return CappedBuffer{
             data: [],
             len: 0,
-            allocator: allocator,
+            owned: OwnedBytes.init(allocator),
         };
     }
 
     fn deinit(*_) {
-        if (alloc := _.allocator) {
-            if (_.data.len > 0) {
-                alloc.free(_.data);
-                _.data = [];
-            }
+        if (*owned := _.owned) {
+            owned.deinit();
+            _.owned = null;
+            _.data = [];
         }
         _.len = 0;
     }
 
     fn getBytes(): []const u8 {
+        if (owned := _.owned) {
+            return owned.asSlice();
+        }
         return _.data[0.._.len];
     }
 
     fn capacity(): usize {
+        if (owned := _.owned) {
+            return owned.capacity();
+        }
         return _.data.len;
     }
 
     fn clear(*_) {
+        if (*owned := _.owned) {
+            owned.clearRetainingCapacity();
+        }
         _.len = 0;
     }
 
@@ -333,31 +343,14 @@ pub struct CappedBuffer {
         if (_.len + chunk.len > cap_limit) {
             return .CapExceeded;
         }
+        if (*owned := _.owned) {
+            owned.appendSlice(chunk) catch return .IoError;
+            _.data = owned.asMutSlice();
+            _.len = owned.length();
+            return .None;
+        }
         if (_.len + chunk.len > _.data.len) {
-            if (alloc := _.allocator) {
-                let new_cap = if (_.data.len == 0) 1024 else _.data.len * 2;
-                while (new_cap < _.len + chunk.len && new_cap < cap_limit) {
-                    new_cap *= 2;
-                }
-                if (new_cap > cap_limit) {
-                    new_cap = cap_limit;
-                }
-                if (_.len + chunk.len > new_cap) {
-                    return .CapExceeded;
-                }
-                const new_mem = alloc.alloc(u8, new_cap) catch {
-                    return .IoError;
-                };
-                if (_.len > 0) {
-                    @memcpy(new_mem[0.._.len], _.data[0.._.len]);
-                }
-                if (_.data.len > 0) {
-                    alloc.free(_.data);
-                }
-                _.data = new_mem;
-            } else {
-                return .CapExceeded;
-            }
+            return .CapExceeded;
         }
         @memcpy(_.data[_.len .. _.len + chunk.len], chunk);
         _.len += chunk.len;

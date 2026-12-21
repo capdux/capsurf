@@ -8,6 +8,7 @@
 // 5. Form control intrinsic metrics, placeholder resolution, password masking & selection mapping
 // 6. CSS Counter Styles Level 3 marker formatting and outside marker geometry
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { LayoutPoint, LayoutSize, LayoutRect, EdgeSizes } from "./layout_model.cp";
 
 // ============================================================================
@@ -160,26 +161,27 @@ fn ie_writeU32BE(out: []u8, offset: usize, value: u32) {
     out[offset + 3] = @as(u8, @truncate(value));
 }
 
-/// Appends a Unicode scalar value encoded as UTF-8 into an unmanaged byte buffer.
-fn ie_appendUtf8(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u32)! {
+/// Appends a Unicode scalar value encoded as UTF-8 into an `OwnedBytes` buffer.
+fn ie_appendUtf8(list: *OwnedBytes, alloc: std.mem.Allocator, cp: u32)! {
+    * = alloc;
     if (cp <= 0x7F) {
-        list.append(alloc, @as(u8, @truncate(cp)))?;
+        list.appendByte(@as(u8, @truncate(cp)))?;
     } else if (cp <= 0x7FF) {
-        list.append(alloc, @as(u8, @truncate(0xC0 | (cp >> 6))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | (cp & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0xC0 | (cp >> 6))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | (cp & 0x3F))))?;
     } else if (cp <= 0xFFFF) {
-        list.append(alloc, @as(u8, @truncate(0xE0 | (cp >> 12))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | (cp & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0xE0 | (cp >> 12))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | (cp & 0x3F))))?;
     } else if (cp <= 0x10FFFF) {
-        list.append(alloc, @as(u8, @truncate(0xF0 | (cp >> 18))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | ((cp >> 12) & 0x3F))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))))?;
-        list.append(alloc, @as(u8, @truncate(0x80 | (cp & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0xF0 | (cp >> 18))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | ((cp >> 12) & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))))?;
+        list.appendByte(@as(u8, @truncate(0x80 | (cp & 0x3F))))?;
     } else {
-        list.append(alloc, 0xEF)?;
-        list.append(alloc, 0xBF)?;
-        list.append(alloc, 0xBD)?;
+        list.appendByte(0xEF)?;
+        list.appendByte(0xBF)?;
+        list.appendByte(0xBD)?;
     }
 }
 
@@ -627,8 +629,8 @@ pub fn extractStandaloneTtcFace(
         return null;
     }
 
-    let records = std.ArrayListUnmanaged(SfntTableRecord).empty;
-    defer records.deinit(alloc);
+    let records = ManagedVec<SfntTableRecord>.init(alloc);
+    defer records.deinit();
 
     let r_idx: usize = 0;
     while (r_idx < @as(usize, raw_count)) : (r_idx += 1) {
@@ -647,7 +649,7 @@ pub fn extractStandaloneTtcFace(
         if (t_off + t_len > bytes.len) {
             return null;
         }
-        records.append(alloc, rec) catch return null;
+        records.push(rec) catch return null;
     }
     if (records.items.len == 0 || records.items.len > 4095) {
         return null;
@@ -667,12 +669,15 @@ pub fn extractStandaloneTtcFace(
     const count: u16 = @as(u16, @truncate(records.items.len));
     const search = computeSfntSearchParams(count);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
 
     const header_len: usize = @as(usize, 12) + records.items.len * 16;
-    out.resize(alloc, header_len) catch return null;
-    @memset(out.items, 0);
+    out.reserve(header_len) catch return null;
+    let hi: usize = 0;
+    while (hi < header_len) : (hi += 1) {
+        out.appendByte(0) catch return null;
+    }
 
     ie_writeU32BE(out.items, 0, sfnt_version);
     ie_writeU16BE(out.items, 4, count);
@@ -687,15 +692,14 @@ pub fn extractStandaloneTtcFace(
         const src_start: usize = @as(usize, rec.offset);
         const src_len: usize = @as(usize, rec.length);
         const dst_offset = out.items.len;
-        out.appendSlice(alloc, bytes[src_start .. src_start + src_len]) catch return null;
+        out.appendSlice(bytes[src_start .. src_start + src_len]) catch return null;
         const pad = (4 - (out.items.len % 4)) % 4;
         let p: usize = 0;
         while (p < pad) : (p += 1) {
-            out.append(alloc, 0) catch return null;
+            out.appendByte(0) catch return null;
         }
         if (rec.isHead()) {
             if (src_len < 12) {
-                out.deinit(alloc);
                 return null;
             }
             ie_writeU32BE(out.items, dst_offset + 8, 0);
@@ -713,12 +717,10 @@ pub fn extractStandaloneTtcFace(
         const adjustment = IE_SFNT_CHECKSUM_ADJUST -% computeSfntChecksum(out.items);
         ie_writeU32BE(out.items, head + 8, adjustment);
     } else {
-        out.deinit(alloc);
         return null;
     }
 
-    const owned = out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    const owned = out.toOwnedSlice() catch {
         return null;
     };
     return owned;
@@ -728,18 +730,18 @@ pub fn extractStandaloneTtcFace(
 /// CSS family aliases, and platform-local Full/PostScript name mappings.
 pub struct FontSourceRegistry {
     alloc: std.mem.Allocator;
-    faces: std.ArrayListUnmanaged(RegisteredFontFace) = std.ArrayListUnmanaged(RegisteredFontFace).empty;
-    aliases: std.ArrayListUnmanaged(FontAliasEntry) = std.ArrayListUnmanaged(FontAliasEntry).empty;
-    local_names: std.ArrayListUnmanaged(LocalFontNameEntry) = std.ArrayListUnmanaged(LocalFontNameEntry).empty;
+    faces: ManagedVec<RegisteredFontFace>;
+    aliases: ManagedVec<FontAliasEntry>;
+    local_names: ManagedVec<LocalFontNameEntry>;
     max_faces: usize = IE_DEFAULT_MAX_FACES;
 
     /// Initializes an empty `FontSourceRegistry` with default face capacity.
     static fn init(alloc: std.mem.Allocator): FontSourceRegistry {
         return FontSourceRegistry{
             alloc: alloc,
-            faces: std.ArrayListUnmanaged(RegisteredFontFace).empty,
-            aliases: std.ArrayListUnmanaged(FontAliasEntry).empty,
-            local_names: std.ArrayListUnmanaged(LocalFontNameEntry).empty,
+            faces: ManagedVec<RegisteredFontFace>.init(alloc),
+            aliases: ManagedVec<FontAliasEntry>.init(alloc),
+            local_names: ManagedVec<LocalFontNameEntry>.init(alloc),
             max_faces: IE_DEFAULT_MAX_FACES,
         };
     }
@@ -748,18 +750,18 @@ pub struct FontSourceRegistry {
     static fn initWithCapacity(alloc: std.mem.Allocator, max_faces: usize): FontSourceRegistry {
         return FontSourceRegistry{
             alloc: alloc,
-            faces: std.ArrayListUnmanaged(RegisteredFontFace).empty,
-            aliases: std.ArrayListUnmanaged(FontAliasEntry).empty,
-            local_names: std.ArrayListUnmanaged(LocalFontNameEntry).empty,
+            faces: ManagedVec<RegisteredFontFace>.init(alloc),
+            aliases: ManagedVec<FontAliasEntry>.init(alloc),
+            local_names: ManagedVec<LocalFontNameEntry>.init(alloc),
             max_faces: max_faces,
         };
     }
 
     /// Releases all backing storage owned by the registry.
     fn deinit(*_) {
-        _.faces.deinit(_.alloc);
-        _.aliases.deinit(_.alloc);
-        _.local_names.deinit(_.alloc);
+        _.faces.deinit();
+        _.aliases.deinit();
+        _.local_names.deinit();
     }
 
     /// Registers a font face with family name, weight, slope, and payload length.
@@ -811,7 +813,7 @@ pub struct FontSourceRegistry {
                 return .DuplicateFace;
             }
         }
-        _.faces.append(_.alloc, RegisteredFontFace{
+        _.faces.push(RegisteredFontFace{
             family: family,
             descriptor: descriptor,
             data_len: data_len,
@@ -847,7 +849,7 @@ pub struct FontSourceRegistry {
         face_index: u32,
         family_hash: u64,
     )! {
-        _.local_names.append(_.alloc, LocalFontNameEntry{
+        _.local_names.push(LocalFontNameEntry{
             full_name: full_name,
             postscript_name: postscript_name,
             face_index: face_index,
@@ -881,7 +883,7 @@ pub struct FontSourceRegistry {
                 return;
             }
         }
-        _.aliases.append(_.alloc, FontAliasEntry{
+        _.aliases.push(FontAliasEntry{
             alias: alias,
             alias_hash: alias_hash,
             target: target,
@@ -1168,7 +1170,7 @@ pub fn measureNumericRunFast(
 /// Bounded LRU cache for fast-path numeric text run widths.
 pub struct NumericReuseCache {
     alloc: std.mem.Allocator;
-    entries: std.ArrayListUnmanaged(NumericCacheEntry) = std.ArrayListUnmanaged(NumericCacheEntry).empty;
+    entries: ManagedVec<NumericCacheEntry>;
     max_entries: usize = IE_DEFAULT_NUMERIC_CACHE_CAP;
     hits: u64 = 0;
     misses: u64 = 0;
@@ -1178,7 +1180,7 @@ pub struct NumericReuseCache {
     static fn init(alloc: std.mem.Allocator): NumericReuseCache {
         return NumericReuseCache{
             alloc: alloc,
-            entries: std.ArrayListUnmanaged(NumericCacheEntry).empty,
+            entries: ManagedVec<NumericCacheEntry>.init(alloc),
             max_entries: IE_DEFAULT_NUMERIC_CACHE_CAP,
             hits: 0,
             misses: 0,
@@ -1191,7 +1193,7 @@ pub struct NumericReuseCache {
         const cap = if (max_entries == 0) 1 else max_entries;
         return NumericReuseCache{
             alloc: alloc,
-            entries: std.ArrayListUnmanaged(NumericCacheEntry).empty,
+            entries: ManagedVec<NumericCacheEntry>.init(alloc),
             max_entries: cap,
             hits: 0,
             misses: 0,
@@ -1201,7 +1203,7 @@ pub struct NumericReuseCache {
 
     /// Releases all backing memory owned by the cache.
     fn deinit(*_) {
-        _.entries.deinit(_.alloc);
+        _.entries.deinit();
     }
 
     /// Clears all cached entries without resetting lifetime hit/miss counters.
@@ -1246,7 +1248,7 @@ pub struct NumericReuseCache {
         _.misses += 1;
         const measured = measureNumericRunFast(text, metrics, letter_spacing);
         if (_.entries.items.len < _.max_entries) {
-            _.entries.append(_.alloc, NumericCacheEntry{
+            _.entries.push(NumericCacheEntry{
                 key: key,
                 width: measured,
                 last_used_tick: _.tick,
@@ -1455,21 +1457,21 @@ struct InlineMeasurementResultEntry {
 /// matching `inline/numeric_reuse/measurement.rs::InlineMeasurements`.
 pub struct InlineMeasurementLru {
     alloc: std.mem.Allocator;
-    entries: std.ArrayListUnmanaged(InlineMeasurementResultEntry) = std.ArrayListUnmanaged(InlineMeasurementResultEntry).empty;
+    entries: ManagedVec<InlineMeasurementResultEntry>;
     retained_hits: usize = 0;
 
     /// Initializes an empty `InlineMeasurementLru`.
     static fn init(alloc: std.mem.Allocator): InlineMeasurementLru {
         return InlineMeasurementLru{
             alloc: alloc,
-            entries: std.ArrayListUnmanaged(InlineMeasurementResultEntry).empty,
+            entries: ManagedVec<InlineMeasurementResultEntry>.init(alloc),
             retained_hits: 0,
         };
     }
 
     /// Releases all backing memory.
     fn deinit(*_) {
-        _.entries.deinit(_.alloc);
+        _.entries.deinit();
     }
 
     /// Returns true if any measurement entry exists for `owner_id`.
@@ -1523,7 +1525,7 @@ pub struct InlineMeasurementLru {
                 if (removed.restored) {
                     _.retained_hits += 1;
                 }
-                _.entries.append(_.alloc, removed) catch {};
+                _.entries.push(removed) catch {};
                 return removed.output;
             }
         }
@@ -1560,7 +1562,7 @@ pub struct InlineMeasurementLru {
                 * = _.entries.orderedRemove(evict);
             }
         }
-        _.entries.append(_.alloc, InlineMeasurementResultEntry{
+        _.entries.push(InlineMeasurementResultEntry{
             owner_id: owner_id,
             inputs: key,
             output: output,
@@ -2541,15 +2543,15 @@ pub fn formControlDefaultLabel(kind: FormInputKind): []const u8 {
 
 /// Masks a UTF-8 password value into Unicode bullets `•` (U+2022), one per codepoint.
 pub fn maskPasswordText(alloc: std.mem.Allocator, value: []const u8): []u8! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     const count = ie_countCodepoints(value);
-    out.ensureTotalCapacity(alloc, count * 3)?;
+    out.reserve(count * 3)?;
     let i: usize = 0;
     while (i < count) : (i += 1) {
         ie_appendUtf8(*out, alloc, 0x2022)?;
     }
-    return out.toOwnedSlice(alloc)?;
+    return out.toOwnedSlice()?;
 }
 
 /// Projects a UTF-16 text selection range through password bullet masking
@@ -2598,22 +2600,22 @@ pub fn resolveFormControlVisibleText(
         || kind == .Meter
         || kind == .Progress)
     {
-        return alloc.dupe(u8, "")?;
+        return OwnedBytes.fromSlice(alloc, "")?.toOwnedSlice()?;
     }
     if (kind == .Submit || kind == .Reset || kind == .File) {
         const chosen = if (value.len > 0) value else formControlDefaultLabel(kind);
-        return alloc.dupe(u8, chosen)?;
+        return OwnedBytes.fromSlice(alloc, chosen)?.toOwnedSlice()?;
     }
     if (kind == .Button) {
-        return alloc.dupe(u8, value)?;
+        return OwnedBytes.fromSlice(alloc, value)?.toOwnedSlice()?;
     }
     if (value.len > 0) {
-        return alloc.dupe(u8, value)?;
+        return OwnedBytes.fromSlice(alloc, value)?.toOwnedSlice()?;
     }
     if (formControlSupportsPlaceholder(kind) || kind == .Select) {
-        return alloc.dupe(u8, placeholder)?;
+        return OwnedBytes.fromSlice(alloc, placeholder)?.toOwnedSlice()?;
     }
-    return alloc.dupe(u8, "")?;
+    return OwnedBytes.fromSlice(alloc, "")?.toOwnedSlice()?;
 }
 
 // ============================================================================
@@ -2704,10 +2706,11 @@ pub struct ListCounterState {
 }
 
 /// Appends signed decimal digits of `value` into `out`.
-fn ie_appendSignedDecimal(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32)! {
+fn ie_appendSignedDecimal(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32)! {
+    * = alloc;
     let mag: u32 = 0;
     if (value < 0) {
-        out.append(alloc, '-')?;
+        out.appendByte('-')?;
         const wide: i64 = -@as(i64, value);
         mag = @as(u32, @intCast(wide));
     } else {
@@ -2729,22 +2732,22 @@ fn ie_appendSignedDecimal(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     let i: usize = len;
     while (i > 0) {
         i -= 1;
-        out.append(alloc, buf[i])?;
+        out.appendByte(buf[i])?;
     }
 }
 
 /// Appends CSS Counter Styles 3 `decimal-leading-zero` representation into `out`.
-fn ie_appendDecimalLeadingZero(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32)! {
+fn ie_appendDecimalLeadingZero(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32)! {
     if (value >= 0 && value <= 9) {
-        out.append(alloc, '0')?;
-        out.append(alloc, @as(u8, @intCast(value)) + '0')?;
+        out.appendByte('0')?;
+        out.appendByte(@as(u8, @intCast(value)) + '0')?;
         return;
     }
     if (value <= -1 && value >= -9) {
-        out.append(alloc, '-')?;
-        out.append(alloc, '0')?;
+        out.appendByte('-')?;
+        out.appendByte('0')?;
         const digit: u8 = @as(u8, @intCast(-value));
-        out.append(alloc, digit + '0')?;
+        out.appendByte(digit + '0')?;
         return;
     }
     ie_appendSignedDecimal(out, alloc, value)?;
@@ -2752,7 +2755,7 @@ fn ie_appendDecimalLeadingZero(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.
 
 /// Appends CSS Counter Styles 3 `lower-roman` or `upper-roman` (1..=3999),
 /// falling back to signed decimal outside the additive range.
-fn ie_appendRoman(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32, uppercase: bool)! {
+fn ie_appendRoman(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32, uppercase: bool)! {
     if (value < 1 || value > 3999) {
         ie_appendSignedDecimal(out, alloc, value)?;
         return;
@@ -2774,14 +2777,14 @@ fn ie_appendRoman(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, va
     while (i < 13) : (i += 1) {
         while (rem >= vals[i]) {
             const sym = if (uppercase) upper_syms[i] else lower_syms[i];
-            out.appendSlice(alloc, sym)?;
+            out.appendSlice(sym)?;
             rem -= vals[i];
         }
     }
 }
 
 /// Appends CSS Counter Styles 3 bijective base-26 alphabetic marker (`a..z`, `aa..`).
-fn ie_appendAlpha(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32, uppercase: bool)! {
+fn ie_appendAlpha(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32, uppercase: bool)! {
     if (value <= 0) {
         ie_appendSignedDecimal(out, alloc, value)?;
         return;
@@ -2799,12 +2802,12 @@ fn ie_appendAlpha(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, va
     let i: usize = len;
     while (i > 0) {
         i -= 1;
-        out.append(alloc, buf[i])?;
+        out.appendByte(buf[i])?;
     }
 }
 
 /// Appends CSS Counter Styles 3 `lower-greek` bijective base-24 marker (`α..ω`, skipping `ς`).
-fn ie_appendLowerGreek(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32)! {
+fn ie_appendLowerGreek(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32)! {
     if (value <= 0) {
         ie_appendSignedDecimal(out, alloc, value)?;
         return;
@@ -2834,7 +2837,7 @@ fn ie_appendLowerGreek(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocato
 }
 
 /// Appends CSS Counter Styles 3 `cjk-decimal` representation (`〇一二三四五六七八九`).
-fn ie_appendCjkDecimal(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, value: i32)! {
+fn ie_appendCjkDecimal(out: *OwnedBytes, alloc: std.mem.Allocator, value: i32)! {
     const cjk_digits: [10]u32 = [
         @as(u32, 0x3007), @as(u32, 0x4E00), @as(u32, 0x4E8C), @as(u32, 0x4E09),
         @as(u32, 0x56DB), @as(u32, 0x4E94), @as(u32, 0x516D), @as(u32, 0x4E03),
@@ -2842,7 +2845,7 @@ fn ie_appendCjkDecimal(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocato
     ];
     let mag: u32 = 0;
     if (value < 0) {
-        out.append(alloc, '-')?;
+        out.appendByte('-')?;
         const wide: i64 = -@as(i64, value);
         mag = @as(u32, @intCast(wide));
     } else {
@@ -2877,47 +2880,47 @@ pub fn formatCounterStyle(
     value: i32,
     suffix: bool,
 ): []u8! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
 
     if (style == .None) {
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
 
     if (style == .Disc) {
         ie_appendUtf8(*out, alloc, 0x2022)?;
         if (suffix) {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
     if (style == .Circle) {
         ie_appendUtf8(*out, alloc, 0x25E6)?;
         if (suffix) {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
     if (style == .Square) {
         ie_appendUtf8(*out, alloc, 0x25AA)?;
         if (suffix) {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
     if (style == .DisclosureOpen) {
         ie_appendUtf8(*out, alloc, 0x25BE)?;
         if (suffix) {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
     if (style == .DisclosureClosed) {
         ie_appendUtf8(*out, alloc, 0x25B8)?;
         if (suffix) {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
 
     if (style == .Decimal) {
@@ -2939,13 +2942,13 @@ pub fn formatCounterStyle(
         if (suffix) {
             ie_appendUtf8(*out, alloc, 0x3001)?;
         }
-        return out.toOwnedSlice(alloc)?;
+        return out.toOwnedSlice()?;
     }
 
     if (suffix) {
-        out.appendSlice(alloc, ". ")?;
+        out.appendSlice(". ")?;
     }
-    return out.toOwnedSlice(alloc)?;
+    return out.toOwnedSlice()?;
 }
 
 /// Computes the CSS `list-style-position: outside` marker box coordinates relative

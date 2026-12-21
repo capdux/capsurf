@@ -2,6 +2,7 @@
 // Adapter bridging CapSurf ComputedStyle (cascade.cp) <-> Stylo ComputedValues (cap:css/stylo)
 // and projecting MoliLayoutTree (taffy_driver.cp / layout_model.cp) back into per-NodeId geometry boxes.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import * as stylo from "cap:css/stylo";
 import { CssColor, CssUnit } from "cap:css";
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
@@ -939,43 +940,42 @@ fn ma_formatGridTracks(
     viewport_w: f32,
     viewport_h: f32,
 ): ([]u8)! {
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    errdefer buf.deinit(allocator);
+    let buf = OwnedBytes.init(allocator);
 
     let ti: usize = 0;
     while (ti < tracks.len) : (ti += 1) {
         if (ti > 0) {
-            buf.append(allocator, ' ')?;
+            buf.appendByte(' ')?;
         }
         const t = tracks[ti];
         if (t.is_auto || t.is_none || t.isIntrinsic()) {
             if (auto_as_fr) {
-                buf.appendSlice(allocator, "1fr")?;
+                buf.appendSlice("1fr")?;
             } else {
-                buf.appendSlice(allocator, "auto")?;
+                buf.appendSlice("auto")?;
             }
         } else if (!t.is_calc && t.length.unit == CssUnit.Percent) {
             const pct: f32 = @floatCast(t.length.value);
             if (std.math.isFinite(pct) && pct >= 0.0) {
                 let tmp: [48]u8 = [0; 48];
                 const s = std.fmt.bufPrint(&tmp, "{d}%", .{pct}) catch "auto";
-                buf.appendSlice(allocator, s)?;
+                buf.appendSlice(s)?;
             } else {
-                buf.appendSlice(allocator, if (auto_as_fr) "1fr" else "auto")?;
+                buf.appendSlice(if (auto_as_fr) "1fr" else "auto")?;
             }
         } else {
             const px = t.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
             if (std.math.isFinite(px) && px >= 0.0) {
                 let tmp: [48]u8 = [0; 48];
                 const s = std.fmt.bufPrint(&tmp, "{d}px", .{px}) catch "auto";
-                buf.appendSlice(allocator, s)?;
+                buf.appendSlice(s)?;
             } else {
-                buf.appendSlice(allocator, if (auto_as_fr) "1fr" else "auto")?;
+                buf.appendSlice(if (auto_as_fr) "1fr" else "auto")?;
             }
         }
     }
 
-    return buf.toOwnedSlice(allocator);
+    return buf.toOwnedSlice();
 }
 
 fn ma_sanitizeCoord(v: f32): f32 {
@@ -993,7 +993,7 @@ pub fn computeMoliProjectedBoxes(
     styles: []const ComputedStyle,
     viewport_w: f32,
     viewport_h: f32,
-): std.ArrayList(MoliProjectedBox)! {
+): ManagedVec<MoliProjectedBox>! {
     return computeMoliProjectedBoxesWithSticky(allocator, doc, styles, viewport_w, viewport_h, [], "");
 }
 
@@ -1005,23 +1005,29 @@ pub fn computeMoliProjectedBoxesWithSticky(
     viewport_h: f32,
     sticky_sb: []const u8,
     doc_url: []const u8,
-): std.ArrayList(MoliProjectedBox)! {
+): ManagedVec<MoliProjectedBox>! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 600.0;
 
-    let stylo_styles = allocator.alloc(stylo.ComputedValues, styles.len)?;
-    defer allocator.free(stylo_styles);
+    let stylo_styles_vec = ManagedVec<stylo.ComputedValues>.init(allocator);
+    stylo_styles_vec.reserve(styles.len)?;
+    stylo_styles_vec.len = styles.len;
+    stylo_styles_vec.items = if (styles.len == 0) stylo_styles_vec.buf[0..0] else stylo_styles_vec.buf[0..styles.len];
+    let stylo_styles = stylo_styles_vec.asMutSlice();
 
-    let grid_placements = allocator.alloc(MoliGridItemPlacement, styles.len)?;
-    defer allocator.free(grid_placements);
+    let grid_placements_vec = ManagedVec<MoliGridItemPlacement>.init(allocator);
+    grid_placements_vec.reserve(styles.len)?;
+    grid_placements_vec.len = styles.len;
+    grid_placements_vec.items = if (styles.len == 0) grid_placements_vec.buf[0..0] else grid_placements_vec.buf[0..styles.len];
+    let grid_placements = grid_placements_vec.asMutSlice();
 
-    let owned_grid_strs = std.ArrayListUnmanaged([]u8).empty;
+    let owned_grid_strs = ManagedVec<[]u8>.init(allocator);
     defer {
         let gi: usize = 0;
         while (gi < owned_grid_strs.items.len) : (gi += 1) {
-            allocator.free(owned_grid_strs.items[gi]);
+            // Frees owned slice returned by ma_formatGridTracks().
+            unsafe { allocator.free(owned_grid_strs.items[gi]); }
         }
-        owned_grid_strs.deinit(allocator);
     }
 
     let root_font_px: f32 = 16.0;
@@ -1060,8 +1066,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
         } else if (cs.grid_col_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_col_track_count), 16);
             const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, root_font_px, vp_vw, vp_vh)?;
-            errdefer allocator.free(col_s);
-            owned_grid_strs.append(allocator, col_s)?;
+            errdefer unsafe { allocator.free(col_s); }
+            owned_grid_strs.push(col_s)?;
             cv.grid_extra.grid_template_columns_raw = col_s;
         }
         if (cs.grid_template_rows_len > 0) {
@@ -1069,8 +1075,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
         } else if (cs.grid_row_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_row_track_count), 16);
             const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, root_font_px, vp_vw, vp_vh)?;
-            errdefer allocator.free(row_s);
-            owned_grid_strs.append(allocator, row_s)?;
+            errdefer unsafe { allocator.free(row_s); }
+            owned_grid_strs.push(row_s)?;
             cv.grid_extra.grid_template_rows_raw = row_s;
         }
         cv.grid_extra.grid_auto_flow = switch (cs.grid_auto_flow) {
@@ -1273,12 +1279,13 @@ pub fn computeMoliProjectedBoxesWithSticky(
         }
     }
 
-    let grid_tracks_out = allocator.alloc(MoliGridUsedTracks, styles.len)?;
-    defer allocator.free(grid_tracks_out);
+    let grid_tracks_vec = ManagedVec<MoliGridUsedTracks>.init(allocator);
+    grid_tracks_vec.reserve(styles.len)?;
     let gti: usize = 0;
-    while (gti < grid_tracks_out.len) : (gti += 1) {
-        grid_tracks_out[gti] = MoliGridUsedTracks{};
+    while (gti < styles.len) : (gti += 1) {
+        grid_tracks_vec.push(MoliGridUsedTracks{})?;
     }
+    let grid_tracks_out = grid_tracks_vec.asMutSlice();
 
     let moli_tree: MoliLayoutTree = computeMoliLayoutWithGridTracksAndSticky(
         allocator,
@@ -1294,22 +1301,27 @@ pub fn computeMoliProjectedBoxesWithSticky(
     defer moli_tree.deinit();
 
     const node_count = doc.nodeCount();
-    let out = std.ArrayList(MoliProjectedBox).empty;
-    errdefer out.deinit(allocator);
+    let out = ManagedVec<MoliProjectedBox>.init(allocator);
 
-    out.ensureTotalCapacity(allocator, node_count)?;
+    out.reserve(node_count)?;
     let ni: usize = 0;
     while (ni < node_count) : (ni += 1) {
-        out.append(allocator, MoliProjectedBox{
+        out.push(MoliProjectedBox{
             node_id: @intCast(ni),
         })?;
     }
 
     const box_count = moli_tree.boxes.items.len;
-    let acc_tx = allocator.alloc(f32, box_count)?;
-    defer allocator.free(acc_tx);
-    let acc_ty = allocator.alloc(f32, box_count)?;
-    defer allocator.free(acc_ty);
+    let acc_tx_vec = ManagedVec<f32>.init(allocator);
+    acc_tx_vec.reserve(box_count)?;
+    acc_tx_vec.len = box_count;
+    acc_tx_vec.items = if (box_count == 0) acc_tx_vec.buf[0..0] else acc_tx_vec.buf[0..box_count];
+    let acc_tx = acc_tx_vec.asMutSlice();
+    let acc_ty_vec = ManagedVec<f32>.init(allocator);
+    acc_ty_vec.reserve(box_count)?;
+    acc_ty_vec.len = box_count;
+    acc_ty_vec.items = if (box_count == 0) acc_ty_vec.buf[0..0] else acc_ty_vec.buf[0..box_count];
+    let acc_ty = acc_ty_vec.asMutSlice();
 
     let bi: usize = 0;
     while (bi < box_count) : (bi += 1) {

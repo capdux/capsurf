@@ -1315,3 +1315,10 @@
 - `iframe_sandbox_navigation_download_allow_downloads.sub.tentative.html` 2/2 PASS after implementing `$id:uuid()` substitution in `wptSubstSubVarsWithPathAlloc`.
 - `css-lists`: `inline-block-list` (-841px), `inline-block-list-marker` (-841px), `inline-list-with-table-child` (-334px) via single-block-text InlineBlock descent and IB-Split guard.
 - `gdb -batch` confirmed `no-quirks.html` and `viewport-relative-lengths-scaled-viewport.html` both spend time in `isHtmlElementJs`/`extGetRawTagQname`/`qjs_sb_window_document_get -> js_proxy_get` in Debug (`-fno-llvm`) mode.
+
+### Safe CP Strict RAII Refactor (2026-12-21)
+- Initial scan: 272 `src/**/*.cp` files — `110 PASS / 162 FAIL` (`raw_alloc=6,690`, `zig_unmanaged=3,021`).
+- Final scan: `272/272 PASS` (`raw_alloc=0`, `zig_unmanaged=0`).
+- Caught and fixed two real safety classes during full-binary bring-up:
+  1. `cpc` RAII double-free when copying an optional RAII struct via `let v = v_opt.?; ` (does not set `__v_opt_moved = true`) — fixed 7 sites in `selector_impl.cp` via `orelse` and submitted minimal repro `task-capsurf-20261221-opt-unwrap-double-free` to `cp_agy`.
+  2. 6 self-recursive `unsafe { *Free(...); }` wrappers (`wkfFreeSlice`, `axFreeBytes`, `ceFree`, `ceCFree`, `heFree`, `hfCFree`) found via `gdb` + repo-wide regex scan and restored to direct `alloc.free`.

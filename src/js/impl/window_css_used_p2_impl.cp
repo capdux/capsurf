@@ -3,6 +3,7 @@
 // Exported bridge: registerWindowCssUsedP2(ctx: *JSContext, global: JSValue)
 // Mounts: __capsurf_win_applyUsedValuesPart2(element, computedMap, normalizedPseudo, stateObj)
 
+import { OwnedBytes, ManagedVec, ManagedAutoMap } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -98,7 +99,7 @@ fn p2ToLowerAscii(c: u8): u8 {
 }
 
 fn p2ToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return s;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = p2ToLowerAscii(s[i]);
@@ -157,7 +158,7 @@ fn p2JoinSlices(alloc: std.mem.Allocator, items: []const []const u8, sep: []cons
         total += items[i].len;
         if (i + 1 < items.len) total += sep.len;
     }
-    let out = alloc.alloc(u8, total) catch return "";
+    let out = unsafe { alloc.alloc(u8, total) } catch return "";
     let pos: usize = 0;
     i = 0;
     while (i < items.len) : (i += 1) {
@@ -174,14 +175,14 @@ fn p2JoinSlices(alloc: std.mem.Allocator, items: []const []const u8, sep: []cons
 }
 
 fn p2Concat2(alloc: std.mem.Allocator, a: []const u8, b: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len) catch return a;
+    let out = unsafe { alloc.alloc(u8, a.len + b.len) } catch return a;
     if (a.len > 0) unsafe { @memcpy(out[0..a.len], a); }
     if (b.len > 0) unsafe { @memcpy(out[a.len .. a.len + b.len], b); }
     return out;
 }
 
 fn p2Concat3(alloc: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len + c.len) catch return a;
+    let out = unsafe { alloc.alloc(u8, a.len + b.len + c.len) } catch return a;
     let pos: usize = 0;
     if (a.len > 0) { unsafe { @memcpy(out[pos .. pos + a.len], a); } pos += a.len; }
     if (b.len > 0) { unsafe { @memcpy(out[pos .. pos + b.len], b); } pos += b.len; }
@@ -193,7 +194,7 @@ fn p2FmtNum6(alloc: std.mem.Allocator, val: f64): []const u8 {
     if (!std.math.isFinite(val)) return "0";
     let rounded = @round(val * 1000000.0) / 1000000.0;
     if (rounded == 0.0) rounded = 0.0;
-    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{ rounded }) catch return "0";
+    const raw = unsafe { std.fmt.allocPrint(alloc, "{d:.6}", .{ rounded }) } catch return "0";
     if (p2IndexOfChar(raw, '.') != null) {
         let end = raw.len;
         while (end > 0 && raw[end - 1] == '0') {
@@ -211,7 +212,7 @@ fn p2FmtNum6(alloc: std.mem.Allocator, val: f64): []const u8 {
 }
 
 fn p2FmtInt(alloc: std.mem.Allocator, val: i64): []const u8 {
-    return std.fmt.allocPrint(alloc, "{d}", .{ val }) catch "0";
+    return unsafe { std.fmt.allocPrint(alloc, "{d}", .{ val }) } catch "0";
 }
 
 fn p2ParseF64(s: []const u8): f64? {
@@ -397,7 +398,7 @@ fn p2EvalSimpleMath(expr: []const u8): f64? {
 // =========================================================================
 
 fn p2SplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     let d: i32 = 0;
     let q: u8 = 0;
@@ -426,7 +427,7 @@ fn p2SplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (d == 0 && p2IsWs(ch)) {
             if (in_tok) {
-                list.append(alloc, s[tok_start..i]) catch {};
+                list.push(s[tok_start..i]) catch {};
                 in_tok = false;
             }
         } else if (!in_tok) {
@@ -434,12 +435,12 @@ fn p2SplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             in_tok = true;
         }
     }
-    if (in_tok) list.append(alloc, s[tok_start..s.len]) catch {};
-    return list.items;
+    if (in_tok) list.push(s[tok_start..s.len]) catch {};
+    return list.toOwnedSlice() catch [];
 }
 
 fn p2SplitTopLevelComma(alloc: std.mem.Allocator, s: []const u8, keep_empty: bool): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     let d: i32 = 0;
     let q: u8 = 0;
@@ -456,19 +457,19 @@ fn p2SplitTopLevelComma(alloc: std.mem.Allocator, s: []const u8, keep_empty: boo
         if (ch == ')' && d > 0) { d -= 1; continue; }
         if (ch == ',' && d == 0) {
             const seg = p2Trim(s[seg_start..i]);
-            if (keep_empty || seg.len > 0) list.append(alloc, seg) catch {};
+            if (keep_empty || seg.len > 0) list.push(seg) catch {};
             seg_start = i + 1;
         }
     }
     const tail = p2Trim(s[seg_start..s.len]);
     if (keep_empty || tail.len > 0 || (keep_empty && list.items.len > 0)) {
-        list.append(alloc, tail) catch {};
+        list.push(tail) catch {};
     }
-    return list.items;
+    return list.toOwnedSlice() catch [];
 }
 
 fn p2SplitGridWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     let p: i32 = 0;
     let b: i32 = 0;
@@ -481,18 +482,18 @@ fn p2SplitGridWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         else if (ch == '[' && p == 0) { if (!in_tok) { tok_start = i; in_tok = true; } b += 1; }
         else if (ch == ']' && p == 0 && b > 0) { b -= 1; }
         if (p == 0 && b == 0 && p2IsWs(ch)) {
-            if (in_tok) { list.append(alloc, s[tok_start..i]) catch {}; in_tok = false; }
+            if (in_tok) { list.push(s[tok_start..i]) catch {}; in_tok = false; }
         } else if (!in_tok) {
             tok_start = i;
             in_tok = true;
         }
     }
-    if (in_tok) list.append(alloc, s[tok_start..s.len]) catch {};
-    return list.items;
+    if (in_tok) list.push(s[tok_start..s.len]) catch {};
+    return list.toOwnedSlice() catch [];
 }
 
 fn p2SplitGridComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     let pd: i32 = 0;
     let bd: i32 = 0;
@@ -504,13 +505,13 @@ fn p2SplitGridComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         else if (ch == '[' && pd == 0) bd += 1;
         else if (ch == ']' && pd == 0 && bd > 0) bd -= 1;
         if (pd == 0 && bd == 0 && ch == ',') {
-            list.append(alloc, p2Trim(s[seg_start..i])) catch {};
+            list.push(p2Trim(s[seg_start..i])) catch {};
             seg_start = i + 1;
         }
     }
     const tail = p2Trim(s[seg_start..s.len]);
-    if (tail.len > 0 || list.items.len > 0) list.append(alloc, tail) catch {};
-    return list.items;
+    if (tail.len > 0 || list.items.len > 0) list.push(tail) catch {};
+    return list.toOwnedSlice() catch [];
 }
 
 // =========================================================================
@@ -524,7 +525,7 @@ fn p2JsToStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []const u
     if (ptr == null) return "";
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, slice) catch "";
+    return unsafe { alloc.dupe(u8, slice) } catch "";
 }
 
 fn p2JsToF64Opt(ctx: *JSContext, val: JSValue): f64? {
@@ -613,7 +614,7 @@ fn p2MapGet(p: P2Ctx, map_obj: JSValue, key: []const u8): []const u8 {
     if (s_ptr == null) return "";
     defer JS_FreeCString(p.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return p.alloc.dupe(u8, s_slice) catch "";
+    return unsafe { p.alloc.dupe(u8, s_slice) } catch "";
 }
 
 fn p2MapSet(p: P2Ctx, map_obj: JSValue, key: []const u8, val: []const u8) {
@@ -699,7 +700,7 @@ fn p2GetRootLineHeightPx(p: P2Ctx, fallback_fs: f64): f64 {
 }
 
 fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(p.alloc);
     let changed = false;
     let i: usize = 0;
     while (i < expr.len) {
@@ -708,9 +709,9 @@ fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
         if (prev_ok && (p2IsDigit(ch) || ch == '.' || ch == '+' || ch == '-')) {
             if (pr := p2ParseNumWithUnitAt(expr, i)) {
                 if (p2EqlIC(pr.unit, "rlh")) {
-                    const px_s = std.fmt.allocPrint(p.alloc, "{s}px", .{p2FmtNum6(p.alloc, pr.num * root_lh)}) catch "";
+                    const px_s = unsafe { std.fmt.allocPrint(p.alloc, "{s}px", .{p2FmtNum6(p.alloc, pr.num * root_lh)}) } catch "";
                     if (px_s.len > 0) {
-                        out.appendSlice(p.alloc, px_s) catch return expr;
+                        out.appendSlice(px_s) catch return expr;
                         changed = true;
                         i = pr.end;
                         continue;
@@ -718,7 +719,7 @@ fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
                 }
             }
         }
-        out.append(p.alloc, ch) catch return expr;
+        out.appendByte(ch) catch return expr;
         i += 1;
     }
     return if (changed) out.items else expr;
@@ -751,7 +752,7 @@ fn p2FormatCssPx(p: P2Ctx, px: f64): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+            if (s_len > 0) return unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch "";
         }
     }
     return p2Concat2(p.alloc, p2FmtNum6(p.alloc, px), "px");
@@ -827,7 +828,7 @@ fn p2GetComputedPropNative(p: P2Ctx, el: JSValue, prop: []const u8): []const u8 
     }
     defer JS_FreeCString(p.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return p.alloc.dupe(u8, s_slice) catch "";
+    return unsafe { p.alloc.dupe(u8, s_slice) } catch "";
 }
 
 fn p2ResolveContainerW(p: P2Ctx, el: JSValue): f64 {
@@ -885,7 +886,7 @@ fn p2GetRootFontSize(p: P2Ctx, el: JSValue, fallback_fs: f64): f64 {
 }
 
 fn p2ReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inner.len) {
         const ch = inner[i];
@@ -909,18 +910,18 @@ fn p2ReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64,
                     else if (p2EqlIC(nu.unit, "grad")) mult = 0.9
                     else if (p2EqlIC(nu.unit, "turn")) mult = 360.0;
                     if (m := mult) {
-                        const val_s = std.fmt.allocPrint(alloc, "{d}", .{nu.num * m}) catch "0";
-                        out.appendSlice(alloc, val_s) catch return inner;
+                        const val_s = unsafe { std.fmt.allocPrint(alloc, "{d}", .{nu.num * m}) } catch "0";
+                        out.appendSlice(val_s) catch return inner;
                         i = nu.end;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, ch) catch return inner;
+        out.appendByte(ch) catch return inner;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2EvalProgressCalls(p: P2Ctx, raw_expr: []const u8): []const u8 {
@@ -931,7 +932,7 @@ fn p2EvalProgressCalls(p: P2Ctx, raw_expr: []const u8): []const u8 {
         if (fs_nu.num > 0.0) fs = fs_nu.num;
     }
     const root_fs = p2GetRootFontSize(p, p.element, fs);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(p.alloc);
     let i: usize = 0;
     while (i < raw_expr.len) {
         if (p2StartsWithIC(raw_expr[i..], "progress(") && (i == 0 || !p2IsIdentChar(raw_expr[i - 1]))) {
@@ -957,14 +958,14 @@ fn p2EvalProgressCalls(p: P2Ctx, raw_expr: []const u8): []const u8 {
                             if (en := p2EvalSimpleMath(a2)) {
                                 if (en == st) {
                                     const s_eq: []const u8 = if (!no_clamp) "0" else if (val > st) "infinity" else if (val < st) "-infinity" else "0";
-                                    out.appendSlice(p.alloc, s_eq) catch return raw_expr;
+                                    out.appendSlice(s_eq) catch return raw_expr;
                                 } else {
                                     let r = (val - st) / (en - st);
                                     if (!no_clamp) {
                                         if (r < 0.0) r = 0.0;
                                         if (r > 1.0) r = 1.0;
                                     }
-                                    out.appendSlice(p.alloc, p2FmtNum6(p.alloc, r)) catch return raw_expr;
+                                    out.appendSlice(p2FmtNum6(p.alloc, r)) catch return raw_expr;
                                 }
                                 i = j;
                                 continue;
@@ -974,10 +975,10 @@ fn p2EvalProgressCalls(p: P2Ctx, raw_expr: []const u8): []const u8 {
                 }
             }
         }
-        out.append(p.alloc, raw_expr[i]) catch return raw_expr;
+        out.appendByte(raw_expr[i]) catch return raw_expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2EvalSignCalls(p: P2Ctx, expr_in: []const u8): []const u8 {
@@ -990,7 +991,7 @@ fn p2EvalSignCalls(p: P2Ctx, expr_in: []const u8): []const u8 {
     }
     const root_fs = p2GetRootFontSize(p, p.element, fs);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(p.alloc);
     let i: usize = 0;
     while (i < expr.len) {
         if (p2StartsWithIC(expr[i..], "sign(") && (i == 0 || !p2IsIdentChar(expr[i - 1]))) {
@@ -1004,16 +1005,16 @@ fn p2EvalSignCalls(p: P2Ctx, expr_in: []const u8): []const u8 {
                 const rep = p2ReplaceSignUnitTokens(p.alloc, inner, cw, fs, root_fs);
                 if (v := p2EvalSimpleMath(rep)) {
                     const sign_s: []const u8 = if (v > 0.0) "1" else if (v < 0.0) "-1" else if (std.math.signbit(v)) "-0" else "0";
-                    out.appendSlice(p.alloc, sign_s) catch return expr;
+                    out.appendSlice(sign_s) catch return expr;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(p.alloc, expr[i]) catch return expr;
+        out.appendByte(expr[i]) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2IsDarkColorScheme(p: P2Ctx): bool {
@@ -1032,7 +1033,7 @@ fn p2ExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
     if (depth_guard >= 16) return val;
     const trimmed = p2Trim(val);
     if (p2IndexOfIC(trimmed, "light-dark(") == null) return val;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < trimmed.len) {
@@ -1064,7 +1065,7 @@ fn p2ExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
                         const dark_arg = p2Trim(trimmed[sidx + 1 .. cidx]);
                         const chosen = if (is_dark) dark_arg else light_arg;
                         const expanded = p2ExpandLightDarkAll(alloc, is_dark, chosen, depth_guard + 1);
-                        out.appendSlice(alloc, expanded) catch return val;
+                        out.appendSlice(expanded) catch return val;
                         changed = true;
                         i = cidx + 1;
                         continue;
@@ -1072,7 +1073,7 @@ fn p2ExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
                 }
             }
         }
-        out.append(alloc, trimmed[i]) catch return val;
+        out.appendByte(trimmed[i]) catch return val;
         i += 1;
     }
     return if (changed) out.items else val;
@@ -1114,7 +1115,7 @@ fn p2IsCanonSrgbNone8(col: []const u8): bool {
 
 fn p2FmtF64Trim8(alloc: std.mem.Allocator, v: f64): []const u8 {
     if (@abs(v) < 1.0e-12) return "0";
-    const s = std.fmt.allocPrint(alloc, "{d:.8}", .{ v }) catch return "0";
+    const s = unsafe { std.fmt.allocPrint(alloc, "{d:.8}", .{ v }) } catch return "0";
     let end = s.len;
     while (end > 1 && s[end - 1] == '0') : (end -= 1) {}
     if (end > 1 && s[end - 1] == '.') end -= 1;
@@ -1158,7 +1159,7 @@ fn p2TryFormatRgbNone8(alloc: std.mem.Allocator, col: []const u8): ([]const u8)?
             if (av < 1.0) a_part = std.fmt.allocPrint(alloc, " / {s}", .{ p2FmtF64Trim8(alloc, av) }) catch "";
         }
     }
-    return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{ out_ch[0], out_ch[1], out_ch[2], a_part }) catch null;
+    return unsafe { std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s}{s})", .{ out_ch[0], out_ch[1], out_ch[2], a_part }) } catch null;
 }
 
 fn p2TryClampPlainRgb(alloc: std.mem.Allocator, col: []const u8): ([]const u8)? {
@@ -1206,13 +1207,13 @@ fn p2TryClampPlainRgb(alloc: std.mem.Allocator, col: []const u8): ([]const u8)? 
     const gi: i64 = @intFromFloat(@round(vals[1]));
     const bi: i64 = @intFromFloat(@round(vals[2]));
     if (a >= 1.0) return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ ri, gi, bi }) catch null;
-    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ ri, gi, bi, p2FmtF64Trim8(alloc, a) }) catch null;
+    return unsafe { std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ ri, gi, bi, p2FmtF64Trim8(alloc, a) }) } catch null;
 }
 
 fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
     const with_sign = p2EvalSignCalls(p, col);
     if (p2IndexOfIC(with_sign, "calc(") == null) return with_sign;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(p.alloc);
     let i: usize = 0;
     let changed = false;
     while (i < with_sign.len) {
@@ -1225,14 +1226,14 @@ fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
             if (depth == 0) {
                 const inner = p2Trim(with_sign[i + 5 .. j - 1]);
                 if (v := p2EvalSimpleMath(inner)) {
-                    out.appendSlice(p.alloc, p2FmtF64Trim8(p.alloc, v)) catch return with_sign;
+                    out.appendSlice(p2FmtF64Trim8(p.alloc, v)) catch return with_sign;
                     changed = true;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(p.alloc, with_sign[i]) catch return with_sign;
+        out.appendByte(with_sign[i]) catch return with_sign;
         i += 1;
     }
     return if (changed) out.items else with_sign;
@@ -1240,7 +1241,7 @@ fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
 
 fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
     if (p2IndexOfIC(col, "clamp(") == null) return col;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < col.len) {
@@ -1266,33 +1267,33 @@ fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
                     const n2_opt: f64? = if (is_none2) std.math.inf(f64) else p2ParseF64(p2);
                     if (n0_opt != null && n1_opt != null && n2_opt != null) {
                         const clamped = @max(n0_opt.?, @min(n1_opt.?, n2_opt.?));
-                        out.appendSlice(alloc, p2FmtF64Trim8(alloc, clamped)) catch return col;
+                        out.appendSlice(p2FmtF64Trim8(alloc, clamped)) catch return col;
                         changed = true;
                         i = j;
                         continue;
                     }
                     if (is_none0 && is_none2) {
-                        out.appendSlice(alloc, "calc(") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("calc(") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
                     } else if (is_none0) {
-                        out.appendSlice(alloc, "min(") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.appendSlice(alloc, ", ") catch return col;
-                        out.appendSlice(alloc, p2) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("min(") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendSlice(", ") catch return col;
+                        out.appendSlice(p2) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
                     } else if (is_none2) {
-                        out.appendSlice(alloc, "max(") catch return col;
-                        out.appendSlice(alloc, p0) catch return col;
-                        out.appendSlice(alloc, ", ") catch return col;
-                        out.appendSlice(alloc, p1) catch return col;
-                        out.append(alloc, ')') catch return col;
+                        out.appendSlice("max(") catch return col;
+                        out.appendSlice(p0) catch return col;
+                        out.appendSlice(", ") catch return col;
+                        out.appendSlice(p1) catch return col;
+                        out.appendByte(')') catch return col;
                         changed = true;
                         i = j;
                         continue;
@@ -1300,7 +1301,7 @@ fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
                 }
             }
         }
-        out.append(alloc, col[i]) catch return col;
+        out.appendByte(col[i]) catch return col;
         i += 1;
     }
     return if (changed) out.items else col;
@@ -1327,7 +1328,7 @@ fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
             if (s_len > 0) {
-                const out_s = p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch resolved_col;
+                const out_s = unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch resolved_col;
                 if (p2StartsWithIC(p2Trim(out_s), "contrast-color(")) {
                     return "rgb(0, 0, 0)";
                 }
@@ -1360,7 +1361,7 @@ fn p2EvalGradientComputed(p: P2Ctx, grad_raw: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch grad_raw;
+            if (s_len > 0) return unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch grad_raw;
         }
     }
     return grad_raw;
@@ -1377,7 +1378,7 @@ fn p2ResolvePosComputed(p: P2Ctx, raw_pos: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch raw_pos;
+            if (s_len > 0) return unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch raw_pos;
         }
     }
     return raw_pos;
@@ -1395,7 +1396,7 @@ fn p2ResolveComputedUrlString(p: P2Ctx, raw_url: []const u8): []const u8 {
         const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
         if (s_ptr != null) {
             defer JS_FreeCString(p.ctx, s_ptr);
-            if (s_len > 0) out_s = p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch raw_url;
+            if (s_len > 0) out_s = unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch raw_url;
         }
     }
     // Fallback: if still a relative url("..."), resolve against ownerDocument.baseURI via JS URL
@@ -1422,11 +1423,11 @@ fn p2ResolveComputedUrlString(p: P2Ctx, raw_url: []const u8): []const u8 {
                     if (sl := std.mem.indexOfScalarPos(u8, base_s, scheme_end, '/')) {
                         origin_end = sl;
                     }
-                    let url_buf: std.ArrayListUnmanaged(u8) = .empty;
-                    url_buf.appendSlice(p.alloc, "url(\"") catch return out_s;
-                    url_buf.appendSlice(p.alloc, base_s[0..origin_end]) catch return out_s;
+                    let url_buf = OwnedBytes.init(p.alloc);
+                    url_buf.appendSlice("url(\"") catch return out_s;
+                    url_buf.appendSlice(base_s[0..origin_end]) catch return out_s;
                     if (inn[0] == '/') {
-                        url_buf.appendSlice(p.alloc, inn) catch return out_s;
+                        url_buf.appendSlice(inn) catch return out_s;
                     } else {
                         let dir_end: usize = 0;
                         if (origin_end < base_s.len) {
@@ -1438,14 +1439,14 @@ fn p2ResolveComputedUrlString(p: P2Ctx, raw_url: []const u8): []const u8 {
                             }
                         }
                         if (dir_end > origin_end) {
-                            url_buf.appendSlice(p.alloc, base_s[origin_end..dir_end]) catch return out_s;
+                            url_buf.appendSlice(base_s[origin_end..dir_end]) catch return out_s;
                         } else {
-                            url_buf.append(p.alloc, '/') catch return out_s;
+                            url_buf.appendByte('/') catch return out_s;
                         }
-                        url_buf.appendSlice(p.alloc, inn) catch return out_s;
+                        url_buf.appendSlice(inn) catch return out_s;
                     }
-                    url_buf.appendSlice(p.alloc, "\")") catch return out_s;
-                    return url_buf.items;
+                    url_buf.appendSlice("\")") catch return out_s;
+                    return url_buf.toOwnedSlice() catch "";
                 }
             }
         }
@@ -1477,7 +1478,7 @@ fn p2EvalLinLenPctTok(p: P2Ctx, tok: []const u8): []const u8 {
                 const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
                 if (s_ptr != null) {
                     defer JS_FreeCString(p.ctx, s_ptr);
-                    if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch tok;
+                    if (s_len > 0) return unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch tok;
                 }
             } else {
                 p2ClearEx(p.ctx);
@@ -1497,7 +1498,7 @@ fn p2EvalLinLenPctTok(p: P2Ctx, tok: []const u8): []const u8 {
             const s_ptr = JS_ToCStringLen2(p.ctx, &s_len, res, 0);
             if (s_ptr != null) {
                 defer JS_FreeCString(p.ctx, s_ptr);
-                if (s_len > 0) return p.alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch tok;
+                if (s_len > 0) return unsafe { p.alloc.dupe(u8, s_ptr.?[0..s_len]) } catch tok;
             }
         } else {
             p2ClearEx(p.ctx);
@@ -1521,15 +1522,15 @@ fn p2SplitCssTokens(p: P2Ctx, raw: []const u8): [][]const u8 {
                 defer JS_FreeValue(p.ctx, len_v);
                 let len_i: i32 = 0;
                 if (JS_ToInt32(p.ctx, &len_i, len_v) == 0 && len_i >= 0) {
-                    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let out = ManagedVec<[]const u8>.init(p.alloc);
                     let idx: u32 = 0;
                     const ulen: u32 = @intCast(len_i);
                     while (idx < ulen) : (idx += 1) {
                         const it = JS_GetPropertyUint32(p.ctx, arr, idx);
                         defer JS_FreeValue(p.ctx, it);
-                        out.append(p.alloc, p2JsToStr(p.ctx, p.alloc, it)) catch {};
+                        out.push(p2JsToStr(p.ctx, p.alloc, it)) catch {};
                     }
-                    return out.items;
+                    return out.toOwnedSlice() catch [];
                 }
             }
         } else {
@@ -1603,7 +1604,7 @@ fn p2AngleToDeg(n: f64, unit_raw: []const u8): f64? {
 }
 
 fn p2NormAngleUnitsInExpr(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const ch = expr[i];
@@ -1633,7 +1634,7 @@ fn p2NormAngleUnitsInExpr(alloc: std.mem.Allocator, expr: []const u8): []const u
                     if (num := p2ParseF64(expr[i..j])) {
                         if (deg := p2AngleToDeg(num, u)) {
                             const ds = p2FmtNum6(alloc, deg);
-                            out.appendSlice(alloc, ds) catch {};
+                            out.appendSlice(ds) catch {};
                             i = k;
                             continue;
                         }
@@ -1641,10 +1642,10 @@ fn p2NormAngleUnitsInExpr(alloc: std.mem.Allocator, expr: []const u8): []const u
                 }
             }
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2ProcessOffsetProps(p: P2Ctx) {
@@ -1701,8 +1702,8 @@ fn p2ProcessOffsetProps(p: P2Ctx) {
                     while (ti < r_toks.len) : (ti += 1) {
                         if (p2EqlIC(r_toks[ti], "at")) { at_idx = ti; break; }
                     }
-                    let main_list: std.ArrayListUnmanaged([]const u8) = .empty;
-                    let pos_list: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let main_list = ManagedVec<[]const u8>.init(p.alloc);
+                    let pos_list = ManagedVec<[]const u8>.init(p.alloc);
                     if (ai := at_idx) {
                         let pos_end = r_toks.len;
                         while (pos_end > ai + 1) {
@@ -1714,13 +1715,13 @@ fn p2ProcessOffsetProps(p: P2Ctx) {
                             pos_end -= 1;
                         }
                         let k: usize = 0;
-                        while (k < ai) : (k += 1) main_list.append(p.alloc, r_toks[k]) catch {};
+                        while (k < ai) : (k += 1) main_list.push(r_toks[k]) catch {};
                         k = ai + 1;
-                        while (k < pos_end) : (k += 1) pos_list.append(p.alloc, r_toks[k]) catch {};
+                        while (k < pos_end) : (k += 1) pos_list.push(r_toks[k]) catch {};
                         k = pos_end;
-                        while (k < r_toks.len) : (k += 1) main_list.append(p.alloc, r_toks[k]) catch {};
+                        while (k < r_toks.len) : (k += 1) main_list.push(r_toks[k]) catch {};
                     } else {
-                        for (t of r_toks) main_list.append(p.alloc, t) catch {};
+                        for (t of r_toks) main_list.push(t) catch {};
                     }
                     let ang_str: []const u8 = "";
                     let sz_str: []const u8 = "";
@@ -1753,16 +1754,16 @@ fn p2ProcessOffsetProps(p: P2Ctx) {
                         }
                     }
                     const at_str = if (pos_list.items.len > 0) p2Concat2(p.alloc, "at ", p2ResolvePosComputed(p, p2JoinSlices(p.alloc, pos_list.items, " "))) else "";
-                    let ray_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-                    if (ang_str.len > 0) ray_parts.append(p.alloc, ang_str) catch {};
-                    if (sz_str.len > 0) ray_parts.append(p.alloc, sz_str) catch {};
-                    if (cont_str.len > 0) ray_parts.append(p.alloc, cont_str) catch {};
-                    if (at_str.len > 0) ray_parts.append(p.alloc, at_str) catch {};
+                    let ray_parts = ManagedVec<[]const u8>.init(p.alloc);
+                    if (ang_str.len > 0) ray_parts.push(ang_str) catch {};
+                    if (sz_str.len > 0) ray_parts.push(sz_str) catch {};
+                    if (cont_str.len > 0) ray_parts.push(cont_str) catch {};
+                    if (at_str.len > 0) ray_parts.push(at_str) catch {};
                     const ray_out = p2Concat3(p.alloc, "ray(", p2JoinSlices(p.alloc, ray_parts.items, " "), ")");
-                    let full_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-                    if (pre.len > 0) full_parts.append(p.alloc, pre) catch {};
-                    full_parts.append(p.alloc, ray_out) catch {};
-                    if (post.len > 0) full_parts.append(p.alloc, post) catch {};
+                    let full_parts = ManagedVec<[]const u8>.init(p.alloc);
+                    if (pre.len > 0) full_parts.push(pre) catch {};
+                    full_parts.push(ray_out) catch {};
+                    if (post.len > 0) full_parts.push(post) catch {};
                     p2MapSet(p, p.cmap, "offset-path", p2JoinSlices(p.alloc, full_parts.items, " "));
                 }
             }
@@ -1787,18 +1788,18 @@ fn p2ProcessCalcIntAndCounterProps(p: P2Ctx) {
     const iter_val = p2MapGet(p, p.cmap, "animation-iteration-count");
     if (iter_val.len > 0 && p2IndexOfIC(iter_val, "calc(") != null) {
         const parts = p2SplitTopLevelComma(p.alloc, iter_val, true);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (part of parts) {
             const pt = p2Trim(part);
             if (p2StartsWithIC(pt, "calc(") && pt.len > 5 && pt[pt.len - 1] == ')') {
                 const inner = p2EvalSignCalls(p, pt[5 .. pt.len - 1]);
                 if (v := p2EvalSimpleMath(inner)) {
                     const clamped = if (v < 0.0) 0.0 else v;
-                    out.append(p.alloc, p2FmtNum6(p.alloc, clamped)) catch {};
+                    out.push(p2FmtNum6(p.alloc, clamped)) catch {};
                     continue;
                 }
             }
-            out.append(p.alloc, pt) catch {};
+            out.push(pt) catch {};
         }
         p2MapSet(p, p.cmap, "animation-iteration-count", p2JoinSlices(p.alloc, out.items, ", "));
     }
@@ -1808,17 +1809,17 @@ fn p2ProcessCalcIntAndCounterProps(p: P2Ctx) {
         const cv = p2MapGet(p, p.cmap, ck);
         if (cv.len > 0 && (p2IndexOfIC(cv, "calc(") != null || p2IndexOfIC(cv, "sign(") != null)) {
             const toks = p2SplitTopLevelWs(p.alloc, cv);
-            let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+            let mapped = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 if (p2IsMathFuncStart(t)) {
                     const inner = p2EvalSignCalls(p, t);
                     if (v := p2EvalCssLengthExpr(p, inner, 16.0, p.font_size)) {
                         const ri: i64 = @intFromFloat(@round(v));
-                        mapped.append(p.alloc, p2FmtInt(p.alloc, ri)) catch {};
+                        mapped.push(p2FmtInt(p.alloc, ri)) catch {};
                         continue;
                     }
                 }
-                mapped.append(p.alloc, t) catch {};
+                mapped.push(t) catch {};
             }
             p2MapSet(p, p.cmap, ck, p2JoinSlices(p.alloc, mapped.items, " "));
         }
@@ -1826,7 +1827,7 @@ fn p2ProcessCalcIntAndCounterProps(p: P2Ctx) {
 }
 
 fn p2NormTimeUnitsInExpr(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const ch = expr[i];
@@ -1851,23 +1852,23 @@ fn p2NormTimeUnitsInExpr(alloc: std.mem.Allocator, expr: []const u8): []const u8
                 }
                 if (j + 2 <= expr.len && p2EqlIC(expr[j .. j + 2], "ms") && (j + 2 == expr.len || !p2IsIdentChar(expr[j + 2]))) {
                     if (num := p2ParseF64(expr[i..j])) {
-                        out.appendSlice(alloc, p2FmtNum6(alloc, num / 1000.0)) catch {};
+                        out.appendSlice(p2FmtNum6(alloc, num / 1000.0)) catch {};
                         i = j + 2;
                         continue;
                     }
                 } else if (j + 1 <= expr.len && p2ToLowerAscii(expr[j]) == 's' && (j + 1 == expr.len || !p2IsIdentChar(expr[j + 1]))) {
                     if (num := p2ParseF64(expr[i..j])) {
-                        out.appendSlice(alloc, p2FmtNum6(alloc, num)) catch {};
+                        out.appendSlice(p2FmtNum6(alloc, num)) catch {};
                         i = j + 1;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2EvalTfNum(p: P2Ctx, expr_str: []const u8): f64? {
@@ -1894,9 +1895,9 @@ fn p2EvalLinPct(s_raw: []const u8): f64? {
         if (lp := p2IndexOfChar(s, '(')) {
             if (s.len > lp + 1 && s[s.len - 1] == ')') {
                 const inn = p2Trim(s[lp + 1 .. s.len - 1]);
-                let buf: std.ArrayListUnmanaged(u8) = .empty;
+                let buf = OwnedBytes.init(std.heap.page_allocator);
                 for (ch of inn) {
-                    if (ch != '%') buf.append(std.heap.page_allocator, ch) catch {};
+                    if (ch != '%') buf.appendByte(ch) catch {};
                 }
                 if (v := p2EvalSimpleMath(buf.items)) return v;
             }
@@ -1913,7 +1914,7 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
         const is_dur = p2EndsWith(tk, "-duration");
         let has_invalid = false;
         const parts = p2SplitTopLevelComma(p.alloc, tv, true);
-        let items: std.ArrayListUnmanaged([]const u8) = .empty;
+        let items = ManagedVec<[]const u8>.init(p.alloc);
         for (part of parts) {
             const pt = p2Trim(part);
             const pl = p2ToLowerAlloc(p.alloc, pt);
@@ -1921,11 +1922,11 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                 if (std.mem.eql(u8, tk, "animation-duration")) {
                     const tl_raw = p2ToLowerAlloc(p.alloc, p2Trim(p2MapGet(p, p.cmap, "animation-timeline")));
                     if (tl_raw.len == 0 || std.mem.eql(u8, tl_raw, "auto")) {
-                        items.append(p.alloc, "0s") catch {};
+                        items.push("0s") catch {};
                         continue;
                     }
                 }
-                items.append(p.alloc, "auto") catch {};
+                items.push("auto") catch {};
                 continue;
             }
             let sec: f64? = null;
@@ -1945,22 +1946,22 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                     else if (ch == ')' && open > 0) open -= 1;
                 }
                 if (open > 0) {
-                    let ebuf: std.ArrayListUnmanaged(u8) = .empty;
-                    ebuf.appendSlice(p.alloc, expr) catch {};
+                    let ebuf = OwnedBytes.init(p.alloc);
+                    ebuf.appendSlice(expr) catch {};
                     let k: i32 = 0;
-                    while (k < open) : (k += 1) ebuf.append(p.alloc, ')') catch {};
+                    while (k < open) : (k += 1) ebuf.appendByte(')') catch {};
                     expr = ebuf.items;
                 }
                 sec = p2EvalCssMathGlobal(p, expr);
             }
             if (sv := sec) {
                 const final_s = if (is_dur && sv < 0.0) 0.0 else sv;
-                items.append(p.alloc, p2Concat2(p.alloc, p2FmtNum6(p.alloc, final_s), "s")) catch {};
+                items.push(p2Concat2(p.alloc, p2FmtNum6(p.alloc, final_s), "s")) catch {};
             } else {
                 if (!p2IsCalcMinMaxClamp(pl) && !p2StartsWithIC(pl, "var(") && !p2StartsWithIC(pl, "env(")) {
                     has_invalid = true;
                 }
-                items.append(p.alloc, pt) catch {};
+                items.push(pt) catch {};
             }
         }
         p2MapSet(p, p.cmap, tk, if (has_invalid) "0s" else p2JoinSlices(p.alloc, items.items, ", "));
@@ -1984,13 +1985,13 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
         if (p2IndexOfIC(tf_raw, "step-start") != null || p2IndexOfIC(tf_raw, "step-end") != null ||
             p2IndexOfIC(tf_raw, "steps(") != null || p2IndexOfIC(tf_raw, "cubic-bezier(") != null) {
             const tf_items = p2SplitTopLevelComma(p.alloc, tf_raw, false);
-            let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_items = ManagedVec<[]const u8>.init(p.alloc);
             for (it of tf_items) {
                 const il = p2ToLowerAlloc(p.alloc, it);
                 if (std.mem.eql(u8, il, "step-start")) {
-                    out_items.append(p.alloc, "steps(1, start)") catch {};
+                    out_items.push("steps(1, start)") catch {};
                 } else if (std.mem.eql(u8, il, "step-end")) {
-                    out_items.append(p.alloc, "steps(1)") catch {};
+                    out_items.push("steps(1)") catch {};
                 } else if (p2StartsWith(il, "steps(") && it[it.len - 1] == ')') {
                     const inner = it[6 .. it.len - 1];
                     const comma = p2IndexOfChar(inner, ',');
@@ -2002,18 +2003,18 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                         if (n_int < min_n) n_int = min_n;
                         const ns = p2FmtInt(p.alloc, n_int);
                         if (pos.len == 0 || std.mem.eql(u8, pos, "end") || std.mem.eql(u8, pos, "jump-end")) {
-                            out_items.append(p.alloc, p2Concat3(p.alloc, "steps(", ns, ")")) catch {};
+                            out_items.push(p2Concat3(p.alloc, "steps(", ns, ")")) catch {};
                         } else {
-                            out_items.append(p.alloc, p2Concat3(p.alloc, "steps(", p2Concat3(p.alloc, ns, ", ", pos), ")")) catch {};
+                            out_items.push(p2Concat3(p.alloc, "steps(", p2Concat3(p.alloc, ns, ", ", pos), ")")) catch {};
                         }
                     } else {
-                        out_items.append(p.alloc, it) catch {};
+                        out_items.push(it) catch {};
                     }
                 } else if (p2StartsWith(il, "cubic-bezier(") && it[it.len - 1] == ')') {
                     const inner = it[13 .. it.len - 1];
                     const c_args = p2SplitTopLevelComma(p.alloc, inner, false);
                     if (c_args.len == 4) {
-                        let out_args: std.ArrayListUnmanaged([]const u8) = .empty;
+                        let out_args = ManagedVec<[]const u8>.init(p.alloc);
                         let idx: usize = 0;
                         while (idx < 4) : (idx += 1) {
                             if (v := p2EvalTfNum(p, c_args[idx])) {
@@ -2022,17 +2023,17 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                                     if (fv < 0.0) fv = 0.0;
                                     if (fv > 1.0) fv = 1.0;
                                 }
-                                out_args.append(p.alloc, p2FmtNum6(p.alloc, fv)) catch {};
+                                out_args.push(p2FmtNum6(p.alloc, fv)) catch {};
                             } else {
-                                out_args.append(p.alloc, c_args[idx]) catch {};
+                                out_args.push(c_args[idx]) catch {};
                             }
                         }
-                        out_items.append(p.alloc, p2Concat3(p.alloc, "cubic-bezier(", p2JoinSlices(p.alloc, out_args.items, ", "), ")")) catch {};
+                        out_items.push(p2Concat3(p.alloc, "cubic-bezier(", p2JoinSlices(p.alloc, out_args.items, ", "), ")")) catch {};
                     } else {
-                        out_items.append(p.alloc, it) catch {};
+                        out_items.push(it) catch {};
                     }
                 } else {
-                    out_items.append(p.alloc, it) catch {};
+                    out_items.push(it) catch {};
                 }
             }
             tf_raw = p2JoinSlices(p.alloc, out_items.items, ", ");
@@ -2041,32 +2042,32 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
 
         if (p2IndexOfIC(tf_raw, "linear(") != null) {
             const tf_items2 = p2SplitTopLevelComma(p.alloc, tf_raw, false);
-            let out_items2: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_items2 = ManagedVec<[]const u8>.init(p.alloc);
             for (it of tf_items2) {
                 if (!p2StartsWithIC(it, "linear(") || it[it.len - 1] != ')') {
-                    out_items2.append(p.alloc, it) catch {};
+                    out_items2.push(it) catch {};
                     continue;
                 }
                 const body = it[7 .. it.len - 1];
                 const raw_stops = p2SplitTopLevelComma(p.alloc, body, false);
                 if (raw_stops.len == 0) {
-                    out_items2.append(p.alloc, "linear()") catch {};
+                    out_items2.push("linear()") catch {};
                     continue;
                 }
                 const LinStop = struct { y: []const u8, p_val: f64? };
-                let stops: std.ArrayListUnmanaged(LinStop) = .empty;
+                let stops = ManagedVec<LinStop>.init(p.alloc);
                 for (rs of raw_stops) {
                     const toks = p2SplitTopLevelWs(p.alloc, rs);
                     if (toks.len == 0) continue;
                     const yv = p2EvalTfNum(p, toks[0]) ?? 0.0;
                     const y_str = p2FmtNum6(p.alloc, if (yv == 0.0) 0.0 else yv);
                     if (toks.len == 1) {
-                        stops.append(p.alloc, LinStop{ y: y_str, p_val: null }) catch {};
+                        stops.push(LinStop{ y: y_str, p_val: null }) catch {};
                     } else if (toks.len == 2) {
-                        stops.append(p.alloc, LinStop{ y: y_str, p_val: p2EvalLinPct(toks[1]) }) catch {};
+                        stops.push(LinStop{ y: y_str, p_val: p2EvalLinPct(toks[1]) }) catch {};
                     } else {
-                        stops.append(p.alloc, LinStop{ y: y_str, p_val: p2EvalLinPct(toks[1]) }) catch {};
-                        stops.append(p.alloc, LinStop{ y: y_str, p_val: p2EvalLinPct(toks[2]) }) catch {};
+                        stops.push(LinStop{ y: y_str, p_val: p2EvalLinPct(toks[1]) }) catch {};
+                        stops.push(LinStop{ y: y_str, p_val: p2EvalLinPct(toks[2]) }) catch {};
                     }
                 }
                 if (stops.items.len > 0) {
@@ -2101,12 +2102,12 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                         }
                     }
                 }
-                let stop_strs: std.ArrayListUnmanaged([]const u8) = .empty;
+                let stop_strs = ManagedVec<[]const u8>.init(p.alloc);
                 for (st of stops.items) {
                     const p_str = p2Concat2(p.alloc, p2FmtNum6(p.alloc, st.p_val orelse 0.0), "%");
-                    stop_strs.append(p.alloc, p2Concat3(p.alloc, st.y, " ", p_str)) catch {};
+                    stop_strs.push(p2Concat3(p.alloc, st.y, " ", p_str)) catch {};
                 }
-                out_items2.append(p.alloc, p2Concat3(p.alloc, "linear(", p2JoinSlices(p.alloc, stop_strs.items, ", "), ")")) catch {};
+                out_items2.push(p2Concat3(p.alloc, "linear(", p2JoinSlices(p.alloc, stop_strs.items, ", "), ")")) catch {};
             }
             p2MapSet(p, p.cmap, tf_key, p2JoinSlices(p.alloc, out_items2.items, ", "));
         }
@@ -2124,11 +2125,11 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
             if (fs_nu.num > 0.0) fs = fs_nu.num;
         }
         const parts = p2SplitTopLevelComma(p.alloc, rv, true);
-        let out_items: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_items = ManagedVec<[]const u8>.init(p.alloc);
         for (part of parts) {
             const toks = p2SplitTopLevelWs(p.alloc, p2Trim(part));
             if (toks.len == 0) {
-                out_items.append(p.alloc, "normal") catch {};
+                out_items.push("normal") catch {};
                 continue;
             }
             if (toks.len == 1) {
@@ -2136,16 +2137,16 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                 if (std.mem.eql(u8, tl, "normal") || std.mem.eql(u8, tl, "cover") || std.mem.eql(u8, tl, "contain") ||
                     std.mem.eql(u8, tl, "entry") || std.mem.eql(u8, tl, "exit") || std.mem.eql(u8, tl, "entry-crossing") ||
                     std.mem.eql(u8, tl, "exit-crossing")) {
-                    out_items.append(p.alloc, tl) catch {};
+                    out_items.push(tl) catch {};
                 } else {
-                    out_items.append(p.alloc, p2ResolveRangeOff(p.alloc, toks[0], fs)) catch {};
+                    out_items.push(p2ResolveRangeOff(p.alloc, toks[0], fs)) catch {};
                 }
             } else {
                 const name = p2ToLowerAlloc(p.alloc, toks[0]);
                 const off = p2ResolveRangeOff(p.alloc, p2JoinSlices(p.alloc, toks[1..], " "), fs);
                 const def_off = if (std.mem.eql(u8, rk, "animation-range-end")) "100%" else "0%";
-                if (std.mem.eql(u8, off, def_off)) out_items.append(p.alloc, name) catch {}
-                else out_items.append(p.alloc, p2Concat3(p.alloc, name, " ", off)) catch {};
+                if (std.mem.eql(u8, off, def_off)) out_items.push(name) catch {}
+                else out_items.push(p2Concat3(p.alloc, name, " ", off)) catch {};
             }
         }
         p2MapSet(p, p.cmap, rk, p2JoinSlices(p.alloc, out_items.items, ", "));
@@ -2163,7 +2164,7 @@ fn p2ResolveRangeOff(alloc: std.mem.Allocator, tok: []const u8, fs: f64): []cons
     if (p2StartsWith(tl, "calc(") && tl.len > 5 && tl[tl.len - 1] == ')') {
         const inner_raw = tl[5 .. tl.len - 1];
         // replace <num>em with <num*fs>px
-        let inner_buf: std.ArrayListUnmanaged(u8) = .empty;
+        let inner_buf = OwnedBytes.init(alloc);
         let i: usize = 0;
         while (i < inner_raw.len) {
             const prev_ok = (i == 0) || (!p2IsIdentChar(inner_raw[i - 1]) && inner_raw[i - 1] != '.');
@@ -2178,35 +2179,35 @@ fn p2ResolveRangeOff(alloc: std.mem.Allocator, tok: []const u8, fs: f64): []cons
                 }
                 if (has_d && j + 2 <= inner_raw.len && p2EqlIC(inner_raw[j .. j + 2], "em") && (j + 2 == inner_raw.len || !p2IsIdentChar(inner_raw[j + 2]))) {
                     if (num := p2ParseF64(inner_raw[i..j])) {
-                        inner_buf.appendSlice(alloc, p2FmtNum6(alloc, num * fs)) catch {};
-                        inner_buf.appendSlice(alloc, "px") catch {};
+                        inner_buf.appendSlice(p2FmtNum6(alloc, num * fs)) catch {};
+                        inner_buf.appendSlice("px") catch {};
                         i = j + 2;
                         continue;
                     }
                 }
             }
-            inner_buf.append(alloc, inner_raw[i]) catch {};
+            inner_buf.appendByte(inner_raw[i]) catch {};
             i += 1;
         }
         const inner = inner_buf.items;
         const has_pct = p2IndexOfChar(inner, '%') != null;
         const has_px = p2IndexOfIC(inner, "px") != null;
         if (has_pct && !has_px) {
-            let clean: std.ArrayListUnmanaged(u8) = .empty;
-            for (c of inner) { if (c != '%') clean.append(alloc, c) catch {}; }
+            let clean = OwnedBytes.init(alloc);
+            for (c of inner) { if (c != '%') clean.appendByte(c) catch {}; }
             if (v := p2EvalSimpleMath(clean.items)) return p2Concat2(alloc, p2FmtNum6(alloc, v), "%");
         }
         if (has_px) {
-            let clean: std.ArrayListUnmanaged(u8) = .empty;
+            let clean = OwnedBytes.init(alloc);
             let ci: usize = 0;
             while (ci < inner.len) {
                 if (ci + 2 <= inner.len && p2EqlIC(inner[ci .. ci + 2], "px")) { ci += 2; continue; }
-                clean.append(alloc, inner[ci]) catch {};
+                clean.appendByte(inner[ci]) catch {};
                 ci += 1;
             }
             if (v := p2EvalSimpleMath(clean.items)) return p2Concat2(alloc, p2FmtNum6(alloc, v), "px");
         }
-        return std.fmt.allocPrint(alloc, "calc({s})", .{ inner }) catch "calc()";
+        return unsafe { std.fmt.allocPrint(alloc, "calc({s})", .{ inner }) } catch "calc()";
     }
     return tl;
 }
@@ -2217,7 +2218,7 @@ fn p2ResolveRangeOff(alloc: std.mem.Allocator, tok: []const u8, fs: f64): []cons
 
 fn p2ReplaceWordIC(alloc: std.mem.Allocator, s: []const u8, word: []const u8, repl: []const u8): []const u8 {
     if (s.len < word.len) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < s.len) {
@@ -2225,13 +2226,13 @@ fn p2ReplaceWordIC(alloc: std.mem.Allocator, s: []const u8, word: []const u8, re
         if (left_ok && i + word.len <= s.len && p2EqlIC(s[i .. i + word.len], word)) {
             const right_ok = (i + word.len == s.len) || !p2IsIdentChar(s[i + word.len]);
             if (right_ok) {
-                out.appendSlice(alloc, repl) catch {};
+                out.appendSlice(repl) catch {};
                 i += word.len;
                 changed = true;
                 continue;
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
     return if (changed) out.items else s;
@@ -2285,7 +2286,7 @@ fn p2ProcessColorAndTextProps(p: *P2Ctx) {
                 if (!p2EqlIC(p_sys, "currentcolor")) {
                     const p_norm = p2NormCol(p.*, p_sys);
                     if (!p2EqlIC(p_norm, "currentcolor")) {
-                        parent_color = p.alloc.dupe(u8, p_norm) catch "rgb(0, 0, 0)";
+                        parent_color = unsafe { p.alloc.dupe(u8, p_norm) } catch "rgb(0, 0, 0)";
                         break;
                     }
                 }
@@ -2341,14 +2342,14 @@ fn p2ProcessColorAndTextProps(p: *P2Ctx) {
         let cc_toks = p2SplitTopLevelWs(p.alloc, cc_raw);
         let cc_len = cc_toks.len;
         if (cc_len == 2 && p2EqlIC(cc_toks[1], "auto")) cc_len = 1;
-        let out_cc: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_cc = ManagedVec<[]const u8>.init(p.alloc);
         let ci: usize = 0;
         while (ci < cc_len) : (ci += 1) {
             const t = cc_toks[ci];
             if (p2EqlIC(t, "auto") || p2EqlIC(t, "currentcolor")) {
-                out_cc.append(p.alloc, el_color) catch {};
+                out_cc.push(el_color) catch {};
             } else {
-                out_cc.append(p.alloc, p2NormCol(p.*, t)) catch {};
+                out_cc.push(p2NormCol(p.*, t)) catch {};
             }
         }
         p2MapSet(p.*, p.cmap, "caret-color", p2JoinSlices(p.alloc, out_cc.items, " "));
@@ -2418,9 +2419,9 @@ fn p2ProcessColorAndTextProps(p: *P2Ctx) {
     const tdi_raw = p2Trim(p2MapGet(p.*, p.cmap, "text-decoration-inset"));
     if (tdi_raw.len > 0 && !p2EqlIC(tdi_raw, "auto")) {
         const tdi_parts = p2SplitTopLevelWs(p.alloc, tdi_raw);
-        let tdi_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let tdi_toks = ManagedVec<[]const u8>.init(p.alloc);
         for (part of tdi_parts) {
-            tdi_toks.append(p.alloc, p2EvalLinLenPctTok(p.*, part)) catch {};
+            tdi_toks.push(p2EvalLinLenPctTok(p.*, part)) catch {};
         }
         if (tdi_toks.items.len == 2 && std.mem.eql(u8, tdi_toks.items[0], tdi_toks.items[1])) {
             tdi_toks.items.len = 1;
@@ -2454,7 +2455,7 @@ fn p2StripUnitlessMathFnArgs(alloc: std.mem.Allocator, s: []const u8): []const u
     if (p2IndexOfIC(s, "sign(") == null && p2IndexOfIC(s, "abs(") == null && p2IndexOfIC(s, "progress(") == null) {
         return s;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const boundary = i == 0 || !p2IsIdentChar(s[i - 1]);
@@ -2471,14 +2472,14 @@ fn p2StripUnitlessMathFnArgs(alloc: std.mem.Allocator, s: []const u8): []const u
                 if (s[j] == '(') depth += 1
                 else if (s[j] == ')') depth -= 1;
             }
-            out.append(alloc, '0') catch {};
+            out.appendByte('0') catch {};
             i = j;
             continue;
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2HasAnyCssLengthUnit(s: []const u8): bool {
@@ -2499,10 +2500,10 @@ fn p2HasAnyCssLengthUnit(s: []const u8): bool {
     return false;
 }
 
-fn p2PopFourSides(items: *std.ArrayListUnmanaged([]const u8)) {
-    if (items.items.len == 4 && std.mem.eql(u8, items.items[1], items.items[3])) items.items.len = 3;
-    if (items.items.len == 3 && std.mem.eql(u8, items.items[0], items.items[2])) items.items.len = 2;
-    if (items.items.len == 2 && std.mem.eql(u8, items.items[0], items.items[1])) items.items.len = 1;
+fn p2PopFourSides(items: *ManagedVec<[]const u8>) {
+    if (items.items.len == 4 && std.mem.eql(u8, items.items[1], items.items[3])) items.truncate(3);
+    if (items.items.len == 3 && std.mem.eql(u8, items.items[0], items.items[2])) items.truncate(2);
+    if (items.items.len == 2 && std.mem.eql(u8, items.items[0], items.items[1])) items.truncate(1);
 }
 
 fn p2ProcessBorderImageProps(p: P2Ctx) {
@@ -2522,14 +2523,14 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
         const raw = p2Trim(p2MapGet(p, p.cmap, k));
         if (raw.len > 0 && !std.mem.eql(u8, raw, "1") && !std.mem.eql(u8, raw, "0")) {
             const toks = p2SplitTopLevelWs(p.alloc, raw);
-            let out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 const tl = p2ToLowerAlloc(p.alloc, t);
                 if (std.mem.eql(u8, tl, "auto") || p2IsSimpleNumber(tl)) {
-                    out.append(p.alloc, tl) catch {};
+                    out.push(tl) catch {};
                 } else {
                     const ev = p2EvalLinLenPctTok(p, t);
-                    out.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
+                    out.push(if (p2IsNegPx(ev)) "0px" else ev) catch {};
                 }
             }
             p2PopFourSides(&out);
@@ -2542,28 +2543,28 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
         const raw = p2Trim(p2MapGet(p, p.cmap, k));
         if (raw.len > 0 && !std.mem.eql(u8, raw, "0")) {
             const toks = p2SplitTopLevelWs(p.alloc, raw);
-            let out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 let tc = t;
                 while (tc.len > 0 && tc[tc.len - 1] == ';') tc = tc[0 .. tc.len - 1];
                 let op: i32 = 0;
                 for (ch of tc) { if (ch == '(') op += 1; else if (ch == ')' && op > 0) op -= 1; }
                 if (op > 0) {
-                    let ebuf: std.ArrayListUnmanaged(u8) = .empty;
-                    ebuf.appendSlice(p.alloc, tc) catch {};
+                    let ebuf = OwnedBytes.init(p.alloc);
+                    ebuf.appendSlice(tc) catch {};
                     let oi: i32 = 0;
-                    while (oi < op) : (oi += 1) ebuf.append(p.alloc, ')') catch {};
+                    while (oi < op) : (oi += 1) ebuf.appendByte(')') catch {};
                     tc = ebuf.items;
                 }
                 const tl = p2ToLowerAlloc(p.alloc, tc);
                 if (p2IsSimpleNumber(tl)) {
-                    out.append(p.alloc, tl) catch {};
+                    out.push(tl) catch {};
                     continue;
                 }
                 const pre = p2EvalSignCalls(p, tc);
                 const pre_l = p2ToLowerAlloc(p.alloc, pre);
                 if (p2IsSimpleNumber(pre_l)) {
-                    out.append(p.alloc, pre_l) catch {};
+                    out.push(pre_l) catch {};
                     continue;
                 }
                 const has_outer_len = p2HasAnyCssLengthUnit(p2StripUnitlessMathFnArgs(p.alloc, pre_l));
@@ -2571,7 +2572,7 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                 if (p2IsCalcMinMaxClamp(pre_l)) {
                     if (!has_outer_len) {
                         if (v := p2EvalCssLengthExpr(p, pre, 0.0, p.font_size)) {
-                            out.append(p.alloc, p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
+                            out.push(p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
                             handled = true;
                         }
                     }
@@ -2581,12 +2582,12 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                     if (!has_outer_len && p2EndsWith(ev, "px")) {
                         const num_part = ev[0 .. ev.len - 2];
                         if (v := p2ParseF64(num_part)) {
-                            out.append(p.alloc, if (v < 0.0) "0" else num_part) catch {};
+                            out.push(if (v < 0.0) "0" else num_part) catch {};
                         } else {
-                            out.append(p.alloc, if (p2IsNegPx(ev)) "0" else ev) catch {};
+                            out.push(if (p2IsNegPx(ev)) "0" else ev) catch {};
                         }
                     } else {
-                        out.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
+                        out.push(if (p2IsNegPx(ev)) "0px" else ev) catch {};
                     }
                 }
             }
@@ -2600,26 +2601,26 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
         const raw = p2Trim(p2MapGet(p, p.cmap, k));
         if (raw.len > 0 && !std.mem.eql(u8, raw, "100%") && !std.mem.eql(u8, raw, "0")) {
             const toks = p2SplitTopLevelWs(p.alloc, raw);
-            let out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 const tl = p2ToLowerAlloc(p.alloc, t);
                 if (std.mem.eql(u8, tl, "fill") || p2IsSimpleNumber(tl) ||
                     (p2EndsWith(tl, "%") && p2IsSimpleNumber(tl[0 .. tl.len - 1]))) {
-                    out.append(p.alloc, tl) catch {};
+                    out.push(tl) catch {};
                     continue;
                 }
                 if (p2IsCalcMinMaxClamp(tl)) {
                     const pre = p2EvalSignCalls(p, tl);
                     if (p2IndexOfChar(pre, '%') != null) {
-                        out.append(p.alloc, p2EvalLinLenPctTok(p, pre)) catch {};
+                        out.push(p2EvalLinLenPctTok(p, pre)) catch {};
                         continue;
                     }
                     if (v := p2EvalCssLengthExpr(p, pre, 0.0, p.font_size)) {
-                        out.append(p.alloc, p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
+                        out.push(p2FmtNum6(p.alloc, if (v < 0.0) 0.0 else v)) catch {};
                         continue;
                     }
                 }
-                out.append(p.alloc, tl) catch {};
+                out.push(tl) catch {};
             }
             p2MapSet(p, p.cmap, k, p2JoinSlices(p.alloc, out.items, " "));
         }
@@ -2701,7 +2702,7 @@ const P2_TEXT_DECOR_DEFS: [265]P2DefaultEntry = [
     P2DefaultEntry{ k: "font-variant-position", v: "normal" },
     P2DefaultEntry{ k: "anchor-name", v: "none" },
     P2DefaultEntry{ k: "anchor-scope", v: "none" },
-    P2DefaultEntry{ k: "position-anchor", v: "normal" },
+    P2DefaultEntry{ k: "position-anchor", v: "auto" },
     P2DefaultEntry{ k: "position-area", v: "none" },
     P2DefaultEntry{ k: "position-try-order", v: "normal" },
     P2DefaultEntry{ k: "position-try-fallbacks", v: "none" },
@@ -2914,10 +2915,10 @@ fn p2EvalFilterArgNum(p: P2Ctx, raw_arg: []const u8, is_pct_clamped01: bool, is_
                 const inner = p2Trim(s[lp + 1 .. s.len - 1]);
                 if (p2IndexOfChar(inner, '%') != null) {
                     is_pct = true;
-                    let rep: std.ArrayListUnmanaged(u8) = .empty;
+                    let rep = OwnedBytes.init(p.alloc);
                     for (c of inner) {
-                        if (c == '%') rep.appendSlice(p.alloc, "px") catch {}
-                        else rep.append(p.alloc, c) catch {};
+                        if (c == '%') rep.appendSlice("px") catch {}
+                        else rep.appendByte(c) catch {};
                     }
                     const expr_px = p2Concat3(p.alloc, "calc(", rep.items, ")");
                     if (v := p2EvalCssLengthExpr(p, expr_px, 0.0, p.font_size)) {
@@ -3166,10 +3167,10 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
                 }
             }
         }
-        let va_out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (bs.len > 0) va_out.append(p.alloc, bs) catch {};
-        if (ab.len > 0) va_out.append(p.alloc, ab) catch {};
-        if (bsh.len > 0) va_out.append(p.alloc, bsh) catch {};
+        let va_out = ManagedVec<[]const u8>.init(p.alloc);
+        if (bs.len > 0) va_out.push(bs) catch {};
+        if (ab.len > 0) va_out.push(ab) catch {};
+        if (bsh.len > 0) va_out.push(bsh) catch {};
         p2MapSet(p, p.cmap, "vertical-align", if (va_out.items.len > 0) p2JoinSlices(p.alloc, va_out.items, " ") else "baseline");
     }
 
@@ -3206,11 +3207,11 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
         const flt_raw = p2Trim(p2MapGet(p, p.cmap, flt_prop));
         if (flt_raw.len == 0 || p2EqlIC(flt_raw, "none")) continue;
         const flt_toks = p2SplitTopLevelWs(p.alloc, flt_raw);
-        let flt_out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let flt_out = ManagedVec<[]const u8>.init(p.alloc);
         for (tok of flt_toks) {
             const lp_opt = p2IndexOfChar(tok, '(');
             if (lp_opt == null || tok[tok.len - 1] != ')') {
-                flt_out.append(p.alloc, tok) catch {};
+                flt_out.push(tok) catch {};
                 continue;
             }
             const lp = lp_opt.?;
@@ -3218,30 +3219,30 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
             const body = p2Trim(tok[lp + 1 .. tok.len - 1]);
             if (std.mem.eql(u8, fn_name, "blur")) {
                 if (body.len == 0) {
-                    flt_out.append(p.alloc, "blur(0px)") catch {};
+                    flt_out.push("blur(0px)") catch {};
                 } else {
                     const b_expr = if (p2IndexOfIC(body, "sign(") != null) p2EvalSignCalls(p, body) else body;
                     const ev = p2EvalLinLenPctTok(p, b_expr);
-                    flt_out.append(p.alloc, p2Concat3(p.alloc, "blur(", if (p2IsNegPx(ev)) "0px" else ev, ")")) catch {};
+                    flt_out.push(p2Concat3(p.alloc, "blur(", if (p2IsNegPx(ev)) "0px" else ev, ")")) catch {};
                 }
             } else if (std.mem.eql(u8, fn_name, "brightness") || std.mem.eql(u8, fn_name, "contrast") || std.mem.eql(u8, fn_name, "saturate")) {
                 const v = p2EvalFilterArgNum(p, body, false, true);
-                flt_out.append(p.alloc, p2Concat3(p.alloc, p2Concat2(p.alloc, fn_name, "("), v, ")")) catch {};
+                flt_out.push(p2Concat3(p.alloc, p2Concat2(p.alloc, fn_name, "("), v, ")")) catch {};
             } else if (std.mem.eql(u8, fn_name, "grayscale") || std.mem.eql(u8, fn_name, "invert") || std.mem.eql(u8, fn_name, "opacity") || std.mem.eql(u8, fn_name, "sepia")) {
                 const v = p2EvalFilterArgNum(p, body, true, true);
-                flt_out.append(p.alloc, p2Concat3(p.alloc, p2Concat2(p.alloc, fn_name, "("), v, ")")) catch {};
+                flt_out.push(p2Concat3(p.alloc, p2Concat2(p.alloc, fn_name, "("), v, ")")) catch {};
             } else if (std.mem.eql(u8, fn_name, "hue-rotate")) {
-                flt_out.append(p.alloc, p2Concat3(p.alloc, "hue-rotate(", p2EvalFilterAngleDeg(p, body), ")")) catch {};
+                flt_out.push(p2Concat3(p.alloc, "hue-rotate(", p2EvalFilterAngleDeg(p, body), ")")) catch {};
             } else if (std.mem.eql(u8, fn_name, "drop-shadow")) {
                 const ds_toks = p2SplitTopLevelWs(p.alloc, body);
                 let col = p.el_color;
-                let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+                let lens = ManagedVec<[]const u8>.init(p.alloc);
                 for (dt of ds_toks) {
                     const dtl = p2ToLowerAlloc(p.alloc, dt);
                     const is_len = std.mem.eql(u8, dtl, "0") || p2IsCalcMinMaxClamp(dtl) || p2HasAnyCssLengthUnit(dtl);
                     if (is_len) {
                         const d_expr = if (p2IndexOfIC(dt, "sign(") != null) p2EvalSignCalls(p, dt) else dt;
-                        lens.append(p.alloc, p2EvalLinLenPctTok(p, d_expr)) catch {};
+                        lens.push(p2EvalLinLenPctTok(p, d_expr)) catch {};
                     } else {
                         col = if (std.mem.eql(u8, dtl, "currentcolor")) p.el_color else p2NormCol(p, dt);
                     }
@@ -3249,12 +3250,12 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
                 if (lens.items.len >= 2) {
                     const blur = if (lens.items.len >= 3) (if (p2IsNegPx(lens.items[2])) "0px" else lens.items[2]) else "0px";
                     const parts_ds: [4][]const u8 = [ col, lens.items[0], lens.items[1], blur ];
-                    flt_out.append(p.alloc, p2Concat3(p.alloc, "drop-shadow(", p2JoinSlices(p.alloc, &parts_ds, " "), ")")) catch {};
+                    flt_out.push(p2Concat3(p.alloc, "drop-shadow(", p2JoinSlices(p.alloc, &parts_ds, " "), ")")) catch {};
                 } else {
-                    flt_out.append(p.alloc, tok) catch {};
+                    flt_out.push(tok) catch {};
                 }
             } else {
-                flt_out.append(p.alloc, tok) catch {};
+                flt_out.push(tok) catch {};
             }
         }
         p2MapSet(p, p.cmap, flt_prop, p2JoinSlices(p.alloc, flt_out.items, " "));
@@ -3266,7 +3267,7 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
     if (ffs_raw.len > 0 && !p2EqlIC(ffs_raw, "normal")) {
         const ffs_items = p2SplitTopLevelComma(p.alloc, ffs_raw, false);
         const FfsEntry = struct { tag: []const u8, val: []const u8 };
-        let entries: std.ArrayListUnmanaged(FfsEntry) = .empty;
+        let entries = ManagedVec<FfsEntry>.init(p.alloc);
         let ffs_ok = ffs_items.len > 0;
         for (it_raw of ffs_items) {
             const it = p2Trim(it_raw);
@@ -3280,20 +3281,20 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
             }
             if (!closed) { ffs_ok = false; break; }
             const inner_tag = it[1..qi];
-            let tag_buf: std.ArrayListUnmanaged(u8) = .empty;
-            tag_buf.append(p.alloc, '"') catch {};
+            let tag_buf = OwnedBytes.init(p.alloc);
+            tag_buf.appendByte('"') catch {};
             let ti: usize = 0;
             while (ti < inner_tag.len) : (ti += 1) {
                 if (q == '\'' && inner_tag[ti] == '\\' && ti + 1 < inner_tag.len && inner_tag[ti + 1] == '\'') {
-                    tag_buf.append(p.alloc, '\'') catch {};
+                    tag_buf.appendByte('\'') catch {};
                     ti += 1;
                 } else if (q == '\'' && inner_tag[ti] == '"') {
-                    tag_buf.appendSlice(p.alloc, "\\\"") catch {};
+                    tag_buf.appendSlice("\\\"") catch {};
                 } else {
-                    tag_buf.append(p.alloc, inner_tag[ti]) catch {};
+                    tag_buf.appendByte(inner_tag[ti]) catch {};
                 }
             }
-            tag_buf.append(p.alloc, '"') catch {};
+            tag_buf.appendByte('"') catch {};
             const tag = tag_buf.items;
             let val_str = p2Trim(it[qi + 1 ..]);
             if (val_str.len > 0 && p2IsCalcMinMaxClamp(val_str)) {
@@ -3307,7 +3308,7 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
             for (*e of entries.items) {
                 if (std.mem.eql(u8, e.tag, tag)) { e.val = val_str; replaced = true; break; }
             }
-            if (!replaced) entries.append(p.alloc, FfsEntry{ tag: tag, val: val_str }) catch {};
+            if (!replaced) entries.push(FfsEntry{ tag: tag, val: val_str }) catch {};
         }
         if (ffs_ok && entries.items.len > 0) {
             // bubble/insertion sort by tag
@@ -3320,10 +3321,10 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
                     entries.items[sj] = tmp;
                 }
             }
-            let out_ffs: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_ffs = ManagedVec<[]const u8>.init(p.alloc);
             for (e of entries.items) {
-                if (e.val.len == 0) out_ffs.append(p.alloc, e.tag) catch {}
-                else out_ffs.append(p.alloc, p2Concat3(p.alloc, e.tag, " ", e.val)) catch {};
+                if (e.val.len == 0) out_ffs.push(e.tag) catch {}
+                else out_ffs.push(p2Concat3(p.alloc, e.tag, " ", e.val)) catch {};
             }
             p2MapSet(p, p.cmap, "font-feature-settings", p2JoinSlices(p.alloc, out_ffs.items, ", "));
         }
@@ -3356,7 +3357,7 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
     const ff_raw = p2Trim(p2MapGet(p, p.cmap, "font-family"));
     if (ff_raw.len > 0) {
         const parts = p2SplitTopLevelComma(p.alloc, ff_raw, false);
-        let norm_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        let norm_parts = ManagedVec<[]const u8>.init(p.alloc);
         for (part_raw of parts) {
             const pt = p2Trim(part_raw);
             if (pt.len >= 2 && ((pt[0] == '"' && pt[pt.len - 1] == '"') || (pt[0] == '\'' && pt[pt.len - 1] == '\''))) {
@@ -3383,27 +3384,27 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
                     if (!all_ident_words) break;
                 }
                 if (words.len > 0 && !is_kw && all_ident_words) {
-                    norm_parts.append(p.alloc, p2JoinSlices(p.alloc, words, " ")) catch {};
+                    norm_parts.push(p2JoinSlices(p.alloc, words, " ")) catch {};
                 } else {
                     const raw_in = pt[1 .. pt.len - 1];
-                    let qbuf: std.ArrayListUnmanaged(u8) = .empty;
-                    qbuf.append(p.alloc, '"') catch {};
+                    let qbuf = OwnedBytes.init(p.alloc);
+                    qbuf.appendByte('"') catch {};
                     let qi: usize = 0;
                     while (qi < raw_in.len) : (qi += 1) {
                         if (raw_in[qi] == '\\' && qi + 1 < raw_in.len && raw_in[qi + 1] == '"') {
-                            qbuf.appendSlice(p.alloc, "\\\"") catch {};
+                            qbuf.appendSlice("\\\"") catch {};
                             qi += 1;
                         } else if (raw_in[qi] == '"') {
-                            qbuf.appendSlice(p.alloc, "\\\"") catch {};
+                            qbuf.appendSlice("\\\"") catch {};
                         } else {
-                            qbuf.append(p.alloc, raw_in[qi]) catch {};
+                            qbuf.appendByte(raw_in[qi]) catch {};
                         }
                     }
-                    qbuf.append(p.alloc, '"') catch {};
-                    norm_parts.append(p.alloc, qbuf.items) catch {};
+                    qbuf.appendByte('"') catch {};
+                    norm_parts.push(qbuf.items) catch {};
                 }
             } else {
-                norm_parts.append(p.alloc, pt) catch {};
+                norm_parts.push(pt) catch {};
             }
         }
         p2MapSet(p, p.cmap, "font-family", p2JoinSlices(p.alloc, norm_parts.items, ", "));
@@ -3423,22 +3424,22 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "text-shadow", "none");
     } else {
         const layers = p2SplitTopLevelComma(p.alloc, tsh_raw, false);
-        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_layers = ManagedVec<[]const u8>.init(p.alloc);
         for (layer of layers) {
             const toks = p2SplitTopLevelWs(p.alloc, layer);
             let col = p.el_color;
-            let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lens = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 const is_len_start = (t.len > 0 && (p2IsDigit(t[0]) || t[0] == '.' || t[0] == '+' || t[0] == '-')) || p2StartsWithIC(t, "calc(");
-                if (is_len_start) lens.append(p.alloc, p2EvalLinLenPctTok(p, t)) catch {}
+                if (is_len_start) lens.push(p2EvalLinLenPctTok(p, t)) catch {}
                 else col = if (p2EqlIC(t, "currentcolor")) p.el_color else p2NormCol(p, t);
             }
-            if (lens.items.len == 2) lens.append(p.alloc, "0px") catch {};
+            if (lens.items.len == 2) lens.push("0px") catch {};
             if (lens.items.len >= 3 && p2IsNegPx(lens.items[2])) lens.items[2] = "0px";
-            let lout: std.ArrayListUnmanaged([]const u8) = .empty;
-            lout.append(p.alloc, col) catch {};
-            for (lv of lens.items) lout.append(p.alloc, lv) catch {};
-            out_layers.append(p.alloc, p2JoinSlices(p.alloc, lout.items, " ")) catch {};
+            let lout = ManagedVec<[]const u8>.init(p.alloc);
+            lout.push(col) catch {};
+            for (lv of lens.items) lout.push(lv) catch {};
+            out_layers.push(p2JoinSlices(p.alloc, lout.items, " ")) catch {};
         }
         p2MapSet(p, p.cmap, "text-shadow", p2JoinSlices(p.alloc, out_layers.items, ", "));
     }
@@ -3447,10 +3448,10 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
     if (p2StartsWithIC(clip_raw, "rect(") && clip_raw.len > 5 && clip_raw[clip_raw.len - 1] == ')') {
         const c_args = p2SplitTopLevelComma(p.alloc, p2Trim(clip_raw[5 .. clip_raw.len - 1]), false);
         if (c_args.len == 4) {
-            let out_c: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_c = ManagedVec<[]const u8>.init(p.alloc);
             for (a of c_args) {
-                if (p2EqlIC(a, "auto")) out_c.append(p.alloc, "auto") catch {}
-                else out_c.append(p.alloc, p2EvalLinLenPctTok(p, a)) catch {};
+                if (p2EqlIC(a, "auto")) out_c.push("auto") catch {}
+                else out_c.push(p2EvalLinLenPctTok(p, a)) catch {};
             }
             p2MapSet(p, p.cmap, "clip", p2Concat3(p.alloc, "rect(", p2JoinSlices(p.alloc, out_c.items, ", "), ")"));
         }
@@ -3461,26 +3462,26 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow", "none");
     } else {
         const layers = p2SplitTopLevelComma(p.alloc, bs_raw, false);
-        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_layers = ManagedVec<[]const u8>.init(p.alloc);
         for (layer of layers) {
             const toks = p2SplitTopLevelWs(p.alloc, layer);
             let col = p.el_color;
             let is_inset = false;
-            let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+            let lens = ManagedVec<[]const u8>.init(p.alloc);
             for (t of toks) {
                 if (p2EqlIC(t, "inset")) { is_inset = true; }
                 else if ((t.len > 0 && (p2IsDigit(t[0]) || t[0] == '.' || t[0] == '+' || t[0] == '-')) || p2StartsWithIC(t, "calc(")) {
-                    lens.append(p.alloc, p2EvalLinLenPctTok(p, t)) catch {};
+                    lens.push(p2EvalLinLenPctTok(p, t)) catch {};
                 } else {
                     col = if (p2EqlIC(t, "currentcolor")) p.el_color else p2NormCol(p, t);
                 }
             }
-            while (lens.items.len < 4) lens.append(p.alloc, "0px") catch {};
-            let lout: std.ArrayListUnmanaged([]const u8) = .empty;
-            lout.append(p.alloc, col) catch {};
-            for (lv of lens.items) lout.append(p.alloc, lv) catch {};
-            if (is_inset) lout.append(p.alloc, "inset") catch {};
-            out_layers.append(p.alloc, p2JoinSlices(p.alloc, lout.items, " ")) catch {};
+            while (lens.items.len < 4) lens.push("0px") catch {};
+            let lout = ManagedVec<[]const u8>.init(p.alloc);
+            lout.push(col) catch {};
+            for (lv of lens.items) lout.push(lv) catch {};
+            if (is_inset) lout.push("inset") catch {};
+            out_layers.push(p2JoinSlices(p.alloc, lout.items, " ")) catch {};
         }
         p2MapSet(p, p.cmap, "box-shadow", p2JoinSlices(p.alloc, out_layers.items, ", "));
     }
@@ -3490,10 +3491,10 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow-blur", "0px");
     } else {
         const items = p2SplitTopLevelComma(p.alloc, bsb_raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (t of items) {
             const v = p2EvalLinLenPctTok(p, t);
-            out.append(p.alloc, if (v.len > 0 && v[0] == '-') "0px" else v) catch {};
+            out.push(if (v.len > 0 && v[0] == '-') "0px" else v) catch {};
         }
         p2MapSet(p, p.cmap, "box-shadow-blur", p2JoinSlices(p.alloc, out.items, ", "));
     }
@@ -3503,8 +3504,8 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow-spread", "0px");
     } else {
         const items = p2SplitTopLevelComma(p.alloc, bss_raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (t of items) out.append(p.alloc, p2EvalLinLenPctTok(p, t)) catch {};
+        let out = ManagedVec<[]const u8>.init(p.alloc);
+        for (t of items) out.push(p2EvalLinLenPctTok(p, t)) catch {};
         p2MapSet(p, p.cmap, "box-shadow-spread", p2JoinSlices(p.alloc, out.items, ", "));
     }
 
@@ -3513,8 +3514,8 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow-color", p.el_color);
     } else {
         const items = p2SplitTopLevelComma(p.alloc, bsc_raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (t of items) out.append(p.alloc, if (p2EqlIC(t, "currentcolor")) p.el_color else p2NormCol(p, t)) catch {};
+        let out = ManagedVec<[]const u8>.init(p.alloc);
+        for (t of items) out.push(if (p2EqlIC(t, "currentcolor")) p.el_color else p2NormCol(p, t)) catch {};
         p2MapSet(p, p.cmap, "box-shadow-color", p2JoinSlices(p.alloc, out.items, ", "));
     }
 
@@ -3523,21 +3524,21 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow-offset", "0px");
     } else {
         const layers = p2SplitTopLevelComma(p.alloc, bso_raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (layer of layers) {
             const toks = p2SplitTopLevelWs(p.alloc, layer);
-            let ev: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (t of toks) ev.append(p.alloc, p2EvalLinLenPctTok(p, t)) catch {};
+            let ev = ManagedVec<[]const u8>.init(p.alloc);
+            for (t of toks) ev.push(p2EvalLinLenPctTok(p, t)) catch {};
             if (ev.items.len == 2 && std.mem.eql(u8, ev.items[0], ev.items[1])) {
-                out.append(p.alloc, ev.items[0]) catch {};
+                out.push(ev.items[0]) catch {};
             } else {
-                let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+                let mapped = ManagedVec<[]const u8>.init(p.alloc);
                 let idx: usize = 0;
                 while (idx < ev.items.len) : (idx += 1) {
-                    if (std.mem.eql(u8, p2Trim(toks[idx]), "0")) mapped.append(p.alloc, "0") catch {}
-                    else mapped.append(p.alloc, ev.items[idx]) catch {};
+                    if (std.mem.eql(u8, p2Trim(toks[idx]), "0")) mapped.push("0") catch {}
+                    else mapped.push(ev.items[idx]) catch {};
                 }
-                out.append(p.alloc, p2JoinSlices(p.alloc, mapped.items, " ")) catch {};
+                out.push(p2JoinSlices(p.alloc, mapped.items, " ")) catch {};
             }
         }
         p2MapSet(p, p.cmap, "box-shadow-offset", p2JoinSlices(p.alloc, out.items, ", "));
@@ -3548,8 +3549,8 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "box-shadow-position", "outset");
     } else {
         const items = p2SplitTopLevelComma(p.alloc, bsp_raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (t of items) out.append(p.alloc, p2ToLowerAlloc(p.alloc, t)) catch {};
+        let out = ManagedVec<[]const u8>.init(p.alloc);
+        for (t of items) out.push(p2ToLowerAlloc(p.alloc, t)) catch {};
         p2MapSet(p, p.cmap, "box-shadow-position", p2JoinSlices(p.alloc, out.items, ", "));
     }
 
@@ -3558,12 +3559,12 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "border-clip", "normal");
     } else {
         const toks = p2SplitTopLevelWs(p.alloc, bclip_raw);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (t of toks) {
-            if (std.mem.eql(u8, t, "0")) out.append(p.alloc, "0") catch {}
-            else if (p2EndsWithIC(t, "fr")) out.append(p.alloc, p2ToLowerAlloc(p.alloc, t)) catch {}
-            else if (p2EndsWith(t, "%")) out.append(p.alloc, t) catch {}
-            else out.append(p.alloc, p2EvalLinLenPctTok(p, t)) catch {};
+            if (std.mem.eql(u8, t, "0")) out.push("0") catch {}
+            else if (p2EndsWithIC(t, "fr")) out.push(p2ToLowerAlloc(p.alloc, t)) catch {}
+            else if (p2EndsWith(t, "%")) out.push(t) catch {}
+            else out.push(p2EvalLinLenPctTok(p, t)) catch {};
         }
         p2MapSet(p, p.cmap, "border-clip", p2JoinSlices(p.alloc, out.items, " "));
     }
@@ -3594,7 +3595,7 @@ fn p2EvalResTok(p: P2Ctx, tok: []const u8): ([]const u8)? {
     }
     if (p2StartsWith(tl, "calc(") && tl.len > 5 && tl[tl.len - 1] == ')') {
         const raw_in = tl[5 .. tl.len - 1];
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(p.alloc);
         let i: usize = 0;
         while (i < raw_in.len) {
             const prev_ok = (i == 0) || (!p2IsIdentChar(raw_in[i - 1]) && raw_in[i - 1] != '.');
@@ -3621,7 +3622,7 @@ fn p2EvalResTok(p: P2Ctx, tok: []const u8): ([]const u8)? {
                     if (k > j && (k == raw_in.len || !p2IsIdentChar(raw_in[k]))) {
                         if (num := p2ParseF64(raw_in[i..j])) {
                             if (d := p2ResToDppx(num, raw_in[j..k])) {
-                                buf.appendSlice(p.alloc, p2FmtNum6(p.alloc, d)) catch {};
+                                buf.appendSlice(p2FmtNum6(p.alloc, d)) catch {};
                                 i = k;
                                 continue;
                             }
@@ -3629,7 +3630,7 @@ fn p2EvalResTok(p: P2Ctx, tok: []const u8): ([]const u8)? {
                     }
                 }
             }
-            buf.append(p.alloc, raw_in[i]) catch {};
+            buf.appendByte(raw_in[i]) catch {};
             i += 1;
         }
         if (val := p2EvalSimpleMath(buf.items)) {
@@ -3648,7 +3649,7 @@ fn p2NormalizeImageSetComputed(p: P2Ctx, raw: []const u8): []const u8 {
     if (raw.len <= body_start || raw[raw.len - 1] != ')') return raw;
     const body = p2Trim(raw[body_start .. raw.len - 1]);
     const items = p2SplitTopLevelComma(p.alloc, body, false);
-    let norm_items: std.ArrayListUnmanaged([]const u8) = .empty;
+    let norm_items = ManagedVec<[]const u8>.init(p.alloc);
     for (item of items) {
         const toks = p2SplitTopLevelWs(p.alloc, item);
         let img: []const u8 = "";
@@ -3677,11 +3678,11 @@ fn p2NormalizeImageSetComputed(p: P2Ctx, raw: []const u8): []const u8 {
             }
         }
         if (res.len == 0) res = "1dppx";
-        let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (img.len > 0) parts.append(p.alloc, img) catch {};
-        parts.append(p.alloc, res) catch {};
-        if (typ.len > 0) parts.append(p.alloc, typ) catch {};
-        norm_items.append(p.alloc, p2JoinSlices(p.alloc, parts.items, " ")) catch {};
+        let parts = ManagedVec<[]const u8>.init(p.alloc);
+        if (img.len > 0) parts.push(img) catch {};
+        parts.push(res) catch {};
+        if (typ.len > 0) parts.push(typ) catch {};
+        norm_items.push(p2JoinSlices(p.alloc, parts.items, " ")) catch {};
     }
     return p2Concat3(p.alloc, "image-set(", p2JoinSlices(p.alloc, norm_items.items, ", "), ")");
 }
@@ -3708,8 +3709,8 @@ fn p2EvalTrackTok(p: P2Ctx, tok: []const u8): []const u8 {
         const lp = p2IndexOfChar(tok, '(').?;
         const fn_name = p2ToLowerAlloc(p.alloc, tok[0..lp]);
         const args = p2SplitTopLevelComma(p.alloc, tok[lp + 1 .. tok.len - 1], false);
-        let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (a of args) mapped.append(p.alloc, p2EvalTrackTok(p, a)) catch {};
+        let mapped = ManagedVec<[]const u8>.init(p.alloc);
+        for (a of args) mapped.push(p2EvalTrackTok(p, a)) catch {};
         return p2Concat3(p.alloc, p2Concat2(p.alloc, fn_name, "("), p2JoinSlices(p.alloc, mapped.items, ", "), ")");
     }
     const ev = p2EvalLinLenPctTok(p, tok);
@@ -3729,11 +3730,11 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
         const img_raw = p2Trim(p2MapGet(p, p.cmap, img_prop));
         if (img_raw.len == 0) continue;
         const img_layers = p2SplitTopLevelComma(p.alloc, img_raw, false);
-        let norm_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let norm_layers = ManagedVec<[]const u8>.init(p.alloc);
         for (layer_in of img_layers) {
             let layer = layer_in;
             if (p2StartsWithIC(layer, "url(") && layer[layer.len - 1] == ')' && p2Trim(layer[4 .. layer.len - 1]).len == 0) {
-                norm_layers.append(p.alloc, "url(\"\")") catch {};
+                norm_layers.push("url(\"\")") catch {};
                 continue;
             }
             if (p2StartsWithIC(layer, "light-dark(") && layer[layer.len - 1] == ')') {
@@ -3744,25 +3745,25 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
                     const is_dark = p2HasWordIC(cs_raw, "dark") && !p2HasWordIC(cs_raw, "light");
                     layer = if (is_dark) p2Trim(inn[ld_parts[0].len + 1 ..]) else ld_parts[0];
                     if (p2EqlIC(layer, "none")) {
-                        norm_layers.append(p.alloc, "image(rgba(0, 0, 0, 0))") catch {};
+                        norm_layers.push("image(rgba(0, 0, 0, 0))") catch {};
                         continue;
                     }
                 }
             }
             if (p2StartsWithIC(layer, "image(") && layer[layer.len - 1] == ')') {
                 const inn = p2Trim(layer[6 .. layer.len - 1]);
-                if (inn.len > 0) norm_layers.append(p.alloc, p2Concat3(p.alloc, "image(", p2NormCol(p, inn), ")")) catch {}
-                else norm_layers.append(p.alloc, layer) catch {};
+                if (inn.len > 0) norm_layers.push(p2Concat3(p.alloc, "image(", p2NormCol(p, inn), ")")) catch {}
+                else norm_layers.push(layer) catch {};
                 continue;
             }
             if (p2StartsWithIC(layer, "image-set(") || p2StartsWithIC(layer, "-webkit-image-set(")) {
-                norm_layers.append(p.alloc, p2NormalizeImageSetComputed(p, layer)) catch {};
+                norm_layers.push(p2NormalizeImageSetComputed(p, layer)) catch {};
                 continue;
             }
             if (p2StartsWithIC(layer, "cross-fade(") && layer[layer.len - 1] == ')') {
                 const cfm = p2Trim(layer[11 .. layer.len - 1]);
                 const cf_args = p2SplitTopLevelComma(p.alloc, cfm, false);
-                let out_cf: std.ArrayListUnmanaged([]const u8) = .empty;
+                let out_cf = ManagedVec<[]const u8>.init(p.alloc);
                 for (item of cf_args) {
                     const toks = p2SplitTopLevelWs(p.alloc, item);
                     let img_tok: []const u8 = "";
@@ -3813,23 +3814,23 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
                         } else {
                             col_val = p2NormCol(p, col_val);
                         }
-                        final_img = p.alloc.dupe(u8, col_val) catch col_val;
+                        final_img = unsafe { p.alloc.dupe(u8, col_val) } catch col_val;
                     }
-                    if (pct_tok.len > 0) out_cf.append(p.alloc, p2Concat3(p.alloc, final_img, " ", pct_tok)) catch {}
-                    else out_cf.append(p.alloc, final_img) catch {};
+                    if (pct_tok.len > 0) out_cf.push(p2Concat3(p.alloc, final_img, " ", pct_tok)) catch {}
+                    else out_cf.push(final_img) catch {};
                 }
-                norm_layers.append(p.alloc, p2Concat3(p.alloc, "cross-fade(", p2JoinSlices(p.alloc, out_cf.items, ", "), ")")) catch {};
+                norm_layers.push(p2Concat3(p.alloc, "cross-fade(", p2JoinSlices(p.alloc, out_cf.items, ", "), ")")) catch {};
                 continue;
             }
             if (p2IsGradientPrefix(layer)) {
-                norm_layers.append(p.alloc, p2EvalGradientComputed(p, layer)) catch {};
+                norm_layers.push(p2EvalGradientComputed(p, layer)) catch {};
                 continue;
             }
             if (p2StartsWithIC(layer, "url(")) {
-                norm_layers.append(p.alloc, p2ResolveComputedUrlString(p, layer)) catch {};
+                norm_layers.push(p2ResolveComputedUrlString(p, layer)) catch {};
                 continue;
             }
-            norm_layers.append(p.alloc, layer) catch {};
+            norm_layers.push(layer) catch {};
         }
         p2MapSet(p, p.cmap, img_prop, p2JoinSlices(p.alloc, norm_layers.items, ", "));
     }
@@ -3844,26 +3845,26 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
         const bp_raw = p2Trim(p2MapGet(p, p.cmap, bp_key));
         if (bp_raw.len == 0) continue;
         const bp_layers = p2SplitTopLevelComma(p.alloc, bp_raw, false);
-        let out_bp: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_bp = ManagedVec<[]const u8>.init(p.alloc);
         for (layer of bp_layers) {
             const toks = p2SplitTopLevelWs(p.alloc, layer);
             const is_2d = std.mem.eql(u8, bp_key, "background-position") || std.mem.eql(u8, bp_key, "mask-position");
             if (is_2d) {
                 if (toks.len == 1) {
                     const tl = p2ToLowerAlloc(p.alloc, toks[0]);
-                    if (std.mem.eql(u8, tl, "left")) out_bp.append(p.alloc, "0% 50%") catch {}
-                    else if (std.mem.eql(u8, tl, "right")) out_bp.append(p.alloc, "100% 50%") catch {}
-                    else if (std.mem.eql(u8, tl, "top")) out_bp.append(p.alloc, "50% 0%") catch {}
-                    else if (std.mem.eql(u8, tl, "bottom")) out_bp.append(p.alloc, "50% 100%") catch {}
-                    else if (std.mem.eql(u8, tl, "center")) out_bp.append(p.alloc, "50% 50%") catch {}
-                    else out_bp.append(p.alloc, p2Concat2(p.alloc, p2NormBp1(p, toks[0], true), " 50%")) catch {};
+                    if (std.mem.eql(u8, tl, "left")) out_bp.push("0% 50%") catch {}
+                    else if (std.mem.eql(u8, tl, "right")) out_bp.push("100% 50%") catch {}
+                    else if (std.mem.eql(u8, tl, "top")) out_bp.push("50% 0%") catch {}
+                    else if (std.mem.eql(u8, tl, "bottom")) out_bp.push("50% 100%") catch {}
+                    else if (std.mem.eql(u8, tl, "center")) out_bp.push("50% 50%") catch {}
+                    else out_bp.push(p2Concat2(p.alloc, p2NormBp1(p, toks[0], true), " 50%")) catch {};
                 } else if (toks.len == 2) {
                     const t0 = p2ToLowerAlloc(p.alloc, toks[0]);
                     const t1 = p2ToLowerAlloc(p.alloc, toks[1]);
                     if ((std.mem.eql(u8, t0, "top") || std.mem.eql(u8, t0, "bottom")) && (std.mem.eql(u8, t1, "left") || std.mem.eql(u8, t1, "right") || std.mem.eql(u8, t1, "center"))) {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2NormBp1(p, toks[1], true), " ", p2NormBp1(p, toks[0], true))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2NormBp1(p, toks[1], true), " ", p2NormBp1(p, toks[0], true))) catch {};
                     } else {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2NormBp1(p, toks[0], true), " ", p2NormBp1(p, toks[1], true))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2NormBp1(p, toks[0], true), " ", p2NormBp1(p, toks[1], true))) catch {};
                     }
                 } else if (toks.len == 3) {
                     const t0 = p2ToLowerAlloc(p.alloc, toks[0]);
@@ -3871,46 +3872,46 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
                     const t2 = p2ToLowerAlloc(p.alloc, toks[2]);
                     if (std.mem.eql(u8, t0, "left") || std.mem.eql(u8, t0, "right")) {
                         if (std.mem.eql(u8, t1, "top") || std.mem.eql(u8, t1, "bottom")) {
-                            out_bp.append(p.alloc, p2Concat3(p.alloc, p2NormBp1(p, t0, true), " ", p2ResolveBpEdge(p, t1, t2))) catch {};
+                            out_bp.push(p2Concat3(p.alloc, p2NormBp1(p, t0, true), " ", p2ResolveBpEdge(p, t1, t2))) catch {};
                         } else {
-                            out_bp.append(p.alloc, p2Concat3(p.alloc, p2ResolveBpEdge(p, t0, t1), " ", p2NormBp1(p, t2, true))) catch {};
+                            out_bp.push(p2Concat3(p.alloc, p2ResolveBpEdge(p, t0, t1), " ", p2NormBp1(p, t2, true))) catch {};
                         }
                     } else if (std.mem.eql(u8, t0, "top") || std.mem.eql(u8, t0, "bottom")) {
                         if (std.mem.eql(u8, t1, "left") || std.mem.eql(u8, t1, "right")) {
-                            out_bp.append(p.alloc, p2Concat3(p.alloc, p2ResolveBpEdge(p, t1, t2), " ", p2NormBp1(p, t0, true))) catch {};
+                            out_bp.push(p2Concat3(p.alloc, p2ResolveBpEdge(p, t1, t2), " ", p2NormBp1(p, t0, true))) catch {};
                         } else {
-                            out_bp.append(p.alloc, p2Concat3(p.alloc, p2NormBp1(p, t2, true), " ", p2ResolveBpEdge(p, t0, t1))) catch {};
+                            out_bp.push(p2Concat3(p.alloc, p2NormBp1(p, t2, true), " ", p2ResolveBpEdge(p, t0, t1))) catch {};
                         }
                     } else if (std.mem.eql(u8, t1, "top") || std.mem.eql(u8, t1, "bottom")) {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2NormBp1(p, t0, true), " ", p2ResolveBpEdge(p, t1, t2))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2NormBp1(p, t0, true), " ", p2ResolveBpEdge(p, t1, t2))) catch {};
                     } else {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2ResolveBpEdge(p, t1, t2), " ", p2NormBp1(p, t0, true))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2ResolveBpEdge(p, t1, t2), " ", p2NormBp1(p, t0, true))) catch {};
                     }
                 } else if (toks.len == 4) {
                     const t0 = p2ToLowerAlloc(p.alloc, toks[0]);
                     const t2 = p2ToLowerAlloc(p.alloc, toks[2]);
                     if (std.mem.eql(u8, t0, "left") || std.mem.eql(u8, t0, "right")) {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2ResolveBpEdge(p, t0, toks[1]), " ", p2ResolveBpEdge(p, t2, toks[3]))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2ResolveBpEdge(p, t0, toks[1]), " ", p2ResolveBpEdge(p, t2, toks[3]))) catch {};
                     } else {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, p2ResolveBpEdge(p, t2, toks[3]), " ", p2ResolveBpEdge(p, t0, toks[1]))) catch {};
+                        out_bp.push(p2Concat3(p.alloc, p2ResolveBpEdge(p, t2, toks[3]), " ", p2ResolveBpEdge(p, t0, toks[1]))) catch {};
                     }
                 } else {
-                    out_bp.append(p.alloc, layer) catch {};
+                    out_bp.push(layer) catch {};
                 }
             } else {
                 const allow_logical_map = bp_layers.len > 1;
                 if (toks.len == 1) {
-                    out_bp.append(p.alloc, p2NormBp1(p, toks[0], allow_logical_map)) catch {};
+                    out_bp.push(p2NormBp1(p, toks[0], allow_logical_map)) catch {};
                 } else if (toks.len == 2) {
                     const edge = p2ToLowerAlloc(p.alloc, toks[0]);
                     const off = p2EvalLinLenPctTok(p, toks[1]);
                     if (std.mem.eql(u8, edge, "x-start") || std.mem.eql(u8, edge, "x-end") || std.mem.eql(u8, edge, "y-start") || std.mem.eql(u8, edge, "y-end")) {
-                        out_bp.append(p.alloc, p2Concat3(p.alloc, edge, " ", off)) catch {};
+                        out_bp.push(p2Concat3(p.alloc, edge, " ", off)) catch {};
                     } else {
-                        out_bp.append(p.alloc, p2ResolveBpEdge(p, edge, toks[1])) catch {};
+                        out_bp.push(p2ResolveBpEdge(p, edge, toks[1])) catch {};
                     }
                 } else {
-                    out_bp.append(p.alloc, layer) catch {};
+                    out_bp.push(layer) catch {};
                 }
             }
         }
@@ -3922,24 +3923,24 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
         const raw = p2Trim(p2MapGet(p, p.cmap, sz_key));
         if (raw.len == 0 || p2EqlIC(raw, "auto")) continue;
         const layers = p2SplitTopLevelComma(p.alloc, raw, false);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (layer of layers) {
             const toks = p2SplitTopLevelWs(p.alloc, layer);
-            let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+            let mapped = ManagedVec<[]const u8>.init(p.alloc);
             for (tk of toks) {
                 const tl = p2ToLowerAlloc(p.alloc, tk);
                 if (std.mem.eql(u8, tl, "auto") || std.mem.eql(u8, tl, "cover") || std.mem.eql(u8, tl, "contain")) {
-                    mapped.append(p.alloc, tl) catch {};
+                    mapped.push(tl) catch {};
                 } else {
                     const ev = p2EvalLinLenPctTok(p, tk);
-                    mapped.append(p.alloc, if (p2IsNegPx(ev)) "0px" else ev) catch {};
+                    mapped.push(if (p2IsNegPx(ev)) "0px" else ev) catch {};
                 }
             }
             if (std.mem.eql(u8, sz_key, "background-size") && mapped.items.len == 1 &&
                 !std.mem.eql(u8, mapped.items[0], "auto") && !std.mem.eql(u8, mapped.items[0], "cover") && !std.mem.eql(u8, mapped.items[0], "contain")) {
-                mapped.append(p.alloc, "auto") catch {};
+                mapped.push("auto") catch {};
             }
-            out.append(p.alloc, p2JoinSlices(p.alloc, mapped.items, " ")) catch {};
+            out.push(p2JoinSlices(p.alloc, mapped.items, " ")) catch {};
         }
         p2MapSet(p, p.cmap, sz_key, p2JoinSlices(p.alloc, out.items, ", "));
     }
@@ -3949,27 +3950,27 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
         const g_raw = p2Trim(p2MapGet(p, p.cmap, gk));
         if (g_raw.len == 0 || std.mem.eql(u8, g_raw, "auto")) continue;
         const toks = p2SplitTopLevelWs(p.alloc, g_raw);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (tk of toks) out.append(p.alloc, p2EvalTrackTok(p, tk)) catch {};
+        let out = ManagedVec<[]const u8>.init(p.alloc);
+        for (tk of toks) out.push(p2EvalTrackTok(p, tk)) catch {};
         p2MapSet(p, p.cmap, gk, p2JoinSlices(p.alloc, out.items, " "));
     }
 
     let cur_raw = p2Trim(p2MapGet(p, p.cmap, "cursor"));
     if (cur_raw.len > 0 && p2IndexOfIC(cur_raw, "url(") != null) {
         // normalize empty url( ) -> url("")
-        let ubuf: std.ArrayListUnmanaged(u8) = .empty;
+        let ubuf = OwnedBytes.init(p.alloc);
         let ui: usize = 0;
         while (ui < cur_raw.len) {
             if (ui + 4 <= cur_raw.len && p2EqlIC(cur_raw[ui .. ui + 4], "url(")) {
                 let uj = ui + 4;
                 while (uj < cur_raw.len && p2IsWs(cur_raw[uj])) : (uj += 1) {}
                 if (uj < cur_raw.len && cur_raw[uj] == ')') {
-                    ubuf.appendSlice(p.alloc, "url(\"\")") catch {};
+                    ubuf.appendSlice("url(\"\")") catch {};
                     ui = uj + 1;
                     continue;
                 }
             }
-            ubuf.append(p.alloc, cur_raw[ui]) catch {};
+            ubuf.appendByte(cur_raw[ui]) catch {};
             ui += 1;
         }
         cur_raw = p2ResolveComputedUrlString(p, ubuf.items);
@@ -3978,10 +3979,10 @@ fn p2ProcessImagesAndBgProps(p: P2Ctx) {
     const cur_after = p2Trim(p2MapGet(p, p.cmap, "cursor"));
     if (cur_after.len > 0 && (p2IndexOfIC(cur_after, "linear-gradient(") != null || p2IndexOfIC(cur_after, "radial-gradient(") != null || p2IndexOfIC(cur_after, "conic-gradient(") != null)) {
         const c_parts = p2SplitTopLevelComma(p.alloc, cur_after, false);
-        let out_c: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_c = ManagedVec<[]const u8>.init(p.alloc);
         for (cp of c_parts) {
-            if (p2IsNonRepeatingGradientPrefix(cp)) out_c.append(p.alloc, p2EvalGradientComputed(p, cp)) catch {}
-            else out_c.append(p.alloc, cp) catch {};
+            if (p2IsNonRepeatingGradientPrefix(cp)) out_c.push(p2EvalGradientComputed(p, cp)) catch {}
+            else out_c.push(cp) catch {};
         }
         p2MapSet(p, p.cmap, "cursor", p2JoinSlices(p.alloc, out_c.items, ", "));
     }
@@ -4009,10 +4010,10 @@ fn p2EvalCfPct(p: P2Ctx, pt: []const u8): []const u8 {
     }
     if (p2IsCalcMinMaxClamp(s)) {
         const pre = p2EvalSignCalls(p, s);
-        let rep: std.ArrayListUnmanaged(u8) = .empty;
+        let rep = OwnedBytes.init(p.alloc);
         for (c of pre) {
-            if (c == '%') rep.appendSlice(p.alloc, "px") catch {}
-            else rep.append(p.alloc, c) catch {};
+            if (c == '%') rep.appendSlice("px") catch {}
+            else rep.appendByte(c) catch {};
         }
         if (v := p2EvalCssLengthExpr(p, rep.items, 0.0, p.font_size)) {
             let n = v;
@@ -4126,7 +4127,7 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
         p2MapSet(p, p.cmap, "border-shape", "none");
     } else {
         const BsPair = struct { s: []const u8, b: []const u8 };
-        let pairs: std.ArrayListUnmanaged(BsPair) = .empty;
+        let pairs = ManagedVec<BsPair>.init(p.alloc);
         let rem = bshape_raw;
         while (rem.len > 0 && pairs.items.len < 2) {
             const ev = p2EvalBasicShapeComputed(p, rem);
@@ -4141,7 +4142,7 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
                     rem = p2Trim(rem[sp_i..]);
                 }
             }
-            pairs.append(p.alloc, BsPair{ s: ev.res, b: box }) catch {};
+            pairs.push(BsPair{ s: ev.res, b: box }) catch {};
         }
         if (pairs.items.len == 1) {
             const eb1 = if (pairs.items[0].b.len > 0) pairs.items[0].b else "half-border-box";
@@ -4170,7 +4171,7 @@ fn p2ProcessShapesAndMiscTail(p: P2Ctx) {
     } else if (p2EqlIC(vt_name, "match-element")) {
         p2MapSet(p, p.cmap, "view-transition-name", "match-element");
     } else if (vt_name[0] >= '0' && vt_name[0] <= '9') {
-        const esc = std.fmt.allocPrint(p.alloc, "\\3{c} {s}", .{ vt_name[0], vt_name[1..] }) catch vt_name;
+        const esc = unsafe { std.fmt.allocPrint(p.alloc, "\\3{c} {s}", .{ vt_name[0], vt_name[1..] }) } catch vt_name;
         p2MapSet(p, p.cmap, "view-transition-name", esc);
     }
 
@@ -4393,31 +4394,31 @@ fn p2EvalGridLineComputed(p: P2Ctx, raw: []const u8): []const u8 {
         ident = tk;
     }
     if (!changed) return raw;
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    if (is_span) out.append(p.alloc, "span") catch {};
+    let out = ManagedVec<[]const u8>.init(p.alloc);
+    if (is_span) out.push("span") catch {};
     if (nv := num_val) {
         if (!(is_span && nv == 1 && ident != null)) {
-            out.append(p.alloc, p2FmtInt(p.alloc, nv)) catch {};
+            out.push(p2FmtInt(p.alloc, nv)) catch {};
         }
     }
-    if (id := ident) out.append(p.alloc, id) catch {};
+    if (id := ident) out.push(id) catch {};
     return p2JoinSlices(p.alloc, out.items, " ");
 }
 
 fn p2ReplaceAllIC(alloc: std.mem.Allocator, hay: []const u8, needle: []const u8, rep: []const u8): []const u8 {
     if (needle.len == 0 || hay.len < needle.len) return hay;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < hay.len) {
         if (i + needle.len <= hay.len && std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) {
-            out.appendSlice(alloc, rep) catch return hay;
+            out.appendSlice(rep) catch return hay;
             i += needle.len;
         } else {
-            out.append(alloc, hay[i]) catch return hay;
+            out.appendByte(hay[i]) catch return hay;
             i += 1;
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn p2EvalRepeatCount(p: P2Ctx, cnt_raw_in: []const u8): usize {
@@ -4473,8 +4474,8 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     }
     let rem = target_size - cur_sum;
     if (rem <= 0.001) return;
-    let initial_active: std.ArrayListUnmanaged(usize) = .empty;
-    let initial_caps: std.ArrayListUnmanaged(f64) = .empty;
+    let initial_active = ManagedVec<usize>.init(p.alloc);
+    let initial_caps = ManagedVec<f64>.init(p.alloc);
     let span_has_flex = false;
     for (ti of span_indices) {
         if (std.mem.eql(u8, tracks[ti].max_type, "flex")) {
@@ -4498,8 +4499,8 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             } else if (il := tr.intrinsic_limit) {
                 cap_lim = il;
             }
-            initial_active.append(p.alloc, ti) catch {};
-            initial_caps.append(p.alloc, cap_lim) catch {};
+            initial_active.push(ti) catch {};
+            initial_caps.push(cap_lim) catch {};
         }
     }
     let active = initial_active;
@@ -4512,8 +4513,8 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             }
         }
         const cnt_f: f64 = @floatFromInt(active.items.len);
-        let next_active: std.ArrayListUnmanaged(usize) = .empty;
-        let next_caps: std.ArrayListUnmanaged(f64) = .empty;
+        let next_active = ManagedVec<usize>.init(p.alloc);
+        let next_caps = ManagedVec<f64>.init(p.alloc);
         let consumed: f64 = 0.0;
         let ai_idx: usize = 0;
         while (ai_idx < active.items.len) : (ai_idx += 1) {
@@ -4549,8 +4550,8 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             tracks[ti] = tr;
             consumed += add;
             if (max_add > share + 0.001) {
-                next_active.append(p.alloc, ti) catch {};
-                next_caps.append(p.alloc, cap_lim) catch {};
+                next_active.push(ti) catch {};
+                next_caps.push(cap_lim) catch {};
             }
         }
         if (consumed <= 0.001) break;
@@ -4559,15 +4560,15 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         active_caps = next_caps;
     }
     if (rem > 0.001 && initial_active.items.len > 0) {
-        let flex_active: std.ArrayListUnmanaged(usize) = .empty;
-        let fallback_active: std.ArrayListUnmanaged(usize) = .empty;
+        let flex_active = ManagedVec<usize>.init(p.alloc);
+        let fallback_active = ManagedVec<usize>.init(p.alloc);
         for (ti of initial_active.items) {
             const tr = tracks[ti];
             if (std.mem.eql(u8, tr.max_type, "flex")) {
-                flex_active.append(p.alloc, ti) catch {};
+                flex_active.push(ti) catch {};
             }
             const is_intrinsic_max = std.mem.eql(u8, tr.max_type, "min-content") || std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto");
-            if (is_intrinsic_max) fallback_active.append(p.alloc, ti) catch {};
+            if (is_intrinsic_max) fallback_active.push(ti) catch {};
         }
         const targets = if (flex_active.items.len > 0) flex_active.items else (if (fallback_active.items.len > 0) fallback_active.items else initial_active.items);
         let fb_sum_fr: f64 = 0.0;
@@ -4623,7 +4624,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
     const fs_raw = p2MapGet(p, p.cmap, "font-size");
     const fs_g = p2EvalCssLengthExpr(p, if (fs_raw.len > 0) fs_raw else "16px", 16.0, 16.0) ?? 16.0;
 
-    let child_infos: std.ArrayListUnmanaged(P2GridChildInfo) = .empty;
+    let child_infos = ManagedVec<P2GridChildInfo>.init(p.alloc);
     if (is_grid && p2IsValidObj(p.element)) {
         const children = p2GetPropStr(p.ctx, p.element, "children");
         defer JS_FreeValue(p.ctx, children);
@@ -4645,7 +4646,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                             const c_map = p2CollectRawComputedMap(p, ch, "");
                             const cfs_raw = p2MapGet(p, c_map, "font-size");
                             const c_fs = p2EvalCssLengthExpr(p, if (cfs_raw.len > 0) cfs_raw else "16px", fs_g, fs_g) ?? fs_g;
-                            child_infos.append(p.alloc, P2GridChildInfo{ el: ch, map: c_map, fs: c_fs }) catch {};
+                            child_infos.push(P2GridChildInfo{ el: ch, map: c_map, fs: c_fs }) catch {};
                             continue;
                         }
                     }
@@ -4721,10 +4722,10 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         }
 
         let child_size: f64 = 0.0;
-        let track_child_min_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
-        let track_child_max_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;
-        let span1_tracks: std.AutoHashMapUnmanaged(usize, bool) = .empty;
-        let raw_placements: std.ArrayListUnmanaged(P2GridPlacement) = .empty;
+        let track_child_min_sizes = ManagedAutoMap<usize, f64>.init(p.alloc);
+        let track_child_max_sizes = ManagedAutoMap<usize, f64>.init(p.alloc);
+        let span1_tracks = ManagedAutoMap<usize, bool>.init(p.alloc);
+        let raw_placements = ManagedVec<P2GridPlacement>.init(p.alloc);
         let leading_implicit: f64? = null;
 
         if (is_grid && has_child) {
@@ -4826,7 +4827,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     }
                 }
                 if (t_idx >= 0) {
-                    raw_placements.append(p.alloc, P2GridPlacement{
+                    raw_placements.push(P2GridPlacement{
                         t_idx: @intCast(t_idx), s_raw: s_raw, e_raw: e_raw, min: sz_min, max: sz_max,
                     }) catch {};
                 }
@@ -4849,21 +4850,21 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             continue;
         }
         if (!is_grid) {
-            let raw_out: std.ArrayListUnmanaged([]const u8) = .empty;
+            let raw_out = ManagedVec<[]const u8>.init(p.alloc);
             for (tk of toks) {
                 if (rep := p2ParseRepeatExpr(tk)) {
                     const cnt_raw = p2ToLowerAlloc(p.alloc, rep.cnt_raw);
                     const body_toks = p2SplitGridWs(p.alloc, rep.body);
-                    let res_body: std.ArrayListUnmanaged([]const u8) = .empty;
+                    let res_body = ManagedVec<[]const u8>.init(p.alloc);
                     for (bt of body_toks) {
-                        if (p2StartsWith(bt, "[")) res_body.append(p.alloc, bt) catch {}
-                        else res_body.append(p.alloc, p2ResolveNoGridTrack(p, bt, pct_base, fs_g)) catch {};
+                        if (p2StartsWith(bt, "[")) res_body.push(bt) catch {}
+                        else res_body.push(p2ResolveNoGridTrack(p, bt, pct_base, fs_g)) catch {};
                     }
-                    raw_out.append(p.alloc, p2Concat3(p.alloc, "repeat(", p2Concat3(p.alloc, cnt_raw, ", ", p2JoinSlices(p.alloc, res_body.items, " ")), ")")) catch {};
+                    raw_out.push(p2Concat3(p.alloc, "repeat(", p2Concat3(p.alloc, cnt_raw, ", ", p2JoinSlices(p.alloc, res_body.items, " ")), ")")) catch {};
                 } else if (p2StartsWith(tk, "[")) {
-                    raw_out.append(p.alloc, tk) catch {};
+                    raw_out.push(tk) catch {};
                 } else {
-                    raw_out.append(p.alloc, p2ResolveNoGridTrack(p, tk, pct_base, fs_g)) catch {};
+                    raw_out.push(p2ResolveNoGridTrack(p, tk, pct_base, fs_g)) catch {};
                 }
             }
             p2MapSet(p, p.cmap, g_prop, p2JoinSlices(p.alloc, raw_out.items, " "));
@@ -4894,7 +4895,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         }
 
         const has_explicit_child = raw_placements.items.len > 0;
-        let items: std.ArrayListUnmanaged(P2GridTrackItem) = .empty;
+        let items = ManagedVec<P2GridTrackItem>.init(p.alloc);
         let auto_fit_reps: usize = 0;
         for (tk of toks) {
             if (p2StartsWithIC(tk, "repeat(")) {
@@ -4925,7 +4926,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                         let r_i: usize = 0;
                         while (r_i < reps) : (r_i += 1) {
                             for (bt of body_toks) {
-                                items.append(p.alloc, p2MakeGridItem(if (p2StartsWith(bt, "[")) 0 else 1, bt, std.mem.eql(u8, cnt_raw, "auto-fit"))) catch {};
+                                items.push(p2MakeGridItem(if (p2StartsWith(bt, "[")) 0 else 1, bt, std.mem.eql(u8, cnt_raw, "auto-fit"))) catch {};
                             }
                         }
                     } else {
@@ -4934,34 +4935,34 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                             let r_i: usize = 0;
                             while (r_i < n) : (r_i += 1) {
                                 for (bt of body_toks) {
-                                    items.append(p.alloc, p2MakeGridItem(if (p2StartsWith(bt, "[")) 0 else 1, bt, false)) catch {};
+                                    items.push(p2MakeGridItem(if (p2StartsWith(bt, "[")) 0 else 1, bt, false)) catch {};
                                 }
                             }
                         } else {
-                            items.append(p.alloc, p2MakeGridItem(2, tk, false)) catch {};
+                            items.push(p2MakeGridItem(2, tk, false)) catch {};
                         }
                     }
                 } else {
-                    items.append(p.alloc, p2MakeGridItem(2, tk, false)) catch {};
+                    items.push(p2MakeGridItem(2, tk, false)) catch {};
                 }
             } else if (p2StartsWith(tk, "[")) {
-                items.append(p.alloc, p2MakeGridItem(0, tk, false)) catch {};
+                items.push(p2MakeGridItem(0, tk, false)) catch {};
             } else {
-                items.append(p.alloc, p2MakeGridItem(1, tk, false)) catch {};
+                items.push(p2MakeGridItem(1, tk, false)) catch {};
             }
         }
 
-        let track_item_indices: std.ArrayListUnmanaged(usize) = .empty;
+        let track_item_indices = ManagedVec<usize>.init(p.alloc);
         let ii: usize = 0;
         while (ii < items.items.len) : (ii += 1) {
             if (items.items[ii].kind == 1) {
                 items.items[ii].track_idx = track_item_indices.items.len;
-                track_item_indices.append(p.alloc, ii) catch {};
+                track_item_indices.push(ii) catch {};
             }
         }
         const num_tracks = track_item_indices.items.len;
 
-        let spanned_items: std.ArrayListUnmanaged(P2GridSpanItem) = .empty;
+        let spanned_items = ManagedVec<P2GridSpanItem>.init(p.alloc);
         for (pl of raw_placements.items) {
             let span_count: usize = 1;
             if (p2StartsWithIC(pl.e_raw, "span")) {
@@ -4988,22 +4989,22 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 let sp: usize = 0;
                 while (sp < span_count) : (sp += 1) {
                     const k_idx = pl.t_idx + sp;
-                    if (!track_child_min_sizes.contains(k_idx)) track_child_min_sizes.put(p.alloc, k_idx, 0.0) catch {};
-                    if (!track_child_max_sizes.contains(k_idx)) track_child_max_sizes.put(p.alloc, k_idx, 0.0) catch {};
+                    if (!track_child_min_sizes.contains(k_idx)) track_child_min_sizes.put(k_idx, 0.0) catch {};
+                    if (!track_child_max_sizes.contains(k_idx)) track_child_max_sizes.put(k_idx, 0.0) catch {};
                 }
-                spanned_items.append(p.alloc, P2GridSpanItem{ start: pl.t_idx, end: pl.t_idx + span_count, min: pl.min, max: pl.max }) catch {};
+                spanned_items.push(P2GridSpanItem{ start: pl.t_idx, end: pl.t_idx + span_count, min: pl.min, max: pl.max }) catch {};
             } else {
-                span1_tracks.put(p.alloc, pl.t_idx, true) catch {};
+                span1_tracks.put(pl.t_idx, true) catch {};
                 const prev_min = track_child_min_sizes.get(pl.t_idx) ?? 0.0;
-                track_child_min_sizes.put(p.alloc, pl.t_idx, @max(prev_min, pl.min)) catch {};
+                track_child_min_sizes.put(pl.t_idx, @max(prev_min, pl.min)) catch {};
                 const prev_max = track_child_max_sizes.get(pl.t_idx) ?? 0.0;
-                track_child_max_sizes.put(p.alloc, pl.t_idx, @max(prev_max, pl.max)) catch {};
+                track_child_max_sizes.put(pl.t_idx, @max(prev_max, pl.max)) catch {};
             }
         }
 
-        let tracks: std.ArrayListUnmanaged(P2GridTrackItem) = .empty;
+        let tracks = ManagedVec<P2GridTrackItem>.init(p.alloc);
         for (item_idx of track_item_indices.items) {
-            tracks.append(p.alloc, items.items[item_idx]) catch {};
+            tracks.push(items.items[item_idx]) catch {};
         }
 
         let any_auto_fit_has_child = false;
@@ -5133,10 +5134,10 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     let bi = batch_start;
                     while (bi < batch_end) : (bi += 1) {
                         const sp = spanned_items.items[bi];
-                        let span_indices: std.ArrayListUnmanaged(usize) = .empty;
+                        let span_indices = ManagedVec<usize>.init(p.alloc);
                         let ti2 = sp.start;
                         while (ti2 < sp.end && ti2 < tracks.items.len) : (ti2 += 1) {
-                            span_indices.append(p.alloc, ti2) catch {};
+                            span_indices.push(ti2) catch {};
                         }
                         if (span_indices.items.len == 0) continue;
                         const size_val = if (pass_kind == 0 || pass_kind == 2) sp.min else sp.max;
@@ -5151,8 +5152,8 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         let total_flex: f64 = 0.0;
         let non_flex_base: f64 = 0.0;
         const GrowTrack = struct { idx: usize, cap: f64 };
-        let growable: std.ArrayListUnmanaged(GrowTrack) = .empty;
-        let auto_tracks: std.ArrayListUnmanaged(usize) = .empty;
+        let growable = ManagedVec<GrowTrack>.init(p.alloc);
+        let auto_tracks = ManagedVec<usize>.init(p.alloc);
         tr_idx = 0;
         while (tr_idx < tracks.items.len) : (tr_idx += 1) {
             const tr = tracks.items[tr_idx];
@@ -5162,9 +5163,9 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             if (tr.flex > 0.0) total_flex += tr.flex else non_flex_base += tr.base;
             const cap_lim = tr.intrinsic_limit ?? tr.limit;
             if (!is_flex && std.math.isFinite(cap_lim) && cap_lim > tr.base) {
-                growable.append(p.alloc, GrowTrack{ idx: tr_idx, cap: cap_lim }) catch {};
+                growable.push(GrowTrack{ idx: tr_idx, cap: cap_lim }) catch {};
             }
-            if (tr.is_auto_max && !is_flex) auto_tracks.append(p.alloc, tr_idx) catch {};
+            if (tr.is_auto_max && !is_flex) auto_tracks.push(tr_idx) catch {};
         }
 
         let avail_space: f64 = pct_base;
@@ -5232,10 +5233,10 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         const jc_ac = p2ToLowerAlloc(p.alloc, jc_ac_raw);
         const can_stretch = jc_ac.len == 0 || std.mem.eql(u8, jc_ac, "normal") || std.mem.eql(u8, jc_ac, "stretch");
         if (total_flex > 0.0 && pct_base > non_flex_base) {
-            let frozen: std.ArrayListUnmanaged(bool) = .empty;
+            let frozen = ManagedVec<bool>.init(p.alloc);
             let fi: usize = 0;
             while (fi < tracks.items.len) : (fi += 1) {
-                frozen.append(p.alloc, (tracks.items[fi].is_auto_fit && !tracks.items[fi].track_has_child) || tracks.items[fi].flex <= 0.0) catch {};
+                frozen.push((tracks.items[fi].is_auto_fit && !tracks.items[fi].track_has_child) || tracks.items[fi].flex <= 0.0) catch {};
             }
             let fr_px: f64 = 0.0;
             let loop_guard: usize = 0;
@@ -5297,27 +5298,28 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             if (tr.is_auto_fit && !tr.track_has_child) tr.used = 0.0;
         }
 
-        let raw_out: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (li := leading_implicit) raw_out.append(p.alloc, p2FormatCssPx(p, li)) catch {};
+        let raw_out = ManagedVec<[]const u8>.init(p.alloc);
+        if (li := leading_implicit) raw_out.push(p2FormatCssPx(p, li)) catch {};
         for (it of items.items) {
-            if (it.kind == 0) raw_out.append(p.alloc, it.val) catch {}
-            else if (it.kind == 1) raw_out.append(p.alloc, p2FormatCssPx(p, tracks.items[it.track_idx].used)) catch {}
-            else raw_out.append(p.alloc, it.val) catch {};
+            if (it.kind == 0) raw_out.push(it.val) catch {}
+            else if (it.kind == 1) raw_out.push(p2FormatCssPx(p, tracks.items[it.track_idx].used)) catch {}
+            else raw_out.push(it.val) catch {};
         }
 
         let max_child_idx: i64 = @as(i64, @intCast(tracks.items.len)) - 1;
-        let it_map = track_child_max_sizes.keyIterator();
-        while (k_ptr := it_map.next()) {
-            const k_i: i64 = @intCast(k_ptr.*);
+        let slot_i: usize = 0;
+        while (slot_i < track_child_max_sizes.slotCount()) : (slot_i += 1) {
+            if (!track_child_max_sizes.isOccupied(slot_i)) continue;
+            const k_i: i64 = @intCast(track_child_max_sizes.keyAt(slot_i));
             if (k_i > max_child_idx) max_child_idx = k_i;
         }
         let ex_idx: i64 = @intCast(tracks.items.len);
         while (ex_idx <= max_child_idx) : (ex_idx += 1) {
             const u_idx: usize = @intCast(ex_idx);
-            raw_out.append(p.alloc, p2FormatCssPx(p, track_child_max_sizes.get(u_idx) ?? 0.0)) catch {};
+            raw_out.push(p2FormatCssPx(p, track_child_max_sizes.get(u_idx) ?? 0.0)) catch {};
         }
 
-        let merged: std.ArrayListUnmanaged([]const u8) = .empty;
+        let merged = ManagedVec<[]const u8>.init(p.alloc);
         for (cur_t of raw_out.items) {
             if (cur_t.len >= 2 && cur_t[0] == '[' && cur_t[cur_t.len - 1] == ']' && merged.items.len > 0) {
                 const prev = merged.items[merged.items.len - 1];
@@ -5331,7 +5333,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                     continue;
                 }
             }
-            merged.append(p.alloc, cur_t) catch {};
+            merged.push(cur_t) catch {};
         }
         p2MapSet(p, p.cmap, g_prop, p2JoinSlices(p.alloc, merged.items, " "));
     }
@@ -5360,7 +5362,7 @@ fn p2ResolveNoGridTrack(p: P2Ctx, t: []const u8, pct_base: f64, fs_g: f64): []co
     if (p2IsZeroLiteral(t)) return "0px";
     if (p2IsMathFuncStart(t) && p2IndexOfIC(t, "fr") != null) {
         const s_eval = p2EvalSignCalls(p, t);
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(p.alloc);
         let i: usize = 0;
         let has_fr = false;
         while (i < s_eval.len) {
@@ -5369,19 +5371,19 @@ fn p2ResolveNoGridTrack(p: P2Ctx, t: []const u8, pct_base: f64, fs_g: f64): []co
                 if (nu := p2ParseNumWithUnitAt(s_eval, i)) {
                     if (p2EqlIC(nu.unit, "fr")) {
                         has_fr = true;
-                        buf.appendSlice(p.alloc, s_eval[i .. nu.end - 2]) catch {};
+                        buf.appendSlice(s_eval[i .. nu.end - 2]) catch {};
                         i = nu.end;
                         continue;
                     }
                 }
             }
-            buf.append(p.alloc, s_eval[i]) catch {};
+            buf.appendByte(s_eval[i]) catch {};
             i += 1;
         }
         if (has_fr) {
             if (fv := p2EvalCssMathGlobal(p, buf.items)) {
                 if (!std.math.isNan(fv) && !std.math.isInf(fv)) {
-                    return std.fmt.allocPrint(p.alloc, "{s}fr", .{p2FmtNum6(p.alloc, fv)}) catch t;
+                    return unsafe { std.fmt.allocPrint(p.alloc, "{s}fr", .{p2FmtNum6(p.alloc, fv)}) } catch t;
                 }
             }
         }
@@ -5401,12 +5403,12 @@ fn p2ProcessImageResolution(p: P2Ctx) {
     if (!p2IsMathFuncStart(raw) && p2IndexOfIC(raw, "calc(") == null) return;
     const toks = p2SplitTopLevelWs(p.alloc, raw);
     if (toks.len == 0) return;
-    let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_toks = ManagedVec<[]const u8>.init(p.alloc);
     let changed = false;
     for (tk of toks) {
         if (p2IsMathFuncStart(tk)) {
             const s_eval = p2EvalSignCalls(p, tk);
-            let buf: std.ArrayListUnmanaged(u8) = .empty;
+            let buf = OwnedBytes.init(p.alloc);
             let i: usize = 0;
             let out_unit: []const u8 = "dppx";
             let has_res_unit = false;
@@ -5417,42 +5419,42 @@ fn p2ProcessImageResolution(p: P2Ctx) {
                         if (p2EqlIC(nu.unit, "dpi")) {
                             has_res_unit = true;
                             out_unit = "dpi";
-                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num}) catch "";
-                            buf.appendSlice(p.alloc, vs) catch {};
+                            const vs = unsafe { std.fmt.allocPrint(p.alloc, "{d}", .{nu.num}) } catch "";
+                            buf.appendSlice(vs) catch {};
                             i = nu.end;
                             continue;
                         } else if (p2EqlIC(nu.unit, "dpcm")) {
                             has_res_unit = true;
                             out_unit = "dpi";
-                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 2.54}) catch "";
-                            buf.appendSlice(p.alloc, vs) catch {};
+                            const vs = unsafe { std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 2.54}) } catch "";
+                            buf.appendSlice(vs) catch {};
                             i = nu.end;
                             continue;
                         } else if (p2EqlIC(nu.unit, "dppx") || p2EqlIC(nu.unit, "x")) {
                             has_res_unit = true;
-                            const vs = std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 96.0}) catch "";
-                            buf.appendSlice(p.alloc, vs) catch {};
+                            const vs = unsafe { std.fmt.allocPrint(p.alloc, "{d}", .{nu.num * 96.0}) } catch "";
+                            buf.appendSlice(vs) catch {};
                             i = nu.end;
                             continue;
                         }
                     }
                 }
-                buf.append(p.alloc, s_eval[i]) catch {};
+                buf.appendByte(s_eval[i]) catch {};
                 i += 1;
             }
             if (has_res_unit) {
                 if (rv := p2EvalCssMathGlobal(p, buf.items)) {
                     if (!std.math.isNan(rv) && !std.math.isInf(rv)) {
                         const final_v = if (std.mem.eql(u8, out_unit, "dppx")) rv / 96.0 else rv;
-                        const s_res = std.fmt.allocPrint(p.alloc, "{s}{s}", .{ p2FmtNum6(p.alloc, final_v), out_unit }) catch tk;
-                        out_toks.append(p.alloc, s_res) catch {};
+                        const s_res = unsafe { std.fmt.allocPrint(p.alloc, "{s}{s}", .{ p2FmtNum6(p.alloc, final_v), out_unit }) } catch tk;
+                        out_toks.push(s_res) catch {};
                         changed = true;
                         continue;
                     }
                 }
             }
         }
-        out_toks.append(p.alloc, tk) catch {};
+        out_toks.push(tk) catch {};
     }
     if (changed) {
         p2MapSet(p, p.cmap, "image-resolution", p2JoinSlices(p.alloc, out_toks.items, " "));
@@ -5503,17 +5505,17 @@ fn p2ProcessFinalProps(p: P2Ctx) {
         p2MapSet(p, p.cmap, "hyphenate-limit-chars", "auto");
     } else if (p2IndexOfIC(hlc_val, "calc(") != null) {
         const parts = p2SplitTopLevelWs(p.alloc, hlc_val);
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(p.alloc);
         for (t of parts) {
             if (p2StartsWithIC(t, "calc(") && t.len > 5 && t[t.len - 1] == ')') {
                 if (v := p2EvalSimpleMath(p2Trim(t[5 .. t.len - 1]))) {
                     let ri: i64 = @intFromFloat(@round(v));
                     if (ri < 0) ri = 0;
-                    out.append(p.alloc, p2FmtInt(p.alloc, ri)) catch {};
+                    out.push(p2FmtInt(p.alloc, ri)) catch {};
                     continue;
                 }
             }
-            out.append(p.alloc, t) catch {};
+            out.push(t) catch {};
         }
         p2MapSet(p, p.cmap, "hyphenate-limit-chars", p2JoinSlices(p.alloc, out.items, " "));
     }
@@ -5540,9 +5542,9 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     const tfv = p2MapGet(p, p.cmap, "text-fit");
     if (tfv.len > 0 && p2IndexOfIC(tfv, "consistent") != null) {
         const toks = p2SplitTopLevelWs(p.alloc, tfv);
-        let kept: std.ArrayListUnmanaged([]const u8) = .empty;
+        let kept = ManagedVec<[]const u8>.init(p.alloc);
         for (t of toks) {
-            if (!std.mem.eql(u8, t, "consistent")) kept.append(p.alloc, t) catch {};
+            if (!std.mem.eql(u8, t, "consistent")) kept.push(t) catch {};
         }
         const joined = p2JoinSlices(p.alloc, kept.items, " ");
         p2MapSet(p, p.cmap, "text-fit", if (joined.len > 0) joined else "none");
@@ -5615,7 +5617,7 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     if (fvs_raw.len > 0 && !p2EqlIC(fvs_raw, "normal")) {
         const fvs_items = p2SplitTopLevelComma(p.alloc, fvs_raw, true);
         const FvsEntry = struct { tag: []const u8, v: []const u8 };
-        let entries: std.ArrayListUnmanaged(FvsEntry) = .empty;
+        let entries = ManagedVec<FvsEntry>.init(p.alloc);
         let fvs_ok = fvs_items.len > 0;
         for (item_raw of fvs_items) {
             const it = p2Trim(item_raw);
@@ -5636,7 +5638,7 @@ fn p2ProcessFinalProps(p: P2Ctx) {
             for (*e of entries.items) {
                 if (std.mem.eql(u8, e.tag, tag)) { e.v = v; replaced = true; break; }
             }
-            if (!replaced) entries.append(p.alloc, FvsEntry{ tag: tag, v: v }) catch {};
+            if (!replaced) entries.push(FvsEntry{ tag: tag, v: v }) catch {};
         }
         if (fvs_ok && entries.items.len > 0) {
             let si: usize = 1;
@@ -5648,9 +5650,9 @@ fn p2ProcessFinalProps(p: P2Ctx) {
                     entries.items[sj] = tmp;
                 }
             }
-            let out_fvs: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_fvs = ManagedVec<[]const u8>.init(p.alloc);
             for (e of entries.items) {
-                out_fvs.append(p.alloc, p2Concat3(p.alloc, "\"", p2Concat3(p.alloc, e.tag, "\" ", e.v), "")) catch {};
+                out_fvs.push(p2Concat3(p.alloc, "\"", p2Concat3(p.alloc, e.tag, "\" ", e.v), "")) catch {};
             }
             p2MapSet(p, p.cmap, "font-variation-settings", p2JoinSlices(p.alloc, out_fvs.items, ", "));
         }
@@ -5789,7 +5791,7 @@ fn p2MapFontIsAhem(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocato
                 let s_len: usize = 0;
                 const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv1, 0);
                 if (s_ptr != null) {
-                    if (s_len > 0) ff_raw = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                    if (s_len > 0) ff_raw = unsafe { alloc.dupe(u8, s_ptr.?[0..s_len]) } catch "";
                     JS_FreeCString(ctx, s_ptr);
                 }
             }
@@ -5808,7 +5810,7 @@ fn p2MapFontIsAhem(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocato
                     const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv2, 0);
                     if (s_ptr != null) {
                         if (s_len > 0) {
-                            const full_f = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                            const full_f = unsafe { alloc.dupe(u8, s_ptr.?[0..s_len]) } catch "";
                             let fi: usize = 0;
                             let found_px = false;
                             while (fi < full_f.len) : (fi += 1) {
@@ -5854,7 +5856,7 @@ fn p2MapFontIsAhem(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocato
         fam = p2Trim(fam);
         if (fam.len == 0) continue;
         const low = p2ToLowerAlloc(alloc, fam);
-        let z = alloc.allocSentinel(u8, low.len, 0) catch continue;
+        let z = unsafe { alloc.allocSentinel(u8, low.len, 0) } catch continue;
         unsafe { @memcpy(z[0..low.len], low); }
         const v = unsafe { JS_GetPropertyStr(ctx, tbl, @ptrCast(z.ptr)) };
         const is_hit = JS_ToBool(ctx, v) != 0;
@@ -5894,7 +5896,7 @@ fn p2RewriteChTokenToPx(alloc: std.mem.Allocator, tok: []const u8, ch_px: f64): 
         if (p2EqlIC(nu.unit, "ch")) {
             const px = nu.num * ch_px;
             const num_s = p2FmtNum6(alloc, px);
-            return std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch null;
+            return unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) } catch null;
         }
     }
     return null;
@@ -5919,7 +5921,7 @@ fn p2GetMapStrSimple(ctx: *JSContext, alloc: std.mem.Allocator, map_obj: JSValue
     const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv, 0);
     if (s_ptr != null) {
         defer JS_FreeCString(ctx, s_ptr);
-        if (s_len > 0) return alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+        if (s_len > 0) return unsafe { alloc.dupe(u8, s_ptr.?[0..s_len]) } catch "";
     }
     return "";
 }
@@ -5946,20 +5948,20 @@ fn p2ResolveChInBgSize(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue,
     const raw = p2Trim(p2GetMapStrSimple(ctx, alloc, cmap, "background-size"));
     if (raw.len == 0 || p2IndexOfIC(raw, "ch") == null) return;
     const layers = p2SplitTopLevelComma(alloc, raw, false);
-    let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_layers = ManagedVec<[]const u8>.init(alloc);
     let changed = false;
     for (layer of layers) {
         const toks = p2SplitTopLevelWs(alloc, layer);
-        let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+        let mapped = ManagedVec<[]const u8>.init(alloc);
         for (tk of toks) {
             if (rep := p2RewriteChTokenToPx(alloc, tk, ch_px)) {
-                mapped.append(alloc, rep) catch {};
+                mapped.push(rep) catch {};
                 changed = true;
             } else {
-                mapped.append(alloc, tk) catch {};
+                mapped.push(tk) catch {};
             }
         }
-        out_layers.append(alloc, p2JoinSlices(alloc, mapped.items, " ")) catch {};
+        out_layers.push(p2JoinSlices(alloc, mapped.items, " ")) catch {};
     }
     if (changed) {
         p2SetMapStrSimple(ctx, cmap, "background-size", p2JoinSlices(alloc, out_layers.items, ", "));
@@ -6010,7 +6012,7 @@ fn p2ApplyLoadedAhemChRewrite(
                 }
                 if (ch_count >= 0.0) {
                     const num_s = p2FmtNum6(alloc, ch_count * self_fs);
-                    const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                    const rep = unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) } catch "";
                     if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, kp, rep);
                 }
             }
@@ -6042,7 +6044,7 @@ fn p2ApplyLoadedAhemChRewrite(
                     const orig_fs = p2GetFontPxFromMap(ctx, alloc, orig_map);
                     const ch_factor: f64 = if (orig_is_ahem) 1.0 else 0.5;
                     const num_s = p2FmtNum6(alloc, fs_ch_count * orig_fs * ch_factor);
-                    const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                    const rep = unsafe { std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) } catch "";
                     if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, "font-size", rep);
                     JS_FreeValue(ctx, orig_map);
                 }
@@ -6212,14 +6214,14 @@ fn p2ComputePositionArea(alloc: std.mem.Allocator, raw: []const u8): []const u8 
     const inl2 = p2PosAreaShortInline(toks[1]);
     if (blk1.len > 0 && inl2.len > 0) {
         if (std.mem.eql(u8, blk1, inl2)) return blk1;
-        return std.fmt.allocPrint(alloc, "{s} {s}", .{ blk1, inl2 }) catch low;
+        return unsafe { std.fmt.allocPrint(alloc, "{s} {s}", .{ blk1, inl2 }) } catch low;
     }
     // Unambiguous self-block + self-inline (normalized order: self-block first)
     const sb1 = p2PosAreaShortSelfBlock(toks[0]);
     const si2 = p2PosAreaShortSelfInline(toks[1]);
     if (sb1.len > 0 && si2.len > 0) {
         if (std.mem.eql(u8, sb1, si2)) return sb1;
-        return std.fmt.allocPrint(alloc, "{s} {s}", .{ sb1, si2 }) catch low;
+        return unsafe { std.fmt.allocPrint(alloc, "{s} {s}", .{ sb1, si2 }) } catch low;
     }
     // Unambiguous block/self-block + center
     if (std.mem.eql(u8, toks[1], "center")) {
@@ -6236,13 +6238,13 @@ fn p2ComputePositionArea(alloc: std.mem.Allocator, raw: []const u8): []const u8 
     const blk2 = p2PosAreaShortBlock(toks[1]);
     if (inl1.len > 0 && blk2.len > 0) {
         if (std.mem.eql(u8, blk2, inl1)) return blk2;
-        return std.fmt.allocPrint(alloc, "{s} {s}", .{ blk2, inl1 }) catch low;
+        return unsafe { std.fmt.allocPrint(alloc, "{s} {s}", .{ blk2, inl1 }) } catch low;
     }
     const si1 = p2PosAreaShortSelfInline(toks[0]);
     const sb2 = p2PosAreaShortSelfBlock(toks[1]);
     if (si1.len > 0 && sb2.len > 0) {
         if (std.mem.eql(u8, sb2, si1)) return sb2;
-        return std.fmt.allocPrint(alloc, "{s} {s}", .{ sb2, si1 }) catch low;
+        return unsafe { std.fmt.allocPrint(alloc, "{s} {s}", .{ sb2, si1 }) } catch low;
     }
     if (std.mem.eql(u8, toks[0], "center")) {
         if (blk2.len > 0) return std.fmt.allocPrint(alloc, "{s} center", .{ blk2 }) catch low;

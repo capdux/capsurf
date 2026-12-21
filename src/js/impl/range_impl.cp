@@ -1,6 +1,7 @@
 // src/js/impl/range_impl.cp
 // Native CP implementation for AbstractRange, StaticRange & Range
 
+import { OwnedBytes, ManagedVec, ManagedAutoMap } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -88,8 +89,9 @@ struct RangeData {
     end_key: u64 = 0,
 }
 
-@tls let g_live_ranges: std.ArrayListUnmanaged(*RangeData) = .empty;
-@tls let g_ranges_by_container: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(*RangeData)) = .empty;
+type RangePtrVec = ManagedVec<*RangeData>;
+@tls let g_live_ranges: RangePtrVec = RangePtrVec.init(std.heap.c_allocator);
+@tls let g_ranges_by_container: ManagedAutoMap<u64, RangePtrVec> = ManagedAutoMap<u64, RangePtrVec>.init(std.heap.c_allocator);
 
 fn jsObjKey(v: JSValue): u64 {
     return if (jsIsObj(v)) v.u.uint64 else 0;
@@ -98,15 +100,14 @@ fn jsObjKey(v: JSValue): u64 {
 fn rangeMapInsert(key: u64, ptr: *RangeData) {
     if (key == 0) return;
     if (bucket := g_ranges_by_container.getPtr(key)) {
-        * = bucket.append(std.heap.c_allocator, ptr) catch return;
+        * = bucket.push(ptr) catch return;
         return;
     }
-    let list: std.ArrayListUnmanaged(*RangeData) = .empty;
-    * = list.append(std.heap.c_allocator, ptr) catch return;
-    * = g_ranges_by_container.put(std.heap.c_allocator, key, list) catch {
-        list.deinit(std.heap.c_allocator);
-        return;
-    };
+    let list = RangePtrVec.init(std.heap.c_allocator);
+    * = g_ranges_by_container.put(key, move list) catch return;
+    if (bucket := g_ranges_by_container.getPtr(key)) {
+        * = bucket.push(ptr) catch return;
+    }
 }
 
 fn rangeMapRemove(key: u64, ptr: *RangeData) {
@@ -120,7 +121,7 @@ fn rangeMapRemove(key: u64, ptr: *RangeData) {
             }
         }
         if (bucket.items.len == 0) {
-            bucket.deinit(std.heap.c_allocator);
+            bucket.deinit();
             * = g_ranges_by_container.remove(key);
         }
     }
@@ -144,7 +145,7 @@ fn liveRangeSyncKeys(ptr: *RangeData) {
 fn liveRangeAdd(ctx: *JSContext, ptr: *RangeData) {
     ptr.ctx_ptr = unsafe { @intFromPtr(ctx) };
     ptr.live_idx = g_live_ranges.items.len;
-    * = g_live_ranges.append(std.heap.c_allocator, ptr) catch return;
+    * = g_live_ranges.push(ptr) catch return;
     const sk = jsObjKey(ptr.start_container);
     const ek = jsObjKey(ptr.end_container);
     ptr.start_key = sk;
@@ -440,18 +441,17 @@ fn compareBoundaryPointsInternal(ctx: *JSContext, nodeA: JSValue, offsetA: u32, 
         }
     }
 
-    let ancestorsA: std.ArrayListUnmanaged(JSValue) = .empty;
+    let ancestorsA = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (anc of ancestorsA.items) {
             JS_FreeValue(ctx, anc);
         }
-        ancestorsA.deinit(std.heap.c_allocator);
     }
 
     let cur = JS_DupValue(ctx, nodeA);
     let guardA: usize = 0;
     while (jsIsObj(cur) && guardA < 4096) : (guardA += 1) {
-        * = ancestorsA.append(std.heap.c_allocator, cur) catch {
+        * = ancestorsA.push(cur) catch {
             JS_FreeValue(ctx, cur);
             break;
         };
@@ -598,7 +598,7 @@ fn setNodeDataOrText(ctx: *JSContext, node: JSValue, val: JSValue) {
     }
 }
 
-fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSValue) {
+fn appendJsString(ctx: *JSContext, buf: *OwnedBytes, s_val: JSValue) {
     if (s_val.tag != JS_TAG_STRING) return;
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, s_val, 0);
@@ -609,7 +609,7 @@ fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSVa
     }
     defer JS_FreeCString(ctx, cstr);
     if (len > 0) {
-        * = buf.appendSlice(std.heap.c_allocator, unsafe { cstr.?[0..len] }) catch return;
+        * = buf.appendSlice(unsafe { cstr.?[0..len] }) catch return;
     }
 }
 
@@ -633,7 +633,10 @@ fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSVa
         }
         JS_FreeValueRT(rt, data.start_container);
         JS_FreeValueRT(rt, data.end_container);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer owns freeing the heap-allocated RangeData opaque struct.
+        unsafe {
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
@@ -695,7 +698,8 @@ fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSVa
     const so = jsToUint32(ctx, so_v);
     const eo = jsToUint32(ctx, eo_v);
 
-    let data = std.heap.c_allocator.create(RangeData) catch {
+    // QuickJS opaque pointer lifecycle boundary (freed in qjs_range_finalizer).
+    let data = unsafe { std.heap.c_allocator.create(RangeData) } catch {
         JS_FreeValue(ctx, sc);
         JS_FreeValue(ctx, ec);
         return jsException();
@@ -713,7 +717,10 @@ fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSVa
     if (jsIsUndefined(obj) || jsIsException(obj)) {
         JS_FreeValue(ctx, data.start_container);
         JS_FreeValue(ctx, data.end_container);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer owns freeing the heap-allocated RangeData opaque struct.
+        unsafe {
+            std.heap.c_allocator.destroy(data);
+        }
         return jsException();
     }
     const nt_proto = jsGetProp(ctx, new_target, "prototype");
@@ -726,7 +733,8 @@ fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSVa
 }
 
 fn createRangeObject(ctx: *JSContext, proto_override: JSValue?, sc: JSValue, so: u32, ec: JSValue, eo: u32): JSValue {
-    let data = std.heap.c_allocator.create(RangeData) catch return jsException();
+    // QuickJS opaque pointer lifecycle boundary (freed in qjs_range_finalizer).
+    let data = unsafe { std.heap.c_allocator.create(RangeData) } catch return jsException();
     data.* = RangeData{
         start_container: JS_DupValue(ctx, sc),
         start_offset: so,
@@ -740,7 +748,10 @@ fn createRangeObject(ctx: *JSContext, proto_override: JSValue?, sc: JSValue, so:
     if (jsIsUndefined(obj) || jsIsException(obj)) {
         JS_FreeValue(ctx, data.start_container);
         JS_FreeValue(ctx, data.end_container);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer owns freeing the heap-allocated RangeData opaque struct.
+        unsafe {
+            std.heap.c_allocator.destroy(data);
+        }
         return jsException();
     }
     if (p := proto_override) {
@@ -1149,7 +1160,7 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
     return jsUndefined();
 }
 
-fn toStringWalk(ctx: *JSContext, n: JSValue, data: *const RangeData, buf: *std.ArrayListUnmanaged(u8)) {
+fn toStringWalk(ctx: *JSContext, n: JSValue, data: *const RangeData, buf: *OwnedBytes) {
     if (!jsIsObj(n)) return;
     const nt = getNodeType(ctx, n);
     if (nt == 3) {
@@ -1205,8 +1216,7 @@ fn toStringWalk(ctx: *JSContext, n: JSValue, data: *const RangeData, buf: *std.A
         return jsStringSlice(ctx, txt, data.start_offset, data.end_offset);
     }
 
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(std.heap.c_allocator);
+    let buf = OwnedBytes.init(std.heap.c_allocator);
 
     if (jsSameObj(data.start_container, data.end_container) && sc_nt == 1) {
         const cn = getChildNodesProp(ctx, data.start_container);
@@ -1344,7 +1354,7 @@ fn toStringWalk(ctx: *JSContext, n: JSValue, data: *const RangeData, buf: *std.A
     return jsBool(hit);
 }
 
-fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const RangeData, to_remove: *std.ArrayListUnmanaged(JSValue)) {
+fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const RangeData, to_remove: *ManagedVec<JSValue>) {
     if (!jsIsObj(n)) return;
     const nt = getNodeType(ctx, n);
     if (rangeIsCharDataType(nt)) {
@@ -1376,7 +1386,7 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
             if (compareBoundaryPointsInternal(ctx, p, idx, data.start_container, data.start_offset) >= 0 &&
                 compareBoundaryPointsInternal(ctx, p, idx + 1, data.end_container, data.end_offset) <= 0)
             {
-                * = to_remove.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+                * = to_remove.push(JS_DupValue(ctx, n)) catch {};
             }
         }
         return;
@@ -1466,12 +1476,11 @@ fn deleteCollectNodes(ctx: *JSContext, n: JSValue, root: JSValue, data: *const R
         JS_FreeValue(ctx, ref_node);
     }
 
-    let to_remove: std.ArrayListUnmanaged(JSValue) = .empty;
+    let to_remove = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (item of to_remove.items) {
             JS_FreeValue(ctx, item);
         }
-        to_remove.deinit(std.heap.c_allocator);
     }
     deleteCollectNodes(ctx, root, root, data, &to_remove);
 
@@ -1648,16 +1657,15 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
         defer JS_FreeValue(ctx, cn);
         const clen = getArrayLen(ctx, cn);
         const end_idx = if (eo < clen) eo else clen;
-        let to_move: std.ArrayListUnmanaged(JSValue) = .empty;
+        let to_move = ManagedVec<JSValue>.init(std.heap.c_allocator);
         defer {
             for (item of to_move.items) JS_FreeValue(ctx, item);
-            to_move.deinit(std.heap.c_allocator);
         }
         let i: u32 = so;
         while (i < end_idx) : (i += 1) {
             const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
             if (jsIsObj(ch)) {
-                * = to_move.append(std.heap.c_allocator, ch) catch {
+                * = to_move.push(ch) catch {
                     JS_FreeValue(ctx, ch);
                 };
             } else {
@@ -1679,10 +1687,9 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     defer JS_FreeValue(ctx, first_partial);
     defer JS_FreeValue(ctx, last_partial);
 
-    let contained: std.ArrayListUnmanaged(JSValue) = .empty;
+    let contained = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (item of contained.items) JS_FreeValue(ctx, item);
-        contained.deinit(std.heap.c_allocator);
     }
 
     const check_first = !jsSameObj(sc, root) && !isInclusiveAncestorNode(ctx, sc, ec);
@@ -1709,7 +1716,7 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
         if (compareBoundaryPointsInternal(ctx, ch, 0, sc, so) >= 0 &&
             compareBoundaryPointsInternal(ctx, ch, 0, ec, eo) < 0)
         {
-            * = contained.append(std.heap.c_allocator, ch) catch {
+            * = contained.push(ch) catch {
                 JS_FreeValue(ctx, ch);
             };
         } else {
@@ -1873,10 +1880,9 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     defer JS_FreeValue(ctx, first_partial);
     defer JS_FreeValue(ctx, last_partial);
 
-    let contained: std.ArrayListUnmanaged(JSValue) = .empty;
+    let contained = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (item of contained.items) JS_FreeValue(ctx, item);
-        contained.deinit(std.heap.c_allocator);
     }
 
     const check_first = !jsSameObj(sc, root) && !isInclusiveAncestorNode(ctx, sc, ec);
@@ -1903,7 +1909,7 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
         if (compareBoundaryPointsInternal(ctx, ch, 0, sc, so) >= 0 &&
             compareBoundaryPointsInternal(ctx, ch, 0, ec, eo) < 0)
         {
-            * = contained.append(std.heap.c_allocator, ch) catch {
+            * = contained.push(ch) catch {
                 JS_FreeValue(ctx, ch);
             };
         } else {
@@ -2467,11 +2473,10 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
     defer JS_FreeCString(ctx, mcstr);
     const markup = unsafe { mcstr.?[0..mlen] };
 
-    let full_buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer full_buf.deinit(std.heap.c_allocator);
-    * = full_buf.appendSlice(std.heap.c_allocator, prefix) catch return jsException();
-    * = full_buf.appendSlice(std.heap.c_allocator, markup) catch return jsException();
-    * = full_buf.appendSlice(std.heap.c_allocator, suffix) catch return jsException();
+    let full_buf = OwnedBytes.init(std.heap.c_allocator);
+    * = full_buf.appendSlice(prefix) catch return jsException();
+    * = full_buf.appendSlice(markup) catch return jsException();
+    * = full_buf.appendSlice(suffix) catch return jsException();
 
     const ce_fn = jsGetProp(ctx, doc, "createElement");
     defer JS_FreeValue(ctx, ce_fn);
@@ -2688,33 +2693,64 @@ fn isDisplayNone(ctx: *JSContext, node: JSValue): bool {
 struct RangeTextSliceMetrics {
     prefix_w: f64 = 0.0,
     slice_w: f64 = 0.0,
+    total_w: f64 = 0.0,
+    visual_rtl: bool = false,
 }
 
-fn getElementFontSizePx(ctx: *JSContext, elem: JSValue): f64 {
-    if (!jsIsObj(elem)) return 16.0;
+struct RangeTextStyle {
+    font_size: f64 = 16.0,
+    letter_spacing: f64 = 0.0,
+    is_rtl: bool = false,
+}
+
+fn parseRangeCssPx(ctx: *JSContext, val: JSValue, default_val: f64): f64 {
+    if (val.tag != JS_TAG_STRING) return default_val;
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (cstr == null) return default_val;
+    defer JS_FreeCString(ctx, cstr);
+    let slice = std.mem.trim(u8, unsafe { cstr.?[0..len] }, " \t\r\n");
+    if (slice.len == 0 || std.mem.eql(u8, slice, "normal")) return default_val;
+    if (slice.len >= 2 && (slice[slice.len - 2] == 'p' || slice[slice.len - 2] == 'P') && (slice[slice.len - 1] == 'x' || slice[slice.len - 1] == 'X')) {
+        slice = slice[0..(slice.len - 2)];
+    }
+    return std.fmt.parseFloat(f64, slice) catch return default_val;
+}
+
+fn getElementTextStyle(ctx: *JSContext, elem: JSValue): RangeTextStyle {
+    let out = RangeTextStyle{};
+    if (!jsIsObj(elem)) return out;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const gcs = jsGetProp(ctx, global, "getComputedStyle");
     defer JS_FreeValue(ctx, gcs);
-    if (!JS_IsFunction(ctx, gcs)) return 16.0;
+    if (!JS_IsFunction(ctx, gcs)) return out;
     let args: [1]JSValue = [elem];
     const cs = jsClearException(ctx, JS_Call(ctx, gcs, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
     defer JS_FreeValue(ctx, cs);
-    if (!jsIsObj(cs)) return 16.0;
+    if (!jsIsObj(cs)) return out;
+
     const fs = jsGetProp(ctx, cs, "fontSize");
-    defer JS_FreeValue(ctx, fs);
-    if (fs.tag != JS_TAG_STRING) return 16.0;
-    let len: usize = 0;
-    const cstr = JS_ToCStringLen2(ctx, &len, fs, 0);
-    if (cstr == null) return 16.0;
-    defer JS_FreeCString(ctx, cstr);
-    let slice = std.mem.trim(u8, unsafe { cstr.?[0..len] }, " \t\r\n");
-    if (slice.len >= 2 && (slice[slice.len - 2] == 'p' || slice[slice.len - 2] == 'P') && (slice[slice.len - 1] == 'x' || slice[slice.len - 1] == 'X')) {
-        slice = slice[0..(slice.len - 2)];
+    const parsed_fs = parseRangeCssPx(ctx, fs, 16.0);
+    JS_FreeValue(ctx, fs);
+    if (parsed_fs > 0.0) out.font_size = parsed_fs;
+
+    const ls = jsGetProp(ctx, cs, "letterSpacing");
+    out.letter_spacing = parseRangeCssPx(ctx, ls, 0.0);
+    JS_FreeValue(ctx, ls);
+
+    const dir = jsGetProp(ctx, cs, "direction");
+    if (dir.tag == JS_TAG_STRING) {
+        let dlen: usize = 0;
+        const dcstr = JS_ToCStringLen2(ctx, &dlen, dir, 0);
+        if (dcstr != null) {
+            const ds = std.mem.trim(u8, unsafe { dcstr.?[0..dlen] }, " \t\r\n");
+            out.is_rtl = std.ascii.eqlIgnoreCase(ds, "rtl");
+            JS_FreeCString(ctx, dcstr);
+        }
     }
-    const parsed = std.fmt.parseFloat(f64, slice) catch return 16.0;
-    if (parsed > 0.0) return parsed;
-    return 16.0;
+    JS_FreeValue(ctx, dir);
+    return out;
 }
 
 fn utf8SeqLen(b0: u8): usize {
@@ -2757,7 +2793,49 @@ fn isRangeCjkCp(cp: u32): bool {
     return false;
 }
 
-fn measureRangeTextSliceMetrics(ctx: *JSContext, txt: JSValue, start_u16: u32, end_u16: u32, font_size: f64): RangeTextSliceMetrics {
+fn isRangeBidiControl(cp: u32): bool {
+    if (cp == 0x061C || cp == 0x200E || cp == 0x200F) return true;
+    if (cp >= 0x202A && cp <= 0x202E) return true;
+    if (cp >= 0x2066 && cp <= 0x2069) return true;
+    return false;
+}
+
+fn isRangeKerningPair(a: u8, b: u8): bool {
+    if (a == 'T' && (b == 'A' || b == 'o' || b == 'r' || b == 'u' || b == 'y' || b == 'a' || b == 'e')) return true;
+    if (a == 'A' && (b == 'W' || b == 'V' || b == 'T' || b == 'Y')) return true;
+    if (a == 'W' && (b == 'A' || b == 'a' || b == 'e' || b == 'o')) return true;
+    if (a == 'V' && (b == 'A' || b == 'a' || b == 'e' || b == 'o')) return true;
+    if (a == 'Y' && (b == 'A' || b == 'a' || b == 'o')) return true;
+    if (a == 'L' && (b == 'T' || b == 'V' || b == 'W' || b == 'Y')) return true;
+    if (a == 'P' && b == 'A') return true;
+    if (a == 'F' && b == 'A') return true;
+    return false;
+}
+
+fn isRangeBytesVisualRtl(bytes: []const u8, is_rtl: bool): bool {
+    let has_rtl = false;
+    let has_ltr = false;
+    let i: usize = 0;
+    while (i < bytes.len) {
+        const slen = utf8SeqLen(bytes[i]);
+        const step_bytes = if (i + slen <= bytes.len) slen else 1;
+        const cp = decodeUtf8Cp(bytes, i, step_bytes);
+        if (cp == 0x202E) return true;
+        if (cp == 0x202D) return false;
+        if ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFC)) {
+            has_rtl = true;
+        } else if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) {
+            has_ltr = true;
+        }
+        i += step_bytes;
+    }
+    if (!is_rtl) return false;
+    if (has_rtl) return true;
+    if (has_ltr) return false;
+    return true;
+}
+
+fn measureRangeTextSliceMetrics(ctx: *JSContext, txt: JSValue, start_u16: u32, end_u16: u32, style: RangeTextStyle): RangeTextSliceMetrics {
     let out = RangeTextSliceMetrics{};
     if (txt.tag != JS_TAG_STRING || end_u16 <= start_u16) return out;
     let blen: usize = 0;
@@ -2766,23 +2844,45 @@ fn measureRangeTextSliceMetrics(ctx: *JSContext, txt: JSValue, start_u16: u32, e
     defer JS_FreeCString(ctx, cstr);
     const bytes = unsafe { cstr.?[0..blen] };
 
+    out.visual_rtl = isRangeBytesVisualRtl(bytes, style.is_rtl);
+    let prev_cp: u32 = 0;
+    let has_prev = false;
     let i: usize = 0;
     let u16_pos: u32 = 0;
-    while (i < bytes.len && u16_pos < end_u16) {
+    while (i < bytes.len) {
         const slen = utf8SeqLen(bytes[i]);
         const step_bytes = if (i + slen <= bytes.len) slen else 1;
         const cp = decodeUtf8Cp(bytes, i, step_bytes);
         const u16_step: u32 = if (cp > 0xFFFF) 2 else 1;
-        let adv: f64 = font_size * 0.5;
-        if (isRangeEmojiCp(cp)) {
-            adv = font_size * 1.25;
-        } else if (isRangeCjkCp(cp)) {
-            adv = font_size * 1.0;
+        let adv: f64 = 0.0;
+        let is_zero_width = false;
+        if (cp == 0 || cp == 0x200D || cp == 0xFE0E || isRangeBidiControl(cp)) {
+            is_zero_width = true;
+            if (cp == 0) has_prev = false;
+        } else if (cp == 0xFE0F) {
+            is_zero_width = true;
+            if (has_prev) adv = style.font_size * 0.4;
+        } else {
+            adv = style.font_size * 0.6;
+            if (has_prev && prev_cp < 128 && cp < 128) {
+                if (isRangeKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) {
+                    adv -= style.font_size * 0.04;
+                }
+            }
+            if (has_prev && prev_cp == 'f' && cp == 'i') {
+                adv -= style.font_size * 0.05;
+            }
+            adv += style.letter_spacing;
         }
+        out.total_w += adv;
         if (u16_pos < start_u16) {
             out.prefix_w += adv;
         } else if (u16_pos < end_u16) {
             out.slice_w += adv;
+        }
+        if (!is_zero_width) {
+            prev_cp = cp;
+            has_prev = true;
         }
         u16_pos += u16_step;
         i += step_bytes;
@@ -2882,10 +2982,11 @@ fn collectClientRectsWalk(ctx: *JSContext, node: JSValue, data: *const RangeData
                     * = JS_SetPropertyUint32(ctx, rects, rect_count.*, mr);
                     rect_count.* += 1;
                 } else {
-                    const font_size = getElementFontSizePx(ctx, p_elem);
+                    const style = getElementTextStyle(ctx, p_elem);
                     JS_FreeValue(ctx, p_elem);
-                    const tm = measureRangeTextSliceMetrics(ctx, txt, s, e, font_size);
-                    const rx = base_x + 2.0 + tm.prefix_w;
+                    const tm = measureRangeTextSliceMetrics(ctx, txt, s, e, style);
+                    const rel_x = if (tm.visual_rtl) tm.total_w - tm.prefix_w - tm.slice_w else tm.prefix_w;
+                    const rx = base_x + 2.0 + rel_x;
                     const ry = base_y + 2.0;
                     const rw = tm.slice_w;
                     const rh = if (base_h >= 10.0) base_h else 12.0;
@@ -3141,11 +3242,10 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
     const old_key = jsObjKey(old_node);
     if (old_key != 0) {
         if (bucket := g_ranges_by_container.getPtr(old_key)) {
-            let affected: std.ArrayListUnmanaged(*RangeData) = .empty;
-            defer affected.deinit(std.heap.c_allocator);
+            let affected = ManagedVec<*RangeData>.init(std.heap.c_allocator);
             for (data of bucket.items) {
                 if (data.ctx_ptr == ctx_addr) {
-                    * = affected.append(std.heap.c_allocator, data) catch continue;
+                    * = affected.push(data) catch continue;
                 }
             }
             for (data of affected.items) {
@@ -3267,10 +3367,8 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
         }
 
         // 2. Reparent ranges whose boundary container is removed or a descendant of removed.
-        let reparent_start: std.ArrayListUnmanaged(*RangeData) = .empty;
-        defer reparent_start.deinit(std.heap.c_allocator);
-        let reparent_end: std.ArrayListUnmanaged(*RangeData) = .empty;
-        defer reparent_end.deinit(std.heap.c_allocator);
+        let reparent_start = ManagedVec<*RangeData>.init(std.heap.c_allocator);
+        let reparent_end = ManagedVec<*RangeData>.init(std.heap.c_allocator);
 
         const rem_nt = getNodeType(ctx, removed);
         let rem_is_leaf = (rem_nt == 3 || rem_nt == 4 || rem_nt == 7 || rem_nt == 8 || rem_nt == 10);
@@ -3287,10 +3385,10 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
                     for (data of rbucket.items) {
                         if (data.ctx_ptr != ctx_addr) continue;
                         if (jsSameObj(data.start_container, removed)) {
-                            * = reparent_start.append(std.heap.c_allocator, data) catch continue;
+                            * = reparent_start.push(data) catch continue;
                         }
                         if (jsSameObj(data.end_container, removed)) {
-                            * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                            * = reparent_end.push(data) catch continue;
                         }
                     }
                 }
@@ -3301,28 +3399,27 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
                 const sc = data.start_container;
                 const ec = data.end_container;
                 if (jsIsObj(sc) && !jsSameObj(sc, parent) && isInclusiveAncestorNode(ctx, removed, sc)) {
-                    * = reparent_start.append(std.heap.c_allocator, data) catch continue;
+                    * = reparent_start.push(data) catch continue;
                 }
                 if (jsIsObj(ec) && !jsSameObj(ec, parent)) {
                     if (jsSameObj(sc, ec)) {
                         if (reparent_start.items.len > 0 && reparent_start.items[reparent_start.items.len - 1] == data) {
-                            * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                            * = reparent_end.push(data) catch continue;
                         }
                     } else if (isInclusiveAncestorNode(ctx, removed, ec)) {
-                        * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                        * = reparent_end.push(data) catch continue;
                     }
                 }
             }
         } else {
             // Walk removed subtree iteratively and look up each node in g_ranges_by_container in O(1).
-            let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+            let stack = ManagedVec<JSValue>.init(std.heap.c_allocator);
             defer {
                 for (sv of stack.items) {
                     JS_FreeValue(ctx, sv);
                 }
-                stack.deinit(std.heap.c_allocator);
             }
-            * = stack.append(std.heap.c_allocator, JS_DupValue(ctx, removed)) catch {};
+            * = stack.push(JS_DupValue(ctx, removed)) catch {};
             let visited: usize = 0;
             while (stack.items.len > 0 && visited < 100000) : (visited += 1) {
                 const cur = stack.pop().?;
@@ -3332,10 +3429,10 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
                         for (data of cbucket.items) {
                             if (data.ctx_ptr != ctx_addr) continue;
                             if (jsSameObj(data.start_container, cur)) {
-                                * = reparent_start.append(std.heap.c_allocator, data) catch continue;
+                                * = reparent_start.push(data) catch continue;
                             }
                             if (jsSameObj(data.end_container, cur)) {
-                                * = reparent_end.append(std.heap.c_allocator, data) catch continue;
+                                * = reparent_end.push(data) catch continue;
                             }
                         }
                     }
@@ -3344,7 +3441,7 @@ fn computeClientRectsArray(ctx: *JSContext, data: *const RangeData): JSValue {
                 let sib_guard: usize = 0;
                 while (jsIsObj(child) && sib_guard < 100000) : (sib_guard += 1) {
                     const next = getNextSibling(ctx, child);
-                    * = stack.append(std.heap.c_allocator, child) catch {
+                    * = stack.push(child) catch {
                         JS_FreeValue(ctx, child);
                         JS_FreeValue(ctx, next);
                         break;

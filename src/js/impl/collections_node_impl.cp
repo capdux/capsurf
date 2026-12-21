@@ -2,6 +2,7 @@
 // Native CP implementation for HTMLCollection, HTMLFormControlsCollection,
 // RadioNodeList, HTMLOptionsCollection, HTMLAllCollection, and NodeList.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -78,6 +79,11 @@ import {
 
 @c {
     fn JS_SetPropertyValue(ctx: *JSContext, this_obj: JSValue, prop: JSValue, val: JSValue, flags: i32): i32;
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_IsSameValue(ctx: *JSContext, op1: JSValue, op2: JSValue): bool;
+    fn JS_DupAtom(ctx: *JSContext, v: u32): u32;
 }
 
 pub let g_html_collection_class_id: u32 = 0;
@@ -99,22 +105,27 @@ struct CollectionData {
 // ============================================================================
 
 fn dupSliceAlloc(s: []const u8): []u8 {
-    const alloc = std.heap.c_allocator;
     if (s.len == 0) {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = alloc.alloc(u8, s.len) catch {
+    // Owned byte buffer transferred to C-heap opaque struct / seen_keys cleanup boundary.
+    let buf = OwnedBytes.fromSlice(std.heap.c_allocator, s) catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
-    @memcpy(out, s);
-    return out;
+    return buf.toOwnedSlice() catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
 }
 
 fn freeSliceAlloc(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        // Frees owned slice previously returned by dupSliceAlloc / OwnedBytes.toOwnedSlice.
+        unsafe {
+            std.heap.c_allocator.free(s);
+        }
     }
 }
 
@@ -154,12 +165,10 @@ fn newAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
         buf[s.len] = 0;
         return unsafe { JS_NewAtom(ctx, @ptrCast(&buf)) };
     }
-    const alloc = std.heap.c_allocator;
-    let buf = alloc.alloc(u8, s.len + 1) catch return 0;
-    defer alloc.free(buf);
-    @memcpy(buf[0..s.len], s);
-    buf[s.len] = 0;
-    return unsafe { JS_NewAtom(ctx, @ptrCast(buf.ptr)) };
+    let ob = OwnedBytes.init(std.heap.c_allocator);
+    ob.appendSlice(s) catch return 0;
+    ob.appendByte(0) catch return 0;
+    return unsafe { JS_NewAtom(ctx, @ptrCast(ob.asSlice().ptr)) };
 }
 
 fn asciiLowerEql(a: []const u8, b: []const u8): bool {
@@ -182,7 +191,10 @@ fn freeCollectionData(rt: *JSRuntime, ptr: *!?) {
         JS_FreeValueRT(rt, data.owner);
         JS_FreeValueRT(rt, data.expandos);
         freeOptSliceAlloc(data.filter_key);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer owns freeing the heap-allocated CollectionData opaque struct.
+        unsafe {
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
@@ -545,7 +557,8 @@ fn isAllNamedTag(tag: []const u8): bool {
 
 fn createCollectionInstance(ctx: *JSContext, class_id: u32, source: JSValue, owner: JSValue, filter_key: ([]const u8)?): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CollectionData) catch return jsException();
+    // QuickJS opaque pointer lifecycle boundary (freed in freeCollectionData GC finalizer).
+    let data = unsafe { alloc.create(CollectionData) } catch return jsException();
     data.* = CollectionData {
         source: JS_DupValue(ctx, source),
         owner: JS_DupValue(ctx, owner),
@@ -557,7 +570,9 @@ fn createCollectionInstance(ctx: *JSContext, class_id: u32, source: JSValue, own
         JS_FreeValue(ctx, data.source);
         JS_FreeValue(ctx, data.owner);
         freeOptSliceAlloc(data.filter_key);
-        alloc.destroy(data);
+        unsafe {
+            alloc.destroy(data);
+        }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -743,6 +758,24 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
     return 0;
 }
 
+fn hcHasNamedProp(ctx: *JSContext, data: *const CollectionData, cid: u32, s: []const u8): i32 {
+    if (cid == g_html_options_collection_class_id) {
+        if (isHocProtoProp(s)) return 0;
+    } else {
+        if (isHcProtoProp(s)) return 0;
+    }
+    const list = evalCollectionList(ctx, data, cid);
+    if (jsIsException(list)) return -1;
+    defer JS_FreeValue(ctx, list);
+    const named = hcNamedLookup(ctx, data, cid, list, s);
+    if (jsIsException(named)) return -1;
+    if (!jsIsNull(named)) {
+        JS_FreeValue(ctx, named);
+        return 1;
+    }
+    return 0;
+}
+
 @c fn qjs_hc_get_own_property_names(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue): i32 {
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(obj, &cid);
@@ -758,13 +791,25 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
     }
     defer JS_FreeValue(ctx, list);
 
+    let exp_tab: [*]JSPropertyEnum!? = null;
+    let exp_len: u32 = 0;
+    if (!jsIsUndefined(data.expandos) && !jsIsNull(data.expandos)) {
+        if (JS_GetOwnPropertyNames(ctx, &exp_tab, &exp_len, data.expandos, 1 | 2) < 0) {
+            unsafe { plen.* = 0; ptab.* = null; }
+            return -1;
+        }
+    }
+    defer {
+        if (exp_tab != null) JS_FreePropertyEnum(ctx, exp_tab, exp_len);
+    }
+
     const n = @as(usize, getListLength(ctx, list));
-    if (n == 0) {
+    if (n == 0 && exp_len == 0) {
         unsafe { plen.* = 0; ptab.* = null; }
         return 0;
     }
 
-    const max_total = n * 3;
+    const max_total = n * 3 + @as(usize, exp_len);
     const tab_ptr = js_malloc(ctx, @sizeOf(JSPropertyEnum) * max_total);
     if (tab_ptr == null) {
         unsafe { plen.* = 0; ptab.* = null; }
@@ -784,10 +829,9 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
         count += 1;
     }
 
-    let seen_keys: std.ArrayListUnmanaged([]u8) = .empty;
+    let seen_keys = ManagedVec<[]u8>.init(std.heap.c_allocator);
     defer {
-        for (k of seen_keys.items) freeSliceAlloc(k);
-        seen_keys.deinit(std.heap.c_allocator);
+        for (k of seen_keys.asSlice()) freeSliceAlloc(k);
     }
 
     i = 0;
@@ -818,7 +862,7 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
                                 tab[count] = JSPropertyEnum { is_enumerable: false, atom: atom };
                             }
                             count += 1;
-                            seen_keys.append(std.heap.c_allocator, id_s) catch freeSliceAlloc(id_s);
+                            seen_keys.push(id_s) catch freeSliceAlloc(id_s);
                         } else {
                             freeSliceAlloc(id_s);
                         }
@@ -852,7 +896,7 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
                                     tab[count] = JSPropertyEnum { is_enumerable: false, atom: atom };
                                 }
                                 count += 1;
-                                seen_keys.append(std.heap.c_allocator, nm_s) catch freeSliceAlloc(nm_s);
+                                seen_keys.push(nm_s) catch freeSliceAlloc(nm_s);
                             } else {
                                 freeSliceAlloc(nm_s);
                             }
@@ -864,6 +908,40 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
             }
         }
         JS_FreeValue(ctx, el);
+    }
+
+    if (exp_len > 0 && exp_tab != null) {
+        let ei: u32 = 0;
+        while (ei < exp_len) : (ei += 1) {
+            const ep = unsafe { exp_tab.?[ei] };
+            let elen: usize = 0;
+            const ecstr = JS_AtomToCStringLen(ctx, &elen, ep.atom);
+            if (ecstr != null) {
+                const es = unsafe { ecstr.?[0..elen] };
+                let dup = false;
+                if (eidx := parseArrayIndexSlice(es)) {
+                    if (eidx < n) dup = true;
+                }
+                if (!dup) {
+                    for (sk of seen_keys.items) {
+                        if (std.mem.eql(u8, sk, es)) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                }
+                JS_FreeCString(ctx, ecstr);
+                if (!dup) {
+                    unsafe {
+                        tab[count] = JSPropertyEnum {
+                            is_enumerable: ep.is_enumerable,
+                            atom: JS_DupAtom(ctx, ep.atom),
+                        };
+                    }
+                    count += 1;
+                }
+            }
+        }
     }
 
     unsafe {
@@ -884,6 +962,10 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
     if (cstr == null) return 1;
     defer JS_FreeCString(ctx, cstr);
     const s = unsafe { cstr.?[0..len] };
+
+    if (hcGetExpandoDesc(ctx, data.expandos, s, null)) {
+        return JS_DeleteProperty(ctx, data.expandos, prop, 0);
+    }
 
     if (cid == g_html_options_collection_class_id) {
         if (isHocProtoProp(s)) return 1;
@@ -938,6 +1020,18 @@ fn hcGetExpandoDesc(ctx: *JSContext, expandos: JSValue, key_s: []const u8, desc:
         return 0;
     }
 
+    if (!hcGetExpandoDesc(ctx, data.expandos, s, null)) {
+        const has_named = hcHasNamedProp(ctx, data, cid, s);
+        if (has_named < 0) return -1;
+        if (has_named > 0) {
+            if ((flags & (1 << 14)) != 0) {
+                * = webidlThrowTypeError(ctx, "Cannot define named property on HTMLCollection");
+                return -1;
+            }
+            return 0;
+        }
+    }
+
     if (jsIsUndefined(data.expandos)) {
         data.expandos = JS_NewObject(ctx);
     }
@@ -969,7 +1063,11 @@ fn hcRejectIndexedSet(ctx: *JSContext, flags: i32): i32 {
 }
 
 @c fn qjs_hc_set_property(ctx: *JSContext, obj: JSValue, atom: u32, val: JSValue, receiver: JSValue, flags: i32): i32 {
-    * = receiver;
+    if (!JS_IsSameValue(ctx, obj, receiver)) {
+        const rc = JS_DefinePropertyValue(ctx, receiver, atom, JS_DupValue(ctx, val), JS_PROP_C_W_E);
+        if (rc < 0) return -1;
+        return rc;
+    }
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(obj, &cid);
     if (ptr == null) return 0;
@@ -983,6 +1081,14 @@ fn hcRejectIndexedSet(ctx: *JSContext, flags: i32): i32 {
 
     if (parseArrayIndexSlice(s) != null) {
         return hcRejectIndexedSet(ctx, flags);
+    }
+
+    if (!hcGetExpandoDesc(ctx, data.expandos, s, null)) {
+        const has_named = hcHasNamedProp(ctx, data, cid, s);
+        if (has_named < 0) return -1;
+        if (has_named > 0) {
+            return hcRejectIndexedSet(ctx, flags);
+        }
     }
 
     if (jsIsUndefined(data.expandos)) {

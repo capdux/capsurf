@@ -6,6 +6,7 @@
 // Resolves !important, inline style, W3C Selectors Level 4 specificity, and source order
 // in a single register comparison: `if (new_weight >= existing_weight)`.
 
+import { ManagedVec } from "cap:col";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE, StringSlice } from "../dom/dom.cp";
 import { SelectorList, Matcher } from "./matcher.cp";
 import { HtmlTag } from "../html/tags.cp";
@@ -17172,14 +17173,13 @@ pub struct StyleSheet {
     ) {
         if (depth >= 8) return;
         if (std.mem.indexOfScalar(u8, nested_body, '{') == null) return;
-        const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
-        if (nested_opt == null) return;
-        let nested_rules = nested_opt.?;
-        defer std.heap.page_allocator.free(nested_rules);
+        let nested_vec = ManagedVec<CssRule>.init(std.heap.page_allocator);
+        nested_vec.reserve(32) catch return;
         let ni: usize = 0;
         while (ni < 32) : (ni += 1) {
-            nested_rules[ni] = CssRule{};
+            nested_vec.push(CssRule{}) catch return;
         }
+        let nested_rules = nested_vec.asMutSlice();
         const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
         let j: usize = 0;
         while (j < n_cnt) : (j += 1) {
@@ -17353,14 +17353,13 @@ pub struct StyleSheet {
         current_layer: i16,
     ) {
         if (depth >= 16) return;
-        const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
-        if (nested_opt != null) {
-            let nested_rules = nested_opt.?;
-            defer std.heap.page_allocator.free(nested_rules);
+        let nested_vec = ManagedVec<CssRule>.init(std.heap.page_allocator);
+        if ((nested_vec.reserve(32) catch null) != null) {
             let ni_init: usize = 0;
             while (ni_init < 32) : (ni_init += 1) {
-                nested_rules[ni_init] = CssRule{};
+                nested_vec.push(CssRule{}) catch break;
             }
+            let nested_rules = nested_vec.asMutSlice();
             const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
             let j: usize = 0;
             while (j < n_cnt) : (j += 1) {
@@ -17437,14 +17436,13 @@ pub struct StyleSheet {
         sheet.viewport_w = eff_vw;
         sheet.viewport_h = eff_vh;
         StyleSheet.preScanLayerStatements(sheet, css_text);
-        let raw_rules_opt = std.heap.page_allocator.alloc(CssRule, MAX_SHEET_RULES) catch null;
-        if (raw_rules_opt == null) return;
-        let raw_rules = raw_rules_opt.?;
-        defer std.heap.page_allocator.free(raw_rules);
+        let raw_rules_vec = ManagedVec<CssRule>.init(std.heap.page_allocator);
+        raw_rules_vec.reserve(MAX_SHEET_RULES) catch return;
         let ri_init: usize = 0;
         while (ri_init < MAX_SHEET_RULES) : (ri_init += 1) {
-            raw_rules[ri_init] = CssRule{};
+            raw_rules_vec.push(CssRule{}) catch return;
         }
+        let raw_rules = raw_rules_vec.asMutSlice();
         const eff_css = cssStripCollectorNewlineOnOpenString(css_text);
         const parsed_count = CssStylesheetParser.parseStylesheet(eff_css, raw_rules);
         if (parsed_count > 0 && cssEndsWithBadStringAtEof(eff_css)) {
@@ -17557,8 +17555,9 @@ pub struct StyleSheet {
         scope_shadow_root: NodeId,
     )! {
         if (css_text.len == 0 || sheet.rule_count >= MAX_SHEET_RULES) return;
-        let sub_sheet = allocator.create(StyleSheet)?;
-        defer allocator.destroy(sub_sheet);
+        // StyleSheet is too large for the thread stack; allocate and destroy explicitly.
+        let sub_sheet = unsafe { allocator.create(StyleSheet) }?;
+        defer unsafe { allocator.destroy(sub_sheet); }
         StyleSheet.parseInto(sub_sheet, css_text, viewport_w, is_dark);
         let i: usize = 0;
         while (i < sub_sheet.rule_count && sheet.rule_count < MAX_SHEET_RULES) : (i += 1) {
@@ -17684,14 +17683,13 @@ pub struct StyleSheet {
         kname = std.mem.trim(u8, kname, "\"'");
         if (kname.len == 0 || std.ascii.eqlIgnoreCase(kname, "none")) return;
 
-        const kf_opt = std.heap.page_allocator.alloc(CssRule, 16) catch null;
-        if (kf_opt == null) return;
-        let kf_rules = kf_opt.?;
-        defer std.heap.page_allocator.free(kf_rules);
+        let kf_vec = ManagedVec<CssRule>.init(std.heap.page_allocator);
+        kf_vec.reserve(16) catch return;
         let ki: usize = 0;
         while (ki < 16) : (ki += 1) {
-            kf_rules[ki] = CssRule{};
+            kf_vec.push(CssRule{}) catch return;
         }
+        let kf_rules = kf_vec.asMutSlice();
         const k_cnt = CssStylesheetParser.parseStylesheet(r.nested_body, kf_rules);
         if (k_cnt == 0) return;
 
@@ -22792,19 +22790,17 @@ pub struct Cascade {
 
                 if (!normal_cond_ok && !pseudo_cond_ok) continue;
 
-                const nested_opt = std.heap.page_allocator.alloc(CssRule, 8) catch null;
-                if (nested_opt == null) continue;
-                let nested_rules = nested_opt.?;
-                defer std.heap.page_allocator.free(nested_rules);
+                let nested_vec = ManagedVec<CssRule>.init(std.heap.page_allocator);
+                nested_vec.reserve(8) catch continue;
                 let ni_init: usize = 0;
                 while (ni_init < 8) : (ni_init += 1) {
-                    nested_rules[ni_init] = CssRule{};
+                    nested_vec.push(CssRule{}) catch continue;
                 }
+                let nested_rules = nested_vec.asMutSlice();
                 const n_cnt = CssStylesheetParser.parseStylesheet(cr.nested_body, nested_rules);
-                const tmp_entry_opt = std.heap.page_allocator.alloc(StyleRuleEntry, 1) catch null;
-                if (tmp_entry_opt == null) continue;
-                let tmp_entry_slice = tmp_entry_opt.?;
-                defer std.heap.page_allocator.free(tmp_entry_slice);
+                let tmp_entry_vec = ManagedVec<StyleRuleEntry>.init(std.heap.page_allocator);
+                tmp_entry_vec.push(StyleRuleEntry{}) catch continue;
+                let tmp_entry_slice = tmp_entry_vec.asMutSlice();
 
                 let ri: usize = 0;
                 while (ri < n_cnt) : (ri += 1) {

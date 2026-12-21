@@ -2,6 +2,8 @@
 // Native CP implementation for CSS Font Loading Module Level 3
 // (FontFace, FontFaceSet, FontFaceSetLoadEvent, document.fonts)
 
+import { OwnedBytes, ManagedStringMap } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -190,7 +192,7 @@ fn toJsStringSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, ok: 
     }
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return empty_u8[0..0];
-    const copy = alloc.alloc(u8, len) catch {
+    const copy = unsafe { alloc.alloc(u8, len) } catch {
         ok_p.* = false;
         return empty_u8[0..0];
     };
@@ -262,7 +264,7 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
     const alloc = std.heap.c_allocator;
     let trimmed: []const u8 = "";
     let owned: []u8 = "";
-    defer if (owned.len > 0) alloc.free(owned);
+    defer { unsafe { if (owned.len > 0) alloc.free(owned); } }
 
     if (!jsIsNull(raw_val) && !jsIsUndefined(raw_val)) {
         let ok = true;
@@ -288,10 +290,10 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
         const is_ok = jsToBool(ctx, vres);
         JS_FreeValue(ctx, vres);
         if (!is_ok) {
-            const msg = std.fmt.allocPrint(alloc, "Failed to set '{s}' on 'FontFace': The value provided ('{s}') could not be parsed.", .{ prop_name, trimmed }) catch {
+            const msg = unsafe { std.fmt.allocPrint(alloc, "Failed to set '{s}' on 'FontFace': The value provided ('{s}') could not be parsed.", .{ prop_name, trimmed }) } catch {
                 return webidlThrowDOMException(ctx, "Failed to set descriptor on 'FontFace'.", "SyntaxError");
             };
-            defer alloc.free(msg);
+            defer { unsafe { alloc.free(msg); } }
             return webidlThrowDOMException(ctx, msg, "SyntaxError");
         }
     } else {
@@ -307,8 +309,8 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
     }
     JS_FreeValue(ctx, canon_desc_fn);
 
-    let low_buf = alloc.alloc(u8, trimmed.len) catch return jsException();
-    defer alloc.free(low_buf);
+    let low_buf = unsafe { alloc.alloc(u8, trimmed.len) } catch return jsException();
+    defer { unsafe { alloc.free(low_buf); } }
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
         low_buf[i] = std.ascii.toLower(trimmed[i]);
@@ -337,8 +339,7 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
             * = JS_ToInt32(ctx, &tlen, len_val);
             JS_FreeValue(ctx, len_val);
 
-            let out = std.ArrayListUnmanaged(u8).empty;
-            defer out.deinit(alloc);
+            let out = OwnedBytes.init(alloc);
             let ti: i32 = 0;
             while (ti < tlen) : (ti += 1) {
                 const tk_val = JS_GetPropertyUint32(ctx, toks_val, @intCast(ti));
@@ -349,8 +350,8 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
                     return jsException();
                 }
                 if (ti > 0) {
-                    out.append(alloc, ' ') catch {
-                        alloc.free(tk_str);
+                    out.appendByte(' ') catch {
+                        unsafe { alloc.free(tk_str); }
                         JS_FreeValue(ctx, tk_val);
                         return jsException();
                     };
@@ -359,35 +360,34 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
                     let cargs: [1]JSValue = [tk_val];
                     const cval = unsafe { JS_Call(ctx, canon_calc_fn, global, 1, @ptrCast(&cargs[0])) };
                     JS_FreeValue(ctx, tk_val);
-                    alloc.free(tk_str);
+                    unsafe { alloc.free(tk_str); }
                     if (jsIsException(cval)) return jsException();
                     let cok = true;
                     const cstr = toJsStringSlice(ctx, cval, alloc, &cok);
                     JS_FreeValue(ctx, cval);
                     if (!cok) return jsException();
-                    out.appendSlice(alloc, cstr) catch {
-                        if (cstr.len > 0) alloc.free(cstr);
+                    out.appendSlice(cstr) catch {
+                        if (cstr.len > 0) unsafe { alloc.free(cstr); }
                         return jsException();
                     };
-                    if (cstr.len > 0) alloc.free(cstr);
+                    if (cstr.len > 0) unsafe { alloc.free(cstr); }
                 } else {
                     JS_FreeValue(ctx, tk_val);
-                    out.appendSlice(alloc, tk_str) catch {
-                        if (tk_str.len > 0) alloc.free(tk_str);
+                    out.appendSlice(tk_str) catch {
+                        if (tk_str.len > 0) unsafe { alloc.free(tk_str); }
                         return jsException();
                     };
-                    if (tk_str.len > 0) alloc.free(tk_str);
+                    if (tk_str.len > 0) unsafe { alloc.free(tk_str); }
                 }
             }
-            return newJsStr(ctx, out.items);
+            return newJsStr(ctx, out.asSlice());
         }
     } else {
         JS_FreeValue(ctx, split_fn);
     }
 
     // Fallback: split low_buf by ASCII whitespace
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let pos: usize = 0;
     let first = true;
     while (pos < low_buf.len) {
@@ -397,7 +397,7 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
         while (pos < low_buf.len && !isAsciiSpace(low_buf[pos])) : (pos += 1) {}
         const tk = low_buf[start..pos];
         if (!first) {
-            out.append(alloc, ' ') catch return jsException();
+            out.appendByte(' ') catch return jsException();
         }
         first = false;
         if (isCalcFuncToken(tk)) {
@@ -410,16 +410,16 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
             const cstr = toJsStringSlice(ctx, cval, alloc, &cok);
             JS_FreeValue(ctx, cval);
             if (!cok) return jsException();
-            out.appendSlice(alloc, cstr) catch {
-                if (cstr.len > 0) alloc.free(cstr);
+            out.appendSlice(cstr) catch {
+                if (cstr.len > 0) unsafe { alloc.free(cstr); }
                 return jsException();
             };
-            if (cstr.len > 0) alloc.free(cstr);
+            if (cstr.len > 0) unsafe { alloc.free(cstr); }
         } else {
-            out.appendSlice(alloc, tk) catch return jsException();
+            out.appendSlice(tk) catch return jsException();
         }
     }
-    return newJsStr(ctx, out.items);
+    return newJsStr(ctx, out.asSlice());
 }
 
 // ---------------------------------------------------------------------------
@@ -432,7 +432,8 @@ fn normalizeFontFaceDescriptor(ctx: *JSContext, prop_name: []const u8, raw_val: 
         JS_FreeValueRT(rt, data.style_val);
         JS_FreeValueRT(rt, data.weight_val);
         JS_FreeValueRT(rt, data.stretch_val);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque FontFace/FontFaceSet state.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -456,7 +457,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
             JS_FreeValue(ctx, v);
             if (!ok) return jsException();
             const res = newJsStr(ctx, s);
-            if (s.len > 0) alloc.free(s);
+            unsafe { if (s.len > 0) alloc.free(s); }
             return res;
         }
         JS_FreeValue(ctx, v);
@@ -491,7 +492,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
             const fam_clean = trimAscii(stripOuterQuotes(fam_raw));
             JS_FreeValue(ctx, fam_js);
             fam_js = newJsStr(ctx, fam_clean);
-            if (fam_raw.len > 0) alloc.free(fam_raw);
+            unsafe { if (fam_raw.len > 0) alloc.free(fam_raw); }
         }
     }
     unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "family", fam_js, JS_PROP_C_W_E); }
@@ -579,7 +580,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
         }
     }
 
-    let data = alloc.create(FontFaceData) catch {
+    let data = unsafe { alloc.create(FontFaceData) } catch {
         JS_FreeValue(ctx, style_v);
         JS_FreeValue(ctx, weight_v);
         JS_FreeValue(ctx, stretch_v);
@@ -618,7 +619,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
                 saved_src_js = newJsStr(ctx, src_slice);
             }
         }
-        if (src_slice.len > 0) alloc.free(src_slice);
+        unsafe { if (src_slice.len > 0) alloc.free(src_slice); }
     }
 
     unsafe {
@@ -725,7 +726,7 @@ fn recordLoadedAhemFontFace(ctx: *JSContext, ff_obj: JSValue) {
     defer JS_FreeValue(ctx, fam_v);
     let fam_ok = true;
     const fam_raw = toJsStringSlice(ctx, fam_v, alloc, &fam_ok);
-    defer if (fam_raw.len > 0) alloc.free(fam_raw);
+    defer { unsafe { if (fam_raw.len > 0) alloc.free(fam_raw); } }
     if (!fam_ok || fam_raw.len == 0) return;
 
     let fam = fam_raw;
@@ -740,8 +741,8 @@ fn recordLoadedAhemFontFace(ctx: *JSContext, ff_obj: JSValue) {
     }
     if (fam.len == 0) return;
 
-    let low = alloc.allocSentinel(u8, fam.len, 0) catch return;
-    defer alloc.free(low);
+    let low = unsafe { alloc.allocSentinel(u8, fam.len, 0) } catch return;
+    defer { unsafe { alloc.free(low); } }
     let li: usize = 0;
     while (li < fam.len) : (li += 1) {
         const c = fam[li];
@@ -904,10 +905,10 @@ fn loadLocalFontFileBytes(alloc: std.mem.Allocator, src: []const u8): []u8 {
     if (sz_long <= 0 || sz_long > 16 * 1024 * 1024) return "";
     * = fseek(fp, 0, 0);
     const sz: usize = @intCast(sz_long);
-    const file_bytes = alloc.alloc(u8, sz) catch return "";
+    const file_bytes = unsafe { alloc.alloc(u8, sz) } catch return "";
     const nread = fread(unsafe { @ptrCast(file_bytes.ptr) }, 1, sz, fp);
     if (nread != sz) {
-        alloc.free(file_bytes);
+        unsafe { alloc.free(file_bytes); }
         return "";
     }
     return file_bytes;
@@ -929,12 +930,12 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     const alloc = std.heap.c_allocator;
     let src_ok = true;
     const src_raw = toJsStringSlice(ctx, src_v, alloc, &src_ok);
-    defer if (src_raw.len > 0) alloc.free(src_raw);
+    defer { unsafe { if (src_raw.len > 0) alloc.free(src_raw); } }
     if (!src_ok || src_raw.len == 0) return;
 
     const font_bytes = loadLocalFontFileBytes(alloc, src_raw);
     if (font_bytes.len == 0) return;
-    defer alloc.free(font_bytes);
+    defer { unsafe { alloc.free(font_bytes); } }
 
     const metrics = parseSfntVerticalMetrics(font_bytes);
     if (!metrics.valid || metrics.units_per_em == 0) return;
@@ -943,14 +944,14 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     defer JS_FreeValue(ctx, fam_v);
     let fam_ok = true;
     const fam_raw = toJsStringSlice(ctx, fam_v, alloc, &fam_ok);
-    defer if (fam_raw.len > 0) alloc.free(fam_raw);
+    defer { unsafe { if (fam_raw.len > 0) alloc.free(fam_raw); } }
     if (!fam_ok || fam_raw.len == 0) return;
 
     const fam = stripOuterQuotes(trimAscii(fam_raw));
     if (fam.len == 0) return;
 
-    let low = alloc.allocSentinel(u8, fam.len, 0) catch return;
-    defer alloc.free(low);
+    let low = unsafe { alloc.allocSentinel(u8, fam.len, 0) } catch return;
+    defer { unsafe { alloc.free(low); } }
     let li: usize = 0;
     while (li < fam.len) : (li += 1) {
         const c = fam[li];
@@ -1015,7 +1016,8 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
         const data = unsafe { @as(*FontFaceSetData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.set_obj);
         JS_FreeValueRT(rt, data.stand_in_faces);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque FontFace/FontFaceSet state.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1066,7 +1068,7 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     const stand_in = JS_NewObject(ctx);
     * = JS_SetPrototype(ctx, stand_in, jsNull());
 
-    let data = std.heap.c_allocator.create(FontFaceSetData) catch {
+    let data = unsafe { std.heap.c_allocator.create(FontFaceSetData) } catch {
         JS_FreeValue(ctx, set_obj);
         JS_FreeValue(ctx, stand_in);
         JS_FreeValue(ctx, obj);
@@ -1321,8 +1323,8 @@ fn isFontSrcIntegrityBlocked(alloc: std.mem.Allocator, src: []const u8): bool {
     if (sz_long <= 0 || sz_long > 16 * 1024 * 1024) return false;
     * = fseek(fp, 0, 0);
     const sz: usize = @intCast(sz_long);
-    const file_bytes = alloc.alloc(u8, sz) catch return false;
-    defer alloc.free(file_bytes);
+    const file_bytes = unsafe { alloc.alloc(u8, sz) } catch return false;
+    defer { unsafe { alloc.free(file_bytes); } }
     const nread = fread(unsafe { @ptrCast(file_bytes.ptr) }, 1, sz, fp);
     if (nread != sz) return false;
 
@@ -1384,7 +1386,7 @@ fn isFontSrcCorsBlocked(src: []const u8): bool {
     const alloc = std.heap.c_allocator;
 
     let font_owned: []u8 = "";
-    defer if (font_owned.len > 0) alloc.free(font_owned);
+    defer { unsafe { if (font_owned.len > 0) alloc.free(font_owned); } }
     if (jsToBool(ctx, unsafe { argv[0] })) {
         let ok = true;
         font_owned = toJsStringSlice(ctx, unsafe { argv[0] }, alloc, &ok);
@@ -1439,7 +1441,7 @@ fn isFontSrcCorsBlocked(src: []const u8): bool {
                     const fstr = if (jsToBool(ctx, fval)) toJsStringSlice(ctx, fval, alloc, &fok) else "";
                     JS_FreeValue(ctx, fval);
                     matched_fam = fok && eqlIgnoreCaseAscii(fstr, fam);
-                    if (fstr.len > 0) alloc.free(fstr);
+                    unsafe { if (fstr.len > 0) alloc.free(fstr); }
                 } else {
                     clearPendingException(ctx);
                 }
@@ -1451,7 +1453,7 @@ fn isFontSrcCorsBlocked(src: []const u8): bool {
                         const sstr = if (jsToBool(ctx, sval)) toJsStringSlice(ctx, sval, alloc, &sok) else "";
                         JS_FreeValue(ctx, sval);
                         is_err = sok && std.mem.eql(u8, sstr, "error");
-                        if (sstr.len > 0) alloc.free(sstr);
+                        unsafe { if (sstr.len > 0) alloc.free(sstr); }
                     } else {
                         clearPendingException(ctx);
                     }
@@ -1571,7 +1573,7 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
 
     const alloc = std.heap.c_allocator;
     let font_owned: []u8 = "";
-    defer if (font_owned.len > 0) alloc.free(font_owned);
+    defer { unsafe { if (font_owned.len > 0) alloc.free(font_owned); } }
 
     if (jsToBool(ctx, font_arg)) {
         let ok = true;
@@ -1640,13 +1642,7 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
     const out = JS_NewArray(ctx);
     if (jsIsException(out)) return jsException();
 
-    let seen = std.ArrayListUnmanaged([]u8).empty;
-    defer {
-        for (s of seen.items) {
-            if (s.len > 0) alloc.free(s);
-        }
-        seen.deinit(alloc);
-    }
+    let seen = ManagedStringMap<bool>.init(alloc);
 
     let out_idx: u32 = 0;
     let pos: usize = 0;
@@ -1659,29 +1655,20 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
         const fam = stripOuterQuotes(trimAscii(raw_fam));
         if (fam.len == 0) continue;
 
-        let lower = alloc.alloc(u8, fam.len) catch return jsException();
+        let lower_buf = OwnedBytes.init(alloc);
         let li: usize = 0;
         while (li < fam.len) : (li += 1) {
-            lower[li] = std.ascii.toLower(fam[li]);
+            lower_buf.appendByte(std.ascii.toLower(fam[li])) catch return jsException();
         }
+        const lower = lower_buf.asSlice();
 
         if (isGenericFontFamily(lower)) {
-            alloc.free(lower);
             continue;
         }
-        let already_seen = false;
-        for (s of seen.items) {
-            if (std.mem.eql(u8, s, lower)) {
-                already_seen = true;
-                break;
-            }
-        }
-        if (already_seen) {
-            alloc.free(lower);
+        if (seen.contains(lower)) {
             continue;
         }
-        seen.append(alloc, lower) catch {
-            alloc.free(lower);
+        seen.put(lower, true) catch {
             return jsException();
         };
 
@@ -1697,7 +1684,7 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
                         const fstr = if (jsToBool(ctx, fval)) toJsStringSlice(ctx, fval, alloc, &fok) else "";
                         JS_FreeValue(ctx, fval);
                         const eq = fok && eqlIgnoreCaseAscii(fstr, lower);
-                        if (fstr.len > 0) alloc.free(fstr);
+                        unsafe { if (fstr.len > 0) alloc.free(fstr); }
                         if (eq) {
                             matched = item;
                             break;
@@ -1747,7 +1734,8 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
     if (ptr := JS_GetOpaque(val, g_fontfacesetloadevent_class_id)) {
         const data = unsafe { @as(*FontFaceSetLoadEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.fontfaces);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque FontFace/FontFaceSet state.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1818,7 +1806,7 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
         JS_FreeValue(ctx, ff_prop);
     }
 
-    let data = std.heap.c_allocator.create(FontFaceSetLoadEventData) catch {
+    let data = unsafe { std.heap.c_allocator.create(FontFaceSetLoadEventData) } catch {
         JS_FreeValue(ctx, arr);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1937,7 +1925,7 @@ fn parseAndAddFontFaces(ctx: *JSContext, css: []const u8, font_face_set: JSValue
                                         if (fok && std.mem.eql(u8, fs, fam)) {
                                             exists = true;
                                         }
-                                        if (fs.len > 0) alloc.free(fs);
+                                        unsafe { if (fs.len > 0) alloc.free(fs); }
                                     } else {
                                         clearPendingException(ctx);
                                     }
@@ -2042,7 +2030,7 @@ fn syncFontsFromDocumentStyles(ctx: *JSContext, font_face_set: JSValue) {
                 if (ok && findCaseInsensitive(txt, "@font-face", 0) != null) {
                     parseAndAddFontFaces(ctx, txt, font_face_set);
                 }
-                if (txt.len > 0) alloc.free(txt);
+                unsafe { if (txt.len > 0) alloc.free(txt); }
             } else if (jsIsException(tc)) {
                 clearPendingException(ctx);
             }

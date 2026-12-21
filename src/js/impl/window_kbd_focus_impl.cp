@@ -69,6 +69,8 @@ import {
     webidlThrowDOMException,
 } from "../webidl_runtime.cp";
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 @c {
     "quickjs.h",
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
@@ -97,8 +99,30 @@ let wkf_pseudo_has_rules: bool = false;
 // Common Helpers
 // ============================================================================
 
+fn wkfOwnedSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) return "";
+    let buf = OwnedBytes.fromSlice(alloc, s) catch return "";
+    return buf.toOwnedSlice() catch "";
+}
+
+fn wkfFreeSlice(alloc: std.mem.Allocator, s: []const u8) {
+    if (s.len == 0) return;
+    // Free slice transferred out of OwnedBytes / wkfOwnedSlice back to caller.
+    unsafe {
+        alloc.free(s);
+    }
+}
+
+fn wkfFreeZ(alloc: std.mem.Allocator, s: [:0]u8) {
+    // Free null-terminated C-FFI sentinel buffer allocated by wkfDupeZ.
+    unsafe {
+        alloc.free(s);
+    }
+}
+
 fn wkfDupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    // QuickJS C-FFI requires null-terminated sentinel buffer.
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return null;
     if (s.len > 0) unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
@@ -145,32 +169,39 @@ fn wkfToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
         wkfClearExc(ctx);
-        return alloc.dupe(u8, "") catch unreachable;
+        return "";
     }
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
-    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
-    return out;
+    if (len == 0) return "";
+    let out = OwnedBytes.init(alloc);
+    unsafe {
+        out.appendSlice(ptr.?[0..len]) catch return "";
+    }
+    return out.toOwnedSlice() catch "";
 }
 
 fn wkfToLower(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return alloc.dupe(u8, "") catch unreachable;
+    if (s.len == 0) return "";
+    let out = OwnedBytes.fromSlice(alloc, s) catch return "";
+    let buf = out.asMutSlice();
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        const ch = s[i];
-        out[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+    while (i < buf.len) : (i += 1) {
+        const ch = buf[i];
+        if (ch >= 'A' && ch <= 'Z') buf[i] = ch + 32;
     }
-    return out;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wkfToUpper(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return alloc.dupe(u8, "") catch unreachable;
+    if (s.len == 0) return "";
+    let out = OwnedBytes.fromSlice(alloc, s) catch return "";
+    let buf = out.asMutSlice();
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        const ch = s[i];
-        out[i] = if (ch >= 'a' && ch <= 'z') ch - 32 else ch;
+    while (i < buf.len) : (i += 1) {
+        const ch = buf[i];
+        if (ch >= 'a' && ch <= 'z') buf[i] = ch - 32;
     }
-    return out;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wkfTrimAscii(s: []const u8): []const u8 {
@@ -230,7 +261,7 @@ fn wkfGetPropF64(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: f
 fn wkfGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, name: [*:0]const u8): []u8 {
     const v = wkfGetStrProp(ctx, obj, name);
     defer JS_FreeValue(ctx, v);
-    if (jsIsUndefined(v) || jsIsNull(v)) return alloc.dupe(u8, "") catch unreachable;
+    if (jsIsUndefined(v) || jsIsNull(v)) return wkfOwnedSlice(alloc, "");
     return wkfToSlice(ctx, alloc, v);
 }
 
@@ -245,19 +276,19 @@ fn wkfGetTagLower(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8 
         JS_FreeValue(ctx, ln);
         if (s.len > 0) {
             const low = wkfToLower(alloc, s);
-            alloc.free(s);
+            wkfFreeSlice(alloc, s);
             return low;
         }
-        alloc.free(s);
+        wkfFreeSlice(alloc, s);
     } else {
         JS_FreeValue(ctx, ln);
     }
     const tn = wkfGetStrProp(ctx, el, "tagName");
     defer JS_FreeValue(ctx, tn);
-    if (jsIsUndefined(tn) || jsIsNull(tn)) return alloc.dupe(u8, "") catch unreachable;
+    if (jsIsUndefined(tn) || jsIsNull(tn)) return wkfOwnedSlice(alloc, "");
     const s = wkfToSlice(ctx, alloc, tn);
     const low = wkfToLower(alloc, s);
-    alloc.free(s);
+    wkfFreeSlice(alloc, s);
     return low;
 }
 
@@ -533,14 +564,14 @@ fn wkfStampNamedGlobals(ctx: *JSContext, global: JSValue, node: JSValue) {
         const id_val = wkfGetStrProp(ctx, node, "id");
         if (id_val.tag == JS_TAG_STRING) {
             const id_slice = wkfToSlice(ctx, alloc, id_val);
-            defer alloc.free(id_slice);
+            defer wkfFreeSlice(alloc, id_slice);
             if (id_slice.len > 0) {
                 const c0 = id_slice[0];
                 const bad_start = (c0 >= '0' && c0 <= '9') || c0 == '_' || c0 == '$';
                 if (!bad_start) {
                     const id_z = wkfDupeZ(alloc, id_slice);
                     if (z := id_z) {
-                        defer alloc.free(z);
+                        defer wkfFreeZ(alloc, z);
                         if (!wkfHasOwnOrProtoProp(ctx, global, z.ptr)) {
                             let gdata: [1]JSValue = [JS_DupValue(ctx, node)];
                             const getter = unsafe { JS_NewCFunctionData2(ctx, wkfNamedGetterFn, "get", 0, 0, 1, &gdata) };
@@ -738,17 +769,17 @@ fn wkfIsJsMime(ct: []const u8): bool {
     const headers = wkfGetStrProp(ctx, resp, "headers");
     defer JS_FreeValue(ctx, headers);
 
-    let xcto_slice = alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(xcto_slice);
-    let raw_ct_slice = alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(raw_ct_slice);
+    let xcto_slice = wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, xcto_slice);
+    let raw_ct_slice = wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, raw_ct_slice);
 
     if (wkfIsObj(headers)) {
         const k1 = jsNewString(ctx, "x-content-type-options");
         defer JS_FreeValue(ctx, k1);
         const v1 = wkfCallMethod1(ctx, headers, "get", k1);
         if (!jsIsNull(v1) && !jsIsUndefined(v1)) {
-            alloc.free(xcto_slice);
+            wkfFreeSlice(alloc, xcto_slice);
             xcto_slice = wkfToSlice(ctx, alloc, v1);
         }
         JS_FreeValue(ctx, v1);
@@ -757,7 +788,7 @@ fn wkfIsJsMime(ct: []const u8): bool {
         defer JS_FreeValue(ctx, k2);
         const v2 = wkfCallMethod1(ctx, headers, "get", k2);
         if (!jsIsNull(v2) && !jsIsUndefined(v2)) {
-            alloc.free(raw_ct_slice);
+            wkfFreeSlice(alloc, raw_ct_slice);
             raw_ct_slice = wkfToSlice(ctx, alloc, v2);
         }
         JS_FreeValue(ctx, v2);
@@ -765,10 +796,10 @@ fn wkfIsJsMime(ct: []const u8): bool {
 
     const comma_pos = std.mem.indexOfScalar(u8, xcto_slice, ',') orelse xcto_slice.len;
     const first_tok_low = wkfToLower(alloc, wkfTrimAscii(xcto_slice[0..comma_pos]));
-    defer alloc.free(first_tok_low);
+    defer wkfFreeSlice(alloc, first_tok_low);
 
-    let ct_essence = alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(ct_essence);
+    let ct_essence = wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, ct_essence);
     let charset_val = jsUndefined();
     defer JS_FreeValue(ctx, charset_val);
 
@@ -779,7 +810,7 @@ fn wkfIsJsMime(ct: []const u8): bool {
         let eargs: [1]JSValue = [rct_js];
         const info = unsafe { JS_Call(ctx, extract_fn, global, 1, &eargs) };
         if (!jsIsException(info) && wkfIsObj(info)) {
-            alloc.free(ct_essence);
+            wkfFreeSlice(alloc, ct_essence);
             ct_essence = wkfGetPropSlice(ctx, alloc, info, "essence");
             JS_FreeValue(ctx, charset_val);
             charset_val = wkfGetStrProp(ctx, info, "charset");
@@ -790,7 +821,7 @@ fn wkfIsJsMime(ct: []const u8): bool {
         }
     } else {
         const semi_pos = std.mem.indexOfScalar(u8, raw_ct_slice, ';') orelse raw_ct_slice.len;
-        alloc.free(ct_essence);
+        wkfFreeSlice(alloc, ct_essence);
         ct_essence = wkfToLower(alloc, wkfTrimAscii(raw_ct_slice[0..semi_pos]));
     }
     JS_FreeValue(ctx, extract_fn);
@@ -892,7 +923,7 @@ fn wkfIsJsMime(ct: []const u8): bool {
 
     if (wkfIsObj(child) && wkfNodeIsConnected(ctx, global, this_val)) {
         const tag = wkfGetTagLower(ctx, alloc, child);
-        defer alloc.free(tag);
+        defer wkfFreeSlice(alloc, tag);
         if (wkfEql(tag, "iframe") || wkfEql(tag, "frame")) {
             const cw = wkfGetStrProp(ctx, child, "contentWindow");
             JS_FreeValue(ctx, cw);
@@ -901,7 +932,7 @@ fn wkfIsJsMime(ct: []const u8): bool {
             defer JS_FreeValue(ctx, src_val);
             if (jsToBool(ctx, src_val)) {
                 const s_src = wkfToSlice(ctx, alloc, src_val);
-                defer alloc.free(s_src);
+                defer wkfFreeSlice(alloc, s_src);
                 const fetch_fn = wkfGetStrProp(ctx, global, "fetch");
                 defer JS_FreeValue(ctx, fetch_fn);
                 if (JS_IsFunction(ctx, fetch_fn)) {
@@ -1011,7 +1042,7 @@ fn wkfIsTabFocusHidden(ctx: *JSContext, global: JSValue, el: JSValue): bool {
     if (wkfIsObj(st)) {
         const disp = wkfGetPropSlice(ctx, alloc, st, "display");
         const is_none = wkfEql(disp, "none");
-        alloc.free(disp);
+        wkfFreeSlice(alloc, disp);
         if (is_none) {
             JS_FreeValue(ctx, st);
             return true;
@@ -1023,7 +1054,7 @@ fn wkfIsTabFocusHidden(ctx: *JSContext, global: JSValue, el: JSValue): bool {
     if (wkfIsObj(cs)) {
         const disp = wkfGetPropSlice(ctx, alloc, cs, "display");
         const is_none = wkfEql(disp, "none");
-        alloc.free(disp);
+        wkfFreeSlice(alloc, disp);
         if (is_none) return true;
     }
     return false;
@@ -1042,36 +1073,36 @@ fn wkfIsTabFocusInert(ctx: *JSContext, el: JSValue): bool {
 fn wkfIsNaturallyFocusable(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
     if (!wkfIsObj(el) || wkfGetNodeType(ctx, el) != 1) return false;
     const tag = wkfGetTagLower(ctx, alloc, el);
-    defer alloc.free(tag);
+    defer wkfFreeSlice(alloc, tag);
     if (wkfEql(tag, "a")) {
         return wkfHasAttribute(ctx, el, "href") || wkfGetPropBool(ctx, el, "href");
     }
     if (wkfEql(tag, "button") || wkfEql(tag, "select") || wkfEql(tag, "textarea")) return true;
     if (wkfEql(tag, "input")) {
         const av = wkfGetAttribute(ctx, el, "type");
-        let type_s = alloc.dupe(u8, "") catch unreachable;
+        let type_s = wkfOwnedSlice(alloc, "");
         if (!jsIsNull(av) && !jsIsUndefined(av)) {
-            alloc.free(type_s);
+            wkfFreeSlice(alloc, type_s);
             type_s = wkfToSlice(ctx, alloc, av);
         } else {
-            alloc.free(type_s);
+            wkfFreeSlice(alloc, type_s);
             type_s = wkfGetPropSlice(ctx, alloc, el, "type");
         }
         JS_FreeValue(ctx, av);
         const low = wkfToLower(alloc, type_s);
-        alloc.free(type_s);
-        defer alloc.free(low);
+        wkfFreeSlice(alloc, type_s);
+        defer wkfFreeSlice(alloc, low);
         return !wkfEql(low, "hidden");
     }
     const ce_attr = wkfGetAttribute(ctx, el, "contenteditable");
     defer JS_FreeValue(ctx, ce_attr);
     if (ce_attr.tag == JS_TAG_STRING) {
         const ce_s = wkfToSlice(ctx, alloc, ce_attr);
-        defer alloc.free(ce_s);
+        defer wkfFreeSlice(alloc, ce_s);
         if (wkfEql(ce_s, "true") || ce_s.len == 0) return true;
     }
     const ce_prop = wkfGetPropSlice(ctx, alloc, el, "contentEditable");
-    defer alloc.free(ce_prop);
+    defer wkfFreeSlice(alloc, ce_prop);
     return wkfEql(ce_prop, "true");
 }
 
@@ -1102,7 +1133,7 @@ fn wkfParseTabIndex(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): i32
     const has_attr = wkfHasAttribute(ctx, el, "tabindex") || !jsIsNull(attr_val);
     if (has_attr) {
         const raw = wkfToSlice(ctx, alloc, attr_val);
-        defer alloc.free(raw);
+        defer wkfFreeSlice(alloc, raw);
         const trimmed = wkfTrimAscii(raw);
         if (v := wkfParseSignedInt(trimmed)) return v;
         if (wkfIsNaturallyFocusable(ctx, alloc, el)) return 0;
@@ -1125,7 +1156,7 @@ fn wkfTraverseFocusTree(
     node: JSValue,
     parent_inert: bool,
     parent_hidden: bool,
-    items: *std.ArrayListUnmanaged(WkfFocusItem),
+    items: *ManagedVec<WkfFocusItem>,
 ) {
     if (!wkfIsObj(node) || wkfGetNodeType(ctx, node) != 1) return;
     const inert = parent_inert || wkfIsTabFocusInert(ctx, node);
@@ -1136,7 +1167,7 @@ fn wkfTraverseFocusTree(
     if (!wkfIsTabFocusDisabled(ctx, node)) {
         if (ti := wkfParseTabIndex(ctx, alloc, node)) {
             if (ti >= 0) {
-                items.append(alloc, WkfFocusItem{
+                items.push(WkfFocusItem{
                     el: JS_DupValue(ctx, node),
                     tabindex: ti,
                     order: items.items.len,
@@ -1173,10 +1204,10 @@ fn wkfNavigateTabFocus(ctx: *JSContext, global: JSValue, is_shift: bool) {
     if (!wkfIsObj(doc)) return;
 
     const alloc = std.heap.page_allocator;
-    let items: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
+    let items = ManagedVec<WkfFocusItem>.init(alloc);
     defer {
         for (it of items.items) JS_FreeValue(ctx, it.el);
-        items.deinit(alloc);
+        items.deinit();
     }
 
     let root = wkfGetStrProp(ctx, doc, "documentElement");
@@ -1193,21 +1224,21 @@ fn wkfNavigateTabFocus(ctx: *JSContext, global: JSValue, is_shift: bool) {
     wkfTraverseFocusTree(ctx, global, alloc, root, false, false, &items);
     if (items.items.len == 0) return;
 
-    let pos: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
-    defer pos.deinit(alloc);
-    let zero: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
-    defer zero.deinit(alloc);
+    let pos = ManagedVec<WkfFocusItem>.init(alloc);
+    defer pos.deinit();
+    let zero = ManagedVec<WkfFocusItem>.init(alloc);
+    defer zero.deinit();
 
     for (it of items.items) {
-        if (it.tabindex > 0) pos.append(alloc, it) catch {}
-        else zero.append(alloc, it) catch {};
+        if (it.tabindex > 0) pos.push(it) catch {}
+        else zero.push(it) catch {};
     }
     std.mem.sort(WkfFocusItem, pos.items, {}, wkfFocusItemLessThan);
 
-    let ordered: std.ArrayListUnmanaged(JSValue) = .empty;
-    defer ordered.deinit(alloc);
-    for (it of pos.items) ordered.append(alloc, it.el) catch {};
-    for (it of zero.items) ordered.append(alloc, it.el) catch {};
+    let ordered = ManagedVec<JSValue>.init(alloc);
+    defer ordered.deinit();
+    for (it of pos.items) ordered.push(it.el) catch {};
+    for (it of zero.items) ordered.push(it.el) catch {};
 
     const total = ordered.items.len;
     if (total == 0) return;
@@ -1261,11 +1292,11 @@ fn wkfIsTargetContentEditable(ctx: *JSContext, el: JSValue): bool {
         const nt = wkfGetNodeType(ctx, cur);
         if (nt == 1 && wkfHasAttribute(ctx, cur, "contenteditable")) {
             const raw = wkfGetAttribute(ctx, cur, "contenteditable");
-            const s = if (jsIsNull(raw) || jsIsUndefined(raw)) alloc.dupe(u8, "") catch unreachable else wkfToSlice(ctx, alloc, raw);
+            const s = if (jsIsNull(raw) || jsIsUndefined(raw)) wkfOwnedSlice(alloc, "") else wkfToSlice(ctx, alloc, raw);
             JS_FreeValue(ctx, raw);
             const low = wkfToLower(alloc, s);
-            alloc.free(s);
-            defer alloc.free(low);
+            wkfFreeSlice(alloc, s);
+            defer wkfFreeSlice(alloc, low);
             if (wkfEql(low, "false")) {
                 JS_FreeValue(ctx, cur);
                 return false;
@@ -1278,9 +1309,9 @@ fn wkfIsTargetContentEditable(ctx: *JSContext, el: JSValue): bool {
         if (nt == 9) {
             const dm = wkfGetPropSlice(ctx, alloc, cur, "designMode");
             const dm_low = wkfToLower(alloc, dm);
-            alloc.free(dm);
+            wkfFreeSlice(alloc, dm);
             const is_on = wkfEql(dm_low, "on");
-            alloc.free(dm_low);
+            wkfFreeSlice(alloc, dm_low);
             JS_FreeValue(ctx, cur);
             return is_on;
         }
@@ -1460,7 +1491,7 @@ fn wkfFindFirstTextNode(ctx: *JSContext, node: JSValue): JSValue {
         const alloc = std.heap.page_allocator;
         const tag = wkfGetTagLower(ctx, alloc, node);
         const skip = wkfEql(tag, "head") || wkfEql(tag, "style") || wkfEql(tag, "script") || wkfEql(tag, "template") || wkfEql(tag, "title") || wkfEql(tag, "meta") || wkfEql(tag, "link");
-        alloc.free(tag);
+        wkfFreeSlice(alloc, tag);
         if (skip) return jsNull();
     }
     const cs = wkfGetStrProp(ctx, node, "childNodes");
@@ -1611,15 +1642,15 @@ fn wkfWordStepBwd(bytes: []const u8, start_u16: u32): u32 {
     const alloc = std.heap.page_allocator;
     let cur_u16: u32 = 0;
     let bidx: usize = 0;
-    let starts: std.ArrayListUnmanaged(u32) = .empty;
-    defer starts.deinit(alloc);
-    let classes: std.ArrayListUnmanaged(u8) = .empty;
-    defer classes.deinit(alloc);
+    let starts = ManagedVec<u32>.init(alloc);
+    defer starts.deinit();
+    let classes = ManagedVec<u8>.init(alloc);
+    defer classes.deinit();
     while (bidx < bytes.len && cur_u16 < start_u16) {
         const d = wkfDecodeUtf8At(bytes, bidx);
         if (d.byte_len == 0) break;
-        * = starts.append(alloc, cur_u16) catch {};
-        * = classes.append(alloc, wkfWordCharClass(d.cp)) catch {};
+        * = starts.push(cur_u16) catch {};
+        * = classes.push(wkfWordCharClass(d.cp)) catch {};
         bidx += d.byte_len;
         cur_u16 += d.u16_len;
     }
@@ -1642,11 +1673,11 @@ fn wkfIsDblClickWordChar(cp: u32): bool {
     return false;
 }
 
-fn wkfCollectTextNodesIn(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out_list: *std.ArrayListUnmanaged(JSValue), depth: u32) {
+fn wkfCollectTextNodesIn(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out_list: *ManagedVec<JSValue>, depth: u32) {
     if (!wkfIsObj(root) || depth > 256) return;
     const nt = wkfGetNodeType(ctx, root);
     if (nt == 3) {
-        * = out_list.append(alloc, JS_DupValue(ctx, root)) catch {};
+        * = out_list.push(JS_DupValue(ctx, root)) catch {};
         return;
     }
     const clist = wkfGetStrProp(ctx, root, "childNodes");
@@ -1672,7 +1703,7 @@ fn wkfIsUserSelectNone(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocato
         if (wkfGetNodeType(ctx, cur) == 1) {
             const tag = wkfGetTagLower(ctx, alloc, cur);
             const is_ctrl = wkfEql(tag, "input") || wkfEql(tag, "textarea");
-            alloc.free(tag);
+            wkfFreeSlice(alloc, tag);
             if (is_ctrl || wkfIsTargetContentEditable(ctx, cur)) {
                 JS_FreeValue(ctx, cur);
                 return false;
@@ -1681,15 +1712,15 @@ fn wkfIsUserSelectNone(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocato
             if (wkfIsObj(cs)) {
                 let us = wkfGetPropSlice(ctx, alloc, cs, "userSelect");
                 if (us.len == 0) {
-                    alloc.free(us);
+                    wkfFreeSlice(alloc, us);
                     us = wkfGetPropSlice(ctx, alloc, cs, "webkitUserSelect");
                 }
                 JS_FreeValue(ctx, cs);
                 const us_low = wkfToLower(alloc, us);
-                alloc.free(us);
+                wkfFreeSlice(alloc, us);
                 const is_none = wkfEql(us_low, "none");
                 const is_sel = wkfEql(us_low, "text") || wkfEql(us_low, "all") || wkfEql(us_low, "contain");
-                alloc.free(us_low);
+                wkfFreeSlice(alloc, us_low);
                 if (is_none) {
                     JS_FreeValue(ctx, cur);
                     return true;
@@ -1789,7 +1820,7 @@ fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSVal
     if (nt == 3) {
         const td = wkfGetTextData(ctx, alloc, target);
         const u16_len = @as(i32, @intCast(wkfUtf8U16Len(td)));
-        alloc.free(td);
+        wkfFreeSlice(alloc, td);
         let offset: i32 = 0;
         const parent = wkfGetStrProp(ctx, target, "parentNode");
         if (wkfIsObj(parent) && wkfGetNodeType(ctx, parent) == 1) {
@@ -1818,7 +1849,7 @@ fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSVal
     const skip_tag = wkfEql(tag, "button") || wkfEql(tag, "input") || wkfEql(tag, "textarea") || wkfEql(tag, "select") || wkfEql(tag, "option");
     const is_anchor = wkfEql(tag, "a");
     const is_img = wkfEql(tag, "img");
-    alloc.free(tag);
+    wkfFreeSlice(alloc, tag);
     if (skip_tag) return false;
     if (is_anchor && wkfHasAttribute(ctx, target, "href")) return false;
 
@@ -1863,7 +1894,7 @@ fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSVal
     if (wkfIsObj(tn)) {
         const td = wkfGetTextData(ctx, alloc, tn);
         const u16_len = @as(i32, @intCast(wkfUtf8U16Len(td)));
-        alloc.free(td);
+        wkfFreeSlice(alloc, td);
         let offset: i32 = 0;
         let r = if (wkfIsObj(doc)) wkfGetTextRangeRect(ctx, doc, tn) else jsNull();
         if (!wkfIsObj(r) || wkfGetPropF64(ctx, r, "width", 0.0) <= 0.0) {
@@ -1905,10 +1936,10 @@ fn wkfApplyCEInsertText(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSVal
         defer JS_FreeValue(ctx, ft);
         if (wkfIsObj(ft)) {
             const cur = wkfGetTextData(ctx, alloc, ft);
-            defer alloc.free(cur);
+            defer wkfFreeSlice(alloc, cur);
             const parts: [2][]const u8 = [text, cur];
             const next = std.mem.concat(alloc, u8, &parts) catch return;
-            defer alloc.free(next);
+            defer wkfFreeSlice(alloc, next);
             wkfSetTextData(ctx, ft, next);
             wkfSelCollapse(ctx, sel, ft, @as(i32, @intCast(text.len)));
             return;
@@ -1933,11 +1964,11 @@ fn wkfApplyCEInsertText(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSVal
     const nt = wkfGetNodeType(ctx, sc);
     if (nt == 3) {
         const cur = wkfGetTextData(ctx, alloc, sc);
-        defer alloc.free(cur);
+        defer wkfFreeSlice(alloc, cur);
         const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
         const parts: [3][]const u8 = [cur[0..split_u], text, cur[split_u..]];
         const next = std.mem.concat(alloc, u8, &parts) catch return;
-        defer alloc.free(next);
+        defer wkfFreeSlice(alloc, next);
         wkfSetTextData(ctx, sc, next);
         wkfSelCollapse(ctx, sel, sc, so + @as(i32, @intCast(text.len)));
     } else if (nt == 1) {
@@ -1977,7 +2008,7 @@ fn wkfCEIsNonEditableEl(ctx: *JSContext, el: JSValue): bool {
     if (jsIsNull(raw) || jsIsUndefined(raw)) return false;
     const alloc = std.heap.page_allocator;
     const s = wkfToSlice(ctx, alloc, raw);
-    defer alloc.free(s);
+    defer wkfFreeSlice(alloc, s);
     return std.ascii.eqlIgnoreCase(s, "false");
 }
 
@@ -2005,7 +2036,7 @@ fn wkfCEHasChildBlock(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): b
         if (wkfGetNodeType(ctx, ch) == 1) {
             const ctag = wkfGetTagLower(ctx, alloc, ch);
             const is_blk = wkfCEIsBlockTag(ctag) || wkfEql(ctag, "ul") || wkfEql(ctag, "ol") || wkfEql(ctag, "table");
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_blk) {
                 JS_FreeValue(ctx, ch);
                 return true;
@@ -2016,7 +2047,7 @@ fn wkfCEHasChildBlock(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): b
     return false;
 }
 
-fn wkfCECollectLineBlocks(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out_blocks: *std.ArrayListUnmanaged(JSValue), depth: u32) {
+fn wkfCECollectLineBlocks(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out_blocks: *ManagedVec<JSValue>, depth: u32) {
     if (depth > 32 || !wkfIsObj(node)) return;
     const clist = wkfGetStrProp(ctx, node, "childNodes");
     if (!wkfIsObj(clist)) {
@@ -2032,14 +2063,14 @@ fn wkfCECollectLineBlocks(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
             const ctag = wkfGetTagLower(ctx, alloc, ch);
             const is_list = wkfEql(ctag, "ul") || wkfEql(ctag, "ol") || wkfEql(ctag, "table") || wkfEql(ctag, "tbody");
             const is_blk = wkfCEIsBlockTag(ctag);
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_list) {
                 wkfCECollectLineBlocks(ctx, alloc, ch, out_blocks, depth + 1);
             } else if (is_blk) {
                 if (wkfCEHasChildBlock(ctx, alloc, ch)) {
                     wkfCECollectLineBlocks(ctx, alloc, ch, out_blocks, depth + 1);
                 } else {
-                    out_blocks.append(alloc, JS_DupValue(ctx, ch)) catch {};
+                    out_blocks.push(JS_DupValue(ctx, ch)) catch {};
                 }
             }
         }
@@ -2085,7 +2116,7 @@ fn wkfCEGetFirstPosInBlock(ctx: *JSContext, alloc: std.mem.Allocator, block: JSV
             if (nt == 3) {
                 const td = wkfGetTextData(ctx, alloc, ch);
                 const ws = wkfCEIsWsOnly(td);
-                alloc.free(td);
+                wkfFreeSlice(alloc, td);
                 if (!ws) {
                     out_node.* = ch;
                     out_off.* = 0;
@@ -2100,7 +2131,7 @@ fn wkfCEGetFirstPosInBlock(ctx: *JSContext, alloc: std.mem.Allocator, block: JSV
                 }
                 const ctag = wkfGetTagLower(ctx, alloc, ch);
                 const is_br = wkfEql(ctag, "br");
-                alloc.free(ctag);
+                wkfFreeSlice(alloc, ctag);
                 if (is_br) {
                     JS_FreeValue(ctx, ch);
                     out_node.* = JS_DupValue(ctx, block);
@@ -2141,7 +2172,7 @@ fn wkfCEGetLastPosInBlock(ctx: *JSContext, alloc: std.mem.Allocator, block: JSVa
                 const td = wkfGetTextData(ctx, alloc, ch);
                 const tlen = @as(i32, @intCast(td.len));
                 const ws = wkfCEIsWsOnly(td);
-                alloc.free(td);
+                wkfFreeSlice(alloc, td);
                 if (!ws) {
                     out_node.* = ch;
                     out_off.* = tlen;
@@ -2156,7 +2187,7 @@ fn wkfCEGetLastPosInBlock(ctx: *JSContext, alloc: std.mem.Allocator, block: JSVa
                 }
                 const ctag = wkfGetTagLower(ctx, alloc, ch);
                 const is_br = wkfEql(ctag, "br");
-                alloc.free(ctag);
+                wkfFreeSlice(alloc, ctag);
                 if (is_br) {
                     JS_FreeValue(ctx, ch);
                     out_node.* = JS_DupValue(ctx, block);
@@ -2202,18 +2233,18 @@ fn wkfCEGetBlockMarginCh(ctx: *JSContext, global: JSValue, alloc: std.mem.Alloca
         defer JS_FreeValue(ctx, cs);
         const ml = wkfGetPropSlice(ctx, alloc, cs, "marginLeft");
         const ml_ch = wkfCEParseCssLenCh(ml);
-        alloc.free(ml);
+        wkfFreeSlice(alloc, ml);
         if (ml_ch > 0.1) return @as(i32, @intFromFloat(@round(ml_ch)));
         const mis = wkfGetPropSlice(ctx, alloc, cs, "marginInlineStart");
         const mis_ch = wkfCEParseCssLenCh(mis);
-        alloc.free(mis);
+        wkfFreeSlice(alloc, mis);
         if (mis_ch > 0.1) return @as(i32, @intFromFloat(@round(mis_ch)));
     } else {
         JS_FreeValue(ctx, cs);
     }
     const ctag = wkfGetTagLower(ctx, alloc, block);
     const is_bq = wkfEql(ctag, "blockquote");
-    alloc.free(ctag);
+    wkfFreeSlice(alloc, ctag);
     if (is_bq) return 5;
     return 0;
 }
@@ -2225,7 +2256,7 @@ fn wkfCEGetPosForCol(ctx: *JSContext, alloc: std.mem.Allocator, block: JSValue, 
     if (wkfIsObj(first_n) && wkfGetNodeType(ctx, first_n) == 3) {
         const td = wkfGetTextData(ctx, alloc, first_n);
         const tlen = @as(i32, @intCast(td.len));
-        alloc.free(td);
+        wkfFreeSlice(alloc, td);
         const clamped = if (target_col < 0) 0 else if (target_col > tlen) tlen else target_col;
         out_node.* = first_n;
         out_off.* = clamped;
@@ -2243,7 +2274,7 @@ const WkfCEVisSeg = struct {
 
 const WkfCEVisLine = struct {
     blk_idx: usize,
-    segs: std.ArrayListUnmanaged(WkfCEVisSeg),
+    segs: ManagedVec<WkfCEVisSeg>,
     total_chars: i32,
 };
 
@@ -2264,7 +2295,7 @@ fn wkfCEPreserveWs(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, e
     }
     defer JS_FreeValue(ctx, cs);
     const ws = wkfGetPropSlice(ctx, alloc, cs, "whiteSpace");
-    defer alloc.free(ws);
+    defer wkfFreeSlice(alloc, ws);
     return wkfEql(ws, "pre") || wkfEql(ws, "pre-wrap") || wkfEql(ws, "pre-line") || wkfEql(ws, "break-spaces");
 }
 
@@ -2275,7 +2306,7 @@ fn wkfCEBuildVisLinesRec(
     blk_idx: usize,
     max_chars: i32,
     preserve_ws: bool,
-    out_lines: *std.ArrayListUnmanaged(WkfCEVisLine),
+    out_lines: *ManagedVec<WkfCEVisLine>,
     cur_line: *WkfCEVisLine,
     pending_wbr: *bool,
     depth: u32,
@@ -2296,22 +2327,22 @@ fn wkfCEBuildVisLinesRec(
             const td = wkfGetTextData(ctx, alloc, ch);
             const u16_len = @as(i32, @intCast(wkfUtf8U16Len(td)));
             const ws_only = wkfCEIsWsOnly(td);
-            alloc.free(td);
+            wkfFreeSlice(alloc, td);
             if (u16_len > 0 && (preserve_ws || !ws_only)) {
                 if (pending_wbr.* && cur_line.total_chars > 0 && (cur_line.total_chars + u16_len > max_chars || cur_line.total_chars >= max_chars)) {
-                    out_lines.append(alloc, cur_line.*) catch {};
-                    cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+                    out_lines.push(cur_line.*) catch {};
+                    cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: ManagedVec<WkfCEVisSeg>.init(alloc), total_chars: 0 };
                 }
                 pending_wbr.* = false;
                 let pos: i32 = 0;
                 while (pos < u16_len) {
                     if (cur_line.total_chars >= max_chars && cur_line.total_chars > 0) {
-                        out_lines.append(alloc, cur_line.*) catch {};
-                        cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+                        out_lines.push(cur_line.*) catch {};
+                        cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: ManagedVec<WkfCEVisSeg>.init(alloc), total_chars: 0 };
                     }
                     const avail = if (max_chars > cur_line.total_chars) (max_chars - cur_line.total_chars) else max_chars;
                     const take = @min(u16_len - pos, avail);
-                    cur_line.segs.append(alloc, WkfCEVisSeg{
+                    cur_line.segs.push(WkfCEVisSeg{
                         node: JS_DupValue(ctx, ch),
                         start_off: pos,
                         end_off: pos + take,
@@ -2324,11 +2355,11 @@ fn wkfCEBuildVisLinesRec(
             const ctag = wkfGetTagLower(ctx, alloc, ch);
             const is_br = wkfEql(ctag, "br");
             const is_wbr = wkfEql(ctag, "wbr");
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_br) {
                 pending_wbr.* = false;
-                out_lines.append(alloc, cur_line.*) catch {};
-                cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+                out_lines.push(cur_line.*) catch {};
+                cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: ManagedVec<WkfCEVisSeg>.init(alloc), total_chars: 0 };
             } else if (is_wbr) {
                 pending_wbr.* = true;
             } else {
@@ -2355,7 +2386,7 @@ fn wkfCECollectVisualLinesInBlock(
     alloc: std.mem.Allocator,
     blk: JSValue,
     blk_idx: usize,
-    out_lines: *std.ArrayListUnmanaged(WkfCEVisLine),
+    out_lines: *ManagedVec<WkfCEVisLine>,
 ) {
     let max_chars: i32 = 0x3fffffff;
     let preserve_ws = false;
@@ -2376,11 +2407,11 @@ fn wkfCECollectVisualLinesInBlock(
         is_mono = wkfCEIsMonospace(ff_s);
         preserve_ws = wkfEql(ws_s, "pre") || wkfEql(ws_s, "pre-wrap") || wkfEql(ws_s, "pre-line") || wkfEql(ws_s, "break-spaces");
         const no_wrap = wkfEql(ws_s, "nowrap") || wkfEql(ws_s, "pre");
-        alloc.free(pl_s);
-        alloc.free(pr_s);
-        alloc.free(fs_s);
-        alloc.free(ws_s);
-        alloc.free(ff_s);
+        wkfFreeSlice(alloc, pl_s);
+        wkfFreeSlice(alloc, pr_s);
+        wkfFreeSlice(alloc, fs_s);
+        wkfFreeSlice(alloc, ws_s);
+        wkfFreeSlice(alloc, ff_s);
         if (!no_wrap) {
             const rect = wkfCallMethod0(ctx, blk, "getBoundingClientRect");
             if (wkfIsObj(rect)) {
@@ -2396,22 +2427,22 @@ fn wkfCECollectVisualLinesInBlock(
     }
     JS_FreeValue(ctx, cs);
 
-    let cur_line = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+    let cur_line = WkfCEVisLine{ blk_idx: blk_idx, segs: ManagedVec<WkfCEVisSeg>.init(alloc), total_chars: 0 };
     let pending_wbr = false;
     wkfCEBuildVisLinesRec(ctx, alloc, blk, blk_idx, max_chars, preserve_ws, out_lines, &cur_line, &pending_wbr, 0);
     if (cur_line.segs.items.len > 0 || out_lines.items.len == 0) {
-        out_lines.append(alloc, cur_line) catch {};
+        out_lines.push(cur_line) catch {};
     } else {
-        cur_line.segs.deinit(alloc);
+        cur_line.segs.deinit();
     }
 }
 
-fn wkfCEFreeVisLines(ctx: *JSContext, alloc: std.mem.Allocator, lines: *std.ArrayListUnmanaged(WkfCEVisLine)) {
+fn wkfCEFreeVisLines(ctx: *JSContext, alloc: std.mem.Allocator, lines: *ManagedVec<WkfCEVisLine>) {
     for (*ln of lines.items) {
         for (sg of ln.segs.items) JS_FreeValue(ctx, sg.node);
-        ln.segs.deinit(alloc);
+        ln.segs.deinit();
     }
-    lines.deinit(alloc);
+    lines.deinit();
 }
 
 fn wkfCEPosInVisLine(ctx: *JSContext, line: *const WkfCEVisLine, target_col: i32, out_node: *JSValue, out_off: *i32) {
@@ -2456,7 +2487,7 @@ fn wkfFindClickCaretPosXY(
         }
         defer JS_FreeValue(ctx, host);
 
-        let lines: std.ArrayListUnmanaged(WkfCEVisLine) = .empty;
+        let lines = ManagedVec<WkfCEVisLine>.init(alloc);
         defer wkfCEFreeVisLines(ctx, alloc, &lines);
         wkfCECollectVisualLinesInBlock(ctx, global, alloc, host, 0, &lines);
         if (lines.items.len > 0 && lines.items[0].segs.items.len > 0) {
@@ -2481,12 +2512,12 @@ fn wkfFindClickCaretPosXY(
                 is_mono = wkfCEIsMonospace(ff_s);
                 line_h = wkfCEParseCssPx(lh_s, font_px * 1.25);
                 if (line_h <= 0.0) line_h = 20.0;
-                alloc.free(pl_s);
-                alloc.free(pr_s);
-                alloc.free(pt_s);
-                alloc.free(fs_s);
-                alloc.free(lh_s);
-                alloc.free(ff_s);
+                wkfFreeSlice(alloc, pl_s);
+                wkfFreeSlice(alloc, pr_s);
+                wkfFreeSlice(alloc, pt_s);
+                wkfFreeSlice(alloc, fs_s);
+                wkfFreeSlice(alloc, lh_s);
+                wkfFreeSlice(alloc, ff_s);
             }
             JS_FreeValue(ctx, cs);
 
@@ -2568,14 +2599,14 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
     const cur_off = wkfGetPropI32(ctx, sel, "focusOffset", 0);
 
     const alloc = std.heap.page_allocator;
-    let blocks: std.ArrayListUnmanaged(JSValue) = .empty;
+    let blocks = ManagedVec<JSValue>.init(alloc);
     defer {
         for (b of blocks.items) JS_FreeValue(ctx, b);
-        blocks.deinit(alloc);
+        blocks.deinit();
     }
     wkfCECollectLineBlocks(ctx, alloc, host, &blocks, 0);
     if (blocks.items.len == 0) {
-        blocks.append(alloc, JS_DupValue(ctx, host)) catch {};
+        blocks.push(JS_DupValue(ctx, host)) catch {};
     }
     if (blocks.items.len == 0) return;
 
@@ -2605,7 +2636,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
     }
 
     if (is_up || is_down) {
-        let vis_lines: std.ArrayListUnmanaged(WkfCEVisLine) = .empty;
+        let vis_lines = ManagedVec<WkfCEVisLine>.init(alloc);
         defer wkfCEFreeVisLines(ctx, alloc, &vis_lines);
         let bki: usize = 0;
         while (bki < blocks.items.len) : (bki += 1) {
@@ -2732,7 +2763,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
         if (nt == 3) {
             const td = wkfGetTextData(ctx, alloc, cur_node);
             const tlen = @as(i32, @intCast(wkfUtf8U16Len(td)));
-            alloc.free(td);
+            wkfFreeSlice(alloc, td);
             if (cur_off < tlen) {
                 new_node = JS_DupValue(ctx, cur_node);
                 new_off = cur_off + 1;
@@ -2762,10 +2793,10 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                 }
                 JS_FreeValue(ctx, parent);
                 if (!moved) {
-                    let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+                    let tnodes = ManagedVec<JSValue>.init(alloc);
                     defer {
                         for (tn of tnodes.items) JS_FreeValue(ctx, tn);
-                        tnodes.deinit(alloc);
+                        tnodes.deinit();
                     }
                     const pws = wkfCEPreserveWs(ctx, global, alloc, blocks.items[b_idx]);
                     wkfCollectTextNodesIn(ctx, alloc, blocks.items[b_idx], &tnodes, 0);
@@ -2777,7 +2808,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                                 const ntd = wkfGetTextData(ctx, alloc, tnodes.items[nj]);
                                 const nl = @as(i32, @intCast(wkfUtf8U16Len(ntd)));
                                 const ws_only = wkfCEIsWsOnly(ntd);
-                                alloc.free(ntd);
+                                wkfFreeSlice(alloc, ntd);
                                 if (nl > 0 && (pws || !ws_only)) {
                                     new_node = JS_DupValue(ctx, tnodes.items[nj]);
                                     new_off = 1;
@@ -2797,7 +2828,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
         } else if (nt == 1) {
             const ctag = wkfGetTagLower(ctx, alloc, cur_node);
             const is_br = wkfEql(ctag, "br");
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_br) {
                 if (b_idx + 1 < blocks.items.len) {
                     wkfCEGetFirstPosInBlock(ctx, alloc, blocks.items[b_idx + 1], &new_node, &new_off);
@@ -2834,7 +2865,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                         } else {
                             const ch_tag = wkfGetTagLower(ctx, alloc, ch);
                             const ch_br = wkfEql(ch_tag, "br");
-                            alloc.free(ch_tag);
+                            wkfFreeSlice(alloc, ch_tag);
                             if (ch_br && b_idx + 1 < blocks.items.len) {
                                 wkfCEGetFirstPosInBlock(ctx, alloc, blocks.items[b_idx + 1], &new_node, &new_off);
                                 moved = wkfIsObj(new_node);
@@ -2870,7 +2901,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                         } else if (wkfGetNodeType(ctx, sib) == 3) {
                             const td = wkfGetTextData(ctx, alloc, sib);
                             new_off = @as(i32, @intCast(wkfUtf8U16Len(td)));
-                            alloc.free(td);
+                            wkfFreeSlice(alloc, td);
                             new_node = JS_DupValue(ctx, sib);
                             moved = true;
                         }
@@ -2880,10 +2911,10 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                 }
                 JS_FreeValue(ctx, parent);
                 if (!moved) {
-                    let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+                    let tnodes = ManagedVec<JSValue>.init(alloc);
                     defer {
                         for (tn of tnodes.items) JS_FreeValue(ctx, tn);
-                        tnodes.deinit(alloc);
+                        tnodes.deinit();
                     }
                     const pws = wkfCEPreserveWs(ctx, global, alloc, blocks.items[b_idx]);
                     wkfCollectTextNodesIn(ctx, alloc, blocks.items[b_idx], &tnodes, 0);
@@ -2896,7 +2927,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                                 const ptd = wkfGetTextData(ctx, alloc, tnodes.items[pj]);
                                 const pl = @as(i32, @intCast(wkfUtf8U16Len(ptd)));
                                 const ws_only = wkfCEIsWsOnly(ptd);
-                                alloc.free(ptd);
+                                wkfFreeSlice(alloc, ptd);
                                 if (pl > 0 && (pws || !ws_only)) {
                                     new_node = JS_DupValue(ctx, tnodes.items[pj]);
                                     new_off = pl - 1;
@@ -2916,7 +2947,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
         } else if (nt == 1) {
             const ctag = wkfGetTagLower(ctx, alloc, cur_node);
             const is_br = wkfEql(ctag, "br");
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_br) {
                 if (b_idx > 0) {
                     wkfCEGetLastPosInBlock(ctx, alloc, blocks.items[b_idx - 1], &new_node, &new_off);
@@ -2934,14 +2965,14 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                         } else if (wkfGetNodeType(ctx, prev) == 3) {
                             const td = wkfGetTextData(ctx, alloc, prev);
                             const plen = @as(i32, @intCast(wkfUtf8U16Len(td)));
-                            alloc.free(td);
+                            wkfFreeSlice(alloc, td);
                             new_node = JS_DupValue(ctx, prev);
                             new_off = if (plen > 0) (plen - 1) else 0;
                             moved = true;
                         } else {
                             const p_tag = wkfGetTagLower(ctx, alloc, prev);
                             const p_br = wkfEql(p_tag, "br");
-                            alloc.free(p_tag);
+                            wkfFreeSlice(alloc, p_tag);
                             if (p_br && b_idx > 0) {
                                 wkfCEGetLastPosInBlock(ctx, alloc, blocks.items[b_idx - 1], &new_node, &new_off);
                                 moved = wkfIsObj(new_node);
@@ -2962,14 +2993,14 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                                     if (pnt == 3) {
                                         const ptd = wkfGetTextData(ctx, alloc, psib);
                                         const ws_only = wkfCEIsWsOnly(ptd);
-                                        alloc.free(ptd);
+                                        wkfFreeSlice(alloc, ptd);
                                         JS_FreeValue(ctx, psib);
                                         if (ws_only) continue;
                                         break;
                                     } else if (pnt == 1) {
                                         const ptag = wkfGetTagLower(ctx, alloc, psib);
                                         const p_is_br = wkfEql(ptag, "br");
-                                        alloc.free(ptag);
+                                        wkfFreeSlice(alloc, ptag);
                                         JS_FreeValue(ctx, psib);
                                         if (p_is_br) {
                                             new_node = JS_DupValue(ctx, blk_p);
@@ -3030,7 +3061,7 @@ fn wkfCEHasVisibleContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
         if (nt == 3) {
             const td = wkfGetTextData(ctx, alloc, ch);
             const non_empty = td.len > 0;
-            alloc.free(td);
+            wkfFreeSlice(alloc, td);
             if (non_empty) {
                 JS_FreeValue(ctx, ch);
                 return true;
@@ -3041,7 +3072,7 @@ fn wkfCEHasVisibleContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
                 wkfEql(ctag, "input") || wkfEql(ctag, "textarea") || wkfEql(ctag, "select") ||
                 wkfEql(ctag, "video") || wkfEql(ctag, "audio") || wkfEql(ctag, "canvas") ||
                 wkfEql(ctag, "svg") || wkfEql(ctag, "iframe");
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
             if (is_void_vis || wkfCEHasVisibleContent(ctx, alloc, ch, depth + 1)) {
                 JS_FreeValue(ctx, ch);
                 return true;
@@ -3086,7 +3117,7 @@ fn wkfApplyCEBackspace(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValu
     const so = wkfGetPropI32(ctx, range, "startOffset", 0);
     if (wkfGetNodeType(ctx, sc) == 3 && so > 0) {
         const cur = wkfGetTextData(ctx, alloc, sc);
-        defer alloc.free(cur);
+        defer wkfFreeSlice(alloc, cur);
         const u16_len = wkfUtf8U16Len(cur);
         const so_u = @min(@as(u32, @intCast(so)), u16_len);
         if (so_u > 0) {
@@ -3094,7 +3125,7 @@ fn wkfApplyCEBackspace(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValu
             const b_cur = wkfU16OffsetToByteIdx(cur, so_u);
             const parts: [2][]const u8 = [cur[0..b_prev], cur[b_cur..]];
             const next = std.mem.concat(alloc, u8, &parts) catch return;
-            defer alloc.free(next);
+            defer wkfFreeSlice(alloc, next);
             wkfSetTextData(ctx, sc, next);
             wkfSelCollapse(ctx, sel, sc, @as(i32, @intCast(so_u - 1)));
             wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
@@ -3102,10 +3133,10 @@ fn wkfApplyCEBackspace(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValu
         return;
     }
     if (wkfGetNodeType(ctx, sc) == 3 && so == 0 && wkfIsObj(host)) {
-        let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+        let tnodes = ManagedVec<JSValue>.init(alloc);
         defer {
             for (tn of tnodes.items) JS_FreeValue(ctx, tn);
-            tnodes.deinit(alloc);
+            tnodes.deinit();
         }
         wkfCollectTextNodesIn(ctx, alloc, host, &tnodes, 0);
         let ti: usize = 0;
@@ -3120,12 +3151,12 @@ fn wkfApplyCEBackspace(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValu
                     if (u16_len > 0) {
                         const b_prev = wkfU16OffsetToByteIdx(cur, u16_len - 1);
                         wkfSetTextData(ctx, ptn, cur[0..b_prev]);
-                        alloc.free(cur);
+                        wkfFreeSlice(alloc, cur);
                         wkfSelCollapse(ctx, sel, ptn, @as(i32, @intCast(u16_len - 1)));
                         wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
                         return;
                     }
-                    alloc.free(cur);
+                    wkfFreeSlice(alloc, cur);
                 }
                 break;
             }
@@ -3151,7 +3182,7 @@ fn wkfApplyCEDelete(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, 
     const so = wkfGetPropI32(ctx, range, "startOffset", 0);
     if (wkfGetNodeType(ctx, sc) == 3 && so >= 0) {
         const cur = wkfGetTextData(ctx, alloc, sc);
-        defer alloc.free(cur);
+        defer wkfFreeSlice(alloc, cur);
         const u16_len = wkfUtf8U16Len(cur);
         const so_u = @as(u32, @intCast(so));
         if (so_u < u16_len) {
@@ -3159,7 +3190,7 @@ fn wkfApplyCEDelete(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, 
             const b_nxt = wkfU16OffsetToByteIdx(cur, so_u + 1);
             const parts: [2][]const u8 = [cur[0..b_cur], cur[b_nxt..]];
             const next = std.mem.concat(alloc, u8, &parts) catch return;
-            defer alloc.free(next);
+            defer wkfFreeSlice(alloc, next);
             wkfSetTextData(ctx, sc, next);
             wkfSelCollapse(ctx, sel, sc, so);
             wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
@@ -3167,10 +3198,10 @@ fn wkfApplyCEDelete(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, 
         }
     }
     if (wkfGetNodeType(ctx, sc) == 3 && wkfIsObj(host)) {
-        let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+        let tnodes = ManagedVec<JSValue>.init(alloc);
         defer {
             for (tn of tnodes.items) JS_FreeValue(ctx, tn);
-            tnodes.deinit(alloc);
+            tnodes.deinit();
         }
         wkfCollectTextNodesIn(ctx, alloc, host, &tnodes, 0);
         let ti: usize = 0;
@@ -3184,12 +3215,12 @@ fn wkfApplyCEDelete(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, 
                     if (u16_len > 0) {
                         const b_nxt = wkfU16OffsetToByteIdx(cur, 1);
                         wkfSetTextData(ctx, ntn, cur[b_nxt..]);
-                        alloc.free(cur);
+                        wkfFreeSlice(alloc, cur);
                         wkfSelCollapse(ctx, sel, ntn, 0);
                         wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
                         return;
                     }
-                    alloc.free(cur);
+                    wkfFreeSlice(alloc, cur);
                 }
                 break;
             }
@@ -3227,14 +3258,14 @@ fn wkfApplyCEInsertParagraph(ctx: *JSContext, doc: JSValue, host: JSValue, sel: 
 
     if (block_in_host && wkfGetNodeType(ctx, sc) == 3) {
         const cur = wkfGetTextData(ctx, alloc, sc);
-        defer alloc.free(cur);
+        defer wkfFreeSlice(alloc, cur);
         const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
         const before_txt = cur[0..split_u];
         const after_txt = cur[split_u..];
         wkfSetTextData(ctx, sc, before_txt);
 
         const btag = wkfGetTagLower(ctx, alloc, block);
-        defer alloc.free(btag);
+        defer wkfFreeSlice(alloc, btag);
         const tag_js = jsNewString(ctx, if (btag.len > 0) btag else "p");
         defer JS_FreeValue(ctx, tag_js);
         const new_block = wkfCallMethod1(ctx, doc, "createElement", tag_js);
@@ -3268,11 +3299,11 @@ fn wkfApplyCEInsertParagraph(ctx: *JSContext, doc: JSValue, host: JSValue, sel: 
         wkfSelCollapse(ctx, sel, caret_tgt, 0);
     } else if (wkfGetNodeType(ctx, sc) == 3) {
         const cur = wkfGetTextData(ctx, alloc, sc);
-        defer alloc.free(cur);
+        defer wkfFreeSlice(alloc, cur);
         const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
         const parts: [3][]const u8 = [cur[0..split_u], "\n", cur[split_u..]];
         const next = std.mem.concat(alloc, u8, &parts) catch return;
-        defer alloc.free(next);
+        defer wkfFreeSlice(alloc, next);
         wkfSetTextData(ctx, sc, next);
         wkfSelCollapse(ctx, sel, sc, so + 1);
     }
@@ -3288,7 +3319,7 @@ fn wkfSelectOptEnabled(ctx: *JSContext, alloc: std.mem.Allocator, options: JSVal
     if (wkfIsObj(parent)) {
         const ptag = wkfGetTagLower(ctx, alloc, parent);
         const is_og = wkfEql(ptag, "optgroup");
-        alloc.free(ptag);
+        wkfFreeSlice(alloc, ptag);
         if (is_og && (wkfGetPropBool(ctx, parent, "disabled") || wkfHasAttribute(ctx, parent, "disabled"))) {
             return false;
         }
@@ -3345,7 +3376,7 @@ fn wkfHandleSelectKeyDown(ctx: *JSContext, global: JSValue, select_el: JSValue, 
         const code = key_str[0];
         if (code > 0x20 && code != 0x7f) {
             const needle = wkfToLower(alloc, key_str);
-            defer alloc.free(needle);
+            defer wkfFreeSlice(alloc, needle);
             const base: i32 = if (current >= 0) current else -1;
             let offset: i32 = 1;
             while (offset <= @as(i32, @intCast(length))) : (offset += 1) {
@@ -3355,9 +3386,9 @@ fn wkfHandleSelectKeyDown(ctx: *JSContext, global: JSValue, select_el: JSValue, 
                 const tc = wkfGetPropSlice(ctx, alloc, opt, "textContent");
                 JS_FreeValue(ctx, opt);
                 const low = wkfToLower(alloc, wkfTrimAscii(tc));
-                alloc.free(tc);
+                wkfFreeSlice(alloc, tc);
                 const matched = wkfStartsWith(low, needle);
-                alloc.free(low);
+                wkfFreeSlice(alloc, low);
                 if (matched) {
                     next_index = @as(i32, @intCast(idx));
                     break;
@@ -3493,7 +3524,7 @@ fn wkfFindAccessKeyEl(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, 
         if (!jsIsNull(av) && !jsIsUndefined(av)) {
             const ak = wkfToSlice(ctx, alloc, av);
             const matched = ak.len == 1 && std.ascii.toLower(ak[0]) == std.ascii.toLower(key_ch);
-            alloc.free(ak);
+            wkfFreeSlice(alloc, ak);
             JS_FreeValue(ctx, av);
             if (matched) return JS_DupValue(ctx, root);
         } else {
@@ -3554,18 +3585,18 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else wkfOwnedSlice(alloc, "");
     const key_s = if (argc > 1 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] }))
         wkfToSlice(ctx, alloc, unsafe { argv[1] })
     else
-        alloc.dupe(u8, "") catch unreachable;
+        wkfOwnedSlice(alloc, "");
     const code_s = if (argc > 2 && !jsIsUndefined(unsafe { argv[2] }) && !jsIsNull(unsafe { argv[2] }))
         wkfToSlice(ctx, alloc, unsafe { argv[2] })
     else
-        alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(type_s);
-    defer alloc.free(key_s);
-    defer alloc.free(code_s);
+        wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, type_s);
+    defer wkfFreeSlice(alloc, key_s);
+    defer wkfFreeSlice(alloc, code_s);
 
     const mods: i32 = if (argc > 3) wkfToI32(ctx, unsafe { argv[3] }, 0) else 0;
     const is_repeat: bool = if (argc > 4) jsToBool(ctx, unsafe { argv[4] }) else false;
@@ -3631,7 +3662,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
         if (!down_prevented && !ev_prev && (wkfEql(key_s, " ") || wkfEql(key_s, "Spacebar"))) {
             const up_tag = wkfGetTagLower(ctx, alloc, target);
             const is_btn = wkfEql(up_tag, "button");
-            alloc.free(up_tag);
+            wkfFreeSlice(alloc, up_tag);
             if (is_btn && !wkfGetPropBool(ctx, target, "disabled")) {
                 const cr = wkfCallMethod0(ctx, target, "click");
                 JS_FreeValue(ctx, cr);
@@ -3724,7 +3755,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
             } else if (wkfGetNodeType(ctx, target) == 1) {
                 const t_tag = wkfGetTagLower(ctx, alloc, target);
                 const is_inp_ta = (wkfEql(t_tag, "input") || wkfEql(t_tag, "textarea")) && kp_key.len == 1;
-                alloc.free(t_tag);
+                wkfFreeSlice(alloc, t_tag);
                 if (is_inp_ta) {
                     ti_allowed_all = wkfDispatchTextInputEvent(ctx, global, target, kp_key);
                 }
@@ -3739,7 +3770,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
         if (wkfEql(key_s, "Enter") && wkfGetNodeType(ctx, target) == 1) {
             const t_tag = wkfGetTagLower(ctx, alloc, target);
             const is_inp = wkfEql(t_tag, "input");
-            alloc.free(t_tag);
+            wkfFreeSlice(alloc, t_tag);
             if (is_inp) {
                 const pre_attr = wkfGetStrProp(ctx, target, "_capsurfPreEnterAttr");
                 if (jsIsUndefined(pre_attr)) {
@@ -3812,7 +3843,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
             if (!is_ce && (is_bs_del || is_nav_key)) {
                 const t_tag = wkfGetTagLower(ctx, alloc, target);
                 const is_ta_inp = wkfEql(t_tag, "textarea") || wkfEql(t_tag, "input");
-                alloc.free(t_tag);
+                wkfFreeSlice(alloc, t_tag);
                 if (is_ta_inp) {
                     const ss_v = wkfGetStrProp(ctx, target, "selectionStart");
                     const has_sel = !jsIsNull(ss_v) && !jsIsUndefined(ss_v);
@@ -3820,7 +3851,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                     JS_FreeValue(ctx, ss_v);
                     if (has_sel && s_idx >= 0) {
                         const raw_val = wkfGetValueRaw(ctx, global, alloc, target);
-                        defer alloc.free(raw_val);
+                        defer wkfFreeSlice(alloc, raw_val);
                         const u16_len = wkfUtf8U16Len(raw_val);
                         const e_idx = wkfGetPropI32(ctx, target, "selectionEnd", s_idx);
                         const s_u = @min(@as(u32, @intCast(s_idx)), u16_len);
@@ -3851,7 +3882,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                                         const b_e = wkfU16OffsetToByteIdx(raw_val, del_e);
                                         const parts: [2][]const u8 = [raw_val[0..b_s], raw_val[b_e..]];
                                         if (next_val := std.mem.concat(alloc, u8, &parts) catch null) {
-                                            defer alloc.free(next_val);
+                                            defer wkfFreeSlice(alloc, next_val);
                                             wkfSetValueRaw(ctx, global, target, next_val);
                                             const none_js = jsNewString(ctx, "none");
                                             const sr_res = wkfCallMethod3(ctx, target, "setSelectionRange", jsInt(@as(i32, @intCast(del_s))), jsInt(@as(i32, @intCast(del_s))), none_js);
@@ -3870,7 +3901,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                         } else if (!is_meta) {
                             const dir_s = wkfGetPropSlice(ctx, alloc, target, "selectionDirection");
                             const is_bwd = wkfEql(dir_s, "backward");
-                            alloc.free(dir_s);
+                            wkfFreeSlice(alloc, dir_s);
                             const anchor: u32 = if (is_bwd) e_u else s_u;
                             const focus: u32 = if (is_bwd) s_u else e_u;
                             let new_focus: u32 = focus;
@@ -3944,7 +3975,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                     } else if (wkfEql(key_s, "Delete") && wkfGetNodeType(ctx, sc) == 3) {
                         const td = wkfGetTextData(ctx, alloc, sc);
                         const td_len = @as(i32, @intCast(td.len));
-                        alloc.free(td);
+                        wkfFreeSlice(alloc, td);
                         if (so < td_len) {
                             * = JS_SetPropertyUint32(ctx, tr_arr, 0, wkfMakeStaticTargetRange(ctx, sc, so, sc, so + 1));
                         }
@@ -3977,7 +4008,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                 defer JS_FreeValue(ctx, active);
                 if (wkfIsObj(active)) {
                     const tag = wkfGetTagLower(ctx, alloc, active);
-                    defer alloc.free(tag);
+                    defer wkfFreeSlice(alloc, tag);
                     const is_btn = wkfEql(tag, "button");
                     const is_link = wkfEql(tag, "a") && (wkfHasAttribute(ctx, active, "href") || wkfGetPropBool(ctx, active, "href"));
                     if (is_btn || is_link) {
@@ -3986,14 +4017,14 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                     } else if (wkfEql(tag, "input")) {
                         let itype = wkfGetPropSlice(ctx, alloc, active, "type");
                         if (itype.len == 0) {
-                            alloc.free(itype);
+                            wkfFreeSlice(alloc, itype);
                             const av = wkfGetAttribute(ctx, active, "type");
-                            itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "text") catch unreachable;
+                            itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else wkfOwnedSlice(alloc, "text");
                             JS_FreeValue(ctx, av);
                         }
                         const itype_low = wkfToLower(alloc, itype);
-                        alloc.free(itype);
-                        defer alloc.free(itype_low);
+                        wkfFreeSlice(alloc, itype);
+                        defer wkfFreeSlice(alloc, itype_low);
                         if (wkfIsImplicitSubmitInputType(itype_low)) {
                             const form = wkfFindAssociatedForm(ctx, global, active);
                             defer JS_FreeValue(ctx, form);
@@ -4011,13 +4042,13 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                                         const ctag = wkfGetTagLower(ctx, alloc, ctrl);
                                         let ctype = wkfGetPropSlice(ctx, alloc, ctrl, "type");
                                         if (ctype.len == 0) {
-                                            alloc.free(ctype);
+                                            wkfFreeSlice(alloc, ctype);
                                             const cav = wkfGetAttribute(ctx, ctrl, "type");
-                                            ctype = if (!jsIsNull(cav) && !jsIsUndefined(cav)) wkfToSlice(ctx, alloc, cav) else alloc.dupe(u8, "") catch unreachable;
+                                            ctype = if (!jsIsNull(cav) && !jsIsUndefined(cav)) wkfToSlice(ctx, alloc, cav) else wkfOwnedSlice(alloc, "");
                                             JS_FreeValue(ctx, cav);
                                         }
                                         const ctype_low = wkfToLower(alloc, ctype);
-                                        alloc.free(ctype);
+                                        wkfFreeSlice(alloc, ctype);
                                         if (!wkfIsObj(default_btn)) {
                                             const is_btn_sub = (wkfEql(ctag, "button") && (wkfEql(ctype_low, "submit") || ctype_low.len == 0)) ||
                                                 (wkfEql(ctag, "input") && (wkfEql(ctype_low, "submit") || wkfEql(ctype_low, "image")));
@@ -4027,8 +4058,8 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                                         if (wkfEql(ctag, "input") && wkfIsImplicitSubmitInputType(effective_ct)) {
                                             text_field_count += 1;
                                         }
-                                        alloc.free(ctype_low);
-                                        alloc.free(ctag);
+                                        wkfFreeSlice(alloc, ctype_low);
+                                        wkfFreeSlice(alloc, ctag);
                                     }
                                     JS_FreeValue(ctx, ctrl);
                                 }
@@ -4059,12 +4090,12 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                     if (wkfEql(ed_tag, "input") || wkfEql(ed_tag, "textarea") || wkfEql(ed_tag, "select")) {
                         is_editing_target = true;
                     }
-                    alloc.free(ed_tag);
+                    wkfFreeSlice(alloc, ed_tag);
                 }
                 if (!is_editing_target) {
                     const tty_css = wkfGetPropSlice(ctx, alloc, global, "__capsurf_tty_ua_css_text");
                     const has_tty_css = tty_css.len > 0;
-                    alloc.free(tty_css);
+                    wkfFreeSlice(alloc, tty_css);
                     const tty_kbd = has_tty_css || wkfGetPropBool(ctx, global, "__capsurf_tty_keyboard");
                     const explicit_ch = wkfGetPropF64(ctx, global, "__capsurf_tty_cell_h", 0.0);
                     const explicit_cw = wkfGetPropF64(ctx, global, "__capsurf_tty_cell_w", 0.0);
@@ -4088,9 +4119,9 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                         }
                     } else {
                         const is_space = wkfEql(key_s, " ") || wkfEql(key_s, "Spacebar");
-                        const tgt_tag = if (wkfGetNodeType(ctx, target) == 1) wkfGetTagLower(ctx, alloc, target) else alloc.dupe(u8, "") catch unreachable;
+                        const tgt_tag = if (wkfGetNodeType(ctx, target) == 1) wkfGetTagLower(ctx, alloc, target) else wkfOwnedSlice(alloc, "");
                         const skip_space = is_space && (wkfEql(tgt_tag, "button") || wkfEql(tgt_tag, "summary"));
-                        alloc.free(tgt_tag);
+                        wkfFreeSlice(alloc, tgt_tag);
                         if (!skip_space) {
                             if (wkfEql(key_s, "ArrowDown") || (tty_kbd && !is_shift && wkfEql(key_s, "j"))) sdy = line_h;
                             else if (wkfEql(key_s, "ArrowUp") || (tty_kbd && !is_shift && wkfEql(key_s, "k"))) sdy = -line_h;
@@ -4110,7 +4141,7 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
             if (wkfGetNodeType(ctx, target) == 1 && !is_ctrl && !is_meta && !is_alt) {
                 const st = wkfGetTagLower(ctx, alloc, target);
                 const is_sel = wkfEql(st, "select");
-                alloc.free(st);
+                wkfFreeSlice(alloc, st);
                 if (is_sel) wkfHandleSelectKeyDown(ctx, global, target, key_s);
             }
         }
@@ -4125,16 +4156,16 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
 // ============================================================================
 
 fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, win: JSValue): []u8 {
-    if (!wkfIsObj(win)) return alloc.dupe(u8, "null") catch unreachable;
-    if (wkfGetPropBool(ctx, win, "_opaqueSandbox")) return alloc.dupe(u8, "null") catch unreachable;
+    if (!wkfIsObj(win)) return wkfOwnedSlice(alloc, "null");
+    if (wkfGetPropBool(ctx, win, "_opaqueSandbox")) return wkfOwnedSlice(alloc, "null");
     const fe = wkfGetStrProp(ctx, win, "frameElement");
     const fe_opaque = wkfGetPropBool(ctx, fe, "_opaqueSandbox");
     JS_FreeValue(ctx, fe);
-    if (fe_opaque) return alloc.dupe(u8, "null") catch unreachable;
+    if (fe_opaque) return wkfOwnedSlice(alloc, "null");
 
     const orig = wkfGetPropSlice(ctx, alloc, win, "origin");
     if (orig.len > 0 && !wkfEql(orig, "null")) return orig;
-    alloc.free(orig);
+    wkfFreeSlice(alloc, orig);
 
     const url_ctor = wkfGetStrProp(ctx, global, "URL");
     defer JS_FreeValue(ctx, url_ctor);
@@ -4143,12 +4174,12 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
     defer JS_FreeValue(ctx, loc);
     if (wkfIsObj(loc)) {
         const href = wkfGetPropSlice(ctx, alloc, loc, "href");
-        defer alloc.free(href);
+        defer wkfFreeSlice(alloc, href);
         const is_about_inherited = wkfEql(href, "about:srcdoc") || wkfEql(href, "about:blank");
 
         const lo = wkfGetPropSlice(ctx, alloc, loc, "origin");
         if (lo.len > 0 && !wkfEql(lo, "about:") && !(is_about_inherited && wkfEql(lo, "null"))) return lo;
-        alloc.free(lo);
+        wkfFreeSlice(alloc, lo);
 
         if (href.len > 0 && !is_about_inherited && JS_IsFunction(ctx, url_ctor)) {
             const hjs = jsNewString(ctx, href);
@@ -4159,7 +4190,7 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
                 defer JS_FreeValue(ctx, uobj);
                 const uo = wkfGetPropSlice(ctx, alloc, uobj, "origin");
                 if (uo.len > 0) return uo;
-                alloc.free(uo);
+                wkfFreeSlice(alloc, uo);
             } else {
                 wkfClearExc(ctx);
             }
@@ -4170,7 +4201,7 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
     defer JS_FreeValue(ctx, doc);
     if (wkfIsObj(doc)) {
         const bu = wkfGetPropSlice(ctx, alloc, doc, "_baseUrl");
-        defer alloc.free(bu);
+        defer wkfFreeSlice(alloc, bu);
         if (bu.len > 0 && JS_IsFunction(ctx, url_ctor)) {
             const bjs = jsNewString(ctx, bu);
             defer JS_FreeValue(ctx, bjs);
@@ -4180,13 +4211,13 @@ fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
                 defer JS_FreeValue(ctx, uobj);
                 const uo = wkfGetPropSlice(ctx, alloc, uobj, "origin");
                 if (uo.len > 0) return uo;
-                alloc.free(uo);
+                wkfFreeSlice(alloc, uo);
             } else {
                 wkfClearExc(ctx);
             }
         }
     }
-    return alloc.dupe(u8, "null") catch unreachable;
+    return wkfOwnedSlice(alloc, "null");
 }
 
 fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
@@ -4260,7 +4291,7 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     if (prop.tag == JS_TAG_STRING) {
         const alloc = std.heap.page_allocator;
         const pname = wkfToSlice(ctx, alloc, prop);
-        defer alloc.free(pname);
+        defer wkfFreeSlice(alloc, pname);
         if (wkfEql(pname, "document")) {
             return webidlThrowDOMException(
                 ctx,
@@ -4320,8 +4351,8 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     const target_orig_s = wkfGetWindowOrigin(ctx, global, alloc, target_win);
     const is_xorigin = wkfIsObj(sender_win) && wkfIsObj(target_win) &&
         (!wkfEql(sender_orig_s, target_orig_s) || wkfEql(sender_orig_s, "null") || wkfEql(target_orig_s, "null"));
-    alloc.free(sender_orig_s);
-    alloc.free(target_orig_s);
+    wkfFreeSlice(alloc, sender_orig_s);
+    wkfFreeSlice(alloc, target_orig_s);
     if (is_xorigin) {
         const proxy_ctor = wkfGetStrProp(ctx, global, "Proxy");
         if (JS_IsFunction(ctx, proxy_ctor)) {
@@ -4421,23 +4452,23 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     defer JS_FreeValue(ctx, sender_win);
 
     const sender_origin = wkfGetWindowOrigin(ctx, global, alloc, sender_win);
-    defer alloc.free(sender_origin);
+    defer wkfFreeSlice(alloc, sender_origin);
 
-    let target_origin = alloc.dupe(u8, "/") catch unreachable;
-    defer alloc.free(target_origin);
+    let target_origin = wkfOwnedSlice(alloc, "/");
+    defer wkfFreeSlice(alloc, target_origin);
     let transfer_list = jsUndefined();
 
     if (wkfIsObj(arg2)) {
         const to_v = wkfGetStrProp(ctx, arg2, "targetOrigin");
         if (!jsIsUndefined(to_v)) {
-            alloc.free(target_origin);
+            wkfFreeSlice(alloc, target_origin);
             target_origin = wkfToSlice(ctx, alloc, to_v);
         }
         JS_FreeValue(ctx, to_v);
         transfer_list = wkfGetStrProp(ctx, arg2, "transfer");
     } else {
         if (argc >= 3 && !jsIsUndefined(arg2)) {
-            alloc.free(target_origin);
+            wkfFreeSlice(alloc, target_origin);
             target_origin = wkfToSlice(ctx, alloc, arg2);
         }
         if (argc >= 4) transfer_list = JS_DupValue(ctx, arg3);
@@ -4445,7 +4476,7 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     defer JS_FreeValue(ctx, transfer_list);
 
     const receiver_origin = wkfGetWindowOrigin(ctx, global, alloc, target_win);
-    defer alloc.free(receiver_origin);
+    defer wkfFreeSlice(alloc, receiver_origin);
 
     if (wkfEql(target_origin, "*")) {
         // allow any
@@ -4454,8 +4485,8 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     } else {
         const url_ctor = wkfGetStrProp(ctx, global, "URL");
         defer JS_FreeValue(ctx, url_ctor);
-        let parsed_orig = alloc.dupe(u8, "") catch unreachable;
-        defer alloc.free(parsed_orig);
+        let parsed_orig = wkfOwnedSlice(alloc, "");
+        defer wkfFreeSlice(alloc, parsed_orig);
         let parse_ok = false;
         if (JS_IsFunction(ctx, url_ctor)) {
             const tjs = jsNewString(ctx, target_origin);
@@ -4464,7 +4495,7 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
             const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, &uargs) };
             if (!jsIsException(uobj)) {
                 parse_ok = true;
-                alloc.free(parsed_orig);
+                wkfFreeSlice(alloc, parsed_orig);
                 parsed_orig = wkfGetPropSlice(ctx, alloc, uobj, "origin");
                 JS_FreeValue(ctx, uobj);
             } else {
@@ -4472,12 +4503,12 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
             }
         }
         if (!parse_ok) {
-            const msg = std.fmt.allocPrint(
-                alloc,
+            let msg_buf = OwnedBytes.init(alloc);
+            msg_buf.appendFmt(
                 "Failed to execute 'postMessage' on 'Window': Invalid target origin '{s}' in a call to 'postMessage'.",
                 .{target_origin},
-            ) catch "Invalid target origin.";
-            defer alloc.free(msg);
+            ) catch {};
+            const msg = if (msg_buf.length() > 0) msg_buf.asSlice() else "Invalid target origin.";
             return webidlThrowDOMException(ctx, msg, "SyntaxError");
         }
         if (parsed_orig.len == 0 || wkfEql(parsed_orig, "null") || !wkfEql(receiver_origin, parsed_orig)) {
@@ -4582,7 +4613,7 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     return wkfDispatchPostMessageFn(ctx, global, 2, &args);
 }
 
-fn wkfCollectEvalFrames(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+fn wkfCollectEvalFrames(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, out: *ManagedVec<JSValue>) {
     if (!wkfIsObj(doc)) return;
     const sel = jsNewString(ctx, "iframe, frame");
     defer JS_FreeValue(ctx, sel);
@@ -4593,7 +4624,7 @@ fn wkfCollectEvalFrames(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue,
     while (i < len) : (i += 1) {
         const f = JS_GetPropertyUint32(ctx, list, i);
         if (wkfIsObj(f)) {
-            out.append(alloc, JS_DupValue(ctx, f)) catch {};
+            out.push(JS_DupValue(ctx, f)) catch {};
             let cd = wkfGetStrProp(ctx, f, "_contentDocument");
             if (!wkfIsObj(cd)) {
                 JS_FreeValue(ctx, cd);
@@ -4655,23 +4686,23 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const expr = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(expr);
+    const expr = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, expr);
     const has_idx = argc > 1 && wkfIsNum(unsafe { argv[1] });
     const iframe_idx = if (has_idx) wkfToI32(ctx, unsafe { argv[1] }, -1) else -1;
     const iframe_fid = if (argc > 2 && unsafe { argv[2] }.tag == JS_TAG_STRING)
         wkfToSlice(ctx, alloc, unsafe { argv[2] })
     else
-        alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(iframe_fid);
+        wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, iframe_fid);
 
     const doc = wkfGetDoc(ctx, global);
     defer JS_FreeValue(ctx, doc);
 
-    let frames: std.ArrayListUnmanaged(JSValue) = .empty;
+    let frames = ManagedVec<JSValue>.init(alloc);
     defer {
         for (f of frames.items) JS_FreeValue(ctx, f);
-        frames.deinit(alloc);
+        frames.deinit();
     }
     wkfCollectEvalFrames(ctx, alloc, doc, &frames);
 
@@ -4680,7 +4711,7 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
         for (f of frames.items) {
             const fid1 = wkfGetPropSlice(ctx, alloc, f, "_capsurf_frame_id");
             const eq1 = wkfEql(fid1, iframe_fid);
-            alloc.free(fid1);
+            wkfFreeSlice(alloc, fid1);
             if (eq1) {
                 matched = JS_DupValue(ctx, f);
                 break;
@@ -4689,7 +4720,7 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
             const fid2 = wkfGetPropSlice(ctx, alloc, cw, "__capsurf_frame_id");
             JS_FreeValue(ctx, cw);
             const eq2 = wkfEql(fid2, iframe_fid);
-            alloc.free(fid2);
+            wkfFreeSlice(alloc, fid2);
             if (eq2) {
                 matched = JS_DupValue(ctx, f);
                 break;
@@ -4726,27 +4757,27 @@ fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
     defer JS_FreeValue(ctx, fn_ctor);
 
     let compiled = jsUndefined();
-    const b1 = std.fmt.allocPrint(alloc, "return (\n{s}\n);", .{expr}) catch "";
-    defer if (b1.len > 0) alloc.free(b1);
-    compiled = wkfCompileIframeFn(ctx, fn_ctor, b1);
+    let b1_buf = OwnedBytes.init(alloc);
+    b1_buf.appendFmt("return (\n{s}\n);", .{expr}) catch {};
+    compiled = wkfCompileIframeFn(ctx, fn_ctor, b1_buf.asSlice());
     if (jsIsException(compiled)) {
         wkfClearExc(ctx);
         let end_trim = expr.len;
         while (end_trim > 0 && (expr[end_trim - 1] == ' ' || expr[end_trim - 1] == '\t' || expr[end_trim - 1] == '\r' || expr[end_trim - 1] == '\n' || expr[end_trim - 1] == ';')) : (end_trim -= 1) {}
         const trimmed = expr[0..end_trim];
         if (trimmed.len > 0) {
-            const b2 = std.fmt.allocPrint(alloc, "return (\n{s}\n);", .{trimmed}) catch "";
-            defer if (b2.len > 0) alloc.free(b2);
-            compiled = wkfCompileIframeFn(ctx, fn_ctor, b2);
+            let b2_buf = OwnedBytes.init(alloc);
+            b2_buf.appendFmt("return (\n{s}\n);", .{trimmed}) catch {};
+            compiled = wkfCompileIframeFn(ctx, fn_ctor, b2_buf.asSlice());
             if (jsIsException(compiled)) {
                 wkfClearExc(ctx);
                 if (semi := std.mem.lastIndexOfScalar(u8, trimmed, ';')) {
                     const prefix = trimmed[0..(semi + 1)];
                     const last = wkfTrimAscii(trimmed[(semi + 1)..]);
                     if (last.len > 0) {
-                        const b3 = std.fmt.allocPrint(alloc, "{s}\nreturn (\n{s}\n);", .{ prefix, last }) catch "";
-                        defer if (b3.len > 0) alloc.free(b3);
-                        compiled = wkfCompileIframeFn(ctx, fn_ctor, b3);
+                        let b3_buf = OwnedBytes.init(alloc);
+                        b3_buf.appendFmt("{s}\nreturn (\n{s}\n);", .{ prefix, last }) catch {};
+                        compiled = wkfCompileIframeFn(ctx, fn_ctor, b3_buf.asSlice());
                         if (jsIsException(compiled)) wkfClearExc(ctx);
                     }
                 }
@@ -4801,7 +4832,7 @@ fn wkfMouseButtonToNum(ctx: *JSContext, btn: JSValue): i32 {
     if (wkfIsNum(btn)) return wkfToI32(ctx, btn, 0);
     const alloc = std.heap.page_allocator;
     const s = wkfToSlice(ctx, alloc, btn);
-    defer alloc.free(s);
+    defer wkfFreeSlice(alloc, s);
     if (wkfEql(s, "middle")) return 1;
     if (wkfEql(s, "right")) return 2;
     return 0;
@@ -4819,7 +4850,7 @@ fn wkfMouseButtonToMask(ctx: *JSContext, btn: JSValue): i32 {
     }
     const alloc = std.heap.page_allocator;
     const s = wkfToSlice(ctx, alloc, btn);
-    defer alloc.free(s);
+    defer wkfFreeSlice(alloc, s);
     if (wkfEql(s, "left")) return 1;
     if (wkfEql(s, "right")) return 2;
     if (wkfEql(s, "middle")) return 4;
@@ -4836,19 +4867,19 @@ fn wkfFindFocusableAncestor(ctx: *JSContext, el: JSValue): JSValue {
         const disabled = wkfGetPropBool(ctx, cur, "disabled") || wkfHasAttribute(ctx, cur, "disabled");
         if (!disabled) {
             if (wkfEql(tag, "button") || wkfEql(tag, "input") || wkfEql(tag, "textarea") || wkfEql(tag, "select")) {
-                alloc.free(tag);
+                wkfFreeSlice(alloc, tag);
                 return cur;
             }
             if (wkfEql(tag, "a") && wkfHasAttribute(ctx, cur, "href")) {
-                alloc.free(tag);
+                wkfFreeSlice(alloc, tag);
                 return cur;
             }
             if (wkfHasAttribute(ctx, cur, "tabindex") || wkfGetPropBool(ctx, cur, "isContentEditable")) {
-                alloc.free(tag);
+                wkfFreeSlice(alloc, tag);
                 return cur;
             }
         }
-        alloc.free(tag);
+        wkfFreeSlice(alloc, tag);
         let nxt = wkfGetStrProp(ctx, cur, "parentElement");
         if (!wkfIsObj(nxt)) {
             JS_FreeValue(ctx, nxt);
@@ -4882,7 +4913,7 @@ fn wkfHasPseudoElementRules(ctx: *JSContext, global: JSValue): bool {
                 const txt = wkfGetPropSlice(ctx, alloc, st, "textContent");
                 JS_FreeValue(ctx, st);
                 const has = wkfContains(txt, ":before") || wkfContains(txt, ":after");
-                alloc.free(txt);
+                wkfFreeSlice(alloc, txt);
                 if (has) {
                     wkf_pseudo_has_rules = true;
                     JS_FreeValue(ctx, st_els);
@@ -4901,7 +4932,7 @@ fn wkfHasPseudoElementRules(ctx: *JSContext, global: JSValue): bool {
             if (wkfIsObj(sh)) {
                 const ct = wkfGetPropSlice(ctx, alloc, sh, "_cssText");
                 const has_ct = wkfContains(ct, ":before") || wkfContains(ct, ":after");
-                alloc.free(ct);
+                wkfFreeSlice(alloc, ct);
                 if (has_ct) {
                     wkf_pseudo_has_rules = true;
                     JS_FreeValue(ctx, sh);
@@ -4915,7 +4946,7 @@ fn wkfHasPseudoElementRules(ctx: *JSContext, global: JSValue): bool {
                     const sel_txt = wkfGetPropSlice(ctx, alloc, rule, "selectorText");
                     JS_FreeValue(ctx, rule);
                     const has_r = wkfContains(sel_txt, ":before") || wkfContains(sel_txt, ":after");
-                    alloc.free(sel_txt);
+                    wkfFreeSlice(alloc, sel_txt);
                     if (has_r) {
                         wkf_pseudo_has_rules = true;
                         JS_FreeValue(ctx, rules);
@@ -4933,7 +4964,7 @@ fn wkfHasPseudoElementRules(ctx: *JSContext, global: JSValue): bool {
 
 fn wkfParseCssFloat(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue, prop: [*:0]const u8): f64? {
     const s = wkfGetPropSlice(ctx, alloc, cs, prop);
-    defer alloc.free(s);
+    defer wkfFreeSlice(alloc, s);
     if (s.len == 0) return null;
     let end: usize = 0;
     if (s[0] == '-' || s[0] == '+') end = 1;
@@ -4983,20 +5014,20 @@ fn wkfResolvePseudoHit(ctx: *JSContext, global: JSValue, hit: JSValue, x: f64, y
                 if (wkfIsObj(pcs)) {
                     const content = wkfGetPropSlice(ctx, alloc, pcs, "content");
                     const ok_c = content.len > 0 && !wkfEql(content, "none") && !wkfEql(content, "normal");
-                    alloc.free(content);
+                    wkfFreeSlice(alloc, content);
                     if (ok_c) {
                         const disp = wkfGetPropSlice(ctx, alloc, pcs, "display");
                         const vis = wkfGetPropSlice(ctx, alloc, pcs, "visibility");
                         const pe = wkfGetPropSlice(ctx, alloc, pcs, "pointerEvents");
                         const hidden = wkfEql(disp, "none") || wkfEql(vis, "hidden") || wkfEql(pe, "none");
-                        alloc.free(disp);
-                        alloc.free(vis);
-                        alloc.free(pe);
+                        wkfFreeSlice(alloc, disp);
+                        wkfFreeSlice(alloc, vis);
+                        wkfFreeSlice(alloc, pe);
                         if (!hidden) {
                             const pos = wkfGetPropSlice(ctx, alloc, pcs, "position");
                             const is_abs = wkfEql(pos, "absolute");
                             const is_fix = wkfEql(pos, "fixed");
-                            alloc.free(pos);
+                            wkfFreeSlice(alloc, pos);
                             if (is_abs || is_fix) {
                                 const has_cb = is_fix || wkfIsObj(hr);
                                 if (has_cb) {
@@ -5169,7 +5200,7 @@ fn wkfPointInSvgClipPathEl(
     defer JS_FreeValue(ctx, nested_attr);
     if (wkfIsObj(nested_attr) || wkfIsStr(nested_attr)) {
         const ns = wkfToSlice(ctx, alloc, nested_attr);
-        defer alloc.free(ns);
+        defer wkfFreeSlice(alloc, ns);
         if (nid := wkfExtractUrlHashId(ns)) {
             const nid_js = jsNewString(ctx, nid);
             const nested_el = wkfCallMethod1(ctx, doc, "getElementById", nid_js);
@@ -5188,7 +5219,7 @@ fn wkfPointInSvgClipPathEl(
     let is_obb = false;
     if (wkfIsStr(units_v)) {
         const us = wkfToSlice(ctx, alloc, units_v);
-        defer alloc.free(us);
+        defer wkfFreeSlice(alloc, us);
         is_obb = wkfEql(wkfTrimAscii(us), "objectBoundingBox");
     }
 
@@ -5204,7 +5235,7 @@ fn wkfPointInSvgClipPathEl(
     defer JS_FreeValue(ctx, xf_v);
     if (wkfIsStr(xf_v)) {
         const xfs = wkfToSlice(ctx, alloc, xf_v);
-        defer alloc.free(xfs);
+        defer wkfFreeSlice(alloc, xfs);
         wkfInvertClipTransform(&lx, &ly, xfs);
     }
 
@@ -5220,19 +5251,19 @@ fn wkfPointInSvgClipPathEl(
         defer JS_FreeValue(ctx, kd);
         if (!wkfIsObj(kd) || wkfGetNodeType(ctx, kd) != 1) continue;
         const tag = wkfGetTagLower(ctx, alloc, kd);
-        defer alloc.free(tag);
+        defer wkfFreeSlice(alloc, tag);
 
         if (wkfEql(tag, "polygon")) {
             const pv = wkfGetAttribute(ctx, kd, "points");
             defer JS_FreeValue(ctx, pv);
             if (!wkfIsStr(pv)) continue;
             const ps = wkfToSlice(ctx, alloc, pv);
-            defer alloc.free(ps);
-            let pts: std.ArrayListUnmanaged(f64) = .empty;
-            defer pts.deinit(alloc);
+            defer wkfFreeSlice(alloc, ps);
+            let pts = ManagedVec<f64>.init(alloc);
+            defer pts.deinit();
             let p: usize = 0;
             while (num := wkfParseNextNum(ps, &p)) {
-                * = pts.append(alloc, num) catch break;
+                * = pts.push(num) catch break;
             }
             if (wkfPointInPolyPts(lx, ly, pts.items, false)) return true;
         } else if (wkfEql(tag, "circle")) {
@@ -5242,12 +5273,12 @@ fn wkfPointInSvgClipPathEl(
             defer JS_FreeValue(ctx, cxv);
             defer JS_FreeValue(ctx, cyv);
             defer JS_FreeValue(ctx, rv);
-            const cxs = if (wkfIsStr(cxv)) wkfToSlice(ctx, alloc, cxv) else alloc.alloc(u8, 0) catch "";
-            const cys = if (wkfIsStr(cyv)) wkfToSlice(ctx, alloc, cyv) else alloc.alloc(u8, 0) catch "";
-            const rs = if (wkfIsStr(rv)) wkfToSlice(ctx, alloc, rv) else alloc.alloc(u8, 0) catch "";
-            defer alloc.free(cxs);
-            defer alloc.free(cys);
-            defer alloc.free(rs);
+            const cxs = if (wkfIsStr(cxv)) wkfToSlice(ctx, alloc, cxv) else "";
+            const cys = if (wkfIsStr(cyv)) wkfToSlice(ctx, alloc, cyv) else "";
+            const rs = if (wkfIsStr(rv)) wkfToSlice(ctx, alloc, rv) else "";
+            defer if (cxs.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(cxs) });
+            defer if (cys.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(cys) });
+            defer if (rs.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(rs) });
             const cx = wkfParsePxVal(cxs, 0.0);
             const cy = wkfParsePxVal(cys, 0.0);
             const rad = wkfParsePxVal(rs, 0.0);
@@ -5263,14 +5294,14 @@ fn wkfPointInSvgClipPathEl(
             defer JS_FreeValue(ctx, yv);
             defer JS_FreeValue(ctx, wv);
             defer JS_FreeValue(ctx, hv);
-            const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else alloc.alloc(u8, 0) catch "";
-            const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else alloc.alloc(u8, 0) catch "";
-            const ws = if (wkfIsStr(wv)) wkfToSlice(ctx, alloc, wv) else alloc.alloc(u8, 0) catch "";
-            const hs = if (wkfIsStr(hv)) wkfToSlice(ctx, alloc, hv) else alloc.alloc(u8, 0) catch "";
-            defer alloc.free(xs);
-            defer alloc.free(ys);
-            defer alloc.free(ws);
-            defer alloc.free(hs);
+            const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else "";
+            const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else "";
+            const ws = if (wkfIsStr(wv)) wkfToSlice(ctx, alloc, wv) else "";
+            const hs = if (wkfIsStr(hv)) wkfToSlice(ctx, alloc, hv) else "";
+            defer if (xs.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(xs) });
+            defer wkfFreeSlice(alloc, ys);
+            defer wkfFreeSlice(alloc, ws);
+            defer wkfFreeSlice(alloc, unsafe { @constCast(hs) });
             const rx = wkfParsePxVal(xs, 0.0);
             const ry = wkfParsePxVal(ys, 0.0);
             const rw = wkfParsePxVal(ws, 0.0);
@@ -5359,18 +5390,18 @@ fn wkfHitTestSvgGeometryChild(
         const yv = wkfGetAttribute(ctx, rect_el, "y");
         defer JS_FreeValue(ctx, xv);
         defer JS_FreeValue(ctx, yv);
-        const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else alloc.alloc(u8, 0) catch "";
-        const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else alloc.alloc(u8, 0) catch "";
-        defer alloc.free(xs);
-        defer alloc.free(ys);
+        const xs = if (wkfIsStr(xv)) wkfToSlice(ctx, alloc, xv) else "";
+        const ys = if (wkfIsStr(yv)) wkfToSlice(ctx, alloc, yv) else "";
+        defer if (xs.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(xs) });
+        defer if (ys.len > 0) wkfFreeSlice(alloc, unsafe { @constCast(ys) });
         const rx = sl + wkfParsePxVal(xs, 0.0);
         const ry = st + wkfParsePxVal(ys, 0.0);
         const ws = wkfGetPropSlice(ctx, alloc, cs, "width");
         const hs = wkfGetPropSlice(ctx, alloc, cs, "height");
         const sws = wkfGetPropSlice(ctx, alloc, cs, "strokeWidth");
-        defer alloc.free(ws);
-        defer alloc.free(hs);
-        defer alloc.free(sws);
+        defer wkfFreeSlice(alloc, ws);
+        defer wkfFreeSlice(alloc, unsafe { @constCast(hs) });
+        defer wkfFreeSlice(alloc, sws);
         const rw = wkfParsePxVal(ws, 0.0);
         const rh = wkfParsePxVal(hs, 0.0);
         const stroke_w = wkfParsePxVal(sws, 0.0);
@@ -5414,7 +5445,7 @@ fn wkfHitTestSvgGeometryChild(
                         }
                     }
                 }
-                alloc.free(cps);
+                wkfFreeSlice(alloc, cps);
                 if (!allowed) break;
                 const pe = wkfGetStrProp(ctx, cur, "parentElement");
                 JS_FreeValue(ctx, cur);
@@ -5448,7 +5479,7 @@ fn wkfHitTestTransformTree(
     if (wkfIsObj(st)) {
         const disp = wkfGetPropSlice(ctx, alloc, st, "display");
         const is_none = wkfEql(disp, "none");
-        alloc.free(disp);
+        wkfFreeSlice(alloc, disp);
         if (is_none) {
             JS_FreeValue(ctx, st);
             return jsNull();
@@ -5456,7 +5487,7 @@ fn wkfHitTestTransformTree(
         const tf = wkfGetPropSlice(ctx, alloc, st, "transform");
         const tf_t = wkfTrimAscii(tf);
         has_tf = tf_t.len > 0 && !wkfEql(tf_t, "none");
-        alloc.free(tf);
+        wkfFreeSlice(alloc, tf);
     }
     JS_FreeValue(ctx, st);
 
@@ -5495,16 +5526,16 @@ fn wkfHitTestTransformTree(
             if (wkfIsObj(cs)) {
                 const cdisp = wkfGetPropSlice(ctx, alloc, cs, "display");
                 if (wkfEql(cdisp, "none")) vis_ok = false;
-                alloc.free(cdisp);
+                wkfFreeSlice(alloc, cdisp);
                 if (vis_ok) {
                     const cvis = wkfGetPropSlice(ctx, alloc, cs, "visibility");
                     if (wkfEql(cvis, "hidden") || wkfEql(cvis, "collapse")) vis_ok = false;
-                    alloc.free(cvis);
+                    wkfFreeSlice(alloc, cvis);
                 }
                 if (vis_ok) {
                     const cpe = wkfGetPropSlice(ctx, alloc, cs, "pointerEvents");
                     if (wkfEql(cpe, "none")) vis_ok = false;
-                    alloc.free(cpe);
+                    wkfFreeSlice(alloc, cpe);
                 }
             }
             JS_FreeValue(ctx, cs);
@@ -5640,7 +5671,7 @@ fn wkfHitTestTransformTree(
     while (wkfIsObj(check) && wkfGetNodeType(ctx, check) == 1) {
         const ns = wkfGetPropSlice(ctx, alloc, check, "namespaceURI");
         const is_html = ns.len == 0 || wkfEql(ns, "http://www.w3.org/1999/xhtml");
-        alloc.free(ns);
+        wkfFreeSlice(alloc, ns);
         if (is_html && wkfHasAttribute(ctx, check, "inert")) {
             JS_FreeValue(ctx, highest_non_inert);
             let pe = wkfGetStrProp(ctx, check, "parentElement");
@@ -5728,7 +5759,7 @@ fn wkfHitTestTransformTree(
             }
             JS_FreeValue(ctx, clip_el);
         }
-        alloc.free(hcps);
+        wkfFreeSlice(alloc, hcps);
         if (!clipped_out) break;
         let pe = wkfGetStrProp(ctx, hit, "parentElement");
         if (!wkfIsObj(pe)) {
@@ -5751,7 +5782,7 @@ fn wkfHitTestTransformTree(
                 JS_FreeValue(ctx, svg_child);
             }
         }
-        alloc.free(htag);
+        wkfFreeSlice(alloc, htag);
     }
 
     const resolved = wkfResolvePseudoHit(ctx, global, hit, x, y);
@@ -5841,7 +5872,7 @@ fn wkfHitTestElement(ctx: *JSContext, global: JSValue, x: f64, y: f64, target_do
         const alloc = std.heap.page_allocator;
         const tag = wkfGetTagLower(ctx, alloc, hit);
         const is_frame = wkfEql(tag, "iframe") || wkfEql(tag, "frame");
-        alloc.free(tag);
+        wkfFreeSlice(alloc, tag);
         if (is_frame) {
             let cdoc = wkfGetStrProp(ctx, hit, "contentDocument");
             if (!wkfIsObj(cdoc)) {
@@ -5878,11 +5909,11 @@ fn wkfHitTestElement(ctx: *JSContext, global: JSValue, x: f64, y: f64, target_do
     return hit;
 }
 
-fn wkfGetElementAncestors(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): std.ArrayListUnmanaged(JSValue) {
-    let list: std.ArrayListUnmanaged(JSValue) = .empty;
+fn wkfGetElementAncestors(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): ManagedVec<JSValue> {
+    let list = ManagedVec<JSValue>.init(alloc);
     let cur = JS_DupValue(ctx, el);
     while (wkfIsObj(cur) && wkfGetNodeType(ctx, cur) == 1) {
-        list.append(alloc, JS_DupValue(ctx, cur)) catch {};
+        list.push(JS_DupValue(ctx, cur)) catch {};
         let nxt = wkfGetStrProp(ctx, cur, "parentElement");
         if (!wkfIsObj(nxt)) {
             JS_FreeValue(ctx, nxt);
@@ -6005,15 +6036,15 @@ fn wkfDispatchPointerAndMouseBoundary(
     unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_last_hovered_el", if (wkfIsObj(target)) JS_DupValue(ctx, target) else jsNull()); }
 
     const alloc = std.heap.page_allocator;
-    let prev_anc: std.ArrayListUnmanaged(JSValue) = .empty;
+    let prev_anc = ManagedVec<JSValue>.init(alloc);
     if (wkfIsObj(prev)) prev_anc = wkfGetElementAncestors(ctx, alloc, prev);
-    let next_anc: std.ArrayListUnmanaged(JSValue) = .empty;
+    let next_anc = ManagedVec<JSValue>.init(alloc);
     if (wkfIsObj(target)) next_anc = wkfGetElementAncestors(ctx, alloc, target);
     defer {
         for (a of prev_anc.items) JS_FreeValue(ctx, a);
-        prev_anc.deinit(alloc);
+        prev_anc.deinit();
         for (a of next_anc.items) JS_FreeValue(ctx, a);
-        next_anc.deinit(alloc);
+        next_anc.deinit();
     }
 
     let common_idx_prev: usize = prev_anc.items.len;
@@ -6029,11 +6060,11 @@ fn wkfDispatchPointerAndMouseBoundary(
     const common_el = if (common_idx_prev < prev_anc.items.len) prev_anc.items[common_idx_prev] else jsNull();
     const left_els = prev_anc.items[0..common_idx_prev];
 
-    let entered_els: std.ArrayListUnmanaged(JSValue) = .empty;
-    defer entered_els.deinit(alloc);
+    let entered_els = ManagedVec<JSValue>.init(alloc);
+    defer entered_els.deinit();
     for (na of next_anc.items) {
         if (wkfIsObj(common_el) && wkfSameObj(na, common_el)) break;
-        entered_els.append(alloc, na) catch {};
+        entered_els.push(na) catch {};
     }
     std.mem.reverse(JSValue, entered_els.items);
 
@@ -6073,14 +6104,14 @@ fn wkfResetForm(ctx: *JSContext, global: JSValue, form: JSValue) {
 fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, ctrl: JSValue) {
     if (!wkfIsObj(ctrl) || wkfGetPropBool(ctx, ctrl, "disabled") || wkfHasAttribute(ctx, ctrl, "disabled")) return;
     const tag = wkfGetTagLower(ctx, alloc, ctrl);
-    defer alloc.free(tag);
+    defer wkfFreeSlice(alloc, tag);
     if (wkfEql(tag, "input")) {
         const av = wkfGetAttribute(ctx, ctrl, "type");
-        let itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "text") catch unreachable;
+        let itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else wkfOwnedSlice(alloc, "text");
         JS_FreeValue(ctx, av);
         const low = wkfToLower(alloc, itype);
-        alloc.free(itype);
-        defer alloc.free(low);
+        wkfFreeSlice(alloc, itype);
+        defer wkfFreeSlice(alloc, low);
         if (wkfEql(low, "submit") || wkfEql(low, "image")) {
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
@@ -6101,11 +6132,11 @@ fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
         }
     } else if (wkfEql(tag, "button")) {
         const av = wkfGetAttribute(ctx, ctrl, "type");
-        let btype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "submit") catch unreachable;
+        let btype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else wkfOwnedSlice(alloc, "submit");
         JS_FreeValue(ctx, av);
         const low = wkfToLower(alloc, btype);
-        alloc.free(btype);
-        defer alloc.free(low);
+        wkfFreeSlice(alloc, btype);
+        defer wkfFreeSlice(alloc, low);
         if (wkfEql(low, "submit")) {
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
@@ -6166,12 +6197,12 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
             }
             const ctag = wkfGetTagLower(ctx, alloc, cur);
             if (wkfEql(ctag, "button") || wkfEql(ctag, "input")) {
-                alloc.free(ctag);
+                wkfFreeSlice(alloc, ctag);
                 wkfActivateControl(ctx, global, alloc, cur);
                 break;
             }
             if (wkfEql(ctag, "select") || wkfEql(ctag, "textarea")) {
-                alloc.free(ctag);
+                wkfFreeSlice(alloc, ctag);
                 break;
             }
             if (wkfEql(ctag, "a") || wkfEql(ctag, "area")) {
@@ -6179,23 +6210,23 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                 if (!jsIsNull(href_v) && !jsIsUndefined(href_v)) {
                     const href = wkfToSlice(ctx, alloc, href_v);
                     JS_FreeValue(ctx, href_v);
-                    defer alloc.free(href);
+                    defer wkfFreeSlice(alloc, href);
 
                     const tgt_v = wkfGetAttribute(ctx, cur, "target");
                     let tgt_s = if (!jsIsNull(tgt_v) && !jsIsUndefined(tgt_v)) wkfToSlice(ctx, alloc, tgt_v) else wkfGetPropSlice(ctx, alloc, cur, "target");
                     JS_FreeValue(ctx, tgt_v);
                     const tgt_low = wkfToLower(alloc, tgt_s);
-                    alloc.free(tgt_s);
-                    defer alloc.free(tgt_low);
+                    wkfFreeSlice(alloc, tgt_s);
+                    defer wkfFreeSlice(alloc, tgt_low);
 
                     if (wkfEql(tgt_low, "_blank")) {
                         const rel_v = wkfGetAttribute(ctx, cur, "rel");
                         let rel_s = if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) wkfToSlice(ctx, alloc, rel_v) else wkfGetPropSlice(ctx, alloc, cur, "rel");
                         JS_FreeValue(ctx, rel_v);
                         const rel_low = wkfToLower(alloc, rel_s);
-                        alloc.free(rel_s);
+                        wkfFreeSlice(alloc, rel_s);
                         const is_noop = wkfContains(rel_low, "noopener") || wkfContains(rel_low, "noreferrer");
-                        alloc.free(rel_low);
+                        wkfFreeSlice(alloc, rel_low);
 
                         let opener_win = JS_DupValue(ctx, global);
                         const od = wkfGetStrProp(ctx, cur, "ownerDocument");
@@ -6237,26 +6268,26 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                             } else {
                                 if (wkfHasAttribute(ctx, cur, "download")) {
                                     const dl_v = wkfGetAttribute(ctx, cur, "download");
-                                    let dl_s = if (!jsIsNull(dl_v) && !jsIsUndefined(dl_v)) wkfToSlice(ctx, alloc, dl_v) else alloc.dupe(u8, "") catch unreachable;
+                                    let dl_s = if (!jsIsNull(dl_v) && !jsIsUndefined(dl_v)) wkfToSlice(ctx, alloc, dl_v) else wkfOwnedSlice(alloc, "");
                                     JS_FreeValue(ctx, dl_v);
                                     const dl_final: []const u8 = if (dl_s.len > 0) dl_s else "__1__";
                                     unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_pending_download", jsNewString(ctx, dl_final)); }
-                                    alloc.free(dl_s);
+                                    wkfFreeSlice(alloc, dl_s);
                                 }
                                 const chref = wkfGetPropSlice(ctx, alloc, cur, "href");
                                 const final_href: []const u8 = if (chref.len > 0) chref else href;
                                 unsafe { * = JS_SetPropertyStr(ctx, loc, "href", jsNewString(ctx, final_href)); }
-                                alloc.free(chref);
+                                wkfFreeSlice(alloc, chref);
                             }
                         }
                     }
-                    alloc.free(ctag);
+                    wkfFreeSlice(alloc, ctag);
                     break;
                 }
                 JS_FreeValue(ctx, href_v);
             }
             if (wkfEql(ctag, "label")) {
-                alloc.free(ctag);
+                wkfFreeSlice(alloc, ctag);
                 const control = wkfGetStrProp(ctx, cur, "control");
                 defer JS_FreeValue(ctx, control);
                 if (wkfIsObj(control) && JS_IsFunction(ctx, upg_fn)) {
@@ -6315,7 +6346,7 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                 }
                 break;
             }
-            alloc.free(ctag);
+            wkfFreeSlice(alloc, ctag);
         }
         const pn = wkfGetStrProp(ctx, cur, "parentNode");
         JS_FreeValue(ctx, cur);
@@ -6367,8 +6398,8 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(type_s);
+    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, type_s);
     const x = if (argc > 1) wkfToF64(ctx, unsafe { argv[1] }, 0.0) else 0.0;
     const y = if (argc > 2) wkfToF64(ctx, unsafe { argv[2] }, 0.0) else 0.0;
     const button = if (argc > 3) unsafe { argv[3] } else jsUndefined();
@@ -6450,10 +6481,10 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
 
                 const tag = wkfGetTagLower(ctx, alloc, target);
                 const is_ta_inp = wkfEql(tag, "textarea") || wkfEql(tag, "input");
-                alloc.free(tag);
+                wkfFreeSlice(alloc, tag);
                 if (is_ta_inp) {
                     const raw_val = wkfGetValueRaw(ctx, global, alloc, target);
-                    defer alloc.free(raw_val);
+                    defer wkfFreeSlice(alloc, raw_val);
                     let offset: i32 = @as(i32, @intCast(raw_val.len));
                     const r = wkfCallMethod0(ctx, target, "getBoundingClientRect");
                     if (wkfIsObj(r)) {
@@ -6503,7 +6534,7 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
                                     wkf_drag_sel_active = true;
                                 } else if (detail == 2 && wkfGetNodeType(ctx, caret_node) == 3) {
                                     const td = wkfGetTextData(ctx, alloc, caret_node);
-                                    defer alloc.free(td);
+                                    defer wkfFreeSlice(alloc, td);
                                     const u16_len = wkfUtf8U16Len(td);
                                     const co = @min(@as(u32, @intCast(if (caret_off < 0) 0 else caret_off)), u16_len);
                                     let ws: u32 = co;
@@ -6563,7 +6594,7 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
                                         if (wkfGetNodeType(ctx, blk) == 1) {
                                             const btag = wkfGetTagLower(ctx, alloc, blk);
                                             const is_blk = wkfCEIsBlockTag(btag);
-                                            alloc.free(btag);
+                                            wkfFreeSlice(alloc, btag);
                                             if (is_blk) break;
                                         }
                                         const bp = wkfGetStrProp(ctx, blk, "parentNode");
@@ -6835,7 +6866,7 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
             JS_FreeValue(ctx, c_doc);
             JS_FreeValue(ctx, c_win);
         }
-        alloc.free(cur_tag);
+        wkfFreeSlice(alloc, cur_tag);
 
         const doc_el = wkfGetStrProp(ctx, scroll_doc, "documentElement");
         const doc_body = wkfGetStrProp(ctx, scroll_doc, "body");
@@ -6858,12 +6889,12 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
                 defer JS_FreeValue(ctx, cs);
                 let ox = wkfGetPropSlice(ctx, alloc, cs, "overflowX");
                 if (ox.len == 0) {
-                    alloc.free(ox);
+                    wkfFreeSlice(alloc, ox);
                     ox = wkfGetPropSlice(ctx, alloc, cs, "overflow");
                 }
                 let oy = wkfGetPropSlice(ctx, alloc, cs, "overflowY");
                 if (oy.len == 0) {
-                    alloc.free(oy);
+                    wkfFreeSlice(alloc, oy);
                     oy = wkfGetPropSlice(ctx, alloc, cs, "overflow");
                 }
                 if ((wkfEql(ox, "auto") || wkfEql(ox, "scroll")) && rem_x != 0.0) {
@@ -6890,23 +6921,23 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
                         rem_y -= (after_y - cur_y);
                     }
                 }
-                alloc.free(ox);
-                alloc.free(oy);
+                wkfFreeSlice(alloc, ox);
+                wkfFreeSlice(alloc, oy);
 
                 let obx = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehaviorX");
                 if (obx.len == 0) {
-                    alloc.free(obx);
+                    wkfFreeSlice(alloc, obx);
                     obx = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehavior");
                 }
                 let oby = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehaviorY");
                 if (oby.len == 0) {
-                    alloc.free(oby);
+                    wkfFreeSlice(alloc, oby);
                     oby = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehavior");
                 }
                 if (wkfEql(obx, "contain") || wkfEql(obx, "none")) rem_x = 0.0;
                 if (wkfEql(oby, "contain") || wkfEql(oby, "none")) rem_y = 0.0;
-                alloc.free(obx);
-                alloc.free(oby);
+                wkfFreeSlice(alloc, obx);
+                wkfFreeSlice(alloc, oby);
                 if (rem_x == 0.0 && rem_y == 0.0) break;
             }
             let nxt = wkfGetStrProp(ctx, cur, "parentElement");
@@ -6937,7 +6968,7 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
     return ret;
 }
 
-@c {
+@c (){
     "quickjs.h",
     fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -7005,8 +7036,8 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const cdp_type = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(cdp_type);
+    const cdp_type = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else wkfOwnedSlice(alloc, "");
+    defer wkfFreeSlice(alloc, cdp_type);
 
     let dom_type: []const u8 = "";
     if (wkfEql(cdp_type, "touchStart")) dom_type = "touchstart";
@@ -7042,10 +7073,10 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
     const active_map = wkfGetActiveTouchesMap(ctx, global);
     defer JS_FreeValue(ctx, active_map);
 
-    let changed: std.ArrayListUnmanaged(JSValue) = .empty;
+    let changed = ManagedVec<JSValue>.init(alloc);
     defer {
         for (ch_it of changed.items) JS_FreeValue(ctx, ch_it);
-        changed.deinit(alloc);
+        changed.deinit();
     }
 
     if (wkfEql(cdp_type, "touchStart") || wkfEql(cdp_type, "touchMove")) {
@@ -7062,9 +7093,9 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
             const force = wkfGetPropF64(ctx, pt, "force", 1.0);
             JS_FreeValue(ctx, pt);
 
-            const key_s = std.fmt.allocPrint(alloc, "{d}", .{id}) catch "0";
-            const key_z = wkfDupeZ(alloc, key_s);
-            alloc.free(key_s);
+            let key_buf = OwnedBytes.init(alloc);
+            key_buf.appendFmt("{d}", .{id}) catch {};
+            const key_z = wkfDupeZ(alloc, if (key_buf.length() > 0) key_buf.asSlice() else "0");
 
             let tgt = jsUndefined();
             if (is_move) {
@@ -7086,9 +7117,9 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
             JS_FreeValue(ctx, tgt);
             if (kz := key_z) {
                 unsafe { * = JS_SetPropertyStr(ctx, active_map, kz.ptr, JS_DupValue(ctx, t)); }
-                alloc.free(kz);
+                wkfFreeZ(alloc, kz);
             }
-            changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+            changed.push(t) catch JS_FreeValue(ctx, t);
         }
     } else {
         if (pts_len == 0) {
@@ -7120,7 +7151,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
                             0.0,
                         );
                         JS_FreeValue(ctx, tgt);
-                        changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+                        changed.push(t) catch JS_FreeValue(ctx, t);
                     }
                     JS_FreeValue(ctx, prev);
                     * = JS_DeleteProperty(ctx, active_map, atom, 0);
@@ -7132,9 +7163,9 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
             while (i < pts_len) : (i += 1) {
                 const pt = JS_GetPropertyUint32(ctx, pts_arg, i);
                 const id = wkfGetPropF64(ctx, pt, "id", @as(f64, @floatFromInt(i)));
-                const key_s = std.fmt.allocPrint(alloc, "{d}", .{id}) catch "0";
-                const key_z = wkfDupeZ(alloc, key_s);
-                alloc.free(key_s);
+                let key_buf = OwnedBytes.init(alloc);
+                key_buf.appendFmt("{d}", .{id}) catch {};
+                const key_z = wkfDupeZ(alloc, if (key_buf.length() > 0) key_buf.asSlice() else "0");
 
                 const prev = if (kz := key_z) wkfGetStrProp(ctx, active_map, kz.ptr) else jsUndefined();
                 const x = wkfGetPropF64(ctx, pt, "x", wkfGetPropF64(ctx, prev, "clientX", 0.0));
@@ -7161,19 +7192,19 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
                     const atom = JS_NewAtom(ctx, kz.ptr);
                     * = JS_DeleteProperty(ctx, active_map, atom, 0);
                     JS_FreeAtom(ctx, atom);
-                    alloc.free(kz);
+                    wkfFreeZ(alloc, kz);
                 }
-                changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+                changed.push(t) catch JS_FreeValue(ctx, t);
             }
         }
     }
 
     const all_active = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, all_active);
-    let all_items: std.ArrayListUnmanaged(JSValue) = .empty;
+    let all_items = ManagedVec<JSValue>.init(alloc);
     defer {
         for (a of all_items.items) JS_FreeValue(ctx, a);
-        all_items.deinit(alloc);
+        all_items.deinit();
     }
     let ptab2: [*]JSPropertyEnum! = undefined;
     let plen2: u32 = 0;
@@ -7184,7 +7215,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
             const val = JS_GetProperty(ctx, active_map, unsafe { ptab2[ki].atom });
             if (wkfIsObj(val)) {
                 * = JS_SetPropertyUint32(ctx, all_active, idx, JS_DupValue(ctx, val));
-                all_items.append(alloc, val) catch JS_FreeValue(ctx, val);
+                all_items.push(val) catch JS_FreeValue(ctx, val);
                 idx += 1;
             } else {
                 JS_FreeValue(ctx, val);
@@ -7236,10 +7267,10 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
             JS_FreeValue(ctx, ev);
         }
     } else {
-        let targets: std.ArrayListUnmanaged(JSValue) = .empty;
+        let targets = ManagedVec<JSValue>.init(alloc);
         defer {
             for (t of targets.items) JS_FreeValue(ctx, t);
-            targets.deinit(alloc);
+            targets.deinit();
         }
         for (ch_it of changed.items) {
             let tgt = wkfGetStrProp(ctx, ch_it, "target");
@@ -7254,7 +7285,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
                     break;
                 }
             }
-            if (!seen) targets.append(alloc, tgt) catch JS_FreeValue(ctx, tgt);
+            if (!seen) targets.push(tgt) catch JS_FreeValue(ctx, tgt);
             else JS_FreeValue(ctx, tgt);
         }
 
@@ -7367,7 +7398,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
                 }
             } else if (detail == 2 && wkfGetNodeType(ctx, caret_node) == 3) {
                 const td = wkfGetTextData(ctx, alloc, caret_node);
-                defer alloc.free(td);
+                defer wkfFreeSlice(alloc, td);
                 const u16_len = wkfUtf8U16Len(td);
                 const co = @min(@as(u32, @intCast(if (caret_off < 0) 0 else caret_off)), u16_len);
                 let ws: u32 = co;
@@ -7427,7 +7458,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
                     if (wkfGetNodeType(ctx, blk) == 1) {
                         const btag = wkfGetTagLower(ctx, alloc, blk);
                         const is_blk = wkfCEIsBlockTag(btag);
-                        alloc.free(btag);
+                        wkfFreeSlice(alloc, btag);
                         if (is_blk) break;
                     }
                     const bp = wkfGetStrProp(ctx, blk, "parentNode");

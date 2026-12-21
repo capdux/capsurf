@@ -6,6 +6,7 @@ import {
     lookupEncodingLabel,
     EncodingLabel,
 } from "cap:encoding";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     isValidHeaderName,
     isValidHeaderValue,
@@ -166,8 +167,8 @@ struct XhrData {
     aborted: bool,
     sent_flag: bool,
     override_mime: []u8,
-    req_headers: std.ArrayListUnmanaged(XhrHeaderKV),
-    resp_headers: std.ArrayListUnmanaged(XhrHeaderKV),
+    req_headers: ManagedVec<XhrHeaderKV>,
+    resp_headers: ManagedVec<XhrHeaderKV>,
     upload_obj: JSValue,
     send_gen: u32,
     timeout_timer_id: i32,
@@ -200,18 +201,15 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
 }
 
 fn dupSlice(s: []const u8): []u8 {
-    if (s.len == 0) {
-        const empty = std.heap.c_allocator.alloc(u8, 0) catch return "";
-        return empty;
-    }
-    const buf = std.heap.c_allocator.alloc(u8, s.len) catch return "";
-    @memcpy(buf, s);
-    return buf;
+    let ob = OwnedBytes.fromSlice(std.heap.c_allocator, s) catch return "";
+    defer ob.deinit();
+    return ob.toOwnedSlice() catch return "";
 }
 
 fn freeSlice(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        // Frees heap string slice owned by XHR/SSE opaque state.
+        unsafe { std.heap.c_allocator.free(s); }
     }
 }
 
@@ -220,29 +218,20 @@ fn jsValToOwnedSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
     const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (cstr == null) return null;
     defer JS_FreeCString(ctx, cstr);
-    if (len == 0) {
-        const empty = std.heap.c_allocator.alloc(u8, 0) catch return null;
-        return empty;
-    }
-    const buf = std.heap.c_allocator.alloc(u8, len) catch return null;
-    unsafe {
-        const src = cstr.?[0..len];
-        @memcpy(buf, src);
-    }
-    return buf;
+    let ob = OwnedBytes.fromSlice(std.heap.c_allocator, unsafe { cstr.?[0..len] }) catch return null;
+    defer ob.deinit();
+    return ob.toOwnedSlice() catch return null;
 }
 
 fn asciiLowerSlice(s: []const u8): []u8 {
-    if (s.len == 0) {
-        const empty = std.heap.c_allocator.alloc(u8, 0) catch return "";
-        return empty;
-    }
-    let buf = std.heap.c_allocator.alloc(u8, s.len) catch return "";
+    let ob = OwnedBytes.init(std.heap.c_allocator);
+    defer ob.deinit();
+    ob.reserve(s.len) catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        buf[i] = std.ascii.toLower(s[i]);
+        ob.appendByte(std.ascii.toLower(s[i])) catch return "";
     }
-    return buf;
+    return ob.toOwnedSlice() catch return "";
 }
 
 fn throwDOMException(ctx: *JSContext, msg: []const u8, name: []const u8): JSValue {
@@ -432,26 +421,27 @@ fn resolveUrlParts(ctx: *JSContext, raw_url_val: JSValue, out: *UrlPartsOut): bo
     return resolveUrlPartsWithOwner(ctx, jsUndefined(), raw_url_val, out);
 }
 
-fn freeHeaderList(list: *std.ArrayListUnmanaged(XhrHeaderKV)) {
+fn freeHeaderList(list: *ManagedVec<XhrHeaderKV>) {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
         freeSlice(list.items[i].name);
         freeSlice(list.items[i].value);
     }
-    list.deinit(std.heap.c_allocator);
+    list.deinit();
 }
 
-fn setOrAppendHeader(list: *std.ArrayListUnmanaged(XhrHeaderKV), name_lower: []const u8, val: []const u8) {
+fn setOrAppendHeader(list: *ManagedVec<XhrHeaderKV>, name_lower: []const u8, val: []const u8) {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
         if (std.mem.eql(u8, list.items[i].name, name_lower)) {
             const old_val = list.items[i].value;
-            const new_len = old_val.len + 2 + val.len;
-            let combined = std.heap.c_allocator.alloc(u8, new_len) catch return;
-            @memcpy(combined[0..old_val.len], old_val);
-            combined[old_val.len] = ',';
-            combined[old_val.len + 1] = ' ';
-            @memcpy(combined[old_val.len + 2 ..], val);
+            let combined_ob = OwnedBytes.init(std.heap.c_allocator);
+            defer combined_ob.deinit();
+            combined_ob.reserve(old_val.len + 2 + val.len) catch return;
+            combined_ob.appendSlice(old_val) catch return;
+            combined_ob.appendSlice(", ") catch return;
+            combined_ob.appendSlice(val) catch return;
+            const combined = combined_ob.toOwnedSlice() catch return;
             freeSlice(old_val);
             list.items[i].value = combined;
             return;
@@ -461,10 +451,10 @@ fn setOrAppendHeader(list: *std.ArrayListUnmanaged(XhrHeaderKV), name_lower: []c
         name: dupSlice(name_lower),
         value: dupSlice(val),
     };
-    list.append(std.heap.c_allocator, kv) catch {};
+    list.push(kv) catch {};
 }
 
-fn findHeaderValue(list: *const std.ArrayListUnmanaged(XhrHeaderKV), name_lower: []const u8): ([]const u8)? {
+fn findHeaderValue(list: *const ManagedVec<XhrHeaderKV>, name_lower: []const u8): ([]const u8)? {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
         if (std.mem.eql(u8, list.items[i].name, name_lower)) {
@@ -486,7 +476,8 @@ fn findHeaderValue(list: *const std.ArrayListUnmanaged(XhrHeaderKV), name_lower:
     while (i < 7) : (i += 1) {
         JS_FreeValueRT(rt, data.handlers[i]);
     }
-    std.heap.c_allocator.destroy(data);
+    // QuickJS opaque state object released by GC finalizer.
+    unsafe { std.heap.c_allocator.destroy(data); }
 }
 
 @c fn qjs_xhr_et_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -514,7 +505,8 @@ fn findHeaderValue(list: *const std.ArrayListUnmanaged(XhrHeaderKV), name_lower:
     while (i < 7) : (i += 1) {
         JS_FreeValueRT(rt, data.handlers[i]);
     }
-    std.heap.c_allocator.destroy(data);
+    // QuickJS opaque state object released by GC finalizer.
+    unsafe { std.heap.c_allocator.destroy(data); }
 }
 
 @c fn qjs_xhr_upload_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -537,7 +529,8 @@ fn findHeaderValue(list: *const std.ArrayListUnmanaged(XhrHeaderKV), name_lower:
 fn createXhrUploadObj(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_xhr_upload_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(XhrUploadData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_xhr_upload_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(XhrUploadData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -664,7 +657,8 @@ fn xhrEtSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
     freeSlice(data.override_mime);
     freeHeaderList(&data.req_headers);
     freeHeaderList(&data.resp_headers);
-    std.heap.c_allocator.destroy(data);
+    // QuickJS opaque state object released by GC finalizer.
+    unsafe { std.heap.c_allocator.destroy(data); }
 }
 
 @c fn qjs_xhr_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -695,7 +689,8 @@ fn xhrEtSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
     }
     if (jsIsException(proto)) clearPendingException(ctx) else JS_FreeValue(ctx, proto);
 
-    let data = std.heap.c_allocator.create(XhrData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_xhr_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(XhrData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -717,8 +712,8 @@ fn xhrEtSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
         aborted: false,
         sent_flag: false,
         override_mime: dupSlice(""),
-        req_headers: .empty,
-        resp_headers: .empty,
+        req_headers: ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator),
+        resp_headers: ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator),
         upload_obj: jsUndefined(),
         send_gen: 0,
         timeout_timer_id: 0,
@@ -913,11 +908,14 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
         std.ascii.eqlIgnoreCase(raw_method, "OPTIONS") ||
         std.ascii.eqlIgnoreCase(raw_method, "POST") ||
         std.ascii.eqlIgnoreCase(raw_method, "PUT");
-    let norm_method = std.heap.c_allocator.alloc(u8, raw_method.len) catch return jsException();
+    let norm_method_ob = OwnedBytes.init(std.heap.c_allocator);
+    defer norm_method_ob.deinit();
+    norm_method_ob.reserve(raw_method.len) catch return jsException();
     let mi: usize = 0;
     while (mi < raw_method.len) : (mi += 1) {
-        norm_method[mi] = if (is_std_method) std.ascii.toUpper(raw_method[mi]) else raw_method[mi];
+        norm_method_ob.appendByte(if (is_std_method) std.ascii.toUpper(raw_method[mi]) else raw_method[mi]) catch return jsException();
     }
+    const norm_method = norm_method_ob.toOwnedSlice() catch return jsException();
     freeSlice(d.method);
     d.method = norm_method;
 
@@ -936,9 +934,9 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     xhrClearTimeoutTimer(ctx, d);
     d.send_gen +%= 1;
     freeHeaderList(&d.req_headers);
-    d.req_headers = .empty;
+    d.req_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
     freeHeaderList(&d.resp_headers);
-    d.resp_headers = .empty;
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
     d.aborted = false;
     d.sent_flag = false;
     d.status = 0;
@@ -1029,12 +1027,14 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
 
     // Collect indices and sort by header name ascending
     const count = d.resp_headers.items.len;
-    let indices = std.heap.c_allocator.alloc(usize, count) catch return jsNewString(ctx, "");
-    defer std.heap.c_allocator.free(indices);
+    let indices_vec = ManagedVec<usize>.init(std.heap.c_allocator);
+    defer indices_vec.deinit();
+    indices_vec.reserve(count) catch return jsNewString(ctx, "");
     let i: usize = 0;
     while (i < count) : (i += 1) {
-        indices[i] = i;
+        indices_vec.push(i) catch return jsNewString(ctx, "");
     }
+    let indices = indices_vec.items;
     // Simple insertion sort (response headers count is small)
     let a: usize = 1;
     while (a < count) : (a += 1) {
@@ -1047,17 +1047,17 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
         indices[b] = key_idx;
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(std.heap.c_allocator);
+    let out = OwnedBytes.init(std.heap.c_allocator);
+    defer out.deinit();
     let k: usize = 0;
     while (k < count) : (k += 1) {
         const kv = d.resp_headers.items[indices[k]];
-        out.appendSlice(std.heap.c_allocator, kv.name) catch break;
-        out.appendSlice(std.heap.c_allocator, ": ") catch break;
-        out.appendSlice(std.heap.c_allocator, kv.value) catch break;
-        out.appendSlice(std.heap.c_allocator, "\r\n") catch break;
+        out.appendSlice(kv.name) catch break;
+        out.appendSlice(": ") catch break;
+        out.appendSlice(kv.value) catch break;
+        out.appendSlice("\r\n") catch break;
     }
-    return newJsStr(ctx, out.items);
+    return newJsStr(ctx, out.asSlice());
 }
 
 @c fn qjs_xhr_override_mime_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1112,7 +1112,7 @@ fn xhrClearTimeoutTimer(ctx: *JSContext, d: *XhrData) {
     freeSlice(d.status_text);
     d.status_text = dupSlice("");
     freeHeaderList(&d.resp_headers);
-    d.resp_headers = .empty;
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
     freeSlice(d.response_url);
     d.response_url = dupSlice("");
     freeSlice(d.response_text);
@@ -1143,7 +1143,7 @@ fn xhrClearTimeoutTimer(ctx: *JSContext, d: *XhrData) {
     freeSlice(d.status_text);
     d.status_text = dupSlice("");
     freeHeaderList(&d.resp_headers);
-    d.resp_headers = .empty;
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
     freeSlice(d.response_url);
     d.response_url = dupSlice("");
     freeSlice(d.response_text);
@@ -1298,11 +1298,11 @@ fn parseJsonResponseBytes(ctx: *JSContext, bytes: []const u8): JSValue {
         payload = payload[3..];
     }
     if (payload.len == 0) return jsNull();
-    let cbuf = std.heap.c_allocator.alloc(u8, payload.len + 1) catch return jsNull();
-    @memcpy(cbuf[0..payload.len], payload);
-    cbuf[payload.len] = 0;
-    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.ptr), payload.len, "<xhr>") };
-    std.heap.c_allocator.free(cbuf);
+    let cbuf = OwnedBytes.init(std.heap.c_allocator);
+    defer cbuf.deinit();
+    cbuf.appendSlice(payload) catch return jsNull();
+    cbuf.appendByte(0) catch return jsNull();
+    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.items.ptr), payload.len, "<xhr>") };
     if (jsIsException(parsed)) {
         clearPendingException(ctx);
         return jsNull();
@@ -1609,7 +1609,7 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
     freeSlice(d.status_text);
     d.status_text = dupSlice("");
     freeHeaderList(&d.resp_headers);
-    d.resp_headers = .empty;
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
 
     d.ready_state = 4;
     xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
@@ -1773,15 +1773,18 @@ fn xhrExtractBlobBody(ctx: *JSContext, body_arg: JSValue): XhrBlobBody? {
         return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
     }
     const n: usize = @intCast(arr_len_i32);
-    let out = std.heap.c_allocator.alloc(u8, n) catch return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
+    let out_ob = OwnedBytes.init(std.heap.c_allocator);
+    defer out_ob.deinit();
+    out_ob.reserve(n) catch return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
     let i: usize = 0;
     while (i < n) : (i += 1) {
         const el = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(i)));
         let bv: i32 = 0;
         * = JS_ToInt32(ctx, &bv, el);
         JS_FreeValue(ctx, el);
-        out[i] = @as(u8, @intCast(bv & 0xff));
+        out_ob.appendByte(@as(u8, @intCast(bv & 0xff))) catch return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
     }
+    const out = out_ob.toOwnedSlice() catch return XhrBlobBody{ bytes: dupSlice(""), mime: mime_out };
     return XhrBlobBody{ bytes: out, mime: mime_out };
 }
 
@@ -1845,11 +1848,11 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     let hi: usize = 0;
     while (hi < d.req_headers.items.len) : (hi += 1) {
         const kv = d.req_headers.items[hi];
-        let key_c = std.heap.c_allocator.alloc(u8, kv.name.len + 1) catch continue;
-        @memcpy(key_c[0..kv.name.len], kv.name);
-        key_c[kv.name.len] = 0;
-        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, @ptrCast(key_c.ptr), newJsStr(ctx, kv.value)); }
-        std.heap.c_allocator.free(key_c);
+        let key_c = OwnedBytes.init(std.heap.c_allocator);
+        defer key_c.deinit();
+        key_c.appendSlice(kv.name) catch continue;
+        key_c.appendByte(0) catch continue;
+        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, @ptrCast(key_c.items.ptr), newJsStr(ctx, kv.value)); }
     }
     const hdr_json = JS_JSONStringify(ctx, hdr_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, hdr_obj);
@@ -1883,15 +1886,12 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     let parsed = jsNull();
     if (!jsIsNull(raw_res) && !jsIsUndefined(raw_res)) {
         if (raw_s := jsValToOwnedSlice(ctx, raw_res)) {
-            let cbuf = std.heap.c_allocator.alloc(u8, raw_s.len + 1) catch {
-                freeSlice(raw_s);
-                return false;
-            };
-            @memcpy(cbuf[0..raw_s.len], raw_s);
-            cbuf[raw_s.len] = 0;
-            parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.ptr), raw_s.len, "<sync_xhr>") };
-            std.heap.c_allocator.free(cbuf);
-            freeSlice(raw_s);
+            defer freeSlice(raw_s);
+            let cbuf = OwnedBytes.init(std.heap.c_allocator);
+            defer cbuf.deinit();
+            cbuf.appendSlice(raw_s) catch return false;
+            cbuf.appendByte(0) catch return false;
+            parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(cbuf.items.ptr), raw_s.len, "<sync_xhr>") };
             if (jsIsException(parsed)) {
                 clearPendingException(ctx);
                 parsed = jsNull();
@@ -1940,7 +1940,7 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
 
     // Populate response headers from sync XHR result, applying basic/cors filtering
     freeHeaderList(&d.resp_headers);
-    d.resp_headers = .empty;
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
     const sync_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
     if (!jsIsUndefined(sync_hdrs_obj) && !jsIsNull(sync_hdrs_obj) && !jsIsException(sync_hdrs_obj) && sync_hdrs_obj.tag == JS_TAG_OBJECT) {
         let doc_href_s: []u8 = "";
@@ -1964,7 +1964,7 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         freeSlice(doc_href_s);
         freeSlice(doc_origin_s);
 
-        let raw_list: std.ArrayListUnmanaged(XhrHeaderKV) = .empty;
+        let raw_list = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
         let ptab: ([*]JSPropertyEnum)? = null;
         let plen: u32 = 0;
         const rc = unsafe { JS_GetOwnPropertyNames(ctx, &ptab, &plen, sync_hdrs_obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) };
@@ -2013,9 +2013,14 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
             defer freeSlice(b64_s);
             const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
             if (dec_len > 0) {
-                if (dec_buf := std.heap.c_allocator.alloc(u8, dec_len) catch null) {
-                    * = std.base64.standard.Decoder.decode(dec_buf, b64_s) catch {};
-                    body_bytes = dec_buf;
+                let dec_ob = OwnedBytes.init(std.heap.c_allocator);
+                defer dec_ob.deinit();
+                dec_ob.reserve(dec_len) catch {};
+                if (dec_ob.buf.len >= dec_len) {
+                    * = std.base64.standard.Decoder.decode(dec_ob.buf[0..dec_len], b64_s) catch {};
+                    dec_ob.len = dec_len;
+                    dec_ob.items = dec_ob.buf[0..dec_len];
+                    body_bytes = dec_ob.toOwnedSlice() catch "";
                 }
             }
         }
@@ -2103,11 +2108,11 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     let hi: usize = 0;
     while (hi < d.req_headers.items.len) : (hi += 1) {
         const kv = d.req_headers.items[hi];
-        let key_c = std.heap.c_allocator.alloc(u8, kv.name.len + 1) catch continue;
-        @memcpy(key_c[0..kv.name.len], kv.name);
-        key_c[kv.name.len] = 0;
-        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, @ptrCast(key_c.ptr), newJsStr(ctx, kv.value)); }
-        std.heap.c_allocator.free(key_c);
+        let key_c = OwnedBytes.init(std.heap.c_allocator);
+        defer key_c.deinit();
+        key_c.appendSlice(kv.name) catch continue;
+        key_c.appendByte(0) catch continue;
+        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, @ptrCast(key_c.items.ptr), newJsStr(ctx, kv.value)); }
     }
     unsafe {
         * = JS_SetPropertyStr(ctx, init_obj, "method", newJsStr(ctx, d.method));
@@ -2190,7 +2195,8 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     freeSlice(data.url);
     freeSlice(data.origin);
     freeSlice(data.last_event_id);
-    std.heap.c_allocator.destroy(data);
+    // QuickJS opaque state object released by GC finalizer.
+    unsafe { std.heap.c_allocator.destroy(data); }
 }
 
 @c fn qjs_es_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -2416,7 +2422,8 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
     }
     if (jsIsException(proto)) clearPendingException(ctx) else JS_FreeValue(ctx, proto);
 
-    let data = std.heap.c_allocator.create(EventSourceData) catch {
+    // QuickJS opaque state object released by GC finalizer (`qjs_es_finalizer`).
+    let data = unsafe { std.heap.c_allocator.create(EventSourceData) } catch {
         freeSlice(resolved_href);
         freeSlice(resolved_origin);
         JS_FreeValue(ctx, obj);

@@ -3,6 +3,7 @@
 
 import * as stylo from "cap:css/stylo";
 import * as parley from "parley";
+import { ManagedVec } from "cap:col";
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import {
     LayoutDisplay,
@@ -223,20 +224,20 @@ pub struct BoxNode {
 
 /// Zero-cycle Arena normalized box tree produced from a DOM `Document` and computed styles.
 pub struct BoxTree {
-    nodes: std.ArrayListUnmanaged(BoxNode) = std.ArrayListUnmanaged(BoxNode).empty,
-    dom_to_box: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    nodes: ManagedVec<BoxNode>,
+    dom_to_box: ManagedVec<u32>,
     root: u32 = NULL_BOX_ID,
     allocator: std.mem.Allocator,
 
     static fn init(allocator: std.mem.Allocator): BoxTree! {
         let tree = BoxTree{
-            nodes: std.ArrayListUnmanaged(BoxNode).empty,
-            dom_to_box: std.ArrayListUnmanaged(u32).empty,
+            nodes: ManagedVec<BoxNode>.init(allocator),
+            dom_to_box: ManagedVec<u32>.init(allocator),
             root: NULL_BOX_ID,
             allocator: allocator,
         };
         // Slot 0 is the NULL_BOX_ID sentinel.
-        tree.nodes.append(allocator, BoxNode{
+        tree.nodes.push(BoxNode{
             dom_node: NULL_NODE,
             kind: .Block,
             tag_name: "#null-box",
@@ -246,8 +247,8 @@ pub struct BoxTree {
     }
 
     fn deinit(*_) {
-        _.dom_to_box.deinit(_.allocator);
-        _.nodes.deinit(_.allocator);
+        _.dom_to_box.deinit();
+        _.nodes.deinit();
     }
 
     fn isValid(id: u32): bool {
@@ -260,7 +261,7 @@ pub struct BoxTree {
 
     fn allocNode(*_, node: BoxNode): u32! {
         const new_id: u32 = @intCast(_.nodes.items.len);
-        _.nodes.append(_.allocator, node)?;
+        _.nodes.push(node)?;
         return new_id;
     }
 
@@ -340,10 +341,10 @@ pub struct BoxTree {
             return;
         }
         const old_len = _.dom_to_box.items.len;
-        _.dom_to_box.resize(_.allocator, len)?;
+        _.dom_to_box.reserve(len - old_len)?;
         let i: usize = old_len;
         while (i < len) : (i += 1) {
-            _.dom_to_box.items[i] = NULL_BOX_ID;
+            _.dom_to_box.appendAssumeCapacity(NULL_BOX_ID);
         }
     }
 
@@ -711,8 +712,8 @@ struct BoxBuilderCtx {
         parent_cv: *const stylo.ComputedValues,
         reason: AnonymousReason,
         is_flex_or_grid: bool,
-        output: *std.ArrayListUnmanaged(u32),
-        run: *std.ArrayListUnmanaged(u32),
+        output: *ManagedVec<u32>,
+        run: *ManagedVec<u32>,
     )! {
         if (run.items.len == 0) {
             return;
@@ -726,7 +727,7 @@ struct BoxBuilderCtx {
             }
         }
         if (all_ignorable) {
-            run.clearRetainingCapacity();
+            run.clear();
             return;
         }
 
@@ -742,8 +743,8 @@ struct BoxBuilderCtx {
             formatting_context: .Inline,
         })?;
         _.tree.attachChildrenSlice(anon_id, run.items);
-        run.clearRetainingCapacity();
-        output.append(_.allocator, anon_id)?;
+        run.clear();
+        output.push(anon_id)?;
     }
 
     /// CSS 2.1 section 9.2.1.1: mixed block/inline child normalization.
@@ -790,14 +791,12 @@ struct BoxBuilderCtx {
                         }
                     }
                     if (has_newline_break) {
-                        let line_blocks = std.ArrayListUnmanaged(u32).empty;
-                        defer line_blocks.deinit(_.allocator);
-                        let line_run = std.ArrayListUnmanaged(u32).empty;
-                        defer line_run.deinit(_.allocator);
+                        let line_blocks = ManagedVec<u32>.init(_.allocator);
+                        let line_run = ManagedVec<u32>.init(_.allocator);
                         let li: usize = 0;
                         while (li < children.len) : (li += 1) {
                             const lcid = children[li];
-                            line_run.append(_.allocator, lcid)?;
+                            line_run.push(lcid)?;
                             if (li + 1 < children.len && _.tree.isValid(lcid)) {
                                 if (*tb := _.tree.getBoxMut(lcid)) {
                                     if (tb.kind == .Text && tb.text_slice.len > 0 && tb.text_slice[tb.text_slice.len - 1] == '\n') {
@@ -833,15 +832,14 @@ struct BoxBuilderCtx {
             // No block and no meaningful inline children: drop ignorable whitespace
             // unless inside an inline element (which preserves non-empty spaces).
             const preserve_ws: bool = parent_display.isInlineFlow();
-            let filtered = std.ArrayListUnmanaged(u32).empty;
-            defer filtered.deinit(_.allocator);
+            let filtered = ManagedVec<u32>.init(_.allocator);
             i = 0;
             while (i < children.len) : (i += 1) {
                 const cid = children[i];
                 if (!bb_isIgnorableWhitespaceBox(&_.tree, cid, false)) {
-                    filtered.append(_.allocator, cid)?;
+                    filtered.push(cid)?;
                 } else if (preserve_ws && _.tree.isValid(cid) && _.tree.nodes.items[@as(usize, cid)].text_slice.len > 0) {
-                    filtered.append(_.allocator, cid)?;
+                    filtered.push(cid)?;
                 }
             }
             _.tree.attachChildrenSlice(parent_box, filtered.items);
@@ -862,13 +860,12 @@ struct BoxBuilderCtx {
         }
 
         if (!has_inline) {
-            let filtered = std.ArrayListUnmanaged(u32).empty;
-            defer filtered.deinit(_.allocator);
+            let filtered = ManagedVec<u32>.init(_.allocator);
             i = 0;
             while (i < children.len) : (i += 1) {
                 const cid = children[i];
                 if (!bb_isIgnorableWhitespaceBox(&_.tree, cid, false)) {
-                    filtered.append(_.allocator, cid)?;
+                    filtered.push(cid)?;
                 }
             }
             _.tree.attachChildrenSlice(parent_box, filtered.items);
@@ -880,23 +877,21 @@ struct BoxBuilderCtx {
         }
 
         // Mixed block + inline children: wrap contiguous inline runs in AnonymousBlock.
-        let output = std.ArrayListUnmanaged(u32).empty;
-        defer output.deinit(_.allocator);
-        let inline_run = std.ArrayListUnmanaged(u32).empty;
-        defer inline_run.deinit(_.allocator);
+        let output = ManagedVec<u32>.init(_.allocator);
+        let inline_run = ManagedVec<u32>.init(_.allocator);
 
         i = 0;
         while (i < children.len) : (i += 1) {
             const cid = children[i];
             if (bb_isBlockInFlow(&_.tree, cid)) {
                 _.flushInlineRun(owner_dom, parent_cv, .MixedFlowInlineRun, false, &output, &inline_run)?;
-                output.append(_.allocator, cid)?;
+                output.push(cid)?;
             } else if (bb_isInlineInFlow(&_.tree, cid)) {
-                inline_run.append(_.allocator, cid)?;
+                inline_run.push(cid)?;
             } else {
                 // Out-of-flow children terminate the current anonymous inline run.
                 _.flushInlineRun(owner_dom, parent_cv, .MixedFlowInlineRun, false, &output, &inline_run)?;
-                output.append(_.allocator, cid)?;
+                output.push(cid)?;
             }
         }
         _.flushInlineRun(owner_dom, parent_cv, .MixedFlowInlineRun, false, &output, &inline_run)?;
@@ -921,16 +916,14 @@ struct BoxBuilderCtx {
         children: []const u32,
     )! {
         const reason: AnonymousReason = if (is_flex) .FlexTextRun else .GridTextRun;
-        let output = std.ArrayListUnmanaged(u32).empty;
-        defer output.deinit(_.allocator);
-        let text_run = std.ArrayListUnmanaged(u32).empty;
-        defer text_run.deinit(_.allocator);
+        let output = ManagedVec<u32>.init(_.allocator);
+        let text_run = ManagedVec<u32>.init(_.allocator);
 
         let i: usize = 0;
         while (i < children.len) : (i += 1) {
             const cid = children[i];
             if (_.tree.isValid(cid) && _.tree.nodes.items[@as(usize, cid)].kind.isText()) {
-                text_run.append(_.allocator, cid)?;
+                text_run.push(cid)?;
                 continue;
             }
             _.flushInlineRun(owner_dom, parent_cv, reason, true, &output, &text_run)?;
@@ -966,7 +959,7 @@ struct BoxBuilderCtx {
                     }
                 }
             }
-            output.append(_.allocator, cid)?;
+            output.push(cid)?;
         }
         _.flushInlineRun(owner_dom, parent_cv, reason, true, &output, &text_run)?;
 
@@ -1030,8 +1023,7 @@ struct BoxBuilderCtx {
             // CSS 2.1 §17.2.1: orphaned internal table boxes (e.g. table-row /
             // table-row-group) wrapped inside an anonymous table-cell still need
             // an anonymous table parent before mixed block/inline normalization.
-            let repaired = std.ArrayListUnmanaged(u32).empty;
-            defer repaired.deinit(_.allocator);
+            let repaired = ManagedVec<u32>.init(_.allocator);
             _.normalizeMissingTableParents(owner_dom, parent_cv, .TableCell, children, &repaired)?;
             _.normalizeMixedBlockContainer(box_id, owner_dom, parent_cv, .TableCell, repaired.items)?;
         } else {
@@ -1057,8 +1049,7 @@ struct BoxBuilderCtx {
             wrapper_display = .TableCell;
         }
 
-        let output = std.ArrayListUnmanaged(u32).empty;
-        defer output.deinit(_.allocator);
+        let output = ManagedVec<u32>.init(_.allocator);
 
         let i: usize = 0;
         while (i < children.len) {
@@ -1074,7 +1065,7 @@ struct BoxBuilderCtx {
             }
 
             if (fits) {
-                output.append(_.allocator, cid)?;
+                output.push(cid)?;
                 i += 1;
                 continue;
             }
@@ -1084,8 +1075,7 @@ struct BoxBuilderCtx {
             // If the run contains no non-whitespace box, discard the entire run even
             // under `white-space: pre`; otherwise preserve non-ignorable whitespace
             // (e.g. `pre`) and interior collapsible whitespace inside an anonymous cell.
-            let run = std.ArrayListUnmanaged(u32).empty;
-            defer run.deinit(_.allocator);
+            let run = ManagedVec<u32>.init(_.allocator);
             let has_non_ws: bool = false;
 
             while (i < children.len) {
@@ -1105,7 +1095,7 @@ struct BoxBuilderCtx {
                 if (!bb_isWhitespaceOnlyTextBox(&_.tree, cand)) {
                     has_non_ws = true;
                 }
-                run.append(_.allocator, cand)?;
+                run.push(cand)?;
                 i += 1;
             }
 
@@ -1113,8 +1103,7 @@ struct BoxBuilderCtx {
                 continue;
             }
 
-            let trimmed = std.ArrayListUnmanaged(u32).empty;
-            defer trimmed.deinit(_.allocator);
+            let trimmed = ManagedVec<u32>.init(_.allocator);
 
             let start: usize = 0;
             let end: usize = run.items.len;
@@ -1131,7 +1120,7 @@ struct BoxBuilderCtx {
                 if (wrapper_display != .TableCell && bb_isIgnorableWhitespaceBox(&_.tree, rcid, false)) {
                     continue;
                 }
-                trimmed.append(_.allocator, rcid)?;
+                trimmed.push(rcid)?;
             }
 
             if (trimmed.items.len == 0) {
@@ -1139,7 +1128,7 @@ struct BoxBuilderCtx {
             }
 
             const anon_id = _.buildAnonymousTableBox(owner_dom, parent_cv, wrapper_display, trimmed.items)?;
-            output.append(_.allocator, anon_id)?;
+            output.push(anon_id)?;
         }
 
         _.tree.attachChildrenSlice(parent_box, output.items);
@@ -1157,7 +1146,7 @@ struct BoxBuilderCtx {
         parent_cv: *const stylo.ComputedValues,
         parent_display: LayoutDisplay,
         children: []const u32,
-        out: *std.ArrayListUnmanaged(u32),
+        out: *ManagedVec<u32>,
     )! {
         const table_display: LayoutDisplay = if (parent_display.isInlineFlow()) .InlineTable else .Table;
         let i: usize = 0;
@@ -1165,13 +1154,12 @@ struct BoxBuilderCtx {
             const cid = children[i];
             i += 1;
             if (!bb_tableRoleOf(&_.tree, cid).requiresParent()) {
-                out.append(_.allocator, cid)?;
+                out.push(cid)?;
                 continue;
             }
 
-            let run = std.ArrayListUnmanaged(u32).empty;
-            defer run.deinit(_.allocator);
-            run.append(_.allocator, cid)?;
+            let run = ManagedVec<u32>.init(_.allocator);
+            run.push(cid)?;
 
             let scan: usize = i;
             while (scan < children.len) : (scan += 1) {
@@ -1182,12 +1170,12 @@ struct BoxBuilderCtx {
                 if (!bb_tableRoleOf(&_.tree, cand).requiresParent()) {
                     break;
                 }
-                run.append(_.allocator, cand)?;
+                run.push(cand)?;
                 i = scan + 1;
             }
 
             const anon_table = _.buildAnonymousTableBox(owner_dom, parent_cv, table_display, run.items)?;
-            out.append(_.allocator, anon_table)?;
+            out.push(anon_table)?;
         }
     }
 
@@ -1207,8 +1195,7 @@ struct BoxBuilderCtx {
         }
 
         // First wrap any orphaned table-internal children into anonymous Table boxes.
-        let repaired = std.ArrayListUnmanaged(u32).empty;
-        defer repaired.deinit(_.allocator);
+        let repaired = ManagedVec<u32>.init(_.allocator);
         _.normalizeMissingTableParents(owner_dom, parent_cv, parent_display, children, &repaired)?;
 
         if (parent_display.isFlexContainer()) {
@@ -1243,7 +1230,7 @@ struct BoxBuilderCtx {
         parent_cv: *const stylo.ComputedValues,
         list_counter: *ListCounter,
         depth: u32,
-        out: *std.ArrayListUnmanaged(u32),
+        out: *ManagedVec<u32>,
     )! {
         if (depth >= MAX_BOX_TREE_DEPTH || slot_dom == NULL_NODE || @as(usize, slot_dom) >= _.doc.nodes.items.len) {
             return;
@@ -1321,7 +1308,7 @@ struct BoxBuilderCtx {
         parent_cv: *const stylo.ComputedValues,
         list_counter: *ListCounter,
         depth: u32,
-        out: *std.ArrayListUnmanaged(u32),
+        out: *ManagedVec<u32>,
     )! {
         if (depth >= MAX_BOX_TREE_DEPTH) {
             return;
@@ -1359,7 +1346,7 @@ struct BoxBuilderCtx {
         parent_cv: *const stylo.ComputedValues,
         list_counter: *ListCounter,
         depth: u32,
-        out: *std.ArrayListUnmanaged(u32),
+        out: *ManagedVec<u32>,
     )! {
         if (depth >= MAX_BOX_TREE_DEPTH) {
             return;
@@ -1390,7 +1377,7 @@ struct BoxBuilderCtx {
                     formatting_context: .None,
                 })?;
                 _.tree.mapDomToBox(dom_node, text_box_id)?;
-                out.append(_.allocator, text_box_id)?;
+                out.push(text_box_id)?;
                 return;
             },
             .Element => {},
@@ -1452,7 +1439,7 @@ struct BoxBuilderCtx {
                     owner_dom_node: dom_node,
                     anonymous_reason: .GeneratedContent,
                 })?;
-                out.append(_.allocator, gen_id)?;
+                out.push(gen_id)?;
             }
             _.collectChildBoxes(dom_node, cv, list_counter, depth, out)?;
             return;
@@ -1503,17 +1490,16 @@ struct BoxBuilderCtx {
                 const marker_id = _.allocListMarker(dom_node, cv, resolved_style, item_list_index)?;
                 _.tree.appendChild(box_id, marker_id);
             }
-            out.append(_.allocator, box_id)?;
+            out.push(box_id)?;
             return;
         }
 
         // 4. Collect child stream: ListMarker -> GeneratedContent -> DOM children.
-        let children = std.ArrayListUnmanaged(u32).empty;
-        defer children.deinit(_.allocator);
+        let children = ManagedVec<u32>.init(_.allocator);
 
         if (is_li && resolved_style.list_marker_type != .None) {
             const marker_id = _.allocListMarker(dom_node, cv, resolved_style, item_list_index)?;
-            children.append(_.allocator, marker_id)?;
+            children.push(marker_id)?;
         }
 
         if (cv.generated.content_kind == .String && cv.generated.content_len > 0) {
@@ -1527,7 +1513,7 @@ struct BoxBuilderCtx {
                 owner_dom_node: dom_node,
                 anonymous_reason: .GeneratedContent,
             })?;
-            children.append(_.allocator, gen_id)?;
+            children.push(gen_id)?;
         }
 
         // Determine list counter for children: only list containers (`<ol>`, `<ul>`, `<menu>`) start a fresh counter.
@@ -1553,7 +1539,7 @@ struct BoxBuilderCtx {
             children.items,
         )?;
 
-        out.append(_.allocator, box_id)?;
+        out.push(box_id)?;
     }
 
     fn allocListMarker(
@@ -1668,8 +1654,7 @@ pub fn buildBoxTreeWithAllFlagsAndListItems(
         return ctx.tree;
     }
 
-    let root_list = std.ArrayListUnmanaged(u32).empty;
-    defer root_list.deinit(allocator);
+    let root_list = ManagedVec<u32>.init(allocator);
 
     let root_list_counter = ListCounter{ value: 0 };
     const root_cv = bb_getComputedValues(styles, root_dom);

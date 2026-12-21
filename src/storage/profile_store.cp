@@ -3,6 +3,7 @@
 // Reuses CP built-in `cap:sqlite` with prepared-statement LRU caching and RAII cleanup.
 
 import { Database } from "cap:sqlite";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 pub type OwnedStr = []u8;
 
@@ -44,10 +45,13 @@ pub struct StoredCookie {
     }
 
     fn deinit(allocator: std.mem.Allocator) {
-        allocator.free(_.domain);
-        allocator.free(_.path);
-        allocator.free(_.name);
-        allocator.free(_.value);
+        // Caller-owned slice cleanup for external StoredCookie ABI.
+        unsafe {
+            allocator.free(_.domain);
+            allocator.free(_.path);
+            allocator.free(_.name);
+            allocator.free(_.value);
+        }
     }
 }
 
@@ -55,14 +59,18 @@ pub fn freeCookies(allocator: std.mem.Allocator, cookies: []StoredCookie) {
     for (c of cookies) {
         c.deinit(allocator);
     }
-    allocator.free(cookies);
+    unsafe {
+        allocator.free(cookies);
+    }
 }
 
 pub fn freeKeys(allocator: std.mem.Allocator, keys: []OwnedStr) {
-    for (k of keys) {
-        allocator.free(k);
+    unsafe {
+        for (k of keys) {
+            allocator.free(k);
+        }
+        allocator.free(keys);
     }
-    allocator.free(keys);
 }
 
 const SCHEMA_KV_SQL: []const u8 =
@@ -271,8 +279,8 @@ pub struct ProfileStore {
         stmt.bindText(2, key)?;
         if (stmt.step()?) {
             const raw = stmt.columnText(0);
-            const copy = allocator.dupe(u8, raw)?;
-            return copy;
+            let copy = OwnedBytes.fromSlice(allocator, raw)?;
+            return copy.toOwnedSlice();
         }
         return null;
     }
@@ -293,23 +301,25 @@ pub struct ProfileStore {
     }
 
     fn listOriginKeys(*_, allocator: std.mem.Allocator, origin: []const u8): ([]OwnedStr)! {
-        let list = std.ArrayListUnmanaged(OwnedStr).empty;
+        let list = ManagedVec<OwnedStr>.init(allocator);
         errdefer {
-            for (k of list.items) {
-                allocator.free(k);
+            unsafe {
+                for (k of list.items) {
+                    allocator.free(k);
+                }
             }
-            list.deinit(allocator);
         }
         let stmt = _.db.query(SQL_LIST_ORIGIN_KEYS)?;
         defer stmt.close();
         stmt.bindText(1, origin)?;
         while (stmt.step()?) {
             const raw = stmt.columnText(0);
-            const copy = allocator.dupe(u8, raw)?;
-            errdefer allocator.free(copy);
-            list.append(allocator, copy)?;
+            let copy_buf = OwnedBytes.fromSlice(allocator, raw)?;
+            const copy = copy_buf.toOwnedSlice();
+            errdefer unsafe { allocator.free(copy); }
+            list.push(copy)?;
         }
-        return list.toOwnedSlice(allocator);
+        return list.toOwnedSlice();
     }
 
     fn countItems(*_, origin: []const u8): usize! {
@@ -409,8 +419,8 @@ pub struct ProfileStore {
         stmt.bindText(3, name)?;
         if (stmt.step()?) {
             const raw = stmt.columnText(0);
-            const copy = allocator.dupe(u8, raw)?;
-            return copy;
+            let copy = OwnedBytes.fromSlice(allocator, raw)?;
+            return copy.toOwnedSlice();
         }
         return null;
     }
@@ -445,12 +455,11 @@ pub struct ProfileStore {
         // Prune expired cookies first
         * = _.pruneExpiredCookies(now_ms)?;
 
-        let list = std.ArrayListUnmanaged(StoredCookie).empty;
+        let list = ManagedVec<StoredCookie>.init(allocator);
         errdefer {
             for (c of list.items) {
                 c.deinit(allocator);
             }
-            list.deinit(allocator);
         }
 
         {
@@ -475,17 +484,21 @@ pub struct ProfileStore {
                 if (!psDomainMatches(raw_domain, host, host_only)) continue;
                 if (!psPathMatches(raw_path, path)) continue;
 
-                const d_copy = allocator.dupe(u8, raw_domain)?;
-                errdefer allocator.free(d_copy);
-                const p_copy = allocator.dupe(u8, raw_path)?;
-                errdefer allocator.free(p_copy);
-                const n_copy = allocator.dupe(u8, raw_name)?;
-                errdefer allocator.free(n_copy);
-                const v_copy = allocator.dupe(u8, raw_value)?;
-                errdefer allocator.free(v_copy);
+                let d_buf = OwnedBytes.fromSlice(allocator, raw_domain)?;
+                const d_copy = d_buf.toOwnedSlice();
+                errdefer unsafe { allocator.free(d_copy); }
+                let p_buf = OwnedBytes.fromSlice(allocator, raw_path)?;
+                const p_copy = p_buf.toOwnedSlice();
+                errdefer unsafe { allocator.free(p_copy); }
+                let n_buf = OwnedBytes.fromSlice(allocator, raw_name)?;
+                const n_copy = n_buf.toOwnedSlice();
+                errdefer unsafe { allocator.free(n_copy); }
+                let v_buf = OwnedBytes.fromSlice(allocator, raw_value)?;
+                const v_copy = v_buf.toOwnedSlice();
+                errdefer unsafe { allocator.free(v_copy); }
 
                 const effective_access: i64 = if (now_ms > 0) now_ms else last_accessed_ms;
-                list.append(allocator, StoredCookie{
+                list.push(StoredCookie{
                     domain: d_copy,
                     path: p_copy,
                     name: n_copy,
@@ -515,7 +528,7 @@ pub struct ProfileStore {
         }
 
         psSortCookies(list.items);
-        return list.toOwnedSlice(allocator);
+        return list.toOwnedSlice();
     }
 
     // ---- Session Persistence Metadata (session_state) ----
@@ -534,8 +547,8 @@ pub struct ProfileStore {
         stmt.bindText(1, key)?;
         if (stmt.step()?) {
             const raw = stmt.columnText(0);
-            const copy = allocator.dupe(u8, raw)?;
-            return copy;
+            let copy = OwnedBytes.fromSlice(allocator, raw)?;
+            return copy.toOwnedSlice();
         }
         return null;
     }

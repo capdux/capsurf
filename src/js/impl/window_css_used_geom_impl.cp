@@ -16,6 +16,7 @@
 // - makeEvalLinLenPctTok
 // - evalBasicShapeComputedWithCtx
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -107,13 +108,22 @@ fn ugToLowerAscii(c: u8): u8 {
     return c;
 }
 
+fn ugDupe(alloc: std.mem.Allocator, s: []const u8): ([]u8)! {
+    let ob = OwnedBytes.fromSlice(alloc, s)?;
+    defer ob.deinit();
+    return ob.toOwnedSlice()?;
+}
+
 fn ugToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return s;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.reserve(s.len) catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = ugToLowerAscii(s[i]);
+        out.appendByte(ugToLowerAscii(s[i])) catch return s;
     }
-    return out;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn ugEqlIgnoreCase(a: []const u8, b: []const u8): bool {
@@ -146,9 +156,12 @@ fn ugIndexOfIgnoreCase(haystack: []const u8, needle: []const u8): usize? {
 }
 
 fn ugDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
-    unsafe { @memcpy(buf[0..s.len], s); }
-    return buf;
+    let ob = OwnedBytes.init(alloc);
+    defer ob.deinit();
+    ob.appendSlice(s) catch return "";
+    ob.appendByte(0) catch return "";
+    const raw = ob.toOwnedSlice() catch return "";
+    return unsafe { raw[0..s.len :0] };
 }
 
 fn ugClearEx(ctx: *JSContext) {
@@ -176,7 +189,7 @@ fn ugJsToStr(uctx: UgCtx, val: JSValue): []const u8 {
     if (ptr == null) return "";
     defer JS_FreeCString(uctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return uctx.alloc.dupe(u8, slice) catch "";
+    return ugDupe(uctx.alloc, slice) catch "";
 }
 
 fn ugJsToF64Opt(ctx: *JSContext, val: JSValue): f64? {
@@ -230,7 +243,7 @@ fn ugGetStrProp(uctx: UgCtx, obj: JSValue, name: [*c]const u8): []const u8 {
     if (ptr == null) return "";
     defer JS_FreeCString(uctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return uctx.alloc.dupe(u8, slice) catch "";
+    return ugDupe(uctx.alloc, slice) catch "";
 }
 
 fn ugCallWinHelper(ctx: *JSContext, global_obj: JSValue, primary: [*c]const u8, fallback: [*c]const u8, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -286,7 +299,7 @@ fn ugMapGetStr(uctx: UgCtx, map_obj: JSValue, key: []const u8): []const u8 {
     if (s_ptr == null) return "";
     defer JS_FreeCString(uctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return uctx.alloc.dupe(u8, s_slice) catch "";
+    return ugDupe(uctx.alloc, s_slice) catch "";
 }
 
 fn ugCollectRawComputedMap(uctx: UgCtx, el: JSValue, pseudo: []const u8): JSValue {
@@ -314,7 +327,7 @@ fn ugGetDefaultDisplay(uctx: UgCtx, el: JSValue): []const u8 {
     defer JS_FreeCString(uctx.ctx, s_ptr);
     if (s_len == 0) return "inline";
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return uctx.alloc.dupe(u8, s_slice) catch "inline";
+    return ugDupe(uctx.alloc, s_slice) catch "inline";
 }
 
 fn ugGetStyleNodesForElement(uctx: UgCtx, el: JSValue): JSValue {
@@ -350,7 +363,7 @@ fn ugGetComputedPropNative(uctx: UgCtx, el: JSValue, prop: []const u8): []const 
     if (s_ptr == null) return "";
     defer JS_FreeCString(uctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return uctx.alloc.dupe(u8, s_slice) catch "";
+    return ugDupe(uctx.alloc, s_slice) catch "";
 }
 
 fn ugGetActiveComputedEl(uctx: UgCtx): JSValue {
@@ -737,7 +750,8 @@ fn ugResolveComputedUrlString(uctx: UgCtx, raw_str: []const u8, element: JSValue
     if (s_ptr == null) return raw_str;
     defer JS_FreeCString(uctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return uctx.alloc.dupe(u8, s_slice) catch raw_str;
+    const owned = ugDupe(uctx.alloc, s_slice) catch return raw_str;
+    return owned;
 }
 
 // =========================================================================
@@ -1028,9 +1042,11 @@ fn ugActiveElHasLoadedAhem(uctx: UgCtx, active_el: JSValue): bool {
         }
         if (fam.len == 0) continue;
         const low = ugToLowerAlloc(uctx.alloc, fam);
-        let z = uctx.alloc.allocSentinel(u8, low.len, 0) catch continue;
-        unsafe { @memcpy(z[0..low.len], low); }
-        const v = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z.ptr)) };
+        let z_ob = OwnedBytes.init(uctx.alloc);
+        defer z_ob.deinit();
+        z_ob.appendSlice(low) catch continue;
+        z_ob.appendByte(0) catch continue;
+        const v = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z_ob.items.ptr)) };
         const is_hit = JS_ToBool(uctx.ctx, v) != 0;
         JS_FreeValue(uctx.ctx, v);
         if (is_hit) return true;
@@ -1086,9 +1102,11 @@ fn ugNormalLineHeightPxForEl(uctx: UgCtx, active_el: JSValue, fs: f64): f64 {
         }
         if (fam.len == 0) continue;
         const low = ugToLowerAlloc(uctx.alloc, fam);
-        let z = uctx.alloc.allocSentinel(u8, low.len, 0) catch continue;
-        unsafe { @memcpy(z[0..low.len], low); }
-        const entry = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z.ptr)) };
+        let z_ob = OwnedBytes.init(uctx.alloc);
+        defer z_ob.deinit();
+        z_ob.appendSlice(low) catch continue;
+        z_ob.appendByte(0) catch continue;
+        const entry = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z_ob.items.ptr)) };
         let hit_ratio: f64? = null;
         if (ugIsValidObj(entry)) {
             hit_ratio = ugGetF64Prop(uctx.ctx, entry, "normalLineHeightRatio");
@@ -1371,7 +1389,8 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
                     }
                 }
             }
-            let args: std.ArrayListUnmanaged(f64) = .empty;
+            let args = ManagedVec<f64>.init(p.uctx.alloc);
+            defer args.deinit();
             while (p.pos < p.s.len) {
                 ugSkipWs(p);
                 let pushed_none = false;
@@ -1381,7 +1400,7 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
                         while (nw < p.s.len && ugIsWs(p.s[nw])) : (nw += 1) {}
                         if (nw < p.s.len && ((args.items.len == 0 && p.s[nw] == ',') || (args.items.len == 2 && p.s[nw] == ')'))) {
                             const bound_v = if (args.items.len == 0) -std.math.inf(f64) else std.math.inf(f64);
-                            args.append(p.uctx.alloc, bound_v) catch return null;
+                            args.push(bound_v) catch return null;
                             p.pos = nw;
                             pushed_none = true;
                         }
@@ -1390,7 +1409,7 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
                 if (!pushed_none) {
                     const v_opt = ugParseAddSub(p);
                     if (v_opt == null) return null;
-                    args.append(p.uctx.alloc, v_opt.?) catch return null;
+                    args.push(v_opt.?) catch return null;
                 }
                 ugSkipWs(p);
                 if (p.pos < p.s.len && p.s[p.pos] == ',') {
@@ -1565,7 +1584,8 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
         while (trimmed_semi.len > 0 && trimmed_semi[trimmed_semi.len - 1] == ';') {
             trimmed_semi = trimmed_semi[0 .. trimmed_semi.len - 1];
         }
-        let norm_buf: std.ArrayListUnmanaged(u8) = .empty;
+        let norm_buf = OwnedBytes.init(uctx.alloc);
+        defer norm_buf.deinit();
         let has_unresolved = false;
         let idx: usize = 0;
         while (idx < trimmed_semi.len) {
@@ -1575,10 +1595,10 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
                     if (nu.unit.len > 0 && ugIsKnownLengthUnit(nu.unit)) {
                         if (px := ugResolveUnitPx(uctx, nu.num, nu.unit, ref_px_opt, font_size_px, lh_px_opt)) {
                             const ps = std.fmt.allocPrint(uctx.alloc, "{d}", .{px}) catch "";
-                            norm_buf.appendSlice(uctx.alloc, ps) catch {};
+                            norm_buf.appendSlice(ps) catch {};
                         } else {
                             has_unresolved = true;
-                            norm_buf.appendSlice(uctx.alloc, trimmed_semi[idx..nu.end_pos]) catch {};
+                            norm_buf.appendSlice(trimmed_semi[idx..nu.end_pos]) catch {};
                         }
                         idx = nu.end_pos;
                         continue;
@@ -1592,14 +1612,14 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
                         else if (ugEqlIgnoreCase(nu.unit, "ms")) unit_val = nu.num * 0.001;
                         if (uv := unit_val) {
                             const ps = std.fmt.allocPrint(uctx.alloc, "{d}", .{uv}) catch "";
-                            norm_buf.appendSlice(uctx.alloc, ps) catch {};
+                            norm_buf.appendSlice(ps) catch {};
                             idx = nu.end_pos;
                             continue;
                         }
                     }
                 }
             }
-            norm_buf.append(uctx.alloc, trimmed_semi[idx]) catch {};
+            norm_buf.appendByte(trimmed_semi[idx]) catch {};
             idx += 1;
         }
         if (!has_unresolved) {
@@ -1608,7 +1628,7 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
                 if (c == '(') open += 1 else if (c == ')' && open > 0) open -= 1;
             }
             while (open > 0) : (open -= 1) {
-                norm_buf.append(uctx.alloc, ')') catch break;
+                norm_buf.appendByte(')') catch break;
             }
             const j_norm = jsNewString(uctx.ctx, norm_buf.items);
             defer JS_FreeValue(uctx.ctx, j_norm);
@@ -2836,7 +2856,8 @@ fn ugEvalCssAngleDeg(uctx: UgCtx, expr_raw: []const u8): f64? {
         defer JS_FreeValue(uctx.ctx, active_el);
         const vp = ugGetViewportMetrics(uctx, active_el);
 
-        let norm_ang: std.ArrayListUnmanaged(u8) = .empty;
+        let norm_ang = OwnedBytes.init(uctx.alloc);
+        defer norm_ang.deinit();
         let idx: usize = 0;
         while (idx < trimmed_semi.len) {
             const left_ok = idx == 0 || (!ugIsAlpha(trimmed_semi[idx - 1]) && !ugIsDigit(trimmed_semi[idx - 1]));
@@ -2862,13 +2883,13 @@ fn ugEvalCssAngleDeg(uctx: UgCtx, expr_raw: []const u8): f64? {
                         else if (std.mem.eql(u8, ul, "vmin") || std.mem.eql(u8, ul, "svmin") || std.mem.eql(u8, ul, "lvmin") || std.mem.eql(u8, ul, "dvmin")) val_rep = (nu.num / 100.0) * @min(vp.vw, vp.vh);
 
                         const vs = std.fmt.allocPrint(uctx.alloc, "{d}", .{val_rep}) catch "";
-                        norm_ang.appendSlice(uctx.alloc, vs) catch {};
+                        norm_ang.appendSlice(vs) catch {};
                         idx = nu.end_pos;
                         continue;
                     }
                 }
             }
-            norm_ang.append(uctx.alloc, trimmed_semi[idx]) catch {};
+            norm_ang.appendByte(trimmed_semi[idx]) catch {};
             idx += 1;
         }
         let open: usize = 0;
@@ -2876,7 +2897,7 @@ fn ugEvalCssAngleDeg(uctx: UgCtx, expr_raw: []const u8): f64? {
             if (c == '(') open += 1 else if (c == ')' && open > 0) open -= 1;
         }
         while (open > 0) : (open -= 1) {
-            norm_ang.append(uctx.alloc, ')') catch break;
+            norm_ang.appendByte(')') catch break;
         }
         const j_norm = jsNewString(uctx.ctx, norm_ang.items);
         defer JS_FreeValue(uctx.ctx, j_norm);
@@ -2899,14 +2920,15 @@ fn ugEvalCssAngleDeg(uctx: UgCtx, expr_raw: []const u8): f64? {
         if (ugStartsWith(s, prefix) && s[s.len - 1] == ')') {
             const fn_name = prefix[0 .. prefix.len - 1];
             const inner = s[prefix.len .. s.len - 1];
-            let args: std.ArrayListUnmanaged(f64) = .empty;
+            let args = ManagedVec<f64>.init(uctx.alloc);
+            defer args.deinit();
             let it = std.mem.splitScalar(u8, inner, ',');
             while (part := it.next()) {
                 const av_opt = ugEvalCssAngleDeg(uctx, part);
                 if (av_opt == null) return null;
                 const av = av_opt.?;
                 if (std.math.isNan(av)) return null;
-                args.append(uctx.alloc, av) catch return null;
+                args.push(av) catch return null;
             }
             const a = args.items;
             if (a.len == 0) return null;
@@ -2951,7 +2973,8 @@ fn ugNormalizeSingleColor(uctx: UgCtx, col_tok: []const u8): []const u8 {
     if (s_ptr == null) return col_tok;
     defer JS_FreeCString(uctx.ctx, s_ptr);
     const s_slice = unsafe { s_ptr.?[0..s_len] };
-    return uctx.alloc.dupe(u8, s_slice) catch col_tok;
+    const owned = ugDupe(uctx.alloc, s_slice) catch return col_tok;
+    return owned;
 }
 
 fn ugResolveTextShadowValue(uctx: UgCtx, raw: []const u8, font_size: f64, el_color: []const u8): []const u8 {
@@ -2964,7 +2987,8 @@ fn ugResolveTextShadowValue(uctx: UgCtx, raw: []const u8, font_size: f64, el_col
         return "none";
     }
 
-    let layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    let layers = ManagedVec<[]const u8>.init(uctx.alloc);
+    defer layers.deinit();
     let l_start: usize = 0;
     let l_d: usize = 0;
     let i: usize = 0;
@@ -2972,48 +2996,57 @@ fn ugResolveTextShadowValue(uctx: UgCtx, raw: []const u8, font_size: f64, el_col
         const ch = tsh_raw[i];
         if (ch == '(') l_d += 1 else if (ch == ')' && l_d > 0) l_d -= 1;
         if (l_d == 0 && ch == ',') {
-            layers.append(uctx.alloc, ugTrim(tsh_raw[l_start..i])) catch {};
+            layers.push(ugTrim(tsh_raw[l_start..i])) catch {};
             l_start = i + 1;
         }
     }
     const tail = ugTrim(tsh_raw[l_start..]);
-    if (tail.len > 0) layers.append(uctx.alloc, tail) catch {};
+    if (tail.len > 0) layers.push(tail) catch {};
 
-    let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_layers = ManagedVec<[]const u8>.init(uctx.alloc);
+    defer out_layers.deinit();
     for (layer of layers.items) {
-        let toks: std.ArrayListUnmanaged([]const u8) = .empty;
-        let t_cur: std.ArrayListUnmanaged(u8) = .empty;
+        let toks = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer toks.deinit();
+        let t_cur = OwnedBytes.init(uctx.alloc);
+        defer t_cur.deinit();
         let td: usize = 0;
         for (ch of layer) {
             if (ch == '(') td += 1 else if (ch == ')' && td > 0) td -= 1;
             if (td == 0 && ugIsWs(ch)) {
                 if (t_cur.items.len > 0) {
-                    toks.append(uctx.alloc, t_cur.items) catch {};
-                    t_cur = .empty;
+                    if (tok := t_cur.toOwnedSlice() catch null) {
+                        toks.push(tok) catch {};
+                    }
                 }
             } else {
-                t_cur.append(uctx.alloc, ch) catch {};
+                t_cur.appendByte(ch) catch {};
             }
         }
-        if (t_cur.items.len > 0) toks.append(uctx.alloc, t_cur.items) catch {};
+        if (t_cur.items.len > 0) {
+            if (tok := t_cur.toOwnedSlice() catch null) {
+                toks.push(tok) catch {};
+            }
+        }
 
         let col = el_color;
-        let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+        let lens = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer lens.deinit();
         for (t of toks.items) {
             const first_num = t.len > 0 && (ugIsDigit(t[0]) || t[0] == '.' ||
                 ((t[0] == '+' || t[0] == '-') && t.len > 1 && (ugIsDigit(t[1]) || t[1] == '.')));
             if (first_num || ugStartsWithIgnoreCase(t, "calc(")) {
                 if (px := ugEvalCssLengthExpr(uctx, t, 0.0, font_size, null)) {
-                    lens.append(uctx.alloc, ugFormatCssPx(uctx.alloc, px)) catch {};
+                    lens.push(ugFormatCssPx(uctx.alloc, px)) catch {};
                 } else {
-                    lens.append(uctx.alloc, t) catch {};
+                    lens.push(t) catch {};
                 }
             } else {
                 col = if (ugEqlIgnoreCase(t, "currentcolor")) el_color else ugNormalizeSingleColor(uctx, t);
             }
         }
         if (lens.items.len == 2) {
-            lens.append(uctx.alloc, "0px") catch {};
+            lens.push("0px") catch {};
         }
         if (lens.items.len >= 3) {
             const l2 = lens.items[2];
@@ -3025,13 +3058,16 @@ fn ugResolveTextShadowValue(uctx: UgCtx, raw: []const u8, font_size: f64, el_col
                 if (all_num) lens.items[2] = "0px";
             }
         }
-        let line: std.ArrayListUnmanaged(u8) = .empty;
-        line.appendSlice(uctx.alloc, col) catch {};
+        let line = OwnedBytes.init(uctx.alloc);
+        defer line.deinit();
+        line.appendSlice(col) catch {};
         for (l_item of lens.items) {
-            line.append(uctx.alloc, ' ') catch {};
-            line.appendSlice(uctx.alloc, l_item) catch {};
+            line.appendByte(' ') catch {};
+            line.appendSlice(l_item) catch {};
         }
-        out_layers.append(uctx.alloc, line.items) catch {};
+        if (ln := line.toOwnedSlice() catch null) {
+            out_layers.push(ln) catch {};
+        }
     }
     return std.mem.join(uctx.alloc, ", ", out_layers.items) catch tsh_raw;
 }
@@ -3129,7 +3165,8 @@ fn ugEvalArithExpr(s: []const u8): f64? {
 }
 
 fn ugReplaceUnitScaled(alloc: std.mem.Allocator, s: []const u8, unit: []const u8, scale: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < s.len) {
         const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]));
@@ -3138,20 +3175,22 @@ fn ugReplaceUnitScaled(alloc: std.mem.Allocator, s: []const u8, unit: []const u8
                 if (ugEqlIgnoreCase(nu.unit, unit)) {
                     const val = nu.num * scale;
                     const vs = std.fmt.allocPrint(alloc, "{d}", .{val}) catch "";
-                    out.appendSlice(alloc, vs) catch {};
+                    out.appendSlice(vs) catch {};
                     i = nu.end_pos;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn ugReplaceChExWithPx(alloc: std.mem.Allocator, s: []const u8, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < s.len) {
         const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]));
@@ -3159,27 +3198,29 @@ fn ugReplaceChExWithPx(alloc: std.mem.Allocator, s: []const u8, ch_unit_text: f6
             if (nu := ugParseNumberPrefix(s, i)) {
                 if (ugEqlIgnoreCase(nu.unit, "ch")) {
                     const vs = std.fmt.allocPrint(alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
-                    out.appendSlice(alloc, vs) catch {};
+                    out.appendSlice(vs) catch {};
                     i = nu.end_pos;
                     continue;
                 }
                 if (ugEqlIgnoreCase(nu.unit, "ex")) {
                     const vs = std.fmt.allocPrint(alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
-                    out.appendSlice(alloc, vs) catch {};
+                    out.appendSlice(vs) catch {};
                     i = nu.end_pos;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn ugResolveSignFns(uctx: UgCtx, s: []const u8, font_size: f64, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
     if (ugIndexOfIgnoreCase(s, "sign(") == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(uctx.alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < s.len) {
         const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]) && s[i - 1] != '-');
@@ -3196,20 +3237,21 @@ fn ugResolveSignFns(uctx: UgCtx, s: []const u8, font_size: f64, ch_unit_text: f6
                 const inner_px = ugReplaceChExWithPx(uctx.alloc, inner_res, ch_unit_text, ex_unit_text);
                 if (v := ugEvalCssLengthExpr(uctx, inner_px, null, font_size, null)) {
                     if (!std.math.isNan(v)) {
-                        if (v > 0.0) out.appendSlice(uctx.alloc, "1") catch {}
-                        else if (v < 0.0) out.appendSlice(uctx.alloc, "-1") catch {}
-                        else if (std.math.signbit(v)) out.appendSlice(uctx.alloc, "-0") catch {}
-                        else out.appendSlice(uctx.alloc, "0") catch {};
+                        if (v > 0.0) out.appendSlice("1") catch {}
+                        else if (v < 0.0) out.appendSlice("-1") catch {}
+                        else if (std.math.signbit(v)) out.appendSlice("-0") catch {}
+                        else out.appendSlice("0") catch {};
                         i = j;
                         continue;
                     }
                 }
             }
         }
-        out.append(uctx.alloc, s[i]) catch {};
+        out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return s;
+    return owned;
 }
 
 fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
@@ -3224,7 +3266,8 @@ fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text
     if (std.mem.indexOfScalar(u8, tl, '%') == null) {
         let rep = ugReplaceUnitScaled(uctx.alloc, tl, "ch", ch_unit_text);
         // Append "px" by multiplying and re-formatting with "px"
-        let rep1: std.ArrayListUnmanaged(u8) = .empty;
+        let rep1 = OwnedBytes.init(uctx.alloc);
+        defer rep1.deinit();
         let i: usize = 0;
         while (i < tl.len) {
             const left_ok = i == 0 || (!ugIsAlpha(tl[i - 1]) && !ugIsDigit(tl[i - 1]));
@@ -3232,19 +3275,19 @@ fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text
                 if (nu := ugParseNumberPrefix(tl, i)) {
                     if (ugEqlIgnoreCase(nu.unit, "ch")) {
                         const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
-                        rep1.appendSlice(uctx.alloc, vs) catch {};
+                        rep1.appendSlice(vs) catch {};
                         i = nu.end_pos;
                         continue;
                     }
                     if (ugEqlIgnoreCase(nu.unit, "ex")) {
                         const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
-                        rep1.appendSlice(uctx.alloc, vs) catch {};
+                        rep1.appendSlice(vs) catch {};
                         i = nu.end_pos;
                         continue;
                     }
                 }
             }
-            rep1.append(uctx.alloc, tl[i]) catch {};
+            rep1.appendByte(tl[i]) catch {};
             i += 1;
         }
         * = rep;
@@ -3320,22 +3363,29 @@ fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text
 // =========================================================================
 
 fn ugSplitWsTopLevel(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    defer out.deinit();
+    let cur = OwnedBytes.init(alloc);
+    defer cur.deinit();
     let pd: usize = 0;
     for (c of s) {
         if (c == '(') pd += 1 else if (c == ')' && pd > 0) pd -= 1;
         if (pd == 0 && ugIsWs(c)) {
             if (cur.items.len > 0) {
-                out.append(alloc, cur.items) catch {};
-                cur = .empty;
+                if (tok := cur.toOwnedSlice() catch null) {
+                    out.push(tok) catch {};
+                }
             }
         } else {
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
         }
     }
-    if (cur.items.len > 0) out.append(alloc, cur.items) catch {};
-    return out.items;
+    if (cur.items.len > 0) {
+        if (tok := cur.toOwnedSlice() catch null) {
+            out.push(tok) catch {};
+        }
+    }
+    return out.toOwnedSlice() catch [];
 }
 
 fn ugCollapse4(alloc: std.mem.Allocator, arr: []const []const u8): [][]const u8 {
@@ -3343,7 +3393,10 @@ fn ugCollapse4(alloc: std.mem.Allocator, arr: []const []const u8): [][]const u8 
     if (len == 4 && std.mem.eql(u8, arr[1], arr[3])) len = 3;
     if (len == 3 && std.mem.eql(u8, arr[0], arr[2])) len = 2;
     if (len == 2 && std.mem.eql(u8, arr[0], arr[1])) len = 1;
-    return alloc.dupe([]const u8, arr[0..len]) catch [];
+    let out = ManagedVec<[]const u8>.init(alloc);
+    defer out.deinit();
+    out.appendSlice(arr[0..len]) catch return [];
+    return out.toOwnedSlice() catch [];
 }
 
 fn ugParsePctPx(ev_in: []const u8): UgPctPx? {
@@ -3412,19 +3465,21 @@ fn ugIsCalcZeroPctPx(t: []const u8): bool {
 }
 
 fn ugReplaceSiblingFn(alloc: std.mem.Allocator, expr: []const u8, target: []const u8, val: usize): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < expr.len) {
         if (i + target.len <= expr.len && ugEqlIgnoreCase(expr[i .. i + target.len], target)) {
             const vs = std.fmt.allocPrint(alloc, "{d}", .{val}) catch "1";
-            out.appendSlice(alloc, vs) catch {};
+            out.appendSlice(vs) catch {};
             i += target.len;
         } else {
-            out.append(alloc, expr[i]) catch {};
+            out.appendByte(expr[i]) catch {};
             i += 1;
         }
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return expr;
+    return owned;
 }
 
 fn ugShapeEvalTok(
@@ -3498,7 +3553,9 @@ fn ugShapeEvalTok(
                     if (s_ptr != null) {
                         defer JS_FreeCString(uctx.ctx, s_ptr);
                         const s_slice = unsafe { s_ptr.?[0..s_len] };
-                        expr = uctx.alloc.dupe(u8, s_slice) catch expr;
+                        if (expr_owned := ugDupe(uctx.alloc, s_slice) catch null) {
+                            expr = expr_owned;
+                        }
                     }
                 }
             }
@@ -3509,7 +3566,8 @@ fn ugShapeEvalTok(
 
     if (std.mem.indexOfScalar(u8, expr, '%') == null) {
         const low = ugToLowerAlloc(uctx.alloc, expr);
-        let rep: std.ArrayListUnmanaged(u8) = .empty;
+        let rep = OwnedBytes.init(uctx.alloc);
+        defer rep.deinit();
         let i: usize = 0;
         while (i < low.len) {
             const left_ok = i == 0 || (!ugIsAlpha(low[i - 1]) && !ugIsDigit(low[i - 1]));
@@ -3517,19 +3575,19 @@ fn ugShapeEvalTok(
                 if (nu := ugParseNumberPrefix(low, i)) {
                     if (ugEqlIgnoreCase(nu.unit, "ch")) {
                         const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
-                        rep.appendSlice(uctx.alloc, vs) catch {};
+                        rep.appendSlice(vs) catch {};
                         i = nu.end_pos;
                         continue;
                     }
                     if (ugEqlIgnoreCase(nu.unit, "ex")) {
                         const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
-                        rep.appendSlice(uctx.alloc, vs) catch {};
+                        rep.appendSlice(vs) catch {};
                         i = nu.end_pos;
                         continue;
                     }
                 }
             }
-            rep.append(uctx.alloc, low[i]) catch {};
+            rep.appendByte(low[i]) catch {};
             i += 1;
         }
         if (px := ugEvalCssLengthExpr(uctx, rep.items, 0.0, font_size, null)) {
@@ -3555,7 +3613,8 @@ fn ugShapeEvalTok(
                 if (s_ptr != null) {
                     defer JS_FreeCString(uctx.ctx, s_ptr);
                     const s_slice = unsafe { s_ptr.?[0..s_len] };
-                    return uctx.alloc.dupe(u8, s_slice) catch expr;
+                    const duped = ugDupe(uctx.alloc, s_slice) catch return expr;
+                    return duped;
                 }
             }
         }
@@ -3654,25 +3713,26 @@ fn ugShapeResolvePos(
 }
 
 fn ugTokenizeSvgPath(alloc: std.mem.Allocator, raw_d: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < raw_d.len) {
         const c = raw_d[i];
         if (ugIsAlpha(c)) {
-            out.append(alloc, raw_d[i .. i + 1]) catch {};
+            out.push(raw_d[i .. i + 1]) catch {};
             i += 1;
             continue;
         }
         if (nu := ugParseNumberPrefix(raw_d, i)) {
             if (nu.unit.len == 0) {
-                out.append(alloc, raw_d[i..nu.end_pos]) catch {};
+                out.push(raw_d[i..nu.end_pos]) catch {};
                 i = nu.end_pos;
                 continue;
             }
         }
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch [];
 }
 
 const UgShapeResult = struct {
@@ -3731,9 +3791,10 @@ fn ugEvalBasicShapeComputedWithCtx(
             if (ugEqlIgnoreCase(toks[ti], "at")) { at_i = ti; break; }
         }
         const pre_end = at_i ?? toks.len;
-        let pre: std.ArrayListUnmanaged([]const u8) = .empty;
+        let pre = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer pre.deinit();
         for (t of toks[0..pre_end]) {
-            pre.append(uctx.alloc, ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn))) catch {};
+            pre.push(ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn))) catch {};
         }
         let pos_str: []const u8 = "";
         if (ai := at_i) {
@@ -3759,22 +3820,24 @@ fn ugEvalBasicShapeComputedWithCtx(
             if (ugEqlIgnoreCase(toks[ti], "round")) { r_i = ti; break; }
         }
         const pre_end = r_i ?? toks.len;
-        let pre_raw: std.ArrayListUnmanaged([]const u8) = .empty;
+        let pre_raw = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer pre_raw.deinit();
         for (t of toks[0..pre_end]) {
             const ev_t = if (ugIsCalcZeroPctPx(t)) t else ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
-            pre_raw.append(uctx.alloc, ev_t) catch {};
+            pre_raw.push(ev_t) catch {};
         }
         const pre = ugCollapse4(uctx.alloc, pre_raw.items);
         let post_str: []const u8 = "";
         if (ri := r_i) {
-            let r_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let r_toks = ManagedVec<[]const u8>.init(uctx.alloc);
+            defer r_toks.deinit();
             let all_zero_or_slash = true;
             let slash_idx: usize? = null;
             for (t of toks[ri + 1 ..]) {
                 const rt = if (std.mem.eql(u8, t, "/")) "/" else ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn));
                 if (!std.mem.eql(u8, rt, "0px") && !std.mem.eql(u8, rt, "0%") && !std.mem.eql(u8, rt, "/")) all_zero_or_slash = false;
                 if (slash_idx == null && std.mem.eql(u8, rt, "/")) slash_idx = r_toks.items.len;
-                r_toks.append(uctx.alloc, rt) catch {};
+                r_toks.push(rt) catch {};
             }
             if (!all_zero_or_slash) {
                 if (sl := slash_idx) {
@@ -3824,12 +3887,13 @@ fn ugEvalBasicShapeComputedWithCtx(
         const sides = ugCollapse4(uctx.alloc, &sides_arr);
         let post_str: []const u8 = "";
         if (ri := r_i) {
-            let r_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let r_toks = ManagedVec<[]const u8>.init(uctx.alloc);
+            defer r_toks.deinit();
             let all_zero_or_slash = true;
             for (t of toks[ri + 1 ..]) {
                 const rt = if (std.mem.eql(u8, t, "/")) "/" else ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn));
                 if (!std.mem.eql(u8, rt, "0px") && !std.mem.eql(u8, rt, "0%") && !std.mem.eql(u8, rt, "/")) all_zero_or_slash = false;
-                r_toks.append(uctx.alloc, rt) catch {};
+                r_toks.push(rt) catch {};
             }
             if (!all_zero_or_slash) {
                 const rj = std.mem.join(uctx.alloc, " ", r_toks.items) catch "";
@@ -3860,7 +3924,8 @@ fn ugEvalBasicShapeComputedWithCtx(
         let cy: f64 = 0.0;
         let sx: f64 = 0.0;
         let sy: f64 = 0.0;
-        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer out.deinit();
 
         const is_num = struct {
             static fn f(tk_arr: []const []const u8, idx: usize): bool {
@@ -3888,7 +3953,7 @@ fn ugEvalBasicShapeComputedWithCtx(
             if (up == 'Z') {
                 cx = sx;
                 cy = sy;
-                out.append(uctx.alloc, "Z") catch {};
+                out.push("Z") catch {};
                 cmd = 0;
                 continue;
             }
@@ -3903,15 +3968,15 @@ fn ugEvalBasicShapeComputedWithCtx(
                     if (first) {
                         sx = cx;
                         sy = cy;
-                        out.append(uctx.alloc, "M") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                        out.push("M") catch {};
+                        out.push(ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.push(ugFmtFixed6(uctx.alloc, cy)) catch {};
                         first = false;
                         cmd = if (rel) 'l' else 'L';
                     } else {
-                        out.append(uctx.alloc, "L") catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                        out.push("L") catch {};
+                        out.push(ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.push(ugFmtFixed6(uctx.alloc, cy)) catch {};
                     }
                 }
             } else if (up == 'L' || up == 'T') {
@@ -3921,23 +3986,23 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.push(op_s) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, cy)) catch {};
                 }
             } else if (up == 'H') {
                 while (is_num(toks, ti)) {
                     const x = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
-                    out.append(uctx.alloc, "H") catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.push("H") catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, cx)) catch {};
                 }
             } else if (up == 'V') {
                 while (is_num(toks, ti)) {
                     const y = next_n(toks, &ti);
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, "V") catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    out.push("V") catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, cy)) catch {};
                 }
             } else if (up == 'C') {
                 const op_s: []const u8 = if (rel) "c" else "C";
@@ -3950,13 +4015,13 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x2)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y2)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                    out.push(op_s) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x1)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y1)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x2)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y2)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'S' || up == 'Q') {
                 const op_s: []const u8 = if (cmd == 's') "s" else if (cmd == 'S') "S" else if (cmd == 'q') "q" else "Q";
@@ -3967,11 +4032,11 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y1)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                    out.push(op_s) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x1)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y1)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else if (up == 'A') {
                 const op_s: []const u8 = if (rel) "a" else "A";
@@ -3985,14 +4050,14 @@ fn ugEvalBasicShapeComputedWithCtx(
                     const y = next_n(toks, &ti);
                     cx = if (rel) (cx + x) else x;
                     cy = if (rel) (cy + y) else y;
-                    out.append(uctx.alloc, op_s) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rx)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ry)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rot)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, large)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, sweep)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, x)) catch {};
-                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, y)) catch {};
+                    out.push(op_s) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, rx)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, ry)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, rot)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, large)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, sweep)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, x)) catch {};
+                    out.push(ugFmtFixed6(uctx.alloc, y)) catch {};
                 }
             } else {
                 break;
@@ -4002,41 +4067,50 @@ fn ugEvalBasicShapeComputedWithCtx(
         const fr_prefix: []const u8 = if (is_evenodd) "evenodd, " else "";
         res = std.fmt.allocPrint(uctx.alloc, "path({s}\"{s}\")", .{fr_prefix, oj}) catch shape_input;
     } else {
-        let segs: std.ArrayListUnmanaged([]const u8) = .empty;
-        let cur: std.ArrayListUnmanaged(u8) = .empty;
+        let segs = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer segs.deinit();
+        let cur = OwnedBytes.init(uctx.alloc);
+        defer cur.deinit();
         let pd: usize = 0;
         for (c of inner) {
             if (c == '(') pd += 1 else if (c == ')' && pd > 0) pd -= 1;
             if (pd == 0 && c == ',') {
-                segs.append(uctx.alloc, ugTrim(cur.items)) catch {};
-                cur = .empty;
+                if (seg_s := cur.toOwnedSlice() catch null) {
+                    segs.push(ugTrim(seg_s)) catch {};
+                }
             } else {
-                cur.append(uctx.alloc, c) catch {};
+                cur.appendByte(c) catch {};
             }
         }
         const last_seg = ugTrim(cur.items);
-        if (last_seg.len > 0) segs.append(uctx.alloc, last_seg) catch {};
+        if (last_seg.len > 0) {
+            if (seg_s := ugDupe(uctx.alloc, last_seg) catch null) {
+                segs.push(seg_s) catch {};
+            }
+        }
 
-        let out_segs: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_segs = ManagedVec<[]const u8>.init(uctx.alloc);
+        defer out_segs.deinit();
         const is_shape = std.mem.eql(u8, fn_name, "shape");
         for (seg of segs.items) {
             const w_toks = ugSplitWsTopLevel(uctx.alloc, seg);
-            let out_w: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_w = ManagedVec<[]const u8>.init(uctx.alloc);
+            defer out_w.deinit();
             for (tk of w_toks) {
                 if (is_shape) {
                     const tl = ugToLowerAlloc(uctx.alloc, tk);
                     if (std.mem.eql(u8, tl, "left") || std.mem.eql(u8, tl, "top") ||
                         std.mem.eql(u8, tl, "x-start") || std.mem.eql(u8, tl, "y-start")) {
-                        out_w.append(uctx.alloc, "0%") catch {};
+                        out_w.push("0%") catch {};
                         continue;
                     }
                     if (std.mem.eql(u8, tl, "center")) {
-                        out_w.append(uctx.alloc, "50%") catch {};
+                        out_w.push("50%") catch {};
                         continue;
                     }
                     if (std.mem.eql(u8, tl, "right") || std.mem.eql(u8, tl, "bottom") ||
                         std.mem.eql(u8, tl, "x-end") || std.mem.eql(u8, tl, "y-end")) {
-                        out_w.append(uctx.alloc, "100%") catch {};
+                        out_w.push("100%") catch {};
                         continue;
                     }
                     if (nu := ugParseNumberPrefix(tl, 0)) {
@@ -4045,16 +4119,16 @@ fn ugEvalBasicShapeComputedWithCtx(
                             std.mem.eql(u8, nu.unit, "turn"))) {
                             if (deg := ugEvalCssAngleDeg(uctx, tl)) {
                                 if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
-                                    out_w.append(uctx.alloc, std.fmt.allocPrint(uctx.alloc, "{s}deg", .{ugFmtFixed6(uctx.alloc, deg)}) catch tk) catch {};
+                                    out_w.push(std.fmt.allocPrint(uctx.alloc, "{s}deg", .{ugFmtFixed6(uctx.alloc, deg)}) catch tk) catch {};
                                     continue;
                                 }
                             }
                         }
                     }
                 }
-                out_w.append(uctx.alloc, ugShapeEvalTok(uctx, tk, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn)) catch {};
+                out_w.push(ugShapeEvalTok(uctx, tk, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn)) catch {};
             }
-            out_segs.append(uctx.alloc, std.mem.join(uctx.alloc, " ", out_w.items) catch "") catch {};
+            out_segs.push(std.mem.join(uctx.alloc, " ", out_w.items) catch "") catch {};
         }
 
         let start_seg: usize = 0;

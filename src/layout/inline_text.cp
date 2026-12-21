@@ -5,6 +5,7 @@
 import * as stylo from "cap:css/stylo";
 import * as parley from "parley";
 import { ParleyTextStyle } from "./style_bridge.cp";
+import { OwnedBytes } from "cap:col";
 
 // ============================================================================
 // Constants
@@ -64,34 +65,34 @@ fn it_decodeUtf8(bytes: []const u8, index: usize): Utf8Step {
     return Utf8Step{ code: REPLACE_CHAR, len: 1 };
 }
 
-fn it_appendUtf8(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, code: u32)! {
+fn it_appendUtf8(list: *OwnedBytes, code: u32)! {
     if (code < 0x80) {
-        list.append(allocator, @as(u8, @intCast(code)))?;
+        list.appendByte(@as(u8, @intCast(code)))?;
     } else if (code < 0x800) {
         const b0: u8 = @as(u8, @intCast(0xC0 | (code >> 6)));
         const b1: u8 = @as(u8, @intCast(0x80 | (code & 0x3F)));
-        list.append(allocator, b0)?;
-        list.append(allocator, b1)?;
+        list.appendByte(b0)?;
+        list.appendByte(b1)?;
     } else if (code < 0x10000) {
         const b0: u8 = @as(u8, @intCast(0xE0 | (code >> 12)));
         const b1: u8 = @as(u8, @intCast(0x80 | ((code >> 6) & 0x3F)));
         const b2: u8 = @as(u8, @intCast(0x80 | (code & 0x3F)));
-        list.append(allocator, b0)?;
-        list.append(allocator, b1)?;
-        list.append(allocator, b2)?;
+        list.appendByte(b0)?;
+        list.appendByte(b1)?;
+        list.appendByte(b2)?;
     } else if (code <= 0x10FFFF) {
         const b0: u8 = @as(u8, @intCast(0xF0 | (code >> 18)));
         const b1: u8 = @as(u8, @intCast(0x80 | ((code >> 12) & 0x3F)));
         const b2: u8 = @as(u8, @intCast(0x80 | ((code >> 6) & 0x3F)));
         const b3: u8 = @as(u8, @intCast(0x80 | (code & 0x3F)));
-        list.append(allocator, b0)?;
-        list.append(allocator, b1)?;
-        list.append(allocator, b2)?;
-        list.append(allocator, b3)?;
+        list.appendByte(b0)?;
+        list.appendByte(b1)?;
+        list.appendByte(b2)?;
+        list.appendByte(b3)?;
     } else {
-        list.append(allocator, 0xEF)?;
-        list.append(allocator, 0xBF)?;
-        list.append(allocator, 0xBD)?;
+        list.appendByte(0xEF)?;
+        list.appendByte(0xBF)?;
+        list.appendByte(0xBD)?;
     }
 }
 
@@ -391,12 +392,11 @@ pub fn normalizeWhitespace(
     ws: stylo.WhiteSpaceKind,
     transform: stylo.TextTransformKind,
 ): []u8! {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
     if (raw.len == 0) {
-        return out.toOwnedSlice(allocator)?;
+        return out.toOwnedSlice()?;
     }
-    out.ensureTotalCapacity(allocator, raw.len)?;
+    out.reserve(raw.len)?;
 
     const mode = TextWhiteSpaceCollapse.fromStylo(ws);
     const tt = TextTransformMode.fromStylo(transform);
@@ -430,19 +430,19 @@ pub fn normalizeWhitespace(
             .ForcedBreak => {
                 * = tf_state.transformCodepoint('\n', tt);
                 if (classified.preserve_pending && pending_space) {
-                    out.append(allocator, ' ')?;
+                    out.appendByte(' ')?;
                 }
                 pending_space = false;
-                out.append(allocator, '\n')?;
+                out.appendByte('\n')?;
                 at_line_start = true;
             },
             .Preserved => {
                 const mapped = tf_state.transformCodepoint(classified.codepoint, tt);
                 if (pending_space) {
-                    out.append(allocator, ' ')?;
+                    out.appendByte(' ')?;
                     pending_space = false;
                 }
-                it_appendUtf8(&out, allocator, mapped)?;
+                it_appendUtf8(&out, mapped)?;
                 at_line_start = false;
             },
         }
@@ -452,11 +452,11 @@ pub fn normalizeWhitespace(
         // In Collapse mode, trailing collapsible whitespace collapses to a single space
         // (matching inter-run whitespace preservation in inline formatting contexts).
         if (mode == .Collapse) {
-            out.append(allocator, ' ')?;
+            out.appendByte(' ')?;
         }
     }
 
-    return out.toOwnedSlice(allocator)?;
+    return out.toOwnedSlice()?;
 }
 
 // ============================================================================

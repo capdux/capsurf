@@ -119,10 +119,11 @@ struct JsUrlPatternData {
     const ptr = JS_GetOpaque(val, g_urlpattern_class_id);
     if (ptr != null) {
         const data = unsafe { @as(*JsUrlPatternData, @ptrCast(ptr.?)) };
+        // QuickJS GC finalizer releases opaque JsUrlPatternData and its owned string arena buffer.
         if (data.owned_buf.len > 0) {
-            std.heap.page_allocator.free(data.owned_buf);
+            unsafe { std.heap.page_allocator.free(data.owned_buf); }
         }
-        std.heap.page_allocator.destroy(data);
+        unsafe { std.heap.page_allocator.destroy(data); }
     }
 }
 
@@ -263,7 +264,8 @@ fn sliceFromTemp(t: TempCStr): string? {
     let empty_buf: [0]u8 = [];
     let owned_buf: []u8 = empty_buf[0..0];
     if (total_len > 0) {
-        owned_buf = std.heap.page_allocator.alloc(u8, total_len) catch {
+        // Backing string buffer owned by JsUrlPatternData; freed in qjs_urlpattern_finalizer.
+        owned_buf = unsafe { std.heap.page_allocator.alloc(u8, total_len) } catch {
             return webidlThrowTypeError(ctx, "Out of memory constructing URLPattern");
         };
     }
@@ -290,12 +292,13 @@ fn sliceFromTemp(t: TempCStr): string? {
     }
 
     if (compiled == null) {
-        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
+        if (owned_buf.len > 0) unsafe { std.heap.page_allocator.free(owned_buf); }
         return webidlThrowTypeError(ctx, "Failed to construct 'URLPattern': Invalid URLPattern.");
     }
 
-    let data = std.heap.page_allocator.create(JsUrlPatternData) catch {
-        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
+    // QuickJS opaque state object; released in qjs_urlpattern_finalizer.
+    let data = unsafe { std.heap.page_allocator.create(JsUrlPatternData) } catch {
+        if (owned_buf.len > 0) unsafe { std.heap.page_allocator.free(owned_buf); }
         return webidlThrowTypeError(ctx, "Out of memory constructing URLPattern");
     };
     data.* = JsUrlPatternData{
@@ -305,8 +308,8 @@ fn sliceFromTemp(t: TempCStr): string? {
 
     const obj = JS_NewObjectClass(ctx, @intCast(g_urlpattern_class_id));
     if (jsIsException(obj)) {
-        if (owned_buf.len > 0) std.heap.page_allocator.free(owned_buf);
-        std.heap.page_allocator.destroy(data);
+        if (owned_buf.len > 0) unsafe { std.heap.page_allocator.free(owned_buf); }
+        unsafe { std.heap.page_allocator.destroy(data); }
         return obj;
     }
     const proto = JS_GetPropertyStr(ctx, new_target, "prototype");
@@ -347,11 +350,12 @@ fn jsNewCanonicalPatternString(ctx: *JSContext, raw: []const u8): JSValue {
     let stack_buf: [512]u8 = [0; 512];
     let heap_buf: []u8 = [];
     defer {
-        if (heap_buf.len > 0) std.heap.page_allocator.free(heap_buf);
+        if (heap_buf.len > 0) unsafe { std.heap.page_allocator.free(heap_buf); }
     }
     let out: []u8 = stack_buf[0..stack_buf.len];
     if (raw.len > stack_buf.len) {
-        heap_buf = std.heap.page_allocator.alloc(u8, raw.len) catch {
+        // Function-scoped fallback scratch buffer when pattern exceeds 512 bytes.
+        heap_buf = unsafe { std.heap.page_allocator.alloc(u8, raw.len) } catch {
             return jsNewString(ctx, raw);
         };
         out = heap_buf;
@@ -445,11 +449,12 @@ fn setPropertySlice(ctx: *JSContext, obj: JSValue, name: []const u8, val: JSValu
         unsafe { * = JS_SetPropertyStr(ctx, obj, @ptrCast(&stack_buf[0]), val); }
         return;
     }
-    let heap_buf = std.heap.page_allocator.alloc(u8, name.len + 1) catch {
+    // Function-scoped NUL-terminated key buffer when property name exceeds 255 bytes.
+    let heap_buf = unsafe { std.heap.page_allocator.alloc(u8, name.len + 1) } catch {
         JS_FreeValue(ctx, val);
         return;
     };
-    defer std.heap.page_allocator.free(heap_buf);
+    defer unsafe { std.heap.page_allocator.free(heap_buf); }
     @memcpy(heap_buf[0..name.len], name);
     heap_buf[name.len] = 0;
     unsafe { * = JS_SetPropertyStr(ctx, obj, @ptrCast(heap_buf.ptr), val); }
@@ -697,11 +702,11 @@ fn registerUrlPatternClass(ctx: *JSContext, global_obj: JSValue) {
         const essence = du.essence();
         let stack_decode: [8192]u8 = [0; 8192];
         let heap_decode: ([]u8)? = null;
-        defer if (heap_decode != null) std.heap.page_allocator.free(heap_decode.?);
+        defer if (heap_decode != null) unsafe { std.heap.page_allocator.free(heap_decode.?); }
 
         let decode_buf: []u8 = stack_decode[0..];
         if (du.data.len > stack_decode.len) {
-            const alloc_buf = std.heap.page_allocator.alloc(u8, du.data.len + 16) catch return jsNull();
+            const alloc_buf = unsafe { std.heap.page_allocator.alloc(u8, du.data.len + 16) } catch return jsNull();
             heap_decode = alloc_buf;
             decode_buf = alloc_buf;
         }
@@ -715,8 +720,8 @@ fn registerUrlPatternClass(ctx: *JSContext, global_obj: JSValue) {
                 @memcpy(stack_out[essence.len + 1 .. total_len], decoded);
                 return jsNewString(ctx, stack_out[0..total_len]);
             }
-            let heap_out = std.heap.page_allocator.alloc(u8, total_len) catch return jsNull();
-            defer std.heap.page_allocator.free(heap_out);
+            let heap_out = unsafe { std.heap.page_allocator.alloc(u8, total_len) } catch return jsNull();
+            defer unsafe { std.heap.page_allocator.free(heap_out); }
             @memcpy(heap_out[0..essence.len], essence);
             heap_out[essence.len] = '|';
             @memcpy(heap_out[essence.len + 1 .. total_len], decoded);
@@ -925,11 +930,11 @@ fn nwaIsSafeDbName(name: []const u8): bool {
 
     const key = IDBKey.stringRef(k_slice);
     const encoded = key.encodeOrdered(alloc) catch return jsNull();
-    defer alloc.free(encoded);
+    defer unsafe { alloc.free(encoded); }
 
     const hex_chars: []const u8 = "0123456789abcdef";
-    let hex_buf = alloc.alloc(u8, encoded.len * 2) catch return jsNull();
-    defer alloc.free(hex_buf);
+    let hex_buf = unsafe { alloc.alloc(u8, encoded.len * 2) } catch return jsNull();
+    defer unsafe { alloc.free(hex_buf); }
 
     let i: usize = 0;
     while (i < encoded.len) : (i += 1) {
@@ -1046,7 +1051,7 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     const opt_bytes = store.get(alloc, IDBKey.stringRef(key_slice)) catch return jsNull();
     tx.commit() catch {};
     if (bytes := opt_bytes) {
-        defer alloc.free(bytes);
+        defer unsafe { alloc.free(bytes); }
         return jsNewString(ctx, bytes);
     }
     return jsNull();
@@ -1098,8 +1103,8 @@ fn nwaIsSafeDbName(name: []const u8): bool {
 
     const alloc = std.heap.c_allocator;
     const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64) catch return jsNull();
-    const raw = alloc.alloc(u8, dec_len) catch return jsNull();
-    defer alloc.free(raw);
+    const raw = unsafe { alloc.alloc(u8, dec_len) } catch return jsNull();
+    defer unsafe { alloc.free(raw); }
     std.base64.standard.Decoder.decode(raw, b64) catch return jsNull();
 
     let out_buf: [128]u8 = [0; 128];
@@ -1172,8 +1177,8 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     const algo = unsafe { algo_ptr.?[0..algo_len] };
 
     const alloc = std.heap.c_allocator;
-    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(raw);
+    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(raw); }
 
     if (std.ascii.eqlIgnoreCase(algo, "SHA-256")) {
         let h: [32]u8 = [0; 32];
@@ -1205,10 +1210,10 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     const algo = unsafe { algo_ptr.?[0..algo_len] };
 
     const alloc = std.heap.c_allocator;
-    const key_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(key_bytes);
-    const data_bytes = webidlExtractBytes(ctx, unsafe { argv[2] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(data_bytes);
+    const key_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(key_bytes); }
+    const data_bytes = webidlExtractBytes(ctx, unsafe { argv[2] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(data_bytes); }
 
     if (std.ascii.eqlIgnoreCase(algo, "SHA-256")) {
         let h: [32]u8 = [0; 32];
@@ -1226,10 +1231,10 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     * = this_val;
     if (argc < 4) return jsNull();
     const alloc = std.heap.c_allocator;
-    const pass_bytes = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(pass_bytes);
-    const salt_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(salt_bytes);
+    const pass_bytes = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(pass_bytes); }
+    const salt_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(salt_bytes); }
 
     let iters: i32 = 1;
     let byte_len: i32 = 32;
@@ -1239,7 +1244,7 @@ fn nwaIsSafeDbName(name: []const u8): bool {
         return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(pass_bytes.ptr), 0) };
     }
     const derived = pbkdf2Raw(pass_bytes, salt_bytes, @intCast(iters), @intCast(byte_len));
-    defer std.heap.page_allocator.free(derived);
+    defer unsafe { std.heap.page_allocator.free(derived); }
     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(derived.ptr), derived.len) };
 }
 
@@ -1261,7 +1266,7 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
     const raw = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     return jsNewString(ctx, raw);
 }
 
@@ -1270,10 +1275,10 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
     const raw = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     const enc_len = std.base64.standard.Encoder.calcSize(raw.len);
-    const out = alloc.alloc(u8, enc_len) catch return jsNewString(ctx, "");
-    defer alloc.free(out);
+    const out = unsafe { alloc.alloc(u8, enc_len) } catch return jsNewString(ctx, "");
+    defer unsafe { alloc.free(out); }
     const enc = std.base64.standard.Encoder.encode(out, raw);
     return jsNewString(ctx, enc);
 }
@@ -1292,11 +1297,11 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     }
 
     const alloc = std.heap.c_allocator;
-    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
-    defer alloc.free(raw);
+    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (unsafe { alloc.alloc(u8, 0) } catch return jsNull());
+    defer unsafe { alloc.free(raw); }
 
-    let out_buf = alloc.alloc(u8, raw.len * 3 + 4) catch return jsNull();
-    defer alloc.free(out_buf);
+    let out_buf = unsafe { alloc.alloc(u8, raw.len * 3 + 4) } catch return jsNull();
+    defer unsafe { alloc.free(out_buf); }
     let pos: usize = 0;
     let i: usize = 0;
     while (i < raw.len) : (i += 1) {

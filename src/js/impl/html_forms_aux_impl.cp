@@ -77,7 +77,7 @@ struct FormsAuxState {
         JS_FreeValueRT(rt, st.labels_cache);
         JS_FreeValueRT(rt, st.wm_get);
         JS_FreeValueRT(rt, st.wm_set);
-        std.heap.c_allocator.destroy(st);
+        unsafe { std.heap.c_allocator.destroy(st); } // Managed by QuickJS opaque class finalizer
     }
 }
 
@@ -1049,7 +1049,7 @@ pub fn registerHtmlFormsAux(ctx: *JSContext, global: JSValue) {
     const wm_ctor = JS_GetPropertyStr(ctx, global, "WeakMap");
     const wm_proto = JS_GetPropertyStr(ctx, wm_ctor, "prototype");
     let dummy: [1]JSValue = [jsUndefined()];
-    let st = std.heap.c_allocator.create(FormsAuxState) catch null;
+    let st = unsafe { std.heap.c_allocator.create(FormsAuxState) } catch null; // Lifetime owned by QuickJS opaque class finalizer
     if (sp := st) {
         sp.* = FormsAuxState{
             labels_cache: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),

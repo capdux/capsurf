@@ -4,6 +4,8 @@
 // calculation, ETag / Last-Modified conditional revalidation, Vary wildcard
 // rejection, 304 Not Modified refresh, and bounded byte-budget LRU eviction.
 
+import { ManagedVec, OwnedBytes } from "cap:col";
+
 pub const DEFAULT_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Parsed RFC 9111 Cache-Control directives.
@@ -228,7 +230,7 @@ pub fn isVaryWildcard(vary_header: []const u8): bool {
 pub struct HttpCache {
     allocator: std.mem.Allocator = std.heap.page_allocator,
     max_bytes: usize = DEFAULT_CACHE_MAX_BYTES,
-    entries: std.ArrayListUnmanaged(CacheEntry) = std.ArrayListUnmanaged(CacheEntry).empty,
+    entries: ManagedVec<CacheEntry>,
     total_bytes: usize = 0,
     lru_seq: u64 = 0,
 
@@ -236,7 +238,7 @@ pub struct HttpCache {
         return HttpCache{
             allocator: allocator,
             max_bytes: max_bytes,
-            entries: std.ArrayListUnmanaged(CacheEntry).empty,
+            entries: ManagedVec<CacheEntry>.init(allocator),
             total_bytes: 0,
             lru_seq: 0,
         };
@@ -244,7 +246,7 @@ pub struct HttpCache {
 
     fn deinit(*_) {
         _.clear();
-        _.entries.deinit(_.allocator);
+        _.entries.deinit();
     }
 
     fn entryCount(): usize {
@@ -367,7 +369,7 @@ pub struct HttpCache {
             entry_bytes: needed,
         };
 
-        _.entries.append(_.allocator, entry) catch {
+        _.entries.push(entry) catch {
             _.freeEntrySlices(entry);
             return false;
         };
@@ -460,7 +462,7 @@ pub struct HttpCache {
     }
 
     fn removeAt(*_, idx: usize) {
-        const removed = _.entries.swapRemove(idx);
+        const removed = _.entries.swapRemove(idx).?;
         if (_.total_bytes >= removed.entry_bytes) {
             _.total_bytes -= removed.entry_bytes;
         } else {
@@ -524,14 +526,30 @@ fn hcEntryByteSize(
 
 fn hcDupeSlice(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
     if (s.len == 0) return "";
-    const buf = allocator.dupe(u8, s)?;
+    // Heap-owned string slice stored inside cache entries and released in freeEntry/deinit.
+    const buf = unsafe { allocator.dupe(u8, s) }?;
     return buf;
 }
 
 fn hcFreeSlice(allocator: std.mem.Allocator, s: []const u8) {
     if (s.len > 0) {
-        allocator.free(s);
+        unsafe { allocator.free(s); }
     }
+}
+
+fn hcDupeMut(allocator: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) return "";
+    return unsafe { allocator.dupe(u8, s) } catch "";
+}
+
+fn hcFreeMut(allocator: std.mem.Allocator, s: []const u8) {
+    if (s.len > 0) {
+        unsafe { allocator.free(s); }
+    }
+}
+
+fn hcAllocMut(allocator: std.mem.Allocator, n: usize): ([]u8)? {
+    return unsafe { allocator.alloc(u8, n) } catch null;
 }
 
 /// Parses an RFC 9111 delta-seconds directive value (token or quoted-string).
@@ -976,7 +994,7 @@ fn hcCollectFilteredQuery(
     alloc: std.mem.Allocator,
     query: []const u8,
     rule: NoVarySearchRule,
-    out: *std.ArrayListUnmanaged([]const u8),
+    out: *ManagedVec<[]const u8>,
 ) {
     if (query.len == 0) return;
     let it = std.mem.splitScalar(u8, query, '&');
@@ -990,7 +1008,7 @@ fn hcCollectFilteredQuery(
             keep = !hcSliceListContains(rule.params_list[0..rule.params_len], k);
         }
         if (keep) {
-            out.append(alloc, pair) catch {};
+            out.push(pair) catch {};
         }
     }
 }
@@ -1017,10 +1035,10 @@ pub fn urlsMatchNoVarySearch(alloc: std.mem.Allocator, stored_url: []const u8, r
     const p2 = hcSplitUrlBaseQuery(req_url);
     if (!std.mem.eql(u8, p1[0], p2[0])) return false;
 
-    let q1 = std.ArrayListUnmanaged([]const u8).empty;
-    defer q1.deinit(alloc);
-    let q2 = std.ArrayListUnmanaged([]const u8).empty;
-    defer q2.deinit(alloc);
+    let q1 = ManagedVec<[]const u8>.init(alloc);
+    defer q1.deinit();
+    let q2 = ManagedVec<[]const u8>.init(alloc);
+    defer q2.deinit();
 
     hcCollectFilteredQuery(alloc, p1[1], rule, &q1);
     hcCollectFilteredQuery(alloc, p2[1], rule, &q2);
@@ -1039,73 +1057,73 @@ pub fn urlsMatchNoVarySearch(alloc: std.mem.Allocator, stored_url: []const u8, r
 
 // --- JSON headers object parser / serializer for RichHttpCache ---
 
-fn hcParseHeadersJson(alloc: std.mem.Allocator, json_str: []const u8, out: *std.ArrayListUnmanaged(RichHeaderKV)) {
+fn hcParseHeadersJson(alloc: std.mem.Allocator, json_str: []const u8, out: *ManagedVec<RichHeaderKV>) {
     let pos: usize = 0;
     while (pos < json_str.len) {
         while (pos < json_str.len && json_str[pos] != '"') : (pos += 1) {}
         if (pos >= json_str.len) break;
         pos += 1;
-        let kbuf = std.ArrayListUnmanaged(u8).empty;
+        let kbuf = OwnedBytes.init(alloc);
         while (pos < json_str.len && json_str[pos] != '"') {
             if (json_str[pos] == '\\' && pos + 1 < json_str.len) {
                 pos += 1;
-                kbuf.append(alloc, json_str[pos]) catch {};
+                kbuf.appendByte(json_str[pos]) catch {};
                 pos += 1;
             } else {
-                kbuf.append(alloc, std.ascii.toLower(json_str[pos])) catch {};
+                kbuf.appendByte(std.ascii.toLower(json_str[pos])) catch {};
                 pos += 1;
             }
         }
         if (pos < json_str.len) pos += 1;
         while (pos < json_str.len && (json_str[pos] == ' ' || json_str[pos] == '\t' || json_str[pos] == ':')) : (pos += 1) {}
         if (pos >= json_str.len || json_str[pos] != '"') {
-            kbuf.deinit(alloc);
+            kbuf.deinit();
             break;
         }
         pos += 1;
-        let vbuf = std.ArrayListUnmanaged(u8).empty;
+        let vbuf = OwnedBytes.init(alloc);
         while (pos < json_str.len && json_str[pos] != '"') {
             if (json_str[pos] == '\\' && pos + 1 < json_str.len) {
                 pos += 1;
                 const esc = json_str[pos];
                 if (esc == 'n') {
-                    vbuf.append(alloc, '\n') catch {};
+                    vbuf.appendByte('\n') catch {};
                 } else if (esc == 'r') {
-                    vbuf.append(alloc, '\r') catch {};
+                    vbuf.appendByte('\r') catch {};
                 } else if (esc == 't') {
-                    vbuf.append(alloc, '\t') catch {};
+                    vbuf.appendByte('\t') catch {};
                 } else if (esc == 'u' && pos + 4 < json_str.len) {
                     const hex_s = json_str[pos + 1 .. pos + 5];
                     const cp = std.fmt.parseInt(u16, hex_s, 16) catch 0;
                     if (cp < 256) {
-                        vbuf.append(alloc, @as(u8, @intCast(cp))) catch {};
+                        vbuf.appendByte(@as(u8, @intCast(cp))) catch {};
                     }
                     pos += 4;
                 } else {
-                    vbuf.append(alloc, esc) catch {};
+                    vbuf.appendByte(esc) catch {};
                 }
                 pos += 1;
             } else {
-                vbuf.append(alloc, json_str[pos]) catch {};
+                vbuf.appendByte(json_str[pos]) catch {};
                 pos += 1;
             }
         }
         if (pos < json_str.len) pos += 1;
-        const k_slice = kbuf.toOwnedSlice(alloc) catch "";
-        const v_slice = vbuf.toOwnedSlice(alloc) catch "";
-        out.append(alloc, RichHeaderKV{ name: k_slice, value: v_slice }) catch {
-            if (k_slice.len > 0) alloc.free(k_slice);
-            if (v_slice.len > 0) alloc.free(v_slice);
+        const k_slice = kbuf.toOwnedSlice() catch "";
+        const v_slice = vbuf.toOwnedSlice() catch "";
+        out.push(RichHeaderKV{ name: k_slice, value: v_slice }) catch {
+            hcFreeMut(alloc, k_slice);
+            hcFreeMut(alloc, v_slice);
         };
     }
 }
 
-fn hcFreeHeaderKVList(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(RichHeaderKV)) {
+fn hcFreeHeaderKVList(alloc: std.mem.Allocator, list: *ManagedVec<RichHeaderKV>) {
     for (kv of list.items) {
-        if (kv.name.len > 0) alloc.free(kv.name);
-        if (kv.value.len > 0) alloc.free(kv.value);
+        hcFreeMut(alloc, kv.name);
+        hcFreeMut(alloc, kv.value);
     }
-    list.deinit(alloc);
+    list.deinit();
 }
 
 fn hcFindHeaderKV(items: []const RichHeaderKV, name: []const u8): ([]const u8)? {
@@ -1124,75 +1142,75 @@ fn hcParseHasCredentials(req_hdrs: []const RichHeaderKV): bool {
     return true;
 }
 
-fn hcSetHeaderKV(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(RichHeaderKV), name: []const u8, value: []const u8) {
+fn hcSetHeaderKV(alloc: std.mem.Allocator, list: *ManagedVec<RichHeaderKV>, name: []const u8, value: []const u8) {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
         if (std.ascii.eqlIgnoreCase(list.items[i].name, name)) {
-            const new_v = alloc.dupe(u8, value) catch return;
-            if (list.items[i].value.len > 0) alloc.free(list.items[i].value);
+            const new_v = unsafe { alloc.dupe(u8, value) } catch return;
+            hcFreeMut(alloc, list.items[i].value);
             list.items[i].value = new_v;
             return;
         }
     }
-    let lower_n = alloc.alloc(u8, name.len) catch return;
+    let lower_n = hcAllocMut(alloc, name.len) orelse return;
     let j: usize = 0;
     while (j < name.len) : (j += 1) lower_n[j] = std.ascii.toLower(name[j]);
-    const new_v = alloc.dupe(u8, value) catch {
-        alloc.free(lower_n);
+    const new_v = unsafe { alloc.dupe(u8, value) } catch {
+        hcFreeMut(alloc, lower_n);
         return;
     };
-    list.append(alloc, RichHeaderKV{ name: lower_n, value: new_v }) catch {
-        alloc.free(lower_n);
-        alloc.free(new_v);
+    list.push(RichHeaderKV{ name: lower_n, value: new_v }) catch {
+        hcFreeMut(alloc, lower_n);
+        hcFreeMut(alloc, new_v);
     };
 }
 
 fn hcSerializeHeadersInnerJson(alloc: std.mem.Allocator, items: []const RichHeaderKV): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     const hex = "0123456789abcdef";
     let first = true;
     for (kv of items) {
-        if (!first) out.append(alloc, ',') catch {};
+        if (!first) out.appendByte(',') catch {};
         first = false;
-        out.append(alloc, '"') catch {};
+        out.appendByte('"') catch {};
         for (c of kv.name) {
             if (c == '"' || c == '\\') {
-                out.append(alloc, '\\') catch {};
-                out.append(alloc, c) catch {};
+                out.appendByte('\\') catch {};
+                out.appendByte(c) catch {};
             } else {
-                out.append(alloc, std.ascii.toLower(c)) catch {};
+                out.appendByte(std.ascii.toLower(c)) catch {};
             }
         }
-        out.appendSlice(alloc, "\":\"") catch {};
+        out.appendSlice("\":\"") catch {};
         for (c of kv.value) {
             if (c == '"' || c == '\\') {
-                out.append(alloc, '\\') catch {};
-                out.append(alloc, c) catch {};
+                out.appendByte('\\') catch {};
+                out.appendByte(c) catch {};
             } else if (c == '\n') {
-                out.appendSlice(alloc, "\\n") catch {};
+                out.appendSlice("\\n") catch {};
             } else if (c == '\r') {
-                out.appendSlice(alloc, "\\r") catch {};
+                out.appendSlice("\\r") catch {};
             } else if (c == '\t') {
-                out.appendSlice(alloc, "\\t") catch {};
+                out.appendSlice("\\t") catch {};
             } else if (c < 0x20 || c >= 0x80) {
-                out.appendSlice(alloc, "\\u00") catch {};
-                out.append(alloc, hex[(c >> 4) & 0x0f]) catch {};
-                out.append(alloc, hex[c & 0x0f]) catch {};
+                out.appendSlice("\\u00") catch {};
+                out.appendByte(hex[(c >> 4) & 0x0f]) catch {};
+                out.appendByte(hex[c & 0x0f]) catch {};
             } else {
-                out.append(alloc, c) catch {};
+                out.appendByte(c) catch {};
             }
         }
-        out.append(alloc, '"') catch {};
+        out.appendByte('"') catch {};
     }
-    return out.toOwnedSlice(alloc) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 pub struct RichCacheEntry {
     url: []u8 = "",
     status: u16 = 200,
     status_text: []u8 = "",
-    headers: std.ArrayListUnmanaged(RichHeaderKV) = std.ArrayListUnmanaged(RichHeaderKV).empty,
-    req_headers: std.ArrayListUnmanaged(RichHeaderKV) = std.ArrayListUnmanaged(RichHeaderKV).empty,
+    headers: ManagedVec<RichHeaderKV>,
+    req_headers: ManagedVec<RichHeaderKV>,
     body: []u8 = "",
     etag: []u8 = "",
     last_modified: []u8 = "",
@@ -1261,11 +1279,11 @@ pub struct RichLookupOutcome {
     next_range_start: usize = 0,
 
     fn deinit(*_, alloc: std.mem.Allocator) {
-        if (_.status_text.len > 0) alloc.free(_.status_text);
-        if (_.headers_inner_json.len > 0) alloc.free(_.headers_inner_json);
-        if (_.body.len > 0) alloc.free(_.body);
-        if (_.if_none_match.len > 0) alloc.free(_.if_none_match);
-        if (_.if_modified_since.len > 0) alloc.free(_.if_modified_since);
+        hcFreeMut(alloc, _.status_text);
+        hcFreeMut(alloc, _.headers_inner_json);
+        hcFreeMut(alloc, _.body);
+        hcFreeMut(alloc, _.if_none_match);
+        hcFreeMut(alloc, _.if_modified_since);
         _.status_text = "";
         _.headers_inner_json = "";
         _.body = "";
@@ -1327,7 +1345,7 @@ fn hcComputeFreshness(
 }
 
 fn hcConcat3(allocator: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u8): ([]const u8)? {
-    const buf = allocator.alloc(u8, a.len + b.len + c.len) catch return null;
+    const buf = hcAllocMut(allocator, a.len + b.len + c.len) orelse return null;
     if (a.len > 0) @memcpy(buf[0..a.len], a);
     if (b.len > 0) @memcpy(buf[a.len .. a.len + b.len], b);
     if (c.len > 0) @memcpy(buf[a.len + b.len ..], c);
@@ -1362,20 +1380,20 @@ fn hcResolveRelativeUrl(allocator: std.mem.Allocator, base_url: []const u8, ref_
     const base_no_frag = hcStripFragment(base_url);
 
     if (ref_url.len == 0 || ref_url[0] == '#') {
-        return allocator.dupe(u8, base_no_frag) catch null;
+        return unsafe { allocator.dupe(u8, base_no_frag) } catch null;
     }
 
     // Check for scheme:// (absolute URL)
     if (sep := std.mem.indexOf(u8, ref_url, "://")) {
         const prefix = ref_url[0..sep];
         if (prefix.len > 0 && std.mem.indexOfAny(u8, prefix, "/?#") == null) {
-            return allocator.dupe(u8, hcStripFragment(ref_url)) catch null;
+            return unsafe { allocator.dupe(u8, hcStripFragment(ref_url)) } catch null;
         }
     }
 
     const ref_no_frag = hcStripFragment(ref_url);
     if (ref_no_frag.len == 0) {
-        return allocator.dupe(u8, base_no_frag) catch null;
+        return unsafe { allocator.dupe(u8, base_no_frag) } catch null;
     }
 
     // Protocol-relative //host/path
@@ -1419,12 +1437,12 @@ fn hcResolveRelativeUrl(allocator: std.mem.Allocator, base_url: []const u8, ref_
 
 pub struct RichHttpCache {
     allocator: std.mem.Allocator = std.heap.c_allocator,
-    entries: std.ArrayListUnmanaged(RichCacheEntry) = std.ArrayListUnmanaged(RichCacheEntry).empty,
+    entries: ManagedVec<RichCacheEntry>,
 
     static fn init(allocator: std.mem.Allocator): RichHttpCache {
         return RichHttpCache{
             allocator: allocator,
-            entries: std.ArrayListUnmanaged(RichCacheEntry).empty,
+            entries: ManagedVec<RichCacheEntry>.init(allocator),
         };
     }
 
@@ -1437,26 +1455,26 @@ pub struct RichHttpCache {
 
     fn deinit(*_) {
         _.clear();
-        _.entries.deinit(_.allocator);
+        _.entries.deinit();
     }
 
     fn freeEntry(*_, e: *RichCacheEntry) {
-        if (e.url.len > 0) _.allocator.free(e.url);
-        if (e.status_text.len > 0) _.allocator.free(e.status_text);
+        hcFreeMut(_.allocator, e.url);
+        hcFreeMut(_.allocator, e.status_text);
         hcFreeHeaderKVList(_.allocator, &e.headers);
         hcFreeHeaderKVList(_.allocator, &e.req_headers);
-        if (e.body.len > 0) _.allocator.free(e.body);
-        if (e.etag.len > 0) _.allocator.free(e.etag);
-        if (e.last_modified.len > 0) _.allocator.free(e.last_modified);
-        if (e.vary.len > 0) _.allocator.free(e.vary);
-        if (e.no_vary_search.len > 0) _.allocator.free(e.no_vary_search);
+        hcFreeMut(_.allocator, e.body);
+        hcFreeMut(_.allocator, e.etag);
+        hcFreeMut(_.allocator, e.last_modified);
+        hcFreeMut(_.allocator, e.vary);
+        hcFreeMut(_.allocator, e.no_vary_search);
     }
 
     fn invalidateUrl(*_, target_url: []const u8) {
         let i: usize = 0;
         while (i < _.entries.items.len) {
             if (std.mem.eql(u8, _.entries.items[i].url, target_url)) {
-                let removed = _.entries.orderedRemove(i);
+                let removed = _.entries.orderedRemove(i).?;
                 _.freeEntry(&removed);
             } else {
                 i += 1;
@@ -1469,13 +1487,13 @@ pub struct RichHttpCache {
         if (status < 200 || status >= 400) return;
         _.invalidateUrl(req_url);
 
-        let hdrs = std.ArrayListUnmanaged(RichHeaderKV).empty;
+        let hdrs = ManagedVec<RichHeaderKV>.init(_.allocator);
         defer hcFreeHeaderKVList(_.allocator, &hdrs);
         hcParseHeadersJson(_.allocator, resp_headers_json, &hdrs);
 
         if (loc := hcFindHeaderKV(hdrs.items, "location")) {
             if (resolved := hcResolveRelativeUrl(_.allocator, req_url, loc)) {
-                defer _.allocator.free(resolved);
+                defer hcFreeSlice(_.allocator, resolved);
                 if (hcSameOrigin(req_url, resolved)) {
                     _.invalidateUrl(resolved);
                 }
@@ -1483,7 +1501,7 @@ pub struct RichHttpCache {
         }
         if (cloc := hcFindHeaderKV(hdrs.items, "content-location")) {
             if (resolved := hcResolveRelativeUrl(_.allocator, req_url, cloc)) {
-                defer _.allocator.free(resolved);
+                defer hcFreeSlice(_.allocator, resolved);
                 if (hcSameOrigin(req_url, resolved)) {
                     _.invalidateUrl(resolved);
                 }
@@ -1497,7 +1515,7 @@ pub struct RichHttpCache {
             return out;
         }
 
-        let req_hdrs = std.ArrayListUnmanaged(RichHeaderKV).empty;
+        let req_hdrs = ManagedVec<RichHeaderKV>.init(_.allocator);
         defer hcFreeHeaderKVList(_.allocator, &req_hdrs);
         hcParseHeadersJson(_.allocator, req_headers_json, &req_hdrs);
 
@@ -1531,7 +1549,7 @@ pub struct RichHttpCache {
             if (req_cc.only_if_cached) {
                 out.kind = RichLookupKind.only_if_cached_504;
                 out.status = 504;
-                out.status_text = _.allocator.dupe(u8, "Gateway Timeout") catch "";
+                out.status_text = hcDupeMut(_.allocator, "Gateway Timeout");
             }
             return out;
         }
@@ -1597,9 +1615,9 @@ pub struct RichHttpCache {
                         out.kind = RichLookupKind.fresh;
                         out.entry_idx = ei;
                         out.status = 206;
-                        out.status_text = _.allocator.dupe(u8, "Partial Content") catch "";
+                        out.status_text = hcDupeMut(_.allocator, "Partial Content");
                         out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
-                        out.body = _.allocator.dupe(u8, entry.body) catch "";
+                        out.body = hcDupeMut(_.allocator, entry.body);
                         return out;
                     }
                     if (req_s >= entry.range_start && req_e <= entry.range_end && req_s <= req_e) {
@@ -1608,9 +1626,9 @@ pub struct RichHttpCache {
                             out.kind = RichLookupKind.fresh;
                             out.entry_idx = ei;
                             out.status = 206;
-                            out.status_text = _.allocator.dupe(u8, "Partial Content") catch "";
+                            out.status_text = hcDupeMut(_.allocator, "Partial Content");
                             out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
-                            out.body = _.allocator.dupe(u8, entry.body[start_idx..entry.body.len]) catch "";
+                            out.body = hcDupeMut(_.allocator, entry.body[start_idx..entry.body.len]);
                             return out;
                         }
                         const off_s = req_s - entry.range_start;
@@ -1620,9 +1638,9 @@ pub struct RichHttpCache {
                             out.kind = RichLookupKind.fresh;
                             out.entry_idx = ei;
                             out.status = 206;
-                            out.status_text = _.allocator.dupe(u8, "Partial Content") catch "";
+                            out.status_text = hcDupeMut(_.allocator, "Partial Content");
                             out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
-                            out.body = _.allocator.dupe(u8, entry.body[off_s..actual_end]) catch "";
+                            out.body = hcDupeMut(_.allocator, entry.body[off_s..actual_end]);
                             return out;
                         }
                     }
@@ -1647,9 +1665,9 @@ pub struct RichHttpCache {
                         out.kind = RichLookupKind.fresh;
                         out.entry_idx = ei;
                         out.status = 206;
-                        out.status_text = _.allocator.dupe(u8, "Partial Content") catch "";
+                        out.status_text = hcDupeMut(_.allocator, "Partial Content");
                         out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
-                        out.body = _.allocator.dupe(u8, entry.body[req_s .. req_e + 1]) catch "";
+                        out.body = hcDupeMut(_.allocator, entry.body[req_s .. req_e + 1]);
                         return out;
                     }
                     return out;
@@ -1670,9 +1688,9 @@ pub struct RichHttpCache {
             out.kind = RichLookupKind.fresh;
             out.entry_idx = ei;
             out.status = entry.status;
-            out.status_text = _.allocator.dupe(u8, entry.status_text) catch "";
+            out.status_text = hcDupeMut(_.allocator, entry.status_text);
             out.headers_inner_json = hcSerializeHeadersInnerJson(_.allocator, entry.headers.items);
-            out.body = if (std.ascii.eqlIgnoreCase(method, "HEAD")) "" else (_.allocator.dupe(u8, entry.body) catch "");
+            out.body = if (std.ascii.eqlIgnoreCase(method, "HEAD")) "" else hcDupeMut(_.allocator, entry.body);
             return out;
         }
 
@@ -1680,7 +1698,7 @@ pub struct RichHttpCache {
         if (req_cc.only_if_cached) {
             out.kind = RichLookupKind.only_if_cached_504;
             out.status = 504;
-            out.status_text = _.allocator.dupe(u8, "Gateway Timeout") catch "";
+            out.status_text = hcDupeMut(_.allocator, "Gateway Timeout");
             return out;
         }
 
@@ -1688,8 +1706,8 @@ pub struct RichHttpCache {
         if (entry.etag.len > 0 || entry.last_modified.len > 0) {
             out.kind = RichLookupKind.stale_validate;
             out.entry_idx = ei;
-            if (entry.etag.len > 0) out.if_none_match = _.allocator.dupe(u8, entry.etag) catch "";
-            if (entry.last_modified.len > 0) out.if_modified_since = _.allocator.dupe(u8, entry.last_modified) catch "";
+            if (entry.etag.len > 0) out.if_none_match = hcDupeMut(_.allocator, entry.etag);
+            if (entry.last_modified.len > 0) out.if_modified_since = hcDupeMut(_.allocator, entry.last_modified);
         }
         return out;
     }
@@ -1703,7 +1721,7 @@ pub struct RichHttpCache {
         if (entry_idx >= _.entries.items.len) return null;
         let e = &_.entries.items[entry_idx];
 
-        let new_hdrs = std.ArrayListUnmanaged(RichHeaderKV).empty;
+        let new_hdrs = ManagedVec<RichHeaderKV>.init(_.allocator);
         defer hcFreeHeaderKVList(_.allocator, &new_hdrs);
         hcParseHeadersJson(_.allocator, resp_headers_json, &new_hdrs);
 
@@ -1714,20 +1732,20 @@ pub struct RichHttpCache {
 
         // Refresh validators and freshness metadata
         if (et := hcFindHeaderKV(new_hdrs.items, "etag")) {
-            if (e.etag.len > 0) _.allocator.free(e.etag);
-            e.etag = _.allocator.dupe(u8, et) catch "";
+            hcFreeMut(_.allocator, e.etag);
+            e.etag = hcDupeMut(_.allocator, et);
         }
         if (lm := hcFindHeaderKV(new_hdrs.items, "last-modified")) {
-            if (e.last_modified.len > 0) _.allocator.free(e.last_modified);
-            e.last_modified = _.allocator.dupe(u8, lm) catch "";
+            hcFreeMut(_.allocator, e.last_modified);
+            e.last_modified = hcDupeMut(_.allocator, lm);
         }
         if (v := hcFindHeaderKV(new_hdrs.items, "vary")) {
-            if (e.vary.len > 0) _.allocator.free(e.vary);
-            e.vary = _.allocator.dupe(u8, v) catch "";
+            hcFreeMut(_.allocator, e.vary);
+            e.vary = hcDupeMut(_.allocator, v);
         }
         if (nvs := hcFindHeaderKV(new_hdrs.items, "no-vary-search")) {
-            if (e.no_vary_search.len > 0) _.allocator.free(e.no_vary_search);
-            e.no_vary_search = _.allocator.dupe(u8, nvs) catch "";
+            hcFreeMut(_.allocator, e.no_vary_search);
+            e.no_vary_search = hcDupeMut(_.allocator, nvs);
         }
 
         let cc = CacheControl{};
@@ -1749,9 +1767,9 @@ pub struct RichHttpCache {
 
         return Rich304Out{
             status: e.status,
-            status_text: _.allocator.dupe(u8, e.status_text) catch "",
+            status_text: hcDupeMut(_.allocator, e.status_text),
             headers_inner_json: hcSerializeHeadersInnerJson(_.allocator, e.headers.items),
-            body: _.allocator.dupe(u8, e.body) catch "",
+            body: hcDupeMut(_.allocator, e.body),
         };
     }
 
@@ -1768,10 +1786,10 @@ pub struct RichHttpCache {
     ) {
         if (url.len == 0) return;
 
-        let req_hdrs = std.ArrayListUnmanaged(RichHeaderKV).empty;
+        let req_hdrs = ManagedVec<RichHeaderKV>.init(_.allocator);
         hcParseHeadersJson(_.allocator, req_headers_json, &req_hdrs);
 
-        let resp_hdrs = std.ArrayListUnmanaged(RichHeaderKV).empty;
+        let resp_hdrs = ManagedVec<RichHeaderKV>.init(_.allocator);
         hcParseHeadersJson(_.allocator, resp_headers_json, &resp_hdrs);
 
         // Check request Cache-Control: no-store
@@ -1802,7 +1820,7 @@ pub struct RichHttpCache {
             if (status == 200) {
                 if (cloc := hcFindHeaderKV(resp_hdrs.items, "content-location")) {
                     if (resolved := hcResolveRelativeUrl(_.allocator, url, cloc)) {
-                        defer _.allocator.free(resolved);
+                        defer hcFreeSlice(_.allocator, resolved);
                         if (std.mem.eql(u8, resolved, url)) {
                             allow_post_patch = true;
                         }
@@ -1869,7 +1887,7 @@ pub struct RichHttpCache {
         while (i < _.entries.items.len) {
             const existing = &_.entries.items[i];
             if (existing.has_credentials == has_creds && std.mem.eql(u8, existing.url, url) && existing.matchesVary(req_hdrs.items)) {
-                let removed = _.entries.orderedRemove(i);
+                let removed = _.entries.orderedRemove(i).?;
                 _.freeEntry(&removed);
             } else {
                 i += 1;
@@ -1878,21 +1896,21 @@ pub struct RichHttpCache {
 
         // Cap total entries to keep memory bounded
         if (_.entries.items.len >= 256) {
-            let oldest = _.entries.orderedRemove(0);
+            let oldest = _.entries.orderedRemove(0).?;
             _.freeEntry(&oldest);
         }
 
         const entry = RichCacheEntry{
-            url: _.allocator.dupe(u8, url) catch "",
+            url: hcDupeMut(_.allocator, url),
             status: status,
-            status_text: _.allocator.dupe(u8, status_text) catch "",
+            status_text: hcDupeMut(_.allocator, status_text),
             headers: resp_hdrs,
             req_headers: req_hdrs,
-            body: _.allocator.dupe(u8, body) catch "",
-            etag: _.allocator.dupe(u8, etag_raw) catch "",
-            last_modified: _.allocator.dupe(u8, lm_raw) catch "",
-            vary: _.allocator.dupe(u8, vary_raw) catch "",
-            no_vary_search: _.allocator.dupe(u8, nvs_raw) catch "",
+            body: hcDupeMut(_.allocator, body),
+            etag: hcDupeMut(_.allocator, etag_raw),
+            last_modified: hcDupeMut(_.allocator, lm_raw),
+            vary: hcDupeMut(_.allocator, vary_raw),
+            no_vary_search: hcDupeMut(_.allocator, nvs_raw),
             stored_at_ms: now_ms,
             freshness_secs: freshness_secs,
             has_explicit_freshness: has_explicit,
@@ -1906,6 +1924,6 @@ pub struct RichHttpCache {
             has_range_total: has_range_total,
             has_credentials: has_creds,
         };
-        _.entries.append(_.allocator, entry) catch {};
+        _.entries.push(entry) catch {};
     }
 }

@@ -14,6 +14,7 @@ import { DedicatedWorkerPool, MAX_DEDICATED_WORKERS } from "./workers.cp";
 import { TargetRegistry } from "./target.cp";
 import { CdpEvent } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
+import { OwnedBytes } from "cap:col";
 import { wbaHeadersJsonForUrl } from "../eval/web_bot_auth.cp";
 
 @c {
@@ -519,8 +520,9 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     if (hook := g_http_get_hook) {
         const resolved_sess_ptr = resolveSessionForCtx(ctx);
         if (sess_ptr := resolved_sess_ptr) {
-            const buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
-            defer std.heap.c_allocator.free(buf);
+            let buf_vec = OwnedBytes.init(std.heap.c_allocator);
+            buf_vec.reserve(524288) catch return jsNull();
+            let buf = buf_vec.buf[0..524288];
             const n = hook(sess_ptr, url, buf);
             if (n == -2) return jsUndefined();
             if (n < 0) return jsNull();
@@ -605,8 +607,9 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
         const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(sess_ptr)) };
         const is_worker_ctx = unsafe { @intFromPtr(sess.ctx.raw_ctx) != @intFromPtr(ctx) };
         if (hook := g_http_req_hook) {
-            const buf = std.heap.c_allocator.alloc(u8, 2097152) catch return jsNull();
-            defer std.heap.c_allocator.free(buf);
+            let buf_vec = OwnedBytes.init(std.heap.c_allocator);
+            buf_vec.reserve(2097152) catch return jsNull();
+            let buf = buf_vec.buf[0..2097152];
             const n = hook(sess_ptr, url, method, post_data, content_type, headers_json, buf);
             if (is_worker_ctx) {
                 if (dom_ctx := sess.dom_ctx) {
@@ -618,8 +621,9 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
             return JS_NewStringLen(ctx, buf.ptr, @as(usize, @intCast(n)));
         }
         if (get_hook := g_http_get_hook) {
-            const buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
-            defer std.heap.c_allocator.free(buf);
+            let buf_vec = OwnedBytes.init(std.heap.c_allocator);
+            buf_vec.reserve(524288) catch return jsNull();
+            let buf = buf_vec.buf[0..524288];
             const n = get_hook(sess_ptr, url, buf);
             if (is_worker_ctx) {
                 if (dom_ctx := sess.dom_ctx) {
@@ -801,8 +805,9 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (sess_ptr := resolved_sess_ptr) {
         if (hook := g_sync_xhr_hook) {
-            const buf = std.heap.c_allocator.alloc(u8, 2097152) catch return jsNull();
-            defer std.heap.c_allocator.free(buf);
+            let buf_vec = OwnedBytes.init(std.heap.c_allocator);
+            buf_vec.reserve(2097152) catch return jsNull();
+            let buf = buf_vec.buf[0..2097152];
             const n = hook(sess_ptr, url, method, post_data, content_type, headers_json, buf);
             if (n < 0) return jsNull();
             return JS_NewStringLen(ctx, buf.ptr, @as(usize, @intCast(n)));
@@ -1425,8 +1430,9 @@ pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, targ
         if (hook := g_http_get_hook) {
             const resolved_sess_ptr = resolveSessionForCtx(ctx);
             if (sess_ptr := resolved_sess_ptr) {
-                const http_buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
-                defer std.heap.c_allocator.free(http_buf);
+                let http_buf_vec = OwnedBytes.init(std.heap.c_allocator);
+                http_buf_vec.reserve(524288) catch return jsNull();
+                let http_buf = http_buf_vec.buf[0..524288];
                 const n = hook(sess_ptr, cur_url, http_buf);
                 if (opaq := JS_GetContextOpaque(ctx)) {
                     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaq)) };
@@ -1543,8 +1549,9 @@ const MAX_CACHE_ENTRIES: usize = 64;
         g_cache_cursor += 1;
     }
     let slot = target.?;
+    // Fixed global slot table owns heap-allocated payload slice.
     if (slot.active && slot.payload.len > 0) {
-        std.heap.c_allocator.free(slot.payload);
+        unsafe { std.heap.c_allocator.free(slot.payload); }
         slot.payload = [];
     }
     const ol = @min(origin.len, slot.origin_buf.len);
@@ -1557,9 +1564,8 @@ const MAX_CACHE_ENTRIES: usize = 64;
     if (ul > 0) @memcpy(slot.url_buf[0..ul], url[0..ul]);
     slot.url_len = ul;
     if (payload.len > 0) {
-        const dup = std.heap.c_allocator.alloc(u8, payload.len) catch return jsUndefined();
-        @memcpy(dup, payload);
-        slot.payload = dup;
+        let dup_buf = OwnedBytes.fromSlice(std.heap.c_allocator, payload) catch return jsUndefined();
+        slot.payload = dup_buf.toOwnedSlice() catch "";
     }
     slot.active = true;
     return jsUndefined();
@@ -1654,7 +1660,7 @@ const MAX_CACHE_ENTRIES: usize = 64;
         if (!std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname)) continue;
         if (url.len > 0 && !std.mem.eql(u8, e.url_buf[0..e.url_len], url)) continue;
         if (e.payload.len > 0) {
-            std.heap.c_allocator.free(e.payload);
+            unsafe { std.heap.c_allocator.free(e.payload); }
             e.payload = [];
         }
         e.active = false;
@@ -1797,7 +1803,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
                 if (tc := g_bc_pending[j].target_ctx) {
                     if (tc == target_ctx) {
                         if (g_bc_pending[j].payload.len > 0) {
-                            std.heap.page_allocator.free(g_bc_pending[j].payload);
+                            unsafe { std.heap.page_allocator.free(g_bc_pending[j].payload); }
                         }
                         g_bc_pending[j] = BroadcastPendingMsg{};
                     }
@@ -1862,7 +1868,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
     while (j < MAX_BC_PENDING) : (j += 1) {
         if (g_bc_pending[j].used && g_bc_pending[j].target_channel_id == cid) {
             if (g_bc_pending[j].payload.len > 0) {
-                std.heap.page_allocator.free(g_bc_pending[j].payload);
+                unsafe { std.heap.page_allocator.free(g_bc_pending[j].payload); }
             }
             g_bc_pending[j] = BroadcastPendingMsg{};
         }
@@ -1931,8 +1937,8 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
         let pi: usize = 0;
         while (pi < MAX_BC_PENDING) : (pi += 1) {
             if (!g_bc_pending[pi].used) {
-                const copy = std.heap.page_allocator.alloc(u8, pslice.len) catch break;
-                @memcpy(copy, pslice);
+                let copy_buf = OwnedBytes.fromSlice(std.heap.page_allocator, pslice) catch break;
+                const copy = copy_buf.toOwnedSlice() catch break;
                 const msg_seq = g_bc_pending_next_seq;
                 g_bc_pending_next_seq += 1;
                 let msg = BroadcastPendingMsg{
@@ -1989,7 +1995,7 @@ fn drainBroadcastPendingForCtx(target_ctx: *JSContext): bool {
                 any_delivered = true;
             }
             if (item.payload.len > 0) {
-                std.heap.page_allocator.free(item.payload);
+                unsafe { std.heap.page_allocator.free(item.payload); }
             }
         } else {
             break;
@@ -2270,10 +2276,10 @@ pub fn evalInWorkerContext(w_ctx: *JSContext, expr: []const u8, return_by_value:
 }
 
 pub fn evalInWorkerContextWithSerialization(w_ctx: *JSContext, expr: []const u8, return_by_value: bool, await_promise: bool, ser_mode: u8, max_depth: i32, out_buf: []u8): usize {
-    let expr_z = std.heap.page_allocator.alloc(u8, expr.len + 1) catch return 0;
-    defer std.heap.page_allocator.free(expr_z);
-    if (expr.len > 0) @memcpy(expr_z[0..expr.len], expr);
-    expr_z[expr.len] = 0;
+    let expr_buf = OwnedBytes.init(std.heap.page_allocator);
+    expr_buf.appendSlice(expr) catch return 0;
+    expr_buf.appendByte(0) catch return 0;
+    const expr_z = expr_buf.asSlice();
     const val = JS_Eval(w_ctx, expr_z.ptr, expr.len, "<worker-eval>", 0);
     defer JS_FreeValue(w_ctx, val);
     return finishWorkerEval(w_ctx, val, return_by_value, await_promise, ser_mode, max_depth, out_buf);
@@ -2338,7 +2344,7 @@ pub fn terminateAllWorkers() {
     while (g_worker_upstream_count > 0) {
         const idx = g_worker_upstream_head;
         if (g_worker_upstream[idx].used && g_worker_upstream[idx].payload.len > 0) {
-            std.heap.page_allocator.free(g_worker_upstream[idx].payload);
+            unsafe { std.heap.page_allocator.free(g_worker_upstream[idx].payload); }
         }
         g_worker_upstream[idx] = WorkerUpstreamItem{};
         g_worker_upstream_head = (g_worker_upstream_head + 1) % MAX_WORKER_UPSTREAM;
@@ -2353,7 +2359,7 @@ fn pushWorkerUpstream(worker_id: i32, ev_name: []const u8, payload: []const u8) 
     if (g_worker_upstream_count >= MAX_WORKER_UPSTREAM) return;
     let item = &g_worker_upstream[g_worker_upstream_tail];
     if (item.used && item.payload.len > 0) {
-        std.heap.page_allocator.free(item.payload);
+        unsafe { std.heap.page_allocator.free(item.payload); }
     }
     item.* = WorkerUpstreamItem{};
     item.used = true;
@@ -2362,7 +2368,8 @@ fn pushWorkerUpstream(worker_id: i32, ev_name: []const u8, payload: []const u8) 
     if (en > 0) @memcpy(item.ev_buf[0..en], ev_name[0..en]);
     item.ev_len = en;
     if (payload.len > 0) {
-        item.payload = std.heap.page_allocator.dupe(u8, payload) catch "";
+        let owned_dup = OwnedBytes.fromSlice(std.heap.page_allocator, payload) catch OwnedBytes.init(std.heap.page_allocator);
+        item.payload = owned_dup.toOwnedSlice() catch "";
     } else {
         item.payload = "";
     }
@@ -2471,8 +2478,9 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
 
     const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (resolved_sess_ptr != null || g_worker_import_script_hook != null) {
-        let buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNewString(ctx, "ERR_OOM");
-        defer std.heap.c_allocator.free(buf);
+        let buf_vec = OwnedBytes.init(std.heap.c_allocator);
+        buf_vec.reserve(524288) catch return jsNewString(ctx, "ERR_OOM");
+        let buf = buf_vec.buf[0..524288];
         let n: i64 = -1;
         if (sess_ptr := resolved_sess_ptr) {
             if (typed_hook := g_http_get_with_type_hook) {
@@ -3612,13 +3620,16 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     }
 
     // Null-terminate source and url for JS_Eval
-    let src_z = std.heap.page_allocator.alloc(u8, src_s.len + 1) catch {
+    let src_buf = OwnedBytes.init(std.heap.page_allocator);
+    src_buf.appendSlice(src_s) catch {
         freeWorkerSlot(slot_idx);
         return jsNewString(ctx, "ERR");
     };
-    defer std.heap.page_allocator.free(src_z);
-    if (src_s.len > 0) @memcpy(src_z[0..src_s.len], src_s);
-    src_z[src_s.len] = 0;
+    src_buf.appendByte(0) catch {
+        freeWorkerSlot(slot_idx);
+        return jsNewString(ctx, "ERR");
+    };
+    const src_z = src_buf.asSlice();
 
     let fn_buf: [1024]u8 = undefined;
     const fn_len = @min(url_s.len, fn_buf.len - 1);
@@ -3793,7 +3804,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
                 JS_FreeValue(ctx, uargs[2]);
             }
             if (item.payload.len > 0) {
-                std.heap.page_allocator.free(item.payload);
+                unsafe { std.heap.page_allocator.free(item.payload); }
             }
         }
     }

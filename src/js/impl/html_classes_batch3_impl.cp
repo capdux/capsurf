@@ -4,6 +4,7 @@
 // HTMLTrackElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement (+ Audio),
 // HTMLTemplateElement, HTMLEmbedElement
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -119,7 +120,8 @@ struct Batch3RealmState {
     if (ptr := JS_GetOpaque(val, g_batch3_realm_state_class_id)) {
         const s = unsafe { @as(*Batch3RealmState, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, s.media_state);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS GC opaque state lifetime is owned by this finalizer.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -406,36 +408,30 @@ fn b3HasCesu8Surrogate(s: []const u8): bool {
     return false;
 }
 
-fn b3SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = std.ArrayListUnmanaged(u8).empty;
+fn b3SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
+                out.appendSlice(s[i .. i + 6]) catch {
                     return null;
                 };
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
+            out.appendSlice("\xEF\xBF\xBD") catch {
                 return null;
             };
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(s[i]) catch {
             return null;
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out;
 }
 
 fn b3ToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
@@ -446,9 +442,10 @@ fn b3ToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
     const slice = unsafe { cstr.?[0..len] };
     if (!b3HasCesu8Surrogate(slice)) return jsNewString(ctx, slice);
     const alloc = std.heap.c_allocator;
-    const san = b3SanitizeUSVAlloc(slice, alloc) orelse return jsNewString(ctx, slice);
-    defer alloc.free(san);
-    return jsNewString(ctx, san);
+    if (san := b3SanitizeUSVAlloc(slice, alloc)) {
+        return jsNewString(ctx, san.asSlice());
+    }
+    return jsNewString(ctx, slice);
 }
 
 fn resolveUrlAgainstBase(ctx: *JSContext, raw_js: JSValue, base_js: JSValue): JSValue {
@@ -3532,7 +3529,8 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         exotic: null,
     };
     * = JS_NewClass(rt, g_batch3_realm_state_class_id, &state_def);
-    const rs = std.heap.c_allocator.create(Batch3RealmState) catch null;
+    // QuickJS GC opaque state lifetime is owned by qjs_batch3_realm_state_finalizer.
+    const rs = unsafe { std.heap.c_allocator.create(Batch3RealmState) } catch null;
     if (state_ptr := rs) {
         state_ptr.* = Batch3RealmState {
             media_state: jsNewGlobalInstance(ctx, "WeakMap"),
@@ -3543,7 +3541,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_batch3_realm_state", holder, 0); }
         } else {
             JS_FreeValue(ctx, state_ptr.media_state);
-            std.heap.c_allocator.destroy(state_ptr);
+            unsafe { std.heap.c_allocator.destroy(state_ptr); }
         }
     }
 

@@ -1,6 +1,7 @@
 // src/js/impl/abort_impl.cp
 // Native CP implementation for AbortSignal & AbortController (WHATWG DOM)
 
+import { ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -65,8 +66,8 @@ struct AbortSignalData {
     aborted: bool,
     reason: JSValue,
     onabort: JSValue,
-    dependents: std.ArrayListUnmanaged(JSValue),
-    source_signals: std.ArrayListUnmanaged(JSValue),
+    dependents: ManagedVec<JSValue>,
+    source_signals: ManagedVec<JSValue>,
 }
 
 struct AbortControllerData {
@@ -154,7 +155,8 @@ fn createAbortSignalObj(ctx: *JSContext): JSValue {
     if (jsIsException(obj)) return obj;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(AbortSignalData) catch {
+    // QuickJS opaque state owned by JS object and freed by qjs_abortsignal_finalizer.
+    let data = unsafe { alloc.create(AbortSignalData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -162,14 +164,14 @@ fn createAbortSignalObj(ctx: *JSContext): JSValue {
         aborted: false,
         reason: jsUndefined(),
         onabort: jsNull(),
-        dependents: std.ArrayListUnmanaged(JSValue).empty,
-        source_signals: std.ArrayListUnmanaged(JSValue).empty,
+        dependents: ManagedVec<JSValue>.init(alloc),
+        source_signals: ManagedVec<JSValue>.init(alloc),
     };
     unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
     return obj;
 }
 
-fn containsOpaquePtr(list: *const std.ArrayListUnmanaged(JSValue), target_ptr: *!?): bool {
+fn containsOpaquePtr(list: *const ManagedVec<JSValue>, target_ptr: *!?): bool {
     if (target_ptr == null) return false;
     for (item of list.items) {
         if (JS_GetOpaque(item, g_abortsignal_class_id) == target_ptr) {
@@ -179,14 +181,14 @@ fn containsOpaquePtr(list: *const std.ArrayListUnmanaged(JSValue), target_ptr: *
     return false;
 }
 
-fn collectAbortSignals(ctx: *JSContext, sig: JSValue, to_abort: *std.ArrayListUnmanaged(JSValue)) {
+fn collectAbortSignals(ctx: *JSContext, sig: JSValue, to_abort: *ManagedVec<JSValue>) {
     const ptr = JS_GetOpaque(sig, g_abortsignal_class_id);
     if (ptr == null) return;
     const data = unsafe { @as(*AbortSignalData, @ptrCast(ptr.?)) };
     if (data.aborted) return;
     if (containsOpaquePtr(to_abort, ptr)) return;
 
-    to_abort.append(std.heap.c_allocator, JS_DupValue(ctx, sig)) catch return;
+    to_abort.push(JS_DupValue(ctx, sig)) catch return;
 
     for (dep of data.dependents.items) {
         collectAbortSignals(ctx, dep, to_abort);
@@ -205,12 +207,12 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
         createDOMExceptionValue(ctx, "signal is aborted without reason", "AbortError");
     defer JS_FreeValue(ctx, resolved_reason);
 
-    let to_abort = std.ArrayListUnmanaged(JSValue).empty;
+    let to_abort = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (item of to_abort.items) {
             JS_FreeValue(ctx, item);
         }
-        to_abort.deinit(std.heap.c_allocator);
+        to_abort.deinit();
     }
 
     collectAbortSignals(ctx, sig_val, &to_abort);
@@ -249,12 +251,13 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
         for (dep of data.dependents.items) {
             JS_FreeValueRT(rt, dep);
         }
-        data.dependents.deinit(std.heap.c_allocator);
+        data.dependents.deinit();
         for (src of data.source_signals.items) {
             JS_FreeValueRT(rt, src);
         }
-        data.source_signals.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.source_signals.deinit();
+        // QuickJS opaque state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -455,12 +458,12 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
         return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'AbortSignal': The provided value cannot be converted to a sequence.");
     }
 
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (item of list.items) {
             JS_FreeValue(ctx, item);
         }
-        list.deinit(std.heap.c_allocator);
+        list.deinit();
     }
 
     while (true) {
@@ -486,7 +489,7 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
             JS_FreeValue(ctx, val);
             return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'AbortSignal': Failed to convert value to 'AbortSignal'.");
         }
-        list.append(std.heap.c_allocator, val) catch {
+        list.push(val) catch {
             JS_FreeValue(ctx, val);
             return jsException();
         };
@@ -520,13 +523,13 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
                     if (sp := JS_GetOpaque(src, g_abortsignal_class_id)) {
                         const sd = unsafe { @as(*AbortSignalData, @ptrCast(sp)) };
                         if (!sd.aborted && !containsOpaquePtr(&comp_data.source_signals, sp)) {
-                            comp_data.source_signals.append(std.heap.c_allocator, JS_DupValue(ctx, src)) catch {};
+                            comp_data.source_signals.push(JS_DupValue(ctx, src)) catch {};
                         }
                     }
                 }
             } else {
                 if (!containsOpaquePtr(&comp_data.source_signals, p)) {
-                    comp_data.source_signals.append(std.heap.c_allocator, JS_DupValue(ctx, item)) catch {};
+                    comp_data.source_signals.push(JS_DupValue(ctx, item)) catch {};
                 }
             }
         }
@@ -536,7 +539,7 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
         if (sp := JS_GetOpaque(src, g_abortsignal_class_id)) {
             const sd = unsafe { @as(*AbortSignalData, @ptrCast(sp)) };
             if (!containsOpaquePtr(&sd.dependents, comp_ptr)) {
-                sd.dependents.append(std.heap.c_allocator, JS_DupValue(ctx, composite)) catch {};
+                sd.dependents.push(JS_DupValue(ctx, composite)) catch {};
             }
         }
     }
@@ -552,7 +555,8 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
     if (ptr := JS_GetOpaque(val, g_abortcontroller_class_id)) {
         const data = unsafe { @as(*AbortControllerData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.signal);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -578,7 +582,8 @@ fn abortSignalInternal(ctx: *JSContext, sig_val: JSValue, reason_arg: JSValue) {
         return sig;
     }
 
-    let data = std.heap.c_allocator.create(AbortControllerData) catch {
+    // QuickJS opaque state owned by JS object and freed by qjs_abortcontroller_finalizer.
+    let data = unsafe { std.heap.c_allocator.create(AbortControllerData) } catch {
         JS_FreeValue(ctx, sig);
         JS_FreeValue(ctx, obj);
         return jsException();

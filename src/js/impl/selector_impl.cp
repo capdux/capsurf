@@ -42,6 +42,7 @@ import {
     jsException,
     defineMethod,
 } from "../qjs_engine.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     webidlThrowTypeError,
     webidlThrowDOMException,
@@ -94,8 +95,19 @@ fn startsWithIgnoreCaseAscii(s: []const u8, prefix: []const u8): bool {
     return eqlIgnoreCaseAscii(s[0..prefix.len], prefix);
 }
 
+// Low-level byte slice helpers for selector tokenization & JS-bridge string buffers.
+fn selFreeBytes(alloc: std.mem.Allocator, s: []const u8) {
+    if (s.len > 0) {
+        unsafe { alloc.free(s); }
+    }
+}
+
+fn selAllocBytes(alloc: std.mem.Allocator, n: usize): ([]u8)? {
+    return unsafe { alloc.alloc(u8, n) } catch return null;
+}
+
 fn toLowerAsciiAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return "";
+    let out = selAllocBytes(alloc, s.len) orelse return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = toLowerAsciiChar(s[i]);
@@ -104,7 +116,7 @@ fn toLowerAsciiAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
 }
 
 fn dupSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    const out = alloc.alloc(u8, s.len) catch return "";
+    const out = selAllocBytes(alloc, s.len) orelse return "";
     if (s.len > 0) @memcpy(out, s);
     return out;
 }
@@ -151,25 +163,26 @@ fn parseInt64Decimal(s: []const u8): i64? {
     return if (neg) -acc else acc;
 }
 
-fn appendUtf8Codepoint(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, raw_cp: u32) {
+fn appendUtf8Codepoint(list: *OwnedBytes, alloc: std.mem.Allocator, raw_cp: u32) {
+    * = alloc;
     let cp = raw_cp;
     if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
         cp = 0xFFFD;
     }
     if (cp <= 0x7F) {
-        list.append(alloc, @as(u8, @intCast(cp))) catch {};
+        list.appendByte(@as(u8, @intCast(cp))) catch {};
     } else if (cp <= 0x7FF) {
-        list.append(alloc, @as(u8, @intCast(0xC0 | (cp >> 6)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0xC0 | (cp >> 6)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     } else if (cp <= 0xFFFF) {
-        list.append(alloc, @as(u8, @intCast(0xE0 | (cp >> 12)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0xE0 | (cp >> 12)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     } else {
-        list.append(alloc, @as(u8, @intCast(0xF0 | (cp >> 18)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
-        list.append(alloc, @as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0xF0 | (cp >> 18)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)))) catch {};
+        list.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F)))) catch {};
     }
 }
 
@@ -310,12 +323,12 @@ fn consumeCssEscape(s: []const u8, i: usize): isize {
 }
 
 fn unescapeCssIdent(alloc: std.mem.Allocator, raw: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '\\') {
             if (i + 1 >= raw.len) {
-                out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+                out.appendSlice("\xEF\xBF\xBD") catch {};
                 i += 1;
                 continue;
             }
@@ -334,23 +347,23 @@ fn unescapeCssIdent(alloc: std.mem.Allocator, raw: []const u8): []u8 {
                 i = j;
                 continue;
             }
-            out.append(alloc, raw[i + 1]) catch {};
+            out.appendByte(raw[i + 1]) catch {};
             i += 2;
             continue;
         }
-        out.append(alloc, raw[i]) catch {};
+        out.appendByte(raw[i]) catch {};
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 fn unescapeCssStringOrIdent(alloc: std.mem.Allocator, raw: []const u8, is_quoted: bool): []u8 {
-    let tmp: std.ArrayListUnmanaged(u8) = .empty;
-    defer tmp.deinit(alloc);
+    let tmp = OwnedBytes.init(alloc);
+    defer tmp.deinit();
     let i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == 0) {
-            tmp.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            tmp.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         }
@@ -364,7 +377,7 @@ fn unescapeCssStringOrIdent(alloc: std.mem.Allocator, raw: []const u8, is_quoted
                 continue;
             }
         }
-        tmp.append(alloc, raw[i]) catch {};
+        tmp.appendByte(raw[i]) catch {};
         i += 1;
     }
     return unescapeCssIdent(alloc, tmp.items);
@@ -509,40 +522,40 @@ fn hasControlChars(s: []const u8): bool {
 }
 
 fn preprocessCssInput(alloc: std.mem.Allocator, str: []const u8): []u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const c = str[i];
         if (c == 0) {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
         } else if (c == 0xED && i + 2 < str.len && str[i + 1] >= 0xA0 && str[i + 1] <= 0xBF && str[i + 2] >= 0x80 && str[i + 2] <= 0xBF) {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 2;
         } else if (c == '\r') {
             if (i + 1 < str.len && str[i + 1] == '\n') i += 1;
-            out.append(alloc, '\n') catch {};
+            out.appendByte('\n') catch {};
         } else if (c == 0x0C) {
-            out.append(alloc, '\n') catch {};
+            out.appendByte('\n') catch {};
         } else {
-            out.append(alloc, c) catch {};
+            out.appendByte(c) catch {};
         }
     }
-    return out.toOwnedSlice(alloc) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 fn stripSelectorComments(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
     if (std.mem.indexOf(u8, str, "/*") == null) return unsafe { @constCast(str) };
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.ensureTotalCapacity(alloc, str.len) catch {};
+    let out = OwnedBytes.init(alloc);
+    out.reserve(str.len) catch {};
     let q: u8 = 0;
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const ch = str[i];
         if (q != 0) {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < str.len) {
                 i += 1;
-                out.append(alloc, str[i]) catch {};
+                out.appendByte(str[i]) catch {};
                 continue;
             }
             if (ch == q) q = 0;
@@ -550,7 +563,7 @@ fn stripSelectorComments(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
         }
         if (ch == '"' || ch == '\'') {
             q = ch;
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             continue;
         }
         if (ch == '/' && i + 1 < str.len && str[i + 1] == '*') {
@@ -558,17 +571,17 @@ fn stripSelectorComments(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
                 i = end_pos + 1;
                 continue;
             } else {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
-fn splitTopLevelSelectorList(alloc: std.mem.Allocator, str: []const u8): (std.ArrayListUnmanaged([]const u8))? {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitTopLevelSelectorList(alloc: std.mem.Allocator, str: []const u8): (ManagedVec<[]const u8>)? {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let depth_p: i32 = 0;
     let depth_b: i32 = 0;
@@ -596,7 +609,7 @@ fn splitTopLevelSelectorList(alloc: std.mem.Allocator, str: []const u8): (std.Ar
             depth_p += 1;
         } else if (ch == ')') {
             if (depth_p == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             depth_p -= 1;
@@ -604,26 +617,26 @@ fn splitTopLevelSelectorList(alloc: std.mem.Allocator, str: []const u8): (std.Ar
             depth_b += 1;
         } else if (ch == ']') {
             if (depth_b == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             depth_b -= 1;
         }
         if (depth_p == 0 && depth_b == 0 && ch == ',') {
-            out.append(alloc, str[start..i]) catch {};
+            out.push(str[start..i]) catch {};
             start = i + 1;
         }
     }
     if (quote != 0) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    out.append(alloc, str[start..str.len]) catch {};
+    out.push(str[start..str.len]) catch {};
     return out;
 }
 
-fn splitSelectorList(alloc: std.mem.Allocator, sel: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitSelectorList(alloc: std.mem.Allocator, sel: []const u8): ManagedVec<[]const u8> {
+    let list = ManagedVec<[]const u8>.init(alloc);
     let start: usize = 0;
     let in_bracket: i32 = 0;
     let in_paren: i32 = 0;
@@ -653,12 +666,12 @@ fn splitSelectorList(alloc: std.mem.Allocator, sel: []const u8): std.ArrayListUn
         if (ch == ')') { if (in_paren > 0) in_paren -= 1; continue; }
         if (ch == ',' && in_bracket == 0 && in_paren == 0) {
             const trimmed = trimCssWs(sel[start..i]);
-            if (trimmed.len > 0) list.append(alloc, trimmed) catch {};
+            if (trimmed.len > 0) list.push(trimmed) catch {};
             start = i + 1;
         }
     }
     const last = trimCssWs(sel[start..sel.len]);
-    if (last.len > 0) list.append(alloc, last) catch {};
+    if (last.len > 0) list.push(last) catch {};
     return list;
 }
 
@@ -694,21 +707,18 @@ fn hasTopLevelPseudoElement(sel: []const u8): bool {
 }
 
 fn stripPseudoElementSelectors(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let parts_opt = splitTopLevelSelectorList(alloc, s);
-    if (parts_opt == null) return dupSlice(alloc, s);
-    let parts = parts_opt.?;
-    defer parts.deinit(alloc);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let parts = splitTopLevelSelectorList(alloc, s) orelse return dupSlice(alloc, s);
+    let out = OwnedBytes.init(alloc);
     let first = true;
     for (p_raw of parts.items) {
         const p = trimCssWs(p_raw);
         if (p.len > 0 && !hasTopLevelPseudoElement(p)) {
-            if (!first) out.appendSlice(alloc, ", ") catch {};
-            out.appendSlice(alloc, p) catch {};
+            if (!first) out.appendSlice(", ") catch {};
+            out.appendSlice(p) catch {};
             first = false;
         }
     }
-    return out.toOwnedSlice(alloc) catch "";
+    return out.toOwnedSlice() catch "";
 }
 
 // ============================================================================
@@ -844,13 +854,13 @@ fn jsHasGlobalFn(ctx: *JSContext, global_name: [*:0]const u8): bool {
 fn jsGetElTagLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): []u8 {
     if (ln := jsGetPropStrAlloc(ctx, el, "localName", alloc)) {
         if (ln.len > 0) {
-            defer alloc.free(ln);
+            defer selFreeBytes(alloc, ln);
             return toLowerAsciiAlloc(alloc, ln);
         }
-        alloc.free(ln);
+        selFreeBytes(alloc, ln);
     }
     if (tn := jsGetPropStrAlloc(ctx, el, "tagName", alloc)) {
-        defer alloc.free(tn);
+        defer selFreeBytes(alloc, tn);
         return toLowerAsciiAlloc(alloc, tn);
     }
     return "";
@@ -884,10 +894,10 @@ fn jsHasAttrAnyNs(ctx: *JSContext, el: JSValue, local_name: []const u8, alloc: s
         defer JS_FreeValue(ctx, a);
         if (a.tag != JS_TAG_OBJECT) continue;
         if (ln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
-            defer alloc.free(ln);
+            defer selFreeBytes(alloc, ln);
             if (std.ascii.eqlIgnoreCase(ln, local_name)) return true;
         } else if (an := jsGetPropStrAlloc(ctx, a, "name", alloc)) {
-            defer alloc.free(an);
+            defer selFreeBytes(alloc, an);
             const colon = std.mem.indexOfScalar(u8, an, ':');
             const part = if (c := colon) an[c + 1 .. an.len] else an;
             if (std.ascii.eqlIgnoreCase(part, local_name)) return true;
@@ -912,17 +922,17 @@ fn jsGetAttrAnyNs(ctx: *JSContext, el: JSValue, local_name: []const u8, alloc: s
         if (a.tag != JS_TAG_OBJECT) continue;
         let matched = false;
         if (ln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
-            defer alloc.free(ln);
+            defer selFreeBytes(alloc, ln);
             matched = std.ascii.eqlIgnoreCase(ln, local_name);
         } else if (an := jsGetPropStrAlloc(ctx, a, "name", alloc)) {
-            defer alloc.free(an);
+            defer selFreeBytes(alloc, an);
             const colon = std.mem.indexOfScalar(u8, an, ':');
             const part = if (c := colon) an[c + 1 .. an.len] else an;
             matched = std.ascii.eqlIgnoreCase(part, local_name);
         }
         if (matched) {
             if (val := jsGetPropStrAlloc(ctx, a, "value", alloc)) return val;
-            return alloc.dupe(u8, "") catch null;
+            return dupSlice(alloc, "");
         }
     }
     return null;
@@ -967,7 +977,7 @@ fn jsNsOptsHasPrefix(ctx: *JSContext, ns_opts: JSValue, prefix: []const u8): boo
 
 fn parseAnPlusBCanonical(alloc: std.mem.Allocator, anb_in: []const u8): ([]u8)? {
     const al = toLowerAsciiAlloc(alloc, anb_in);
-    defer alloc.free(al);
+    defer selFreeBytes(alloc, al);
     let a: i64 = 0;
     let b: i64 = 0;
     if (std.mem.eql(u8, al, "odd")) {
@@ -1014,23 +1024,23 @@ fn parseAnPlusBCanonical(alloc: std.mem.Allocator, anb_in: []const u8): ([]u8)? 
         const s = std.fmt.bufPrint(buf[0..], "{d}", .{b}) catch return null;
         return dupSlice(alloc, s);
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     if (a == 1) {
-        out.append(alloc, 'n') catch {};
+        out.appendByte('n') catch {};
     } else if (a == -1) {
-        out.appendSlice(alloc, "-n") catch {};
+        out.appendSlice("-n") catch {};
     } else {
         const sa = std.fmt.bufPrint(buf[0..], "{d}n", .{a}) catch return null;
-        out.appendSlice(alloc, sa) catch {};
+        out.appendSlice(sa) catch {};
     }
     if (b > 0) {
         const sb = std.fmt.bufPrint(buf[0..], "+{d}", .{b}) catch return null;
-        out.appendSlice(alloc, sb) catch {};
+        out.appendSlice(sb) catch {};
     } else if (b < 0) {
         const sb = std.fmt.bufPrint(buf[0..], "{d}", .{b}) catch return null;
-        out.appendSlice(alloc, sb) catch {};
+        out.appendSlice(sb) catch {};
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn findOfKeywordPos(s: []const u8): usize? {
@@ -1157,78 +1167,78 @@ fn canonicalizeComplexSelector(
     if (s.len == 0) return null;
 
     let i: usize = 0;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let prev_was_combinator = false;
     let at_start = true;
     let seen_terminal_pseudo_el = false;
     let seen_part = in_part;
     let last_pseudo_el: []const u8 = "";
     let last_pseudo_el_owned: ([]u8)? = null;
-    defer if (own_p := last_pseudo_el_owned) alloc.free(own_p);
+    defer if (own_p := last_pseudo_el_owned) selFreeBytes(alloc, own_p);
 
     while (i < s.len) {
         if (isCssWs(s[i])) {
             while (i < s.len && isCssWs(s[i])) : (i += 1) {}
             if (i < s.len && s[i] != '>' && s[i] != '+' && s[i] != '~' && !prev_was_combinator && !at_start) {
                 if ((seen_terminal_pseudo_el || seen_part) && s[i] != ':') {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
-                out.append(alloc, ' ') catch {};
+                out.appendByte(' ') catch {};
                 prev_was_combinator = true;
             }
             continue;
         }
         if (s[i] == '>' || s[i] == '+' || s[i] == '~') {
             if ((seen_terminal_pseudo_el || seen_part) && s[i] != ':') {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const comb = s[i];
             i += 1;
             while (i < s.len && isCssWs(s[i])) : (i += 1) {}
             if (i >= s.len || s[i] == '>' || s[i] == '+' || s[i] == '~') {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             if (at_start) {
                 if (!in_has) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
-                out.append(alloc, comb) catch {};
-                out.append(alloc, ' ') catch {};
+                out.appendByte(comb) catch {};
+                out.appendByte(' ') catch {};
             } else {
                 while (out.items.len > 0 && isCssWs(out.items[out.items.len - 1])) {
-                    * = out.pop();
+                    out.truncate(out.len - 1);
                 }
-                out.append(alloc, ' ') catch {};
-                out.append(alloc, comb) catch {};
-                out.append(alloc, ' ') catch {};
+                out.appendByte(' ') catch {};
+                out.appendByte(comb) catch {};
+                out.appendByte(' ') catch {};
             }
             prev_was_combinator = true;
             at_start = false;
             continue;
         }
         if ((seen_terminal_pseudo_el || seen_part) && s[i] != ':') {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         const at_simple_start = at_start || prev_was_combinator;
         at_start = false;
         prev_was_combinator = false;
         if (at_simple_start && s[i] >= '0' && s[i] <= '9') {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         if (s[i] == '\\') {
             const nx = consumeCssEscape(s, i);
             if (nx < 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const nxi = @as(usize, @intCast(nx));
-            out.appendSlice(alloc, s[i..nxi]) catch {};
+            out.appendSlice(s[i..nxi]) catch {};
             i = nxi;
             continue;
         }
@@ -1248,7 +1258,7 @@ fn canonicalizeComplexSelector(
             }
             const inner = trimCssWs(s[i + 1 .. j]);
             if (inner.len == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             let a_pos: usize = 0;
@@ -1271,13 +1281,13 @@ fn canonicalizeComplexSelector(
             }
             const attr_end = consumeSelectorIdent(inner, a_pos);
             if (attr_end < 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const aeu = @as(usize, @intCast(attr_end));
             const attr_local = inner[a_pos..aeu];
             if (attr_local.len == 0 || (attr_prefix.len == 0 && std.mem.eql(u8, attr_local, "*")) || std.mem.eql(u8, attr_local, "*")) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const eff_prefix = if (std.mem.eql(u8, attr_prefix, "|")) "" else attr_prefix;
@@ -1289,7 +1299,7 @@ fn canonicalizeComplexSelector(
                 } else if (rest_attr.len >= 2 && rest_attr[1] == '=' && (rest_attr[0] == '~' || rest_attr[0] == '|' || rest_attr[0] == '^' || rest_attr[0] == '$' || rest_attr[0] == '*')) {
                     op_len = 2;
                 } else {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 const op = rest_attr[0..op_len];
@@ -1333,54 +1343,54 @@ fn canonicalizeComplexSelector(
                     }
                 }
 
-                out.append(alloc, '[') catch {};
-                out.appendSlice(alloc, eff_prefix) catch {};
-                out.appendSlice(alloc, attr_local) catch {};
-                out.appendSlice(alloc, op) catch {};
+                out.appendByte('[') catch {};
+                out.appendSlice(eff_prefix) catch {};
+                out.appendSlice(attr_local) catch {};
+                out.appendSlice(op) catch {};
                 if (attr_val.len >= 2 && ((attr_val[0] == '"' && attr_val[attr_val.len - 1] == '"') || (attr_val[0] == '\'' && attr_val[attr_val.len - 1] == '\''))) {
                     if (!validateQuotedCssString(attr_val)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
                     const inner_v = attr_val[1 .. attr_val.len - 1];
-                    out.append(alloc, '"') catch {};
+                    out.appendByte('"') catch {};
                     let vi: usize = 0;
                     while (vi < inner_v.len) : (vi += 1) {
                         if (inner_v[vi] == '\\' && vi + 1 < inner_v.len) {
                             if (inner_v[vi + 1] == '\'') {
-                                out.append(alloc, '\'') catch {};
+                                out.appendByte('\'') catch {};
                                 vi += 1;
                             } else {
-                                out.append(alloc, inner_v[vi]) catch {};
-                                out.append(alloc, inner_v[vi + 1]) catch {};
+                                out.appendByte(inner_v[vi]) catch {};
+                                out.appendByte(inner_v[vi + 1]) catch {};
                                 vi += 1;
                             }
                         } else if (inner_v[vi] == '"') {
-                            out.appendSlice(alloc, "\\\"") catch {};
+                            out.appendSlice("\\\"") catch {};
                         } else {
-                            out.append(alloc, inner_v[vi]) catch {};
+                            out.appendByte(inner_v[vi]) catch {};
                         }
                     }
-                    out.append(alloc, '"') catch {};
+                    out.appendByte('"') catch {};
                 } else {
                     if (!isValidUnquotedAttrIdent(raw_attr_val)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
-                    out.append(alloc, '"') catch {};
+                    out.appendByte('"') catch {};
                     for (c of attr_val) {
-                        if (c == '"') out.appendSlice(alloc, "\\\"") catch {}
-                        else out.append(alloc, c) catch {};
+                        if (c == '"') out.appendSlice("\\\"") catch {}
+                        else out.appendByte(c) catch {};
                     }
-                    out.append(alloc, '"') catch {};
+                    out.appendByte('"') catch {};
                 }
-                out.appendSlice(alloc, mod_str) catch {};
-                out.append(alloc, ']') catch {};
+                out.appendSlice(mod_str) catch {};
+                out.appendByte(']') catch {};
             } else {
-                out.append(alloc, '[') catch {};
-                out.appendSlice(alloc, eff_prefix) catch {};
-                out.appendSlice(alloc, attr_local) catch {};
-                out.append(alloc, ']') catch {};
+                out.appendByte('[') catch {};
+                out.appendSlice(eff_prefix) catch {};
+                out.appendSlice(attr_local) catch {};
+                out.appendByte(']') catch {};
             }
             i = if (j < s.len) j + 1 else j;
             continue;
@@ -1391,20 +1401,20 @@ fn canonicalizeComplexSelector(
             const is_double = i + 1 < s.len && s[i + 1] == ':';
             let j = i + (if (is_double) @as(usize, 2) else @as(usize, 1));
             if (j >= s.len || !isPseudoNameChar(s[j]) || (s[j] >= '0' && s[j] <= '9')) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             while (j < s.len && isPseudoNameChar(s[j])) : (j += 1) {}
             const p_name = toLowerAsciiAlloc(alloc, s[i..j]);
-            defer alloc.free(p_name);
+            defer selFreeBytes(alloc, p_name);
 
             let out_p_name: []const u8 = p_name;
             let out_p_owned: ([]u8)? = null;
-            defer if (opo := out_p_owned) alloc.free(opo);
+            defer if (opo := out_p_owned) selFreeBytes(alloc, opo);
 
             if (!is_double && (std.mem.eql(u8, p_name, ":before") || std.mem.eql(u8, p_name, ":after") || std.mem.eql(u8, p_name, ":first-line") || std.mem.eql(u8, p_name, ":first-letter"))) {
-                let tmp_op = alloc.alloc(u8, p_name.len + 1) catch {
-                    out.deinit(alloc);
+                let tmp_op = selAllocBytes(alloc, p_name.len + 1) orelse {
+                    out.deinit();
                     return null;
                 };
                 tmp_op[0] = ':';
@@ -1473,38 +1483,38 @@ fn canonicalizeComplexSelector(
                     allow_chain = true;
                 }
                 if (!allow_chain) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 chained_pseudo_ok = true;
             }
             if (seen_part && !seen_terminal_pseudo_el && isPartDisallowedPseudo(p_name)) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             if (is_double) {
                 const is_webkit = std.mem.startsWith(u8, p_name, "::-webkit-") && !std.mem.eql(u8, p_name, "::-webkit-autofill");
                 if (in_func || (!isKnownPseudoElement(p_name) && !is_webkit)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             } else {
                 if (!isKnownPseudoClass(p_name) && !chained_pseudo_ok) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             }
 
             if (j < s.len && s[j] == '(') {
                 if (std.mem.eql(u8, p_name, "::view-transition") || std.mem.eql(u8, p_name, ":current")) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 if (!isRequiredFuncPseudo(p_name) && !std.mem.eql(u8, p_name, ":host") && !std.mem.eql(u8, p_name, ":host-context") &&
                     !std.mem.eql(u8, p_name, ":has-slotted") && !std.mem.eql(u8, p_name, ":heading") &&
                     !std.mem.eql(u8, p_name, "::highlight") && !std.mem.eql(u8, p_name, "::cue"))
                 {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 let k = j + 1;
@@ -1523,57 +1533,57 @@ fn canonicalizeComplexSelector(
                 }
                 const closed_at_eof = (dp > 0 && k == s.len);
                 if (dp != 0 && !closed_at_eof) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 const raw_inner = s[j + 1 .. (if (closed_at_eof) k else k - 1)];
                 const inner = trimCssWs(raw_inner);
                 if (isNonEmptyFuncPseudo(p_name) && inner.len == 0) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 if (std.mem.eql(u8, p_name, ":has") && in_has) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
 
                 if (std.mem.eql(u8, p_name, "::part")) {
-                    let p_out: std.ArrayListUnmanaged(u8) = .empty;
-                    defer p_out.deinit(alloc);
+                    let p_out = OwnedBytes.init(alloc);
+                    defer p_out.deinit();
                     let pi: usize = 0;
                     while (pi < raw_inner.len && isCssWs(raw_inner[pi])) : (pi += 1) {}
                     let in_ws = false;
                     while (pi < raw_inner.len) {
                         if (raw_inner[pi] == '\\' && pi + 1 < raw_inner.len) {
-                            if (in_ws && p_out.items.len > 0) p_out.append(alloc, ' ') catch {};
+                            if (in_ws && p_out.items.len > 0) p_out.appendByte(' ') catch {};
                             in_ws = false;
-                            p_out.append(alloc, raw_inner[pi]) catch {};
-                            p_out.append(alloc, raw_inner[pi + 1]) catch {};
+                            p_out.appendByte(raw_inner[pi]) catch {};
+                            p_out.appendByte(raw_inner[pi + 1]) catch {};
                             pi += 2;
                         } else if (isCssWs(raw_inner[pi])) {
                             in_ws = true;
                             pi += 1;
                         } else {
-                            if (in_ws && p_out.items.len > 0) p_out.append(alloc, ' ') catch {};
+                            if (in_ws && p_out.items.len > 0) p_out.appendByte(' ') catch {};
                             in_ws = false;
-                            p_out.append(alloc, raw_inner[pi]) catch {};
+                            p_out.appendByte(raw_inner[pi]) catch {};
                             pi += 1;
                         }
                     }
                     if (p_out.items.len == 0) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
                     let it = std.mem.splitScalar(u8, p_out.items, ' ');
                     while (pn := it.next()) {
                         if (pn.len == 0 || consumeSelectorIdent(pn, 0) != @as(isize, @intCast(pn.len))) {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         }
                     }
-                    out.appendSlice(alloc, "::part(") catch {};
-                    out.appendSlice(alloc, p_out.items) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice("::part(") catch {};
+                    out.appendSlice(p_out.items) catch {};
+                    out.appendByte(')') catch {};
                     seen_part = true;
                     i = k;
                     continue;
@@ -1581,117 +1591,111 @@ fn canonicalizeComplexSelector(
 
                 if (std.mem.eql(u8, p_name, "::slotted")) {
                     const sub = canonicalizeComplexSelector(ctx, alloc, inner, false, true, false, ns_opts) orelse {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     };
-                    defer alloc.free(sub);
+                    defer selFreeBytes(alloc, sub);
                     // Must be a compound selector (no top-level combinators outside [] and ())
                     if (hasTopLevelCombinatorOutsideBracketsParens(sub)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
-                    out.appendSlice(alloc, "::slotted(") catch {};
-                    out.appendSlice(alloc, sub) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice("::slotted(") catch {};
+                    out.appendSlice(sub) catch {};
+                    out.appendByte(')') catch {};
                     seen_terminal_pseudo_el = true;
-                    if (old := last_pseudo_el_owned) alloc.free(old);
+                    if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                     last_pseudo_el_owned = dupSlice(alloc, "::slotted");
                     last_pseudo_el = last_pseudo_el_owned.?;
                 } else if (std.mem.eql(u8, p_name, ":host") || std.mem.eql(u8, p_name, ":host-context")) {
-                    if (inner.len == 0) { out.deinit(alloc); return null; }
+                    if (inner.len == 0) { out.deinit(); return null; }
                     const sub = canonicalizeComplexSelector(ctx, alloc, inner, false, true, false, ns_opts) orelse {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     };
-                    defer alloc.free(sub);
+                    defer selFreeBytes(alloc, sub);
                     if (hasTopLevelCombinatorOutsideBracketsParens(sub)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
-                    out.appendSlice(alloc, sub) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
+                    out.appendSlice(sub) catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":has-slotted")) {
-                    if (inner.len == 0) { out.deinit(alloc); return null; }
+                    if (inner.len == 0) { out.deinit(); return null; }
                     const sub = canonicalizeComplexSelector(ctx, alloc, inner, false, true, false, ns_opts) orelse {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     };
-                    defer alloc.free(sub);
+                    defer selFreeBytes(alloc, sub);
                     if (hasTopLevelSpaceOrChildOutsideBracketsParens(sub)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
-                    out.appendSlice(alloc, ":has-slotted(") catch {};
-                    out.appendSlice(alloc, sub) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice(":has-slotted(") catch {};
+                    out.appendSlice(sub) catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":is") || std.mem.eql(u8, p_name, ":where")) {
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
                     if (inner.len > 0) {
-                        let items_opt = splitTopLevelSelectorList(alloc, inner);
-                        if (items_opt == null) { out.deinit(alloc); return null; }
-                        let items = items_opt.?;
-                        defer items.deinit(alloc);
+                        let items = splitTopLevelSelectorList(alloc, inner) orelse { out.deinit(); return null; };
                         let first_k = true;
                         for (item of items.items) {
                             const allow_pseudo = std.mem.eql(u8, last_pseudo_el, "::slotted") &&
                                 std.mem.eql(u8, p_name, ":where") &&
                                 isSlottedWherePseudoEl(trimCssWs(item));
                             if (c := canonicalizeComplexSelector(ctx, alloc, item, in_has, !allow_pseudo, false, ns_opts)) {
-                                defer alloc.free(c);
-                                if (!first_k) out.appendSlice(alloc, ", ") catch {};
-                                out.appendSlice(alloc, c) catch {};
+                                defer selFreeBytes(alloc, c);
+                                if (!first_k) out.appendSlice(", ") catch {};
+                                out.appendSlice(c) catch {};
                                 first_k = false;
                             }
                         }
                     }
-                    out.append(alloc, ')') catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":not") && seen_part && !seen_terminal_pseudo_el) {
-                    if (inner.len == 0) { out.deinit(alloc); return null; }
-                    let items_opt = splitTopLevelSelectorList(alloc, inner);
-                    if (items_opt == null) { out.deinit(alloc); return null; }
-                    let items = items_opt.?;
-                    defer items.deinit(alloc);
-                    out.appendSlice(alloc, ":not(") catch {};
+                    if (inner.len == 0) { out.deinit(); return null; }
+                    let items = splitTopLevelSelectorList(alloc, inner) orelse { out.deinit(); return null; };
+                    out.appendSlice(":not(") catch {};
                     let first_k = true;
                     for (item of items.items) {
                         const c = canonicalizeComplexSelector(ctx, alloc, item, in_has, true, true, ns_opts) orelse {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         };
-                        defer alloc.free(c);
-                        if (!first_k) out.appendSlice(alloc, ", ") catch {};
-                        out.appendSlice(alloc, c) catch {};
+                        defer selFreeBytes(alloc, c);
+                        if (!first_k) out.appendSlice(", ") catch {};
+                        out.appendSlice(c) catch {};
                         first_k = false;
                     }
-                    out.append(alloc, ')') catch {};
+                    out.appendByte(')') catch {};
                 } else if (isFuncSelectorPseudo(p_name)) {
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
                     if (inner.len > 0) {
                         const sub = canonicalizeSelectorList(ctx, alloc, inner, std.mem.eql(u8, p_name, ":has"), true, ns_opts) orelse {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         };
-                        defer alloc.free(sub);
-                        out.appendSlice(alloc, sub) catch {};
+                        defer selFreeBytes(alloc, sub);
+                        out.appendSlice(sub) catch {};
                     }
-                    out.append(alloc, ')') catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":dir")) {
                     if (inner.len == 0 || consumeSelectorIdent(inner, 0) != @as(isize, @intCast(inner.len))) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
-                    out.appendSlice(alloc, ":dir(") catch {};
-                    out.appendSlice(alloc, inner) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice(":dir(") catch {};
+                    out.appendSlice(inner) catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":state")) {
-                    if (!isValidStateIdent(inner)) { out.deinit(alloc); return null; }
-                    out.appendSlice(alloc, ":state(") catch {};
-                    out.appendSlice(alloc, inner) catch {};
-                    out.append(alloc, ')') catch {};
+                    if (!isValidStateIdent(inner)) { out.deinit(); return null; }
+                    out.appendSlice(":state(") catch {};
+                    out.appendSlice(inner) catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":nth-child") || std.mem.eql(u8, p_name, ":nth-last-child") ||
                     std.mem.eql(u8, p_name, ":nth-of-type") || std.mem.eql(u8, p_name, ":nth-last-of-type"))
                 {
@@ -1707,59 +1711,56 @@ fn canonicalizeComplexSelector(
                         }
                     }
                     const anb_str = parseAnPlusBCanonical(alloc, anb_part) orelse {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     };
-                    defer alloc.free(anb_str);
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
-                    out.appendSlice(alloc, anb_str) catch {};
+                    defer selFreeBytes(alloc, anb_str);
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
+                    out.appendSlice(anb_str) catch {};
                     if (of_p := of_part) {
                         const sub = canonicalizeSelectorList(ctx, alloc, of_p, in_has, true, ns_opts) orelse {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         };
-                        defer alloc.free(sub);
-                        out.appendSlice(alloc, " of ") catch {};
-                        out.appendSlice(alloc, sub) catch {};
+                        defer selFreeBytes(alloc, sub);
+                        out.appendSlice(" of ") catch {};
+                        out.appendSlice(sub) catch {};
                     }
-                    out.append(alloc, ')') catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, ":heading")) {
-                    if (inner.len == 0) { out.deinit(alloc); return null; }
-                    let h_items_opt = splitTopLevelSelectorList(alloc, inner);
-                    if (h_items_opt == null) { out.deinit(alloc); return null; }
-                    let h_items = h_items_opt.?;
-                    defer h_items.deinit(alloc);
-                    if (h_items.items.len == 0) { out.deinit(alloc); return null; }
-                    out.appendSlice(alloc, ":heading(") catch {};
+                    if (inner.len == 0) { out.deinit(); return null; }
+                    let h_items = splitTopLevelSelectorList(alloc, inner) orelse { out.deinit(); return null; };
+                    if (h_items.items.len == 0) { out.deinit(); return null; }
+                    out.appendSlice(":heading(") catch {};
                     let first_h = true;
                     let buf: [32]u8 = undefined;
                     for (hi_raw of h_items.items) {
                         const h_tok = trimCssWs(hi_raw);
                         const hv = parseInt64Decimal(h_tok) orelse {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         };
                         const hs = std.fmt.bufPrint(buf[0..], "{d}", .{hv}) catch return null;
-                        if (!first_h) out.appendSlice(alloc, ", ") catch {};
-                        out.appendSlice(alloc, hs) catch {};
+                        if (!first_h) out.appendSlice(", ") catch {};
+                        out.appendSlice(hs) catch {};
                         first_h = false;
                     }
-                    out.append(alloc, ')') catch {};
+                    out.appendByte(')') catch {};
                 } else if (std.mem.eql(u8, p_name, "::scroll-button")) {
                     const sb_arg = toLowerAsciiAlloc(alloc, inner);
-                    defer alloc.free(sb_arg);
+                    defer selFreeBytes(alloc, sb_arg);
                     const valid_sb = std.mem.eql(u8, sb_arg, "*") || std.mem.eql(u8, sb_arg, "up") ||
                         std.mem.eql(u8, sb_arg, "down") || std.mem.eql(u8, sb_arg, "left") ||
                         std.mem.eql(u8, sb_arg, "right") || std.mem.eql(u8, sb_arg, "block-start") ||
                         std.mem.eql(u8, sb_arg, "block-end") || std.mem.eql(u8, sb_arg, "inline-start") ||
                         std.mem.eql(u8, sb_arg, "inline-end");
-                    if (!valid_sb) { out.deinit(alloc); return null; }
-                    out.appendSlice(alloc, "::scroll-button(") catch {};
-                    out.appendSlice(alloc, sb_arg) catch {};
-                    out.append(alloc, ')') catch {};
+                    if (!valid_sb) { out.deinit(); return null; }
+                    out.appendSlice("::scroll-button(") catch {};
+                    out.appendSlice(sb_arg) catch {};
+                    out.appendByte(')') catch {};
                     seen_terminal_pseudo_el = true;
-                    if (old := last_pseudo_el_owned) alloc.free(old);
+                    if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                     last_pseudo_el_owned = dupSlice(alloc, "::scroll-button");
                     last_pseudo_el = last_pseudo_el_owned.?;
                 } else if (std.mem.eql(u8, p_name, "::view-transition-group") ||
@@ -1767,10 +1768,10 @@ fn canonicalizeComplexSelector(
                     std.mem.eql(u8, p_name, "::view-transition-new") ||
                     std.mem.eql(u8, p_name, "::view-transition-old"))
                 {
-                    if (inner.len == 0) { out.deinit(alloc); return null; }
+                    if (inner.len == 0) { out.deinit(); return null; }
                     for (c of inner) {
                         if (isCssWs(c) || c == ',' || c == '>' || c == '+' || c == '~' || c == '#' || c == '(' || c == ')' || c == '[' || c == ']') {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         }
                     }
@@ -1779,39 +1780,39 @@ fn canonicalizeComplexSelector(
                     while (vp := vt_it.next()) : (vi += 1) {
                         if (vi == 0) {
                             if (!std.mem.eql(u8, vp, "*") && !isValidVtIdent(vp)) {
-                                out.deinit(alloc);
+                                out.deinit();
                                 return null;
                             }
                         } else {
                             if (!isValidVtIdent(vp)) {
-                                out.deinit(alloc);
+                                out.deinit();
                                 return null;
                             }
                         }
                     }
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
-                    out.appendSlice(alloc, inner) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
+                    out.appendSlice(inner) catch {};
+                    out.appendByte(')') catch {};
                     seen_terminal_pseudo_el = true;
-                    if (old := last_pseudo_el_owned) alloc.free(old);
+                    if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                     last_pseudo_el_owned = dupSlice(alloc, p_name);
                     last_pseudo_el = last_pseudo_el_owned.?;
                 } else if (std.mem.eql(u8, p_name, "::picker")) {
-                    if (!eqlIgnoreCaseAscii(inner, "select")) { out.deinit(alloc); return null; }
-                    out.appendSlice(alloc, "::picker(select)") catch {};
+                    if (!eqlIgnoreCaseAscii(inner, "select")) { out.deinit(); return null; }
+                    out.appendSlice("::picker(select)") catch {};
                     seen_terminal_pseudo_el = true;
-                    if (old := last_pseudo_el_owned) alloc.free(old);
+                    if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                     last_pseudo_el_owned = dupSlice(alloc, "::picker");
                     last_pseudo_el = last_pseudo_el_owned.?;
                 } else {
-                    out.appendSlice(alloc, p_name) catch {};
-                    out.append(alloc, '(') catch {};
-                    out.appendSlice(alloc, inner) catch {};
-                    out.append(alloc, ')') catch {};
+                    out.appendSlice(p_name) catch {};
+                    out.appendByte('(') catch {};
+                    out.appendSlice(inner) catch {};
+                    out.appendByte(')') catch {};
                     if (is_double && !std.mem.eql(u8, p_name, "::part")) {
                         seen_terminal_pseudo_el = true;
-                        if (old := last_pseudo_el_owned) alloc.free(old);
+                        if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                         last_pseudo_el_owned = dupSlice(alloc, p_name);
                         last_pseudo_el = last_pseudo_el_owned.?;
                     }
@@ -1820,13 +1821,13 @@ fn canonicalizeComplexSelector(
                 continue;
             } else {
                 if (isRequiredFuncPseudo(p_name)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
-                out.appendSlice(alloc, out_p_name) catch {};
+                out.appendSlice(out_p_name) catch {};
                 if (is_pseudo_el && !std.mem.eql(u8, out_p_name, "::part")) {
                     seen_terminal_pseudo_el = true;
-                    if (old := last_pseudo_el_owned) alloc.free(old);
+                    if (old := last_pseudo_el_owned) selFreeBytes(alloc, old);
                     last_pseudo_el_owned = dupSlice(alloc, out_p_name);
                     last_pseudo_el = last_pseudo_el_owned.?;
                 }
@@ -1840,65 +1841,65 @@ fn canonicalizeComplexSelector(
             const ch = s[i];
             const nx = consumeSelectorIdent(s, i + 1);
             if (nx < 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const nxi = @as(usize, @intCast(nx));
-            out.append(alloc, ch) catch {};
-            out.appendSlice(alloc, s[i + 1 .. nxi]) catch {};
+            out.appendByte(ch) catch {};
+            out.appendSlice(s[i + 1 .. nxi]) catch {};
             i = nxi;
             continue;
         }
 
         // Universal *|*, *|ident, *
         if (i + 3 <= s.len && std.mem.eql(u8, s[i .. i + 3], "*|*")) {
-            if (!at_simple_start) { out.deinit(alloc); return null; }
+            if (!at_simple_start) { out.deinit(); return null; }
             if (has_default_ns) {
-                out.appendSlice(alloc, "*|*") catch {};
+                out.appendSlice("*|*") catch {};
             } else {
                 const next_ch: u8 = if (i + 3 < s.len) s[i + 3] else 0;
                 if (next_ch == ':' || next_ch == '.' || next_ch == '#' || next_ch == '[') {
                     // elided
                 } else {
-                    out.append(alloc, '*') catch {};
+                    out.appendByte('*') catch {};
                 }
             }
             i += 3;
             continue;
         }
         if (i + 2 <= s.len && std.mem.eql(u8, s[i .. i + 2], "*|")) {
-            if (!at_simple_start) { out.deinit(alloc); return null; }
+            if (!at_simple_start) { out.deinit(); return null; }
             const nx = consumeSelectorIdent(s, i + 2);
-            if (nx < 0) { out.deinit(alloc); return null; }
+            if (nx < 0) { out.deinit(); return null; }
             const nxi = @as(usize, @intCast(nx));
-            if (has_default_ns) out.appendSlice(alloc, "*|") catch {};
-            out.appendSlice(alloc, s[i + 2 .. nxi]) catch {};
+            if (has_default_ns) out.appendSlice("*|") catch {};
+            out.appendSlice(s[i + 2 .. nxi]) catch {};
             i = nxi;
             continue;
         }
         if (s[i] == '|') {
-            if (!at_simple_start) { out.deinit(alloc); return null; }
+            if (!at_simple_start) { out.deinit(); return null; }
             if (i + 1 < s.len && s[i + 1] == '*') {
-                out.appendSlice(alloc, "|*") catch {};
+                out.appendSlice("|*") catch {};
                 i += 2;
                 continue;
             }
             const nx = consumeSelectorIdent(s, i + 1);
-            if (nx < 0) { out.deinit(alloc); return null; }
+            if (nx < 0) { out.deinit(); return null; }
             const nxi = @as(usize, @intCast(nx));
-            out.append(alloc, '|') catch {};
-            out.appendSlice(alloc, s[i + 1 .. nxi]) catch {};
+            out.appendByte('|') catch {};
+            out.appendSlice(s[i + 1 .. nxi]) catch {};
             i = nxi;
             continue;
         }
         if (s[i] == '*') {
-            if (!at_simple_start) { out.deinit(alloc); return null; }
+            if (!at_simple_start) { out.deinit(); return null; }
             const next_ch: u8 = if (i + 1 < s.len) s[i + 1] else 0;
             if (next_ch == '.' || next_ch == '#' || next_ch == '[' || next_ch == ':') {
                 i += 1;
                 continue;
             }
-            out.append(alloc, '*') catch {};
+            out.appendByte('*') catch {};
             i += 1;
             continue;
         }
@@ -1906,37 +1907,37 @@ fn canonicalizeComplexSelector(
         // Type selector / named namespace prefix
         if (s[i] == '-' || isIdentStartByte(s[i])) {
             const nx = consumeSelectorIdent(s, i);
-            if (nx < 0) { out.deinit(alloc); return null; }
+            if (nx < 0) { out.deinit(); return null; }
             const nxi = @as(usize, @intCast(nx));
             if (nxi < s.len && s[nxi] == '|') {
-                if (!at_simple_start) { out.deinit(alloc); return null; }
+                if (!at_simple_start) { out.deinit(); return null; }
                 const prefix = s[i..nxi];
                 if (!jsNsOptsHasPrefix(ctx, ns_opts, prefix)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 if (nxi + 1 < s.len && s[nxi + 1] == '*') {
-                    out.appendSlice(alloc, prefix) catch {};
-                    out.appendSlice(alloc, "|*") catch {};
+                    out.appendSlice(prefix) catch {};
+                    out.appendSlice("|*") catch {};
                     i = nxi + 2;
                     continue;
                 }
                 const nx2 = consumeSelectorIdent(s, nxi + 1);
-                if (nx2 < 0) { out.deinit(alloc); return null; }
+                if (nx2 < 0) { out.deinit(); return null; }
                 const nx2i = @as(usize, @intCast(nx2));
-                out.appendSlice(alloc, prefix) catch {};
-                out.append(alloc, '|') catch {};
-                out.appendSlice(alloc, s[nxi + 1 .. nx2i]) catch {};
+                out.appendSlice(prefix) catch {};
+                out.appendByte('|') catch {};
+                out.appendSlice(s[nxi + 1 .. nx2i]) catch {};
                 i = nx2i;
                 continue;
             }
-            out.appendSlice(alloc, s[i..nxi]) catch {};
+            out.appendSlice(s[i..nxi]) catch {};
             i = nxi;
             continue;
         }
 
         if (s[i] == '&') {
-            out.append(alloc, '&') catch {};
+            out.appendByte('&') catch {};
             i += 1;
             continue;
         }
@@ -1945,20 +1946,20 @@ fn canonicalizeComplexSelector(
             ch == '{' || ch == '}' || ch == '(' || ch == ')' || ch == ']' || ch == '=' ||
             ch == '<' || ch == '>' || ch == '?' || ch == '`' || ch == '"' || ch == '\'' || ch == '/')
         {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
 
     if (prev_was_combinator) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
     const res = trimCssWs(out.items);
     const final_slice = dupSlice(alloc, res);
-    out.deinit(alloc);
+    out.deinit();
     return final_slice;
 }
 
@@ -2037,29 +2038,26 @@ fn canonicalizeSelectorList(
 ): ([]u8)? {
     if (isSimpleAsciiSelector(selector, true)) return dupSlice(alloc, selector);
     const prep = preprocessCssInput(alloc, selector);
-    defer alloc.free(prep);
+    defer selFreeBytes(alloc, prep);
     if (hasControlChars(prep)) return null;
     const no_comments = stripSelectorComments(alloc, prep) orelse return null;
-    defer if (no_comments.ptr != prep.ptr) alloc.free(no_comments);
-    let parts_opt = splitTopLevelSelectorList(alloc, trimCssWs(no_comments));
-    if (parts_opt == null) return null;
-    let parts = parts_opt.?;
-    defer parts.deinit(alloc);
+    defer if (no_comments.ptr != prep.ptr) selFreeBytes(alloc, no_comments);
+    let parts = splitTopLevelSelectorList(alloc, trimCssWs(no_comments)) orelse return null;
     if (parts.items.len == 0) return null;
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let first = true;
     for (p of parts.items) {
         const c = canonicalizeComplexSelector(ctx, alloc, p, in_has, in_func, false, ns_opts) orelse {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         };
-        defer alloc.free(c);
-        if (!first) out.appendSlice(alloc, ", ") catch {};
-        out.appendSlice(alloc, c) catch {};
+        defer selFreeBytes(alloc, c);
+        if (!first) out.appendSlice(", ") catch {};
+        out.appendSlice(c) catch {};
         first = false;
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 // ============================================================================
@@ -2075,17 +2073,17 @@ const ValidityState = enum {
 fn getElementValidityState(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator, depth: usize): ValidityState {
     if (depth > 256 || jsGetPropInt(ctx, el, "nodeType", 0) != 1) return .none;
     const tag = jsGetElTagLower(ctx, el, alloc);
-    defer if (tag.len > 0) alloc.free(tag);
+    defer if (tag.len > 0) selFreeBytes(alloc, tag);
 
     if (std.mem.eql(u8, tag, "fieldset") || std.mem.eql(u8, tag, "form")) {
-        let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+        let stack = ManagedVec<JSValue>.init(alloc);
         defer {
             for (sv of stack.items) JS_FreeValue(ctx, sv);
-            stack.deinit(alloc);
+            stack.deinit();
         }
         let c = jsGetProp(ctx, el, "firstElementChild");
         while (c.tag == JS_TAG_OBJECT) {
-            stack.append(alloc, JS_DupValue(ctx, c)) catch {};
+            stack.push(JS_DupValue(ctx, c)) catch {};
             const nx = jsGetProp(ctx, c, "nextElementSibling");
             JS_FreeValue(ctx, c);
             c = nx;
@@ -2097,13 +2095,13 @@ fn getElementValidityState(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
             defer JS_FreeValue(ctx, cur);
             const c_tag = jsGetElTagLower(ctx, cur, alloc);
             const is_fs_or_form = std.mem.eql(u8, c_tag, "fieldset") || std.mem.eql(u8, c_tag, "form");
-            if (c_tag.len > 0) alloc.free(c_tag);
+            if (c_tag.len > 0) selFreeBytes(alloc, c_tag);
             if (!is_fs_or_form && getElementValidityState(ctx, cur, alloc, depth + 1) == .invalid) {
                 return .invalid;
             }
             let ch = jsGetProp(ctx, cur, "firstElementChild");
             while (ch.tag == JS_TAG_OBJECT) {
-                stack.append(alloc, JS_DupValue(ctx, ch)) catch {};
+                stack.push(JS_DupValue(ctx, ch)) catch {};
                 const nx = jsGetProp(ctx, ch, "nextElementSibling");
                 JS_FreeValue(ctx, ch);
                 ch = nx;
@@ -2148,10 +2146,10 @@ fn getElementValidityState(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
     return .none;
 }
 
-fn splitComplexSelector(alloc: std.mem.Allocator, sel: []const u8): std.ArrayListUnmanaged([]u8) {
-    let parts: std.ArrayListUnmanaged([]u8) = .empty;
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(alloc);
+fn splitComplexSelector(alloc: std.mem.Allocator, sel: []const u8): ManagedVec<[]u8> {
+    let parts = ManagedVec<[]u8>.init(alloc);
+    let buf = OwnedBytes.init(alloc);
+    defer buf.deinit();
 
     let i: usize = 0;
     let in_bracket: i32 = 0;
@@ -2161,7 +2159,7 @@ fn splitComplexSelector(alloc: std.mem.Allocator, sel: []const u8): std.ArrayLis
     while (i < sel.len) {
         const ch = sel[i];
         if (quote != 0) {
-            buf.append(alloc, ch) catch {};
+            buf.appendByte(ch) catch {};
             if (ch == quote) quote = 0;
             i += 1;
             continue;
@@ -2170,24 +2168,24 @@ fn splitComplexSelector(alloc: std.mem.Allocator, sel: []const u8): std.ArrayLis
             const nx = consumeCssEscape(sel, i);
             if (nx > @as(isize, @intCast(i))) {
                 const nxi = @as(usize, @intCast(nx));
-                buf.appendSlice(alloc, sel[i..nxi]) catch {};
+                buf.appendSlice(sel[i..nxi]) catch {};
                 i = nxi;
                 continue;
             }
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            buf.append(alloc, ch) catch {};
+            buf.appendByte(ch) catch {};
             i += 1;
             continue;
         }
-        if (ch == '[') { in_bracket += 1; buf.append(alloc, ch) catch {}; i += 1; continue; }
-        if (ch == ']') { if (in_bracket > 0) in_bracket -= 1; buf.append(alloc, ch) catch {}; i += 1; continue; }
-        if (ch == '(') { in_paren += 1; buf.append(alloc, ch) catch {}; i += 1; continue; }
-        if (ch == ')') { if (in_paren > 0) in_paren -= 1; buf.append(alloc, ch) catch {}; i += 1; continue; }
+        if (ch == '[') { in_bracket += 1; buf.appendByte(ch) catch {}; i += 1; continue; }
+        if (ch == ']') { if (in_bracket > 0) in_bracket -= 1; buf.appendByte(ch) catch {}; i += 1; continue; }
+        if (ch == '(') { in_paren += 1; buf.appendByte(ch) catch {}; i += 1; continue; }
+        if (ch == ')') { if (in_paren > 0) in_paren -= 1; buf.appendByte(ch) catch {}; i += 1; continue; }
         if (in_bracket == 0 && in_paren == 0 && (ch == '>' || ch == '+' || ch == '~' || isCssWs(ch))) {
             const bt = trimCssWs(buf.items);
-            if (bt.len > 0) parts.append(alloc, dupSlice(alloc, bt)) catch {};
+            if (bt.len > 0) parts.push(dupSlice(alloc, bt)) catch {};
             buf.clearRetainingCapacity();
             let comb: u8 = ' ';
             while (i < sel.len && isCssWs(sel[i])) : (i += 1) {}
@@ -2197,23 +2195,23 @@ fn splitComplexSelector(alloc: std.mem.Allocator, sel: []const u8): std.ArrayLis
                 while (i < sel.len && isCssWs(sel[i])) : (i += 1) {}
             }
             if (parts.items.len > 0 && i < sel.len) {
-                let c_slice = alloc.alloc(u8, 1) catch continue;
+                let c_slice = selAllocBytes(alloc, 1) orelse continue;
                 c_slice[0] = comb;
-                parts.append(alloc, c_slice) catch {};
+                parts.push(c_slice) catch {};
             }
             continue;
         }
-        buf.append(alloc, ch) catch {};
+        buf.appendByte(ch) catch {};
         i += 1;
     }
     const last = trimCssWs(buf.items);
-    if (last.len > 0) parts.append(alloc, dupSlice(alloc, last)) catch {};
+    if (last.len > 0) parts.push(dupSlice(alloc, last)) catch {};
     return parts;
 }
 
-fn freeSplitComplexParts(alloc: std.mem.Allocator, parts: *std.ArrayListUnmanaged([]u8)) {
-    for (p of parts.items) alloc.free(p);
-    parts.deinit(alloc);
+fn freeSplitComplexParts(alloc: std.mem.Allocator, parts: *ManagedVec<[]u8>) {
+    for (p of parts.items) selFreeBytes(alloc, p);
+    parts.deinit();
 }
 
 fn getParentOrHost(ctx: *JSContext, n: JSValue): JSValue {
@@ -2273,7 +2271,7 @@ fn matchesNthChild(
         total = 1;
     } else {
         const el_tag = if (of_type) jsGetElTagLower(ctx, el, alloc) else "";
-        defer if (el_tag.len > 0) alloc.free(el_tag);
+        defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
 
         let ch = jsGetProp(ctx, p, "firstChild");
         if (ch.tag == JS_TAG_OBJECT) {
@@ -2283,7 +2281,7 @@ fn matchesNthChild(
                     if (of_type) {
                         const ch_tag = jsGetElTagLower(ctx, ch, alloc);
                         match_type = std.mem.eql(u8, ch_tag, el_tag);
-                        if (ch_tag.len > 0) alloc.free(ch_tag);
+                        if (ch_tag.len > 0) selFreeBytes(alloc, ch_tag);
                     }
                     if (match_type && (of_sel.len == 0 || matchesElementSelectorInternal(ctx, alloc, ch, of_sel, scope_root, true, jsUndefined()))) {
                         total += 1;
@@ -2314,7 +2312,7 @@ fn matchesNthChild(
                         if (of_type) {
                             const ch_tag = jsGetElTagLower(ctx, kch, alloc);
                             match_type = std.mem.eql(u8, ch_tag, el_tag);
-                            if (ch_tag.len > 0) alloc.free(ch_tag);
+                            if (ch_tag.len > 0) selFreeBytes(alloc, ch_tag);
                         }
                         if (match_type && (of_sel.len == 0 || matchesElementSelectorInternal(ctx, alloc, kch, of_sel, scope_root, true, jsUndefined()))) {
                             total += 1;
@@ -2330,10 +2328,10 @@ fn matchesNthChild(
     const target_idx = if (from_last) (total - idx + 1) else idx;
 
     // Strip all whitespace and lowercase
-    let expr_buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer expr_buf.deinit(alloc);
+    let expr_buf = OwnedBytes.init(alloc);
+    defer expr_buf.deinit();
     for (c of anb_raw) {
-        if (!isCssWs(c)) expr_buf.append(alloc, toLowerAsciiChar(c)) catch {};
+        if (!isCssWs(c)) expr_buf.appendByte(toLowerAsciiChar(c)) catch {};
     }
     const expr = expr_buf.items;
     if (std.mem.eql(u8, expr, "odd")) return @mod(target_idx, 2) == 1;
@@ -2464,10 +2462,7 @@ fn matchHasPseudo(
     scope_root: JSValue,
     ns_map: JSValue,
 ): bool {
-    let has_items_opt = splitTopLevelSelectorList(alloc, has_inner);
-    if (has_items_opt == null) return false;
-    let has_items = has_items_opt.?;
-    defer has_items.deinit(alloc);
+    let has_items = splitTopLevelSelectorList(alloc, has_inner) orelse return false;
     if (has_items.items.len == 0) return false;
 
     for (raw_item_in of has_items.items) {
@@ -2484,12 +2479,12 @@ fn matchHasPseudo(
         if (sub_parts.items.len == 0) continue;
 
         const has_scope_head = std.mem.eql(u8, lead_comb, " ") && std.mem.eql(u8, sub_parts.items[0], ":scope");
-        let rel_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-        defer rel_parts.deinit(alloc);
-        rel_parts.append(alloc, "__HAS_ANCHOR__") catch {};
-        rel_parts.append(alloc, lead_comb) catch {};
+        let rel_parts = ManagedVec<[]const u8>.init(alloc);
+        defer rel_parts.deinit();
+        rel_parts.push("__HAS_ANCHOR__") catch {};
+        rel_parts.push(lead_comb) catch {};
         for (sp of sub_parts.items) {
-            rel_parts.append(alloc, sp) catch {};
+            rel_parts.push(sp) catch {};
         }
 
         const match_scope = if (scope_root.tag == JS_TAG_OBJECT) scope_root else el;
@@ -2501,9 +2496,9 @@ fn matchHasPseudo(
         }
 
         if (std.mem.eql(u8, lead_comb, " ") && sub_parts.items.len == 1 && startsWithIgnoreCaseAscii(sub_parts.items[0], ":scope")) {
-            let sub_slices: std.ArrayListUnmanaged([]const u8) = .empty;
-            defer sub_slices.deinit(alloc);
-            sub_slices.append(alloc, sub_parts.items[0]) catch {};
+            let sub_slices = ManagedVec<[]const u8>.init(alloc);
+            defer sub_slices.deinit();
+            sub_slices.push(sub_parts.items[0]) catch {};
             if (matchesComplexPartsSlice(ctx, alloc, el, sub_slices.items, match_scope, jsUndefined(), ns_map)) {
                 return true;
             }
@@ -2606,7 +2601,7 @@ fn jsGetTreeRootDoc(ctx: *JSContext, el: JSValue): JSValue {
 fn extractUrlFragmentAlloc(url_s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
     if (hpos := std.mem.indexOfScalar(u8, url_s, '#')) {
         if (hpos + 1 < url_s.len) {
-            return alloc.dupe(u8, url_s[hpos + 1 ..]) catch null;
+            return dupSlice(alloc, url_s[hpos + 1 ..]);
         }
     }
     return null;
@@ -2623,7 +2618,7 @@ fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
     if (doc.tag != JS_TAG_OBJECT) return false;
 
     let frag_opt: ([]u8)? = null;
-    defer if (f := frag_opt) alloc.free(f);
+    defer if (f := frag_opt) selFreeBytes(alloc, f);
 
     let loc = jsGetProp(ctx, doc, "location");
     if (loc.tag != JS_TAG_OBJECT) {
@@ -2639,9 +2634,9 @@ fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
     if (loc.tag == JS_TAG_OBJECT) {
         if (hash_s := jsGetPropStrAlloc(ctx, loc, "hash", alloc)) {
             if (hash_s.len > 1 && hash_s[0] == '#') {
-                frag_opt = alloc.dupe(u8, hash_s[1..]) catch null;
+                frag_opt = dupSlice(alloc, hash_s[1..]);
             }
-            alloc.free(hash_s);
+            selFreeBytes(alloc, hash_s);
         }
     }
     JS_FreeValue(ctx, loc);
@@ -2649,13 +2644,13 @@ fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
     if (frag_opt == null) {
         if (url_s := jsGetPropStrAlloc(ctx, doc, "URL", alloc)) {
             frag_opt = extractUrlFragmentAlloc(url_s, alloc);
-            alloc.free(url_s);
+            selFreeBytes(alloc, url_s);
         }
     }
     if (frag_opt == null) {
         if (uri_s := jsGetPropStrAlloc(ctx, doc, "documentURI", alloc)) {
             frag_opt = extractUrlFragmentAlloc(uri_s, alloc);
-            alloc.free(uri_s);
+            selFreeBytes(alloc, uri_s);
         }
     }
 
@@ -2663,21 +2658,21 @@ fn matchesTargetPseudo(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
         if (frag.len == 0) return false;
         if (id_s := jsGetPropStrAlloc(ctx, el, "id", alloc)) {
             const eq = std.mem.eql(u8, id_s, frag);
-            alloc.free(id_s);
+            selFreeBytes(alloc, id_s);
             if (eq) return true;
         }
         const tag_s = jsGetElTagLower(ctx, el, alloc);
         const is_a = std.mem.eql(u8, tag_s, "a");
-        if (tag_s.len > 0) alloc.free(tag_s);
+        if (tag_s.len > 0) selFreeBytes(alloc, tag_s);
         if (is_a) {
             if (nm_s := jsGetPropStrAlloc(ctx, el, "name", alloc)) {
                 const eq = std.mem.eql(u8, nm_s, frag);
-                alloc.free(nm_s);
+                selFreeBytes(alloc, nm_s);
                 if (eq) return true;
             }
             if (nm_attr := jsGetAttr(ctx, el, "name", alloc)) {
                 const eq = std.mem.eql(u8, nm_attr, frag);
-                alloc.free(nm_attr);
+                selFreeBytes(alloc, nm_attr);
                 if (eq) return true;
             }
         }
@@ -2698,12 +2693,12 @@ fn matchesCompoundSelector(
     if (s.len == 0) return false;
 
     const default_ns_opt: ([]u8)? = if (ns_map.tag == JS_TAG_OBJECT) jsGetPropStrAlloc(ctx, ns_map, "defaultNs", alloc) else null;
-    defer if (dn := default_ns_opt) alloc.free(dn);
+    defer if (dn := default_ns_opt) selFreeBytes(alloc, dn);
 
     if (std.mem.eql(u8, s, "*")) {
         if (dn := default_ns_opt) {
             const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-            defer if (el_ns.len > 0) alloc.free(el_ns);
+            defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
             return std.mem.eql(u8, el_ns, dn);
         }
         return true;
@@ -2733,22 +2728,22 @@ fn matchesCompoundSelector(
             const start = i;
             i = scanIdentWithEscapes(s, i);
             const id = unescapeCssIdent(alloc, s[start..i]);
-            defer alloc.free(id);
+            defer selFreeBytes(alloc, id);
 
             let actual_id = jsGetPropStrAlloc(ctx, el, "id", alloc);
             if (actual_id == null || actual_id.?.len == 0) {
-                if (aid := actual_id) alloc.free(aid);
+                if (aid := actual_id) selFreeBytes(alloc, aid);
                 actual_id = jsGetAttr(ctx, el, "id", alloc);
             }
             const aid_str = actual_id orelse "";
-            defer if (aid := actual_id) alloc.free(aid);
+            defer if (aid := actual_id) selFreeBytes(alloc, aid);
 
             if (!std.mem.eql(u8, aid_str, id)) {
                 if (!eqlIgnoreCaseAscii(aid_str, id)) return false;
                 const doc = jsGetOwnerDocOrGlobal(ctx, el);
                 defer JS_FreeValue(ctx, doc);
                 const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
-                defer if (c_m := cm) alloc.free(c_m);
+                defer if (c_m := cm) selFreeBytes(alloc, c_m);
                 const quirks = if (c_m := cm) std.mem.eql(u8, c_m, "BackCompat") else false;
                 if (!quirks) return false;
             }
@@ -2757,7 +2752,7 @@ fn matchesCompoundSelector(
             const start = i;
             i = scanIdentWithEscapes(s, i);
             const cls = unescapeCssIdent(alloc, s[start..i]);
-            defer alloc.free(cls);
+            defer selFreeBytes(alloc, cls);
 
             let has_class = false;
             let has_ci_match = false;
@@ -2781,7 +2776,7 @@ fn matchesCompoundSelector(
             }
             if (!has_class) {
                 if (cls_str := cls_str_opt) {
-                    defer alloc.free(cls_str);
+                    defer selFreeBytes(alloc, cls_str);
                     let k: usize = 0;
                     while (k < cls_str.len) {
                         while (k < cls_str.len && isCssWs(cls_str[k])) : (k += 1) {}
@@ -2804,7 +2799,7 @@ fn matchesCompoundSelector(
                 const doc = jsGetOwnerDocOrGlobal(ctx, el);
                 defer JS_FreeValue(ctx, doc);
                 const cm = jsGetPropStrAlloc(ctx, doc, "compatMode", alloc);
-                defer if (c_m := cm) alloc.free(c_m);
+                defer if (c_m := cm) selFreeBytes(alloc, c_m);
                 if (c_m := cm) {
                     has_class = std.mem.eql(u8, c_m, "BackCompat");
                 }
@@ -2833,7 +2828,7 @@ fn matchesCompoundSelector(
                 if (is_any_ns) attr_raw = attr_raw[2..];
                 else if (std.mem.startsWith(u8, attr_raw, "|")) attr_raw = attr_raw[1..];
                 const attr_name = unescapeCssIdent(alloc, attr_raw);
-                defer alloc.free(attr_name);
+                defer selFreeBytes(alloc, attr_name);
                 const has_a = if (is_any_ns) jsHasAttrAnyNs(ctx, el, attr_name, alloc) else jsHasAttr(ctx, el, attr_name);
                 if (!has_a) return false;
             } else {
@@ -2868,22 +2863,22 @@ fn matchesCompoundSelector(
                     (expected_raw[0] == '\'' && expected_raw[expected_raw.len - 1] == '\''));
                 if (is_quoted) expected_raw = expected_raw[1 .. expected_raw.len - 1];
                 let expected_val = unescapeCssStringOrIdent(alloc, expected_raw, is_quoted);
-                defer alloc.free(expected_val);
+                defer selFreeBytes(alloc, expected_val);
 
                 const is_any_ns = std.mem.startsWith(u8, attr_raw, "*|");
                 if (is_any_ns) attr_raw = attr_raw[2..];
                 else if (std.mem.startsWith(u8, attr_raw, "|")) attr_raw = attr_raw[1..];
                 const attr_name = unescapeCssIdent(alloc, attr_raw);
-                defer alloc.free(attr_name);
+                defer selFreeBytes(alloc, attr_name);
 
                 let actual_val = (if (is_any_ns) jsGetAttrAnyNs(ctx, el, attr_name, alloc) else jsGetAttr(ctx, el, attr_name, alloc)) orelse return false;
-                defer alloc.free(actual_val);
+                defer selFreeBytes(alloc, actual_val);
 
                 if (case_insensitive) {
                     const low_a = toLowerAsciiAlloc(alloc, actual_val);
                     const low_e = toLowerAsciiAlloc(alloc, expected_val);
-                    alloc.free(actual_val);
-                    alloc.free(expected_val);
+                    selFreeBytes(alloc, actual_val);
+                    selFreeBytes(alloc, expected_val);
                     actual_val = low_a;
                     expected_val = low_e;
                 }
@@ -2933,13 +2928,13 @@ fn matchesCompoundSelector(
             }
             const pseudo_raw = s[start..i];
             const pseudo = toLowerAsciiAlloc(alloc, pseudo_raw);
-            defer alloc.free(pseudo);
+            defer selFreeBytes(alloc, pseudo);
 
             if (std.mem.eql(u8, pseudo, ":checked")) {
                 if (!jsGetPropBool(ctx, el, "checked")) {
                     const tag_up = jsGetElTagLower(ctx, el, alloc);
                     const is_opt = std.mem.eql(u8, tag_up, "option");
-                    if (tag_up.len > 0) alloc.free(tag_up);
+                    if (tag_up.len > 0) selFreeBytes(alloc, tag_up);
                     if (!is_opt || !jsGetPropBool(ctx, el, "selected")) return false;
                 }
             } else if (std.mem.eql(u8, pseudo, ":valid") || std.mem.eql(u8, pseudo, ":invalid")) {
@@ -2970,14 +2965,14 @@ fn matchesCompoundSelector(
                 const doc = jsGetOwnerDocOrGlobal(ctx, el);
                 defer JS_FreeValue(ctx, doc);
                 const dm = jsGetPropStrAlloc(ctx, doc, "designMode", alloc);
-                defer if (d_m := dm) alloc.free(d_m);
+                defer if (d_m := dm) selFreeBytes(alloc, d_m);
                 const ic_val = jsGetProp(ctx, el, "isConnected");
                 defer JS_FreeValue(ctx, ic_val);
                 const is_conn = !(ic_val.tag == JS_TAG_BOOL && JS_ToBool(ctx, ic_val) == 0);
                 const in_design = (if (d_m := dm) eqlIgnoreCaseAscii(d_m, "on") else false) && is_conn;
 
                 const t = jsGetElTagLower(ctx, el, alloc);
-                defer if (t.len > 0) alloc.free(t);
+                defer if (t.len > 0) selFreeBytes(alloc, t);
                 let is_dis = false;
                 if (jsHasGlobalFn(ctx, "__capsurf_isElementDisabled")) {
                     const r = jsCallGlobal1(ctx, "__capsurf_isElementDisabled", el);
@@ -3004,7 +2999,7 @@ fn matchesCompoundSelector(
             } else if (std.mem.eql(u8, pseudo, ":link") || std.mem.eql(u8, pseudo, ":any-link")) {
                 const tag_s = jsGetElTagLower(ctx, el, alloc);
                 const is_link_tag = std.mem.eql(u8, tag_s, "a") || std.mem.eql(u8, tag_s, "area");
-                if (tag_s.len > 0) alloc.free(tag_s);
+                if (tag_s.len > 0) selFreeBytes(alloc, tag_s);
                 if (!is_link_tag || !jsHasAttr(ctx, el, "href")) return false;
             } else if (std.mem.eql(u8, pseudo, ":visited")) {
                 return false;
@@ -3063,7 +3058,7 @@ fn matchesCompoundSelector(
             } else if (std.mem.eql(u8, pseudo, ":has-slotted")) {
                 const t = jsGetElTagLower(ctx, el, alloc);
                 const is_slot = std.mem.eql(u8, t, "slot");
-                if (t.len > 0) alloc.free(t);
+                if (t.len > 0) selFreeBytes(alloc, t);
                 if (!is_slot) return false;
                 const an = jsCallMethod0(ctx, el, "assignedNodes");
                 defer JS_FreeValue(ctx, an);
@@ -3071,7 +3066,7 @@ fn matchesCompoundSelector(
             } else if (std.mem.startsWith(u8, pseudo, ":has-slotted(") && std.mem.endsWith(u8, pseudo, ")")) {
                 const t = jsGetElTagLower(ctx, el, alloc);
                 const is_slot = std.mem.eql(u8, t, "slot");
-                if (t.len > 0) alloc.free(t);
+                if (t.len > 0) selFreeBytes(alloc, t);
                 if (!is_slot) return false;
                 const inner = trimCssWs(pseudo_raw[13 .. pseudo_raw.len - 1]);
                 if (inner.len == 0) return false;
@@ -3133,7 +3128,7 @@ fn matchesCompoundSelector(
                     if (cnt == 3) {
                         if (txt := jsGetPropStrAlloc(ctx, ech, "data", alloc)) {
                             const non_empty = txt.len > 0;
-                            alloc.free(txt);
+                            selFreeBytes(alloc, txt);
                             if (non_empty) {
                                 has_content = true;
                                 JS_FreeValue(ctx, ech);
@@ -3173,11 +3168,11 @@ fn matchesCompoundSelector(
                             if (a.tag == JS_TAG_OBJECT) {
                                 if (ans := jsGetPropStrAlloc(ctx, a, "namespaceURI", alloc)) {
                                     const is_xml_ns = std.mem.eql(u8, ans, "http://www.w3.org/XML/1998/namespace");
-                                    alloc.free(ans);
+                                    selFreeBytes(alloc, ans);
                                     if (is_xml_ns) {
                                         if (aln := jsGetPropStrAlloc(ctx, a, "localName", alloc)) {
                                             const is_lang_ln = std.mem.eql(u8, aln, "lang");
-                                            alloc.free(aln);
+                                            selFreeBytes(alloc, aln);
                                             if (is_lang_ln) {
                                                 el_lang = jsGetPropStrAlloc(ctx, a, "value", alloc);
                                                 found_lang = true;
@@ -3199,7 +3194,7 @@ fn matchesCompoundSelector(
                     let is_html_ns = true;
                     if (ns := cur_ns) {
                         is_html_ns = ns.len == 0 || std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
-                        alloc.free(ns);
+                        selFreeBytes(alloc, ns);
                     }
                     if (is_html_ns && jsHasAttr(ctx, cur, "lang")) {
                         el_lang = jsGetAttr(ctx, cur, "lang", alloc);
@@ -3221,15 +3216,15 @@ fn matchesCompoundSelector(
                 }
                 JS_FreeValue(ctx, cur);
                 const raw_el_lang = el_lang orelse return false;
-                defer alloc.free(raw_el_lang);
+                defer selFreeBytes(alloc, raw_el_lang);
                 const norm_lang = toLowerAsciiAlloc(alloc, trimCssWs(raw_el_lang));
-                defer alloc.free(norm_lang);
+                defer selFreeBytes(alloc, norm_lang);
                 if (norm_lang.len == 0) return false;
 
-                let e_subtags: std.ArrayListUnmanaged([]const u8) = .empty;
-                defer e_subtags.deinit(alloc);
+                let e_subtags = ManagedVec<[]const u8>.init(alloc);
+                defer e_subtags.deinit();
                 let es_it = std.mem.splitScalar(u8, norm_lang, '-');
-                while (es := es_it.next()) e_subtags.append(alloc, es) catch {};
+                while (es := es_it.next()) e_subtags.push(es) catch {};
 
                 let matched_lang = false;
                 let rng_it = std.mem.splitScalar(u8, lang_arg, ',');
@@ -3240,7 +3235,7 @@ fn matchesCompoundSelector(
                         r_trim = trimCssWs(r_trim[1 .. r_trim.len - 1]);
                     }
                     const r = toLowerAsciiAlloc(alloc, r_trim);
-                    defer alloc.free(r);
+                    defer selFreeBytes(alloc, r);
                     if (r.len == 0) continue;
                     if (std.mem.eql(u8, r, "*")) {
                         matched_lang = true;
@@ -3254,10 +3249,10 @@ fn matchesCompoundSelector(
                             break;
                         }
                     } else {
-                        let r_subtags: std.ArrayListUnmanaged([]const u8) = .empty;
-                        defer r_subtags.deinit(alloc);
+                        let r_subtags = ManagedVec<[]const u8>.init(alloc);
+                        defer r_subtags.deinit();
                         let rs_it = std.mem.splitScalar(u8, r, '-');
-                        while (rs := rs_it.next()) r_subtags.append(alloc, rs) catch {};
+                        while (rs := rs_it.next()) r_subtags.push(rs) catch {};
                         if (r_subtags.items.len == 0 || e_subtags.items.len == 0) continue;
                         if (!std.mem.eql(u8, r_subtags.items[0], "*") && !std.mem.eql(u8, r_subtags.items[0], e_subtags.items[0])) continue;
                         let r_idx: usize = 1;
@@ -3289,7 +3284,7 @@ fn matchesCompoundSelector(
                 const dir_res = jsCallGlobal1(ctx, "__capsurf_getNodeDirectionality", el);
                 defer JS_FreeValue(ctx, dir_res);
                 const dir_str = jsToSliceAlloc(ctx, dir_res, alloc) orelse return false;
-                defer alloc.free(dir_str);
+                defer selFreeBytes(alloc, dir_str);
                 if (!eqlIgnoreCaseAscii(dir_str, d_val)) return false;
             } else if (std.mem.startsWith(u8, pseudo, ":state(") && std.mem.endsWith(u8, pseudo, ")")) {
                 const st_name = trimCssWs(pseudo_raw[7 .. pseudo_raw.len - 1]);
@@ -3324,7 +3319,7 @@ fn matchesCompoundSelector(
             has_explicit_ns_or_type = true;
             i += 1;
             const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-            defer if (el_ns.len > 0) alloc.free(el_ns);
+            defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
             if (el_ns.len != 0) return false;
             if (i < len && s[i] == '*') {
                 i += 1;
@@ -3332,9 +3327,9 @@ fn matchesCompoundSelector(
                 const start = i;
                 i = scanIdentWithEscapes(s, i);
                 const tag_raw = unescapeCssIdent(alloc, s[start..i]);
-                defer alloc.free(tag_raw);
+                defer selFreeBytes(alloc, tag_raw);
                 const el_tag = jsGetElTagLower(ctx, el, alloc);
-                defer if (el_tag.len > 0) alloc.free(el_tag);
+                defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
                 if (!eqlIgnoreCaseAscii(el_tag, tag_raw)) return false;
             } else {
                 return false;
@@ -3350,9 +3345,9 @@ fn matchesCompoundSelector(
                     const start = i;
                     i = scanIdentWithEscapes(s, i);
                     const tag_raw = unescapeCssIdent(alloc, s[start..i]);
-                    defer alloc.free(tag_raw);
+                    defer selFreeBytes(alloc, tag_raw);
                     const el_tag = jsGetElTagLower(ctx, el, alloc);
-                    defer if (el_tag.len > 0) alloc.free(el_tag);
+                    defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
                     if (!eqlIgnoreCaseAscii(el_tag, tag_raw)) return false;
                 } else {
                     return false;
@@ -3360,7 +3355,7 @@ fn matchesCompoundSelector(
             } else {
                 if (dn := default_ns_opt) {
                     const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-                    defer if (el_ns.len > 0) alloc.free(el_ns);
+                    defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
                     if (!std.mem.eql(u8, el_ns, dn)) return false;
                 }
             }
@@ -3370,13 +3365,13 @@ fn matchesCompoundSelector(
             i = scanIdentWithEscapes(s, i);
             if (i < len && s[i] == '|') {
                 const ns_prefix = unescapeCssIdent(alloc, s[start..i]);
-                defer alloc.free(ns_prefix);
+                defer selFreeBytes(alloc, ns_prefix);
                 i += 1;
                 let expected_ns: ([]u8)? = null;
                 if (!jsNsMapHasPrefix(ctx, ns_map, ns_prefix, &expected_ns, alloc)) return false;
-                defer if (en := expected_ns) alloc.free(en);
+                defer if (en := expected_ns) selFreeBytes(alloc, en);
                 const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-                defer if (el_ns.len > 0) alloc.free(el_ns);
+                defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
                 if (!std.mem.eql(u8, el_ns, expected_ns orelse "")) return false;
                 if (i < len && s[i] == '*') {
                     i += 1;
@@ -3384,9 +3379,9 @@ fn matchesCompoundSelector(
                     const t_start = i;
                     i = scanIdentWithEscapes(s, i);
                     const tag_raw = unescapeCssIdent(alloc, s[t_start..i]);
-                    defer alloc.free(tag_raw);
+                    defer selFreeBytes(alloc, tag_raw);
                     const el_tag = jsGetElTagLower(ctx, el, alloc);
-                    defer if (el_tag.len > 0) alloc.free(el_tag);
+                    defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
                     if (!eqlIgnoreCaseAscii(el_tag, tag_raw)) return false;
                 } else {
                     return false;
@@ -3394,13 +3389,13 @@ fn matchesCompoundSelector(
             } else {
                 if (dn := default_ns_opt) {
                     const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-                    defer if (el_ns.len > 0) alloc.free(el_ns);
+                    defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
                     if (!std.mem.eql(u8, el_ns, dn)) return false;
                 }
                 const tag_raw = unescapeCssIdent(alloc, s[start..i]);
-                defer alloc.free(tag_raw);
+                defer selFreeBytes(alloc, tag_raw);
                 const el_tag = jsGetElTagLower(ctx, el, alloc);
-                defer if (el_tag.len > 0) alloc.free(el_tag);
+                defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
                 if (!eqlIgnoreCaseAscii(el_tag, tag_raw)) return false;
             }
         }
@@ -3409,7 +3404,7 @@ fn matchesCompoundSelector(
     if (!has_explicit_ns_or_type) {
         if (dn := default_ns_opt) {
             const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-            defer if (el_ns.len > 0) alloc.free(el_ns);
+            defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
             if (!std.mem.eql(u8, el_ns, dn)) return false;
         }
     }
@@ -3536,16 +3531,16 @@ fn matchesElementSelectorInternal(
     if (std.mem.eql(u8, s, "*")) {
         if (ns_map.tag == JS_TAG_OBJECT) {
             if (dn := jsGetPropStrAlloc(ctx, ns_map, "defaultNs", alloc)) {
-                defer alloc.free(dn);
+                defer selFreeBytes(alloc, dn);
                 const el_ns = jsGetPropStrAlloc(ctx, el, "namespaceURI", alloc) orelse "";
-                defer if (el_ns.len > 0) alloc.free(el_ns);
+                defer if (el_ns.len > 0) selFreeBytes(alloc, el_ns);
                 return std.mem.eql(u8, el_ns, dn);
             }
         }
         return true;
     }
     let list = splitSelectorList(alloc, s);
-    defer list.deinit(alloc);
+    defer list.deinit();
     for (item of list.items) {
         if (item.len > 0 && matchesComplexSelector(ctx, alloc, el, item, scope_root, ns_map)) return true;
     }
@@ -4025,11 +4020,8 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsNull();
     const alloc = std.heap.c_allocator;
     const str = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(str);
-    let res_opt = splitTopLevelSelectorList(alloc, str);
-    if (res_opt == null) return jsNull();
-    let res = res_opt.?;
-    defer res.deinit(alloc);
+    defer selFreeBytes(alloc, str);
+    let res = splitTopLevelSelectorList(alloc, str) orelse return jsNull();
     const arr = JS_NewArray(ctx);
     let idx: u32 = 0;
     for (item of res.items) {
@@ -4044,7 +4036,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const s = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
-    defer alloc.free(s);
+    defer selFreeBytes(alloc, s);
     return jsBool(validateQuotedCssString(s));
 }
 
@@ -4053,7 +4045,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const s = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
-    defer alloc.free(s);
+    defer selFreeBytes(alloc, s);
     return jsBool(isValidUnquotedAttrIdent(s));
 }
 
@@ -4063,11 +4055,11 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     const raw = jsToSliceAlloc(ctx, arg0, alloc) orelse return JS_DupValue(ctx, arg0);
-    defer alloc.free(raw);
+    defer selFreeBytes(alloc, raw);
     if (raw.len == 0) return JS_DupValue(ctx, arg0);
     const is_quoted = argc >= 2 && JS_ToBool(ctx, unsafe { argv[1] }) > 0;
     const out = unescapeCssStringOrIdent(alloc, raw, is_quoted);
-    defer alloc.free(out);
+    defer selFreeBytes(alloc, out);
     return jsNewString(ctx, out);
 }
 
@@ -4076,7 +4068,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsInt(-1);
     const alloc = std.heap.c_allocator;
     const s = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsInt(-1);
-    defer alloc.free(s);
+    defer selFreeBytes(alloc, s);
     let pos: i32 = 0;
     * = JS_ToInt32(ctx, &pos, unsafe { argv[1] });
     if (pos < 0) return jsInt(-1);
@@ -4088,13 +4080,13 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsNull();
     const alloc = std.heap.c_allocator;
     const raw = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(raw);
+    defer selFreeBytes(alloc, raw);
     const in_has = argc >= 2 && JS_ToBool(ctx, unsafe { argv[1] }) > 0;
     const in_func = argc >= 3 && JS_ToBool(ctx, unsafe { argv[2] }) > 0;
     const in_part = argc >= 4 && JS_ToBool(ctx, unsafe { argv[3] }) > 0;
     const ns_opts = if (argc >= 5) unsafe { argv[4] } else jsUndefined();
     const res = canonicalizeComplexSelector(ctx, alloc, raw, in_has, in_func, in_part, ns_opts) orelse return jsNull();
-    defer alloc.free(res);
+    defer selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4103,9 +4095,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsNull();
     const alloc = std.heap.c_allocator;
     const str = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(str);
+    defer selFreeBytes(alloc, str);
     const res = stripSelectorComments(alloc, str) orelse return jsNull();
-    defer if (res.ptr != str.ptr) alloc.free(res);
+    defer if (res.ptr != str.ptr) selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4115,10 +4107,10 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     const str = jsToSliceAlloc(ctx, arg0, alloc) orelse return JS_DupValue(ctx, arg0);
-    defer alloc.free(str);
+    defer selFreeBytes(alloc, str);
     if (str.len == 0) return JS_DupValue(ctx, arg0);
     const res = preprocessCssInput(alloc, str);
-    defer alloc.free(res);
+    defer selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4127,12 +4119,12 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsNull();
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     const in_has = argc >= 2 && JS_ToBool(ctx, unsafe { argv[1] }) > 0;
     const in_func = argc >= 3 && JS_ToBool(ctx, unsafe { argv[2] }) > 0;
     const ns_opts = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
     const res = canonicalizeSelectorList(ctx, alloc, sel, in_has, in_func, ns_opts) orelse return jsNull();
-    defer alloc.free(res);
+    defer selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4140,11 +4132,11 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     * = this_val;
     const alloc = std.heap.c_allocator;
     const sel = if (argc >= 1) (jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException()) else dupSlice(alloc, "undefined");
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     const res = canonicalizeSelectorList(ctx, alloc, sel, false, false, jsUndefined()) orelse {
         return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
     };
-    defer alloc.free(res);
+    defer selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4153,7 +4145,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     return jsBool(hasTopLevelPseudoElement(sel));
 }
 
@@ -4162,9 +4154,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     const res = stripPseudoElementSelectors(alloc, sel);
-    defer alloc.free(res);
+    defer selFreeBytes(alloc, res);
     return jsNewString(ctx, res);
 }
 
@@ -4173,14 +4165,14 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
     const alloc = std.heap.c_allocator;
     const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
-    defer alloc.free(raw_sel);
+    defer selFreeBytes(alloc, raw_sel);
     const s = trimCssWs(raw_sel);
     const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
         return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
     };
-    defer alloc.free(canon);
+    defer selFreeBytes(alloc, canon);
     const eff = stripPseudoElementSelectors(alloc, canon);
-    defer alloc.free(eff);
+    defer selFreeBytes(alloc, eff);
     if (eff.len == 0) return jsNull();
 
     if (needsNativeFallbackOverride(ctx, this_val, eff)) {
@@ -4262,14 +4254,14 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
     const alloc = std.heap.c_allocator;
     const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
-    defer alloc.free(raw_sel);
+    defer selFreeBytes(alloc, raw_sel);
     const s = trimCssWs(raw_sel);
     const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
         return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
     };
-    defer alloc.free(canon);
+    defer selFreeBytes(alloc, canon);
     const eff = stripPseudoElementSelectors(alloc, canon);
-    defer alloc.free(eff);
+    defer selFreeBytes(alloc, eff);
     if (eff.len == 0) return newNodeListFromArray(ctx, JS_NewArray(ctx));
 
     if (needsNativeFallbackOverride(ctx, this_val, eff)) {
@@ -4373,7 +4365,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const comp = jsToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
-    defer alloc.free(comp);
+    defer selFreeBytes(alloc, comp);
     const sr = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const nsm = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
     return jsBool(matchesCompoundSelector(ctx, alloc, unsafe { argv[0] }, comp, sr, nsm));
@@ -4384,7 +4376,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsInt(-1);
     const alloc = std.heap.c_allocator;
     const s = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsInt(-1);
-    defer alloc.free(s);
+    defer selFreeBytes(alloc, s);
     let idx: i32 = 0;
     * = JS_ToInt32(ctx, &idx, unsafe { argv[1] });
     if (idx < 0) return jsInt(-1);
@@ -4397,10 +4389,10 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     const raw = jsToSliceAlloc(ctx, arg0, alloc) orelse return JS_DupValue(ctx, arg0);
-    defer alloc.free(raw);
+    defer selFreeBytes(alloc, raw);
     if (raw.len == 0) return JS_DupValue(ctx, arg0);
     const out = unescapeCssIdent(alloc, raw);
-    defer alloc.free(out);
+    defer selFreeBytes(alloc, out);
     return jsNewString(ctx, out);
 }
 
@@ -4409,7 +4401,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsInt(0);
     const alloc = std.heap.c_allocator;
     const s = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsInt(0);
-    defer alloc.free(s);
+    defer selFreeBytes(alloc, s);
     let idx: i32 = 0;
     * = JS_ToInt32(ctx, &idx, unsafe { argv[1] });
     if (idx < 0) return jsInt(0);
@@ -4422,7 +4414,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return arr;
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return arr;
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     let parts = splitComplexSelector(alloc, sel);
     defer freeSplitComplexParts(alloc, &parts);
     let idx: u32 = 0;
@@ -4441,17 +4433,17 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const plen = jsGetPropInt(ctx, parts_val, "length", 0);
     if (plen <= 0) return jsBool(false);
     const alloc = std.heap.c_allocator;
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let parts = ManagedVec<[]const u8>.init(alloc);
     defer {
-        for (p of parts.items) alloc.free(p);
-        parts.deinit(alloc);
+        for (p of parts.items) selFreeBytes(alloc, p);
+        parts.deinit();
     }
     let pi: i32 = 0;
     while (pi < plen) : (pi += 1) {
         const pv = JS_GetPropertyUint32(ctx, parts_val, @as(u32, @intCast(pi)));
         defer JS_FreeValue(ctx, pv);
         const ps = jsToSliceAlloc(ctx, pv, alloc) orelse dupSlice(alloc, "");
-        parts.append(alloc, ps) catch {};
+        parts.push(ps) catch {};
     }
     const sr = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const ha = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
@@ -4464,7 +4456,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     const sr = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const nsm = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
     return jsBool(matchesComplexSelector(ctx, alloc, unsafe { argv[0] }, sel, sr, nsm));
@@ -4475,7 +4467,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const expr = jsToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse dupSlice(alloc, "");
-    defer alloc.free(expr);
+    defer selFreeBytes(alloc, expr);
     const from_last = argc >= 3 && JS_ToBool(ctx, unsafe { argv[2] }) > 0;
     const of_type = argc >= 4 && JS_ToBool(ctx, unsafe { argv[3] }) > 0;
     const sr = if (argc >= 5) unsafe { argv[4] } else jsUndefined();
@@ -4489,9 +4481,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return arr;
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return arr;
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     let list = splitSelectorList(alloc, sel);
-    defer list.deinit(alloc);
+    defer list.deinit();
     let idx: u32 = 0;
     for (item of list.items) {
         * = JS_SetPropertyUint32(ctx, arr, idx, jsNewString(ctx, item));
@@ -4505,7 +4497,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 2) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const sel = jsToDomStringAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     const sr = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const no_nf = argc >= 4 && JS_ToBool(ctx, unsafe { argv[3] }) > 0;
     const nsm = if (argc >= 5) unsafe { argv[4] } else jsUndefined();
@@ -4532,7 +4524,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     return jsBool(hasTopLevelScope(sel));
 }
 
@@ -4541,7 +4533,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const sel = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
-    defer alloc.free(sel);
+    defer selFreeBytes(alloc, sel);
     return jsBool(hasTopLevelSiblingCombinator(sel));
 }
 
@@ -4551,7 +4543,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const root = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     const eff = jsToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse dupSlice(alloc, "");
-    defer alloc.free(eff);
+    defer selFreeBytes(alloc, eff);
     const pred = unsafe { argv[2] };
     const single = argc >= 4 && JS_ToBool(ctx, unsafe { argv[3] }) > 0;
 
@@ -4615,7 +4607,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
 @c fn qjs_dfGetElementById(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const alloc = std.heap.c_allocator;
     const target_id = if (argc >= 1) (jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse dupSlice(alloc, "")) else dupSlice(alloc, "");
-    defer alloc.free(target_id);
+    defer selFreeBytes(alloc, target_id);
     if (target_id.len == 0) return jsNull();
     // Search subtree for element with matching id
     const found = findInSubtreeById(ctx, alloc, this_val, target_id);
@@ -4636,12 +4628,12 @@ fn findInSubtreeById(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, t
             let matched = false;
             if (id_prop := jsGetPropStrAlloc(ctx, c, "id", alloc)) {
                 matched = std.mem.eql(u8, id_prop, target_id);
-                alloc.free(id_prop);
+                selFreeBytes(alloc, id_prop);
             }
             if (!matched) {
                 if (id_attr := jsGetAttr(ctx, c, "id", alloc)) {
                     matched = std.mem.eql(u8, id_attr, target_id);
-                    alloc.free(id_attr);
+                    selFreeBytes(alloc, id_attr);
                 }
             }
             if (matched) return c;

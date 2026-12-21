@@ -3,6 +3,7 @@
 // Mounts W3C DOM Living Standard APIs onto QuickJS-NG for native headless execution.
 
 import { mountNativeWebApis } from "./native_webapis.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { registerNativeDomException } from "./impl/core_events_impl.cp";
 import { registerCanvas2dHelpers, registerCanvas2DClasses } from "./impl/canvas2d_impl.cp";
 import { registerCssomHelpers } from "./impl/cssom_impl.cp";
@@ -427,7 +428,7 @@ pub struct JsDomContext {
     loader_id_buf: [64]u8 = [0; 64],
     loader_id_len: usize = 0,
     dom_events_enabled: bool = false,
-    dom_mutations: std.ArrayListUnmanaged(DomMutationRecord) = std.ArrayListUnmanaged(DomMutationRecord).empty,
+    dom_mutations: ManagedVec<DomMutationRecord> = ManagedVec<DomMutationRecord>.init(std.heap.c_allocator),
     adopted_css: ([]u8)? = null,
     external_css: []const u8 = "",
     raw_ctx: (*JSContext)? = null,
@@ -445,7 +446,7 @@ pub struct JsDomContext {
     fn recordDomMutation(*_, rec: DomMutationRecord) {
         if (!_.dom_events_enabled) return;
         if (_.dom_mutations.items.len >= MAX_DOM_MUTATIONS) return;
-        _.dom_mutations.append(std.heap.c_allocator, rec) catch {};
+        _.dom_mutations.push(rec) catch {};
     }
 
     fn recordAttrModified(*_, node_id: NodeId, name: []const u8, value: []const u8) {
@@ -520,21 +521,20 @@ pub struct JsDomContext {
 
     fn invalidateCachedStyles(*_) {
         if (cs := _.cached_styles) {
-            std.heap.page_allocator.free(cs);
+            unsafe { std.heap.page_allocator.free(cs); }
             _.cached_styles = null;
         }
         if (cb := _.cached_css_buf) {
-            std.heap.page_allocator.free(cb);
+            unsafe { std.heap.page_allocator.free(cb); }
             _.cached_css_buf = null;
         }
     }
 
     fn deinitDomMutations(*_) {
-        _.dom_mutations.deinit(std.heap.c_allocator);
-        _.dom_mutations = std.ArrayListUnmanaged(DomMutationRecord).empty;
+        _.dom_mutations.deinit();
         _.invalidateCachedStyles();
         if (ac := _.adopted_css) {
-            std.heap.c_allocator.free(ac);
+            unsafe { std.heap.c_allocator.free(ac); }
             _.adopted_css = null;
         }
         if (rc := _.raw_ctx) {
@@ -718,9 +718,8 @@ fn reviveSubtreeFromWeakCache(ctx: *JSContext, dom_ctx: *JsDomContext, root_nid:
     }
     defer JS_FreeValue(ctx, cache);
 
-    let stack = std.ArrayListUnmanaged(NodeId).empty;
-    defer stack.deinit(std.heap.c_allocator);
-    stack.append(std.heap.c_allocator, root_nid) catch return;
+    let stack = ManagedVec<NodeId>.init(std.heap.c_allocator);
+    stack.push(root_nid) catch return;
 
     let revived_count: i32 = 0;
     const doc_ptr = unsafe { @intFromPtr(dom_ctx) };
@@ -759,7 +758,7 @@ fn reviveSubtreeFromWeakCache(ctx: *JSContext, dom_ctx: *JsDomContext, root_nid:
 
         let child = dom_ctx.doc.nodes.items[@as(usize, nid)].first_child;
         while (child != NULL_NODE && @as(usize, child) < dom_ctx.doc.nodes.items.len) {
-            stack.append(std.heap.c_allocator, child) catch break;
+            stack.push(child) catch break;
             child = dom_ctx.doc.nodes.items[@as(usize, child)].next_sibling;
         }
     }
@@ -833,7 +832,7 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     if (jsIsException(el_val)) {
         return el_val;
     }
-    let el = std.heap.c_allocator.create(JsElement) catch return jsNull();
+    let el = unsafe { std.heap.c_allocator.create(JsElement) } catch return jsNull();
     el.* = JsElement {
         dom_ctx: dom_ctx,
         node_id: node_id,
@@ -899,21 +898,20 @@ fn getNodeText(doc: *Document, node_id: NodeId): []const u8 {
         doc.nodes.items[@as(usize, child)].node_type == NodeType.Text) {
         return doc.nodes.items[@as(usize, child)].text_content;
     }
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    errdefer buf.deinit(doc.allocator);
+    let buf = OwnedBytes.init(doc.allocator);
     while (child != NULL_NODE) {
         const cnode = &doc.nodes.items[@as(usize, child)];
         if (cnode.node_type == NodeType.Text) {
-            buf.appendSlice(doc.allocator, cnode.text_content) catch {};
+            buf.appendSlice(cnode.text_content) catch {};
         } else if (cnode.node_type == NodeType.Element) {
             const sub = getNodeText(doc, child);
             if (sub.len > 0) {
-                buf.appendSlice(doc.allocator, sub) catch {};
+                buf.appendSlice(sub) catch {};
             }
         }
         child = cnode.next_sibling;
     }
-    return buf.toOwnedSlice(doc.allocator) catch "";
+    return buf.toOwnedSlice() catch "";
 }
 
 fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
@@ -932,7 +930,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     const ptr = JS_GetOpaque(val, g_element_class_id);
     if (ptr != null) {
         const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-        std.heap.c_allocator.destroy(el);
+        unsafe { std.heap.c_allocator.destroy(el); }
     }
 }
 
@@ -942,7 +940,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     if (ptr == null) return jsNull();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const attr_name = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(attr_name);
+    defer unsafe { std.heap.c_allocator.free(attr_name); }
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsNull();
     const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
     if (val := node.getAttribute(attr_name)) {
@@ -1006,14 +1004,14 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     }
 
     const attr_name = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(attr_name);
+    defer unsafe { std.heap.c_allocator.free(attr_name); }
     const attr_val = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(attr_val);
+    defer unsafe { std.heap.c_allocator.free(attr_val); }
 
     let effective_name = attr_name;
     let lower_buf: [256]u8 = undefined;
     let lower_heap: ([]u8)? = null;
-    defer if (lh := lower_heap) std.heap.page_allocator.free(lh);
+    defer if (lh := lower_heap) unsafe { std.heap.page_allocator.free(lh); }
     if (is_html_el) {
         if (attr_name.len <= lower_buf.len) {
             let li: usize = 0;
@@ -1022,7 +1020,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
             }
             effective_name = lower_buf[0..attr_name.len];
         } else {
-            const heap_s = std.heap.page_allocator.alloc(u8, attr_name.len) catch null;
+            const heap_s = unsafe { std.heap.page_allocator.alloc(u8, attr_name.len) } catch null;
             if (heap_s != null) {
                 let hs = heap_s.?;
                 let li: usize = 0;
@@ -1058,7 +1056,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const attr_name = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(attr_name);
+    defer unsafe { std.heap.c_allocator.free(attr_name); }
     if (el.dom_ctx.doc.removeAttribute(el.node_id, attr_name)) {
         el.dom_ctx.recordAttrRemoved(el.node_id, attr_name);
     }
@@ -1092,7 +1090,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     if (ptr == null) return jsFalse();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const attr_name = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(attr_name);
+    defer unsafe { std.heap.c_allocator.free(attr_name); }
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsFalse();
     const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
     return jsBool(node.getAttribute(attr_name) != null);
@@ -1289,7 +1287,7 @@ fn resolveOrCreateNativeChild(ctx: *JSContext, dom_ctx: *JsDomContext, child_val
         const nt_val = JS_GetPropertyStr(ctx, child_val, "nodeType");
         defer JS_FreeValue(ctx, nt_val);
         const nt_str = jsToSlice(ctx, nt_val);
-        defer std.heap.c_allocator.free(nt_str);
+        defer unsafe { std.heap.c_allocator.free(nt_str); }
         if (std.mem.eql(u8, nt_str, "3")) nt_kind = 3
         else if (std.mem.eql(u8, nt_str, "8")) nt_kind = 8
         else if (std.mem.eql(u8, nt_str, "11")) nt_kind = 11;
@@ -1298,7 +1296,7 @@ fn resolveOrCreateNativeChild(ctx: *JSContext, dom_ctx: *JsDomContext, child_val
         const data_val = JS_GetPropertyStr(ctx, child_val, "data");
         const data_str = jsToSlice(ctx, data_val);
         JS_FreeValue(ctx, data_val);
-        defer std.heap.c_allocator.free(data_str);
+        defer unsafe { std.heap.c_allocator.free(data_str); }
         const duped = doc.allocString(data_str) catch return NULL_NODE;
         if (nt_kind == 3) return doc.createTextNode(duped) catch NULL_NODE;
         return doc.createCommentNode(duped) catch NULL_NODE;
@@ -1401,8 +1399,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
     const slot_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
     if (slot_nid == NULL_NODE || @as(usize, slot_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
-    let list = std.ArrayListUnmanaged(NodeId).empty;
-    defer list.deinit(dom_ctx.doc.allocator);
+    let list = ManagedVec<NodeId>.init(dom_ctx.doc.allocator);
     if (JS_IsArray(unsafe { argv[1] })) {
         const len_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "length");
         let len_i: i32 = 0;
@@ -1416,7 +1413,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
                 const item_nid = resolveNodeIdArg(ctx, item);
                 JS_FreeValue(ctx, item);
                 if (item_nid != NULL_NODE) {
-                    list.append(dom_ctx.doc.allocator, item_nid) catch {};
+                    list.push(item_nid) catch {};
                 }
             }
         }
@@ -1751,7 +1748,7 @@ fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     * = this_val;
     if (argc < 1) return jsNull();
     const query_slice = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (query_slice.len > 0) std.heap.c_allocator.free(query_slice);
+    defer if (query_slice.len > 0) unsafe { std.heap.c_allocator.free(query_slice); }
     const trimmed = std.mem.trim(u8, query_slice, " \t\r\n");
     if (trimmed.len == 0) return jsBool(true);
 
@@ -1768,7 +1765,7 @@ fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     let mtype = MediaType.screen;
     if (argc >= 4) {
         const mt_slice = jsToSlice(ctx, unsafe { argv[3] });
-        defer if (mt_slice.len > 0) std.heap.c_allocator.free(mt_slice);
+        defer if (mt_slice.len > 0) unsafe { std.heap.c_allocator.free(mt_slice); }
         if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, mt_slice, " \t\r\n"), "print")) {
             mtype = MediaType.print;
         }
@@ -1792,7 +1789,7 @@ fn linkMediaMatchesScreen(media_raw: []const u8, vw: f64, vh: f64): bool {
     * = this_val;
     if (argc < 1) return jsNull();
     const color_slice = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (color_slice.len > 0) std.heap.c_allocator.free(color_slice);
+    defer if (color_slice.len > 0) unsafe { std.heap.c_allocator.free(color_slice); }
     const trimmed = std.mem.trim(u8, color_slice, " \t\r\n");
     if (trimmed.len == 0) return jsNull();
     let out_buf: [128]u8 = undefined;
@@ -1822,8 +1819,7 @@ fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
         return evalCssMathExpr(expr);
     }
     const alloc = std.heap.page_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         if ((i == 0 || !evalCssMathIsIdentChar(expr[i - 1])) &&
@@ -1844,13 +1840,13 @@ fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
                         else if (sv < 0.0) "-1"
                         else if (std.math.signbit(sv)) "-0"
                         else "0";
-                    out.appendSlice(alloc, rep) catch return evalCssMathExpr(expr);
+                    out.appendSlice(rep) catch return evalCssMathExpr(expr);
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(alloc, expr[i]) catch return evalCssMathExpr(expr);
+        out.appendByte(expr[i]) catch return evalCssMathExpr(expr);
         i += 1;
     }
     return evalCssMathExpr(out.items);
@@ -1865,7 +1861,7 @@ fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
     * = this_val;
     if (argc < 1) return jsNull();
     const expr_slice = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (expr_slice.len > 0) std.heap.c_allocator.free(expr_slice);
+    defer if (expr_slice.len > 0) unsafe { std.heap.c_allocator.free(expr_slice); }
     const trimmed = std.mem.trim(u8, expr_slice, " \t\r\n");
     if (trimmed.len == 0) return jsNull();
     const val = evalCssMathWithSignNegZero(trimmed, 0) catch return jsNull();
@@ -1881,7 +1877,7 @@ fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
     * = this_val;
     if (argc < 1) return jsFalse();
     const expr_slice = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (expr_slice.len > 0) std.heap.c_allocator.free(expr_slice);
+    defer if (expr_slice.len > 0) unsafe { std.heap.c_allocator.free(expr_slice); }
     const trimmed = std.mem.trim(u8, expr_slice, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     return jsBool(isValidCssMathSyntax(trimmed));
@@ -1890,7 +1886,7 @@ fn evalCssMathWithSignNegZero(expr: []const u8, depth_guard: u32): f64! {
 fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: *const fn ([]const u8) bool): JSValue {
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     return jsBool(pred(trimmed));
@@ -1976,7 +1972,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     let max_toks: i32 = 1;
@@ -1987,7 +1983,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     let max_toks: i32 = 1;
@@ -1998,7 +1994,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     let max_toks: i32 = 1;
@@ -2009,7 +2005,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     let max_toks: i32 = 1;
@@ -2072,7 +2068,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     const allow_auto = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else false;
@@ -2082,7 +2078,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     const is_justify = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else false;
@@ -2156,7 +2152,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     const allow_neg = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else true;
@@ -2166,7 +2162,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     const allow_neg = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else false;
@@ -2177,7 +2173,7 @@ fn callStrValidator1(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, pred: 
     * = this_val;
     if (argc < 1) return jsFalse();
     const s = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (s.len > 0) std.heap.c_allocator.free(s);
+    defer if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     if (trimmed.len == 0) return jsFalse();
     let max_toks: i32 = 1;
@@ -2255,7 +2251,7 @@ fn evalSupportsNodeTri(
     * = this_val;
     if (argc < 3) return jsNull();
     const cond_slice = jsToSlice(ctx, unsafe { argv[0] });
-    defer if (cond_slice.len > 0) std.heap.c_allocator.free(cond_slice);
+    defer if (cond_slice.len > 0) unsafe { std.heap.c_allocator.free(cond_slice); }
     const trimmed = std.mem.trim(u8, cond_slice, " \t\r\n");
     if (trimmed.len == 0) return jsBool(false);
     if (tree := SupportsTree.parse(trimmed)) {
@@ -2324,12 +2320,12 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32,
     }
     if (!has_shadow) return;
 
-    const sr_css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return;
-    defer std.heap.page_allocator.free(sr_css_buf);
-    const sr_styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
-    defer std.heap.page_allocator.free(sr_styles);
-    let sr_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
-    defer std.heap.c_allocator.destroy(sr_sheet_ptr);
+    const sr_css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch return;
+    defer unsafe { std.heap.page_allocator.free(sr_css_buf); }
+    const sr_styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return;
+    defer unsafe { std.heap.page_allocator.free(sr_styles); }
+    let sr_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
+    defer unsafe { std.heap.c_allocator.destroy(sr_sheet_ptr); }
 
     let sr_idx: usize = 1;
     while (sr_idx < count) : (sr_idx += 1) {
@@ -2543,14 +2539,14 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     if (opaque_ptr == null) return jsUndefined();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
     if (old_ac := dom_ctx.adopted_css) {
-        std.heap.c_allocator.free(old_ac);
+        unsafe { std.heap.c_allocator.free(old_ac); }
         dom_ctx.adopted_css = null;
     }
     if (argc >= 1) {
         const css_slice = jsToSlice(ctx, unsafe { argv[0] });
-        defer if (css_slice.len > 0) std.heap.c_allocator.free(css_slice);
+        defer if (css_slice.len > 0) unsafe { std.heap.c_allocator.free(css_slice); }
         if (css_slice.len > 0) {
-            dom_ctx.adopted_css = std.heap.c_allocator.dupe(u8, css_slice) catch null;
+            dom_ctx.adopted_css = unsafe { std.heap.c_allocator.dupe(u8, css_slice) } catch null;
         }
     }
     dom_ctx.layout_dirty = true;
@@ -2682,7 +2678,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                 @memcpy(anim_buf[0..copy_n], raw_slice[0..copy_n]);
                 anim_len = copy_n;
             }
-            if (raw_slice.len > 0) std.heap.c_allocator.free(raw_slice);
+            if (raw_slice.len > 0) unsafe { std.heap.c_allocator.free(raw_slice); }
             JS_FreeValue(dom_ctx.raw_ctx.?, anim_val);
         }
         JS_FreeValue(dom_ctx.raw_ctx.?, anim_fn);
@@ -2704,9 +2700,9 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     if (lt := dom_ctx.layout) {
         const doc = dom_ctx.doc;
         const count = @max(@as(usize, 1), doc.nodeCount());
-        let css_buf = std.heap.page_allocator.alloc(u8, 65536) catch null;
+        let css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch null;
         let css_buf_transferred = false;
-        defer if (!css_buf_transferred && css_buf != null) std.heap.page_allocator.free(css_buf.?);
+        defer if (!css_buf_transferred && css_buf != null) unsafe { std.heap.page_allocator.free(css_buf.?); }
         let css_len: usize = 0;
         if (css_buf != null) {
             css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?, @as(f64, lt.viewport_width), @as(f64, lt.viewport_height));
@@ -2714,8 +2710,8 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
             css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
-        defer std.heap.c_allocator.destroy(sheet_ptr);
+        let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
+        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
         sheet_ptr.dpr = dom_ctx.device_scale_factor;
         StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
         if (lt.viewport_height > 0.0) {
@@ -2737,7 +2733,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                     if (anid > 0 && @as(usize, anid) < doc.nodes.items.len && decls_s.len > 0) {
                         const orig = doc.nodes.items[@as(usize, anid)].inline_style;
                         const need_len = if (orig.len > 0) orig.len + 1 + decls_s.len else decls_s.len;
-                        if (maybe_buf := std.heap.page_allocator.alloc(u8, need_len) catch null) {
+                        if (maybe_buf := unsafe { std.heap.page_allocator.alloc(u8, need_len) } catch null) {
                             let buf = maybe_buf;
                             if (orig.len > 0) {
                                 @memcpy(buf[0..orig.len], orig);
@@ -2765,26 +2761,26 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                     doc.nodes.items[@as(usize, anid)].inline_style = anim_orig_styles[ai];
                 }
                 if (b := anim_alloc_bufs[ai]) {
-                    std.heap.page_allocator.free(b);
+                    unsafe { std.heap.page_allocator.free(b); }
                 }
             }
         }
 
-        let styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
+        let styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return;
         Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
         applyShadowRootStyles(doc, styles, lt.viewport_width, lt.viewport_height);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
-            let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
-            let box_h = std.heap.page_allocator.alloc(f32, count) catch null;
-            let prev_w = std.heap.page_allocator.alloc(f32, count) catch null;
-            let prev_h = std.heap.page_allocator.alloc(f32, count) catch null;
-            let sticky_sb = std.heap.page_allocator.alloc(u8, count) catch null;
-            defer if (box_w != null) std.heap.page_allocator.free(box_w.?);
-            defer if (box_h != null) std.heap.page_allocator.free(box_h.?);
-            defer if (prev_w != null) std.heap.page_allocator.free(prev_w.?);
-            defer if (prev_h != null) std.heap.page_allocator.free(prev_h.?);
-            defer if (sticky_sb != null) std.heap.page_allocator.free(sticky_sb.?);
+            let box_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            let box_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            let prev_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            let prev_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            let sticky_sb = unsafe { std.heap.page_allocator.alloc(u8, count) } catch null;
+            defer if (box_w != null) unsafe { std.heap.page_allocator.free(box_w.?); }
+            defer if (box_h != null) unsafe { std.heap.page_allocator.free(box_h.?); }
+            defer if (prev_w != null) unsafe { std.heap.page_allocator.free(prev_w.?); }
+            defer if (prev_h != null) unsafe { std.heap.page_allocator.free(prev_h.?); }
+            defer if (sticky_sb != null) unsafe { std.heap.page_allocator.free(sticky_sb.?); }
             if (box_w != null && box_h != null && prev_w != null && prev_h != null && sticky_sb != null) {
                 @memset(sticky_sb.?, 0);
                 let pi: usize = 0;
@@ -2859,9 +2855,9 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     }
     const doc = dom_ctx.doc;
     const count = @max(@as(usize, 1), doc.nodeCount());
-    const css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return null;
+    const css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch return null;
     let css_buf_transferred = false;
-    defer if (!css_buf_transferred) std.heap.page_allocator.free(css_buf);
+    defer if (!css_buf_transferred) unsafe { std.heap.page_allocator.free(css_buf); }
     let vw: f32 = 1280.0;
     let vh: f32 = 720.0;
     if (lt := dom_ctx.layout) {
@@ -2872,19 +2868,19 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     css_len = appendExternalCss(css_buf, css_len, dom_ctx.external_css);
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
-    let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return null;
-    defer std.heap.c_allocator.destroy(sheet_ptr);
+    let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return null;
+    defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
     sheet_ptr.dpr = dom_ctx.device_scale_factor;
     StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, vw, false, dom_ctx.emulated_media_print);
-    const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
+    const styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     applyShadowRootStyles(doc, styles, vw, vh);
     if (lt := dom_ctx.layout) {
         if (sheet_ptr.container_rule_count > 0) {
-            let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
-            let box_h = std.heap.page_allocator.alloc(f32, count) catch null;
-            defer if (box_w != null) std.heap.page_allocator.free(box_w.?);
-            defer if (box_h != null) std.heap.page_allocator.free(box_h.?);
+            let box_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            let box_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
+            defer if (box_w != null) unsafe { std.heap.page_allocator.free(box_w.?); }
+            defer if (box_h != null) unsafe { std.heap.page_allocator.free(box_h.?); }
             if (box_w != null && box_h != null) {
                 let bi: usize = 0;
                 while (bi < count) : (bi += 1) {
@@ -3210,7 +3206,7 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     let nid_i32: i32 = 0;
     if (JS_ToInt32(ctx, &nid_i32, unsafe { argv[0] }) != 0 || nid_i32 <= 0) return jsNull();
     const prop_slice = jsToSlice(ctx, unsafe { argv[1] });
-    defer if (prop_slice.len > 0) std.heap.c_allocator.free(prop_slice);
+    defer if (prop_slice.len > 0) unsafe { std.heap.c_allocator.free(prop_slice); }
     if (prop_slice.len == 0 || prop_slice.len > 60) return jsNull();
     if (prop_slice.len >= 2 && prop_slice[0] == '-' && prop_slice[1] == '-') return jsNull();
 
@@ -5338,7 +5334,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_id = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(new_id);
+    defer unsafe { std.heap.c_allocator.free(new_id); }
     const new_id_dup = el.dom_ctx.doc.allocString(new_id) catch new_id;
     el.dom_ctx.doc.setAttribute(el.node_id, "id", new_id_dup);
     el.dom_ctx.recordAttrModified(el.node_id, "id", new_id_dup);
@@ -5363,7 +5359,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_cls = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(new_cls);
+    defer unsafe { std.heap.c_allocator.free(new_cls); }
     const new_cls_dup = el.dom_ctx.doc.allocString(new_cls) catch new_cls;
     el.dom_ctx.doc.setAttribute(el.node_id, "class", new_cls_dup);
     el.dom_ctx.recordAttrModified(el.node_id, "class", new_cls_dup);
@@ -5563,7 +5559,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_text = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(new_text);
+    defer unsafe { std.heap.c_allocator.free(new_text); }
     const new_text_dup = el.dom_ctx.doc.allocString(new_text) catch new_text;
     if (@as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
         const ntype = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].node_type;
@@ -5587,7 +5583,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsNewString(ctx, "");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const html = el.dom_ctx.doc.getInnerHtml(el.node_id) catch return jsNewString(ctx, "");
-    defer el.dom_ctx.doc.allocator.free(html);
+    defer unsafe { el.dom_ctx.doc.allocator.free(html); }
     return jsNewString(ctx, html);
 }
 
@@ -5619,7 +5615,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, "", ns_hint) catch return jsUndefined();
     } else {
         const html = jsToSlice(ctx, arg0);
-        defer std.heap.c_allocator.free(html);
+        defer unsafe { std.heap.c_allocator.free(html); }
         el.dom_ctx.doc.setInnerHtmlWithNs(el.node_id, html, ns_hint) catch return jsUndefined();
     }
     el.dom_ctx.recordInnerHtmlRebuilt(el.node_id);
@@ -5634,7 +5630,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return jsNewString(ctx, "");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const html = el.dom_ctx.doc.getOuterHtml(el.node_id) catch return jsNewString(ctx, "");
-    defer el.dom_ctx.doc.allocator.free(html);
+    defer unsafe { el.dom_ctx.doc.allocator.free(html); }
     return jsNewString(ctx, html);
 }
 
@@ -5658,7 +5654,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (ptr == null) return JS_NewArray(ctx);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const names = el.dom_ctx.doc.getAttributeNames(el.node_id) catch return JS_NewArray(ctx);
-    defer el.dom_ctx.doc.allocator.free(names);
+    defer unsafe { el.dom_ctx.doc.allocator.free(names); }
     const arr = JS_NewArray(ctx);
     let i: usize = 0;
     while (i < names.len) : (i += 1) {
@@ -5730,11 +5726,11 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
         free_ns = true;
     }
     defer {
-        if (free_ns) std.heap.c_allocator.free(ns);
+        if (free_ns) unsafe { std.heap.c_allocator.free(ns); }
     }
 
     const local_name = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(local_name);
+    defer unsafe { std.heap.c_allocator.free(local_name); }
 
     if (val := el.dom_ctx.doc.getAttributeNS(el.node_id, ns, local_name)) {
         return jsNewString(ctx, val);
@@ -5760,11 +5756,11 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
         free_ns = true;
     }
     defer {
-        if (free_ns) std.heap.c_allocator.free(ns);
+        if (free_ns) unsafe { std.heap.c_allocator.free(ns); }
     }
 
     const local_name = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(local_name);
+    defer unsafe { std.heap.c_allocator.free(local_name); }
 
     if (el.dom_ctx.doc.getAttributeNS(el.node_id, ns, local_name) != null) {
         return jsTrue();
@@ -5790,14 +5786,14 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
         free_ns = true;
     }
     defer {
-        if (free_ns) std.heap.c_allocator.free(ns);
+        if (free_ns) unsafe { std.heap.c_allocator.free(ns); }
     }
 
     const qname = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(qname);
+    defer unsafe { std.heap.c_allocator.free(qname); }
 
     const val = jsToSlice(ctx, unsafe { argv[2] });
-    defer std.heap.c_allocator.free(val);
+    defer unsafe { std.heap.c_allocator.free(val); }
 
     const ns_dup = if (ns.len > 0) el.dom_ctx.doc.allocString(ns) catch ns else "";
     const qname_dup = el.dom_ctx.doc.allocString(qname) catch qname;
@@ -5823,11 +5819,11 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
         free_ns = true;
     }
     defer {
-        if (free_ns) std.heap.c_allocator.free(ns);
+        if (free_ns) unsafe { std.heap.c_allocator.free(ns); }
     }
 
     const local_name = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(local_name);
+    defer unsafe { std.heap.c_allocator.free(local_name); }
 
     let removed = el.dom_ctx.doc.removeAttributeNS(el.node_id, ns, local_name);
     if (!removed && ns.len > 0) {
@@ -6039,7 +6035,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(sel_str);
+    defer unsafe { std.heap.c_allocator.free(sel_str); }
     const target_id = Matcher.querySelector(dom_ctx.doc, sel_str);
     if (target_id == NULL_NODE) return jsNull();
     const el_val = createJsElement(ctx, dom_ctx, target_id);
@@ -6054,12 +6050,12 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const max_cap = dom_ctx.doc.nodes.items.len;
     if (max_cap == 0) return JS_NewArray(ctx);
-    const matched_ids = std.heap.page_allocator.alloc(NodeId, max_cap) catch return JS_NewArray(ctx);
-    defer std.heap.page_allocator.free(matched_ids);
+    const matched_ids = unsafe { std.heap.page_allocator.alloc(NodeId, max_cap) } catch return JS_NewArray(ctx);
+    defer unsafe { std.heap.page_allocator.free(matched_ids); }
     let matched_count: usize = 0;
     {
         const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-        defer std.heap.c_allocator.free(sel_str);
+        defer unsafe { std.heap.c_allocator.free(sel_str); }
         matched_count = Matcher.querySelectorAll(dom_ctx.doc, sel_str, matched_ids);
     }
     const arr = JS_NewArray(ctx);
@@ -6080,7 +6076,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const doc = el.dom_ctx.doc;
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(sel_str);
+    defer unsafe { std.heap.c_allocator.free(sel_str); }
     const target_id = Matcher.querySelectorScoped(doc, el.node_id, sel_str);
     if (target_id == NULL_NODE) return jsNull();
     return createJsElement(ctx, el.dom_ctx, target_id);
@@ -6095,12 +6091,12 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return JS_NewArray(ctx);
     const max_cap = doc.nodes.items.len;
     if (max_cap == 0) return JS_NewArray(ctx);
-    const matched_ids = std.heap.page_allocator.alloc(NodeId, max_cap) catch return JS_NewArray(ctx);
-    defer std.heap.page_allocator.free(matched_ids);
+    const matched_ids = unsafe { std.heap.page_allocator.alloc(NodeId, max_cap) } catch return JS_NewArray(ctx);
+    defer unsafe { std.heap.page_allocator.free(matched_ids); }
     let matched_count: usize = 0;
     {
         const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-        defer std.heap.c_allocator.free(sel_str);
+        defer unsafe { std.heap.c_allocator.free(sel_str); }
         matched_count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, matched_ids);
     }
     const arr = JS_NewArray(ctx);
@@ -6121,7 +6117,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsBool(false);
     if (doc.nodes.items[@as(usize, el.node_id)].node_type != NodeType.Element) return jsBool(false);
     const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(sel_str);
+    defer unsafe { std.heap.c_allocator.free(sel_str); }
     const list = SelectorList.parse(sel_str);
     if (list.count == 0) return jsBool(false);
     return jsBool(Matcher.matchesSelectorList(doc, el.node_id, list));
@@ -6135,7 +6131,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const doc = el.dom_ctx.doc;
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const sel_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(sel_str);
+    defer unsafe { std.heap.c_allocator.free(sel_str); }
     const list = SelectorList.parse(sel_str);
     if (list.count == 0) return jsNull();
     let curr: NodeId = el.node_id;
@@ -6159,7 +6155,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const id_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(id_str);
+    defer unsafe { std.heap.c_allocator.free(id_str); }
     const target_id = dom_ctx.doc.getElementById(id_str);
     if (target_id == NULL_NODE) return jsNull();
     const el_val = createJsElement(ctx, dom_ctx, target_id);
@@ -6184,7 +6180,7 @@ fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValu
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const tag_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(tag_str);
+    defer unsafe { std.heap.c_allocator.free(tag_str); }
     const tag_dup = dom_ctx.doc.allocString(tag_str) catch tag_str;
     const had_root = dom_ctx.doc.root_element != NULL_NODE;
     const new_id = dom_ctx.doc.createElement(tag_dup) catch return jsNull();
@@ -6299,12 +6295,12 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
         let heap_buf: ([]u8)? = null;
         let title_buf: []u8 = stack_buf[0..];
         if (raw.len > stack_buf.len) {
-            const hb = std.heap.c_allocator.alloc(u8, raw.len) catch return jsNewString(ctx, "");
+            const hb = unsafe { std.heap.c_allocator.alloc(u8, raw.len) } catch return jsNewString(ctx, "");
             heap_buf = hb;
             title_buf = hb;
         }
         defer {
-            if (hb := heap_buf) std.heap.c_allocator.free(hb);
+            if (hb := heap_buf) unsafe { std.heap.c_allocator.free(hb); }
         }
         let tlen: usize = 0;
         let in_ws = true;
@@ -6335,7 +6331,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     if (ptr == null) return jsUndefined();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(str);
+    defer unsafe { std.heap.c_allocator.free(str); }
     const str_dup = dom_ctx.doc.allocString(str) catch str;
 
     const existing_tid = findFirstTitleInTree(dom_ctx.doc, dom_ctx.doc.root_element);
@@ -6389,9 +6385,9 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     if (ptr == null) return arr;
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const name_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(name_str);
+    defer unsafe { std.heap.c_allocator.free(name_str); }
     const ids = dom_ctx.doc.getElementsByName(name_str) catch return arr;
-    defer dom_ctx.doc.allocator.free(ids);
+    defer unsafe { dom_ctx.doc.allocator.free(ids); }
     let i: usize = 0;
     while (i < ids.len) : (i += 1) {
         const el_val = createJsElement(ctx, dom_ctx, ids[i]);
@@ -6421,7 +6417,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     if (parent_opaque == null) return jsNull();
     const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
     const alloc = std.heap.c_allocator;
-    let new_doc = alloc.create(Document) catch return jsNull();
+    let new_doc = unsafe { alloc.create(Document) } catch return jsNull();
     new_doc.* = Document.init(alloc) catch return jsNull();
     const html_id = new_doc.createElement("html") catch return jsNull();
     const head_id = new_doc.createElement("head") catch return jsNull();
@@ -6430,14 +6426,14 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     new_doc.appendChild(html_id, body_id);
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
         const title_str = jsToSlice(ctx, unsafe { argv[0] });
-        defer std.heap.c_allocator.free(title_str);
+        defer unsafe { std.heap.c_allocator.free(title_str); }
         const title_dup = new_doc.allocString(title_str) catch return jsNull();
         const title_id = new_doc.createElement("title") catch return jsNull();
         const text_id = new_doc.createTextNode(title_dup) catch return jsNull();
         new_doc.appendChild(head_id, title_id);
         new_doc.appendChild(title_id, text_id);
     }
-    let new_ctx = alloc.create(JsDomContext) catch return jsNull();
+    let new_ctx = unsafe { alloc.create(JsDomContext) } catch return jsNull();
     new_ctx.* = JsDomContext {
         doc: new_doc,
         layout: null,
@@ -6458,28 +6454,28 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
 
     const html_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(html_str);
+    defer unsafe { std.heap.c_allocator.free(html_str); }
 
     const alloc = std.heap.c_allocator;
-    let new_doc = alloc.create(Document) catch return jsNull();
+    let new_doc = unsafe { alloc.create(Document) } catch return jsNull();
     new_doc.* = Document.init(alloc) catch {
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     const owned_html = new_doc.allocString(html_str) catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     new_doc.parseHtml(owned_html) catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
 
-    let new_ctx = alloc.create(JsDomContext) catch {
+    let new_ctx = unsafe { alloc.create(JsDomContext) } catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     new_ctx.* = JsDomContext {
@@ -6531,7 +6527,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 
     if (argc >= 2 && unsafe { argv[1] }.tag != JS_TAG_NULL && unsafe { argv[1] }.tag != JS_TAG_UNDEFINED) {
         const url_str = jsToSlice(ctx, unsafe { argv[1] });
-        defer std.heap.c_allocator.free(url_str);
+        defer unsafe { std.heap.c_allocator.free(url_str); }
         const eff_url = if (url_str.len > 0) url_str else "about:blank";
         * = JS_DefinePropertyValueStr(ctx, doc_val, "URL", jsNewString(ctx, eff_url), 7);
         * = JS_DefinePropertyValueStr(ctx, doc_val, "documentURI", jsNewString(ctx, eff_url), 7);
@@ -6552,9 +6548,9 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
 
     const html_str = jsToSlice(ctx, unsafe { argv[0] });
-    defer std.heap.c_allocator.free(html_str);
+    defer unsafe { std.heap.c_allocator.free(html_str); }
     const ctx_tag = jsToSlice(ctx, unsafe { argv[1] });
-    defer std.heap.c_allocator.free(ctx_tag);
+    defer unsafe { std.heap.c_allocator.free(ctx_tag); }
 
     let ns_hint: u8 = 0;
     if (argc >= 3 && unsafe { argv[2] }.tag == 0) {
@@ -6563,30 +6559,30 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     }
 
     const alloc = std.heap.c_allocator;
-    let new_doc = alloc.create(Document) catch return jsNull();
+    let new_doc = unsafe { alloc.create(Document) } catch return jsNull();
     new_doc.* = Document.init(alloc) catch {
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     const owned_html = new_doc.allocString(html_str) catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     const owned_tag = new_doc.allocString(ctx_tag) catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     new_doc.parseHtmlFragment(owned_tag, ns_hint == 1, ns_hint == 2, owned_html) catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
 
-    let new_ctx = alloc.create(JsDomContext) catch {
+    let new_ctx = unsafe { alloc.create(JsDomContext) } catch {
         new_doc.deinit();
-        alloc.destroy(new_doc);
+        unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
     new_ctx.* = JsDomContext {
@@ -6761,7 +6757,7 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
             }
         } else {
             const str = jsToSlice(ctx, arg_val);
-            defer std.heap.c_allocator.free(str);
+            defer unsafe { std.heap.c_allocator.free(str); }
             const to_copy = @min(str.len, text_buf.len - offset);
             if (to_copy > 0) {
                 @memcpy(text_buf[offset .. offset + to_copy], str[0..to_copy]);
@@ -6986,7 +6982,7 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
         const jar = dom_ctx.cookie_jar.?;
         const maybe_hdr = jar.cookieHeaderForUrl(url_slice, null, std.heap.page_allocator);
         if (hdr := maybe_hdr) {
-            defer std.heap.page_allocator.free(hdr);
+            defer unsafe { std.heap.page_allocator.free(hdr); }
             return jsNewString(ctx, hdr);
         }
     }
@@ -7087,7 +7083,7 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     if (out := dom_ctx.on_eval_hook.?(dom_ctx.session_opaque.?, code_slice, &did_alloc)) {
         const js_s = jsNewString(ctx, out);
         if (did_alloc) {
-            std.heap.c_allocator.free(out);
+            unsafe { std.heap.c_allocator.free(out); }
         }
         return js_s;
     }
@@ -7594,7 +7590,7 @@ pub fn mountDom(
     JS_SetClassProto(raw_ctx, g_document_class_id, doc_proto);
 
     // Allocate JsDomContext
-    let dom_ctx = std.heap.c_allocator.create(JsDomContext) catch return error.DomContextAllocFailed;
+    let dom_ctx = unsafe { std.heap.c_allocator.create(JsDomContext) } catch return error.DomContextAllocFailed;
     dom_ctx.* = JsDomContext {
         doc: doc,
         layout: layout,
@@ -7885,14 +7881,13 @@ pub fn mountDom(
             const fd = std.c.open(ext_cstr, .{});
             if (fd >= 0) {
                 defer * = std.c.close(fd);
-                let out = std.ArrayListUnmanaged(u8).empty;
-                defer out.deinit(std.heap.page_allocator);
+                let out = OwnedBytes.init(std.heap.page_allocator);
                 let chunk: [8192]u8 = [0; 8192];
                 while (true) {
                     const n = std.c.read(fd, &chunk, chunk.len);
                     if (n <= 0) break;
                     const un: usize = @intCast(n);
-                    out.appendSlice(std.heap.page_allocator, chunk[0..un]) catch break;
+                    out.appendSlice(chunk[0..un]) catch break;
                 }
                 if (out.items.len > 0) {
                     shim_val = ctx.eval(out.items);
@@ -7909,8 +7904,8 @@ pub fn mountDom(
             total_len += RUNTIME_CHUNKS[chunk_idx].len;
         }
 
-        const runtime_buf = std.heap.page_allocator.alloc(u8, total_len) catch return error.RuntimeSourceAllocFailed;
-        defer std.heap.page_allocator.free(runtime_buf);
+        const runtime_buf = unsafe { std.heap.page_allocator.alloc(u8, total_len) } catch return error.RuntimeSourceAllocFailed;
+        defer unsafe { std.heap.page_allocator.free(runtime_buf); }
 
         let offset: usize = 0;
         let copy_idx: usize = 0;
@@ -7929,7 +7924,7 @@ pub fn mountDom(
     if (jsIsException(shim_val)) {
         const exc = ctx.getException();
         const exc_str = ctx.toCString(exc);
-        defer std.heap.c_allocator.free(exc_str);
+        defer unsafe { std.heap.c_allocator.free(exc_str); }
         defer ctx.freeValue(exc);
         std.debug.print("Runtime shim eval error: {s}\n", .{exc_str});
     }

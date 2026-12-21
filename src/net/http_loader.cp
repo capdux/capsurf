@@ -4,6 +4,7 @@
 
 import { Base64 } from "cap:encoding";
 import { gunzip, inflate, brotliDecompress } from "cap:pack";
+import { OwnedBytes } from "cap:col";
 
 import { CdpPageSession, escapeJsonString } from "../cdp/session.cp";
 import { BlockableRequest, ResourceType, RequestBlocker } from "./request_blocker.cp";
@@ -26,6 +27,12 @@ import {
     socketWriteAll,
     socketReadAll
 } from "../cdp/server.cp";
+
+fn hl_dupe(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
+    let ob = OwnedBytes.fromSlice(allocator, s)?;
+    defer ob.deinit();
+    return ob.toOwnedSlice()?;
+}
 
 pub struct HostAndPort {
     host: []const u8 = "",
@@ -647,16 +654,14 @@ pub struct HttpLoader {
         if (trimmed_eh.len == 0 || std.mem.eql(u8, trimmed_eh, "{}")) return base_headers;
 
         const max_cap = base_headers.len + trimmed_eh.len + 16;
-        let buf = allocator.alloc(u8, max_cap) catch return base_headers;
-        let pos: usize = 0;
+        let out = OwnedBytes.init(allocator);
+        defer out.deinit();
+        out.reserve(max_cap) catch return base_headers;
 
         if (base_headers.len > 0) {
-            @memcpy(buf[0..base_headers.len], base_headers);
-            pos = base_headers.len;
-            if (buf[pos - 1] != '\n' && pos + 2 <= buf.len) {
-                buf[pos] = '\r';
-                buf[pos + 1] = '\n';
-                pos += 2;
+            out.appendSlice(base_headers) catch return base_headers;
+            if (out.items.len > 0 && out.items[out.items.len - 1] != '\n') {
+                out.appendSlice("\r\n") catch return base_headers;
             }
         }
 
@@ -683,9 +688,8 @@ pub struct HttpLoader {
                 const val = trimmed_eh[v_start..p];
                 if (p < trimmed_eh.len && trimmed_eh[p] == '"') p += 1;
                 if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || HttpLoader.isInternalHeader(key)) continue;
-                if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + key.len + val.len + 4 <= buf.len) {
-                    const h_line = std.fmt.bufPrint(buf[pos..], "{s}: {s}\r\n", .{ key, val }) catch break;
-                    pos += h_line.len;
+                if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key)) {
+                    out.appendFmt("{s}: {s}\r\n", .{ key, val }) catch break;
                 }
             }
         } else if (std.mem.indexOf(u8, trimmed_eh, ":") != null) {
@@ -696,22 +700,18 @@ pub struct HttpLoader {
                 if (colon := std.mem.indexOfScalar(u8, line, ':')) {
                     const key = std.mem.trim(u8, line[0..colon], " \t");
                     if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || HttpLoader.isInternalHeader(key)) continue;
-                    if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + line.len + 2 <= buf.len) {
-                        @memcpy(buf[pos .. pos + line.len], line);
-                        pos += line.len;
-                        buf[pos] = '\r';
-                        buf[pos + 1] = '\n';
-                        pos += 2;
+                    if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key)) {
+                        out.appendSlice(line) catch break;
+                        out.appendSlice("\r\n") catch break;
                     }
                 }
             }
         }
 
-        if (pos == 0) {
-            allocator.free(buf);
+        if (out.items.len == 0) {
             return "";
         }
-        return buf[0..pos];
+        return out.toOwnedSlice() catch return base_headers;
     }
 
     static fn filterRedirectHeaders(
@@ -731,8 +731,8 @@ pub struct HttpLoader {
         keep_intercepted_auth: bool,
     ): []const u8 {
         if (raw_headers.len == 0) return "";
-        let buf = allocator.alloc(u8, raw_headers.len + 2) catch return "";
-        let pos: usize = 0;
+        let out = OwnedBytes.init(allocator);
+        defer out.deinit();
         let it = std.mem.splitScalar(u8, raw_headers, '\n');
         while (raw_line := it.next()) {
             const line = std.mem.trim(u8, raw_line, " \t\r");
@@ -760,19 +760,13 @@ pub struct HttpLoader {
                     continue;
                 }
             }
-            if (pos + line.len + 2 <= buf.len) {
-                @memcpy(buf[pos .. pos + line.len], line);
-                pos += line.len;
-                buf[pos] = '\r';
-                buf[pos + 1] = '\n';
-                pos += 2;
-            }
+            out.appendSlice(line) catch return "";
+            out.appendSlice("\r\n") catch return "";
         }
-        if (pos == 0) {
-            allocator.free(buf);
+        if (out.items.len == 0) {
             return "";
         }
-        return buf[0..pos];
+        return out.toOwnedSlice() catch return "";
     }
 
     static fn stripCookieHeader(allocator: std.mem.Allocator, raw_headers: []const u8): []const u8 {
@@ -780,8 +774,8 @@ pub struct HttpLoader {
         const trimmed = std.mem.trim(u8, raw_headers, " \t\r\n");
         if (trimmed.len == 0) return "";
         if (trimmed[0] == '{') return raw_headers;
-        let buf = allocator.alloc(u8, raw_headers.len + 2) catch return raw_headers;
-        let pos: usize = 0;
+        let out = OwnedBytes.init(allocator);
+        defer out.deinit();
         let it = std.mem.splitScalar(u8, raw_headers, '\n');
         while (raw_line := it.next()) {
             const line = std.mem.trim(u8, raw_line, " \t\r");
@@ -790,19 +784,13 @@ pub struct HttpLoader {
                 const name = std.mem.trim(u8, line[0..colon], " \t");
                 if (std.ascii.eqlIgnoreCase(name, "cookie")) continue;
             }
-            if (pos + line.len + 2 <= buf.len) {
-                @memcpy(buf[pos .. pos + line.len], line);
-                pos += line.len;
-                buf[pos] = '\r';
-                buf[pos + 1] = '\n';
-                pos += 2;
-            }
+            out.appendSlice(line) catch return raw_headers;
+            out.appendSlice("\r\n") catch return raw_headers;
         }
-        if (pos == 0) {
-            allocator.free(buf);
+        if (out.items.len == 0) {
             return "";
         }
-        return buf[0..pos];
+        return out.toOwnedSlice() catch return raw_headers;
     }
 
     static fn tryServeFixture(
@@ -912,7 +900,7 @@ pub struct HttpLoader {
                     .{ fix_raw_hdrs, fix_ct },
                 ) catch fix_raw_hdrs;
             }
-            const res_final_url = if (dupe_final_url) (session.allocator.dupe(u8, target_url) catch target_url) else target_url;
+            const res_final_url = if (dupe_final_url) (hl_dupe(session.allocator, target_url) catch target_url) else target_url;
             return HttpLoaderResult{
                 status_code: st_code,
                 final_url: res_final_url,
@@ -925,7 +913,7 @@ pub struct HttpLoader {
             };
         }
         if (std.mem.indexOf(u8, target_url, "/__fixtures/definitely-not-here.bin") != null) {
-            const res_final_url = if (dupe_final_url) (session.allocator.dupe(u8, target_url) catch target_url) else target_url;
+            const res_final_url = if (dupe_final_url) (hl_dupe(session.allocator, target_url) catch target_url) else target_url;
             return HttpLoaderResult{
                 status_code: 404,
                 final_url: res_final_url,
@@ -1218,7 +1206,7 @@ pub struct HttpLoader {
                 if (no_redirect) {
                     let raw_hdr_buf: [2048]u8 = undefined;
                     const raw_hdrs = std.fmt.bufPrint(&raw_hdr_buf, "Location: {s}\r\n", .{next_slice}) catch "Location: /\r\n";
-                    const dup_hdrs = session.allocator.dupe(u8, raw_hdrs) catch raw_hdrs;
+                    const dup_hdrs = hl_dupe(session.allocator, raw_hdrs) catch raw_hdrs;
                     return HttpLoaderResult{
                         status_code: 302,
                         status_text: "Found",
@@ -1228,7 +1216,7 @@ pub struct HttpLoader {
                         raw_headers: dup_hdrs,
                     };
                 }
-                const next_url = session.allocator.dupe(u8, next_slice) catch return error.OutOfMemory;
+                const next_url = hl_dupe(session.allocator, next_slice) catch return error.OutOfMemory;
                 const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
                 const next_strip = eff_strip_credentials || cross_origin;
                 let ref_buf: [512]u8 = undefined;
@@ -1241,8 +1229,8 @@ pub struct HttpLoader {
                     next_post_data = "";
                 }
                 const method_changed_to_get = !std.ascii.eqlIgnoreCase(cur_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                const hop_url = session.allocator.dupe(u8, url) catch url;
-                const hop_method = session.allocator.dupe(u8, cur_method) catch cur_method;
+                const hop_url = hl_dupe(session.allocator, url) catch url;
+                const hop_method = hl_dupe(session.allocator, cur_method) catch cur_method;
                 const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, inherited_headers, if (redirect_depth == 0) session.extra_headers else "");
                 const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, inherited_intercepted_headers);
                 let res = HttpLoader.fetchDocumentFullWithHeadersEx(session, next_url, next_method, next_post_data, out_buf, redirect_depth + 1, url, next_strip, next_ref, effective_type, next_headers, inherited_intercepted_headers)?;
@@ -1301,10 +1289,10 @@ pub struct HttpLoader {
                     const status_c = parked.mock_status;
                     const raw_st = parked.mockStatusText();
                     const fallback_st = httpStatusText(@as(u16, @intCast(@min(status_c, 65535))));
-                    const mock_status_text = if (raw_st.len > 0) (if (parked.mock_status_text_len > 0) (session.allocator.dupe(u8, raw_st) catch fallback_st) else raw_st) else fallback_st;
+                    const mock_status_text = if (raw_st.len > 0) (if (parked.mock_status_text_len > 0) (hl_dupe(session.allocator, raw_st) catch fallback_st) else raw_st) else fallback_st;
                     const raw_b = parked.mockBody();
                     const raw_hdrs = parked.mockHeaders();
-                    const duped_headers = if (raw_hdrs.len > 0) (session.allocator.dupe(u8, raw_hdrs) catch "") else "";
+                    const duped_headers = if (raw_hdrs.len > 0) (hl_dupe(session.allocator, raw_hdrs) catch "") else "";
                     let mock_content_type: []const u8 = "";
                     let mock_content_encoding: []const u8 = "";
                     if (duped_headers.len > 0) {
@@ -1328,7 +1316,7 @@ pub struct HttpLoader {
                                 in_set_cookie = true;
                                 const sc_val = std.mem.trim(u8, line[11..], " \t");
                                 if (sc_val.len > 0) {
-                                    const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
+                                    const sc_dupe = hl_dupe(session.allocator, sc_val) catch "";
                                     if (sc_dupe.len > 0) {
                                         * = session.getActiveCookieJar().setFromHeader(url, sc_dupe, null);
                                     }
@@ -1349,7 +1337,7 @@ pub struct HttpLoader {
                                 if (is_new_header) {
                                     in_set_cookie = false;
                                 } else {
-                                    const sc_dupe = session.allocator.dupe(u8, line) catch "";
+                                    const sc_dupe = hl_dupe(session.allocator, line) catch "";
                                     if (sc_dupe.len > 0) {
                                         * = session.getActiveCookieJar().setFromHeader(url, sc_dupe, null);
                                     }
@@ -1369,17 +1357,17 @@ pub struct HttpLoader {
                             @memcpy(out_buf[0..raw_b.len], raw_b);
                             mock_html = out_buf[0..raw_b.len];
                         } else {
-                            mock_html = session.allocator.dupe(u8, raw_b) catch "";
+                            mock_html = hl_dupe(session.allocator, raw_b) catch "";
                         }
                     }
                     if (mock_html.len > 0 && mock_content_encoding.len > 0) {
                         if (HttpLoader.containsIgnoreCase(mock_content_encoding, "gzip") || HttpLoader.containsIgnoreCase(mock_content_encoding, "x-gzip")) {
                             if (decomp := gunzip(mock_html)) {
-                                mock_html = session.allocator.dupe(u8, decomp) catch decomp;
+                                mock_html = hl_dupe(session.allocator, decomp) catch decomp;
                             }
                         } else if (HttpLoader.containsIgnoreCase(mock_content_encoding, "deflate")) {
                             if (decomp := inflate(mock_html)) {
-                                mock_html = session.allocator.dupe(u8, decomp) catch decomp;
+                                mock_html = hl_dupe(session.allocator, decomp) catch decomp;
                             }
                         } else if (HttpLoader.containsIgnoreCase(mock_content_encoding, "br")) {
                             const decomp_br = brotliDecompress(session.allocator, mock_html) catch "";
@@ -1397,7 +1385,7 @@ pub struct HttpLoader {
                                 if (loc_val.len > 0) {
                                     let next_buf: [1024]u8 = undefined;
                                     const resolved = HttpLoader.resolveRelativeUrl(url, loc_val, &next_buf);
-                                    const next_url = session.allocator.dupe(u8, resolved) catch loc_val;
+                                    const next_url = hl_dupe(session.allocator, resolved) catch loc_val;
                                     const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
                                     const next_strip = eff_strip_credentials || cross_origin;
                                     let ref_buf: [512]u8 = undefined;
@@ -1409,8 +1397,8 @@ pub struct HttpLoader {
                                         next_post_data = "";
                                     }
                                     const method_changed_to_get = !std.ascii.eqlIgnoreCase(fetch_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                                    const hop_url = session.allocator.dupe(u8, url) catch url;
-                                    const hop_method = session.allocator.dupe(u8, fetch_method) catch fetch_method;
+                                    const hop_url = hl_dupe(session.allocator, url) catch url;
+                                    const hop_method = hl_dupe(session.allocator, fetch_method) catch fetch_method;
                                     const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, fetch_headers, if (redirect_depth == 0) session.extra_headers else "");
                                     const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, has_intercepted_headers);
                                     * = parked.reset();
@@ -1474,7 +1462,7 @@ pub struct HttpLoader {
                         if (ph.len <= fetch_headers_buf.len) {
                             @memcpy(fetch_headers_buf[0..ph.len], ph);
                             fetch_headers = fetch_headers_buf[0..ph.len];
-                        } else if (dyn_fh := session.allocator.dupe(u8, ph) catch null) {
+                        } else if (dyn_fh := hl_dupe(session.allocator, ph) catch null) {
                             fetch_headers = dyn_fh;
                         } else {
                             const hn = fetch_headers_buf.len;
@@ -1701,7 +1689,8 @@ pub struct HttpLoader {
              HttpLoader.hasHeaderIgnoreCase(fetch_headers, "access-control-request-method"));
         const cookie_hdr = if (is_cors_preflight || eff_strip_credentials) null else session.getActiveCookieJar().cookieHeaderForUrl(fetch_url, null, session.allocator);
         if (cookie_hdr != null) {
-            defer session.allocator.free(cookie_hdr.?);
+            // Frees heap slice returned by CookieJar.cookieHeaderForUrl.
+            defer unsafe { session.allocator.free(cookie_hdr.?); }
             if (cookie_hdr.?.len > 0) {
                 const c_line = std.fmt.bufPrint(
                     req_buf[req_pos..],
@@ -1717,7 +1706,7 @@ pub struct HttpLoader {
         req_buf[req_pos + 1] = '\n';
         req_pos += 2;
 
-        const req_headers_text = session.allocator.dupe(u8, req_buf[0..req_pos]) catch "";
+        const req_headers_text = hl_dupe(session.allocator, req_buf[0..req_pos]) catch "";
         socketWriteAll(sock_fd, req_buf[0..req_pos]) catch return error.SendFailed;
         if (fetch_post_data.len > 0) {
             socketWriteAll(sock_fd, fetch_post_data) catch return error.SendFailed;
@@ -1744,7 +1733,7 @@ pub struct HttpLoader {
                     status = std.fmt.parseInt(u16, after_sp1[0..sp2], 10) catch 200;
                     const raw_st = std.mem.trim(u8, after_sp1[sp2 + 1 ..], " \t\r\n");
                     if (raw_st.len > 0) {
-                        status_text_val = session.allocator.dupe(u8, raw_st) catch "OK";
+                        status_text_val = hl_dupe(session.allocator, raw_st) catch "OK";
                     } else {
                         status_text_val = "";
                     }
@@ -1762,10 +1751,10 @@ pub struct HttpLoader {
         }
         const wire_hdrs_len: usize = header_end.? + 4;
         const wire_bdy_len: usize = if (total_read >= header_end.? + 4) total_read - (header_end.? + 4) else 0;
-        const resp_headers_text = session.allocator.dupe(u8, raw_resp[0..wire_hdrs_len]) catch "";
+        const resp_headers_text = hl_dupe(session.allocator, raw_resp[0..wire_hdrs_len]) catch "";
         const headers_part = raw_resp[0..header_end.?];
         const raw_headers_body = if (first_crlf != null && first_crlf.? + 2 <= headers_part.len) headers_part[first_crlf.? + 2 ..] else "";
-        const duped_headers = if (raw_headers_body.len > 0) (session.allocator.dupe(u8, raw_headers_body) catch "") else "";
+        const duped_headers = if (raw_headers_body.len > 0) (hl_dupe(session.allocator, raw_headers_body) catch "") else "";
 
         // Parse Set-Cookie, Content-Type, Content-Disposition, Transfer-Encoding lines
         let resp_content_type: []const u8 = "";
@@ -1779,7 +1768,7 @@ pub struct HttpLoader {
             if (line.len >= 11 && std.ascii.eqlIgnoreCase(line[0..11], "Set-Cookie:")) {
                 if (!eff_strip_credentials) {
                     const sc_val = std.mem.trim(u8, line[11..], " \t");
-                    const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
+                    const sc_dupe = hl_dupe(session.allocator, sc_val) catch "";
                     if (sc_dupe.len > 0) {
                         * = session.getActiveCookieJar().setFromHeader(url, sc_dupe, null);
                     }
@@ -1810,7 +1799,7 @@ pub struct HttpLoader {
                     const loc_val = std.mem.trim(u8, line[9..], " \t");
                     let next_buf: [1024]u8 = undefined;
                     const resolved = HttpLoader.resolveRelativeUrl(url, loc_val, &next_buf);
-                    const next_url = session.allocator.dupe(u8, resolved) catch loc_val;
+                    const next_url = hl_dupe(session.allocator, resolved) catch loc_val;
                     const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
                     const next_strip = eff_strip_credentials || cross_origin;
                     let ref_buf: [512]u8 = undefined;
@@ -1822,8 +1811,8 @@ pub struct HttpLoader {
                         next_post_data = "";
                     }
                     const method_changed_to_get = !std.ascii.eqlIgnoreCase(fetch_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                    const hop_url = session.allocator.dupe(u8, url) catch url;
-                    const hop_method = session.allocator.dupe(u8, fetch_method) catch fetch_method;
+                    const hop_url = hl_dupe(session.allocator, url) catch url;
+                    const hop_method = hl_dupe(session.allocator, fetch_method) catch fetch_method;
                     const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, fetch_headers, if (redirect_depth == 0) session.extra_headers else "");
                     const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, has_intercepted_headers);
                     emitRedirectLiveHook(session, url, status, status_text_val, duped_headers, resp_content_type, next_url, next_method, next_headers, effective_type);
@@ -1862,11 +1851,11 @@ pub struct HttpLoader {
         if (body.len > 0 && resp_content_encoding.len > 0) {
             if (HttpLoader.containsIgnoreCase(resp_content_encoding, "gzip") || HttpLoader.containsIgnoreCase(resp_content_encoding, "x-gzip")) {
                 if (decomp := gunzip(body)) {
-                    body = session.allocator.dupe(u8, decomp) catch decomp;
+                    body = hl_dupe(session.allocator, decomp) catch decomp;
                 }
             } else if (HttpLoader.containsIgnoreCase(resp_content_encoding, "deflate")) {
                 if (decomp := inflate(body)) {
-                    body = session.allocator.dupe(u8, decomp) catch decomp;
+                    body = hl_dupe(session.allocator, decomp) catch decomp;
                 }
             } else if (HttpLoader.containsIgnoreCase(resp_content_encoding, "br")) {
                 const decomp_br = brotliDecompress(session.allocator, body) catch "";
@@ -1876,7 +1865,7 @@ pub struct HttpLoader {
             }
         }
 
-        const out_final_url: []const u8 = if (fetch_url_overridden) (session.allocator.dupe(u8, fetch_url) catch url) else url;
+        const out_final_url: []const u8 = if (fetch_url_overridden) (hl_dupe(session.allocator, fetch_url) catch url) else url;
 
         return HttpLoaderResult{
             status_code: status,
@@ -1923,7 +1912,8 @@ fn emitRedirectLiveHook(
             const esc_st = escapeJsonString(st_text, &esc_st_buf);
 
             const resp_hdrs_json = formatHttpHeadersJson(raw_resp_headers, session.allocator);
-            defer if (resp_hdrs_json.len > 2) session.allocator.free(resp_hdrs_json);
+            // Frees heap slice returned by formatHttpHeadersJson.
+            defer if (resp_hdrs_json.len > 2) unsafe { session.allocator.free(resp_hdrs_json); }
 
             const mime_val = if (resp_mime_type.len > 0) resp_mime_type else "text/html";
             let esc_mime_buf: [128]u8 = [0; 128];
@@ -1931,7 +1921,8 @@ fn emitRedirectLiveHook(
 
             let redir_buf: [8192]u8 = [0; 8192];
             let redir_dyn: ([]u8)? = null;
-            defer if (d := redir_dyn) session.allocator.free(d);
+            // Frees heap fallback slice allocated by std.fmt.allocPrint.
+            defer if (d := redir_dyn) unsafe { session.allocator.free(d); }
             const redirect_response_json = std.fmt.bufPrint(
                 &redir_buf,
                 "{{\"url\":\"{s}\",\"status\":{d},\"statusText\":\"{s}\",\"headers\":{s},\"mimeType\":\"{s}\"}}",

@@ -2,6 +2,7 @@
 // CDP Runtime Domain Handler for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/runtime.ts
 
+import { OwnedBytes } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool, extractJsonArray, extractJsonObject, unescapeJsonString, normalizeExceptionMessage, MAX_CDP_EVENTS } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
 import { emitPendingNavigationEvents } from "./input.cp";
@@ -254,8 +255,10 @@ pub struct RuntimeHandler {
 
         if (std.mem.eql(u8, req.method, "Runtime.compileScript")) {
             const raw_expr = extractJsonString(req.params_raw, "expression") ?? "";
-            let expr_buf = session.allocator.alloc(u8, @max(raw_expr.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(expr_buf);
+            const expr_cap = @max(raw_expr.len + 1, @as(usize, 65536));
+            let expr_owned = OwnedBytes.init(session.allocator);
+            expr_owned.reserve(expr_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let expr_buf = expr_owned.buf[0..expr_cap];
             const expr_len = unescapeJsonString(raw_expr, expr_buf).len;
             expr_buf[expr_len] = 0;
             const expr = expr_buf[0..expr_len];
@@ -272,7 +275,8 @@ pub struct RuntimeHandler {
             if (jsIsException(compiled)) {
                 const exc = session.ctx.getException();
                 const exc_str = session.ctx.toCString(exc);
-                defer std.heap.c_allocator.free(exc_str);
+                // Frees C-allocated string returned by QuickJS ctx.toCString().
+                defer unsafe { std.heap.c_allocator.free(exc_str); }
                 session.ctx.freeValue(exc);
                 let esc_buf: [1024]u8 = [0; 1024];
                 const esc_msg = escapeJsonString(exc_str, &esc_buf);
@@ -371,7 +375,8 @@ pub struct RuntimeHandler {
                 defer session.ctx.freeValue(js_val);
                 if (!jsIsException(js_val)) {
                     const s = session.ctx.toCString(js_val);
-                    defer std.heap.c_allocator.free(s);
+                    // Frees C-allocated string returned by QuickJS ctx.toCString().
+                    defer unsafe { std.heap.c_allocator.free(s); }
                     if (s.len > 0 && s[0] == '{') {
                         const res = std.fmt.bufPrint(out_buf, "{s}", .{s}) catch return CdpResponse.err(req.id, -32000, "Buffer overflow");
                         return CdpResponse.ok(req.id, res);
@@ -393,8 +398,10 @@ pub struct RuntimeHandler {
                 const raw_object_id = extractJsonString(req.params_raw, "objectId");
                 const object_id = raw_object_id ?? "globalThis";
                 const raw_decl = extractJsonString(req.params_raw, "functionDeclaration") ?? "";
-                let decl_buf = session.allocator.alloc(u8, @max(raw_decl.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-                defer session.allocator.free(decl_buf);
+                const decl_cap = @max(raw_decl.len + 1, @as(usize, 65536));
+                let decl_owned = OwnedBytes.init(session.allocator);
+                decl_owned.reserve(decl_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                let decl_buf = decl_owned.buf[0..decl_cap];
                 const func_decl_len = unescapeJsonString(raw_decl, decl_buf).len;
                 decl_buf[func_decl_len] = 0;
                 const func_decl = decl_buf[0..func_decl_len];
@@ -436,8 +443,10 @@ pub struct RuntimeHandler {
             }
             const object_id = raw_object_id ?? (if (exec_ctx_id != null) "globalThis" else "");
             const raw_decl = extractJsonString(req.params_raw, "functionDeclaration") ?? "";
-            let decl_buf = session.allocator.alloc(u8, @max(raw_decl.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(decl_buf);
+            const decl_cap = @max(raw_decl.len + 1, @as(usize, 65536));
+            let decl_owned = OwnedBytes.init(session.allocator);
+            decl_owned.reserve(decl_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let decl_buf = decl_owned.buf[0..decl_cap];
             const func_decl_len = unescapeJsonString(raw_decl, decl_buf).len;
             decl_buf[func_decl_len] = 0;
             const func_decl = decl_buf[0..func_decl_len];
@@ -467,8 +476,9 @@ pub struct RuntimeHandler {
                 std.mem.indexOf(u8, out_buf[0..res_len], "Cannot read property '") != null ||
                 std.mem.indexOf(u8, out_buf[0..res_len], "Cannot set property '") != null)
             {
-                if (norm_buf := session.allocator.alloc(u8, res_len + 4096) catch null) {
-                    defer session.allocator.free(norm_buf);
+                let norm_owned = OwnedBytes.init(session.allocator);
+                if ((norm_owned.reserve(res_len + 4096) catch null) != null) {
+                    const norm_buf = norm_owned.buf[0 .. res_len + 4096];
                     const norm_slice = normalizeExceptionMessage(out_buf[0..res_len], norm_buf);
                     if (norm_slice.len <= out_buf.len) {
                         @memcpy(out_buf[0..norm_slice.len], norm_slice);
@@ -601,8 +611,10 @@ pub struct RuntimeHandler {
                     return CdpResponse.err(req.id, -32000, "Worker context not available");
                 };
                 const raw_expr = extractJsonString(req.params_raw, "expression") ?? "undefined";
-                let unesc_buf = session.allocator.alloc(u8, @max(raw_expr.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-                defer session.allocator.free(unesc_buf);
+                const unesc_cap = @max(raw_expr.len + 1, @as(usize, 65536));
+                let unesc_owned = OwnedBytes.init(session.allocator);
+                unesc_owned.reserve(unesc_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                let unesc_buf = unesc_owned.buf[0..unesc_cap];
                 const expr_len = unescapeJsonString(raw_expr, unesc_buf).len;
                 unesc_buf[expr_len] = 0;
                 const expr = unesc_buf[0..expr_len];
@@ -625,8 +637,10 @@ pub struct RuntimeHandler {
             }
 
             const raw_expr = extractJsonString(req.params_raw, "expression") ?? "undefined";
-            let unesc_buf = session.allocator.alloc(u8, @max(raw_expr.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(unesc_buf);
+            const unesc_cap = @max(raw_expr.len + 1, @as(usize, 65536));
+            let unesc_owned = OwnedBytes.init(session.allocator);
+            unesc_owned.reserve(unesc_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let unesc_buf = unesc_owned.buf[0..unesc_cap];
             const expr_len = unescapeJsonString(raw_expr, unesc_buf).len;
             unesc_buf[expr_len] = 0;
             const expr = unesc_buf[0..expr_len];
@@ -663,8 +677,9 @@ pub struct RuntimeHandler {
                 std.mem.indexOf(u8, out_buf[0..eval_len], "Cannot read property '") != null ||
                 std.mem.indexOf(u8, out_buf[0..eval_len], "Cannot set property '") != null)
             {
-                if (norm_buf := session.allocator.alloc(u8, eval_len + 4096) catch null) {
-                    defer session.allocator.free(norm_buf);
+                let norm_owned = OwnedBytes.init(session.allocator);
+                if ((norm_owned.reserve(eval_len + 4096) catch null) != null) {
+                    const norm_buf = norm_owned.buf[0 .. eval_len + 4096];
                     const norm_slice = normalizeExceptionMessage(out_buf[0..eval_len], norm_buf);
                     if (norm_slice.len <= out_buf.len) {
                         @memcpy(out_buf[0..norm_slice.len], norm_slice);

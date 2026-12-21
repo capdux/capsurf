@@ -3,6 +3,7 @@
 // @supports condition evaluation, declaration splitting, @property syntax
 // validation, CSS.supports, and CSS.escape.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { CssColor } from "cap:css";
 import { cssEvalSupports, cssEvalSupportsDecl } from "../../css/cascade.cp";
 import {
@@ -112,20 +113,21 @@ fn containsFuncIgnoreCase(hay: []const u8, fn_name: []const u8): bool {
     return false;
 }
 
-fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+fn jsValToOwnedBytes(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return OwnedBytes.fromSlice(alloc, s) catch null;
 }
 
-fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+fn toLowerOwned(alloc: std.mem.Allocator, s: []const u8): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return null;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = toLowerAscii(s[i]);
+        out.appendByte(toLowerAscii(s[i])) catch return null;
     }
     return out;
 }
@@ -310,12 +312,12 @@ fn isStandardCssPropertyLower(s: []const u8): bool {
     return false;
 }
 
-fn cssPropCamelToKebab(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
+fn cssPropCamelToKebab(alloc: std.mem.Allocator, str: []const u8): OwnedBytes? {
     if (str.len == 0 || std.mem.startsWith(u8, str, "--")) {
-        return alloc.dupe(u8, str) catch null;
+        return OwnedBytes.fromSlice(alloc, str) catch null;
     }
     if (str[0] == '-') {
-        return toLowerAlloc(alloc, str);
+        return toLowerOwned(alloc, str);
     }
     let body = str;
     let prefix: []const u8 = "";
@@ -326,37 +328,22 @@ fn cssPropCamelToKebab(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
         prefix = "-moz-";
         body = str[3..];
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(alloc, prefix) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(prefix) catch return null;
     if (body.len > 0) {
-        out.append(alloc, toLowerAscii(body[0])) catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendByte(toLowerAscii(body[0])) catch return null;
         let i: usize = 1;
         while (i < body.len) : (i += 1) {
             const c = body[i];
             if (c >= 'A' && c <= 'Z') {
-                out.append(alloc, '-') catch {
-                    out.deinit(alloc);
-                    return null;
-                };
-                out.append(alloc, c + 32) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte('-') catch return null;
+                out.appendByte(c + 32) catch return null;
             } else {
-                out.append(alloc, c) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte(c) catch return null;
             }
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out;
 }
 
 fn isCssPropertySupportedStr(alloc: std.mem.Allocator, prop: []const u8): bool {
@@ -365,8 +352,7 @@ fn isCssPropertySupportedStr(alloc: std.mem.Allocator, prop: []const u8): bool {
     if (std.mem.startsWith(u8, prop, "--")) return prop.len > 2;
     if (isStandardCssProperty(prop) || isStandardCssPropertyLower(prop)) return true;
     const kebab = cssPropCamelToKebab(alloc, prop) orelse return false;
-    defer alloc.free(kebab);
-    return isStandardCssProperty(kebab);
+    return isStandardCssProperty(kebab.asSlice());
 }
 
 // =========================================================================
@@ -903,8 +889,8 @@ fn isValidCalcSyntax(tok: []const u8): bool {
     return true;
 }
 
-fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let quote: u8 = 0;
     let start: usize = 0;
@@ -928,20 +914,20 @@ fn splitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnm
         if (ch == '(') depth += 1;
         else if (ch == ')' && depth > 0) depth -= 1;
         else if (depth == 0 && ch == ',') {
-            out.append(alloc, trimCss(s[start..i])) catch {};
+            out.push(trimCss(s[start..i])) catch {};
             start = i + 1;
         }
         i += 1;
     }
     const tail = trimCss(s[start..]);
     if (tail.len > 0 || out.items.len > 0) {
-        out.append(alloc, tail) catch {};
+        out.push(tail) catch {};
     }
     return out;
 }
 
-fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let quote: u8 = 0;
     let tok_start: usize? = null;
@@ -982,7 +968,7 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanag
         }
         if (depth == 0 && isCssWs(ch)) {
             if (st := tok_start) {
-                out.append(alloc, s[st..i]) catch {};
+                out.push(s[st..i]) catch {};
                 tok_start = null;
             }
         } else {
@@ -991,13 +977,13 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanag
         i += 1;
     }
     if (st := tok_start) {
-        out.append(alloc, s[st..]) catch {};
+        out.push(s[st..]) catch {};
     }
     return out;
 }
 
-fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let quote: u8 = 0;
     let start: usize = 0;
@@ -1021,36 +1007,35 @@ fn splitTopLevelSlash(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnm
         if (ch == '(') depth += 1;
         else if (ch == ')' && depth > 0) depth -= 1;
         else if (depth == 0 && ch == '/') {
-            out.append(alloc, trimCss(s[start..i])) catch {};
+            out.push(trimCss(s[start..i])) catch {};
             start = i + 1;
         }
         i += 1;
     }
-    out.append(alloc, trimCss(s[start..])) catch {};
+    out.push(trimCss(s[start..])) catch {};
     return out;
 }
 
-fn stripCssCommentsAndUnescapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
+fn stripCssCommentsAndUnescapeOwned(alloc: std.mem.Allocator, raw: []const u8): OwnedBytes? {
     const trimmed = trimCss(raw);
-    let no_comments: std.ArrayListUnmanaged(u8) = .empty;
-    defer no_comments.deinit(alloc);
+    let no_comments = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < trimmed.len) {
         if (trimmed[i] == '/' && i + 1 < trimmed.len && trimmed[i + 1] == '*') {
             if (end_rel := std.mem.indexOf(u8, trimmed[i + 2 ..], "*/")) {
-                no_comments.append(alloc, ' ') catch return null;
+                no_comments.appendByte(' ') catch return null;
                 i = i + 2 + end_rel + 2;
                 continue;
             }
         }
-        no_comments.append(alloc, trimmed[i]) catch return null;
+        no_comments.appendByte(trimmed[i]) catch return null;
         i += 1;
     }
-    const clean = trimCss(no_comments.items);
+    const clean = trimCss(no_comments.asSlice());
     if (std.mem.indexOfScalar(u8, clean, '\\') == null) {
-        return alloc.dupe(u8, clean) catch null;
+        return OwnedBytes.fromSlice(alloc, clean) catch null;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let j: usize = 0;
     while (j < clean.len) {
         if (clean[j] == '\\' && j + 1 < clean.len) {
@@ -1070,38 +1055,23 @@ fn stripCssCommentsAndUnescapeAlloc(alloc: std.mem.Allocator, raw: []const u8): 
                     let utf8_buf: [4]u8 = undefined;
                     const n = std.unicode.utf8Encode(@intCast(cp), &utf8_buf) catch 0;
                     if (n > 0) {
-                        out.appendSlice(alloc, utf8_buf[0..n]) catch {
-                            out.deinit(alloc);
-                            return null;
-                        };
+                        out.appendSlice(utf8_buf[0..n]) catch return null;
                     } else {
-                        out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                            out.deinit(alloc);
-                            return null;
-                        };
+                        out.appendSlice("\xEF\xBF\xBD") catch return null;
                     }
                 } else {
-                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                        out.deinit(alloc);
-                        return null;
-                    };
+                    out.appendSlice("\xEF\xBF\xBD") catch return null;
                 }
             } else {
-                out.append(alloc, clean[j]) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte(clean[j]) catch return null;
                 j += 1;
             }
         } else {
-            out.append(alloc, clean[j]) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte(clean[j]) catch return null;
             j += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out;
 }
 
 fn isValidCalcColorArg(s: []const u8): bool {
@@ -1138,8 +1108,7 @@ fn hasTopLevelComma(s: []const u8): bool {
 fn isValidRelCalcColorArgImpl(alloc: std.mem.Allocator, s: []const u8, allow_channel_letters: bool): bool {
     if (!isMathFuncCall(s)) return false;
     // Replace allowed channel keywords / alpha with "1" for calc syntax check
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (isAlpha(s[i])) {
@@ -1147,7 +1116,7 @@ fn isValidRelCalcColorArgImpl(alloc: std.mem.Allocator, s: []const u8, allow_cha
             if (prev_ok) {
                 if (i + 5 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 5], "alpha") &&
                     (i + 5 == s.len || !isIdentChar(s[i + 5]))) {
-                    out.append(alloc, '1') catch return false;
+                    out.appendByte('1') catch return false;
                     i += 5;
                     continue;
                 }
@@ -1157,17 +1126,17 @@ fn isValidRelCalcColorArgImpl(alloc: std.mem.Allocator, s: []const u8, allow_cha
                         ch_low == 's' || ch_low == 'l' || ch_low == 'w' || ch_low == 'a' ||
                         ch_low == 'c' || ch_low == 'x' || ch_low == 'y' || ch_low == 'z') &&
                         (i + 1 == s.len || !isIdentChar(s[i + 1]))) {
-                        out.append(alloc, '1') catch return false;
+                        out.appendByte('1') catch return false;
                         i += 1;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, s[i]) catch return false;
+        out.appendByte(s[i]) catch return false;
         i += 1;
     }
-    return isValidCalcSyntax(out.items);
+    return isValidCalcSyntax(out.asSlice());
 }
 
 fn isValidRelCalcColorArg(alloc: std.mem.Allocator, s: []const u8): bool {
@@ -1249,8 +1218,8 @@ fn isColorFunctionSpace(sp: []const u8): bool {
 }
 
 fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
-    const clean = stripCssCommentsAndUnescapeAlloc(alloc, val) orelse return false;
-    defer alloc.free(clean);
+    const clean_ob = stripCssCommentsAndUnescapeOwned(alloc, val) orelse return false;
+    const clean = clean_ob.asSlice();
     if (clean.len == 0) return false;
 
     if (containsFuncIgnoreCase(clean, "env")) {
@@ -1297,7 +1266,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
 
         if (std.ascii.eqlIgnoreCase(fn_raw, "light-dark")) {
             let parts = splitTopLevelComma(alloc, inner);
-            defer parts.deinit(alloc);
             return parts.items.len == 2 &&
                 isValidColorStr(alloc, parts.items[0]) &&
                 isValidColorStr(alloc, parts.items[1]);
@@ -1305,14 +1273,12 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
 
         if (std.ascii.eqlIgnoreCase(fn_raw, "color-mix")) {
             let parts = splitTopLevelComma(alloc, inner);
-            defer parts.deinit(alloc);
             if (parts.items.len < 2) return false;
             let start_idx: usize = 0;
             if (parts.items[0].len >= 3 &&
                 std.ascii.eqlIgnoreCase(parts.items[0][0..2], "in") && isCssWs(parts.items[0][2])) {
                 const sp_rest = trimCss(parts.items[0][3..]);
                 let sp_toks = splitCssTokens(alloc, sp_rest);
-                defer sp_toks.deinit(alloc);
                 if (sp_toks.items.len == 0) return false;
                 const sp = sp_toks.items[0];
                 if (isRectMixSpace(sp)) {
@@ -1331,7 +1297,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             while (item_idx < parts.items.len) : (item_idx += 1) {
                 const item_s = parts.items[item_idx];
                 let toks = splitCssTokens(alloc, trimCss(item_s));
-                defer toks.deinit(alloc);
                 if (toks.items.len == 1) {
                     if (!isValidColorStr(alloc, toks.items[0])) return false;
                 } else if (toks.items.len == 2) {
@@ -1364,7 +1329,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             const starts_from = inner.len >= 5 && std.ascii.eqlIgnoreCase(inner[0..4], "from") && isCssWs(inner[4]);
             if (!starts_from && hasTopLevelComma(inner)) {
                 let parts = splitTopLevelComma(alloc, inner);
-                defer parts.deinit(alloc);
                 if (parts.items.len != 3 && parts.items.len != 4) return false;
                 if (is_rgb) {
                     const p0 = parts.items[0];
@@ -1397,10 +1361,8 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             }
 
             let slash_parts = splitTopLevelSlash(alloc, inner);
-            defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
-            defer main_toks.deinit(alloc);
             if (main_toks.items.len == 0) return false;
             const is_from = std.ascii.eqlIgnoreCase(main_toks.items[0], "from");
             if (is_from) {
@@ -1457,7 +1419,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             }
             if (slash_parts.items.len == 2) {
                 let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
-                defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_calc = if (is_from) isValidRelCalcColorArg(alloc, at) else isValidCalcColorArg(at);
@@ -1475,10 +1436,8 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         if (std.ascii.eqlIgnoreCase(fn_raw, "hwb")) {
             if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
-            defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
-            defer main_toks.deinit(alloc);
             if (main_toks.items.len == 0) return false;
             const is_from = std.ascii.eqlIgnoreCase(main_toks.items[0], "from");
             if (is_from) {
@@ -1499,7 +1458,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             }
             if (slash_parts.items.len == 2) {
                 let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
-                defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
@@ -1517,10 +1475,8 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         if (is_lab || is_lch) {
             if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
-            defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
-            defer main_toks.deinit(alloc);
             if (main_toks.items.len == 0) return false;
             const is_from = std.ascii.eqlIgnoreCase(main_toks.items[0], "from");
             if (is_from) {
@@ -1545,7 +1501,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             }
             if (slash_parts.items.len == 2) {
                 let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
-                defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_rel_kw = is_from && (if (is_lch) isRelChannelKw(at, "l", "c", "h") else isRelChannelKw(at, "l", "a", "b"));
@@ -1562,10 +1517,8 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         if (std.ascii.eqlIgnoreCase(fn_raw, "color")) {
             if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
-            defer slash_parts.deinit(alloc);
             if (slash_parts.items.len > 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
-            defer main_toks.deinit(alloc);
             if (main_toks.items.len == 0) return false;
             const is_from = std.ascii.eqlIgnoreCase(main_toks.items[0], "from");
             const sp_idx: usize = if (is_from) 2 else 0;
@@ -1586,7 +1539,6 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
             }
             if (slash_parts.items.len == 2) {
                 let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
-                defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_rel_id = is_from && (if (is_xyz) isRelChannelKw(at, "x", "y", "z") else isRelChannelKw(at, "r", "g", "b"));
@@ -1603,16 +1555,13 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         if (std.ascii.eqlIgnoreCase(fn_raw, "alpha")) {
             if (hasTopLevelComma(inner)) return false;
             let slash_parts = splitTopLevelSlash(alloc, inner);
-            defer slash_parts.deinit(alloc);
             if (slash_parts.items.len != 2) return false;
             let main_toks = splitCssTokens(alloc, slash_parts.items[0]);
-            defer main_toks.deinit(alloc);
             if (main_toks.items.len != 2) return false;
             if (!std.ascii.eqlIgnoreCase(main_toks.items[0], "from")) return false;
             if (!isValidColorStr(alloc, main_toks.items[1])) return false;
             if (slash_parts.items.len == 2) {
                 let a_toks = splitCssTokens(alloc, slash_parts.items[1]);
-                defer a_toks.deinit(alloc);
                 if (a_toks.items.len != 1) return false;
                 const at = a_toks.items[0];
                 const ok_a = std.ascii.eqlIgnoreCase(at, "none") ||
@@ -1650,11 +1599,11 @@ fn declSupportedNative(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allo
     }
     if (trimCss(name).len != name.len) return false;
 
-    const kebab = if (isStandardCssPropertyLower(name))
-        (toLowerAlloc(alloc, name) orelse return false)
+    const kebab_ob = if (isStandardCssPropertyLower(name))
+        (toLowerOwned(alloc, name) orelse return false)
     else
         (cssPropCamelToKebab(alloc, name) orelse return false);
-    defer alloc.free(kebab);
+    const kebab = kebab_ob.asSlice();
 
     if (!isCssPropertySupportedStr(alloc, kebab)) return false;
 
@@ -1870,8 +1819,8 @@ fn evalSupportsConditionNative(
 // 5. splitCssDeclarations
 // =========================================================================
 
-fn splitCssDeclarationsNative(alloc: std.mem.Allocator, block: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+fn splitCssDeclarationsNative(alloc: std.mem.Allocator, block: []const u8): ManagedVec<[]const u8> {
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let brace_depth: usize = 0;
     let in_at_block = false;
@@ -1903,12 +1852,12 @@ fn splitCssDeclarationsNative(alloc: std.mem.Allocator, block: []const u8): std.
                 start = i + 1;
             }
         } else if (c == ';' && depth == 0 && brace_depth == 0) {
-            parts.append(alloc, block[start..i]) catch {};
+            parts.push(block[start..i]) catch {};
             start = i + 1;
         }
     }
     if (start < block.len) {
-        parts.append(alloc, block[start..]) catch {};
+        parts.push(block[start..]) catch {};
     }
     return parts;
 }
@@ -1944,11 +1893,11 @@ struct SyntaxComponent {
     mult: u8,
 }
 
-fn unescapeCssIdentAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
+fn unescapeCssIdentOwned(alloc: std.mem.Allocator, s: []const u8): OwnedBytes? {
     if (std.mem.indexOfScalar(u8, s, '\\') == null) {
-        return alloc.dupe(u8, s) catch null;
+        return OwnedBytes.fromSlice(alloc, s) catch null;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\\' && i + 1 < s.len) {
@@ -1968,38 +1917,23 @@ fn unescapeCssIdentAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
                     let utf8_buf: [4]u8 = undefined;
                     const n = std.unicode.utf8Encode(@intCast(cp), &utf8_buf) catch 0;
                     if (n > 0) {
-                        out.appendSlice(alloc, utf8_buf[0..n]) catch {
-                            out.deinit(alloc);
-                            return null;
-                        };
+                        out.appendSlice(utf8_buf[0..n]) catch return null;
                     } else {
-                        out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                            out.deinit(alloc);
-                            return null;
-                        };
+                        out.appendSlice("\xEF\xBF\xBD") catch return null;
                     }
                 } else {
-                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                        out.deinit(alloc);
-                        return null;
-                    };
+                    out.appendSlice("\xEF\xBF\xBD") catch return null;
                 }
             } else {
-                out.append(alloc, s[i]) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte(s[i]) catch return null;
                 i += 1;
             }
         } else {
-            out.append(alloc, s[i]) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte(s[i]) catch return null;
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out;
 }
 
 fn isValidCssIdentEscaped(s: []const u8): bool {
@@ -2158,9 +2092,8 @@ fn matchSingleSyntaxComponent(
     const t = trimCss(tok);
     if (t.len == 0) return false;
     if (!comp.is_type) {
-        const unesc = unescapeCssIdentAlloc(alloc, t) orelse return false;
-        defer alloc.free(unesc);
-        return std.mem.eql(u8, unesc, comp.name);
+        const unesc_ob = unescapeCssIdentOwned(alloc, t) orelse return false;
+        return std.mem.eql(u8, unesc_ob.asSlice(), comp.name);
     }
     const ty = comp.name;
     if (std.mem.eql(u8, ty, "<length>")) {
@@ -2236,30 +2169,21 @@ fn matchSingleSyntaxComponent(
     return false;
 }
 
-fn stripCommentsKeepStringsAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+fn stripCommentsKeepStringsOwned(alloc: std.mem.Allocator, raw: []const u8): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const ch = raw[i];
         if (ch == '"' || ch == '\'') {
             const q = ch;
-            out.append(alloc, ch) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte(ch) catch return null;
             i += 1;
             while (i < raw.len) {
                 const sc = raw[i];
-                out.append(alloc, sc) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte(sc) catch return null;
                 if (sc == '\\' && i + 1 < raw.len) {
                     i += 1;
-                    out.append(alloc, raw[i]) catch {
-                        out.deinit(alloc);
-                        return null;
-                    };
+                    out.appendByte(raw[i]) catch return null;
                     i += 1;
                     continue;
                 }
@@ -2270,49 +2194,46 @@ fn stripCommentsKeepStringsAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]
         }
         if (ch == '/' && i + 1 < raw.len && raw[i + 1] == '*') {
             if (end_rel := std.mem.indexOf(u8, raw[i + 2 ..], "*/")) {
-                out.append(alloc, ' ') catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendByte(' ') catch return null;
                 i = i + 2 + end_rel + 2;
                 continue;
             }
         }
-        out.append(alloc, ch) catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendByte(ch) catch return null;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out;
 }
 
 struct ParsedPropSyntax {
     universal: bool,
-    comps: std.ArrayListUnmanaged(SyntaxComponent),
+    comps: ManagedVec<SyntaxComponent>,
 }
 
 fn freeParsedPropSyntax(alloc: std.mem.Allocator, p: *ParsedPropSyntax) {
     for (c of p.comps.items) {
-        if (!c.is_type) alloc.free(c.name);
+        if (!c.is_type) {
+            // Owned slice transferred out of OwnedBytes.toOwnedSlice()
+            unsafe { alloc.free(c.name); }
+        }
     }
-    p.comps.deinit(alloc);
+    p.comps.deinit();
 }
 
 fn parsePropertySyntaxAlloc(alloc: std.mem.Allocator, syntax_str: []const u8): ParsedPropSyntax? {
     const s = trimCss(syntax_str);
     if (s.len == 0) return null;
     if (std.mem.eql(u8, s, "*")) {
-        return ParsedPropSyntax{ universal: true, comps: .empty };
+        return ParsedPropSyntax{ universal: true, comps: ManagedVec<SyntaxComponent>.init(alloc) };
     }
-    let comps: std.ArrayListUnmanaged(SyntaxComponent) = .empty;
+    let comps = ManagedVec<SyntaxComponent>.init(alloc);
     let pi: usize = 0;
     while (pi <= s.len) {
         const bar = std.mem.indexOfScalarPos(u8, s, pi, '|') orelse s.len;
         let comp = trimCss(s[pi..bar]);
         if (comp.len == 0) {
-            for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-            comps.deinit(alloc);
+            for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+            comps.deinit();
             return null;
         }
         let mult: u8 = 0;
@@ -2321,42 +2242,47 @@ fn parsePropertySyntaxAlloc(alloc: std.mem.Allocator, syntax_str: []const u8): P
             comp = comp[0 .. comp.len - 1];
         }
         if (comp.len == 0 || std.mem.eql(u8, comp, "*")) {
-            for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-            comps.deinit(alloc);
+            for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+            comps.deinit();
             return null;
         }
         if (comp[0] == '<' && comp[comp.len - 1] == '>') {
             if (!isPropDataType(comp) || (std.mem.eql(u8, comp, "<transform-list>") && mult != 0)) {
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             }
-            comps.append(alloc, SyntaxComponent{ is_type: true, name: comp, mult: mult }) catch {
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+            comps.push(SyntaxComponent{ is_type: true, name: comp, mult: mult }) catch {
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             };
         } else {
             if (!isValidCssIdentEscaped(comp)) {
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             }
-            const unesc = unescapeCssIdentAlloc(alloc, comp) orelse {
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+            let unesc_ob = unescapeCssIdentOwned(alloc, comp) orelse {
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             };
-            if (unesc.len == 0 || isCssWideKeyword(unesc) || std.ascii.eqlIgnoreCase(unesc, "default")) {
-                alloc.free(unesc);
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+            const unesc_s = unesc_ob.asSlice();
+            if (unesc_s.len == 0 || isCssWideKeyword(unesc_s) || std.ascii.eqlIgnoreCase(unesc_s, "default")) {
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             }
-            comps.append(alloc, SyntaxComponent{ is_type: false, name: unesc, mult: mult }) catch {
-                alloc.free(unesc);
-                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
-                comps.deinit(alloc);
+            const unesc = unesc_ob.toOwnedSlice() catch {
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
+                return null;
+            };
+            comps.push(SyntaxComponent{ is_type: false, name: unesc, mult: mult }) catch {
+                unsafe { alloc.free(unesc); }
+                for (c of comps.items) if (!c.is_type) unsafe { alloc.free(c.name); }
+                comps.deinit();
                 return null;
             };
         }
@@ -2388,9 +2314,8 @@ fn isValidRegisteredPropertyValueNative(
 
     const comps = parsed.comps;
 
-    const stripped_buf = stripCommentsKeepStringsAlloc(alloc, raw_trimmed) orelse return false;
-    defer alloc.free(stripped_buf);
-    const raw = trimCss(stripped_buf);
+    const stripped_ob = stripCommentsKeepStringsOwned(alloc, raw_trimmed) orelse return false;
+    const raw = trimCss(stripped_ob.asSlice());
     if (raw.len == 0) return false;
     if (isCssWideKeyword(raw)) return false;
     if (require_independent && !isComputationallyIndependentValue(raw)) return false;
@@ -2401,12 +2326,10 @@ fn isValidRegisteredPropertyValueNative(
                 if (matchSingleSyntaxComponent(ctx, global_obj, alloc, comp, raw)) return true;
             } else {
                 let toks = splitCssTokens(alloc, raw);
-                defer toks.deinit(alloc);
                 if (toks.items.len == 1 && matchSingleSyntaxComponent(ctx, global_obj, alloc, comp, toks.items[0])) return true;
             }
         } else if (comp.mult == '+') {
             let toks = splitCssTokens(alloc, raw);
-            defer toks.deinit(alloc);
             if (toks.items.len >= 1) {
                 let all_ok = true;
                 for (tk of toks.items) {
@@ -2419,12 +2342,10 @@ fn isValidRegisteredPropertyValueNative(
             }
         } else if (comp.mult == '#') {
             let items = splitTopLevelComma(alloc, raw);
-            defer items.deinit(alloc);
             if (items.items.len >= 1) {
                 let all_ok = true;
                 for (it of items.items) {
                     let toks = splitCssTokens(alloc, trimCss(it));
-                    defer toks.deinit(alloc);
                     if (toks.items.len != 1 || !matchSingleSyntaxComponent(ctx, global_obj, alloc, comp, toks.items[0])) {
                         all_ok = false;
                         break;
@@ -2441,51 +2362,32 @@ fn isValidRegisteredPropertyValueNative(
 // 7. CSS.escape
 // =========================================================================
 
-fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+fn cssEscapeOwned(alloc: std.mem.Allocator, raw: []const u8): OwnedBytes? {
+    let out = OwnedBytes.init(alloc);
     // Replace NUL with U+FFFD
-    let normalized: std.ArrayListUnmanaged(u8) = .empty;
-    defer normalized.deinit(alloc);
+    let normalized = OwnedBytes.init(alloc);
     for (b of raw) {
         if (b == 0) {
-            normalized.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+            normalized.appendSlice("\xEF\xBF\xBD") catch return null;
         } else {
-            normalized.append(alloc, b) catch return null;
+            normalized.appendByte(b) catch return null;
         }
     }
-    const s = normalized.items;
+    const s = normalized.asSlice();
     if (std.mem.eql(u8, s, "-")) {
-        return alloc.dupe(u8, "\\-") catch null;
+        return OwnedBytes.fromSlice(alloc, "\\-") catch null;
     }
 
     let i: usize = 0;
     if (s.len >= 1 && isDigit(s[0])) {
-        out.appendSlice(alloc, "\\3") catch {
-            out.deinit(alloc);
-            return null;
-        };
-        out.append(alloc, s[0]) catch {
-            out.deinit(alloc);
-            return null;
-        };
-        out.append(alloc, ' ') catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendSlice("\\3") catch return null;
+        out.appendByte(s[0]) catch return null;
+        out.appendByte(' ') catch return null;
         i = 1;
     } else if (s.len >= 2 && s[0] == '-' && isDigit(s[1])) {
-        out.appendSlice(alloc, "-\\3") catch {
-            out.deinit(alloc);
-            return null;
-        };
-        out.append(alloc, s[1]) catch {
-            out.deinit(alloc);
-            return null;
-        };
-        out.append(alloc, ' ') catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendSlice("-\\3") catch return null;
+        out.appendByte(s[1]) catch return null;
+        out.appendByte(' ') catch return null;
         i = 2;
     }
 
@@ -2493,36 +2395,18 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
         const b = s[i];
         if ((b >= 0x01 && b <= 0x1f) || b == 0x7f) {
             let hex_buf: [8]u8 = undefined;
-            const hex_s = std.fmt.bufPrint(&hex_buf, "\\{x} ", .{b}) catch {
-                out.deinit(alloc);
-                return null;
-            };
-            out.appendSlice(alloc, hex_s) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            const hex_s = std.fmt.bufPrint(&hex_buf, "\\{x} ", .{b}) catch return null;
+            out.appendSlice(hex_s) catch return null;
         } else if (b >= 0x80 || isAlpha(b) || isDigit(b) || b == '_' || b == '-') {
-            out.append(alloc, b) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte(b) catch return null;
         } else if (b == '\\' || b == ' ') {
-            out.append(alloc, b) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte(b) catch return null;
         } else {
-            out.append(alloc, '\\') catch {
-                out.deinit(alloc);
-                return null;
-            };
-            out.append(alloc, b) catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendByte('\\') catch return null;
+            out.appendByte(b) catch return null;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out;
 }
 
 // =========================================================================
@@ -2535,9 +2419,8 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const arg0 = unsafe { argv[0] };
     if (arg0.tag != JS_TAG_STRING) return jsBool(false);
     const alloc = std.heap.c_allocator;
-    const s = jsValToAllocSlice(ctx, arg0, alloc) orelse return jsBool(false);
-    defer alloc.free(s);
-    return jsBool(isCssPropertySupportedStr(alloc, s));
+    const s = jsValToOwnedBytes(ctx, arg0, alloc) orelse return jsBool(false);
+    return jsBool(isCssPropertySupportedStr(alloc, s.asSlice()));
 }
 
 @c fn qjs_isValidColor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2546,16 +2429,14 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const arg0 = unsafe { argv[0] };
     if (arg0.tag == JS_TAG_NULL || arg0.tag == JS_TAG_UNDEFINED) return jsBool(false);
     const alloc = std.heap.c_allocator;
-    const s = jsValToAllocSlice(ctx, arg0, alloc) orelse return jsBool(false);
-    defer alloc.free(s);
-    return jsBool(isValidColorStr(alloc, s));
+    const s = jsValToOwnedBytes(ctx, arg0, alloc) orelse return jsBool(false);
+    return jsBool(isValidColorStr(alloc, s.asSlice()));
 }
 
 @c fn qjs_evalSupportsCondition(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1) (jsValToAllocSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsNull()) else return jsNull();
-    defer alloc.free(s);
-    const res = evalSupportsConditionNative(ctx, this_val, alloc, s);
+    const s = if (argc >= 1) (jsValToOwnedBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNull()) else return jsNull();
+    const res = evalSupportsConditionNative(ctx, this_val, alloc, s.asSlice());
     return switch (res) {
         .invalid_val => jsNull(),
         .false_val => jsBool(false),
@@ -2569,10 +2450,8 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const arr = JS_NewArray(ctx);
     if (argc < 1) return arr;
     const alloc = std.heap.c_allocator;
-    const s = jsValToAllocSlice(ctx, unsafe { argv[0] }, alloc) orelse return arr;
-    defer alloc.free(s);
-    let parts = splitCssDeclarationsNative(alloc, s);
-    defer parts.deinit(alloc);
+    const s = jsValToOwnedBytes(ctx, unsafe { argv[0] }, alloc) orelse return arr;
+    let parts = splitCssDeclarationsNative(alloc, s.asSlice());
     let idx: u32 = 0;
     for (p of parts.items) {
         * = JS_SetPropertyUint32(ctx, arr, idx, jsNewString(ctx, p));
@@ -2589,14 +2468,12 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const val_is_str = arg1.tag == JS_TAG_STRING;
     const req_indep = if (argc >= 3) jsToBool(ctx, unsafe { argv[2] }) else false;
     const alloc = std.heap.c_allocator;
-    const syntax_s = jsValToAllocSlice(ctx, arg0, alloc) orelse return jsBool(false);
-    defer alloc.free(syntax_s);
-    const val_s = if (arg1.tag == JS_TAG_NULL || arg1.tag == JS_TAG_UNDEFINED)
-        (alloc.dupe(u8, "") catch return jsBool(false))
+    const syntax_ob = jsValToOwnedBytes(ctx, arg0, alloc) orelse return jsBool(false);
+    const val_ob = if (arg1.tag == JS_TAG_NULL || arg1.tag == JS_TAG_UNDEFINED)
+        (OwnedBytes.fromSlice(alloc, "") catch return jsBool(false))
     else
-        (jsValToAllocSlice(ctx, arg1, alloc) orelse return jsBool(false));
-    defer alloc.free(val_s);
-    return jsBool(isValidRegisteredPropertyValueNative(ctx, this_val, alloc, syntax_s, val_s, val_is_str, req_indep));
+        (jsValToOwnedBytes(ctx, arg1, alloc) orelse return jsBool(false));
+    return jsBool(isValidRegisteredPropertyValueNative(ctx, this_val, alloc, syntax_ob.asSlice(), val_ob.asSlice(), val_is_str, req_indep));
 }
 
 @c fn qjs_css_supports(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2605,16 +2482,15 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     const arg0 = unsafe { argv[0] };
     if (arg0.tag != JS_TAG_STRING) return jsBool(false);
     const alloc = std.heap.c_allocator;
-    const s0 = jsValToAllocSlice(ctx, arg0, alloc) orelse return jsBool(false);
-    defer alloc.free(s0);
+    const s0_ob = jsValToOwnedBytes(ctx, arg0, alloc) orelse return jsBool(false);
+    const s0 = s0_ob.asSlice();
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
 
     if (argc >= 2 && unsafe { argv[1].tag } == JS_TAG_STRING) {
-        const s1 = jsValToAllocSlice(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
-        defer alloc.free(s1);
-        return jsBool(declSupportedNative(ctx, g, alloc, s0, s1));
+        const s1_ob = jsValToOwnedBytes(ctx, unsafe { argv[1] }, alloc) orelse return jsBool(false);
+        return jsBool(declSupportedNative(ctx, g, alloc, s0, s1_ob.asSlice()));
     }
 
     const res = evalSupportsConditionNative(ctx, g, alloc, s0);
@@ -2632,14 +2508,12 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
 @c fn qjs_css_escape(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const s = if (argc >= 1)
-        (jsValToAllocSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, ""))
+    const s_ob = if (argc >= 1)
+        (jsValToOwnedBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, ""))
     else
-        (alloc.dupe(u8, "undefined") catch return jsNewString(ctx, ""));
-    defer alloc.free(s);
-    const escaped = cssEscapeAlloc(alloc, s) orelse return jsNewString(ctx, "");
-    defer alloc.free(escaped);
-    return jsNewString(ctx, escaped);
+        (OwnedBytes.fromSlice(alloc, "undefined") catch return jsNewString(ctx, ""));
+    const escaped_ob = cssEscapeOwned(alloc, s_ob.asSlice()) orelse return jsNewString(ctx, "");
+    return jsNewString(ctx, escaped_ob.asSlice());
 }
 
 fn throwTypeError(ctx: *JSContext, global_obj: JSValue, msg: []const u8): JSValue {
@@ -2690,9 +2564,8 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
 @c fn qjs_parsePropertySyntax(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1 || unsafe { argv[0].tag } != JS_TAG_STRING) return jsNull();
     const alloc = std.heap.c_allocator;
-    const syntax_s = jsValToAllocSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(syntax_s);
-    let parsed = parsePropertySyntaxAlloc(alloc, syntax_s) orelse return jsNull();
+    const syntax_ob = jsValToOwnedBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
+    let parsed = parsePropertySyntaxAlloc(alloc, syntax_ob.asSlice()) orelse return jsNull();
     defer freeParsedPropSyntax(alloc, &parsed);
 
     const out = JS_NewObject(ctx);
@@ -2726,12 +2599,14 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
     if (name_v.tag == JS_TAG_UNDEFINED) {
         return throwTypeError(ctx, g, "Failed to execute 'registerProperty' on 'CSS': Failed to read the 'name' property from 'PropertyDefinition': Required member is undefined.");
     }
-    const name_s = if (name_v.tag == JS_TAG_NULL) (alloc.dupe(u8, "") catch return jsUndefined()) else (jsValToAllocSlice(ctx, name_v, alloc) orelse return jsUndefined());
-    defer alloc.free(name_s);
+    const name_ob = if (name_v.tag == JS_TAG_NULL) (OwnedBytes.fromSlice(alloc, "") catch return jsUndefined()) else (jsValToOwnedBytes(ctx, name_v, alloc) orelse return jsUndefined());
+    const name_s = name_ob.asSlice();
     if (!std.mem.startsWith(u8, name_s, "--") || name_s.len <= 2) {
-        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') is not a valid custom property name.", .{name_s}) catch "Invalid custom property name.";
-        defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid custom property name.".ptr) }) alloc.free(msg);
-        return throwDomException(ctx, g, msg, "SyntaxError");
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') is not a valid custom property name.", .{name_s}) catch {
+            return throwDomException(ctx, g, "Invalid custom property name.", "SyntaxError");
+        };
+        return throwDomException(ctx, g, msg_ob.asSlice(), "SyntaxError");
     }
 
     const inherits_v = JS_GetPropertyStr(ctx, def, "inherits");
@@ -2743,16 +2618,18 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
 
     const syntax_v = JS_GetPropertyStr(ctx, def, "syntax");
     defer JS_FreeValue(ctx, syntax_v);
-    const syntax_s = if (syntax_v.tag == JS_TAG_UNDEFINED)
-        (alloc.dupe(u8, "*") catch return jsUndefined())
+    const syntax_ob = if (syntax_v.tag == JS_TAG_UNDEFINED)
+        (OwnedBytes.fromSlice(alloc, "*") catch return jsUndefined())
     else
-        (jsValToAllocSlice(ctx, syntax_v, alloc) orelse return jsUndefined());
-    defer alloc.free(syntax_s);
+        (jsValToOwnedBytes(ctx, syntax_v, alloc) orelse return jsUndefined());
+    const syntax_s = syntax_ob.asSlice();
 
     let parsed = parsePropertySyntaxAlloc(alloc, syntax_s) orelse {
-        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The syntax provided ('{s}') is not a valid syntax string.", .{syntax_s}) catch "Invalid syntax string.";
-        defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid syntax string.".ptr) }) alloc.free(msg);
-        return throwDomException(ctx, g, msg, "SyntaxError");
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("Failed to execute 'registerProperty' on 'CSS': The syntax provided ('{s}') is not a valid syntax string.", .{syntax_s}) catch {
+            return throwDomException(ctx, g, "Invalid syntax string.", "SyntaxError");
+        };
+        return throwDomException(ctx, g, msg_ob.asSlice(), "SyntaxError");
     };
     const is_universal = parsed.universal;
     freeParsedPropSyntax(alloc, &parsed);
@@ -2761,12 +2638,14 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
     defer JS_FreeValue(ctx, init_v);
     let init_js = jsNull();
     if (init_v.tag != JS_TAG_UNDEFINED) {
-        const init_s = jsValToAllocSlice(ctx, init_v, alloc) orelse return jsUndefined();
-        defer alloc.free(init_s);
+        const init_ob = jsValToOwnedBytes(ctx, init_v, alloc) orelse return jsUndefined();
+        const init_s = init_ob.asSlice();
         if (!isValidRegisteredPropertyValueNative(ctx, g, alloc, syntax_s, init_s, true, true)) {
-            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The initial value provided ('{s}') is not valid for the given syntax.", .{init_s}) catch "Invalid initialValue.";
-            defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid initialValue.".ptr) }) alloc.free(msg);
-            return throwDomException(ctx, g, msg, "SyntaxError");
+            let msg_ob = OwnedBytes.init(alloc);
+            msg_ob.appendFmt("Failed to execute 'registerProperty' on 'CSS': The initial value provided ('{s}') is not valid for the given syntax.", .{init_s}) catch {
+                return throwDomException(ctx, g, "Invalid initialValue.", "SyntaxError");
+            };
+            return throwDomException(ctx, g, msg_ob.asSlice(), "SyntaxError");
         }
         init_js = jsNewString(ctx, init_s);
     } else if (!is_universal) {
@@ -2787,9 +2666,11 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
         JS_FreeValue(ctx, hr);
         if (already) {
             JS_FreeValue(ctx, init_js);
-            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') has already been registered.", .{name_s}) catch "Property already registered.";
-            defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Property already registered.".ptr) }) alloc.free(msg);
-            return throwDomException(ctx, g, msg, "InvalidModificationError");
+            let msg_ob = OwnedBytes.init(alloc);
+            msg_ob.appendFmt("Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') has already been registered.", .{name_s}) catch {
+                return throwDomException(ctx, g, "Property already registered.", "InvalidModificationError");
+            };
+            return throwDomException(ctx, g, msg_ob.asSlice(), "InvalidModificationError");
         }
     }
 

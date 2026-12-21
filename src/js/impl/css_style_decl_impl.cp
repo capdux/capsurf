@@ -1,6 +1,8 @@
 // src/js/impl/css_style_decl_impl.cp
 // Native CP implementation for CSSStyleDeclaration inline style engine (Phase 1319A)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSContext,
     JSValue,
@@ -39,8 +41,20 @@ struct StyleEntry {
     pending_owner: []const u8,
 }
 
+fn csdDupe(alloc: std.mem.Allocator, s: []const u8): ([]u8)! {
+    let ob = OwnedBytes.fromSlice(alloc, s)?;
+    defer ob.deinit();
+    return ob.toOwnedSlice()?;
+}
+
 struct StyleMap {
-    entries: std.ArrayListUnmanaged(StyleEntry) = .empty,
+    entries: ManagedVec<StyleEntry>,
+
+    static fn init(alloc: std.mem.Allocator): StyleMap {
+        return StyleMap{
+            entries: ManagedVec<StyleEntry>.init(alloc),
+        };
+    }
 
     fn findIdx(key: []const u8): usize? {
         let i: usize = 0;
@@ -66,8 +80,9 @@ struct StyleMap {
     }
 
     fn set(*_, alloc: std.mem.Allocator, key: []const u8, name: []const u8, value: []const u8, priority: []const u8, pending_var: []const u8, pending_owner: []const u8) {
+        * = alloc;
         * = _.delete(key);
-        _.entries.append(alloc, StyleEntry{
+        _.entries.push(StyleEntry{
             key: key,
             name: name,
             value: value,
@@ -159,7 +174,7 @@ fn normalizeStylePropKey(alloc: std.mem.Allocator, p: []const u8): []const u8 {
     const trimmed = std.mem.trim(u8, p, " \t\n\r\x0c");
     if (std.mem.startsWith(u8, trimmed, "--")) return trimmed;
     const lower = std.ascii.allocLowerString(alloc, trimmed) catch return trimmed;
-    if (alias := lookupStyleAlias(lower)) return alloc.dupe(u8, alias) catch lower;
+    if (alias := lookupStyleAlias(lower)) return csdDupe(alloc, alias) catch lower;
     return lower;
 }
 
@@ -175,72 +190,79 @@ fn propToKebab(alloc: std.mem.Allocator, p: []const u8): []const u8 {
         prefix = "-moz-";
         body = p[3..];
     }
-    let out = std.ArrayListUnmanaged(u8).empty;
-    out.appendSlice(alloc, prefix) catch {};
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice(prefix) catch {};
     let i: usize = 0;
     while (i < body.len) : (i += 1) {
         const ch = body[i];
         if (i == 0) {
-            out.append(alloc, std.ascii.toLower(ch)) catch {};
+            out.appendByte(std.ascii.toLower(ch)) catch {};
         } else if (ch >= 'A' && ch <= 'Z') {
-            out.append(alloc, '-') catch {};
-            out.append(alloc, ch + 32) catch {};
+            out.appendByte('-') catch {};
+            out.appendByte(ch + 32) catch {};
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn kebabToCamel(alloc: std.mem.Allocator, raw_name: []const u8): []const u8 {
     if (std.mem.startsWith(u8, raw_name, "--")) return raw_name;
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let i: usize = 0;
     while (i < raw_name.len) : (i += 1) {
         const ch = raw_name[i];
         if (ch == '-' && i + 1 < raw_name.len && raw_name[i + 1] >= 'a' && raw_name[i + 1] <= 'z') {
-            out.append(alloc, raw_name[i + 1] - 32) catch {};
+            out.appendByte(raw_name[i + 1] - 32) catch {};
             i += 1;
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn splitCssWhitespaceTokens(alloc: std.mem.Allocator, val: []const u8): [][]const u8 {
-    let tokens = std.ArrayListUnmanaged([]const u8).empty;
-    let cur = std.ArrayListUnmanaged(u8).empty;
+    let tokens = ManagedVec<[]const u8>.init(alloc);
+    defer tokens.deinit();
+    let cur = OwnedBytes.init(alloc);
+    defer cur.deinit();
     let depth: usize = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < val.len) : (i += 1) {
         const ch = val[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == quote && (i == 0 || val[i - 1] != '\\')) quote = 0;
         } else if (ch == '"' || ch == '\'') {
             quote = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if (ch == '(') {
             depth += 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if (ch == ')') {
             if (depth > 0) depth -= 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if (depth == 0 && isWs(ch)) {
             if (cur.items.len > 0) {
-                tokens.append(alloc, cur.items) catch {};
-                cur = std.ArrayListUnmanaged(u8).empty;
+                if (tok := cur.toOwnedSlice() catch null) {
+                    tokens.push(tok) catch {};
+                }
             }
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
     if (cur.items.len > 0) {
-        tokens.append(alloc, cur.items) catch {};
+        if (tok := cur.toOwnedSlice() catch null) {
+            tokens.push(tok) catch {};
+        }
     }
-    return tokens.items;
+    return tokens.toOwnedSlice() catch [];
 }
 
 fn collapseFourSideValues(alloc: std.mem.Allocator, v0: []const u8, v1: []const u8, v2: []const u8, v3: []const u8): []const u8 {
@@ -261,7 +283,7 @@ fn jsValToStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue, out: *([]
     if (ptr == null) return false;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    out.* = alloc.dupe(u8, s) catch return false;
+    out.* = csdDupe(alloc, s) catch return false;
     return true;
 }
 
@@ -272,7 +294,7 @@ fn jsValToAllocStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return csdDupe(alloc, s) catch null;
 }
 
 fn callGlobalBool1(ctx: *JSContext, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8, default_val: bool): bool {
@@ -381,7 +403,8 @@ fn cmIsIdentCh(c: u8): bool {
 }
 
 fn cmSplitComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    defer out.deinit();
     let depth: i32 = 0;
     let start: usize = 0;
     let i: usize = 0;
@@ -389,12 +412,12 @@ fn cmSplitComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         if (s[i] == '(') depth += 1
         else if (s[i] == ')' && depth > 0) depth -= 1
         else if (s[i] == ',' && depth == 0) {
-            out.append(alloc, cmTrim(s[start..i])) catch {};
+            out.push(cmTrim(s[start..i])) catch {};
             start = i + 1;
         }
     }
-    out.append(alloc, cmTrim(s[start..])) catch {};
-    return out.items;
+    out.push(cmTrim(s[start..])) catch {};
+    return out.toOwnedSlice() catch [];
 }
 
 fn cmParseSimpleNumUnit(alloc: std.mem.Allocator, raw: []const u8): CmNumUnit {
@@ -495,7 +518,8 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
     const raw_items = cmSplitComma(alloc, inner);
     if (raw_items.len == 0) return slice;
 
-    let items: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    let items = ManagedVec<CmMixItem>.init(alloc);
+    defer items.deinit();
     let all_w_ok = true;
     let sum_given: f64 = 0.0;
     let missing_cnt: usize = 0;
@@ -506,24 +530,24 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         if (w_raw := parts.weight_expr) {
             if (std.mem.indexOfScalar(u8, w_raw, '(') != null || !std.mem.endsWith(u8, w_raw, "%")) {
                 all_w_ok = false;
-                items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
             } else {
                 const pv = std.fmt.parseFloat(f64, w_raw[0 .. w_raw.len - 1]) catch {
                     all_w_ok = false;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
                     continue;
                 };
                 if (!std.math.isFinite(pv)) {
                     all_w_ok = false;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
                 } else {
                     sum_given += pv;
-                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: true, weight: pv }) catch return slice;
+                    items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: true, weight: pv }) catch return slice;
                 }
             }
         } else {
             missing_cnt += 1;
-            items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+            items.push(CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
         }
     }
 
@@ -550,9 +574,10 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         for (*it of items.items) it.weight = (it.weight * 100.0) / total_w;
     }
 
-    let kept: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    let kept = ManagedVec<CmMixItem>.init(alloc);
+    defer kept.deinit();
     for (it of items.items) {
-        if (it.weight > 0.0) kept.append(alloc, it) catch return slice;
+        if (it.weight > 0.0) kept.push(it) catch return slice;
     }
     if (kept.items.len == 0) return slice;
 
@@ -584,21 +609,24 @@ fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bo
         return if (in_math_ctx) kept.items[0].val_expr else (std.fmt.allocPrint(alloc, "calc({s})", .{ kept.items[0].val_expr }) catch slice);
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(alloc, "calc-mix(") catch return slice;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    out.appendSlice("calc-mix(") catch return slice;
     let k: usize = 0;
     while (k < kept.items.len) : (k += 1) {
-        if (k > 0) out.appendSlice(alloc, ", ") catch return slice;
+        if (k > 0) out.appendSlice(", ") catch return slice;
         const item_s = std.fmt.allocPrint(alloc, "{s} {d}%", .{ kept.items[k].val_expr, kept.items[k].weight }) catch return slice;
-        out.appendSlice(alloc, item_s) catch return slice;
+        out.appendSlice(item_s) catch return slice;
     }
-    out.append(alloc, ')') catch return slice;
-    return out.items;
+    out.appendByte(')') catch return slice;
+    const owned = out.toOwnedSlice() catch return slice;
+    return owned;
 }
 
 fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     if (!containsIgnoreCase(raw, "calc-mix(")) return raw;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let depth: i32 = 0;
     let i: usize = 0;
     while (i < raw.len) {
@@ -614,17 +642,18 @@ fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
                 const inner_simp = cmSimplifyAll(alloc, raw[i + 9 .. j - 1]);
                 const rebuilt = std.fmt.allocPrint(alloc, "calc-mix({s})", .{ inner_simp }) catch raw[i..j];
                 const simp = cmSimplifySingle(alloc, rebuilt, depth > 0);
-                out.appendSlice(alloc, simp) catch return raw;
+                out.appendSlice(simp) catch return raw;
                 i = j;
                 continue;
             }
         }
         if (raw[i] == '(') depth += 1
         else if (raw[i] == ')' && depth > 0) depth -= 1;
-        out.append(alloc, raw[i]) catch return raw;
+        out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return raw;
+    return owned;
 }
 
 struct PgVal {
@@ -863,7 +892,8 @@ fn pgSimplifySingle(alloc: std.mem.Allocator, inner: []const u8, in_math_ctx: bo
 
 fn pgSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     if (!containsIgnoreCase(raw, "progress(")) return raw;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let math_stack: [64]bool = [false; 64];
     let sp: usize = 0;
     let math_depth: i32 = 0;
@@ -880,7 +910,7 @@ fn pgSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
             if (pd == 0) {
                 const inner_simp = pgSimplifyAll(alloc, raw[i + 9 .. j - 1]);
                 if (simp := pgSimplifySingle(alloc, inner_simp, math_depth > 0)) {
-                    out.appendSlice(alloc, simp) catch return raw;
+                    out.appendSlice(simp) catch return raw;
                     i = j;
                     continue;
                 }
@@ -895,15 +925,16 @@ fn pgSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
             sp -= 1;
             if (sp < 64 && math_stack[sp] && math_depth > 0) math_depth -= 1;
         }
-        out.append(alloc, raw[i]) catch return raw;
+        out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return raw;
+    return owned;
 }
 
 fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
     if (std.mem.startsWith(u8, key, "--") || hasVarCall(v) || hasAttrCall(v) || hasRandomItemCall(v)) {
-        out.* = alloc.dupe(u8, v) catch "";
+        out.* = csdDupe(alloc, v) catch "";
         return;
     }
     let pre = if (containsIgnoreCase(v, "calc-mix(")) cmSimplifyAll(alloc, v) else v;
@@ -918,7 +949,7 @@ fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValu
         out.* = res;
         return;
     }
-    out.* = alloc.dupe(u8, pre) catch "";
+    out.* = csdDupe(alloc, pre) catch "";
 }
 
 fn parseLegacyNoneNum(s: []const u8): f64? {
@@ -1063,7 +1094,8 @@ fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 
     if (is_top_hsl_hwb && !containsIgnoreCase(trimmed, "color-mix(") && !containsIgnoreCase(trimmed, "from ")) {
         return v;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let changed = false;
     let i: usize = 0;
     while (i < v.len) {
@@ -1084,7 +1116,7 @@ fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 
                 if (depth == 0) {
                     const inner = v[i + fn_len + 1 .. j - 1];
                     if (rep := convertSingleLegacyNoneColor(alloc, v[i .. i + fn_len], inner)) {
-                        out.appendSlice(alloc, rep) catch return v;
+                        out.appendSlice(rep) catch return v;
                         changed = true;
                         i = j;
                         continue;
@@ -1092,10 +1124,12 @@ fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 
                 }
             }
         }
-        out.append(alloc, v[i]) catch return v;
+        out.appendByte(v[i]) catch return v;
         i += 1;
     }
-    return if (changed) out.items else v;
+    if (!changed) return v;
+    const owned = out.toOwnedSlice() catch return v;
+    return owned;
 }
 
 fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8): []const u8 {
@@ -1111,21 +1145,22 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
     if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "grid-lanes") || std.mem.eql(u8, key, "grid-template-areas")) {
         let norm: []const u8 = "";
         normalizeCssVal(ctx, alloc, global_obj, key, std.mem.trim(u8, val, " \t\n\r\x0c"), &norm);
-        return alloc.dupe(u8, norm) catch "";
+        return csdDupe(alloc, norm) catch "";
     }
     if (containsIgnoreCase(v, "none") &&
         (containsIgnoreCase(v, "rgb(") || containsIgnoreCase(v, "rgba(") || containsIgnoreCase(v, "hsl(") || containsIgnoreCase(v, "hsla(") || containsIgnoreCase(v, "hwb(")))
     {
-        return alloc.dupe(u8, rewriteLegacyNoneColors(alloc, v)) catch v;
+        const owned = csdDupe(alloc, rewriteLegacyNoneColors(alloc, v)) catch return v;
+        return owned;
     }
     if (containsIgnoreCase(v, "calc-mix(")) {
         let simp = cmSimplifyAll(alloc, v);
         if (containsIgnoreCase(simp, "progress(")) simp = pgSimplifyAll(alloc, simp);
-        return alloc.dupe(u8, simp) catch "";
+        return csdDupe(alloc, simp) catch "";
     }
     if (containsIgnoreCase(v, "progress(")) {
         const simp = pgSimplifyAll(alloc, v);
-        return alloc.dupe(u8, simp) catch "";
+        return csdDupe(alloc, simp) catch "";
     }
     return std.mem.trim(u8, val, " \t\n\r\x0c");
 }
@@ -1152,7 +1187,8 @@ fn callExpandShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
     let len_i: i32 = 0;
     if (JS_ToInt32(ctx, &len_i, len_v) != 0 || len_i <= 0) return null;
 
-    let out = std.ArrayListUnmanaged(ExpandedPair).empty;
+    let out = ManagedVec<ExpandedPair>.init(alloc);
+    defer out.deinit();
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const pair = JS_GetPropertyUint32(ctx, res, i);
@@ -1165,9 +1201,9 @@ fn callExpandShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
         }
         const lh = jsValToAllocStr(ctx, alloc, lh_v) ?? continue;
         const lv = jsValToAllocStr(ctx, alloc, lv_v) ?? "";
-        out.append(alloc, ExpandedPair{ lh: lh, lv: lv }) catch {};
+        out.push(ExpandedPair{ lh: lh, lv: lv }) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch null;
 }
 
 fn getStringArrayProp(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, prop_name: [*:0]const u8): ([][]const u8)? {
@@ -1178,16 +1214,17 @@ fn getStringArrayProp(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, p
     defer JS_FreeValue(ctx, len_v);
     let len_i: i32 = 0;
     if (JS_ToInt32(ctx, &len_i, len_v) != 0 || len_i <= 0) return null;
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+    let out = ManagedVec<[]const u8>.init(alloc);
+    defer out.deinit();
     let i: u32 = 0;
     while (i < @as(u32, @intCast(len_i))) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, arr, i);
         defer JS_FreeValue(ctx, item);
         if (s := jsValToAllocStr(ctx, alloc, item)) {
-            out.append(alloc, s) catch {};
+            out.push(s) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch null;
 }
 
 fn dupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
@@ -1335,11 +1372,12 @@ fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
         const is_pending_var = hasVarCall(norm_v) || hasAttrCall(norm_v) || hasRandomItemCall(norm_v) || hasRandomCall(norm_v);
         if (expanded_opt == null && is_pending_var) {
             if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
-                let tmp = std.ArrayListUnmanaged(ExpandedPair).empty;
+                let tmp = ManagedVec<ExpandedPair>.init(alloc);
+                defer tmp.deinit();
                 for (lh of lhs) {
-                    tmp.append(alloc, ExpandedPair{ lh: lh, lv: "" }) catch {};
+                    tmp.push(ExpandedPair{ lh: lh, lv: "" }) catch {};
                 }
-                expanded_opt = tmp.items;
+                expanded_opt = tmp.toOwnedSlice() catch null;
             }
         }
         if (expanded := expanded_opt) {
@@ -1459,13 +1497,14 @@ fn removeKeyWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj:
     if (alias := lookupLegacyAlias(key)) target_key = alias;
     removeKeyFromStyleMap(ctx, alloc, global_obj, map, target_key, out_prev);
     if (std.mem.eql(u8, target_key, "all")) {
-        let to_del = std.ArrayListUnmanaged([]const u8).empty;
+        let to_del = ManagedVec<[]const u8>.init(alloc);
+        defer to_del.deinit();
         for (entry of map.entries.items) {
             if (!std.mem.startsWith(u8, entry.key, "--") &&
                 !std.mem.eql(u8, entry.key, "direction") &&
                 !std.mem.eql(u8, entry.key, "unicode-bidi"))
             {
-                to_del.append(alloc, entry.key) catch {};
+                to_del.push(entry.key) catch {};
             }
         }
         for (dk of to_del.items) {
@@ -1503,7 +1542,7 @@ fn stripLeadingTrailingComments(alloc: std.mem.Allocator, raw: []const u8): []co
 }
 
 fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, raw: []const u8): StyleMap {
-    let map = StyleMap{};
+    let map = StyleMap.init(alloc);
     if (raw.len == 0) return map;
     let start: usize = 0;
     let idx: usize = 0;
@@ -1670,7 +1709,7 @@ fn lookupPropertyValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
                     pri = le.priority;
                 }
             }
-            return alloc.dupe(u8, kw ?? "") catch "";
+            return csdDupe(alloc, kw ?? "") catch "";
         }
     }
     if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
@@ -1714,7 +1753,7 @@ fn lookupPropertyValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
     }
     if (alias := lookupLegacyAlias(key)) {
         const res = lookupPropertyValue(ctx, alloc, global_obj, map, alias);
-        return alloc.dupe(u8, res) catch "";
+        return csdDupe(alloc, res) catch "";
     }
     if (std.mem.eql(u8, key, "float")) {
         if (e := map.get("css-float")) return e.value;
@@ -1739,7 +1778,7 @@ fn lookupPropertyValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JS
 }
 
 fn lookupPropertyValueOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, key: []const u8, out_val: *([]const u8)) {
-    out_val.* = alloc.dupe(u8, lookupPropertyValue(ctx, alloc, global_obj, map, key)) catch "";
+    out_val.* = csdDupe(alloc, lookupPropertyValue(ctx, alloc, global_obj, map, key)) catch "";
 }
 
 fn tryFoldShorthand(
@@ -1747,9 +1786,9 @@ fn tryFoldShorthand(
     alloc: std.mem.Allocator,
     global_obj: JSValue,
     map: *const StyleMap,
-    skip: *std.ArrayListUnmanaged([]const u8),
-    folded_keys: *std.ArrayListUnmanaged([]const u8),
-    folded_entries: *std.ArrayListUnmanaged(StyleEntry),
+    skip: *ManagedVec<[]const u8>,
+    folded_keys: *ManagedVec<[]const u8>,
+    folded_entries: *ManagedVec<StyleEntry>,
     sh_name: []const u8,
     lhs: []const []const u8,
     require_contiguous: bool,
@@ -1797,10 +1836,10 @@ fn tryFoldShorthand(
         return false;
     }
     for (lh of lhs) {
-        skip.append(alloc, lh) catch {};
+        skip.push(lh) catch {};
     }
-    folded_keys.append(alloc, first_key) catch {};
-    folded_entries.append(alloc, StyleEntry{
+    folded_keys.push(first_key) catch {};
+    folded_entries.push(StyleEntry{
         key: first_key,
         name: sh_name,
         value: val,
@@ -1836,9 +1875,12 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
         }
     }
 
-    let skip = std.ArrayListUnmanaged([]const u8).empty;
-    let folded_keys = std.ArrayListUnmanaged([]const u8).empty;
-    let folded_entries = std.ArrayListUnmanaged(StyleEntry).empty;
+    let skip = ManagedVec<[]const u8>.init(alloc);
+    defer skip.deinit();
+    let folded_keys = ManagedVec<[]const u8>.init(alloc);
+    defer folded_keys.deinit();
+    let folded_entries = ManagedVec<StyleEntry>.init(alloc);
+    defer folded_entries.deinit();
 
     const flex_lhs: [3][]const u8 = ["flex-grow", "flex-shrink", "flex-basis"];
     const flex_flow_lhs: [2][]const u8 = ["flex-direction", "flex-wrap"];
@@ -1872,9 +1914,9 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
             }
         }
         if (all_same_wide) {
-            for (lh of lhs) skip.append(alloc, lh) catch {};
-            folded_keys.append(alloc, lhs[0]) catch {};
-            folded_entries.append(alloc, StyleEntry{
+            for (lh of lhs) skip.push(lh) catch {};
+            folded_keys.push(lhs[0]) catch {};
+            folded_entries.push(StyleEntry{
                 key: lhs[0],
                 name: wide_names[gi],
                 value: first_val,
@@ -1937,11 +1979,11 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
             }
             if (fv_ok) {
                 if (map.get("font-variant-caps") != null) {
-                    skip.append(alloc, "font-variant-caps") catch {};
+                    skip.push("font-variant-caps") catch {};
                 }
                 for (fvl of fv_extra_lhs) {
                     if (map.get(fvl) != null) {
-                        skip.append(alloc, fvl) catch {};
+                        skip.push(fvl) catch {};
                     }
                 }
             }
@@ -1968,7 +2010,7 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
             if (tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "font", font_lhs[0..], false)) {
                 for (fvl of fv_extra_lhs) {
                     if (map.get(fvl) != null) {
-                        skip.append(alloc, fvl) catch {};
+                        skip.push(fvl) catch {};
                     }
                 }
             }
@@ -1995,7 +2037,8 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
     const pb_lhs: [2][]const u8 = ["padding-block-start", "padding-block-end"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "padding-block", pb_lhs[0..], true);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let first_out = true;
     for (entry of map.entries.items) {
         let fi: usize = 0;
@@ -2007,16 +2050,16 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
             }
         }
         if (fe := found_fold) {
-            if (!first_out) out.append(alloc, ' ') catch {};
+            if (!first_out) out.appendByte(' ') catch {};
             first_out = false;
-            out.appendSlice(alloc, fe.name) catch {};
-            out.appendSlice(alloc, ": ") catch {};
-            out.appendSlice(alloc, fe.value) catch {};
+            out.appendSlice(fe.name) catch {};
+            out.appendSlice(": ") catch {};
+            out.appendSlice(fe.value) catch {};
             if (fe.priority.len > 0) {
-                out.appendSlice(alloc, " !") catch {};
-                out.appendSlice(alloc, fe.priority) catch {};
+                out.appendSlice(" !") catch {};
+                out.appendSlice(fe.priority) catch {};
             }
-            out.append(alloc, ';') catch {};
+            out.appendByte(';') catch {};
             continue;
         }
         if (containsSlice(skip.items, entry.key)) continue;
@@ -2046,34 +2089,34 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
                         std.mem.eql(u8, oe.pending_var, entry.pending_var) &&
                         std.mem.eql(u8, oe.priority, entry.priority))
                     {
-                        skip.append(alloc, oe.key) catch {};
+                        skip.push(oe.key) catch {};
                     }
                 }
-                if (!first_out) out.append(alloc, ' ') catch {};
+                if (!first_out) out.appendByte(' ') catch {};
                 first_out = false;
-                out.appendSlice(alloc, entry.pending_owner) catch {};
-                out.appendSlice(alloc, ": ") catch {};
-                out.appendSlice(alloc, entry.pending_var) catch {};
+                out.appendSlice(entry.pending_owner) catch {};
+                out.appendSlice(": ") catch {};
+                out.appendSlice(entry.pending_var) catch {};
                 if (entry.priority.len > 0) {
-                    out.appendSlice(alloc, " !") catch {};
-                    out.appendSlice(alloc, entry.priority) catch {};
+                    out.appendSlice(" !") catch {};
+                    out.appendSlice(entry.priority) catch {};
                 }
-                out.append(alloc, ';') catch {};
+                out.appendByte(';') catch {};
                 continue;
             }
         }
-        if (!first_out) out.append(alloc, ' ') catch {};
+        if (!first_out) out.appendByte(' ') catch {};
         first_out = false;
-        out.appendSlice(alloc, entry.name) catch {};
-        out.appendSlice(alloc, ": ") catch {};
-        out.appendSlice(alloc, entry.value) catch {};
+        out.appendSlice(entry.name) catch {};
+        out.appendSlice(": ") catch {};
+        out.appendSlice(entry.value) catch {};
         if (entry.priority.len > 0) {
-            out.appendSlice(alloc, " !") catch {};
-            out.appendSlice(alloc, entry.priority) catch {};
+            out.appendSlice(" !") catch {};
+            out.appendSlice(entry.priority) catch {};
         }
-        out.append(alloc, ';') catch {};
+        out.appendByte(';') catch {};
     }
-    out_str.* = out.items;
+    out_str.* = out.toOwnedSlice() catch "";
 }
 
 @c fn qjs_style_format(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2414,13 +2457,14 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
     defer JS_FreeValue(ctx, global_obj);
     const raw = jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "";
     const map = parseStyleMap(ctx, alloc, global_obj, raw);
-    let seen = std.ArrayListUnmanaged([]const u8).empty;
+    let seen = ManagedVec<[]const u8>.init(alloc);
+    defer seen.deinit();
     let idx: u32 = 0;
     for (entry of map.entries.items) {
         const raw_name = if (entry.name.len > 0) entry.name else entry.key;
         const camel = kebabToCamel(alloc, raw_name);
         if (!containsSlice(seen.items, camel)) {
-            seen.append(alloc, camel) catch {};
+            seen.push(camel) catch {};
             * = JS_SetPropertyUint32(ctx, out, idx, jsNewString(ctx, camel));
             idx += 1;
         }

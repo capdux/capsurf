@@ -2,6 +2,7 @@
 // CDP CSS Domain Handler for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/css.ts
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, unescapeJsonString, MAX_CDP_EVENTS } from "./types.cp";
 import { CdpPageSession, escapeJsonString, hashStyleBytes } from "./session.cp";
 import { Document, NodeId, NULL_NODE, NodeType, NodeData } from "../dom/dom.cp";
@@ -1047,8 +1048,11 @@ pub struct CssHandler {
         if (std.mem.eql(u8, req.method, "CSS.setStyleSheetText")) {
             const sheet_id = extractJsonString(req.params_raw, "styleSheetId") ?? "";
             const raw_text = extractJsonString(req.params_raw, "text") ?? "";
-            let text_buf = session.allocator.alloc(u8, @max(raw_text.len + 1, @as(usize, 65536))) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(text_buf);
+            const text_buf_len = @max(raw_text.len + 1, @as(usize, 65536));
+            let text_owned = OwnedBytes.init(session.allocator);
+            defer text_owned.deinit();
+            text_owned.reserve(text_buf_len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let text_buf = text_owned.buf[0..text_buf_len];
             const text = unescapeJsonString(raw_text, text_buf);
 
             if (std.mem.startsWith(u8, sheet_id, "sheet_")) {
@@ -1138,49 +1142,44 @@ pub struct CssHandler {
             const nid: NodeId = @as(NodeId, @intCast(node_id_val));
 
             // Parse stylesheets and compute cascade styles for document
-            let css_buf = session.allocator.alloc(u8, 65536) catch null;
-            defer if (css_buf != null) session.allocator.free(css_buf.?);
-            let css_len: usize = 0;
-            if (css_buf != null) {
-                const base_css = "";
-                @memcpy(css_buf.?[0..base_css.len], base_css);
-                css_len = base_css.len;
-                let snid: usize = 0;
-                while (snid < session.doc.nodes.items.len) : (snid += 1) {
-                    const sn = &session.doc.nodes.items[snid];
-                    if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
-                        if (sn.text_content.len > 0) {
-                            const copy_len = @min(sn.text_content.len, css_buf.?.len - css_len);
-                            @memcpy(css_buf.?[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
-                            css_len += copy_len;
-                        }
-                        let child = sn.first_child;
-                        while (child != NULL_NODE && @as(usize, child) < session.doc.nodes.items.len) : (child = session.doc.nodes.items[@as(usize, child)].next_sibling) {
-                            const scn = &session.doc.nodes.items[@as(usize, child)];
-                            if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
-                                const copy_len = @min(scn.text_content.len, css_buf.?.len - css_len);
-                                @memcpy(css_buf.?[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
-                                css_len += copy_len;
-                            }
+            let css_owned = OwnedBytes.init(session.allocator);
+            defer css_owned.deinit();
+            let snid: usize = 0;
+            while (snid < session.doc.nodes.items.len) : (snid += 1) {
+                const sn = &session.doc.nodes.items[snid];
+                if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+                    if (sn.text_content.len > 0) {
+                        css_owned.appendSlice(sn.text_content) catch {};
+                    }
+                    let child = sn.first_child;
+                    while (child != NULL_NODE && @as(usize, child) < session.doc.nodes.items.len) : (child = session.doc.nodes.items[@as(usize, child)].next_sibling) {
+                        const scn = &session.doc.nodes.items[@as(usize, child)];
+                        if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
+                            css_owned.appendSlice(scn.text_content) catch {};
                         }
                     }
                 }
             }
-            const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-            let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
-            defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
+            const full_css = css_owned.asSlice();
+            // StyleSheet is too large for the stack frame; heap-allocate with defer cleanup.
+            let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+            defer if (sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
             const count = @max(@as(usize, 1), session.doc.nodeCount());
-            let styles = session.allocator.alloc(ComputedStyle, count) catch null;
-            defer if (styles != null) session.allocator.free(styles.?);
-            if (sheet_ptr != null && styles != null) {
+            let styles_vec = ManagedVec<ComputedStyle>.init(session.allocator);
+            defer styles_vec.deinit();
+            let has_styles = true;
+            styles_vec.reserve(count) catch {
+                has_styles = false;
+            };
+            if (sheet_ptr != null && has_styles) {
                 sheet_ptr.?.* = StyleSheet{};
                 StyleSheet.parseInto(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme);
-                Cascade.computeStyles(&session.doc, sheet_ptr.?, styles.?, 16.0);
+                Cascade.computeStyles(&session.doc, sheet_ptr.?, styles_vec.buf[0..count], 16.0);
             }
 
             let style = ComputedStyle{};
-            if (styles != null && @as(usize, nid) < count) {
-                style = styles.?[@as(usize, nid)];
+            if (has_styles && @as(usize, nid) < count) {
+                style = styles_vec.buf[@as(usize, nid)];
             }
 
             let color_b: [64]u8 = [0; 64];

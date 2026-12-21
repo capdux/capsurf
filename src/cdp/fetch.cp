@@ -2,6 +2,7 @@
 // CDP Fetch Interception Domain for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/fetch.ts and fetch-interception.ts
 
+import { OwnedBytes } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool, extractJsonArray, extractJsonObject } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 import { Base64 } from "cap:encoding";
@@ -216,13 +217,14 @@ pub struct ParkedRequest {
 
     fn setMockBody(*_, s: []const u8) {
         if (dyn_buf := _.mock_body_dyn) {
-            std.heap.c_allocator.free(dyn_buf);
+            // ParkedRequest lives in a fixed-size array without an allocator; manage overflow buffer explicitly.
+            unsafe { std.heap.c_allocator.free(dyn_buf); }
             _.mock_body_dyn = null;
         }
         if (s.len <= _.mock_body_buf.len) {
             if (s.len > 0) @memcpy(_.mock_body_buf[0..s.len], s);
             _.mock_body_len = s.len;
-        } else if (buf := (std.heap.c_allocator.alloc(u8, s.len) catch null)) {
+        } else if (buf := (unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch null)) {
             @memcpy(buf, s);
             _.mock_body_dyn = buf;
             _.mock_body_len = s.len;
@@ -235,13 +237,14 @@ pub struct ParkedRequest {
 
     fn setMockHeaders(*_, s: []const u8) {
         if (dyn_buf := _.mock_headers_dyn) {
-            std.heap.c_allocator.free(dyn_buf);
+            // ParkedRequest lives in a fixed-size array without an allocator; manage overflow buffer explicitly.
+            unsafe { std.heap.c_allocator.free(dyn_buf); }
             _.mock_headers_dyn = null;
         }
         if (s.len <= _.mock_headers_buf.len) {
             if (s.len > 0) @memcpy(_.mock_headers_buf[0..s.len], s);
             _.mock_headers_len = s.len;
-        } else if (buf := (std.heap.c_allocator.alloc(u8, s.len) catch null)) {
+        } else if (buf := (unsafe { std.heap.c_allocator.alloc(u8, s.len) } catch null)) {
             @memcpy(buf, s);
             _.mock_headers_dyn = buf;
             _.mock_headers_len = s.len;
@@ -284,11 +287,11 @@ pub struct ParkedRequest {
 
     fn reset(*_) {
         if (dyn_b := _.mock_body_dyn) {
-            std.heap.c_allocator.free(dyn_b);
+            unsafe { std.heap.c_allocator.free(dyn_b); }
             _.mock_body_dyn = null;
         }
         if (dyn_h := _.mock_headers_dyn) {
-            std.heap.c_allocator.free(dyn_h);
+            unsafe { std.heap.c_allocator.free(dyn_h); }
             _.mock_headers_dyn = null;
         }
         _.verdict = InterceptVerdict.None;
@@ -948,14 +951,21 @@ pub struct FetchHandler {
                     let hdr_buf: [2048]u8 = undefined;
                     const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
                     p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
-                    defer std.heap.c_allocator.free(dyn_hdr);
-                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
-                    p.setMockHeaders(dyn_hdr[0..hdr_pos]);
                 } else {
-                    let hdr_buf: [2048]u8 = undefined;
-                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                    let dyn_hdr = OwnedBytes.init(std.heap.c_allocator);
+                    defer dyn_hdr.deinit();
+                    let ok = true;
+                    dyn_hdr.reserve(hdrs_arr.len) catch {
+                        ok = false;
+                    };
+                    if (ok) {
+                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr.buf[0..hdrs_arr.len]);
+                        p.setMockHeaders(dyn_hdr.buf[0..hdr_pos]);
+                    } else {
+                        let hdr_buf: [2048]u8 = undefined;
+                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                    }
                 }
             } else {
                 p.setMockHeaders("");
@@ -993,14 +1003,21 @@ pub struct FetchHandler {
                     let hdr_buf: [2048]u8 = undefined;
                     const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
                     p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
-                    defer std.heap.c_allocator.free(dyn_hdr);
-                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
-                    p.setMockHeaders(dyn_hdr[0..hdr_pos]);
                 } else {
-                    let hdr_buf: [2048]u8 = undefined;
-                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                    let dyn_hdr = OwnedBytes.init(std.heap.c_allocator);
+                    defer dyn_hdr.deinit();
+                    let ok = true;
+                    dyn_hdr.reserve(hdrs_arr.len) catch {
+                        ok = false;
+                    };
+                    if (ok) {
+                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr.buf[0..hdrs_arr.len]);
+                        p.setMockHeaders(dyn_hdr.buf[0..hdr_pos]);
+                    } else {
+                        let hdr_buf: [2048]u8 = undefined;
+                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                    }
                 }
             } else {
                 p.setMockHeaders("");
@@ -1255,12 +1272,14 @@ pub struct FetchHandler {
         }
 
         const esc_len = FetchHandler.jsonEscapedLen(post_data);
-        const esc_buf = allocator.alloc(u8, esc_len) catch return null;
-        defer allocator.free(esc_buf);
-        const pd_esc = FetchHandler.escapeJsonStringExact(post_data, esc_buf);
+        let esc_owned = OwnedBytes.init(allocator);
+        defer esc_owned.deinit();
+        esc_owned.reserve(esc_len) catch return null;
+        const pd_esc = FetchHandler.escapeJsonStringExact(post_data, esc_owned.buf[0..esc_len]);
 
+        // Base64.encodeAlloc transfers an allocator-owned slice; free explicitly on scope exit.
         const pd_b64 = Base64.encodeAlloc(allocator, post_data) catch return null;
-        defer allocator.free(pd_b64);
+        defer unsafe { allocator.free(pd_b64); }
 
         const dyn_buf = std.fmt.allocPrint(
             allocator,

@@ -74,6 +74,7 @@ import {
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
 import { recordResourceTiming } from "../js/impl/performance_impl.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
     "unistd.h",
@@ -99,6 +100,55 @@ import { recordResourceTiming } from "../js/impl/performance_impl.cp";
 @tls let g_wpt_doc_origin: [256]u8 = [0; 256];
 @tls let g_wpt_doc_origin_len: usize = 0;
 
+// Low-level list for @tls static zero-initialized global tables that cannot hold
+// an allocator-bearing RAII container with `~init()` at compile time.
+struct WptTlsList<T> {
+    items: []T = &.{};
+    buf: []T = &.{};
+
+    fn append(*_, alloc: std.mem.Allocator, item: T)! {
+        if (_.items.len >= _.buf.len) {
+            const new_cap: usize = if (_.buf.len == 0) 8 else _.buf.len * 2;
+            const new_buf = unsafe { alloc.alloc(T, new_cap) }?;
+            if (_.items.len > 0) {
+                @memcpy(new_buf[0.._.items.len], _.items);
+            }
+            if (_.buf.len > 0) {
+                unsafe {
+                    alloc.free(_.buf);
+                }
+            }
+            _.buf = new_buf;
+        }
+        _.buf[_.items.len] = item;
+        _.items = _.buf[0 .. _.items.len + 1];
+    }
+
+    fn orderedRemove(*_, idx: usize): T {
+        const removed = _.items[idx];
+        let i: usize = idx;
+        while (i + 1 < _.items.len) : (i += 1) {
+            _.buf[i] = _.buf[i + 1];
+        }
+        _.items = _.buf[0 .. _.items.len - 1];
+        return removed;
+    }
+
+    fn clearRetainingCapacity(*_) {
+        _.items = _.buf[0..0];
+    }
+
+    fn deinit(*_, alloc: std.mem.Allocator) {
+        if (_.buf.len > 0) {
+            unsafe {
+                alloc.free(_.buf);
+            }
+        }
+        _.buf = &.{};
+        _.items = &.{};
+    }
+}
+
 struct WptImEntry {
     key: []u8,
     val: []u8,
@@ -106,7 +156,7 @@ struct WptImEntry {
 
 struct WptImScope {
     prefix: []u8,
-    entries: std.ArrayListUnmanaged(WptImEntry),
+    entries: WptTlsList<WptImEntry>,
 }
 
 struct WptWasmModEntry {
@@ -128,11 +178,11 @@ struct WptPendingDynImport {
     attributes: JSValue,
 }
 
-@tls let g_wpt_im_imports: std.ArrayListUnmanaged(WptImEntry) = .empty;
-@tls let g_wpt_im_scopes: std.ArrayListUnmanaged(WptImScope) = .empty;
-@tls let g_wpt_wasm_mods: std.ArrayListUnmanaged(WptWasmModEntry) = .empty;
-@tls let g_wpt_loaded_mod_keys: std.ArrayListUnmanaged(WptLoadedModKey) = .empty;
-@tls let g_wpt_pending_dyn_imports: std.ArrayListUnmanaged(WptPendingDynImport) = .empty;
+@tls let g_wpt_im_imports: WptTlsList<WptImEntry> = .{};
+@tls let g_wpt_im_scopes: WptTlsList<WptImScope> = .{};
+@tls let g_wpt_wasm_mods: WptTlsList<WptWasmModEntry> = .{};
+@tls let g_wpt_loaded_mod_keys: WptTlsList<WptLoadedModKey> = .{};
+@tls let g_wpt_pending_dyn_imports: WptTlsList<WptPendingDynImport> = .{};
 @tls let g_wpt_dyn_import_seq: u32 = 0;
 @tls let g_wpt_is_serviceworker: bool = false;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
@@ -140,24 +190,24 @@ struct WptPendingDynImport {
 
 struct WptHttpStashEntry {
     key: []u8,
-    origins: std.ArrayListUnmanaged([]u8),
+    origins: WptTlsList<[]u8>,
 }
 
-@tls let g_wpt_http_stash: std.ArrayListUnmanaged(WptHttpStashEntry) = .empty;
-@tls let g_wpt_http_cache: RichHttpCache = RichHttpCache{};
+@tls let g_wpt_http_stash: WptTlsList<WptHttpStashEntry> = .{};
+@tls let g_wpt_http_cache: RichHttpCache = RichHttpCache.init(std.heap.c_allocator);
 @tls let g_wpt_http_cache_inited: bool = false;
 
 fn wptResetHttpStash() {
     const alloc = std.heap.c_allocator;
     for (*entry of g_wpt_http_stash.items) {
-        alloc.free(entry.key);
+        unsafe { alloc.free(entry.key); }
         for (o of entry.origins.items) {
-            alloc.free(o);
+            unsafe { alloc.free(o); }
         }
         entry.origins.deinit(alloc);
     }
     g_wpt_http_stash.deinit(alloc);
-    g_wpt_http_stash = .empty;
+    g_wpt_http_stash = .{};
     if (g_wpt_http_cache_inited) {
         g_wpt_http_cache.clear();
     }
@@ -167,40 +217,40 @@ fn wptResetHttpStash() {
 fn wptResetImportMapAndCsp() {
     const alloc = std.heap.c_allocator;
     for (entry of g_wpt_im_imports.items) {
-        alloc.free(entry.key);
-        alloc.free(entry.val);
+        unsafe { alloc.free(entry.key); }
+        unsafe { alloc.free(entry.val); }
     }
     g_wpt_im_imports.deinit(alloc);
-    g_wpt_im_imports = .empty;
+    g_wpt_im_imports = .{};
     for (*sc of g_wpt_im_scopes.items) {
-        alloc.free(sc.prefix);
+        unsafe { alloc.free(sc.prefix); }
         for (entry of sc.entries.items) {
-            alloc.free(entry.key);
-            alloc.free(entry.val);
+            unsafe { alloc.free(entry.key); }
+            unsafe { alloc.free(entry.val); }
         }
         sc.entries.deinit(alloc);
     }
     g_wpt_im_scopes.deinit(alloc);
-    g_wpt_im_scopes = .empty;
+    g_wpt_im_scopes = .{};
     for (wm of g_wpt_wasm_mods.items) {
-        alloc.free(wm.url);
+        unsafe { alloc.free(wm.url); }
     }
     g_wpt_wasm_mods.deinit(alloc);
-    g_wpt_wasm_mods = .empty;
+    g_wpt_wasm_mods = .{};
     for (lk of g_wpt_loaded_mod_keys.items) {
-        alloc.free(lk.url);
-        if (lk.mod_type.len > 0) alloc.free(lk.mod_type);
+        unsafe { alloc.free(lk.url); }
+        if (lk.mod_type.len > 0) unsafe { alloc.free(lk.mod_type); }
     }
     g_wpt_loaded_mod_keys.deinit(alloc);
-    g_wpt_loaded_mod_keys = .empty;
+    g_wpt_loaded_mod_keys = .{};
     for (di of g_wpt_pending_dyn_imports.items) {
-        alloc.free(di.basename);
-        alloc.free(di.filename);
+        unsafe { alloc.free(di.basename); }
+        unsafe { alloc.free(di.filename); }
         JS_FreeValue(di.ctx, di.token);
         JS_FreeValue(di.ctx, di.attributes);
     }
     g_wpt_pending_dyn_imports.deinit(alloc);
-    g_wpt_pending_dyn_imports = .empty;
+    g_wpt_pending_dyn_imports = .{};
     g_wpt_dyn_import_seq = 0;
     g_wpt_is_serviceworker = false;
     g_wpt_csp_count = 0;
@@ -330,7 +380,7 @@ fn wptIsBinaryResource(path: []const u8): bool {
     }
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
-    defer alloc.free(rel_resolved);
+    defer unsafe { alloc.free(rel_resolved); }
     if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
         return jsNull();
     }
@@ -338,11 +388,11 @@ fn wptIsBinaryResource(path: []const u8): bool {
         return JS_NewStringLen(raw_ctx, "".ptr, 0);
     }
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsNull();
-    defer alloc.free(full_path);
+    defer unsafe { alloc.free(full_path); }
     const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
-    defer alloc.free(content);
+    defer unsafe { alloc.free(content); }
     let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
-    defer if (sb := sub_buf) alloc.free(sb);
+    defer if (sb := sub_buf) unsafe { alloc.free(sb); }
     let out_body: []const u8 = content;
     if (sb := sub_buf) {
         out_body = sb;
@@ -400,16 +450,16 @@ fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
     }
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return -1;
-    defer alloc.free(rel_resolved);
+    defer unsafe { alloc.free(rel_resolved); }
     if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
         return -1;
     }
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return -1;
-    defer alloc.free(full_path);
+    defer unsafe { alloc.free(full_path); }
     const content = wptReadFileAlloc(alloc, full_path) catch return -1;
-    defer alloc.free(content);
+    defer unsafe { alloc.free(content); }
     let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
-    defer if (sb := sub_buf) alloc.free(sb);
+    defer if (sb := sub_buf) unsafe { alloc.free(sb); }
     let out_body: []const u8 = content;
     if (sb := sub_buf) {
         out_body = sb;
@@ -445,14 +495,14 @@ fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
     }
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
-    defer alloc.free(rel_resolved);
+    defer unsafe { alloc.free(rel_resolved); }
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsNull();
-    defer alloc.free(full_path);
+    defer unsafe { alloc.free(full_path); }
     const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
-    defer alloc.free(content);
+    defer unsafe { alloc.free(content); }
     const enc_len = std.base64.standard.Encoder.calcSize(content.len);
-    const b64_buf = alloc.alloc(u8, enc_len) catch return jsNull();
-    defer alloc.free(b64_buf);
+    const b64_buf = unsafe { alloc.alloc(u8, enc_len) } catch return jsNull();
+    defer unsafe { alloc.free(b64_buf); }
     const encoded = std.base64.standard.Encoder.encode(b64_buf, content);
     return JS_NewStringLen(raw_ctx, encoded.ptr, encoded.len);
 }
@@ -3541,8 +3591,8 @@ pub struct WptSubtestResult {
     message: []const u8 = "";
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        if (_.name.len > 0) allocator.free(_.name);
-        if (_.message.len > 0) allocator.free(_.message);
+        if (_.name.len > 0) unsafe { allocator.free(_.name); }
+        if (_.message.len > 0) unsafe { allocator.free(_.message); }
         _.name = "";
         _.message = "";
     }
@@ -3554,10 +3604,10 @@ pub struct WptFileReport {
     subtests_passed: u32 = 0;
     subtests_failed: u32 = 0;
     elapsed_ms: u64 = 0;
-    subtests: std.ArrayListUnmanaged(WptSubtestResult) = std.ArrayListUnmanaged(WptSubtestResult).empty;
+    subtests: WptTlsList<WptSubtestResult> = .{};
 
     fn deinit(*_, allocator: std.mem.Allocator) {
-        if (_.file_path.len > 0) allocator.free(_.file_path);
+        if (_.file_path.len > 0) unsafe { allocator.free(_.file_path); }
         _.file_path = "";
         let i: usize = 0;
         while (i < _.subtests.items.len) : (i += 1) {
@@ -3795,8 +3845,8 @@ pub fn wptResolveRelPath(allocator: std.mem.Allocator, rel_test: []const u8, hre
         href = href[0..h];
     }
 
-    let segs = std.ArrayListUnmanaged([]const u8).empty;
-    defer segs.deinit(allocator);
+    let segs = ManagedVec<[]const u8>.init(allocator);
+    defer segs.deinit();
 
     if (!(href.len > 0 && href[0] == '/')) {
         const base_dir = wptDirname(wptStripQueryAndHash(rel_test));
@@ -3804,9 +3854,9 @@ pub fn wptResolveRelPath(allocator: std.mem.Allocator, rel_test: []const u8, hre
         while (seg := base_it.next()) {
             if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
             if (std.mem.eql(u8, seg, "..")) {
-                if (segs.items.len > 0) segs.items.len -= 1;
+                if (segs.items.len > 0) * = segs.pop();
             } else {
-                segs.append(allocator, seg)?;
+                segs.push(seg)?;
             }
         }
     }
@@ -3815,20 +3865,20 @@ pub fn wptResolveRelPath(allocator: std.mem.Allocator, rel_test: []const u8, hre
     while (seg := href_it.next()) {
         if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
         if (std.mem.eql(u8, seg, "..")) {
-            if (segs.items.len > 0) segs.items.len -= 1;
+            if (segs.items.len > 0) * = segs.pop();
         } else {
-            segs.append(allocator, seg)?;
+            segs.push(seg)?;
         }
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
     let idx: usize = 0;
     while (idx < segs.items.len) : (idx += 1) {
-        if (idx > 0) out.append(allocator, '/')?;
-        out.appendSlice(allocator, segs.items[idx])?;
+        if (idx > 0) out.appendByte('/')?;
+        out.appendSlice(segs.items[idx])?;
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 pub fn compareRgbaBuffers(a: []const u8, b: []const u8): WptPixelDiff {
@@ -4112,51 +4162,51 @@ fn wptResolveEncodingLabel(raw: []const u8): WptCssEncoding? {
     return null;
 }
 
-fn wptAppendCodePointUtf8(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), cp_in: u32)! {
+fn wptAppendCodePointUtf8(allocator: std.mem.Allocator, out: *OwnedBytes, cp_in: u32)! {
     let cp = cp_in;
     if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
         cp = 0xFFFD;
     }
     if (cp < 0x80) {
-        out.append(allocator, @as(u8, @intCast(cp)))?;
+        out.appendByte(@as(u8, @intCast(cp)))?;
     } else if (cp < 0x800) {
-        out.append(allocator, @as(u8, @intCast(0xC0 | (cp >> 6))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0xC0 | (cp >> 6))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F))))?;
     } else if (cp < 0x10000) {
-        out.append(allocator, @as(u8, @intCast(0xE0 | (cp >> 12))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0xE0 | (cp >> 12))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F))))?;
     } else {
-        out.append(allocator, @as(u8, @intCast(0xF0 | (cp >> 18))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
-        out.append(allocator, @as(u8, @intCast(0x80 | (cp & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0xF0 | (cp >> 18))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F))))?;
+        out.appendByte(@as(u8, @intCast(0x80 | (cp & 0x3F))))?;
     }
 }
 
-fn wptDecodeUtf8Validated(allocator: std.mem.Allocator, bytes: []const u8, out: *std.ArrayListUnmanaged(u8))! {
+fn wptDecodeUtf8Validated(allocator: std.mem.Allocator, bytes: []const u8, out: *OwnedBytes)! {
     let i: usize = 0;
     while (i < bytes.len) {
         const b0 = bytes[i];
         if (b0 < 0x80) {
-            out.append(allocator, b0)?;
+            out.appendByte(b0)?;
             i += 1;
         } else if (b0 >= 0xC2 && b0 <= 0xDF) {
             if (i + 1 < bytes.len && bytes[i + 1] >= 0x80 && bytes[i + 1] <= 0xBF) {
-                out.appendSlice(allocator, bytes[i .. i + 2])?;
+                out.appendSlice(bytes[i .. i + 2])?;
                 i += 2;
             } else {
-                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                out.appendSlice("\xEF\xBF\xBD")?;
                 i += 1;
             }
         } else if (b0 >= 0xE0 && b0 <= 0xEF) {
             const b1_min: u8 = if (b0 == 0xE0) 0xA0 else 0x80;
             const b1_max: u8 = if (b0 == 0xED) 0x9F else 0xBF;
             if (i + 2 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF) {
-                out.appendSlice(allocator, bytes[i .. i + 3])?;
+                out.appendSlice(bytes[i .. i + 3])?;
                 i += 3;
             } else {
-                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                out.appendSlice("\xEF\xBF\xBD")?;
                 if (i + 1 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max) {
                     i += 2;
                 } else {
@@ -4167,10 +4217,10 @@ fn wptDecodeUtf8Validated(allocator: std.mem.Allocator, bytes: []const u8, out: 
             const b1_min: u8 = if (b0 == 0xF0) 0x90 else 0x80;
             const b1_max: u8 = if (b0 == 0xF4) 0x8F else 0xBF;
             if (i + 3 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF && bytes[i + 3] >= 0x80 && bytes[i + 3] <= 0xBF) {
-                out.appendSlice(allocator, bytes[i .. i + 4])?;
+                out.appendSlice(bytes[i .. i + 4])?;
                 i += 4;
             } else {
-                out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                out.appendSlice("\xEF\xBF\xBD")?;
                 if (i + 1 < bytes.len && bytes[i + 1] >= b1_min && bytes[i + 1] <= b1_max) {
                     if (i + 2 < bytes.len && bytes[i + 2] >= 0x80 && bytes[i + 2] <= 0xBF) {
                         i += 3;
@@ -4182,13 +4232,13 @@ fn wptDecodeUtf8Validated(allocator: std.mem.Allocator, bytes: []const u8, out: 
                 }
             }
         } else {
-            out.appendSlice(allocator, "\xEF\xBF\xBD")?;
+            out.appendSlice("\xEF\xBF\xBD")?;
             i += 1;
         }
     }
 }
 
-fn wptDecodeUtf16(allocator: std.mem.Allocator, bytes: []const u8, is_be: bool, out: *std.ArrayListUnmanaged(u8))! {
+fn wptDecodeUtf16(allocator: std.mem.Allocator, bytes: []const u8, is_be: bool, out: *OwnedBytes)! {
     let i: usize = 0;
     while (i + 1 < bytes.len) {
         const cu: u16 = if (is_be) ((@as(u16, bytes[i]) << 8) | @as(u16, bytes[i + 1])) else (@as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8));
@@ -4215,17 +4265,17 @@ fn wptDecodeUtf16(allocator: std.mem.Allocator, bytes: []const u8, is_be: bool, 
     }
 }
 
-fn wptDecodeSingleByte(allocator: std.mem.Allocator, bytes: []const u8, table: *const [128]u16, out: *std.ArrayListUnmanaged(u8))! {
+fn wptDecodeSingleByte(allocator: std.mem.Allocator, bytes: []const u8, table: *const [128]u16, out: *OwnedBytes)! {
     for (b of bytes) {
         if (b < 0x80) {
-            out.append(allocator, b)?;
+            out.appendByte(b)?;
         } else {
             wptAppendCodePointUtf8(allocator, out, @as(u32, table[b - 0x80]))?;
         }
     }
 }
 
-fn wptTranscodeToUtf8(allocator: std.mem.Allocator, bytes: []const u8, enc: WptCssEncoding, out: *std.ArrayListUnmanaged(u8))! {
+fn wptTranscodeToUtf8(allocator: std.mem.Allocator, bytes: []const u8, enc: WptCssEncoding, out: *OwnedBytes)! {
     switch (enc) {
         .utf8 => wptDecodeUtf8Validated(allocator, bytes, out)?,
         .utf16le => wptDecodeUtf16(allocator, bytes, false, out)?,
@@ -4266,9 +4316,9 @@ fn wptExtractCharsetFromContentType(ct: []const u8): WptCssEncoding? {
 
 fn wptReadCharsetFromHeadersFile(allocator: std.mem.Allocator, css_path: []const u8): WptCssEncoding? {
     const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{css_path}) catch return null;
-    defer allocator.free(hdr_path);
+    defer unsafe { allocator.free(hdr_path); }
     const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return null;
-    defer allocator.free(hdr_bytes);
+    defer unsafe { allocator.free(hdr_bytes); }
     let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
     while (line_raw := it.next()) {
         const line = std.mem.trim(u8, line_raw, " \t\r");
@@ -4329,26 +4379,26 @@ fn wptCollectCssFromDocFiltered(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
     rel_path: []const u8,
-    out_css: *std.ArrayListUnmanaged(u8),
+    out_css: *OwnedBytes,
     include_style_tags: bool,
 )! {
     const total = doc.nodeCount();
     if (total <= 1) return;
 
     if (std.mem.endsWith(u8, rel_path, ".svg") || std.mem.endsWith(u8, rel_path, ".svgz")) {
-        out_css.appendSlice(allocator, "html, body { margin: 0; padding: 0; }\n")?;
+        out_css.appendSlice("html, body { margin: 0; padding: 0; }\n")?;
     }
 
     const doc_fallback_enc = wptDetectDocFallbackEncoding(doc);
 
-    let stack = std.ArrayListUnmanaged(NodeId).empty;
-    defer stack.deinit(allocator);
+    let stack = ManagedVec<NodeId>.init(allocator);
+    defer stack.deinit();
     const root_id: NodeId = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < total) doc.root_element else 1;
-    stack.append(allocator, root_id)?;
+    stack.push(root_id)?;
 
     while (stack.items.len > 0) {
         const nid = stack.items[stack.items.len - 1];
-        stack.items.len -= 1;
+        * = stack.pop();
 
         if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
         const node = &doc.nodes.items[@as(usize, nid)];
@@ -4358,18 +4408,18 @@ fn wptCollectCssFromDocFiltered(
                 const style_disabled = doc.getAttribute(nid, "data-capsurf-style-disabled") != null;
                 if (include_style_tags && !style_disabled) {
                     if (node.text_content.len > 0) {
-                        out_css.appendSlice(allocator, node.text_content)?;
-                        out_css.append(allocator, '\n')?;
+                        out_css.appendSlice(node.text_content)?;
+                        out_css.appendByte('\n')?;
                     }
                     let child = node.first_child;
                     while (child != NULL_NODE && @as(usize, child) < total) {
                         const cn = &doc.nodes.items[@as(usize, child)];
                         if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                            out_css.appendSlice(allocator, cn.text_content)?;
+                            out_css.appendSlice(cn.text_content)?;
                         }
                         child = cn.next_sibling;
                     }
-                    out_css.append(allocator, '\n')?;
+                    out_css.appendByte('\n')?;
                 }
                 continue;
             } else if (std.ascii.eqlIgnoreCase(node.tag_name, "link") && wpt_root.len > 0) {
@@ -4398,24 +4448,24 @@ fn wptCollectCssFromDocFiltered(
                                             const hi = std.fmt.charToDigit(raw_css[di + 1], 16) catch null;
                                             const lo = std.fmt.charToDigit(raw_css[di + 2], 16) catch null;
                                             if (hi != null && lo != null) {
-                                                out_css.append(allocator, (hi.? << 4) | lo.?)?;
+                                                out_css.appendByte((hi.? << 4) | lo.?)?;
                                                 di += 2;
                                                 continue;
                                             }
                                         }
-                                        out_css.append(allocator, raw_css[di])?;
+                                        out_css.appendByte(raw_css[di])?;
                                     }
-                                    out_css.append(allocator, '\n')?;
+                                    out_css.appendByte('\n')?;
                                 } else {
                                     const rel_css = wptResolveRelPath(allocator, rel_path, href_trimmed) catch null;
                                     if (rc := rel_css) {
-                                        defer allocator.free(rc);
+                                        defer unsafe { allocator.free(rc); }
                                         const full_css_path = wptJoinPath(allocator, wpt_root, rc) catch null;
                                         if (fp := full_css_path) {
-                                            defer allocator.free(fp);
+                                            defer unsafe { allocator.free(fp); }
                                             const css_bytes = wptReadFileAlloc(allocator, fp) catch null;
                                             if (cb := css_bytes) {
-                                                defer allocator.free(cb);
+                                                defer unsafe { allocator.free(cb); }
                                                 let css_payload: []const u8 = cb;
                                                 let css_enc: WptCssEncoding = doc_fallback_enc;
                                                 if (cb.len >= 3 && cb[0] == 0xEF && cb[1] == 0xBB && cb[2] == 0xBF) {
@@ -4437,7 +4487,7 @@ fn wptCollectCssFromDocFiltered(
                                                     }
                                                 }
                                                 wptTranscodeToUtf8(allocator, css_payload, css_enc, out_css)?;
-                                                out_css.append(allocator, '\n')?;
+                                                out_css.appendByte('\n')?;
                                             }
                                         }
                                     }
@@ -4451,7 +4501,7 @@ fn wptCollectCssFromDocFiltered(
 
         let child = node.last_child;
         while (child != NULL_NODE && @as(usize, child) < total) {
-            stack.append(allocator, child)?;
+            stack.push(child)?;
             child = doc.nodes.items[@as(usize, child)].prev_sibling;
         }
     }
@@ -4462,7 +4512,7 @@ fn wptCollectCssFromDoc(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
     rel_path: []const u8,
-    out_css: *std.ArrayListUnmanaged(u8),
+    out_css: *OwnedBytes,
 )! {
     wptCollectCssFromDocFiltered(doc, allocator, wpt_root, rel_path, out_css, true)?;
 }
@@ -4471,44 +4521,44 @@ fn wptCollectShadowStyleText(
     doc: *const Document,
     allocator: std.mem.Allocator,
     sr_id: NodeId,
-    out_css: *std.ArrayListUnmanaged(u8),
+    out_css: *OwnedBytes,
 )! {
     const total = doc.nodeCount();
     if (sr_id == NULL_NODE || @as(usize, sr_id) >= total) return;
 
-    let stack = std.ArrayListUnmanaged(NodeId).empty;
-    defer stack.deinit(allocator);
+    let stack = ManagedVec<NodeId>.init(allocator);
+    defer stack.deinit();
     let ch = doc.nodes.items[@as(usize, sr_id)].last_child;
     while (ch != NULL_NODE && @as(usize, ch) < total) {
-        stack.append(allocator, ch)?;
+        stack.push(ch)?;
         ch = doc.nodes.items[@as(usize, ch)].prev_sibling;
     }
 
     while (stack.items.len > 0) {
         const nid = stack.items[stack.items.len - 1];
-        stack.items.len -= 1;
+        * = stack.pop();
         if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
         const node = &doc.nodes.items[@as(usize, nid)];
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
             if (doc.getAttribute(nid, "data-capsurf-style-disabled") != null) continue;
             if (node.text_content.len > 0) {
-                out_css.appendSlice(allocator, node.text_content)?;
-                out_css.append(allocator, '\n')?;
+                out_css.appendSlice(node.text_content)?;
+                out_css.appendByte('\n')?;
             }
             let child = node.first_child;
             while (child != NULL_NODE && @as(usize, child) < total) {
                 const cn = &doc.nodes.items[@as(usize, child)];
                 if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                    out_css.appendSlice(allocator, cn.text_content)?;
+                    out_css.appendSlice(cn.text_content)?;
                 }
                 child = cn.next_sibling;
             }
-            out_css.append(allocator, '\n')?;
+            out_css.appendByte('\n')?;
             continue;
         }
         let child = node.last_child;
         while (child != NULL_NODE && @as(usize, child) < total) {
-            stack.append(allocator, child)?;
+            stack.push(child)?;
             child = doc.nodes.items[@as(usize, child)].prev_sibling;
         }
     }
@@ -4520,25 +4570,25 @@ fn wptAppendShadowCssToSheet(
     sheet: *StyleSheet,
     vw: f32,
     is_dark: bool,
-    shadow_css_bufs: *std.ArrayListUnmanaged([]u8),
+    shadow_css_bufs: *ManagedVec<[]u8>,
 )! {
     const total = doc.nodeCount();
     let nid: usize = 1;
     while (nid < total) : (nid += 1) {
         const n = &doc.nodes.items[nid];
         if (n.node_type == NodeType.Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
-            let sr_css = std.ArrayListUnmanaged(u8).empty;
-            errdefer sr_css.deinit(allocator);
+            let sr_css = OwnedBytes.init(allocator);
+            errdefer sr_css.deinit();
             wptCollectShadowStyleText(doc, allocator, @intCast(nid), &sr_css)?;
             if (sr_css.items.len > 0) {
-                const owned = sr_css.toOwnedSlice(allocator)?;
-                shadow_css_bufs.append(allocator, owned) catch e => {
-                    allocator.free(owned);
+                const owned = sr_css.toOwnedSlice()?;
+                shadow_css_bufs.push(owned) catch e => {
+                    unsafe { allocator.free(owned); }
                     return e;
                 };
                 StyleSheet.appendScopedCss(sheet, allocator, owned, vw, is_dark, @intCast(nid))?;
             } else {
-                sr_css.deinit(allocator);
+                sr_css.deinit();
             }
         }
     }
@@ -4557,19 +4607,19 @@ fn wptExecuteReftestScripts(
     rel_path: []const u8,
     link_css: []const u8,
     script_nodes: []const NodeId,
-    out_scroll_offsets: *std.ArrayListUnmanaged(ScrollOffset),
+    out_scroll_offsets: *ManagedVec<ScrollOffset>,
     out_win_scroll_x: *f32,
     out_win_scroll_y: *f32,
-    out_form_values: *std.ArrayListUnmanaged(FormControlValue),
-    out_form_val_allocs: *std.ArrayListUnmanaged([]u8),
-    out_adopted_css: *std.ArrayListUnmanaged(u8),
-    out_shadow_adopted: *std.ArrayListUnmanaged(WptShadowAdoptedCss),
+    out_form_values: *ManagedVec<FormControlValue>,
+    out_form_val_allocs: *ManagedVec<[]u8>,
+    out_adopted_css: *OwnedBytes,
+    out_shadow_adopted: *ManagedVec<WptShadowAdoptedCss>,
 )! {
     let dom_ctx: (*JsDomContext)? = null;
     defer {
         if (dc := dom_ctx) {
             dc.deinitDomMutations();
-            std.heap.c_allocator.destroy(dc);
+            unsafe { std.heap.c_allocator.destroy(dc); }
         }
     }
 
@@ -4603,15 +4653,15 @@ fn wptExecuteReftestScripts(
         const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
         wptRegisterWasmNamespaceInstance(ctx.raw_ctx);
-        let base_buf = std.ArrayListUnmanaged(u8).empty;
-        defer base_buf.deinit(allocator);
+        let base_buf = OwnedBytes.init(allocator);
+        defer base_buf.deinit();
         let trimmed_name = rel_path;
         while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
             trimmed_name = trimmed_name[1..];
         }
         const base_origin = if (std.mem.indexOf(u8, trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
-        base_buf.appendSlice(allocator, base_origin)?;
-        base_buf.appendSlice(allocator, trimmed_name)?;
+        base_buf.appendSlice(base_origin)?;
+        base_buf.appendSlice(trimmed_name)?;
         const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
     }
@@ -4635,8 +4685,8 @@ fn wptExecuteReftestScripts(
         ctx.freeValue(reftest_id_val);
     }
 
-    let script_buf = std.ArrayListUnmanaged(u8).empty;
-    defer script_buf.deinit(allocator);
+    let script_buf = OwnedBytes.init(allocator);
+    defer script_buf.deinit();
 
     let idx: usize = 0;
     while (idx < script_nodes.len) : (idx += 1) {
@@ -4649,13 +4699,13 @@ fn wptExecuteReftestScripts(
         let ext_code: ([]u8)? = null;
         defer {
             if (ec := ext_code) {
-                allocator.free(ec);
+                unsafe { allocator.free(ec); }
             }
         }
         let rel_src_path: ([]u8)? = null;
         defer {
             if (rp := rel_src_path) {
-                allocator.free(rp);
+                unsafe { allocator.free(rp); }
             }
         }
         let code_to_eval: []const u8 = "";
@@ -4664,7 +4714,7 @@ fn wptExecuteReftestScripts(
             if (src_trimmed.len > 0) {
                 if (wptIsBuiltinHarnessSrc(src_trimmed) || wptIsSlowPyUrl(src_trimmed) || wpt_root.len == 0) continue;
                 const resolved = wptResolveScriptPath(allocator, wpt_root, rel_path, src_trimmed)?;
-                defer allocator.free(resolved);
+                defer unsafe { allocator.free(resolved); }
                 const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                 ext_code = loaded;
                 code_to_eval = loaded;
@@ -4699,13 +4749,13 @@ fn wptExecuteReftestScripts(
                 mod_fname = rp;
             }
             if (mod_fname.len == 0) mod_fname = "<wpt-module>";
-            let fname_z = allocator.alloc(u8, mod_fname.len + 1)?;
-            defer allocator.free(fname_z);
+            let fname_z = unsafe { allocator.alloc(u8, mod_fname.len + 1) }?;
+            defer unsafe { allocator.free(fname_z); }
             @memcpy(fname_z[0..mod_fname.len], mod_fname);
             fname_z[mod_fname.len] = 0;
 
-            let code_z = allocator.alloc(u8, trimmed.len + 1)?;
-            defer allocator.free(code_z);
+            let code_z = unsafe { allocator.alloc(u8, trimmed.len + 1) }?;
+            defer unsafe { allocator.free(code_z); }
             @memcpy(code_z[0..trimmed.len], trimmed);
             code_z[trimmed.len] = 0;
 
@@ -4717,7 +4767,7 @@ fn wptExecuteReftestScripts(
             }
             if (scr_fname.len == 0) scr_fname = "<wpt-script>";
             let fname_z = allocator.allocSentinel(u8, scr_fname.len, 0)?;
-            defer allocator.free(fname_z);
+            defer unsafe { allocator.free(fname_z); }
             @memcpy(fname_z[0..scr_fname.len], scr_fname);
             eval_val = ctx.evalWithFilename(trimmed, fname_z);
         }
@@ -4937,8 +4987,8 @@ fn wptExecuteReftestScripts(
                 const v_doc = JS_GetPropertyUint32(ctx.raw_ctx, val_ad, 0);
                 const doc_css_s = ctx.toCString(v_doc);
                 if (doc_css_s.len > 0) {
-                    out_adopted_css.appendSlice(allocator, doc_css_s) catch {};
-                    out_adopted_css.append(allocator, '\n') catch {};
+                    out_adopted_css.appendSlice(doc_css_s) catch {};
+                    out_adopted_css.appendByte('\n') catch {};
                 }
                 ctx.freeValue(v_doc);
 
@@ -4956,12 +5006,12 @@ fn wptExecuteReftestScripts(
                         * = JS_ToInt32(ctx.raw_ctx, &sr_nid_i, vn);
                         const sr_css_s = ctx.toCString(vc);
                         if (sr_nid_i > 0 && sr_css_s.len > 0) {
-                            if (dup := allocator.dupe(u8, sr_css_s) catch null) {
-                                out_shadow_adopted.append(allocator, WptShadowAdoptedCss{
+                            if (dup := unsafe { allocator.dupe(u8, sr_css_s) } catch null) {
+                                out_shadow_adopted.push(WptShadowAdoptedCss{
                                     sr_id: @as(NodeId, @intCast(sr_nid_i)),
                                     css: dup,
                                 }) catch {
-                                    allocator.free(dup);
+                                    unsafe { allocator.free(dup); }
                                 };
                             }
                         }
@@ -4993,7 +5043,7 @@ fn wptExecuteReftestScripts(
                                 const sl_v = std.fmt.parseFloat(f32, sl_str) catch 0.0;
                                 const st_v = std.fmt.parseFloat(f32, st_str) catch 0.0;
                                 if (snid > 0 && (sl_v != 0.0 || st_v != 0.0)) {
-                                    out_scroll_offsets.append(allocator, ScrollOffset{
+                                    out_scroll_offsets.push(ScrollOffset{
                                         node_id: snid,
                                         scroll_left: sl_v,
                                         scroll_top: st_v,
@@ -5089,7 +5139,7 @@ fn wptExecuteReftestScripts(
                                             let decoded_slice: []const u8 = "";
                                             const byte_len = hex_str.len / 2;
                                             if (byte_len > 0) {
-                                                const maybe_buf = allocator.alloc(u8, byte_len) catch null;
+                                                const maybe_buf = unsafe { allocator.alloc(u8, byte_len) } catch null;
                                                 if (maybe_buf != null) {
                                                     let buf = maybe_buf.?;
                                                     let bi: usize = 0;
@@ -5098,8 +5148,8 @@ fn wptExecuteReftestScripts(
                                                         const lo = std.fmt.charToDigit(hex_str[bi * 2 + 1], 16) catch 0;
                                                         buf[bi] = (hi << 4) | lo;
                                                     }
-                                                    out_form_val_allocs.append(allocator, buf) catch {
-                                                        allocator.free(buf);
+                                                    out_form_val_allocs.push(buf) catch {
+                                                        unsafe { allocator.free(buf); }
                                                         continue;
                                                     };
                                                     decoded_slice = buf;
@@ -5122,7 +5172,7 @@ fn wptExecuteReftestScripts(
                                                 }
                                             }
                                             const is_chk = std.mem.eql(u8, chk_str, "1");
-                                            out_form_values.append(allocator, FormControlValue{
+                                            out_form_values.push(FormControlValue{
                                                 node_id: fnid,
                                                 value: decoded_slice,
                                                 min_val: min_v,
@@ -5160,16 +5210,16 @@ fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet
     if (styles.len == 0) return;
     if (sheet_ptr.container_rule_count == 0 && !wptHasSizeContainer(styles)) return;
 
-    let box_w = allocator.alloc(f32, styles.len) catch return;
-    defer allocator.free(box_w);
-    let box_h = allocator.alloc(f32, styles.len) catch return;
-    defer allocator.free(box_h);
-    let prev_w = allocator.alloc(f32, styles.len) catch return;
-    defer allocator.free(prev_w);
-    let prev_h = allocator.alloc(f32, styles.len) catch return;
-    defer allocator.free(prev_h);
-    let sticky_sb = allocator.alloc(u8, styles.len) catch return;
-    defer allocator.free(sticky_sb);
+    let box_w = unsafe { allocator.alloc(f32, styles.len) } catch return;
+    defer unsafe { allocator.free(box_w); }
+    let box_h = unsafe { allocator.alloc(f32, styles.len) } catch return;
+    defer unsafe { allocator.free(box_h); }
+    let prev_w = unsafe { allocator.alloc(f32, styles.len) } catch return;
+    defer unsafe { allocator.free(prev_w); }
+    let prev_h = unsafe { allocator.alloc(f32, styles.len) } catch return;
+    defer unsafe { allocator.free(prev_h); }
+    let sticky_sb = unsafe { allocator.alloc(u8, styles.len) } catch return;
+    defer unsafe { allocator.free(sticky_sb); }
     @memset(sticky_sb, 0);
     let pi: usize = 0;
     while (pi < styles.len) : (pi += 1) {
@@ -5233,11 +5283,11 @@ fn wptApplyContentLanguageFromHeaders(
     if (clean_rel.len == 0) return;
 
     const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
-    defer allocator.free(full_path);
+    defer unsafe { allocator.free(full_path); }
     const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
-    defer allocator.free(hdr_path);
+    defer unsafe { allocator.free(hdr_path); }
     const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
-    defer allocator.free(hdr_bytes);
+    defer unsafe { allocator.free(hdr_bytes); }
 
     let lang_val: ([]const u8)? = null;
     let cl_count: usize = 0;
@@ -5318,11 +5368,11 @@ fn wptHeadersHasOpaqueSandbox(
     if (clean_rel.len == 0) return false;
 
     const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return false;
-    defer allocator.free(full_path);
+    defer unsafe { allocator.free(full_path); }
     const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return false;
-    defer allocator.free(hdr_path);
+    defer unsafe { allocator.free(hdr_path); }
     const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return false;
-    defer allocator.free(hdr_bytes);
+    defer unsafe { allocator.free(hdr_bytes); }
 
     let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
     while (line_raw := it.next()) {
@@ -5357,11 +5407,11 @@ fn wptHeadersIsCrossOriginIsolated(
     if (clean_rel.len == 0) return false;
 
     const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return false;
-    defer allocator.free(full_path);
+    defer unsafe { allocator.free(full_path); }
     const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return false;
-    defer allocator.free(hdr_path);
+    defer unsafe { allocator.free(hdr_path); }
     const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return false;
-    defer allocator.free(hdr_bytes);
+    defer unsafe { allocator.free(hdr_bytes); }
 
     let has_coop_same_origin = false;
     let has_coep_require_corp = false;
@@ -5635,14 +5685,14 @@ fn wptRenderHtmlToRgbaDepth(
     doc.parseHtml(html)?;
     wptApplyContentLanguageFromHeaders(allocator, &doc, wpt_root, rel_path);
 
-    let css_buf = std.ArrayListUnmanaged(u8).empty;
-    defer css_buf.deinit(allocator);
-    let shadow_css_bufs = std.ArrayListUnmanaged([]u8).empty;
+    let css_buf = OwnedBytes.init(allocator);
+    defer css_buf.deinit();
+    let shadow_css_bufs = ManagedVec<[]u8>.init(allocator);
     defer {
         for (sb of shadow_css_bufs.items) {
-            allocator.free(sb);
+            unsafe { allocator.free(sb); }
         }
-        shadow_css_bufs.deinit(allocator);
+        shadow_css_bufs.deinit();
     }
     wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
 
@@ -5650,13 +5700,13 @@ fn wptRenderHtmlToRgbaDepth(
     const pw: f32 = if (is_print) wptParseAtPageContentWidth(css_buf.items) else 0.0;
     const layout_vw: f32 = if (pw > 1.0) pw else vw;
 
-    let sheet_ptr = allocator.create(StyleSheet)?;
-    defer allocator.destroy(sheet_ptr);
+    let sheet_ptr = unsafe { allocator.create(StyleSheet) }?;
+    defer unsafe { allocator.destroy(sheet_ptr); }
     StyleSheet.parseInto(sheet_ptr, css_buf.items, layout_vw, false);
     wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, layout_vw, false, &shadow_css_bufs)?;
 
-    let doc_url_buf = std.ArrayListUnmanaged(u8).empty;
-    defer doc_url_buf.deinit(allocator);
+    let doc_url_buf = OwnedBytes.init(allocator);
+    defer doc_url_buf.deinit();
     let doc_url: []const u8 = "";
     if (wpt_root.len > 0 && rel_path.len > 0) {
         let trimmed_rel = rel_path;
@@ -5665,8 +5715,8 @@ fn wptRenderHtmlToRgbaDepth(
         }
         if (trimmed_rel.len > 0) {
             const base_origin = if (std.mem.indexOf(u8, trimmed_rel, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
-            doc_url_buf.appendSlice(allocator, base_origin)?;
-            doc_url_buf.appendSlice(allocator, trimmed_rel)?;
+            doc_url_buf.appendSlice(base_origin)?;
+            doc_url_buf.appendSlice(trimmed_rel)?;
             doc_url = doc_url_buf.items;
         }
     }
@@ -5677,23 +5727,23 @@ fn wptRenderHtmlToRgbaDepth(
 
     let node_count = doc.nodeCount();
     let alloc_count = @max(node_count, @as(usize, 1));
-    let styles = allocator.alloc(ComputedStyle, alloc_count)?;
-    defer allocator.free(styles);
+    let styles = unsafe { allocator.alloc(ComputedStyle, alloc_count) }?;
+    defer unsafe { allocator.free(styles); }
 
     if (node_count > 0) {
         wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
     }
 
-    let scroll_offsets = std.ArrayListUnmanaged(ScrollOffset).empty;
-    defer scroll_offsets.deinit(allocator);
-    let form_values = std.ArrayListUnmanaged(FormControlValue).empty;
-    defer form_values.deinit(allocator);
-    let form_val_allocs = std.ArrayListUnmanaged([]u8).empty;
+    let scroll_offsets = ManagedVec<ScrollOffset>.init(allocator);
+    defer scroll_offsets.deinit();
+    let form_values = ManagedVec<FormControlValue>.init(allocator);
+    defer form_values.deinit();
+    let form_val_allocs = ManagedVec<[]u8>.init(allocator);
     defer {
         for (fb of form_val_allocs.items) {
-            allocator.free(fb);
+            unsafe { allocator.free(fb); }
         }
-        form_val_allocs.deinit(allocator);
+        form_val_allocs.deinit();
     }
     let win_scroll_x: f32 = 0.0;
     let win_scroll_y: f32 = 0.0;
@@ -5701,22 +5751,22 @@ fn wptRenderHtmlToRgbaDepth(
     const has_script_tag = std.mem.indexOf(u8, html, "<script") != null || std.mem.indexOf(u8, html, "<SCRIPT") != null;
     const has_onload_attr = std.mem.indexOf(u8, html, "onload=") != null || std.mem.indexOf(u8, html, "ONLOAD=") != null || std.mem.indexOf(u8, html, "onload =") != null;
     if (has_script_tag || has_onload_attr) {
-        let script_nodes = std.ArrayListUnmanaged(NodeId).empty;
-        defer script_nodes.deinit(allocator);
+        let script_nodes = ManagedVec<NodeId>.init(allocator);
+        defer script_nodes.deinit();
         if (has_script_tag) {
             wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
         }
         if (script_nodes.items.len > 0 || has_onload_attr) {
-            let link_css_buf = std.ArrayListUnmanaged(u8).empty;
-            defer link_css_buf.deinit(allocator);
-            let adopted_doc_css = std.ArrayListUnmanaged(u8).empty;
-            defer adopted_doc_css.deinit(allocator);
-            let shadow_adopted = std.ArrayListUnmanaged(WptShadowAdoptedCss).empty;
+            let link_css_buf = OwnedBytes.init(allocator);
+            defer link_css_buf.deinit();
+            let adopted_doc_css = OwnedBytes.init(allocator);
+            defer adopted_doc_css.deinit();
+            let shadow_adopted = ManagedVec<WptShadowAdoptedCss>.init(allocator);
             defer {
                 for (sa of shadow_adopted.items) {
-                    if (sa.css.len > 0) allocator.free(sa.css);
+                    if (sa.css.len > 0) unsafe { allocator.free(sa.css); }
                 }
-                shadow_adopted.deinit(allocator);
+                shadow_adopted.deinit();
             }
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, rel_path, &link_css_buf, false) catch {};
             wptExecuteReftestScripts(
@@ -5739,15 +5789,15 @@ fn wptRenderHtmlToRgbaDepth(
             css_buf.clearRetainingCapacity();
             wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
             if (adopted_doc_css.items.len > 0) {
-                css_buf.append(allocator, '\n')?;
-                css_buf.appendSlice(allocator, adopted_doc_css.items)?;
+                css_buf.appendByte('\n')?;
+                css_buf.appendSlice(adopted_doc_css.items)?;
             }
             StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
             wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
             for (*sa of shadow_adopted.items) {
                 if (sa.css.len > 0) {
                     const owned_sa = sa.css;
-                    shadow_css_bufs.append(allocator, owned_sa) catch {
+                    shadow_css_bufs.push(owned_sa) catch {
                         continue;
                     };
                     sa.css = owned_sa[0..0];
@@ -5757,9 +5807,9 @@ fn wptRenderHtmlToRgbaDepth(
 
             const new_node_count = doc.nodeCount();
             if (new_node_count > alloc_count) {
-                allocator.free(styles);
+                unsafe { allocator.free(styles); }
                 alloc_count = new_node_count;
-                styles = allocator.alloc(ComputedStyle, alloc_count)?;
+                styles = unsafe { allocator.alloc(ComputedStyle, alloc_count) }?;
             }
             node_count = new_node_count;
             if (node_count > 0) {
@@ -5782,8 +5832,8 @@ fn wptRenderHtmlToRgbaDepth(
         }
     }
 
-    let rects = allocator.alloc(Rect, alloc_count)?;
-    defer allocator.free(rects);
+    let rects = unsafe { allocator.alloc(Rect, alloc_count) }?;
+    defer unsafe { allocator.free(rects); }
     let nid: usize = 0;
     while (nid < node_count) : (nid += 1) {
         rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
@@ -5903,14 +5953,14 @@ fn wptCompositeOfflineIframes(
 
         const path_part = wptStripAnyWptOriginPrefix(src_trimmed) ?? continue;
         const child_rel = wptResolveRelPath(allocator, rel_path, path_part) catch continue;
-        defer allocator.free(child_rel);
+        defer unsafe { allocator.free(child_rel); }
         if (child_rel.len == 0 || wptEndsWithIgnoreCase(child_rel, ".py")) continue;
         const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
-        defer allocator.free(full_path);
+        defer unsafe { allocator.free(full_path); }
         const child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
-        defer allocator.free(child_html_raw);
+        defer unsafe { allocator.free(child_html_raw); }
         let child_sub_opt: ([]u8)? = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
-        defer if (cs := child_sub_opt) allocator.free(cs);
+        defer if (cs := child_sub_opt) unsafe { allocator.free(cs); }
         let child_html: []const u8 = child_html_raw;
         if (cs := child_sub_opt) {
             child_html = cs;
@@ -5925,7 +5975,7 @@ fn wptCompositeOfflineIframes(
             @as(f32, @floatFromInt(child_h)),
             depth + 1,
         ) catch continue;
-        defer allocator.free(child_rgba);
+        defer unsafe { allocator.free(child_rgba); }
 
         const vw_i = @as(i32, @intCast(vw_u32));
         const vh_i = @as(i32, @intCast(vh_u32));
@@ -6123,19 +6173,19 @@ fn wptResolveUrlWithDots(base_url: []const u8, rel: []const u8, out_buf: []u8): 
     return out_buf[0..pos];
 }
 
-fn wptAddImportMapEntry(entries: *std.ArrayListUnmanaged(WptImEntry), key: []const u8, val: []const u8) {
+fn wptAddImportMapEntry(entries: *WptTlsList<WptImEntry>, key: []const u8, val: []const u8) {
     const alloc = std.heap.c_allocator;
     for (e of entries.items) {
         if (std.mem.eql(u8, e.key, key)) return;
     }
-    const k_dup = alloc.dupe(u8, key) catch return;
-    const v_dup = alloc.dupe(u8, val) catch {
-        alloc.free(k_dup);
+    const k_dup = unsafe { alloc.dupe(u8, key) } catch return;
+    const v_dup = unsafe { alloc.dupe(u8, val) } catch {
+        unsafe { alloc.free(k_dup); }
         return;
     };
     entries.append(alloc, WptImEntry{ key: k_dup, val: v_dup }) catch {
-        alloc.free(k_dup);
-        alloc.free(v_dup);
+        unsafe { alloc.free(k_dup); }
+        unsafe { alloc.free(v_dup); }
     };
 }
 
@@ -6147,14 +6197,14 @@ fn wptAddScopeImportMapEntry(scope_prefix: []const u8, key: []const u8, val: []c
             return;
         }
     }
-    const p_dup = alloc.dupe(u8, scope_prefix) catch return;
+    const p_dup = unsafe { alloc.dupe(u8, scope_prefix) } catch return;
     let new_scope = WptImScope{
         prefix: p_dup,
-        entries: .empty,
+        entries: .{},
     };
     wptAddImportMapEntry(&new_scope.entries, key, val);
     g_wpt_im_scopes.append(alloc, new_scope) catch {
-        alloc.free(p_dup);
+        unsafe { alloc.free(p_dup); }
     };
 }
 
@@ -6197,21 +6247,21 @@ fn wptEscapeJsonString(src: []const u8, out: []u8): []const u8 {
 
 fn wptProcessImportMap(raw_ctx: *JSContext, raw_json: []const u8, base_url: []const u8) {
     const alloc = std.heap.c_allocator;
-    let raw_esc = alloc.alloc(u8, raw_json.len * 2 + 16) catch return;
-    defer alloc.free(raw_esc);
+    let raw_esc = unsafe { alloc.alloc(u8, raw_json.len * 2 + 16) } catch return;
+    defer unsafe { alloc.free(raw_esc); }
     const esc_json = wptEscapeJsonString(raw_json, raw_esc);
     let base_buf: [2048]u8 = undefined;
     const esc_base = wptEscapeJsonString(base_url, &base_buf);
-    let script_buf = alloc.alloc(u8, esc_json.len + esc_base.len + 2048) catch return;
-    defer alloc.free(script_buf);
+    let script_buf = unsafe { alloc.alloc(u8, esc_json.len + esc_base.len + 2048) } catch return;
+    defer unsafe { alloc.free(script_buf); }
     const js = std.fmt.bufPrint(
         script_buf,
         "(function(){{try{{var obj=JSON.parse(\"{s}\");if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';var base=\"{s}\";var out=[];var normKey=function(k){{if(/^(?:\\/|\\.\\.?\\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(k)){{try{{return new URL(k,base).href;}}catch(e){{return null;}}}}return k;}};if(obj.imports&&typeof obj.imports==='object'&&!Array.isArray(obj.imports)){{var ks=Object.keys(obj.imports);for(var i=0;i<ks.length;i++){{var k=ks[i];var v=obj.imports[k];if(typeof v!=='string')continue;var nk=normKey(k);if(!nk)continue;var nv=null;try{{nv=new URL(v,base).href;}}catch(e){{continue;}}if(nk.endsWith('/')&&!nv.endsWith('/'))continue;out.push('I\\t'+nk+'\\t'+nv);}}}}if(obj.scopes&&typeof obj.scopes==='object'&&!Array.isArray(obj.scopes)){{var sks=Object.keys(obj.scopes);for(var si=0;si<sks.length;si++){{var sk=sks[si];var sm=obj.scopes[sk];if(!sm||typeof sm!=='object'||Array.isArray(sm))continue;var nsk=null;try{{nsk=new URL(sk,base).href;}}catch(e){{continue;}}var ks2=Object.keys(sm);for(var j=0;j<ks2.length;j++){{var k2=ks2[j];var v2=sm[k2];if(typeof v2!=='string')continue;var nk2=normKey(k2);if(!nk2)continue;var nv2=null;try{{nv2=new URL(v2,base).href;}}catch(e){{continue;}}if(nk2.endsWith('/')&&!nv2.endsWith('/'))continue;out.push('S\\t'+nsk+'\\t'+nk2+'\\t'+nv2);}}}}}}return out.join('\\n');}}catch(e){{return '';}}}})()",
         .{ esc_json, esc_base },
     ) catch return;
 
-    let zbuf = alloc.alloc(u8, js.len + 1) catch return;
-    defer alloc.free(zbuf);
+    let zbuf = unsafe { alloc.alloc(u8, js.len + 1) } catch return;
+    defer unsafe { alloc.free(zbuf); }
     @memcpy(zbuf[0..js.len], js);
     zbuf[js.len] = 0;
     const res_v = JS_Eval(raw_ctx, zbuf[0..js.len].ptr, js.len, "<importmap>", 0);
@@ -6449,7 +6499,7 @@ fn wptStripWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
 @tls let g_wpt_uuid_seq: u64 = 0;
 
 fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_path: []const u8): ([]u8)? {
-    let out: std.ArrayList(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let uuid_buf: [36]u8 = undefined;
     let i: usize = 0;
     let changed = false;
@@ -6500,8 +6550,8 @@ fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_
                             repl = std.fmt.bufPrint(uuid_buf[0..], "00000000-0000-4000-8000-{x:0>12}", .{g_wpt_uuid_seq}) catch null;
                         }
                         if (r := repl) {
-                            out.appendSlice(alloc, r) catch {
-                                out.deinit(alloc);
+                            out.appendSlice(r) catch {
+                                out.deinit();
                                 return null;
                             };
                             i += 4 + rel_end;
@@ -6512,18 +6562,18 @@ fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_
                 }
             }
         }
-        out.append(alloc, body[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(body[i]) catch {
+            out.deinit();
             return null;
         };
         i += 1;
     }
     if (!changed) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -6580,7 +6630,7 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
                     const pat = std.fmt.bufPrint(&pat_buf, "{{{{GET[{s}]}}}}", .{qk}) catch "";
                     if (pat.len > 0 && std.mem.indexOf(u8, cur, pat) != null) {
                         if (rep := std.mem.replaceOwned(u8, alloc, cur, pat, qv) catch null) {
-                            if (old := cur_buf) alloc.free(old);
+                            if (old := cur_buf) unsafe { alloc.free(old); }
                             cur_buf = rep;
                             cur = rep;
                         }
@@ -6611,8 +6661,8 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
             JS_FreeValue(ctx, ns);
             if (matched) {
                 if (inst_map.tag == JS_TAG_OBJECT) {
-                    let key_z = std.heap.c_allocator.alloc(u8, entry.url.len + 1) catch return jsUndefined();
-                    defer std.heap.c_allocator.free(key_z);
+                    let key_z = unsafe { std.heap.c_allocator.alloc(u8, entry.url.len + 1) } catch return jsUndefined();
+                    defer unsafe { std.heap.c_allocator.free(key_z); }
                     if (entry.url.len > 0) @memcpy(key_z[0..entry.url.len], entry.url);
                     key_z[entry.url.len] = 0;
                     const inst_val = unsafe { JS_GetPropertyStr(ctx, inst_map, key_z.ptr) };
@@ -6684,29 +6734,29 @@ fn wptRegisterWasmNamespaceInstance(ctx: *JSContext) {
     }
 }
 
-fn wptAppendJsStr(alloc: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8)! {
+fn wptAppendJsStr(alloc: std.mem.Allocator, out: *OwnedBytes, s: []const u8)! {
     const hex = "0123456789abcdef";
-    out.append(alloc, '"')?;
+    out.appendByte('"')?;
     for (b of s) {
         if (b == '"') {
-            out.appendSlice(alloc, "\\\"")?;
+            out.appendSlice("\\\"")?;
         } else if (b == '\\') {
-            out.appendSlice(alloc, "\\\\")?;
+            out.appendSlice("\\\\")?;
         } else if (b == '\n') {
-            out.appendSlice(alloc, "\\n")?;
+            out.appendSlice("\\n")?;
         } else if (b == '\r') {
-            out.appendSlice(alloc, "\\r")?;
+            out.appendSlice("\\r")?;
         } else if (b == '\t') {
-            out.appendSlice(alloc, "\\t")?;
+            out.appendSlice("\\t")?;
         } else if (b < 0x20) {
-            out.appendSlice(alloc, "\\u00")?;
-            out.append(alloc, hex[(b >> 4) & 0xf])?;
-            out.append(alloc, hex[b & 0xf])?;
+            out.appendSlice("\\u00")?;
+            out.appendByte(hex[(b >> 4) & 0xf])?;
+            out.appendByte(hex[b & 0xf])?;
         } else {
-            out.append(alloc, b)?;
+            out.appendByte(b)?;
         }
     }
-    out.append(alloc, '"')?;
+    out.appendByte('"')?;
 }
 
 fn wptIsWasmReservedName(name: []const u8): bool {
@@ -6719,29 +6769,29 @@ fn wptIsWasmBuiltinModule(mod_name: []const u8): bool {
 
 fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8)! {
     const imports = wasmParseBinaryImports(alloc, raw_code);
-    defer if (imports.len > 0) alloc.free(imports);
+    defer if (imports.len > 0) unsafe { alloc.free(imports); }
     const exports = wasmParseBinaryExports(alloc, raw_code);
-    defer if (exports.len > 0) alloc.free(exports);
+    defer if (exports.len > 0) unsafe { alloc.free(exports); }
 
     for (imp of imports) {
         if (wptIsWasmReservedName(imp.module_name) && !wptIsWasmBuiltinModule(imp.module_name)) {
-            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import module\");\n");
+            return unsafe { alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import module\");\n") };
         }
         if (wptIsWasmReservedName(imp.name)) {
-            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import name\");\n");
+            return unsafe { alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import name\");\n") };
         }
     }
     for (exp of exports) {
         if (wptIsWasmReservedName(exp.name)) {
-            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm export name\");\n");
+            return unsafe { alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm export name\");\n") };
         }
     }
 
-    let out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    errdefer out.deinit();
 
-    let dep_mods: std.ArrayList([]const u8) = .empty;
-    defer dep_mods.deinit(alloc);
+    let dep_mods = ManagedVec<[]const u8>.init(alloc);
+    defer dep_mods.deinit();
     for (imp of imports) {
         if (wptIsWasmBuiltinModule(imp.module_name)) continue;
         let found = false;
@@ -6751,82 +6801,82 @@ fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8
                 break;
             }
         }
-        if (!found) dep_mods.append(alloc, imp.module_name)?;
+        if (!found) dep_mods.push(imp.module_name)?;
     }
 
     let mi: usize = 0;
     while (mi < dep_mods.items.len) : (mi += 1) {
         let num_buf: [32]u8 = undefined;
         const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mi })?;
-        out.appendSlice(alloc, "import * as __imp_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, " from ")?;
+        out.appendSlice("import * as __imp_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(" from ")?;
         wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
-        out.appendSlice(alloc, ";\n")?;
+        out.appendSlice(";\n")?;
     }
 
-    out.appendSlice(alloc, "if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
-    out.appendSlice(alloc, "let __wasm_mod = globalThis.__capWasmSourceMods[import.meta.url];\n")?;
-    out.appendSlice(alloc, "if (!__wasm_mod) {\n")?;
-    out.appendSlice(alloc, "  const __wasm_bytes = new Uint8Array([")?;
+    out.appendSlice("if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
+    out.appendSlice("let __wasm_mod = globalThis.__capWasmSourceMods[import.meta.url];\n")?;
+    out.appendSlice("if (!__wasm_mod) {\n")?;
+    out.appendSlice("  const __wasm_bytes = new Uint8Array([")?;
     let bi: usize = 0;
     while (bi < raw_code.len) : (bi += 1) {
-        if (bi > 0) out.append(alloc, ',')?;
+        if (bi > 0) out.appendByte(',')?;
         let num_buf: [16]u8 = undefined;
         const b_s = std.fmt.bufPrint(&num_buf, "{d}", .{ raw_code[bi] })?;
-        out.appendSlice(alloc, b_s)?;
+        out.appendSlice(b_s)?;
     }
-    out.appendSlice(alloc, "]);\n")?;
-    out.appendSlice(alloc, "  __wasm_mod = new WebAssembly.Module(__wasm_bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
-    out.appendSlice(alloc, "  globalThis.__capWasmSourceMods[import.meta.url] = __wasm_mod;\n")?;
-    out.appendSlice(alloc, "}\n")?;
-    out.appendSlice(alloc, "const __import_obj = {};\n")?;
+    out.appendSlice("]);\n")?;
+    out.appendSlice("  __wasm_mod = new WebAssembly.Module(__wasm_bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
+    out.appendSlice("  globalThis.__capWasmSourceMods[import.meta.url] = __wasm_mod;\n")?;
+    out.appendSlice("}\n")?;
+    out.appendSlice("const __import_obj = {};\n")?;
 
     mi = 0;
     while (mi < dep_mods.items.len) : (mi += 1) {
         let num_buf: [32]u8 = undefined;
         const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mi })?;
-        out.appendSlice(alloc, "const __io_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, " = {};\nconst __winst_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, " = globalThis.__capWasmInsts && globalThis.__capWasmInsts[import.meta.resolve(")?;
+        out.appendSlice("const __io_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(" = {};\nconst __winst_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(" = globalThis.__capWasmInsts && globalThis.__capWasmInsts[import.meta.resolve(")?;
         wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
-        out.appendSlice(alloc, ")];\n")?;
+        out.appendSlice(")];\n")?;
 
         for (imp of imports) {
             if (!std.mem.eql(u8, imp.module_name, dep_mods.items[mi])) continue;
-            out.appendSlice(alloc, "__io_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.append(alloc, '[')?;
+            out.appendSlice("__io_")?;
+            out.appendSlice(idx_s)?;
+            out.appendByte('[')?;
             wptAppendJsStr(alloc, *out, imp.name)?;
-            out.appendSlice(alloc, "] = ")?;
+            out.appendSlice("] = ")?;
             if (imp.kind == 3) {
-                out.appendSlice(alloc, "(__winst_")?;
-                out.appendSlice(alloc, idx_s)?;
-                out.appendSlice(alloc, " && __winst_")?;
-                out.appendSlice(alloc, idx_s)?;
-                out.appendSlice(alloc, ".exports[")?;
+                out.appendSlice("(__winst_")?;
+                out.appendSlice(idx_s)?;
+                out.appendSlice(" && __winst_")?;
+                out.appendSlice(idx_s)?;
+                out.appendSlice(".exports[")?;
                 wptAppendJsStr(alloc, *out, imp.name)?;
-                out.appendSlice(alloc, "]) || ")?;
+                out.appendSlice("]) || ")?;
             }
-            out.appendSlice(alloc, "__imp_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.append(alloc, '[')?;
+            out.appendSlice("__imp_")?;
+            out.appendSlice(idx_s)?;
+            out.appendByte('[')?;
             wptAppendJsStr(alloc, *out, imp.name)?;
-            out.appendSlice(alloc, "];\n")?;
+            out.appendSlice("];\n")?;
         }
-        out.appendSlice(alloc, "__import_obj[")?;
+        out.appendSlice("__import_obj[")?;
         wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
-        out.appendSlice(alloc, "] = __io_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, ";\n")?;
+        out.appendSlice("] = __io_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(";\n")?;
     }
 
-    out.appendSlice(alloc, "const __inst = new WebAssembly.Instance(__wasm_mod, __import_obj);\n")?;
-    out.appendSlice(alloc, "if (!globalThis.__capWasmInsts) globalThis.__capWasmInsts = Object.create(null);\n")?;
-    out.appendSlice(alloc, "globalThis.__capWasmInsts[import.meta.url] = __inst;\n")?;
-    out.appendSlice(alloc, "if (!globalThis.__capWasmSyncFns) globalThis.__capWasmSyncFns = [];\n")?;
+    out.appendSlice("const __inst = new WebAssembly.Instance(__wasm_mod, __import_obj);\n")?;
+    out.appendSlice("if (!globalThis.__capWasmInsts) globalThis.__capWasmInsts = Object.create(null);\n")?;
+    out.appendSlice("globalThis.__capWasmInsts[import.meta.url] = __inst;\n")?;
+    out.appendSlice("if (!globalThis.__capWasmSyncFns) globalThis.__capWasmSyncFns = [];\n")?;
 
     let g_imp_idx: u32 = 0;
     for (imp of imports) {
@@ -6852,15 +6902,15 @@ fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8
                 if (dst_exp_name.len > 0) {
                     let num_buf: [32]u8 = undefined;
                     const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mod_idx })?;
-                    out.appendSlice(alloc, "{ const __sg = __io_")?;
-                    out.appendSlice(alloc, idx_s)?;
-                    out.append(alloc, '[')?;
+                    out.appendSlice("{ const __sg = __io_")?;
+                    out.appendSlice(idx_s)?;
+                    out.appendByte('[')?;
                     wptAppendJsStr(alloc, *out, imp.name)?;
-                    out.appendSlice(alloc, "]; const __st = new ArrayBuffer(16); if (__sg && typeof globalThis.__capWasmSyncGlobalPair === \"function\") { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
+                    out.appendSlice("]; const __st = new ArrayBuffer(16); if (__sg && typeof globalThis.__capWasmSyncGlobalPair === \"function\") { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
                     wptAppendJsStr(alloc, *out, dst_exp_name)?;
-                    out.appendSlice(alloc, ", __st, 1); globalThis.__capWasmSyncFns.push(function() { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
+                    out.appendSlice(", __st, 1); globalThis.__capWasmSyncFns.push(function() { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
                     wptAppendJsStr(alloc, *out, dst_exp_name)?;
-                    out.appendSlice(alloc, ", __st, 0); }); } }\n")?;
+                    out.appendSlice(", __st, 0); }); } }\n")?;
                 }
             }
         }
@@ -6871,71 +6921,71 @@ fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8
     while (ei < exports.len) : (ei += 1) {
         let num_buf: [32]u8 = undefined;
         const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ ei })?;
-        out.appendSlice(alloc, "let __exp_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, "; export { __exp_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, " as ")?;
+        out.appendSlice("let __exp_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice("; export { __exp_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(" as ")?;
         wptAppendJsStr(alloc, *out, exports[ei].name)?;
-        out.appendSlice(alloc, " };\n")?;
+        out.appendSlice(" };\n")?;
 
         if (exports[ei].kind == 0) {
-            out.appendSlice(alloc, "const __raw_fn_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.appendSlice(alloc, " = __inst.exports[")?;
+            out.appendSlice("const __raw_fn_")?;
+            out.appendSlice(idx_s)?;
+            out.appendSlice(" = __inst.exports[")?;
             wptAppendJsStr(alloc, *out, exports[ei].name)?;
-            out.appendSlice(alloc, "];\n__exp_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.appendSlice(alloc, " = function(...__args) { try { return __raw_fn_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.appendSlice(alloc, ".apply(this, __args); } finally { for (const __sf of globalThis.__capWasmSyncFns) __sf(); } };\n")?;
+            out.appendSlice("];\n__exp_")?;
+            out.appendSlice(idx_s)?;
+            out.appendSlice(" = function(...__args) { try { return __raw_fn_")?;
+            out.appendSlice(idx_s)?;
+            out.appendSlice(".apply(this, __args); } finally { for (const __sf of globalThis.__capWasmSyncFns) __sf(); } };\n")?;
         } else if (exports[ei].kind != 3) {
-            out.appendSlice(alloc, "__exp_")?;
-            out.appendSlice(alloc, idx_s)?;
-            out.appendSlice(alloc, " = __inst.exports[")?;
+            out.appendSlice("__exp_")?;
+            out.appendSlice(idx_s)?;
+            out.appendSlice(" = __inst.exports[")?;
             wptAppendJsStr(alloc, *out, exports[ei].name)?;
-            out.appendSlice(alloc, "];\n")?;
+            out.appendSlice("];\n")?;
         }
     }
 
-    out.appendSlice(alloc, "let __tdz_done = false;\nfunction __sync() {\n")?;
+    out.appendSlice("let __tdz_done = false;\nfunction __sync() {\n")?;
     ei = 0;
     while (ei < exports.len) : (ei += 1) {
         if (exports[ei].kind != 3) continue;
         let num_buf: [32]u8 = undefined;
         const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ ei })?;
-        out.appendSlice(alloc, "  try { const __g = __inst.exports[")?;
+        out.appendSlice("  try { const __g = __inst.exports[")?;
         wptAppendJsStr(alloc, *out, exports[ei].name)?;
-        out.appendSlice(alloc, "]; __exp_")?;
-        out.appendSlice(alloc, idx_s)?;
-        out.appendSlice(alloc, " = (__g instanceof WebAssembly.Global) ? __g.value : __g; } catch (__e) { if (!__tdz_done && __e && String(__e.message).indexOf(\"v128\") >= 0 && typeof globalThis.__capWasmSetTdz === \"function\") globalThis.__capWasmSetTdz(import.meta.url, ")?;
+        out.appendSlice("]; __exp_")?;
+        out.appendSlice(idx_s)?;
+        out.appendSlice(" = (__g instanceof WebAssembly.Global) ? __g.value : __g; } catch (__e) { if (!__tdz_done && __e && String(__e.message).indexOf(\"v128\") >= 0 && typeof globalThis.__capWasmSetTdz === \"function\") globalThis.__capWasmSetTdz(import.meta.url, ")?;
         wptAppendJsStr(alloc, *out, exports[ei].name)?;
-        out.appendSlice(alloc, "); }\n")?;
+        out.appendSlice("); }\n")?;
     }
-    out.appendSlice(alloc, "  __tdz_done = true;\n}\n__sync();\nglobalThis.__capWasmSyncFns.push(__sync);\n")?;
-    return out.toOwnedSlice(alloc);
+    out.appendSlice("  __tdz_done = true;\n}\n__sync();\nglobalThis.__capWasmSyncFns.push(__sync);\n")?;
+    return out.toOwnedSlice();
 }
 
 fn wptBuildWasmSourceJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8)! {
-    let out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(alloc);
-    out.appendSlice(alloc, "const __canon = import.meta.url.replace(/[?&]__cap_source_phase=1/, \"\");\n")?;
-    out.appendSlice(alloc, "if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
-    out.appendSlice(alloc, "let __m = globalThis.__capWasmSourceMods[__canon];\n")?;
-    out.appendSlice(alloc, "if (!__m) {\n")?;
-    out.appendSlice(alloc, "  const __bytes = new Uint8Array([")?;
+    let out = OwnedBytes.init(alloc);
+    errdefer out.deinit();
+    out.appendSlice("const __canon = import.meta.url.replace(/[?&]__cap_source_phase=1/, \"\");\n")?;
+    out.appendSlice("if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
+    out.appendSlice("let __m = globalThis.__capWasmSourceMods[__canon];\n")?;
+    out.appendSlice("if (!__m) {\n")?;
+    out.appendSlice("  const __bytes = new Uint8Array([")?;
     let bi: usize = 0;
     while (bi < raw_code.len) : (bi += 1) {
-        if (bi > 0) out.append(alloc, ',')?;
+        if (bi > 0) out.appendByte(',')?;
         let num_buf: [16]u8 = undefined;
         const b_s = std.fmt.bufPrint(&num_buf, "{d}", .{ raw_code[bi] })?;
-        out.appendSlice(alloc, b_s)?;
+        out.appendSlice(b_s)?;
     }
-    out.appendSlice(alloc, "]);\n")?;
-    out.appendSlice(alloc, "  __m = new WebAssembly.Module(__bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
-    out.appendSlice(alloc, "  globalThis.__capWasmSourceMods[__canon] = __m;\n")?;
-    out.appendSlice(alloc, "}\nexport default __m;\n")?;
-    return out.toOwnedSlice(alloc);
+    out.appendSlice("]);\n")?;
+    out.appendSlice("  __m = new WebAssembly.Module(__bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
+    out.appendSlice("  globalThis.__capWasmSourceMods[__canon] = __m;\n")?;
+    out.appendSlice("}\nexport default __m;\n")?;
+    return out.toOwnedSlice();
 }
 
 fn wptIsIdentChar(ch: u8): bool {
@@ -6946,7 +6996,7 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
     if (std.mem.indexOf(u8, code, "import.source") == null && std.mem.indexOf(u8, code, "import source") == null) {
         return null;
     }
-    let out: std.ArrayList(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < code.len) {
@@ -6954,14 +7004,14 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
         // Skip string literals
         if (cur_b == '"' || cur_b == '\'' || cur_b == '`') {
             const q = cur_b;
-            out.append(alloc, q) catch { out.deinit(alloc); return null; };
+            out.appendByte(q) catch { out.deinit(); return null; };
             i += 1;
             while (i < code.len) {
                 const ch = code[i];
-                out.append(alloc, ch) catch { out.deinit(alloc); return null; };
+                out.appendByte(ch) catch { out.deinit(); return null; };
                 i += 1;
                 if (ch == '\\' && i < code.len) {
-                    out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                    out.appendByte(code[i]) catch { out.deinit(); return null; };
                     i += 1;
                 } else if (ch == q) {
                     break;
@@ -6972,21 +7022,21 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
         // Skip line comments
         if (cur_b == '/' && i + 1 < code.len && code[i + 1] == '/') {
             while (i < code.len && code[i] != '\n') {
-                out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                out.appendByte(code[i]) catch { out.deinit(); return null; };
                 i += 1;
             }
             continue;
         }
         // Skip block comments
         if (cur_b == '/' && i + 1 < code.len && code[i + 1] == '*') {
-            out.appendSlice(alloc, "/*") catch { out.deinit(alloc); return null; };
+            out.appendSlice("/*") catch { out.deinit(); return null; };
             i += 2;
             while (i + 1 < code.len && !(code[i] == '*' && code[i + 1] == '/')) {
-                out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                out.appendByte(code[i]) catch { out.deinit(); return null; };
                 i += 1;
             }
             if (i + 1 < code.len) {
-                out.appendSlice(alloc, "*/") catch { out.deinit(alloc); return null; };
+                out.appendSlice("*/") catch { out.deinit(); return null; };
                 i += 2;
             }
             continue;
@@ -6999,9 +7049,9 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
                 let p = i + 13;
                 while (p < code.len && (code[p] == ' ' || code[p] == '\t' || code[p] == '\n' || code[p] == '\r')) p += 1;
                 if (p < code.len && code[p] == '(') {
-                    out.appendSlice(alloc, "globalThis.__capImportSource(") catch { out.deinit(alloc); return null; };
-                    wptAppendJsStr(alloc, *out, base_url) catch { out.deinit(alloc); return null; };
-                    out.appendSlice(alloc, ", ") catch { out.deinit(alloc); return null; };
+                    out.appendSlice("globalThis.__capImportSource(") catch { out.deinit(); return null; };
+                    wptAppendJsStr(alloc, *out, base_url) catch { out.deinit(); return null; };
+                    out.appendSlice(", ") catch { out.deinit(); return null; };
                     i = p + 1;
                     changed = true;
                     continue;
@@ -7031,18 +7081,18 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
                                     const spec = code[spec_start..p];
                                     const ident = code[id_start..id_end];
                                     const sep = if (std.mem.indexOfScalar(u8, spec, '?') != null) "&" else "?";
-                                    out.appendSlice(alloc, "import __cap_sp_") catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, " from ") catch { out.deinit(alloc); return null; };
-                                    out.append(alloc, sq) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, spec) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, sep) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, "__cap_source_phase=1") catch { out.deinit(alloc); return null; };
-                                    out.append(alloc, sq) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, "; const ") catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, " = __cap_sp_") catch { out.deinit(alloc); return null; };
-                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice("import __cap_sp_") catch { out.deinit(); return null; };
+                                    out.appendSlice(ident) catch { out.deinit(); return null; };
+                                    out.appendSlice(" from ") catch { out.deinit(); return null; };
+                                    out.appendByte(sq) catch { out.deinit(); return null; };
+                                    out.appendSlice(spec) catch { out.deinit(); return null; };
+                                    out.appendSlice(sep) catch { out.deinit(); return null; };
+                                    out.appendSlice("__cap_source_phase=1") catch { out.deinit(); return null; };
+                                    out.appendByte(sq) catch { out.deinit(); return null; };
+                                    out.appendSlice("; const ") catch { out.deinit(); return null; };
+                                    out.appendSlice(ident) catch { out.deinit(); return null; };
+                                    out.appendSlice(" = __cap_sp_") catch { out.deinit(); return null; };
+                                    out.appendSlice(ident) catch { out.deinit(); return null; };
                                     i = p + 1;
                                     changed = true;
                                     continue;
@@ -7053,14 +7103,14 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
                 }
             }
         }
-        out.append(alloc, cur_b) catch { out.deinit(alloc); return null; };
+        out.appendByte(cur_b) catch { out.deinit(); return null; };
         i += 1;
     }
     if (!changed) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 @c fn wptNativeCheckImportAttrs(raw_ctx: *JSContext, opaque_ptr: *!?, attributes: JSValue): i32 {
@@ -7153,7 +7203,7 @@ fn wptExtractPipeContentTypeAlloc(alloc: std.mem.Allocator, raw_url: []const u8)
     const after = raw_url[q_idx + 1 ..];
     const query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
     const pipe_val = wptQueryParamAlloc(alloc, query, "pipe") ?? return null;
-    defer alloc.free(pipe_val);
+    defer unsafe { alloc.free(pipe_val); }
     let found: ([]u8)? = null;
     let pit = std.mem.splitScalar(u8, pipe_val, '|');
     while (seg_raw := pit.next()) {
@@ -7170,18 +7220,18 @@ fn wptExtractPipeContentTypeAlloc(alloc: std.mem.Allocator, raw_url: []const u8)
                         hv = hv[0 .. hv.len - 6];
                     }
                     hv = std.mem.trim(u8, hv, " \t");
-                    let hv_buf = std.ArrayListUnmanaged(u8).empty;
+                    let hv_buf = OwnedBytes.init(alloc);
                     let hi: usize = 0;
                     while (hi < hv.len) : (hi += 1) {
                         if (hv[hi] == '\\' && hi + 1 < hv.len) {
                             hi += 1;
-                            hv_buf.append(alloc, hv[hi]) catch {};
+                            hv_buf.appendByte(hv[hi]) catch {};
                         } else {
-                            hv_buf.append(alloc, hv[hi]) catch {};
+                            hv_buf.appendByte(hv[hi]) catch {};
                         }
                     }
-                    if (prev := found) alloc.free(prev);
-                    found = hv_buf.toOwnedSlice(alloc) catch null;
+                    if (prev := found) unsafe { alloc.free(prev); }
+                    found = hv_buf.toOwnedSlice() catch null;
                 }
             }
         }
@@ -7235,7 +7285,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
             return res;
         }
         const key_val = key_opt.?;
-        defer alloc.free(key_val);
+        defer unsafe { alloc.free(key_val); }
         let stash_key_buf: [256]u8 = undefined;
         const stash_key = std.fmt.bufPrint(&stash_key_buf, "scr:{s}", .{key_val}) catch return res;
 
@@ -7261,7 +7311,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
         }
 
         const action_opt = wptQueryParamAlloc(alloc, query, "action");
-        defer if (av := action_opt) alloc.free(av);
+        defer if (av := action_opt) unsafe { alloc.free(av); }
         if (act := action_opt) {
             if (std.mem.eql(u8, act, "stat")) {
                 wptSetMockCt(&res, "text/plain");
@@ -7280,17 +7330,17 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
             }
             if (std.mem.eql(u8, act, "set")) {
                 if (cs := wptQueryParamAlloc(alloc, query, "code")) {
-                    defer alloc.free(cs);
+                    defer unsafe { alloc.free(cs); }
                     code = std.fmt.parseInt(u16, cs, 10) catch code;
                 }
                 if (cts := wptQueryParamAlloc(alloc, query, "content-type")) {
-                    defer alloc.free(cts);
+                    defer unsafe { alloc.free(cts); }
                     const n = @min(cts.len, ct_buf.len);
                     @memcpy(ct_buf[0..n], cts[0..n]);
                     ct_len = n;
                 }
                 if (nes := wptQueryParamAlloc(alloc, query, "network-error")) {
-                    defer alloc.free(nes);
+                    defer unsafe { alloc.free(nes); }
                     net_err = std.ascii.eqlIgnoreCase(nes, "true");
                 }
                 let state_buf: [256]u8 = undefined;
@@ -7337,7 +7387,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
             return res;
         }
         const key_val = key_opt.?;
-        defer alloc.free(key_val);
+        defer unsafe { alloc.free(key_val); }
         let stash_key_buf: [256]u8 = undefined;
         const prefix = if (is_text_first) "stj:" else "sjt:";
         const stash_key = std.fmt.bufPrint(&stash_key_buf, "{s}{s}", .{ prefix, key_val }) catch return res;
@@ -7390,14 +7440,14 @@ fn wptHasLoadedModKey(url: []const u8, mod_type: []const u8): bool {
 fn wptRecordLoadedModKey(url: []const u8, mod_type: []const u8) {
     if (wptHasLoadedModKey(url, mod_type)) return;
     const alloc = std.heap.c_allocator;
-    const u_dup = alloc.dupe(u8, url) catch return;
-    const mt_dup = alloc.dupe(u8, mod_type) catch {
-        alloc.free(u_dup);
+    const u_dup = unsafe { alloc.dupe(u8, url) } catch return;
+    const mt_dup = unsafe { alloc.dupe(u8, mod_type) } catch {
+        unsafe { alloc.free(u_dup); }
         return;
     };
     g_wpt_loaded_mod_keys.append(alloc, WptLoadedModKey{ url: u_dup, mod_type: mt_dup }) catch {
-        alloc.free(u_dup);
-        alloc.free(mt_dup);
+        unsafe { alloc.free(u_dup); }
+        unsafe { alloc.free(mt_dup); }
     };
 }
 
@@ -7460,7 +7510,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     };
     std.mem.copyForwards(u8, bn_z[0..bn.len], bn);
     const fn_z = alloc.allocSentinel(u8, fn_s.len, 0) catch {
-        alloc.free(bn_z);
+        unsafe { alloc.free(bn_z); }
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
     };
@@ -7476,8 +7526,8 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         token: token,
         attributes: attr_dup,
     }) catch {
-        alloc.free(bn_z);
-        alloc.free(fn_z);
+        unsafe { alloc.free(bn_z); }
+        unsafe { alloc.free(fn_z); }
         JS_FreeValue(raw_ctx, attr_dup);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
@@ -7486,8 +7536,8 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     let sched_buf: [128]u8 = undefined;
     const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},15);", .{id}) catch {
         const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
-        alloc.free(removed.basename);
-        alloc.free(removed.filename);
+        unsafe { alloc.free(removed.basename); }
+        unsafe { alloc.free(removed.filename); }
         JS_FreeValue(raw_ctx, removed.attributes);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
@@ -7500,8 +7550,8 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         const exc = JS_GetException(raw_ctx);
         JS_FreeValue(raw_ctx, exc);
         const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
-        alloc.free(removed.basename);
-        alloc.free(removed.filename);
+        unsafe { alloc.free(removed.basename); }
+        unsafe { alloc.free(removed.filename); }
         JS_FreeValue(raw_ctx, removed.attributes);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
@@ -7522,8 +7572,8 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
             const entry = g_wpt_pending_dyn_imports.orderedRemove(idx);
             * = usleep(1000);
             wptFinishDynImportSync(entry.ctx, entry.basename.ptr, entry.filename.ptr, entry.token, entry.attributes);
-            alloc.free(entry.basename);
-            alloc.free(entry.filename);
+            unsafe { alloc.free(entry.basename); }
+            unsafe { alloc.free(entry.filename); }
             JS_FreeValue(entry.ctx, entry.attributes);
             break;
         }
@@ -7571,12 +7621,12 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
 
     const allocator = std.heap.c_allocator;
     let raw_code_owned: ([]u8)? = null;
-    defer if (rco := raw_code_owned) allocator.free(rco);
+    defer if (rco := raw_code_owned) unsafe { allocator.free(rco); }
     let raw_code: []const u8 = "";
     let is_wasm = false;
     let is_json_or_txt_ext = false;
     let resp_ct_owned: ([]u8)? = null;
-    defer if (rcto := resp_ct_owned) allocator.free(rcto);
+    defer if (rcto := resp_ct_owned) unsafe { allocator.free(rcto); }
     let resp_ct: []const u8 = "";
     let has_resp_ct = false;
 
@@ -7614,7 +7664,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
                 defer JS_FreeCString(raw_ctx, bt_ptr);
                 const bt_s = unsafe { bt_ptr.?[0..bt_len] };
                 if (bt_s.len > 0) {
-                    resp_ct_owned = allocator.dupe(u8, bt_s) catch null;
+                    resp_ct_owned = unsafe { allocator.dupe(u8, bt_s) } catch null;
                     if (rcto := resp_ct_owned) {
                         resp_ct = rcto;
                         has_resp_ct = true;
@@ -7641,7 +7691,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         if (ab_ptr := JS_GetArrayBuffer(raw_ctx, &full_len, ab)) {
             if (byte_off + byte_len <= full_len) {
                 const slice_src = unsafe { ab_ptr[byte_off .. byte_off + byte_len] };
-                raw_code_owned = allocator.dupe(u8, slice_src) catch {
+                raw_code_owned = unsafe { allocator.dupe(u8, slice_src) } catch {
                     * = JS_ThrowTypeError(raw_ctx, "Out of memory");
                     return null;
                 };
@@ -7687,13 +7737,13 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
                 * = JS_ThrowTypeError(raw_ctx, "Module fetch failed");
                 return null;
             }
-            raw_code_owned = allocator.dupe(u8, mock_res.body_buf[0..mock_res.body_len]) catch {
+            raw_code_owned = unsafe { allocator.dupe(u8, mock_res.body_buf[0..mock_res.body_len]) } catch {
                 * = JS_ThrowTypeError(raw_ctx, "Out of memory");
                 return null;
             };
             raw_code = raw_code_owned.?;
             if (mock_res.ct_len > 0) {
-                resp_ct_owned = allocator.dupe(u8, mock_res.ct_buf[0..mock_res.ct_len]) catch null;
+                resp_ct_owned = unsafe { allocator.dupe(u8, mock_res.ct_buf[0..mock_res.ct_len]) } catch null;
                 if (rcto := resp_ct_owned) {
                     resp_ct = rcto;
                     has_resp_ct = true;
@@ -7704,7 +7754,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
                 * = JS_ThrowTypeError(raw_ctx, "Failed to resolve module path");
                 return null;
             };
-            defer allocator.free(full_path);
+            defer unsafe { allocator.free(full_path); }
             raw_code_owned = wptReadFileAlloc(allocator, full_path) catch {
                 * = JS_ThrowTypeError(raw_ctx, "Failed to load module file");
                 return null;
@@ -7724,9 +7774,9 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
             (wptBuildWasmSourceJsAlloc(allocator, raw_code) catch return null)
         else
             (wptBuildWasmEsmJsAlloc(allocator, raw_code) catch return null);
-        defer allocator.free(wcode);
-        let wbuf = allocator.alloc(u8, wcode.len + 1) catch return null;
-        defer allocator.free(wbuf);
+        defer unsafe { allocator.free(wcode); }
+        let wbuf = unsafe { allocator.alloc(u8, wcode.len + 1) } catch return null;
+        defer unsafe { allocator.free(wbuf); }
         @memcpy(wbuf[0..wcode.len], wcode);
         wbuf[wcode.len] = 0;
         const wval = JS_Eval(raw_ctx, wbuf[0..wcode.len].ptr, wcode.len, module_name, 33);
@@ -7735,9 +7785,9 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         const wm: *JSModuleDef = unsafe { @ptrFromInt(wptr) };
         wptSetModuleImportMeta(raw_ctx, wm, raw_name);
         if (!is_source_phase) {
-            if (url_copy := std.heap.c_allocator.dupe(u8, raw_name) catch null) {
+            if (url_copy := unsafe { std.heap.c_allocator.dupe(u8, raw_name) } catch null) {
                 g_wpt_wasm_mods.append(std.heap.c_allocator, WptWasmModEntry{ m: wm, url: url_copy }) catch {
-                    std.heap.c_allocator.free(url_copy);
+                    unsafe { std.heap.c_allocator.free(url_copy); }
                 };
             }
         }
@@ -7749,7 +7799,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     let code: []const u8 = raw_code;
     let sub_code: ([]u8)? = wptApplySubVarsAlloc(allocator, raw_name, raw_code);
     if (sc := sub_code) code = sc;
-    defer if (sc := sub_code) allocator.free(sc);
+    defer if (sc := sub_code) unsafe { allocator.free(sc); }
 
     if (has_type_attr && std.mem.eql(u8, mod_type, "json")) {
         if (has_resp_ct && !wptIsValidJsonMimeType(resp_ct)) {
@@ -7761,8 +7811,8 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         }
         const prefix = "export default (";
         const suffix = ");";
-        let jbuf = allocator.alloc(u8, prefix.len + code.len + suffix.len + 1) catch return null;
-        defer allocator.free(jbuf);
+        let jbuf = unsafe { allocator.alloc(u8, prefix.len + code.len + suffix.len + 1) } catch return null;
+        defer unsafe { allocator.free(jbuf); }
         @memcpy(jbuf[0..prefix.len], prefix);
         @memcpy(jbuf[prefix.len .. prefix.len + code.len], code);
         @memcpy(jbuf[prefix.len + code.len .. prefix.len + code.len + suffix.len], suffix);
@@ -7781,16 +7831,16 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         if (code.len >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF) {
             code = code[3..];
         }
-        let utf8_buf = std.ArrayListUnmanaged(u8).empty;
-        defer utf8_buf.deinit(allocator);
+        let utf8_buf = OwnedBytes.init(allocator);
+        defer utf8_buf.deinit();
         wptDecodeUtf8Validated(allocator, code, &utf8_buf) catch return null;
-        let tmod: std.ArrayList(u8) = .empty;
-        defer tmod.deinit(allocator);
-        tmod.appendSlice(allocator, "export default ") catch return null;
+        let tmod = OwnedBytes.init(allocator);
+        defer tmod.deinit();
+        tmod.appendSlice("export default ") catch return null;
         wptAppendJsStr(allocator, *tmod, utf8_buf.items) catch return null;
-        tmod.appendSlice(allocator, ";") catch return null;
-        let tbuf = allocator.alloc(u8, tmod.items.len + 1) catch return null;
-        defer allocator.free(tbuf);
+        tmod.appendSlice(";") catch return null;
+        let tbuf = unsafe { allocator.alloc(u8, tmod.items.len + 1) } catch return null;
+        defer unsafe { allocator.free(tbuf); }
         @memcpy(tbuf[0..tmod.items.len], tmod.items);
         tbuf[tmod.items.len] = 0;
         const tval = JS_Eval(raw_ctx, tbuf[0..tmod.items.len].ptr, tmod.items.len, module_name, 33);
@@ -7816,10 +7866,10 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
 
     let rw_code: ([]u8)? = wptRewriteImportSourceAlloc(allocator, code, raw_name);
     if (rc := rw_code) code = rc;
-    defer if (rc := rw_code) allocator.free(rc);
+    defer if (rc := rw_code) unsafe { allocator.free(rc); }
 
-    let zbuf = allocator.alloc(u8, code.len + 1) catch return null;
-    defer allocator.free(zbuf);
+    let zbuf = unsafe { allocator.alloc(u8, code.len + 1) } catch return null;
+    defer unsafe { allocator.free(zbuf); }
     @memcpy(zbuf[0..code.len], code);
     zbuf[code.len] = 0;
     const val = JS_Eval(raw_ctx, zbuf[0..code.len].ptr, code.len, module_name, 33);
@@ -7835,27 +7885,27 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
 }
 
 fn wptUrlDecodeAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    errdefer out.deinit();
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '%' && i + 2 < s.len) {
             const hi = std.fmt.charToDigit(s[i + 1], 16) catch null;
             const lo = std.fmt.charToDigit(s[i + 2], 16) catch null;
             if (hi != null && lo != null) {
-                out.append(alloc, (hi.? << 4) | lo.?)?;
+                out.appendByte((hi.? << 4) | lo.?)?;
                 i += 3;
                 continue;
             }
         } else if (s[i] == '+') {
-            out.append(alloc, ' ')?;
+            out.appendByte(' ')?;
             i += 1;
             continue;
         }
-        out.append(alloc, s[i])?;
+        out.appendByte(s[i])?;
         i += 1;
     }
-    return out.toOwnedSlice(alloc);
+    return out.toOwnedSlice();
 }
 
 fn wptQueryParamAlloc(alloc: std.mem.Allocator, query: []const u8, key: []const u8): ([]u8)? {
@@ -7866,7 +7916,7 @@ fn wptQueryParamAlloc(alloc: std.mem.Allocator, query: []const u8, key: []const 
                 return wptUrlDecodeAlloc(alloc, part[eq + 1 ..]) catch null;
             }
         } else if (std.mem.eql(u8, part, key)) {
-            return alloc.alloc(u8, 0) catch null;
+            return unsafe { alloc.alloc(u8, 0) } catch null;
         }
     }
     return null;
@@ -7918,13 +7968,13 @@ fn wptExtractJsonHeaderField(headers_json: []const u8, target_name: []const u8):
 
 fn wptExtractInnerJsonHeaderAlloc(alloc: std.mem.Allocator, headers_kv_json: []const u8, key: []const u8): ([]u8)? {
     if (headers_kv_json.len == 0) return null;
-    let wrapped = std.ArrayListUnmanaged(u8).empty;
-    defer wrapped.deinit(alloc);
-    wrapped.append(alloc, '{') catch return null;
-    wrapped.appendSlice(alloc, headers_kv_json) catch return null;
-    wrapped.append(alloc, '}') catch return null;
+    let wrapped = OwnedBytes.init(alloc);
+    defer wrapped.deinit();
+    wrapped.appendByte('{') catch return null;
+    wrapped.appendSlice(headers_kv_json) catch return null;
+    wrapped.appendByte('}') catch return null;
     if (val := wptExtractJsonHeaderField(wrapped.items, key)) {
-        return alloc.dupe(u8, val) catch null;
+        return unsafe { alloc.dupe(u8, val) } catch null;
     }
     return null;
 }
@@ -8043,7 +8093,7 @@ fn wptFreeDecodeResult(alloc: std.mem.Allocator, res: WptDecodeResult) {
     if (res.from_pack_alloc) {
         @free(res.data_mut.ptr);
     } else {
-        alloc.free(res.data_mut);
+        unsafe { alloc.free(res.data_mut); }
     }
 }
 
@@ -8058,8 +8108,8 @@ fn wptMakeHttpMetaJsonRaw(
     body_decode_err: bool,
 ): JSValue {
     const enc_len = std.base64.standard.Encoder.calcSize(body.len);
-    const b64_buf = alloc.alloc(u8, enc_len) catch return jsNull();
-    defer alloc.free(b64_buf);
+    const b64_buf = unsafe { alloc.alloc(u8, enc_len) } catch return jsNull();
+    defer unsafe { alloc.free(b64_buf); }
     const b64 = std.base64.standard.Encoder.encode(b64_buf, body);
 
     let url_esc_buf: [2048]u8 = undefined;
@@ -8067,20 +8117,20 @@ fn wptMakeHttpMetaJsonRaw(
     let st_esc_buf: [256]u8 = undefined;
     const esc_st = wptEscapeJsonString(status_text, &st_esc_buf);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     const prefix = std.fmt.allocPrint(
         alloc,
         "{{\"status\":{d},\"statusText\":\"{s}\",\"url\":\"{s}\",\"redirected\":false,\"headers\":{{{s}}},\"bodyBase64\":\"",
         .{ status, esc_st, esc_url, headers_kv_json },
     ) catch return jsNull();
-    defer alloc.free(prefix);
-    out.appendSlice(alloc, prefix) catch return jsNull();
-    out.appendSlice(alloc, b64) catch return jsNull();
+    defer unsafe { alloc.free(prefix); }
+    out.appendSlice(prefix) catch return jsNull();
+    out.appendSlice(b64) catch return jsNull();
     if (body_decode_err) {
-        out.appendSlice(alloc, "\",\"__capsurfBodyDecodeError\":true}") catch return jsNull();
+        out.appendSlice("\",\"__capsurfBodyDecodeError\":true}") catch return jsNull();
     } else {
-        out.appendSlice(alloc, "\"}") catch return jsNull();
+        out.appendSlice("\"}") catch return jsNull();
     }
     return JS_NewStringLen(raw_ctx, out.items.ptr, out.items.len);
 }
@@ -8096,7 +8146,7 @@ fn wptMakeHttpMetaJson(
 ): JSValue {
     if (body.len > 0) {
         if (ce_val := wptExtractInnerJsonHeaderAlloc(alloc, headers_kv_json, "content-encoding")) {
-            defer alloc.free(ce_val);
+            defer unsafe { alloc.free(ce_val); }
             let encs: [8][]const u8 = undefined;
             let enc_cnt: usize = 0;
             let cit = std.mem.splitScalar(u8, ce_val, ',');
@@ -8151,60 +8201,60 @@ fn wptMakeHttpMetaJson(
     return jsNull();
 }
 
-fn wptAppendJsonEscaped(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn wptAppendJsonEscaped(alloc: std.mem.Allocator, out: *OwnedBytes, s: []const u8) {
     const hex = "0123456789abcdef";
     for (c of s) {
         if (c == '"' || c == '\\') {
-            out.append(alloc, '\\') catch return;
-            out.append(alloc, c) catch return;
+            out.appendByte('\\') catch return;
+            out.appendByte(c) catch return;
         } else if (c == '\n') {
-            out.appendSlice(alloc, "\\n") catch return;
+            out.appendSlice("\\n") catch return;
         } else if (c == '\r') {
-            out.appendSlice(alloc, "\\r") catch return;
+            out.appendSlice("\\r") catch return;
         } else if (c == '\t') {
-            out.appendSlice(alloc, "\\t") catch return;
+            out.appendSlice("\\t") catch return;
         } else if (c < 0x20) {
-            out.appendSlice(alloc, "\\u00") catch return;
-            out.append(alloc, hex[(c >> 4) & 0x0f]) catch return;
-            out.append(alloc, hex[c & 0x0f]) catch return;
+            out.appendSlice("\\u00") catch return;
+            out.appendByte(hex[(c >> 4) & 0x0f]) catch return;
+            out.appendByte(hex[c & 0x0f]) catch return;
         } else {
-            out.append(alloc, c) catch return;
+            out.appendByte(c) catch return;
         }
     }
 }
 
-fn wptAppendJsonHdr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), key: []const u8, val: []const u8) {
-    if (out.items.len > 0) out.append(alloc, ',') catch return;
-    out.append(alloc, '"') catch return;
+fn wptAppendJsonHdr(alloc: std.mem.Allocator, out: *OwnedBytes, key: []const u8, val: []const u8) {
+    if (out.items.len > 0) out.appendByte(',') catch return;
+    out.appendByte('"') catch return;
     for (c of key) {
         const lc = std.ascii.toLower(c);
         if (lc == '"' || lc == '\\') {
-            out.append(alloc, '\\') catch return;
-            out.append(alloc, lc) catch return;
+            out.appendByte('\\') catch return;
+            out.appendByte(lc) catch return;
         } else {
-            out.append(alloc, lc) catch return;
+            out.appendByte(lc) catch return;
         }
     }
-    out.appendSlice(alloc, "\":\"") catch return;
+    out.appendSlice("\":\"") catch return;
     wptAppendJsonEscaped(alloc, out, val);
-    out.append(alloc, '"') catch return;
+    out.appendByte('"') catch return;
 }
 
 fn wptStashPutSimple(alloc: std.mem.Allocator, key: []const u8, val: []const u8) {
-    const v_dup = alloc.dupe(u8, val) catch return;
+    const v_dup = unsafe { alloc.dupe(u8, val) } catch return;
     let si: usize = 0;
     while (si < g_wpt_http_stash.items.len) : (si += 1) {
         if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
-            g_wpt_http_stash.items[si].origins.append(alloc, v_dup) catch alloc.free(v_dup);
+            g_wpt_http_stash.items[si].origins.append(alloc, v_dup) catch unsafe { alloc.free(v_dup) };
             return;
         }
     }
-    const k_dup = alloc.dupe(u8, key) catch {
-        alloc.free(v_dup);
+    const k_dup = unsafe { alloc.dupe(u8, key) } catch {
+        unsafe { alloc.free(v_dup); }
         return;
     };
-    let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
-    new_e.origins.append(alloc, v_dup) catch alloc.free(v_dup);
+    let new_e = WptHttpStashEntry{ key: k_dup, origins: WptTlsList<[]u8>{} };
+    new_e.origins.append(alloc, v_dup) catch unsafe { alloc.free(v_dup) };
     g_wpt_http_stash.append(alloc, new_e) catch {};
 }
 
@@ -8214,7 +8264,7 @@ fn wptStashCheckAndTake(alloc: std.mem.Allocator, key: []const u8, keep: bool): 
         if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
             const has_val = g_wpt_http_stash.items[si].origins.items.len > 0;
             if (has_val && !keep) {
-                for (ov of g_wpt_http_stash.items[si].origins.items) alloc.free(ov);
+                for (ov of g_wpt_http_stash.items[si].origins.items) unsafe { alloc.free(ov); }
                 g_wpt_http_stash.items[si].origins.clearRetainingCapacity();
             }
             return has_val;
@@ -8227,23 +8277,23 @@ fn wptStashSetStr(alloc: std.mem.Allocator, key: []const u8, val: []const u8) {
     let si: usize = 0;
     while (si < g_wpt_http_stash.items.len) : (si += 1) {
         if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
-            for (ov of g_wpt_http_stash.items[si].origins.items) alloc.free(ov);
+            for (ov of g_wpt_http_stash.items[si].origins.items) unsafe { alloc.free(ov); }
             g_wpt_http_stash.items[si].origins.clearRetainingCapacity();
             if (val.len > 0) {
-                const v_dup = alloc.dupe(u8, val) catch return;
-                g_wpt_http_stash.items[si].origins.append(alloc, v_dup) catch alloc.free(v_dup);
+                const v_dup = unsafe { alloc.dupe(u8, val) } catch return;
+                g_wpt_http_stash.items[si].origins.append(alloc, v_dup) catch unsafe { alloc.free(v_dup) };
             }
             return;
         }
     }
     if (val.len == 0) return;
-    const k_dup = alloc.dupe(u8, key) catch return;
-    const v_dup = alloc.dupe(u8, val) catch {
-        alloc.free(k_dup);
+    const k_dup = unsafe { alloc.dupe(u8, key) } catch return;
+    const v_dup = unsafe { alloc.dupe(u8, val) } catch {
+        unsafe { alloc.free(k_dup); }
         return;
     };
-    let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
-    new_e.origins.append(alloc, v_dup) catch alloc.free(v_dup);
+    let new_e = WptHttpStashEntry{ key: k_dup, origins: WptTlsList<[]u8>{} };
+    new_e.origins.append(alloc, v_dup) catch unsafe { alloc.free(v_dup) };
     g_wpt_http_stash.append(alloc, new_e) catch {};
 }
 
@@ -8252,8 +8302,8 @@ fn wptStashTakeStr(alloc: std.mem.Allocator, key: []const u8): ([]u8)? {
     while (si < g_wpt_http_stash.items.len) : (si += 1) {
         if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
             if (g_wpt_http_stash.items[si].origins.items.len == 0) return null;
-            const res = alloc.dupe(u8, g_wpt_http_stash.items[si].origins.items[0]) catch null;
-            for (ov of g_wpt_http_stash.items[si].origins.items) alloc.free(ov);
+            const res = unsafe { alloc.dupe(u8, g_wpt_http_stash.items[si].origins.items[0]) } catch null;
+            for (ov of g_wpt_http_stash.items[si].origins.items) unsafe { alloc.free(ov); }
             g_wpt_http_stash.items[si].origins.clearRetainingCapacity();
             return res;
         }
@@ -8320,7 +8370,7 @@ fn wptExtractFormFieldAlloc(alloc: std.mem.Allocator, body: []const u8, name: []
                 } else if (end2 := std.mem.indexOf(u8, rest, "\n--")) {
                     val_end = end2;
                 }
-                return alloc.dupe(u8, rest[0..val_end]) catch null;
+                return unsafe { alloc.dupe(u8, rest[0..val_end]) } catch null;
             }
         }
     }
@@ -8355,13 +8405,8 @@ fn wptParseAsisResponse(
         pos = if (first_nl < content.len) first_nl + 1 else content.len;
     }
 
-    let names = std.ArrayListUnmanaged([]const u8).empty;
-    defer names.deinit(alloc);
-    let vals = std.ArrayListUnmanaged(std.ArrayListUnmanaged(u8)).empty;
-    defer {
-        for (*vb of vals.items) vb.deinit(alloc);
-        vals.deinit(alloc);
-    }
+    let names = ManagedVec<[]const u8>.init(alloc);
+    let vals = ManagedVec<OwnedBytes>.init(alloc);
 
     while (pos < content.len) {
         const nl_rel = std.mem.indexOfScalar(u8, content[pos..], '\n');
@@ -8381,19 +8426,19 @@ fn wptParseAsisResponse(
                 }
             }
             if (fi := found_idx) {
-                vals.items[fi].appendSlice(alloc, ", ") catch {};
-                vals.items[fi].appendSlice(alloc, h_val) catch {};
+                vals.items[fi].appendSlice(", ") catch {};
+                vals.items[fi].appendSlice(h_val) catch {};
             } else {
-                names.append(alloc, h_name) catch {};
-                let vb = std.ArrayListUnmanaged(u8).empty;
-                vb.appendSlice(alloc, h_val) catch {};
-                vals.append(alloc, vb) catch {};
+                names.push(h_name) catch {};
+                let vb = OwnedBytes.init(alloc);
+                vb.appendSlice(h_val) catch {};
+                vals.push(move vb) catch {};
             }
         }
     }
 
-    let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-    defer hdr_buf.deinit(alloc);
+    let hdr_buf = OwnedBytes.init(alloc);
+    defer hdr_buf.deinit();
     let hi2: usize = 0;
     while (hi2 < names.items.len) : (hi2 += 1) {
         wptAppendJsonHdrBytes(alloc, &hdr_buf, names.items[hi2], vals.items[hi2].items);
@@ -8402,39 +8447,39 @@ fn wptParseAsisResponse(
     return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_buf.items, body);
 }
 
-fn wptAppendJsonHdrBytes(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), key: []const u8, val: []const u8) {
+fn wptAppendJsonHdrBytes(alloc: std.mem.Allocator, out: *OwnedBytes, key: []const u8, val: []const u8) {
     const hex = "0123456789abcdef";
-    if (out.items.len > 0) out.append(alloc, ',') catch return;
-    out.append(alloc, '"') catch return;
+    if (out.items.len > 0) out.appendByte(',') catch return;
+    out.appendByte('"') catch return;
     for (c of key) {
         const lc = std.ascii.toLower(c);
         if (lc == '"' || lc == '\\') {
-            out.append(alloc, '\\') catch return;
-            out.append(alloc, lc) catch return;
+            out.appendByte('\\') catch return;
+            out.appendByte(lc) catch return;
         } else {
-            out.append(alloc, lc) catch return;
+            out.appendByte(lc) catch return;
         }
     }
-    out.appendSlice(alloc, "\":\"") catch return;
+    out.appendSlice("\":\"") catch return;
     for (c of val) {
         if (c == '"' || c == '\\') {
-            out.append(alloc, '\\') catch return;
-            out.append(alloc, c) catch return;
+            out.appendByte('\\') catch return;
+            out.appendByte(c) catch return;
         } else if (c == '\n') {
-            out.appendSlice(alloc, "\\n") catch return;
+            out.appendSlice("\\n") catch return;
         } else if (c == '\r') {
-            out.appendSlice(alloc, "\\r") catch return;
+            out.appendSlice("\\r") catch return;
         } else if (c == '\t') {
-            out.appendSlice(alloc, "\\t") catch return;
+            out.appendSlice("\\t") catch return;
         } else if (c < 0x20 || c >= 0x80) {
-            out.appendSlice(alloc, "\\u00") catch return;
-            out.append(alloc, hex[(c >> 4) & 0x0f]) catch return;
-            out.append(alloc, hex[c & 0x0f]) catch return;
+            out.appendSlice("\\u00") catch return;
+            out.appendByte(hex[(c >> 4) & 0x0f]) catch return;
+            out.appendByte(hex[c & 0x0f]) catch return;
         } else {
-            out.append(alloc, c) catch return;
+            out.appendByte(c) catch return;
         }
     }
-    out.append(alloc, '"') catch return;
+    out.appendByte('"') catch return;
 }
 
 fn wptFormatHttpDate(epoch_sec: i64, out_buf: *[64]u8): []const u8 {
@@ -8473,7 +8518,7 @@ fn wptJsValToAllocStr(raw_ctx: *JSContext, alloc: std.mem.Allocator, val: JSValu
     if (ptr == null) return null;
     defer JS_FreeCString(raw_ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn wptHandleHttpCachePy(
@@ -8485,13 +8530,13 @@ fn wptHandleHttpCachePy(
     headers_json: []const u8,
 ): JSValue {
     const dispatch_opt = wptQueryParamAlloc(alloc, query, "dispatch");
-    defer if (d := dispatch_opt) alloc.free(d);
+    defer if (d := dispatch_opt) unsafe { alloc.free(d); }
     const uuid_opt = wptQueryParamAlloc(alloc, query, "uuid");
-    defer if (u := uuid_opt) alloc.free(u);
+    defer if (u := uuid_opt) unsafe { alloc.free(u); }
 
     if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
-        let pf_hdrs = std.ArrayListUnmanaged(u8).empty;
-        defer pf_hdrs.deinit(alloc);
+        let pf_hdrs = OwnedBytes.init(alloc);
+        defer pf_hdrs.deinit();
         const orig = wptExtractJsonHeaderField(headers_json, "origin") ?? "*";
         const acrh = wptExtractJsonHeaderField(headers_json, "access-control-request-headers") ?? "*";
         wptAppendJsonHdr(alloc, &pf_hdrs, "access-control-allow-credentials", "true");
@@ -8507,14 +8552,14 @@ fn wptHandleHttpCachePy(
     }
     const uuid = uuid_opt.?;
 
-    let state_key_buf = std.ArrayListUnmanaged(u8).empty;
-    defer state_key_buf.deinit(alloc);
-    state_key_buf.appendSlice(alloc, "hc_state:") catch return jsNull();
-    state_key_buf.appendSlice(alloc, uuid) catch return jsNull();
+    let state_key_buf = OwnedBytes.init(alloc);
+    defer state_key_buf.deinit();
+    state_key_buf.appendSlice("hc_state:") catch return jsNull();
+    state_key_buf.appendSlice(uuid) catch return jsNull();
 
     if (dispatch_opt != null && std.mem.eql(u8, dispatch_opt.?, "state")) {
-        let json_arr = std.ArrayListUnmanaged(u8).empty;
-        defer json_arr.deinit(alloc);
+        let json_arr = OwnedBytes.init(alloc);
+        defer json_arr.deinit();
         let found_idx: usize? = null;
         let si: usize = 0;
         while (si < g_wpt_http_stash.items.len) : (si += 1) {
@@ -8525,18 +8570,18 @@ fn wptHandleHttpCachePy(
         }
         if (fi := found_idx) {
             let entry = g_wpt_http_stash.orderedRemove(fi);
-            json_arr.append(alloc, '[') catch {};
+            json_arr.appendByte('[') catch {};
             let oi: usize = 0;
             while (oi < entry.origins.items.len) : (oi += 1) {
-                if (oi > 0) json_arr.append(alloc, ',') catch {};
-                json_arr.appendSlice(alloc, entry.origins.items[oi]) catch {};
-                alloc.free(entry.origins.items[oi]);
+                if (oi > 0) json_arr.appendByte(',') catch {};
+                json_arr.appendSlice(entry.origins.items[oi]) catch {};
+                unsafe { alloc.free(entry.origins.items[oi]); }
             }
-            json_arr.append(alloc, ']') catch {};
+            json_arr.appendByte(']') catch {};
             entry.origins.deinit(alloc);
-            alloc.free(entry.key);
+            unsafe { alloc.free(entry.key); }
         } else {
-            json_arr.appendSlice(alloc, "null") catch {};
+            json_arr.appendSlice("null") catch {};
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\",\"access-control-allow-origin\":\"*\"", json_arr.items);
     }
@@ -8553,8 +8598,8 @@ fn wptHandleHttpCachePy(
     const dec_len = std.base64.standard.Decoder.calcSizeForSlice(tr_b64) catch {
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
     };
-    let dec_buf = alloc.alloc(u8, dec_len + 1) catch return jsNull();
-    defer alloc.free(dec_buf);
+    let dec_buf = unsafe { alloc.alloc(u8, dec_len + 1) } catch return jsNull();
+    defer unsafe { alloc.free(dec_buf); }
     * = std.base64.standard.Decoder.decode(dec_buf[0..dec_len], tr_b64) catch {
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-credentials\":\"true\"", "No or bad Test-Requests request header");
     };
@@ -8586,19 +8631,19 @@ fn wptHandleHttpCachePy(
     }
 
     const now_sec: i64 = @divFloor(getHostMilliTimestamp(), 1000);
-    let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-    defer hdr_buf.deinit(alloc);
+    let hdr_buf = OwnedBytes.init(alloc);
+    defer hdr_buf.deinit();
     wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
 
     let has_acao = false;
     let has_ct = false;
     let noted_etag: []u8 = "";
-    defer if (noted_etag.len > 0) alloc.free(noted_etag);
+    defer if (noted_etag.len > 0) unsafe { alloc.free(noted_etag); }
     let noted_lm: []u8 = "";
-    defer if (noted_lm.len > 0) alloc.free(noted_lm);
+    defer if (noted_lm.len > 0) unsafe { alloc.free(noted_lm); }
 
-    let noted_buf = std.ArrayListUnmanaged(u8).empty;
-    defer noted_buf.deinit(alloc);
+    let noted_buf = OwnedBytes.init(alloc);
+    defer noted_buf.deinit();
 
     const rh_arr = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_headers") };
     defer JS_FreeValue(raw_ctx, rh_arr);
@@ -8619,10 +8664,10 @@ fn wptHandleHttpCachePy(
             const k_opt = wptJsValToAllocStr(raw_ctx, alloc, k_v);
             if (k_opt == null) continue;
             const k_str = k_opt.?;
-            defer alloc.free(k_str);
+            defer unsafe { alloc.free(k_str); }
 
             let v_owned: []const u8 = "";
-            defer if (v_owned.len > 0) alloc.free(v_owned);
+            defer if (v_owned.len > 0) unsafe { alloc.free(v_owned); }
 
             const is_date_hdr = std.ascii.eqlIgnoreCase(k_str, "date") ||
                 std.ascii.eqlIgnoreCase(k_str, "expires") ||
@@ -8636,19 +8681,19 @@ fn wptHandleHttpCachePy(
                 const delta_i: i64 = @as(i64, @intFromFloat(delta_f));
                 let dbuf: [64]u8 = undefined;
                 const ds = wptFormatHttpDate(now_sec + delta_i, &dbuf);
-                v_owned = alloc.dupe(u8, ds) catch "";
+                v_owned = unsafe { alloc.dupe(u8, ds) } catch "";
             } else {
                 const raw_v = wptJsValToAllocStr(raw_ctx, alloc, v_v) ?? "";
                 if (is_loc_hdr) {
                     if (raw_v.len > 0) {
-                        let lb = std.ArrayListUnmanaged(u8).empty;
-                        lb.appendSlice(alloc, raw_url) catch {};
-                        lb.appendSlice(alloc, "&target=") catch {};
-                        lb.appendSlice(alloc, raw_v) catch {};
-                        v_owned = lb.toOwnedSlice(alloc) catch "";
-                        alloc.free(raw_v);
+                        let lb = OwnedBytes.init(alloc);
+                        lb.appendSlice(raw_url) catch {};
+                        lb.appendSlice("&target=") catch {};
+                        lb.appendSlice(raw_v) catch {};
+                        v_owned = lb.toOwnedSlice() catch "";
+                        unsafe { alloc.free(raw_v); }
                     } else {
-                        v_owned = alloc.dupe(u8, raw_url) catch "";
+                        v_owned = unsafe { alloc.dupe(u8, raw_url) } catch "";
                     }
                 } else {
                     v_owned = raw_v;
@@ -8663,12 +8708,12 @@ fn wptHandleHttpCachePy(
                 has_ct = true;
                 wptAppendJsonHdr(alloc, &noted_buf, "content-type", v_owned);
             } else if (std.ascii.eqlIgnoreCase(k_str, "etag")) {
-                if (noted_etag.len > 0) alloc.free(noted_etag);
-                noted_etag = alloc.dupe(u8, v_owned) catch "";
+                if (noted_etag.len > 0) unsafe { alloc.free(noted_etag); }
+                noted_etag = unsafe { alloc.dupe(u8, v_owned) } catch "";
                 wptAppendJsonHdr(alloc, &noted_buf, "etag", v_owned);
             } else if (std.ascii.eqlIgnoreCase(k_str, "last-modified")) {
-                if (noted_lm.len > 0) alloc.free(noted_lm);
-                noted_lm = alloc.dupe(u8, v_owned) catch "";
+                if (noted_lm.len > 0) unsafe { alloc.free(noted_lm); }
+                noted_lm = unsafe { alloc.dupe(u8, v_owned) } catch "";
                 wptAppendJsonHdr(alloc, &noted_buf, "last-modified", v_owned);
             }
         }
@@ -8677,51 +8722,51 @@ fn wptHandleHttpCachePy(
     // Store first request's etag and last-modified for validation checks
     if (existing_len == 0) {
         if (noted_etag.len > 0) {
-            let ek = std.ArrayListUnmanaged(u8).empty;
-            defer ek.deinit(alloc);
-            ek.appendSlice(alloc, "hc_ref_etag:") catch {};
-            ek.appendSlice(alloc, uuid) catch {};
+            let ek = OwnedBytes.init(alloc);
+            defer ek.deinit();
+            ek.appendSlice("hc_ref_etag:") catch {};
+            ek.appendSlice(uuid) catch {};
             wptStashSetStr(alloc, ek.items, noted_etag);
         }
         if (noted_lm.len > 0) {
-            let lk = std.ArrayListUnmanaged(u8).empty;
-            defer lk.deinit(alloc);
-            lk.appendSlice(alloc, "hc_ref_lm:") catch {};
-            lk.appendSlice(alloc, uuid) catch {};
+            let lk = OwnedBytes.init(alloc);
+            defer lk.deinit();
+            lk.appendSlice("hc_ref_lm:") catch {};
+            lk.appendSlice(uuid) catch {};
             wptStashSetStr(alloc, lk.items, noted_lm);
         }
     }
 
     // Record server state entry JSON
-    let st_json = std.ArrayListUnmanaged(u8).empty;
-    defer st_json.deinit(alloc);
+    let st_json = OwnedBytes.init(alloc);
+    defer st_json.deinit();
     let now_nbuf: [32]u8 = undefined;
     const now_s = std.fmt.bufPrint(&now_nbuf, "{d}", .{now_sec}) catch "0";
-    st_json.appendSlice(alloc, "{\"now\":") catch {};
-    st_json.appendSlice(alloc, now_s) catch {};
-    st_json.appendSlice(alloc, ",\"request_method\":\"") catch {};
+    st_json.appendSlice("{\"now\":") catch {};
+    st_json.appendSlice(now_s) catch {};
+    st_json.appendSlice(",\"request_method\":\"") catch {};
     wptAppendJsonEscaped(alloc, &st_json, req_method_s);
-    st_json.appendSlice(alloc, "\",\"request_headers\":") catch {};
+    st_json.appendSlice("\",\"request_headers\":") catch {};
     const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
     if (trimmed_hj.len >= 2 && trimmed_hj[0] == '{') {
-        st_json.appendSlice(alloc, trimmed_hj) catch {};
+        st_json.appendSlice(trimmed_hj) catch {};
     } else {
-        st_json.appendSlice(alloc, "{}") catch {};
+        st_json.appendSlice("{}") catch {};
     }
-    st_json.appendSlice(alloc, ",\"response_headers\":{") catch {};
-    st_json.appendSlice(alloc, noted_buf.items) catch {};
-    st_json.appendSlice(alloc, "}}") catch {};
+    st_json.appendSlice(",\"response_headers\":{") catch {};
+    st_json.appendSlice(noted_buf.items) catch {};
+    st_json.appendSlice("}}") catch {};
 
-    const st_dup = alloc.dupe(u8, st_json.items) catch return jsNull();
+    const st_dup = unsafe { alloc.dupe(u8, st_json.items) } catch return jsNull();
     if (fi := stash_idx) {
-        g_wpt_http_stash.items[fi].origins.append(alloc, st_dup) catch alloc.free(st_dup);
+        g_wpt_http_stash.items[fi].origins.append(alloc, st_dup) catch unsafe { alloc.free(st_dup) };
     } else {
-        const k_dup = alloc.dupe(u8, state_key_buf.items) catch {
-            alloc.free(st_dup);
+        const k_dup = unsafe { alloc.dupe(u8, state_key_buf.items) } catch {
+            unsafe { alloc.free(st_dup); }
             return jsNull();
         };
-        let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
-        new_e.origins.append(alloc, st_dup) catch alloc.free(st_dup);
+        let new_e = WptHttpStashEntry{ key: k_dup, origins: WptTlsList<[]u8>{} };
+        new_e.origins.append(alloc, st_dup) catch unsafe { alloc.free(st_dup) };
         g_wpt_http_stash.append(alloc, new_e) catch {};
     }
 
@@ -8733,8 +8778,8 @@ fn wptHandleHttpCachePy(
 
     // Status code and phrase
     let code: u16 = 200;
-    let phrase_owned: []u8 = alloc.dupe(u8, "OK") catch "";
-    defer if (phrase_owned.len > 0) alloc.free(phrase_owned);
+    let phrase_owned: []u8 = unsafe { alloc.dupe(u8, "OK") } catch "";
+    defer if (phrase_owned.len > 0) unsafe { alloc.free(phrase_owned); }
     const rs_arr = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_status") };
     defer JS_FreeValue(raw_ctx, rs_arr);
     if (JS_IsArray(rs_arr)) {
@@ -8746,7 +8791,7 @@ fn wptHandleHttpCachePy(
         const p_v = JS_GetPropertyUint32(raw_ctx, rs_arr, 1);
         defer JS_FreeValue(raw_ctx, p_v);
         if (p_s := wptJsValToAllocStr(raw_ctx, alloc, p_v)) {
-            if (phrase_owned.len > 0) alloc.free(phrase_owned);
+            if (phrase_owned.len > 0) unsafe { alloc.free(phrase_owned); }
             phrase_owned = p_s;
         }
     }
@@ -8755,38 +8800,38 @@ fn wptHandleHttpCachePy(
     const et_v = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "expected_type") };
     defer JS_FreeValue(raw_ctx, et_v);
     if (et_s := wptJsValToAllocStr(raw_ctx, alloc, et_v)) {
-        defer alloc.free(et_s);
+        defer unsafe { alloc.free(et_s); }
         if (std.mem.endsWith(u8, et_s, "validated")) {
-            let lk = std.ArrayListUnmanaged(u8).empty;
-            defer lk.deinit(alloc);
-            lk.appendSlice(alloc, "hc_ref_lm:") catch {};
-            lk.appendSlice(alloc, uuid) catch {};
+            let lk = OwnedBytes.init(alloc);
+            defer lk.deinit();
+            lk.appendSlice("hc_ref_lm:") catch {};
+            lk.appendSlice(uuid) catch {};
             if (ref_lm := wptStashPeekStr(lk.items)) {
                 if (ims := wptExtractJsonHeaderField(headers_json, "if-modified-since")) {
                     if (std.mem.eql(u8, ims, ref_lm)) {
                         code = 304;
-                        if (phrase_owned.len > 0) alloc.free(phrase_owned);
-                        phrase_owned = alloc.dupe(u8, "Not Modified") catch "";
+                        if (phrase_owned.len > 0) unsafe { alloc.free(phrase_owned); }
+                        phrase_owned = unsafe { alloc.dupe(u8, "Not Modified") } catch "";
                     }
                 }
             }
-            let ek = std.ArrayListUnmanaged(u8).empty;
-            defer ek.deinit(alloc);
-            ek.appendSlice(alloc, "hc_ref_etag:") catch {};
-            ek.appendSlice(alloc, uuid) catch {};
+            let ek = OwnedBytes.init(alloc);
+            defer ek.deinit();
+            ek.appendSlice("hc_ref_etag:") catch {};
+            ek.appendSlice(uuid) catch {};
             if (ref_etag := wptStashPeekStr(ek.items)) {
                 if (inm := wptExtractJsonHeaderField(headers_json, "if-none-match")) {
                     if (std.mem.eql(u8, inm, ref_etag)) {
                         code = 304;
-                        if (phrase_owned.len > 0) alloc.free(phrase_owned);
-                        phrase_owned = alloc.dupe(u8, "Not Modified") catch "";
+                        if (phrase_owned.len > 0) unsafe { alloc.free(phrase_owned); }
+                        phrase_owned = unsafe { alloc.dupe(u8, "Not Modified") } catch "";
                     }
                 }
             }
             if (code != 304) {
                 code = 999;
-                if (phrase_owned.len > 0) alloc.free(phrase_owned);
-                phrase_owned = alloc.dupe(u8, "304 Not Generated") catch "";
+                if (phrase_owned.len > 0) unsafe { alloc.free(phrase_owned); }
+                phrase_owned = unsafe { alloc.dupe(u8, "304 Not Generated") } catch "";
             }
         }
     }
@@ -8797,7 +8842,7 @@ fn wptHandleHttpCachePy(
     const rb_v = unsafe { JS_GetPropertyStr(raw_ctx, cfg_val, "response_body") };
     defer JS_FreeValue(raw_ctx, rb_v);
     if (rb_s := wptJsValToAllocStr(raw_ctx, alloc, rb_v)) {
-        defer alloc.free(rb_s);
+        defer unsafe { alloc.free(rb_s); }
         return wptMakeHttpMetaJson(raw_ctx, alloc, code, phrase_owned, raw_url, hdr_buf.items, rb_s);
     }
     return wptMakeHttpMetaJson(raw_ctx, alloc, code, phrase_owned, raw_url, hdr_buf.items, uuid);
@@ -8831,8 +8876,8 @@ fn wptDispatchRawHttpRequest(
     const script_mock = wptHandleScriptModulePy(alloc, path_no_q, query);
     if (script_mock.handled) {
         if (script_mock.network_error) return jsNull();
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         if (script_mock.ct_len > 0) {
@@ -8852,11 +8897,11 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "not ready");
         }
         const uuid_val = uuid_opt.?;
-        defer alloc.free(uuid_val);
-        let key_buf = std.ArrayListUnmanaged(u8).empty;
-        defer key_buf.deinit(alloc);
-        key_buf.appendSlice(alloc, "dispatcher:") catch {};
-        key_buf.appendSlice(alloc, uuid_val) catch {};
+        defer unsafe { alloc.free(uuid_val); }
+        let key_buf = OwnedBytes.init(alloc);
+        defer key_buf.deinit();
+        key_buf.appendSlice("dispatcher:") catch {};
+        key_buf.appendSlice(uuid_val) catch {};
         if (wptHasQueryFlag(query, "show-headers")) {
             const h_payload = if (headers_json.len > 0) headers_json else "{}";
             wptStashPutSimple(alloc, key_buf.items, h_payload);
@@ -8867,60 +8912,60 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "done");
         }
         const popped = wptStashPopStr(alloc, key_buf.items);
-        defer if (p := popped) alloc.free(p);
+        defer if (p := popped) unsafe { alloc.free(p); }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, popped ?? "not ready");
     }
 
     // /html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py
     if (std.mem.endsWith(u8, path_no_q, "/remote-context-helper/resources/executor-window.py")) {
         const uuid_opt = wptQueryParamAlloc(alloc, query, "uuid");
-        defer if (u := uuid_opt) alloc.free(u);
+        defer if (u := uuid_opt) unsafe { alloc.free(u); }
         const uuid_s = uuid_opt ?? "";
         const start_on_opt = wptQueryParamAlloc(alloc, query, "startOn");
-        defer if (so := start_on_opt) alloc.free(so);
+        defer if (so := start_on_opt) unsafe { alloc.free(so); }
         let status_code: u16 = 200;
         if (st_opt := wptQueryParamAlloc(alloc, query, "status")) {
-            defer alloc.free(st_opt);
+            defer unsafe { alloc.free(st_opt); }
             status_code = std.fmt.parseInt(u16, st_opt, 10) catch 200;
         }
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         let has_ct = false;
         let has_acao = false;
         wptApplyPipeHeaderQuery(alloc, query, *hdr_buf, *has_ct, *has_acao, *status_code);
         if (!has_ct) wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/html");
         if (!has_acao) wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
 
-        let html_buf = std.ArrayListUnmanaged(u8).empty;
-        defer html_buf.deinit(alloc);
-        html_buf.appendSlice(alloc, "<!DOCTYPE HTML>\n<base href=\"") catch {};
-        html_buf.appendSlice(alloc, raw_url) catch {};
-        html_buf.appendSlice(alloc, "\">\n<script src=\"/common/dispatcher/dispatcher.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-common.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.js\"></script>\n") catch {};
+        let html_buf = OwnedBytes.init(alloc);
+        defer html_buf.deinit();
+        html_buf.appendSlice("<!DOCTYPE HTML>\n<base href=\"") catch {};
+        html_buf.appendSlice(raw_url) catch {};
+        html_buf.appendSlice("\">\n<script src=\"/common/dispatcher/dispatcher.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-common.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.js\"></script>\n") catch {};
         let qit = std.mem.splitScalar(u8, query, '&');
         while (kv := qit.next()) {
             if (eq := std.mem.indexOfScalar(u8, kv, '=')) {
                 if (std.mem.eql(u8, kv[0..eq], "script")) {
                     const dec_s = wptUrlDecodeAlloc(alloc, kv[eq + 1 ..]) catch null;
                     if (s_val := dec_s) {
-                        defer alloc.free(s_val);
-                        html_buf.appendSlice(alloc, "<script src='") catch {};
-                        html_buf.appendSlice(alloc, s_val) catch {};
-                        html_buf.appendSlice(alloc, "'></script>\n") catch {};
+                        defer unsafe { alloc.free(s_val); }
+                        html_buf.appendSlice("<script src='") catch {};
+                        html_buf.appendSlice(s_val) catch {};
+                        html_buf.appendSlice("'></script>\n") catch {};
                     }
                 }
             }
         }
-        html_buf.appendSlice(alloc, "<body>\n<script>\nwindow.__requestHeaders = new Headers();\nrequestExecutor(\"") catch {};
-        html_buf.appendSlice(alloc, uuid_s) catch {};
-        html_buf.appendSlice(alloc, "\", ") catch {};
+        html_buf.appendSlice("<body>\n<script>\nwindow.__requestHeaders = new Headers();\nrequestExecutor(\"") catch {};
+        html_buf.appendSlice(uuid_s) catch {};
+        html_buf.appendSlice("\", ") catch {};
         if (so := start_on_opt) {
-            html_buf.append(alloc, '\'') catch {};
-            html_buf.appendSlice(alloc, so) catch {};
-            html_buf.append(alloc, '\'') catch {};
+            html_buf.appendByte('\'') catch {};
+            html_buf.appendSlice(so) catch {};
+            html_buf.appendByte('\'') catch {};
         } else {
-            html_buf.appendSlice(alloc, "null") catch {};
+            html_buf.appendSlice("null") catch {};
         }
-        html_buf.appendSlice(alloc, ");\n</script>\n") catch {};
+        html_buf.appendSlice(");\n</script>\n") catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, "OK", raw_url, hdr_buf.items, html_buf.items);
     }
 
@@ -8932,11 +8977,11 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdrs, "TOKEN_NOT_SET");
         }
         const tok = tok_opt.?;
-        defer alloc.free(tok);
-        let key_buf = std.ArrayListUnmanaged(u8).empty;
-        defer key_buf.deinit(alloc);
-        key_buf.appendSlice(alloc, "dl_stash:") catch {};
-        key_buf.appendSlice(alloc, tok) catch {};
+        defer unsafe { alloc.free(tok); }
+        let key_buf = OwnedBytes.init(alloc);
+        defer key_buf.deinit();
+        key_buf.appendSlice("dl_stash:") catch {};
+        key_buf.appendSlice(tok) catch {};
         if (wptHasQueryFlag(query, "verify-token")) {
             const ok = wptStashCheckAndTake(alloc, key_buf.items, false);
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdrs, if (ok) "TOKEN_SET" else "TOKEN_NOT_SET");
@@ -8954,13 +8999,13 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", "");
         }
         const id_key = id_opt.?;
-        defer alloc.free(id_key);
+        defer unsafe { alloc.free(id_key); }
         if (std.ascii.eqlIgnoreCase(req_method_s, "POST")) {
             wptStashSetStr(alloc, id_key, req_body_s);
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", "");
         }
         const taken = wptStashTakeStr(alloc, id_key);
-        defer if (t := taken) alloc.free(t);
+        defer if (t := taken) unsafe { alloc.free(t); }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", taken ?? "");
     }
 
@@ -8986,35 +9031,35 @@ fn wptDispatchRawHttpRequest(
         const stash_opt = wptQueryParamAlloc(alloc, query, "stash");
         if (stash_opt == null) return jsNull();
         const stash_key = stash_opt.?;
-        defer alloc.free(stash_key);
+        defer unsafe { alloc.free(stash_key); }
 
         if (wptHasQueryFlag(query, "dump")) {
-            let json_buf = std.ArrayListUnmanaged(u8).empty;
-            defer json_buf.deinit(alloc);
+            let json_buf = OwnedBytes.init(alloc);
+            defer json_buf.deinit();
             let found = false;
             for (entry of g_wpt_http_stash.items) {
                 if (std.mem.eql(u8, entry.key, stash_key)) {
                     found = true;
-                    json_buf.append(alloc, '[') catch {};
+                    json_buf.appendByte('[') catch {};
                     let oi: usize = 0;
                     while (oi < entry.origins.items.len) : (oi += 1) {
-                        if (oi > 0) json_buf.append(alloc, ',') catch {};
+                        if (oi > 0) json_buf.appendByte(',') catch {};
                         let esc_buf: [512]u8 = undefined;
                         const esc_o = wptEscapeJsonString(entry.origins.items[oi], &esc_buf);
-                        json_buf.append(alloc, '"') catch {};
-                        json_buf.appendSlice(alloc, esc_o) catch {};
-                        json_buf.append(alloc, '"') catch {};
+                        json_buf.appendByte('"') catch {};
+                        json_buf.appendSlice(esc_o) catch {};
+                        json_buf.appendByte('"') catch {};
                     }
-                    json_buf.append(alloc, ']') catch {};
+                    json_buf.appendByte(']') catch {};
                     break;
                 }
             }
-            if (!found) json_buf.appendSlice(alloc, "null") catch {};
+            if (!found) json_buf.appendSlice("null") catch {};
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", json_buf.items);
         }
 
         const origin_hdr = wptExtractJsonHeaderField(headers_json, "origin") ?? "no Origin header";
-        const orig_dup = alloc.dupe(u8, origin_hdr) catch return jsNull();
+        const orig_dup = unsafe { alloc.dupe(u8, origin_hdr) } catch return jsNull();
         let found_idx: usize? = null;
         let si: usize = 0;
         while (si < g_wpt_http_stash.items.len) : (si += 1) {
@@ -9024,24 +9069,24 @@ fn wptDispatchRawHttpRequest(
             }
         }
         if (fi := found_idx) {
-            g_wpt_http_stash.items[fi].origins.append(alloc, orig_dup) catch alloc.free(orig_dup);
+            g_wpt_http_stash.items[fi].origins.append(alloc, orig_dup) catch unsafe { alloc.free(orig_dup) };
         } else {
-            const k_dup = alloc.dupe(u8, stash_key) catch {
-                alloc.free(orig_dup);
+            const k_dup = unsafe { alloc.dupe(u8, stash_key) } catch {
+                unsafe { alloc.free(orig_dup); }
                 return jsNull();
             };
-            let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
+            let new_e = WptHttpStashEntry{ key: k_dup, origins: WptTlsList<[]u8>{} };
             new_e.origins.append(alloc, orig_dup) catch {};
             g_wpt_http_stash.append(alloc, new_e) catch {};
         }
 
         if (loc := wptQueryParamAlloc(alloc, query, "location")) {
-            defer alloc.free(loc);
-            let loc_buf = std.ArrayListUnmanaged(u8).empty;
-            defer loc_buf.deinit(alloc);
-            loc_buf.appendSlice(alloc, loc) catch {};
+            defer unsafe { alloc.free(loc); }
+            let loc_buf = OwnedBytes.init(alloc);
+            defer loc_buf.deinit();
+            loc_buf.appendSlice(loc) catch {};
             if (wptHasQueryFlag(query, "dummyJS")) {
-                loc_buf.appendSlice(alloc, "&dummyJS") catch {};
+                loc_buf.appendSlice("&dummyJS") catch {};
             }
             let loc_esc_buf: [2048]u8 = undefined;
             const esc_loc = wptEscapeJsonString(loc_buf.items, &loc_esc_buf);
@@ -9060,7 +9105,7 @@ fn wptDispatchRawHttpRequest(
         let hdr_buf: [512]u8 = undefined;
         let hdr_json: []const u8 = "\"content-type\":\"text/html\"";
         if (rp := wptQueryParamAlloc(alloc, query, "referrerPolicy")) {
-            defer alloc.free(rp);
+            defer unsafe { alloc.free(rp); }
             let rp_esc_buf: [256]u8 = undefined;
             const esc_rp = wptEscapeJsonString(rp, &rp_esc_buf);
             hdr_json = std.fmt.bufPrint(&hdr_buf, "\"content-type\":\"text/html\",\"referrer-policy\":\"{s}\"", .{esc_rp}) catch hdr_json;
@@ -9070,11 +9115,11 @@ fn wptDispatchRawHttpRequest(
 
     if (std.mem.endsWith(u8, path_no_q, "/common/redirect.py")) {
         if (loc := wptQueryParamAlloc(alloc, query, "location")) {
-            defer alloc.free(loc);
+            defer unsafe { alloc.free(loc); }
             let status_code: u16 = 302;
             let status_text: []const u8 = "Found";
             if (st_str := wptQueryParamAlloc(alloc, query, "status")) {
-                defer alloc.free(st_str);
+                defer unsafe { alloc.free(st_str); }
                 const parsed = std.fmt.parseInt(u16, st_str, 10) catch 302;
                 if (parsed == 301) {
                     status_code = 301;
@@ -9124,14 +9169,14 @@ fn wptDispatchRawHttpRequest(
 
     if (std.mem.endsWith(u8, path_no_q, "/attr-meta-http-equiv-refresh/support/refresh.py")) {
         const inp_opt = wptQueryParamAlloc(alloc, query, "input");
-        defer if (iv := inp_opt) alloc.free(iv);
+        defer if (iv := inp_opt) unsafe { alloc.free(iv); }
         let hdr_json: []const u8 = "\"content-type\":\"text/html\"";
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         if (iv := inp_opt) {
-            hdr_buf.appendSlice(alloc, "\"content-type\":\"text/html\",\"refresh\":\"") catch return jsNull();
+            hdr_buf.appendSlice("\"content-type\":\"text/html\",\"refresh\":\"") catch return jsNull();
             wptAppendJsonEscaped(alloc, &hdr_buf, iv);
-            hdr_buf.append(alloc, '"') catch return jsNull();
+            hdr_buf.appendByte('"') catch return jsNull();
             hdr_json = hdr_buf.items;
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "<!doctype html>refresh.py\n");
@@ -9139,31 +9184,31 @@ fn wptDispatchRawHttpRequest(
 
     if (std.mem.endsWith(u8, path_no_q, "/encoding.py")) {
         const label_opt = wptQueryParamAlloc(alloc, query, "label");
-        defer if (lb := label_opt) alloc.free(lb);
+        defer if (lb := label_opt) unsafe { alloc.free(lb); }
         let label_raw: []const u8 = "";
         if (lb := label_opt) {
             label_raw = lb;
         }
-        let body_buf = std.ArrayListUnmanaged(u8).empty;
-        defer body_buf.deinit(alloc);
-        body_buf.appendSlice(alloc, "<!doctype html><meta charset=\"") catch return jsNull();
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        body_buf.appendSlice("<!doctype html><meta charset=\"") catch return jsNull();
         for (ch of label_raw) {
             switch (ch) {
-                '&' => body_buf.appendSlice(alloc, "&amp;") catch return jsNull(),
-                '<' => body_buf.appendSlice(alloc, "&lt;") catch return jsNull(),
-                '>' => body_buf.appendSlice(alloc, "&gt;") catch return jsNull(),
-                '"' => body_buf.appendSlice(alloc, "&quot;") catch return jsNull(),
-                '\'' => body_buf.appendSlice(alloc, "&#x27;") catch return jsNull(),
-                else => body_buf.append(alloc, ch) catch return jsNull(),
+                '&' => body_buf.appendSlice("&amp;") catch return jsNull(),
+                '<' => body_buf.appendSlice("&lt;") catch return jsNull(),
+                '>' => body_buf.appendSlice("&gt;") catch return jsNull(),
+                '"' => body_buf.appendSlice("&quot;") catch return jsNull(),
+                '\'' => body_buf.appendSlice("&#x27;") catch return jsNull(),
+                else => body_buf.appendByte(ch) catch return jsNull(),
             }
         }
-        body_buf.appendSlice(alloc, "\">") catch return jsNull();
+        body_buf.appendSlice("\">") catch return jsNull();
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/html\",\"access-control-allow-origin\":\"*\"", body_buf.items);
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/single-byte-raw.py")) {
         const label_opt = wptQueryParamAlloc(alloc, query, "label");
-        defer if (lb := label_opt) alloc.free(lb);
+        defer if (lb := label_opt) unsafe { alloc.free(lb); }
         let label_raw: []const u8 = "windows-1252";
         if (lb := label_opt) {
             if (lb.len > 0) label_raw = lb;
@@ -9175,11 +9220,11 @@ fn wptDispatchRawHttpRequest(
         }
         let esc_lbl_buf: [128]u8 = undefined;
         const esc_lbl = wptEscapeJsonString(label_raw, &esc_lbl_buf);
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
-        hdr_buf.appendSlice(alloc, "\"content-type\":\"text/plain;charset=") catch return jsNull();
-        hdr_buf.appendSlice(alloc, esc_lbl) catch return jsNull();
-        hdr_buf.appendSlice(alloc, "\",\"access-control-allow-origin\":\"*\"") catch return jsNull();
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        hdr_buf.appendSlice("\"content-type\":\"text/plain;charset=") catch return jsNull();
+        hdr_buf.appendSlice(esc_lbl) catch return jsNull();
+        hdr_buf.appendSlice("\",\"access-control-allow-origin\":\"*\"") catch return jsNull();
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, raw_bytes[0..255]);
     }
 
@@ -9188,18 +9233,18 @@ fn wptDispatchRawHttpRequest(
         const req_body: []const u8 = req_body_s;
         const req_ct: []const u8 = if (req_ct_s.len > 0) req_ct_s else "NO";
 
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
-        hdr_buf.appendSlice(alloc, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"x-request-method\":\"") catch return jsNull();
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        hdr_buf.appendSlice("\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\",\"x-request-method\":\"") catch return jsNull();
         let esc_buf: [512]u8 = undefined;
-        hdr_buf.appendSlice(alloc, wptEscapeJsonString(req_method, esc_buf[0..])) catch return jsNull();
-        hdr_buf.appendSlice(alloc, "\",\"x-request-content-type\":\"") catch return jsNull();
-        hdr_buf.appendSlice(alloc, wptEscapeJsonString(req_ct, esc_buf[0..])) catch return jsNull();
-        hdr_buf.appendSlice(alloc, "\",\"x-request-content-length\":\"") catch return jsNull();
+        hdr_buf.appendSlice(wptEscapeJsonString(req_method, esc_buf[0..])) catch return jsNull();
+        hdr_buf.appendSlice("\",\"x-request-content-type\":\"") catch return jsNull();
+        hdr_buf.appendSlice(wptEscapeJsonString(req_ct, esc_buf[0..])) catch return jsNull();
+        hdr_buf.appendSlice("\",\"x-request-content-length\":\"") catch return jsNull();
         let cl_tmp: [32]u8 = undefined;
         const cl_str = std.fmt.bufPrint(&cl_tmp, "{d}", .{req_body.len}) catch "0";
-        hdr_buf.appendSlice(alloc, cl_str) catch return jsNull();
-        hdr_buf.append(alloc, '"') catch return jsNull();
+        hdr_buf.appendSlice(cl_str) catch return jsNull();
+        hdr_buf.appendByte('"') catch return jsNull();
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, req_body);
     }
 
@@ -9207,9 +9252,9 @@ fn wptDispatchRawHttpRequest(
         const id_opt = wptQueryParamAlloc(alloc, query, "id");
         if (id_opt != null) {
             const id_val = id_opt.?;
-            defer alloc.free(id_val);
+            defer unsafe { alloc.free(id_val); }
             const stash_key = std.fmt.allocPrint(alloc, "link-ss:{s}", .{id_val}) catch return jsNull();
-            defer alloc.free(stash_key);
+            defer unsafe { alloc.free(stash_key); }
             if (wptHasQueryFlag(query, "count")) {
                 let cnt: usize = 0;
                 for (entry of g_wpt_http_stash.items) {
@@ -9222,7 +9267,7 @@ fn wptDispatchRawHttpRequest(
                 const cs = std.fmt.bufPrint(&cb, "{d}", .{cnt}) catch "0";
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", cs);
             }
-            const one_dup = alloc.dupe(u8, "1") catch return jsNull();
+            const one_dup = unsafe { alloc.dupe(u8, "1") } catch return jsNull();
             let found_idx: usize? = null;
             let si: usize = 0;
             while (si < g_wpt_http_stash.items.len) : (si += 1) {
@@ -9232,14 +9277,14 @@ fn wptDispatchRawHttpRequest(
                 }
             }
             if (fi := found_idx) {
-                g_wpt_http_stash.items[fi].origins.append(alloc, one_dup) catch alloc.free(one_dup);
+                g_wpt_http_stash.items[fi].origins.append(alloc, one_dup) catch unsafe { alloc.free(one_dup) };
             } else {
-                const k_dup = alloc.dupe(u8, stash_key) catch {
-                    alloc.free(one_dup);
+                const k_dup = unsafe { alloc.dupe(u8, stash_key) } catch {
+                    unsafe { alloc.free(one_dup); }
                     return jsNull();
                 };
-                let new_e = WptHttpStashEntry{ key: k_dup, origins: .empty };
-                new_e.origins.append(alloc, one_dup) catch alloc.free(one_dup);
+                let new_e = WptHttpStashEntry{ key: k_dup, origins: WptTlsList<[]u8>{} };
+                new_e.origins.append(alloc, one_dup) catch unsafe { alloc.free(one_dup) };
                 g_wpt_http_stash.append(alloc, new_e) catch {};
             }
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/css\",\"access-control-allow-origin\":\"*\"", "body {color: red;}");
@@ -9250,7 +9295,7 @@ fn wptDispatchRawHttpRequest(
         const type_opt = wptQueryParamAlloc(alloc, query, "type");
         if (type_opt != null) {
             const type_val = type_opt.?;
-            defer alloc.free(type_val);
+            defer unsafe { alloc.free(type_val); }
             if (std.mem.eql(u8, type_val, "html")) {
                 let raw_q: []const u8 = "";
                 if (q_idx := std.mem.indexOf(u8, query, "q=")) {
@@ -9270,31 +9315,31 @@ fn wptDispatchRawHttpRequest(
         if (wptHasQueryFlag(query, "check")) {
             let body_s: []const u8 = "0";
             if (tok := wptQueryParamAlloc(alloc, query, "token")) {
-                defer alloc.free(tok);
+                defer unsafe { alloc.free(tok); }
                 const chk_val = wptQueryParamAlloc(alloc, query, "check");
-                defer if (cv := chk_val) alloc.free(cv);
+                defer if (cv := chk_val) unsafe { alloc.free(cv); }
                 const keep = if (cv := chk_val) std.mem.eql(u8, cv, "keep") else false;
                 if (wptStashCheckAndTake(alloc, tok, keep)) body_s = "1";
             }
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", body_s);
         }
 
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "application/json");
 
         const orig_param = wptQueryParamAlloc(alloc, query, "origin");
-        defer if (op := orig_param) alloc.free(op);
+        defer if (op := orig_param) unsafe { alloc.free(op); }
         const eff_origin: []const u8 = if (orig_param != null) orig_param.? else (wptExtractJsonHeaderField(headers_json, "origin") ?? "none");
         const orig2_param = wptQueryParamAlloc(alloc, query, "origin2");
-        defer if (o2 := orig2_param) alloc.free(o2);
+        defer if (o2 := orig2_param) unsafe { alloc.free(o2); }
         if (!std.mem.eql(u8, eff_origin, "none")) {
             if (o2 := orig2_param) {
-                let comb = std.ArrayListUnmanaged(u8).empty;
-                defer comb.deinit(alloc);
-                comb.appendSlice(alloc, eff_origin) catch {};
-                comb.appendSlice(alloc, ", ") catch {};
-                comb.appendSlice(alloc, o2) catch {};
+                let comb = OwnedBytes.init(alloc);
+                defer comb.deinit();
+                comb.appendSlice(eff_origin) catch {};
+                comb.appendSlice(", ") catch {};
+                comb.appendSlice(o2) catch {};
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", comb.items);
             } else {
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", eff_origin);
@@ -9304,35 +9349,35 @@ fn wptDispatchRawHttpRequest(
         }
 
         if (ah := wptQueryParamAlloc(alloc, query, "headers")) {
-            defer alloc.free(ah);
+            defer unsafe { alloc.free(ah); }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", ah);
         }
         if (ac := wptQueryParamAlloc(alloc, query, "credentials")) {
-            defer alloc.free(ac);
+            defer unsafe { alloc.free(ac); }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", ac);
         }
         if (am := wptQueryParamAlloc(alloc, query, "methods")) {
-            defer alloc.free(am);
+            defer unsafe { alloc.free(am); }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", am);
         }
 
         let code_opt: u16? = null;
         if (cs := wptQueryParamAlloc(alloc, query, "code")) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             code_opt = std.fmt.parseInt(u16, cs, 10) catch null;
         }
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
             if (pf := wptQueryParamAlloc(alloc, query, "preflight")) {
-                defer alloc.free(pf);
+                defer unsafe { alloc.free(pf); }
                 code_opt = std.fmt.parseInt(u16, pf, 10) catch code_opt;
             }
             if (tok := wptQueryParamAlloc(alloc, query, "token")) {
-                defer alloc.free(tok);
+                defer unsafe { alloc.free(tok); }
                 wptStashPutSimple(alloc, tok, "1");
             }
         }
         if (loc := wptQueryParamAlloc(alloc, query, "location")) {
-            defer alloc.free(loc);
+            defer unsafe { alloc.free(loc); }
             if (code_opt == null) code_opt = 302;
             const c_val = code_opt.?;
             if (c_val >= 300 && c_val < 400) {
@@ -9341,26 +9386,26 @@ fn wptDispatchRawHttpRequest(
         }
 
         const gv_param = wptQueryParamAlloc(alloc, query, "get_value");
-        defer if (gv := gv_param) alloc.free(gv);
+        defer if (gv := gv_param) unsafe { alloc.free(gv); }
         const gv_str: []const u8 = if (gv_param != null) gv_param.? else "";
 
-        let body_buf = std.ArrayListUnmanaged(u8).empty;
-        defer body_buf.deinit(alloc);
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
         const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
         if (trimmed_hj.len >= 2 && trimmed_hj[0] == '{' && trimmed_hj[trimmed_hj.len - 1] == '}') {
             const inner = std.mem.trim(u8, trimmed_hj[1 .. trimmed_hj.len - 1], " \t\r\n");
-            body_buf.append(alloc, '{') catch {};
+            body_buf.appendByte('{') catch {};
             if (inner.len > 0) {
-                body_buf.appendSlice(alloc, inner) catch {};
-                body_buf.append(alloc, ',') catch {};
+                body_buf.appendSlice(inner) catch {};
+                body_buf.appendByte(',') catch {};
             }
-            body_buf.appendSlice(alloc, "\"get_value\":\"") catch {};
+            body_buf.appendSlice("\"get_value\":\"") catch {};
             wptAppendJsonEscaped(alloc, &body_buf, gv_str);
-            body_buf.appendSlice(alloc, "\"}") catch {};
+            body_buf.appendSlice("\"}") catch {};
         } else {
-            body_buf.appendSlice(alloc, "{\"get_value\":\"") catch {};
+            body_buf.appendSlice("{\"get_value\":\"") catch {};
             wptAppendJsonEscaped(alloc, &body_buf, gv_str);
-            body_buf.appendSlice(alloc, "\"}") catch {};
+            body_buf.appendSlice("\"}") catch {};
         }
 
         const final_code: u16 = code_opt ?? 200;
@@ -9373,17 +9418,17 @@ fn wptDispatchRawHttpRequest(
         if (wptHasQueryFlag(query, "check")) {
             let body_s: []const u8 = "0";
             if (tok := wptQueryParamAlloc(alloc, query, "token")) {
-                defer alloc.free(tok);
+                defer unsafe { alloc.free(tok); }
                 const chk_val = wptQueryParamAlloc(alloc, query, "check");
-                defer if (cv := chk_val) alloc.free(cv);
+                defer if (cv := chk_val) unsafe { alloc.free(cv); }
                 const keep = if (cv := chk_val) std.mem.eql(u8, cv, "keep") else false;
                 if (wptStashCheckAndTake(alloc, tok, keep)) body_s = "1";
             }
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", body_s);
         }
 
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
 
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
@@ -9393,11 +9438,11 @@ fn wptDispatchRawHttpRequest(
             }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", acrm.?);
             if (ma := wptQueryParamAlloc(alloc, query, "max_age")) {
-                defer alloc.free(ma);
+                defer unsafe { alloc.free(ma); }
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", ma);
             }
             if (tok := wptQueryParamAlloc(alloc, query, "token")) {
-                defer alloc.free(tok);
+                defer unsafe { alloc.free(tok); }
                 wptStashPutSimple(alloc, tok, "1");
             }
         }
@@ -9410,8 +9455,8 @@ fn wptDispatchRawHttpRequest(
 
     // /cors/resources/status.py
     if (std.mem.endsWith(u8, path_no_q, "/cors/resources/status.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
         }
@@ -9420,7 +9465,7 @@ fn wptDispatchRawHttpRequest(
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "GET, CHICKEN, HEAD, POST, PUT");
         }
         if (ah := wptQueryParamAlloc(alloc, query, "headers")) {
-            defer alloc.free(ah);
+            defer unsafe { alloc.free(ah); }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", ah);
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-method", req_method_s);
@@ -9428,43 +9473,43 @@ fn wptDispatchRawHttpRequest(
 
         let code: u16 = 200;
         if (cs := wptQueryParamAlloc(alloc, query, "code")) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             code = std.fmt.parseInt(u16, cs, 10) catch 200;
         }
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
             if (pf := wptQueryParamAlloc(alloc, query, "preflight")) {
-                defer alloc.free(pf);
+                defer unsafe { alloc.free(pf); }
                 code = std.fmt.parseInt(u16, pf, 10) catch code;
             }
         }
         const text_opt = wptQueryParamAlloc(alloc, query, "text");
-        defer if (tv := text_opt) alloc.free(tv);
+        defer if (tv := text_opt) unsafe { alloc.free(tv); }
         const st_text: []const u8 = if (text_opt != null) text_opt.? else "OMG";
         if (tp := wptQueryParamAlloc(alloc, query, "type")) {
-            defer alloc.free(tp);
+            defer unsafe { alloc.free(tp); }
             wptAppendJsonHdr(alloc, &hdr_buf, "content-type", tp);
         }
         const body_opt = wptQueryParamAlloc(alloc, query, "content");
-        defer if (bv := body_opt) alloc.free(bv);
+        defer if (bv := body_opt) unsafe { alloc.free(bv); }
         const body_s: []const u8 = if (body_opt != null) body_opt.? else "";
         return wptMakeHttpMetaJson(raw_ctx, alloc, code, st_text, raw_url, hdr_buf.items, body_s);
     }
 
     // /cors/resources/expose-headers.py
     if (std.mem.endsWith(u8, path_no_q, "/cors/resources/expose-headers.py")) {
-        let raw_asis = std.ArrayListUnmanaged(u8).empty;
-        defer raw_asis.deinit(alloc);
-        raw_asis.appendSlice(alloc, "HTTP/1.1 221 ALL YOUR BASE BELONG TO H1\r\n") catch return jsNull();
-        raw_asis.appendSlice(alloc, "Access-Control-Allow-Origin: *\r\n") catch return jsNull();
-        raw_asis.appendSlice(alloc, "Connection: close\r\n") catch return jsNull();
-        raw_asis.appendSlice(alloc, "BB-8: hey\r\n") catch return jsNull();
-        raw_asis.appendSlice(alloc, "Content-Language: mkay\r\n") catch return jsNull();
+        let raw_asis = OwnedBytes.init(alloc);
+        defer raw_asis.deinit();
+        raw_asis.appendSlice("HTTP/1.1 221 ALL YOUR BASE BELONG TO H1\r\n") catch return jsNull();
+        raw_asis.appendSlice("Access-Control-Allow-Origin: *\r\n") catch return jsNull();
+        raw_asis.appendSlice("Connection: close\r\n") catch return jsNull();
+        raw_asis.appendSlice("BB-8: hey\r\n") catch return jsNull();
+        raw_asis.appendSlice("Content-Language: mkay\r\n") catch return jsNull();
         if (exp := wptQueryParamAlloc(alloc, query, "expose")) {
-            defer alloc.free(exp);
-            raw_asis.appendSlice(alloc, exp) catch return jsNull();
-            raw_asis.appendSlice(alloc, "\r\n") catch return jsNull();
+            defer unsafe { alloc.free(exp); }
+            raw_asis.appendSlice(exp) catch return jsNull();
+            raw_asis.appendSlice("\r\n") catch return jsNull();
         }
-        raw_asis.appendSlice(alloc, "\r\n") catch return jsNull();
+        raw_asis.appendSlice("\r\n") catch return jsNull();
         return wptParseAsisResponse(raw_ctx, alloc, raw_url, raw_asis.items);
     }
 
@@ -9481,8 +9526,8 @@ fn wptDispatchRawHttpRequest(
         }
         let num_buf: [16]u8 = undefined;
         const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{req_num}) catch "0";
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-language", num_s);
         wptAppendJsonHdr(alloc, &hdr_buf, "a", num_s);
         wptAppendJsonHdr(alloc, &hdr_buf, "b", num_s);
@@ -9528,35 +9573,35 @@ fn wptDispatchRawHttpRequest(
 
     // /cors/resources/cors-cookie.py
     if (std.mem.endsWith(u8, path_no_q, "/cors/resources/cors-cookie.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         const orig_param = wptQueryParamAlloc(alloc, query, "origin");
-        defer if (op := orig_param) alloc.free(op);
+        defer if (op := orig_param) unsafe { alloc.free(op); }
         const eff_origin: []const u8 = if (orig_param != null) orig_param.? else (wptExtractJsonHeaderField(headers_json, "origin") ?? "none");
         if (!std.mem.eql(u8, eff_origin, "none")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", eff_origin);
         }
         const cred_param = wptQueryParamAlloc(alloc, query, "credentials");
-        defer if (cp := cred_param) alloc.free(cp);
+        defer if (cp := cred_param) unsafe { alloc.free(cp); }
         const eff_cred: []const u8 = if (cred_param != null) cred_param.? else "true";
         if (!std.mem.eql(u8, eff_cred, "none")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", eff_cred);
         }
         const ident_param = wptQueryParamAlloc(alloc, query, "ident");
-        defer if (ip := ident_param) alloc.free(ip);
+        defer if (ip := ident_param) unsafe { alloc.free(ip); }
         const ident: []const u8 = if (ident_param != null && ident_param.?.len > 0) ident_param.? else "test";
         const ck_hdr = wptExtractJsonHeaderField(headers_json, "cookie") ?? "";
-        let sc_buf = std.ArrayListUnmanaged(u8).empty;
-        defer sc_buf.deinit(alloc);
+        let sc_buf = OwnedBytes.init(alloc);
+        defer sc_buf.deinit();
         if (ck_val := wptFindCookieValue(ck_hdr, ident)) {
-            sc_buf.appendSlice(alloc, ident) catch {};
-            sc_buf.appendSlice(alloc, "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/") catch {};
+            sc_buf.appendSlice(ident) catch {};
+            sc_buf.appendSlice("=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/") catch {};
             wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, ck_val);
         } else {
-            sc_buf.appendSlice(alloc, ident) catch {};
-            sc_buf.appendSlice(alloc, "=COOKIE; Path=/") catch {};
+            sc_buf.appendSlice(ident) catch {};
+            sc_buf.appendSlice("=COOKIE; Path=/") catch {};
             wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "NO_COOKIE");
         }
@@ -9564,14 +9609,14 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/content.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/content.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         if (cs_lbl := wptQueryParamAlloc(alloc, query, "response_charset_label")) {
-            defer alloc.free(cs_lbl);
-            let ct_full = std.ArrayListUnmanaged(u8).empty;
-            defer ct_full.deinit(alloc);
-            ct_full.appendSlice(alloc, "text/plain;charset=") catch {};
-            ct_full.appendSlice(alloc, cs_lbl) catch {};
+            defer unsafe { alloc.free(cs_lbl); }
+            let ct_full = OwnedBytes.init(alloc);
+            defer ct_full.deinit();
+            ct_full.appendSlice("text/plain;charset=") catch {};
+            ct_full.appendSlice(cs_lbl) catch {};
             wptAppendJsonHdr(alloc, &hdr_buf, "content-type", ct_full.items);
         } else {
             wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
@@ -9584,7 +9629,7 @@ fn wptDispatchRawHttpRequest(
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-content-type", ct_hdr);
 
         const body_opt = wptQueryParamAlloc(alloc, query, "content");
-        defer if (bv := body_opt) alloc.free(bv);
+        defer if (bv := body_opt) unsafe { alloc.free(bv); }
         const body_s: []const u8 = if (body_opt != null) body_opt.? else req_body_s;
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_s);
     }
@@ -9597,22 +9642,22 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/status.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/status.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         let code: u16 = 200;
         if (cs := wptQueryParamAlloc(alloc, query, "code")) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             code = std.fmt.parseInt(u16, cs, 10) catch 200;
         }
         const text_opt = wptQueryParamAlloc(alloc, query, "text");
-        defer if (tv := text_opt) alloc.free(tv);
+        defer if (tv := text_opt) unsafe { alloc.free(tv); }
         const st_text: []const u8 = if (text_opt != null) text_opt.? else "OMG";
         const type_opt = wptQueryParamAlloc(alloc, query, "type");
-        defer if (tp := type_opt) alloc.free(tp);
+        defer if (tp := type_opt) unsafe { alloc.free(tp); }
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", if (type_opt != null) type_opt.? else "");
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-method", req_method_s);
         const body_opt = wptQueryParamAlloc(alloc, query, "content");
-        defer if (bv := body_opt) alloc.free(bv);
+        defer if (bv := body_opt) unsafe { alloc.free(bv); }
         const body_s: []const u8 = if (body_opt != null) body_opt.? else "";
         return wptMakeHttpMetaJson(raw_ctx, alloc, code, st_text, raw_url, hdr_buf.items, body_s);
     }
@@ -9624,38 +9669,38 @@ fn wptDispatchRawHttpRequest(
         }
         let code: u16 = 302;
         if (cs := wptQueryParamAlloc(alloc, query, "code")) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             code = std.fmt.parseInt(u16, cs, 10) catch 302;
         }
         const loc_opt = wptQueryParamAlloc(alloc, query, "location");
-        defer if (lv := loc_opt) alloc.free(lv);
-        let loc_buf = std.ArrayListUnmanaged(u8).empty;
-        defer loc_buf.deinit(alloc);
+        defer if (lv := loc_opt) unsafe { alloc.free(lv); }
+        let loc_buf = OwnedBytes.init(alloc);
+        defer loc_buf.deinit();
         if (lv := loc_opt) {
-            loc_buf.appendSlice(alloc, lv) catch {};
+            loc_buf.appendSlice(lv) catch {};
             if (std.mem.startsWith(u8, lv, "redirect.py")) {
                 let cbuf: [16]u8 = undefined;
                 const cs2 = std.fmt.bufPrint(&cbuf, "&code={d}", .{code}) catch "";
-                loc_buf.appendSlice(alloc, cs2) catch {};
+                loc_buf.appendSlice(cs2) catch {};
             }
         } else {
             const p_only = wptStripWptOriginPrefix(path_no_q) ?? "/xhr/resources/redirect.py";
-            loc_buf.appendSlice(alloc, p_only) catch {};
-            loc_buf.appendSlice(alloc, "?followed") catch {};
+            loc_buf.appendSlice(p_only) catch {};
+            loc_buf.appendSlice("?followed") catch {};
         }
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "location", loc_buf.items);
         return wptMakeHttpMetaJson(raw_ctx, alloc, code, "WEBSRT MARKETING", raw_url, hdr_buf.items, "TEST");
     }
 
     // /xhr/resources/redirect-cors.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/redirect-cors.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         let code: u16 = 200;
         const loc_opt = wptQueryParamAlloc(alloc, query, "location");
-        defer if (lv := loc_opt) alloc.free(lv);
+        defer if (lv := loc_opt) unsafe { alloc.free(lv); }
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
             if (wptHasQueryFlag(query, "redirect_preflight")) {
                 code = 302;
@@ -9673,7 +9718,7 @@ fn wptDispatchRawHttpRequest(
             }
         }
         if (ah := wptQueryParamAlloc(alloc, query, "allow_header")) {
-            defer alloc.free(ah);
+            defer unsafe { alloc.free(ah); }
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", ah);
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, code, if (code == 302) "Found" else "OK", raw_url, hdr_buf.items, "");
@@ -9681,8 +9726,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-basic-allow*.py & access-control-allow-with-body.py & denied.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-allow.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
@@ -9694,8 +9739,8 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", "PASS: Cross-domain access allowed.");
     }
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-allow-no-credentials.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -9703,8 +9748,8 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Cross-domain access allowed.");
     }
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-put-allow.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
@@ -9718,16 +9763,16 @@ fn wptDispatchRawHttpRequest(
             if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
             }
-            let body_buf = std.ArrayListUnmanaged(u8).empty;
-            defer body_buf.deinit(alloc);
-            body_buf.appendSlice(alloc, "PASS: Cross-domain access allowed.\n") catch {};
-            body_buf.appendSlice(alloc, req_body_s) catch {};
+            let body_buf = OwnedBytes.init(alloc);
+            defer body_buf.deinit();
+            body_buf.appendSlice("PASS: Cross-domain access allowed.\n") catch {};
+            body_buf.appendSlice(req_body_s) catch {};
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
         } else {
-            let body_buf = std.ArrayListUnmanaged(u8).empty;
-            defer body_buf.deinit(alloc);
-            body_buf.appendSlice(alloc, "Wrong method: ") catch {};
-            body_buf.appendSlice(alloc, req_method_s) catch {};
+            let body_buf = OwnedBytes.init(alloc);
+            defer body_buf.deinit();
+            body_buf.appendSlice("Wrong method: ") catch {};
+            body_buf.appendSlice(req_method_s) catch {};
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
         }
     }
@@ -9747,22 +9792,22 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/echo-content-cors.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/echo-content-cors.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-method", req_method_s);
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-content-length", wptExtractJsonHeaderField(headers_json, "content-length") ?? "NO");
         wptAppendJsonHdr(alloc, &hdr_buf, "x-request-content-type", wptExtractJsonHeaderField(headers_json, "content-type") ?? (if (req_ct_s.len > 0) req_ct_s else "NO"));
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         const orig_param = wptQueryParamAlloc(alloc, query, "origin");
-        defer if (op := orig_param) alloc.free(op);
+        defer if (op := orig_param) unsafe { alloc.free(op); }
         if (op := orig_param) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", op);
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", op);
-            let m_buf = std.ArrayListUnmanaged(u8).empty;
-            defer m_buf.deinit(alloc);
-            m_buf.appendSlice(alloc, "OPTIONS, ") catch {};
-            m_buf.appendSlice(alloc, op) catch {};
+            let m_buf = OwnedBytes.init(alloc);
+            defer m_buf.deinit();
+            m_buf.appendSlice("OPTIONS, ") catch {};
+            m_buf.appendSlice(op) catch {};
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", m_buf.items);
         } else {
             if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
@@ -9772,10 +9817,10 @@ fn wptDispatchRawHttpRequest(
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", acrh);
             }
             if (acrm := wptExtractJsonHeaderField(headers_json, "access-control-request-method")) {
-                let m_buf = std.ArrayListUnmanaged(u8).empty;
-                defer m_buf.deinit(alloc);
-                m_buf.appendSlice(alloc, "OPTIONS, ") catch {};
-                m_buf.appendSlice(alloc, acrm) catch {};
+                let m_buf = OwnedBytes.init(alloc);
+                defer m_buf.deinit();
+                m_buf.appendSlice("OPTIONS, ") catch {};
+                m_buf.appendSlice(acrm) catch {};
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", m_buf.items);
             }
         }
@@ -9784,8 +9829,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/inspect-headers.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/inspect-headers.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         if (wptHasQueryFlag(query, "cors")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
@@ -9795,19 +9840,19 @@ fn wptDispatchRawHttpRequest(
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         const fv_opt = wptQueryParamAlloc(alloc, query, "filter_value");
-        defer if (fv := fv_opt) alloc.free(fv);
+        defer if (fv := fv_opt) unsafe { alloc.free(fv); }
         const fn_opt = wptQueryParamAlloc(alloc, query, "filter_name");
-        defer if (fn_v := fn_opt) alloc.free(fn_v);
-        let res_buf = std.ArrayListUnmanaged(u8).empty;
-        defer res_buf.deinit(alloc);
+        defer if (fn_v := fn_opt) unsafe { alloc.free(fn_v); }
+        let res_buf = OwnedBytes.init(alloc);
+        defer res_buf.deinit();
         if (fn_v := fn_opt) {
             if (fn_v.len > 0) {
                 if (hv := wptExtractJsonHeaderField(headers_json, fn_v)) {
                     const out_name: []const u8 = if (std.ascii.eqlIgnoreCase(fn_v, "cookie")) "Cookie" else fn_v;
-                    res_buf.appendSlice(alloc, out_name) catch {};
-                    res_buf.appendSlice(alloc, ": ") catch {};
-                    res_buf.appendSlice(alloc, hv) catch {};
-                    res_buf.append(alloc, '\n') catch {};
+                    res_buf.appendSlice(out_name) catch {};
+                    res_buf.appendSlice(": ") catch {};
+                    res_buf.appendSlice(hv) catch {};
+                    res_buf.appendByte('\n') catch {};
                 }
             }
         } else if (fv := fv_opt) {
@@ -9836,8 +9881,8 @@ fn wptDispatchRawHttpRequest(
                         }
                         if (ve < headers_json.len) {
                             if (std.mem.eql(u8, headers_json[vs..ve], fv)) {
-                                res_buf.appendSlice(alloc, k_sl) catch {};
-                                res_buf.append(alloc, ',') catch {};
+                                res_buf.appendSlice(k_sl) catch {};
+                                res_buf.appendByte(',') catch {};
                             }
                             idx_h = ve + 1;
                             continue;
@@ -9864,23 +9909,23 @@ fn wptDispatchRawHttpRequest(
     // /xhr/resources/form.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/form.py")) {
         const id_opt = wptExtractFormFieldAlloc(alloc, req_body_s, "id");
-        defer if (iv := id_opt) alloc.free(iv);
+        defer if (iv := id_opt) unsafe { alloc.free(iv); }
         const val_opt = wptExtractFormFieldAlloc(alloc, req_body_s, "value");
-        defer if (vv := val_opt) alloc.free(vv);
-        let body_buf = std.ArrayListUnmanaged(u8).empty;
-        defer body_buf.deinit(alloc);
-        body_buf.appendSlice(alloc, "id:") catch {};
-        if (iv := id_opt) body_buf.appendSlice(alloc, iv) catch {};
-        body_buf.appendSlice(alloc, ";value:") catch {};
-        if (vv := val_opt) body_buf.appendSlice(alloc, vv) catch {};
-        body_buf.append(alloc, ';') catch {};
+        defer if (vv := val_opt) unsafe { alloc.free(vv); }
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        body_buf.appendSlice("id:") catch {};
+        if (iv := id_opt) body_buf.appendSlice(iv) catch {};
+        body_buf.appendSlice(";value:") catch {};
+        if (vv := val_opt) body_buf.appendSlice(vv) catch {};
+        body_buf.appendByte(';') catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", body_buf.items);
     }
 
     // /xhr/resources/reset-token.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/reset-token.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -9888,7 +9933,7 @@ fn wptDispatchRawHttpRequest(
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         }
         if (tok := wptQueryParamAlloc(alloc, query, "token")) {
-            defer alloc.free(tok);
+            defer unsafe { alloc.free(tok); }
             wptStashSetStr(alloc, tok, "");
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS");
@@ -9898,7 +9943,7 @@ fn wptDispatchRawHttpRequest(
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/no-custom-header-on-preflight.py")) {
         const h_json = "\"access-control-allow-origin\":\"*\",\"access-control-allow-headers\":\"x-test\",\"access-control-max-age\":\"0\",\"content-type\":\"text/plain\"";
         const tok_opt = wptQueryParamAlloc(alloc, query, "token");
-        defer if (tv := tok_opt) alloc.free(tv);
+        defer if (tv := tok_opt) unsafe { alloc.free(tv); }
         const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
         const has_xtest = wptExtractJsonHeaderField(headers_json, "x-test") != null;
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
@@ -9910,7 +9955,7 @@ fn wptDispatchRawHttpRequest(
         } else {
             if (has_xtest) {
                 const st_opt = wptStashTakeStr(alloc, tok);
-                defer if (sv := st_opt) alloc.free(sv);
+                defer if (sv := st_opt) unsafe { alloc.free(sv); }
                 const body_s: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, h_json, body_s);
             }
@@ -9920,18 +9965,18 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-basic-preflight-cache.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         const tok_opt = wptQueryParamAlloc(alloc, query, "token");
-        defer if (tv := tok_opt) alloc.free(tv);
+        defer if (tv := tok_opt) unsafe { alloc.free(tv); }
         const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
         const st_opt = wptStashTakeStr(alloc, tok);
-        defer if (sv := st_opt) alloc.free(sv);
+        defer if (sv := st_opt) unsafe { alloc.free(sv); }
         const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
         if (std.mem.eql(u8, state, "Uninitialized")) {
             if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
@@ -9958,29 +10003,29 @@ fn wptDispatchRawHttpRequest(
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, "FAIL PUT: Second OPTIONS request was sent. Preflight failed.");
             }
         }
-        let fbuf = std.ArrayListUnmanaged(u8).empty;
-        defer fbuf.deinit(alloc);
-        fbuf.appendSlice(alloc, "FAIL ") catch {};
-        fbuf.appendSlice(alloc, req_method_s) catch {};
-        fbuf.appendSlice(alloc, ": ") catch {};
-        fbuf.appendSlice(alloc, state) catch {};
+        let fbuf = OwnedBytes.init(alloc);
+        defer fbuf.deinit();
+        fbuf.appendSlice("FAIL ") catch {};
+        fbuf.appendSlice(req_method_s) catch {};
+        fbuf.appendSlice(": ") catch {};
+        fbuf.appendSlice(state) catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, hdr_buf.items, fbuf.items);
     }
 
     // /xhr/resources/access-control-basic-preflight-cache-invalidation.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache-invalidation.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         const tok_opt = wptQueryParamAlloc(alloc, query, "token");
-        defer if (tv := tok_opt) alloc.free(tv);
+        defer if (tv := tok_opt) unsafe { alloc.free(tv); }
         const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
         const st_opt = wptStashTakeStr(alloc, tok);
-        defer if (sv := st_opt) alloc.free(sv);
+        defer if (sv := st_opt) unsafe { alloc.free(sv); }
         const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
         if (std.mem.eql(u8, state, "Uninitialized")) {
             if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
@@ -10008,29 +10053,29 @@ fn wptDispatchRawHttpRequest(
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Second OPTIONS request was sent.");
             }
         }
-        let fbuf = std.ArrayListUnmanaged(u8).empty;
-        defer fbuf.deinit(alloc);
-        fbuf.appendSlice(alloc, "FAIL ") catch {};
-        fbuf.appendSlice(alloc, req_method_s) catch {};
-        fbuf.appendSlice(alloc, ": ") catch {};
-        fbuf.appendSlice(alloc, state) catch {};
+        let fbuf = OwnedBytes.init(alloc);
+        defer fbuf.deinit();
+        fbuf.appendSlice("FAIL ") catch {};
+        fbuf.appendSlice(req_method_s) catch {};
+        fbuf.appendSlice(": ") catch {};
+        fbuf.appendSlice(state) catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, fbuf.items);
     }
 
     // /xhr/resources/access-control-basic-preflight-cache-timeout.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-basic-preflight-cache-timeout.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
         }
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         const tok_opt = wptQueryParamAlloc(alloc, query, "token");
-        defer if (tv := tok_opt) alloc.free(tv);
+        defer if (tv := tok_opt) unsafe { alloc.free(tv); }
         const tok: []const u8 = if (tok_opt != null) tok_opt.? else "";
         const st_opt = wptStashTakeStr(alloc, tok);
-        defer if (sv := st_opt) alloc.free(sv);
+        defer if (sv := st_opt) unsafe { alloc.free(sv); }
         const state: []const u8 = if (st_opt != null) st_opt.? else "Uninitialized";
         if (std.mem.eql(u8, state, "Uninitialized")) {
             if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
@@ -10059,19 +10104,19 @@ fn wptDispatchRawHttpRequest(
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "PASS: Second OPTIONS request was sent.");
             }
         }
-        let fbuf = std.ArrayListUnmanaged(u8).empty;
-        defer fbuf.deinit(alloc);
-        fbuf.appendSlice(alloc, "FAIL ") catch {};
-        fbuf.appendSlice(alloc, req_method_s) catch {};
-        fbuf.appendSlice(alloc, ": ") catch {};
-        fbuf.appendSlice(alloc, state) catch {};
+        let fbuf = OwnedBytes.init(alloc);
+        defer fbuf.deinit();
+        fbuf.appendSlice("FAIL ") catch {};
+        fbuf.appendSlice(req_method_s) catch {};
+        fbuf.appendSlice(": ") catch {};
+        fbuf.appendSlice(state) catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, fbuf.items);
     }
 
     // /xhr/resources/access-control-auth-basic.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-auth-basic.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -10083,14 +10128,14 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "");
         }
         const uid_opt = wptQueryParamAlloc(alloc, query, "uid");
-        defer if (uv := uid_opt) alloc.free(uv);
+        defer if (uv := uid_opt) unsafe { alloc.free(uv); }
         if (auth_hdr := wptExtractJsonHeaderField(headers_json, "authorization")) {
             if (auth_hdr.len > 6 && std.ascii.eqlIgnoreCase(auth_hdr[0..6], "Basic ")) {
                 const b64_s = std.mem.trim(u8, auth_hdr[6..], " \t");
                 const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
                 if (dec_len > 0) {
-                    if (dec_buf := alloc.alloc(u8, dec_len) catch null) {
-                        defer alloc.free(dec_buf);
+                    if (dec_buf := unsafe { alloc.alloc(u8, dec_len) } catch null) {
+                        defer unsafe { alloc.free(dec_buf); }
                         let dec_ok = true;
                         std.base64.standard.Decoder.decode(dec_buf, b64_s) catch {
                             dec_ok = false;
@@ -10101,12 +10146,12 @@ fn wptDispatchRawHttpRequest(
                                 const upass = dec_buf[col + 1 ..];
                                 if (uv := uid_opt) {
                                     if (uname.len > 0 && std.mem.eql(u8, uname, uv)) {
-                                        let obuf = std.ArrayListUnmanaged(u8).empty;
-                                        defer obuf.deinit(alloc);
-                                        obuf.appendSlice(alloc, "User: ") catch {};
-                                        obuf.appendSlice(alloc, uname) catch {};
-                                        obuf.appendSlice(alloc, ", Password: ") catch {};
-                                        obuf.appendSlice(alloc, upass) catch {};
+                                        let obuf = OwnedBytes.init(alloc);
+                                        defer obuf.deinit();
+                                        obuf.appendSlice("User: ") catch {};
+                                        obuf.appendSlice(uname) catch {};
+                                        obuf.appendSlice(", Password: ") catch {};
+                                        obuf.appendSlice(upass) catch {};
                                         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, obuf.items);
                                     }
                                 }
@@ -10122,8 +10167,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-cookie.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-cookie.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -10131,12 +10176,12 @@ fn wptDispatchRawHttpRequest(
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         if (cn := wptQueryParamAlloc(alloc, query, "cookie_name")) {
-            defer alloc.free(cn);
+            defer unsafe { alloc.free(cn); }
             if (cn.len > 0) {
-                let sc_buf = std.ArrayListUnmanaged(u8).empty;
-                defer sc_buf.deinit(alloc);
-                sc_buf.appendSlice(alloc, cn) catch {};
-                sc_buf.appendSlice(alloc, "=COOKIE; Path=/") catch {};
+                let sc_buf = OwnedBytes.init(alloc);
+                defer sc_buf.deinit();
+                sc_buf.appendSlice(cn) catch {};
+                sc_buf.appendSlice("=COOKIE; Path=/") catch {};
                 wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", sc_buf.items);
             }
         }
@@ -10156,8 +10201,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-preflight-request-header-lowercase.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-lowercase.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-max-age", "0");
@@ -10188,8 +10233,8 @@ fn wptDispatchRawHttpRequest(
     // /xhr/resources/access-control-preflight-request-header-returns-origin.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-returns-origin.py")) {
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
-            let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-            defer hdr_buf.deinit(alloc);
+            let hdr_buf = OwnedBytes.init(alloc);
+            defer hdr_buf.deinit();
             if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
             }
@@ -10204,8 +10249,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-preflight-request-header-sorted.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-header-sorted.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -10229,8 +10274,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/access-control-preflight-request-headers-origin.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/access-control-preflight-request-headers-origin.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
@@ -10253,8 +10298,8 @@ fn wptDispatchRawHttpRequest(
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS") && foo_val != null) {
             return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "");
         }
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
         if (orig := wptExtractJsonHeaderField(headers_json, "origin")) {
             wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", orig);
@@ -10287,23 +10332,23 @@ fn wptDispatchRawHttpRequest(
         if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"access-control-allow-origin\":\"*\",\"access-control-allow-headers\":\"IF-NONE-MATCH\"", "");
         }
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         const tag_opt = wptQueryParamAlloc(alloc, query, "tag");
-        defer if (tv := tag_opt) alloc.free(tv);
+        defer if (tv := tag_opt) unsafe { alloc.free(tv); }
         const date_opt = wptQueryParamAlloc(alloc, query, "date");
-        defer if (dv := date_opt) alloc.free(dv);
+        defer if (dv := date_opt) unsafe { alloc.free(dv); }
         const cors_opt = wptQueryParamAlloc(alloc, query, "cors");
-        defer if (cv := cors_opt) alloc.free(cv);
+        defer if (cv := cors_opt) unsafe { alloc.free(cv); }
         const match_hdr = wptExtractJsonHeaderField(headers_json, "if-none-match");
         const mod_hdr = wptExtractJsonHeaderField(headers_json, "if-modified-since");
         if (tv := tag_opt) {
             if (tv.len > 0) {
-                let et_buf = std.ArrayListUnmanaged(u8).empty;
-                defer et_buf.deinit(alloc);
-                et_buf.append(alloc, '"') catch {};
-                et_buf.appendSlice(alloc, tv) catch {};
-                et_buf.append(alloc, '"') catch {};
+                let et_buf = OwnedBytes.init(alloc);
+                defer et_buf.deinit();
+                et_buf.appendByte('"') catch {};
+                et_buf.appendSlice(tv) catch {};
+                et_buf.appendByte('"') catch {};
                 wptAppendJsonHdr(alloc, &hdr_buf, "etag", et_buf.items);
             }
         } else if (dv := date_opt) {
@@ -10338,8 +10383,8 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/corsenabled.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/corsenabled.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", "true");
         wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", "GET, POST, PUT, FOO");
@@ -10360,26 +10405,26 @@ fn wptDispatchRawHttpRequest(
 
     // /xhr/resources/get-set-cookie.py
     if (std.mem.endsWith(u8, path_no_q, "/xhr/resources/get-set-cookie.py")) {
-        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
-        defer hdr_buf.deinit(alloc);
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         const clear_opt = wptQueryParamAlloc(alloc, query, "clear");
-        defer if (cv := clear_opt) alloc.free(cv);
+        defer if (cv := clear_opt) unsafe { alloc.free(cv); }
         const do_clear = if (cv := clear_opt) cv.len > 0 else false;
         if (do_clear) {
             wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", "WK-test=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
         } else {
             wptAppendJsonHdr(alloc, &hdr_buf, "set-cookie", "WK-test=1; Path=/");
         }
-        let body_buf = std.ArrayListUnmanaged(u8).empty;
-        defer body_buf.deinit(alloc);
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
         if (ck_hdr := wptExtractJsonHeaderField(headers_json, "cookie")) {
             let it = std.mem.splitScalar(u8, ck_hdr, ';');
             while (part_raw := it.next()) {
                 const part = std.mem.trim(u8, part_raw, " \t");
                 if (part.len > 0 && std.mem.indexOfScalar(u8, part, '=') != null) {
-                    body_buf.append(alloc, ' ') catch {};
-                    body_buf.appendSlice(alloc, part) catch {};
+                    body_buf.appendByte(' ') catch {};
+                    body_buf.appendSlice(part) catch {};
                 }
             }
         }
@@ -10395,14 +10440,14 @@ fn wptDispatchRawHttpRequest(
     while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel) catch return jsNull();
-    defer alloc.free(full_path);
+    defer unsafe { alloc.free(full_path); }
     const content_opt = wptReadFileAlloc(alloc, full_path) catch null;
     if (content_opt == null && !std.mem.startsWith(u8, rel, "fetch/orb/")) {
         return jsNull();
     }
-    defer if (c := content_opt) alloc.free(c);
+    defer if (c := content_opt) unsafe { alloc.free(c); }
     let sub_buf: ([]u8)? = null;
-    defer if (sb := sub_buf) alloc.free(sb);
+    defer if (sb := sub_buf) unsafe { alloc.free(sb); }
     let body: []const u8 = "";
     if (content := content_opt) {
         if (wptEndsWithIgnoreCase(rel, ".asis")) {
@@ -10456,8 +10501,8 @@ fn wptDispatchRawHttpRequest(
             mime = "text/html";
         }
     }
-    let static_hdr_buf = std.ArrayListUnmanaged(u8).empty;
-    defer static_hdr_buf.deinit(alloc);
+    let static_hdr_buf = OwnedBytes.init(alloc);
+    defer static_hdr_buf.deinit();
     let has_pipe_ct = false;
     let has_pipe_acao = false;
     let pipe_status: u16 = 200;
@@ -10465,12 +10510,12 @@ fn wptDispatchRawHttpRequest(
         pipe_status = 404;
     }
     // Apply WPT `<file>.headers` sidecar file if present
-    let hdr_path_buf = std.ArrayListUnmanaged(u8).empty;
-    defer hdr_path_buf.deinit(alloc);
-    hdr_path_buf.appendSlice(alloc, full_path) catch {};
-    hdr_path_buf.appendSlice(alloc, ".headers") catch {};
+    let hdr_path_buf = OwnedBytes.init(alloc);
+    defer hdr_path_buf.deinit();
+    hdr_path_buf.appendSlice(full_path) catch {};
+    hdr_path_buf.appendSlice(".headers") catch {};
     if (hdr_raw := wptReadFileAlloc(alloc, hdr_path_buf.items) catch null) {
-        defer alloc.free(hdr_raw);
+        defer unsafe { alloc.free(hdr_raw); }
         let hit = std.mem.splitScalar(u8, hdr_raw, '\n');
         while (line_raw := hit.next()) {
             const line = std.mem.trim(u8, line_raw, " \t\r");
@@ -10497,13 +10542,13 @@ fn wptDispatchRawHttpRequest(
 fn wptApplyPipeHeaderQuery(
     alloc: std.mem.Allocator,
     query: []const u8,
-    static_hdr_buf: *std.ArrayListUnmanaged(u8),
+    static_hdr_buf: *OwnedBytes,
     has_pipe_ct: *bool,
     has_pipe_acao: *bool,
     pipe_status: *u16,
 ) {
     if (pipe_val := wptQueryParamAlloc(alloc, query, "pipe")) {
-        defer alloc.free(pipe_val);
+        defer unsafe { alloc.free(pipe_val); }
         let pit = std.mem.splitScalar(u8, pipe_val, '|');
         while (seg_raw := pit.next()) {
             const seg = std.mem.trim(u8, seg_raw, " \t");
@@ -10518,15 +10563,15 @@ fn wptApplyPipeHeaderQuery(
                         hv = hv[0 .. hv.len - 6];
                     }
                     hv = std.mem.trim(u8, hv, " \t");
-                    let hv_buf = std.ArrayListUnmanaged(u8).empty;
-                    defer hv_buf.deinit(alloc);
+                    let hv_buf = OwnedBytes.init(alloc);
+                    defer hv_buf.deinit();
                     let hi: usize = 0;
                     while (hi < hv.len) : (hi += 1) {
                         if (hv[hi] == '\\' && hi + 1 < hv.len) {
                             hi += 1;
-                            hv_buf.append(alloc, hv[hi]) catch {};
+                            hv_buf.appendByte(hv[hi]) catch {};
                         } else {
-                            hv_buf.append(alloc, hv[hi]) catch {};
+                            hv_buf.appendByte(hv[hi]) catch {};
                         }
                     }
                     if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct.* = true;
@@ -10547,22 +10592,22 @@ fn wptInjectHeaderIntoJsonAlloc(
     key: []const u8,
     val: []const u8,
 ): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     const trimmed = std.mem.trim(u8, headers_json, " \t\r\n");
-    out.append(alloc, '{') catch {};
+    out.appendByte('{') catch {};
     if (trimmed.len >= 2 && trimmed[0] == '{' && trimmed[trimmed.len - 1] == '}') {
         const inner = std.mem.trim(u8, trimmed[1 .. trimmed.len - 1], " \t\r\n");
         if (inner.len > 0) {
-            out.appendSlice(alloc, inner) catch {};
-            out.append(alloc, ',') catch {};
+            out.appendSlice(inner) catch {};
+            out.appendByte(',') catch {};
         }
     }
-    out.append(alloc, '"') catch {};
-    for (c of key) out.append(alloc, std.ascii.toLower(c)) catch {};
-    out.appendSlice(alloc, "\":\"") catch {};
+    out.appendByte('"') catch {};
+    for (c of key) out.appendByte(std.ascii.toLower(c)) catch {};
+    out.appendSlice("\":\"") catch {};
     wptAppendJsonEscaped(alloc, &out, val);
-    out.appendSlice(alloc, "\"}") catch {};
-    return out.toOwnedSlice(alloc) catch "";
+    out.appendSlice("\"}") catch {};
+    return out.toOwnedSlice() catch "";
 }
 
 fn wptExecuteHttpWithCache(
@@ -10589,7 +10634,7 @@ fn wptExecuteHttpWithCache(
     const now_ms: u64 = @as(u64, @intCast(@max(getHostMilliTimestamp(), 0)));
 
     let eff_hdrs_owned: []u8 = "";
-    defer if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+    defer if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
     let eff_hdrs: []const u8 = headers_json;
 
     let has_validate_idx = false;
@@ -10609,13 +10654,13 @@ fn wptExecuteHttpWithCache(
             validate_idx = lookup.entry_idx;
             if (lookup.if_none_match.len > 0 && wptExtractJsonHeaderField(eff_hdrs, "if-none-match") == null) {
                 const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "if-none-match", lookup.if_none_match);
-                if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
                 eff_hdrs_owned = next_h;
                 eff_hdrs = eff_hdrs_owned;
             }
             if (lookup.if_modified_since.len > 0 && wptExtractJsonHeaderField(eff_hdrs, "if-modified-since") == null) {
                 const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "if-modified-since", lookup.if_modified_since);
-                if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
                 eff_hdrs_owned = next_h;
                 eff_hdrs = eff_hdrs_owned;
             }
@@ -10625,7 +10670,7 @@ fn wptExecuteHttpWithCache(
                 const rval = std.fmt.bufPrint(&rbuf, "bytes={d}-", .{lookup.next_range_start}) catch "";
                 if (rval.len > 0) {
                     const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "range", rval);
-                    if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+                    if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
                     eff_hdrs_owned = next_h;
                     eff_hdrs = eff_hdrs_owned;
                 }
@@ -10661,22 +10706,22 @@ fn wptExecuteHttpWithCache(
     const stt_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "statusText") };
     const stt_owned = wptJsValToAllocStr(raw_ctx, alloc, stt_v) ?? "";
     JS_FreeValue(raw_ctx, stt_v);
-    defer if (stt_owned.len > 0) alloc.free(stt_owned);
+    defer if (stt_owned.len > 0) unsafe { alloc.free(stt_owned); }
 
     const hdrs_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "headers") };
     const hdrs_str_v = JS_JSONStringify(raw_ctx, hdrs_v, jsUndefined(), jsUndefined());
     JS_FreeValue(raw_ctx, hdrs_v);
     const resp_hdrs_json = wptJsValToAllocStr(raw_ctx, alloc, hdrs_str_v) ?? "";
     JS_FreeValue(raw_ctx, hdrs_str_v);
-    defer if (resp_hdrs_json.len > 0) alloc.free(resp_hdrs_json);
+    defer if (resp_hdrs_json.len > 0) unsafe { alloc.free(resp_hdrs_json); }
 
     // Handle 304 Not Modified revalidation merge
     if (status_u16 == 304 && has_validate_idx) {
         if (m := g_wpt_http_cache.apply304(validate_idx, resp_hdrs_json, now_ms)) {
             defer {
-                if (m.status_text.len > 0) alloc.free(m.status_text);
-                if (m.headers_inner_json.len > 0) alloc.free(m.headers_inner_json);
-                if (m.body.len > 0) alloc.free(m.body);
+                if (m.status_text.len > 0) unsafe { alloc.free(m.status_text); }
+                if (m.headers_inner_json.len > 0) unsafe { alloc.free(m.headers_inner_json); }
+                if (m.body.len > 0) unsafe { alloc.free(m.body); }
             }
             JS_FreeValue(raw_ctx, raw_resp);
             return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, m.status, m.status_text, raw_url, m.headers_inner_json, m.body, false);
@@ -10691,14 +10736,14 @@ fn wptExecuteHttpWithCache(
     const b64_v = unsafe { JS_GetPropertyStr(raw_ctx, meta_obj, "bodyBase64") };
     const b64_owned = wptJsValToAllocStr(raw_ctx, alloc, b64_v) ?? "";
     JS_FreeValue(raw_ctx, b64_v);
-    defer if (b64_owned.len > 0) alloc.free(b64_owned);
+    defer if (b64_owned.len > 0) unsafe { alloc.free(b64_owned); }
 
     let body_bytes: []u8 = "";
-    defer if (body_bytes.len > 0) alloc.free(body_bytes);
+    defer if (body_bytes.len > 0) unsafe { alloc.free(body_bytes); }
     if (b64_owned.len > 0) {
         const dlen = std.base64.standard.Decoder.calcSizeForSlice(b64_owned) catch 0;
         if (dlen > 0) {
-            if (db := alloc.alloc(u8, dlen) catch null) {
+            if (db := unsafe { alloc.alloc(u8, dlen) } catch null) {
                 * = std.base64.standard.Decoder.decode(db, b64_owned) catch {};
                 body_bytes = db;
             }
@@ -10847,13 +10892,13 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
     const is_cross = wptUrlIsCrossOrigin(doc_origin, raw_url);
 
     let eff_hdrs_owned: []u8 = "";
-    defer if (eff_hdrs_owned.len > 0) alloc.free(eff_hdrs_owned);
+    defer if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
     let eff_hdrs: []const u8 = headers_json;
 
     if (is_cross) {
         // Collect unsafe CORS request headers for preflight check
-        let acrh_buf = std.ArrayListUnmanaged(u8).empty;
-        defer acrh_buf.deinit(alloc);
+        let acrh_buf = OwnedBytes.init(alloc);
+        defer acrh_buf.deinit();
         let pos: usize = 0;
         while (pos < headers_json.len) {
             while (pos < headers_json.len && headers_json[pos] != '"') : (pos += 1) {}
@@ -10882,8 +10927,8 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
                 continue;
             }
             if (isCorsUnsafeRequestHeader(hkey, hval)) {
-                if (acrh_buf.items.len > 0) acrh_buf.append(alloc, ',') catch {};
-                for (c of hkey) acrh_buf.append(alloc, std.ascii.toLower(c)) catch {};
+                if (acrh_buf.items.len > 0) acrh_buf.appendByte(',') catch {};
+                for (c of hkey) acrh_buf.appendByte(std.ascii.toLower(c)) catch {};
             }
         }
 
@@ -10891,17 +10936,17 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
         if (need_pf) {
             const now_ms = getHostMilliTimestamp();
             if (!preflightCacheLookup("wpt", doc_origin, raw_url, req_method_s, acrh_buf.items, false, now_ms)) {
-                let pf_req_hdrs = std.ArrayListUnmanaged(u8).empty;
-                defer pf_req_hdrs.deinit(alloc);
-                pf_req_hdrs.appendSlice(alloc, "{\"origin\":\"") catch {};
+                let pf_req_hdrs = OwnedBytes.init(alloc);
+                defer pf_req_hdrs.deinit();
+                pf_req_hdrs.appendSlice("{\"origin\":\"") catch {};
                 wptAppendJsonEscaped(alloc, &pf_req_hdrs, doc_origin);
-                pf_req_hdrs.appendSlice(alloc, "\",\"access-control-request-method\":\"") catch {};
+                pf_req_hdrs.appendSlice("\",\"access-control-request-method\":\"") catch {};
                 wptAppendJsonEscaped(alloc, &pf_req_hdrs, req_method_s);
                 if (acrh_buf.items.len > 0) {
-                    pf_req_hdrs.appendSlice(alloc, "\",\"access-control-request-headers\":\"") catch {};
+                    pf_req_hdrs.appendSlice("\",\"access-control-request-headers\":\"") catch {};
                     wptAppendJsonEscaped(alloc, &pf_req_hdrs, acrh_buf.items);
                 }
-                pf_req_hdrs.appendSlice(alloc, "\"}") catch {};
+                pf_req_hdrs.appendSlice("\"}") catch {};
 
                 const pf_resp = wptDispatchRawHttpRequest(raw_ctx, alloc, raw_url, "OPTIONS", "", "", pf_req_hdrs.items);
                 defer JS_FreeValue(raw_ctx, pf_resp);
@@ -10952,10 +10997,10 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
                 const pf_acam = wptJsValToAllocStr(raw_ctx, alloc, pf_acam_v) ?? "";
                 const pf_acah = wptJsValToAllocStr(raw_ctx, alloc, pf_acah_v) ?? "";
                 const pf_ma = wptJsValToAllocStr(raw_ctx, alloc, pf_ma_v);
-                defer if (pf_acao.len > 0) alloc.free(pf_acao);
-                defer if (pf_acam.len > 0) alloc.free(pf_acam);
-                defer if (pf_acah.len > 0) alloc.free(pf_acah);
-                defer if (ma := pf_ma) alloc.free(ma);
+                defer if (pf_acao.len > 0) unsafe { alloc.free(pf_acao); }
+                defer if (pf_acam.len > 0) unsafe { alloc.free(pf_acam); }
+                defer if (pf_acah.len > 0) unsafe { alloc.free(pf_acah); }
+                defer if (ma := pf_ma) unsafe { alloc.free(ma); }
 
                 if (!checkCorsPreflight(doc_origin, req_method_s, acrh_buf.items, pf_acao, pf_acam, pf_acah, false)) {
                     wptMarkSyncXhrFailed(raw_ctx);
@@ -11023,8 +11068,8 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
         defer JS_FreeValue(raw_ctx, acac_v);
         const acao_s = wptJsValToAllocStr(raw_ctx, alloc, acao_v) ?? "";
         const acac_s = wptJsValToAllocStr(raw_ctx, alloc, acac_v) ?? "";
-        defer if (acao_s.len > 0) alloc.free(acao_s);
-        defer if (acac_s.len > 0) alloc.free(acac_s);
+        defer if (acao_s.len > 0) unsafe { alloc.free(acao_s); }
+        defer if (acac_s.len > 0) unsafe { alloc.free(acac_s); }
 
         if (!checkCorsResponseStrict(doc_origin, acao_s, acac_s, false)) {
             JS_FreeValue(raw_ctx, resp_val);
@@ -11048,41 +11093,41 @@ fn wptIsExecutableScriptType(script_type: []const u8): bool {
     return false;
 }
 
-fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(NodeId))! {
+fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out: *ManagedVec<NodeId>)! {
     const total = doc.nodeCount();
     if (total <= 1) return;
 
     const doc_fallback_enc = wptDetectDocFallbackEncoding(doc);
 
-    let stack = std.ArrayListUnmanaged(NodeId).empty;
-    defer stack.deinit(allocator);
+    let stack = ManagedVec<NodeId>.init(allocator);
+    defer stack.deinit();
 
     // Push root node (id = 1)
     const root_id: NodeId = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < total) doc.root_element else 1;
-    stack.append(allocator, root_id)?;
+    stack.push(root_id)?;
 
     while (stack.items.len > 0) {
         const nid = stack.items[stack.items.len - 1];
-        stack.items.len -= 1;
+        * = stack.pop();
 
         if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
         const node = &doc.nodes.items[@as(usize, nid)];
 
         if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "script")) {
-            out.append(allocator, nid)?;
+            out.push(nid)?;
             continue;
         }
 
         // Push children in reverse order so pre-order DFS visits in exact document order
         let child = node.last_child;
         while (child != NULL_NODE && @as(usize, child) < total) {
-            stack.append(allocator, child)?;
+            stack.push(child)?;
             child = doc.nodes.items[@as(usize, child)].prev_sibling;
         }
     }
 }
 
-fn wptDecodeXmlEntitiesInPlace(out: *std.ArrayListUnmanaged(u8)) {
+fn wptDecodeXmlEntitiesInPlace(out: *OwnedBytes) {
     let src = out.items;
     let r: usize = 0;
     let w: usize = 0;
@@ -11123,21 +11168,21 @@ fn wptDecodeXmlEntitiesInPlace(out: *std.ArrayListUnmanaged(u8)) {
         w += 1;
         r += 1;
     }
-    out.items.len = w;
+    out.truncate(w);
 }
 
-fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), is_xml: bool)! {
-    out.items.len = 0;
+fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.mem.Allocator, out: *OwnedBytes, is_xml: bool)! {
+    out.clear();
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
     const n = &doc.nodes.items[@as(usize, node_id)];
     if (n.text_content.len > 0) {
-        out.appendSlice(allocator, n.text_content)?;
+        out.appendSlice(n.text_content)?;
     } else {
         let child = n.first_child;
         while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
             const cn = &doc.nodes.items[@as(usize, child)];
             if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                out.appendSlice(allocator, cn.text_content)?;
+                out.appendSlice(cn.text_content)?;
             }
             child = cn.next_sibling;
         }
@@ -11147,7 +11192,7 @@ fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.me
     if (std.mem.startsWith(u8, trimmed, "<![CDATA[") && std.mem.endsWith(u8, trimmed, "]]>")) {
         const inner = trimmed[9 .. trimmed.len - 3];
         std.mem.copyForwards(u8, out.items[0..inner.len], inner);
-        out.items.len = inner.len;
+        out.truncate(inner.len);
     }
 }
 
@@ -11161,33 +11206,33 @@ fn wptReadFileAlloc(allocator: std.mem.Allocator, full_path: []const u8): ([]u8)
     if (fd < 0) return error.FileOpenFailed;
     defer * = std.c.close(fd);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
     let chunk: [8192]u8 = [0; 8192];
     while (true) {
         const n = std.c.read(fd, &chunk, chunk.len);
         if (n <= 0) break;
         const un: usize = @intCast(n);
-        out.appendSlice(allocator, chunk[0..un])?;
+        out.appendSlice(chunk[0..un])?;
         if (out.items.len > 16 * 1024 * 1024) break;
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn wptJoinPath(allocator: std.mem.Allocator, base: []const u8, rel: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, base)?;
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
+    out.appendSlice(base)?;
     const base_slash = base.len > 0 && base[base.len - 1] == '/';
     const rel_slash = rel.len > 0 && rel[0] == '/';
     if (!base_slash && !rel_slash) {
-        out.append(allocator, '/')?;
+        out.appendByte('/')?;
     } else if (base_slash && rel_slash) {
-        out.appendSlice(allocator, rel[1..])?;
-        return out.toOwnedSlice(allocator);
+        out.appendSlice(rel[1..])?;
+        return out.toOwnedSlice();
     }
-    out.appendSlice(allocator, rel)?;
-    return out.toOwnedSlice(allocator);
+    out.appendSlice(rel)?;
+    return out.toOwnedSlice();
 }
 
 fn wptDirname(path: []const u8): []const u8 {
@@ -11213,13 +11258,13 @@ fn wptResolveScriptPath(allocator: std.mem.Allocator, wpt_root: []const u8, rel_
         return wptJoinPath(allocator, wpt_root, "resources/webidl2/lib/webidl2.js");
     }
     const rel_resolved = wptResolveRelPath(allocator, rel_test, src_trimmed)?;
-    defer allocator.free(rel_resolved);
+    defer unsafe { allocator.free(rel_resolved); }
     return wptJoinPath(allocator, wpt_root, rel_resolved);
 }
 
 fn wptDupeString(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
     if (s.len == 0) return "";
-    return allocator.dupe(u8, s);
+    return unsafe { allocator.dupe(u8, s) };
 }
 
 fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, allocator: std.mem.Allocator): ([]const u8)! {
@@ -11227,13 +11272,13 @@ fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, 
     defer ctx.freeValue(val);
     if (jsIsUndefined(val) || jsIsException(val)) return "";
     const raw = ctx.toCString(val);
-    defer std.heap.c_allocator.free(raw);
+    defer unsafe { std.heap.c_allocator.free(raw); }
     return wptDupeString(allocator, raw);
 }
 
 fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8, script_src_rel: []const u8): ([]u8)! {
-    let meta_scripts = std.ArrayListUnmanaged(u8).empty;
-    defer meta_scripts.deinit(allocator);
+    let meta_scripts = OwnedBytes.init(allocator);
+    defer meta_scripts.deinit();
 
     let has_window_global = false;
     let has_worker_global = false;
@@ -11258,9 +11303,9 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
             if (std.mem.startsWith(u8, meta_body, "script=")) {
                 const script_src = std.mem.trim(u8, meta_body[7..], " \t");
                 if (script_src.len > 0) {
-                    meta_scripts.appendSlice(allocator, "<script src=\"")?;
-                    meta_scripts.appendSlice(allocator, script_src)?;
-                    meta_scripts.appendSlice(allocator, "\"></script>\n")?;
+                    meta_scripts.appendSlice("<script src=\"")?;
+                    meta_scripts.appendSlice(script_src)?;
+                    meta_scripts.appendSlice("\"></script>\n")?;
                 }
             } else if (std.mem.startsWith(u8, meta_body, "global=")) {
                 const global_list = std.mem.trim(u8, meta_body[7..], " \t");
@@ -11300,38 +11345,38 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
     const is_worker_only = has_worker_global && !has_window_global;
     const is_module_only = has_module_global && !has_classic_global;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
 
-    out.appendSlice(allocator, "<!DOCTYPE html><html><head>")?;
+    out.appendSlice("<!DOCTYPE html><html><head>")?;
     if (is_worker_only) {
-        out.appendSlice(allocator, "<meta name=\"capsurf-wpt-worker\" content=\"1\">")?;
+        out.appendSlice("<meta name=\"capsurf-wpt-worker\" content=\"1\">")?;
         if (has_serviceworker_global) {
-            out.appendSlice(allocator, "<meta name=\"capsurf-wpt-serviceworker\" content=\"1\">")?;
+            out.appendSlice("<meta name=\"capsurf-wpt-serviceworker\" content=\"1\">")?;
         }
     }
-    out.appendSlice(allocator, "</head><body>\n")?;
+    out.appendSlice("</head><body>\n")?;
     if (meta_scripts.items.len > 0) {
-        out.appendSlice(allocator, meta_scripts.items)?;
+        out.appendSlice(meta_scripts.items)?;
     }
     if (script_src_rel.len > 0) {
         if (is_module_only) {
-            out.appendSlice(allocator, "<script type=\"module\" src=\"/")?;
+            out.appendSlice("<script type=\"module\" src=\"/")?;
         } else {
-            out.appendSlice(allocator, "<script src=\"/")?;
+            out.appendSlice("<script src=\"/")?;
         }
-        out.appendSlice(allocator, script_src_rel)?;
-        out.appendSlice(allocator, "\"></script>\n</body></html>\n")?;
+        out.appendSlice(script_src_rel)?;
+        out.appendSlice("\"></script>\n</body></html>\n")?;
     } else {
         if (is_module_only) {
-            out.appendSlice(allocator, "<script type=\"module\">\n")?;
+            out.appendSlice("<script type=\"module\">\n")?;
         } else {
-            out.appendSlice(allocator, "<script>\n")?;
+            out.appendSlice("<script>\n")?;
         }
-        out.appendSlice(allocator, js_code)?;
-        out.appendSlice(allocator, "\n</script>\n</body></html>\n")?;
+        out.appendSlice(js_code)?;
+        out.appendSlice("\n</script>\n</body></html>\n")?;
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn wptContainsVariant(items: []const []const u8, candidate: []const u8): bool {
@@ -11341,7 +11386,7 @@ fn wptContainsVariant(items: []const []const u8, candidate: []const u8): bool {
     return false;
 }
 
-fn wptExtractHtmlVariants(allocator: std.mem.Allocator, html: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+fn wptExtractHtmlVariants(allocator: std.mem.Allocator, html: []const u8, out: *ManagedVec<[]const u8>)! {
     let i: usize = 0;
     while (i < html.len && out.items.len < 64) {
         const lt_rel = std.mem.indexOfScalar(u8, html[i..], '<') ?? break;
@@ -11433,7 +11478,7 @@ fn wptExtractHtmlVariants(allocator: std.mem.Allocator, html: []const u8, out: *
                     if (trimmed.len == 0 || trimmed[0] == '?' || trimmed[0] == '#') {
                         if (!wptContainsVariant(out.items, trimmed)) {
                             const duped = wptDupeString(allocator, trimmed)?;
-                            out.append(allocator, duped)?;
+                            out.push(duped)?;
                         }
                     }
                 }
@@ -11445,7 +11490,7 @@ fn wptExtractHtmlVariants(allocator: std.mem.Allocator, html: []const u8, out: *
     }
 }
 
-fn wptExtractJsVariants(allocator: std.mem.Allocator, js_code: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+fn wptExtractJsVariants(allocator: std.mem.Allocator, js_code: []const u8, out: *ManagedVec<[]const u8>)! {
     let pos: usize = 0;
     while (pos < js_code.len && out.items.len < 64) {
         let line_end = pos;
@@ -11464,7 +11509,7 @@ fn wptExtractJsVariants(allocator: std.mem.Allocator, js_code: []const u8, out: 
                 if (v_val.len == 0 || v_val[0] == '?' || v_val[0] == '#') {
                     if (!wptContainsVariant(out.items, v_val)) {
                         const duped = wptDupeString(allocator, v_val)?;
-                        out.append(allocator, duped)?;
+                        out.push(duped)?;
                     }
                 }
             }
@@ -11491,13 +11536,13 @@ pub struct WptNativeRunner {
         const clean_rel_path = wptStripQueryAndHash(rel_path);
         const is_sub = std.mem.indexOf(u8, clean_rel_path, ".sub.") != null || std.mem.indexOf(u8, rel_path, "pipe=sub") != null;
         const full_path = wptJoinPath(allocator, wpt_root, clean_rel_path)?;
-        defer allocator.free(full_path);
+        defer unsafe { allocator.free(full_path); }
         const html_opt = wptReadFileAlloc(allocator, full_path) catch null;
         if (raw_html := html_opt) {
-            defer allocator.free(raw_html);
+            defer unsafe { allocator.free(raw_html); }
             let html: []const u8 = raw_html;
-            let bom_html_buf = std.ArrayListUnmanaged(u8).empty;
-            defer bom_html_buf.deinit(allocator);
+            let bom_html_buf = OwnedBytes.init(allocator);
+            defer bom_html_buf.deinit();
             const prev_doc_charset = g_wpt_doc_charset;
             defer g_wpt_doc_charset = prev_doc_charset;
             if (raw_html.len >= 2 && raw_html[0] == 0xFF && raw_html[1] == 0xFE) {
@@ -11515,7 +11560,7 @@ pub struct WptNativeRunner {
                 g_wpt_doc_charset = "";
                 const scan_len = @min(raw_html.len, @as(usize, 1024));
                 const head_lower_opt = std.ascii.allocLowerString(allocator, raw_html[0..scan_len]) catch null;
-                defer if (hl := head_lower_opt) allocator.free(hl);
+                defer if (hl := head_lower_opt) unsafe { allocator.free(hl); }
                 let has_meta_charset = false;
                 let meta_is_shift_jis = false;
                 let meta_is_utf8 = false;
@@ -11535,21 +11580,21 @@ pub struct WptNativeRunner {
                         while (sj < raw_html.len) {
                             const b = raw_html[sj];
                             if (b < 0x80) {
-                                bom_html_buf.append(allocator, b)?;
+                                bom_html_buf.appendByte(b)?;
                                 sj += 1;
                             } else if ((b >= 0xA1 && b <= 0xDF) || (b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC)) {
                                 if (b >= 0xA1 && b <= 0xDF) {
                                     wptAppendCodePointUtf8(allocator, &bom_html_buf, @as(u32, 0xFF61) + @as(u32, b - 0xA1))?;
                                     sj += 1;
                                 } else if (sj + 1 < raw_html.len) {
-                                    bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                    bom_html_buf.appendSlice("\xEF\xBF\xBD")?;
                                     sj += 2;
                                 } else {
-                                    bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                    bom_html_buf.appendSlice("\xEF\xBF\xBD")?;
                                     sj += 1;
                                 }
                             } else {
-                                bom_html_buf.appendSlice(allocator, "\xEF\xBF\xBD")?;
+                                bom_html_buf.appendSlice("\xEF\xBF\xBD")?;
                                 sj += 1;
                             }
                         }
@@ -11574,18 +11619,18 @@ pub struct WptNativeRunner {
                 sub_html_opt = wptApplySubVarsAlloc(allocator, rel_path, html);
                 if (sh := sub_html_opt) html = sh;
             }
-            defer if (sh := sub_html_opt) allocator.free(sh);
+            defer if (sh := sub_html_opt) unsafe { allocator.free(sh); }
             const meta = parseWptReftestMeta(html);
             if (meta.kind != .none && meta.ref_href.len > 0) {
                 return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
             }
             if (clean_rel_path.len == rel_path.len) {
-                let variants = std.ArrayListUnmanaged([]const u8).empty;
+                let variants = ManagedVec<[]const u8>.init(allocator);
                 defer {
                     for (v of variants.items) {
-                        if (v.len > 0) allocator.free(v);
+                        if (v.len > 0) unsafe { allocator.free(v); }
                     }
-                    variants.deinit(allocator);
+                    variants.deinit();
                 }
                 wptExtractHtmlVariants(allocator, html, &variants) catch {};
                 if (variants.items.len > 0) {
@@ -11603,28 +11648,28 @@ pub struct WptNativeRunner {
 
         const stem = clean_rel_path[0 .. clean_rel_path.len - 5];
         const js_rel = std.fmt.allocPrint(allocator, "{s}.js", .{stem})?;
-        defer allocator.free(js_rel);
+        defer unsafe { allocator.free(js_rel); }
         const js_full = wptJoinPath(allocator, wpt_root, js_rel)?;
-        defer allocator.free(js_full);
+        defer unsafe { allocator.free(js_full); }
         const raw_js_code = wptReadFileAlloc(allocator, js_full)?;
-        defer allocator.free(raw_js_code);
+        defer unsafe { allocator.free(raw_js_code); }
         let js_code: []const u8 = raw_js_code;
         let sub_js_opt: ([]u8)? = null;
         if (is_sub) {
             sub_js_opt = wptSubstSubVarsAlloc(allocator, raw_js_code);
             if (sj := sub_js_opt) js_code = sj;
         }
-        defer if (sj := sub_js_opt) allocator.free(sj);
+        defer if (sj := sub_js_opt) unsafe { allocator.free(sj); }
 
         const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code, if (is_sub) "" else js_rel)?;
-        defer allocator.free(synth_html);
+        defer unsafe { allocator.free(synth_html); }
         if (clean_rel_path.len == rel_path.len) {
-            let variants = std.ArrayListUnmanaged([]const u8).empty;
+            let variants = ManagedVec<[]const u8>.init(allocator);
             defer {
                 for (v of variants.items) {
-                    if (v.len > 0) allocator.free(v);
+                    if (v.len > 0) unsafe { allocator.free(v); }
                 }
-                variants.deinit(allocator);
+                variants.deinit();
             }
             wptExtractJsVariants(allocator, js_code, &variants) catch {};
             if (variants.items.len > 0) {
@@ -11659,7 +11704,7 @@ pub struct WptNativeRunner {
                 std.fmt.allocPrint(allocator, "{s}{s}", .{ rel_path, v })?
             else
                 wptDupeString(allocator, rel_path)?;
-            defer if (variant_name.len > 0) allocator.free(variant_name);
+            defer if (variant_name.len > 0) unsafe { allocator.free(variant_name); }
 
             let sub_rep = _.runHtmlTestWithRoot(allocator, wpt_root, variant_name, html) catch {
                 all_passed = false;
@@ -11734,9 +11779,9 @@ pub struct WptNativeRunner {
         errdefer report.deinit(allocator);
 
         const test_rgba = wptRenderHtmlToRgba(allocator, "", name, test_html, _.viewport_width, _.viewport_height)?;
-        defer allocator.free(test_rgba);
+        defer unsafe { allocator.free(test_rgba); }
         const ref_rgba = wptRenderHtmlToRgba(allocator, "", name, ref_html, _.viewport_width, _.viewport_height)?;
-        defer allocator.free(ref_rgba);
+        defer unsafe { allocator.free(ref_rgba); }
 
         const diff = compareRgbaBuffers(test_rgba, ref_rgba);
         let passed = false;
@@ -11758,7 +11803,7 @@ pub struct WptNativeRunner {
                 wptDebugDiffRowsPrint(test_rgba, ref_rgba, diff_w);
             }
             const bbox_s = if (bb.found) wptFormatDiffBbox(allocator, bb) else "";
-            defer if (bbox_s.len > 0) allocator.free(bbox_s);
+            defer if (bbox_s.len > 0) unsafe { allocator.free(bbox_s); }
             if (kind == .mismatch) {
                 msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0){s}", .{ diff.diff_pixels, diff.max_channel_delta, bbox_s }) catch "";
             } else {
@@ -11813,7 +11858,7 @@ pub struct WptNativeRunner {
         }
 
         const test_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_path, test_html, _.viewport_width, _.viewport_height)?;
-        defer allocator.free(test_rgba);
+        defer unsafe { allocator.free(test_rgba); }
 
         let any_ref_loaded = false;
         let match_passed = false;
@@ -11830,12 +11875,12 @@ pub struct WptNativeRunner {
                 if (eff_kinds[ri] != .match) continue;
                 const is_about_blank = std.ascii.eqlIgnoreCase(std.mem.trim(u8, eff_hrefs[ri], " \t\r\n"), "about:blank");
                 const rel_ref = if (is_about_blank) wptDupeString(allocator, "")? else wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
-                defer allocator.free(rel_ref);
+                defer unsafe { allocator.free(rel_ref); }
                 let ref_html_owned: ([]u8)? = null;
                 let ref_html: []const u8 = "";
                 if (!is_about_blank) {
                     const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
-                    defer allocator.free(full_ref_path);
+                    defer unsafe { allocator.free(full_ref_path); }
                     ref_html_owned = wptReadFileAlloc(allocator, full_ref_path) catch null;
                     if (rf := ref_html_owned) {
                         ref_html = rf;
@@ -11845,13 +11890,13 @@ pub struct WptNativeRunner {
                 }
                 defer {
                     if (rf := ref_html_owned) {
-                        allocator.free(rf);
+                        unsafe { allocator.free(rf); }
                     }
                 }
                 any_ref_loaded = true;
 
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
-                defer allocator.free(ref_rgba);
+                defer unsafe { allocator.free(ref_rgba); }
 
                 const diff = compareRgbaBuffers(test_rgba, ref_rgba);
                 if (diff.diff_pixels < best_diff.diff_pixels) {
@@ -11878,12 +11923,12 @@ pub struct WptNativeRunner {
                 if (eff_kinds[ri] != .mismatch) continue;
                 const is_about_blank = std.ascii.eqlIgnoreCase(std.mem.trim(u8, eff_hrefs[ri], " \t\r\n"), "about:blank");
                 const rel_ref = if (is_about_blank) wptDupeString(allocator, "")? else wptResolveRelPath(allocator, rel_path, eff_hrefs[ri])?;
-                defer allocator.free(rel_ref);
+                defer unsafe { allocator.free(rel_ref); }
                 let ref_html_owned: ([]u8)? = null;
                 let ref_html: []const u8 = "";
                 if (!is_about_blank) {
                     const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
-                    defer allocator.free(full_ref_path);
+                    defer unsafe { allocator.free(full_ref_path); }
                     ref_html_owned = wptReadFileAlloc(allocator, full_ref_path) catch null;
                     if (rf := ref_html_owned) {
                         ref_html = rf;
@@ -11893,13 +11938,13 @@ pub struct WptNativeRunner {
                 }
                 defer {
                     if (rf := ref_html_owned) {
-                        allocator.free(rf);
+                        unsafe { allocator.free(rf); }
                     }
                 }
                 any_ref_loaded = true;
 
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
-                defer allocator.free(ref_rgba);
+                defer unsafe { allocator.free(ref_rgba); }
 
                 const diff = compareRgbaBuffers(test_rgba, ref_rgba);
                 if (diff.diff_pixels == 0) {
@@ -11929,7 +11974,7 @@ pub struct WptNativeRunner {
         let msg: []const u8 = "";
         if (!passed) {
             const best_bbox = if (best_bb.found) wptFormatDiffBbox(allocator, best_bb) else "";
-            defer if (best_bbox.len > 0) allocator.free(best_bbox);
+            defer if (best_bbox.len > 0) unsafe { allocator.free(best_bbox); }
             if (!any_ref_loaded) {
                 msg = wptDupeString(allocator, "reference file not found")?;
             } else if (fail_kind == .mismatch) {
@@ -12053,29 +12098,29 @@ pub struct WptNativeRunner {
 
         const node_count = doc.nodeCount();
         if (node_count > 0) {
-            let css_buf = std.ArrayListUnmanaged(u8).empty;
-            defer css_buf.deinit(allocator);
-            let shadow_css_bufs = std.ArrayListUnmanaged([]u8).empty;
+            let css_buf = OwnedBytes.init(allocator);
+            defer css_buf.deinit();
+            let shadow_css_bufs = ManagedVec<[]u8>.init(allocator);
             defer {
                 for (sb of shadow_css_bufs.items) {
-                    allocator.free(sb);
+                    unsafe { allocator.free(sb); }
                 }
-                shadow_css_bufs.deinit(allocator);
+                shadow_css_bufs.deinit();
             }
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &css_buf, true) catch {};
 
-            let sheet_ptr = allocator.create(StyleSheet)?;
-            defer allocator.destroy(sheet_ptr);
+            let sheet_ptr = unsafe { allocator.create(StyleSheet) }?;
+            defer unsafe { allocator.destroy(sheet_ptr); }
             StyleSheet.parseInto(sheet_ptr, css_buf.items, _.viewport_width, false);
             wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, _.viewport_width, false, &shadow_css_bufs) catch {};
 
-            let styles = allocator.alloc(ComputedStyle, node_count)?;
-            defer allocator.free(styles);
+            let styles = unsafe { allocator.alloc(ComputedStyle, node_count) }?;
+            defer unsafe { allocator.free(styles); }
             wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
         }
 
-        let link_css_buf = std.ArrayListUnmanaged(u8).empty;
-        defer link_css_buf.deinit(allocator);
+        let link_css_buf = OwnedBytes.init(allocator);
+        defer link_css_buf.deinit();
         if (wpt_root.len > 0) {
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &link_css_buf, false) catch {};
         }
@@ -12085,7 +12130,7 @@ pub struct WptNativeRunner {
         defer {
             if (dc := dom_ctx) {
                 dc.deinitDomMutations();
-                std.heap.c_allocator.destroy(dc);
+                unsafe { std.heap.c_allocator.destroy(dc); }
             }
         }
 
@@ -12320,15 +12365,15 @@ pub struct WptNativeRunner {
             ctx.freeValue(async_http_val);
             const ws_echo_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeWsEchoQuery, "__capsurf_ws_echo_query", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_ws_echo_query", ws_echo_fn);
-            let base_buf = std.ArrayListUnmanaged(u8).empty;
-            defer base_buf.deinit(allocator);
+            let base_buf = OwnedBytes.init(allocator);
+            defer base_buf.deinit();
             let trimmed_name = name;
             while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
                 trimmed_name = trimmed_name[1..];
             }
             const base_origin = if (std.mem.indexOf(u8, trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
-            base_buf.appendSlice(allocator, base_origin)?;
-            base_buf.appendSlice(allocator, trimmed_name)?;
+            base_buf.appendSlice(base_origin)?;
+            base_buf.appendSlice(trimmed_name)?;
             wptSetDocBaseUrl(base_buf.items);
             const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
@@ -12441,8 +12486,8 @@ pub struct WptNativeRunner {
         }
 
         // 2. Execute inline <script> tags in document order
-        let script_nodes = std.ArrayListUnmanaged(NodeId).empty;
-        defer script_nodes.deinit(allocator);
+        let script_nodes = ManagedVec<NodeId>.init(allocator);
+        defer script_nodes.deinit();
         wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
         const is_crash_without_harness = wptIsCrashTestPath(name) && !wptHasTestharnessScript(&doc, script_nodes.items);
 
@@ -12537,8 +12582,8 @@ pub struct WptNativeRunner {
         }
     }
 
-    let script_buf = std.ArrayListUnmanaged(u8).empty;
-        defer script_buf.deinit(allocator);
+    let script_buf = OwnedBytes.init(allocator);
+        defer script_buf.deinit();
 
         {
             const defer_init_v = ctx.eval(
@@ -12581,20 +12626,20 @@ pub struct WptNativeRunner {
             let ext_code: ([]u8)? = null;
             defer {
                 if (ec := ext_code) {
-                    allocator.free(ec);
+                    unsafe { allocator.free(ec); }
                 }
             }
             let rel_src_path: ([]u8)? = null;
             defer {
                 if (rp := rel_src_path) {
-                    allocator.free(rp);
+                    unsafe { allocator.free(rp); }
                 }
             }
             let code_to_eval: []const u8 = "";
             let sub_ext_code: ([]u8)? = null;
             defer {
                 if (sc := sub_ext_code) {
-                    allocator.free(sc);
+                    unsafe { allocator.free(sc); }
                 }
             }
             if (src_attr := doc.getAttribute(sid, "src")) {
@@ -12615,7 +12660,7 @@ pub struct WptNativeRunner {
                         if (!csp_ok) continue;
                     }
                     const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
-                    defer allocator.free(resolved);
+                    defer unsafe { allocator.free(resolved); }
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
                     code_to_eval = loaded;
@@ -12623,7 +12668,7 @@ pub struct WptNativeRunner {
                         sub_ext_code = subst;
                         code_to_eval = subst;
                     }
-                    rel_src_path = allocator.dupe(u8, target_url) catch null;
+                    rel_src_path = unsafe { allocator.dupe(u8, target_url) } catch null;
                     if (rel_src_path == null) {
                         rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
                     }
@@ -12661,7 +12706,7 @@ pub struct WptNativeRunner {
             const rw_base = std.fmt.bufPrint(&rw_script_url_buf, "http://web-platform.test:8000/{s}", .{ name }) catch "http://web-platform.test:8000/";
             let rw_script: ([]u8)? = wptRewriteImportSourceAlloc(allocator, trimmed, rw_base);
             if (rs := rw_script) eval_code = rs;
-            defer if (rs := rw_script) allocator.free(rs);
+            defer if (rs := rw_script) unsafe { allocator.free(rs); }
 
             if (is_module) {
                 const mp = ctx.eval("globalThis.__capsurf_in_module_script = (globalThis.__capsurf_in_module_script || 0) + 1; if (typeof document !== 'undefined' && document) { var _ms = globalThis.__capsurf_mod_doc_stack || (globalThis.__capsurf_mod_doc_stack = []); var _d = document; _ms.push({ doc: _d, ow: Object.prototype.hasOwnProperty.call(_d, 'write'), w: _d.write, owl: Object.prototype.hasOwnProperty.call(_d, 'writeln'), wl: _d.writeln, oo: Object.prototype.hasOwnProperty.call(_d, 'open'), o: _d.open, oc: Object.prototype.hasOwnProperty.call(_d, 'close'), c: _d.close }); try { _d.write = function() {}; } catch (e) {} try { _d.writeln = function() {}; } catch (e) {} try { _d.open = function() { return _d; }; } catch (e) {} try { _d.close = function() {}; } catch (e) {} }");
@@ -12676,13 +12721,13 @@ pub struct WptNativeRunner {
                 }
                 if (mod_fname.len == 0) mod_fname = name;
                 if (mod_fname.len == 0) mod_fname = "<wpt-module>";
-                let fname_z = allocator.alloc(u8, mod_fname.len + 1)?;
-                defer allocator.free(fname_z);
+                let fname_z = unsafe { allocator.alloc(u8, mod_fname.len + 1) }?;
+                defer unsafe { allocator.free(fname_z); }
                 @memcpy(fname_z[0..mod_fname.len], mod_fname);
                 fname_z[mod_fname.len] = 0;
 
-                let code_z = allocator.alloc(u8, eval_code.len + 1)?;
-                defer allocator.free(code_z);
+                let code_z = unsafe { allocator.alloc(u8, eval_code.len + 1) }?;
+                defer unsafe { allocator.free(code_z); }
                 @memcpy(code_z[0..eval_code.len], eval_code);
                 code_z[eval_code.len] = 0;
 
@@ -12702,7 +12747,7 @@ pub struct WptNativeRunner {
                 }
                 if (scr_fname.len == 0) scr_fname = "<wpt-script>";
                 let fname_z = allocator.allocSentinel(u8, scr_fname.len, 0)?;
-                defer allocator.free(fname_z);
+                defer unsafe { allocator.free(fname_z); }
                 @memcpy(fname_z[0..scr_fname.len], scr_fname);
                 eval_val = ctx.evalWithFilename(eval_code, fname_z);
             }
@@ -12713,11 +12758,11 @@ pub struct WptNativeRunner {
             if (jsIsException(eval_val)) {
                 const exc = ctx.getException();
                 let exc_str_opt: ([]u8)? = null;
-                defer if (es := exc_str_opt) allocator.free(es);
+                defer if (es := exc_str_opt) unsafe { allocator.free(es); }
                 if (!is_crash_without_harness) {
                     const exc_s = ctx.toCString(exc);
-                    defer std.heap.c_allocator.free(exc_s);
-                    exc_str_opt = allocator.dupe(u8, exc_s) catch null;
+                    defer unsafe { std.heap.c_allocator.free(exc_s); }
+                    exc_str_opt = unsafe { allocator.dupe(u8, exc_s) } catch null;
                 }
                 if (is_module) {
                     ctx.drainJobs();
@@ -12970,7 +13015,7 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(status_obj);
             if (!jsIsUndefined(status_obj) && !jsIsException(status_obj)) {
                 const status_str = wptReadJsPropString(&ctx, status_obj, "status", allocator)?;
-                defer if (status_str.len > 0) allocator.free(status_str);
+                defer if (status_str.len > 0) unsafe { allocator.free(status_str); }
                 status_ok = std.mem.eql(u8, status_str, "OK");
             }
 
@@ -12990,7 +13035,7 @@ pub struct WptNativeRunner {
 
                         const t_name = wptReadJsPropString(&ctx, entry, "name", allocator)?;
                         const t_status = wptReadJsPropString(&ctx, entry, "status", allocator)?;
-                        defer if (t_status.len > 0) allocator.free(t_status);
+                        defer if (t_status.len > 0) unsafe { allocator.free(t_status); }
                         const t_msg = wptReadJsPropString(&ctx, entry, "message", allocator)?;
 
                         const sub_passed = std.mem.eql(u8, t_status, "PASS");

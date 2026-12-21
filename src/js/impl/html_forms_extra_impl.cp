@@ -6,6 +6,8 @@
 
 let g_fe_empty_mut: [0]u8 = [];
 
+import { OwnedBytes } from "cap:col";
+
 import {
     JSRuntime,
     JS_GetRuntime,
@@ -109,7 +111,8 @@ struct FormsExtraState {
         JS_FreeValueRT(rt, st.button_ctor);
         JS_FreeValueRT(rt, st.wm_get);
         JS_FreeValueRT(rt, st.wm_set);
-        std.heap.c_allocator.destroy(st);
+        // QuickJS GC finalizer owns opaque FormsExtraState.
+        unsafe { std.heap.c_allocator.destroy(st); }
     }
 }
 
@@ -242,13 +245,13 @@ fn feJsValToAlloc(ctx: *JSContext, val: JSValue): ([]u8)? {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
-    const copy = std.heap.c_allocator.alloc(u8, len) catch return null;
-    if (len > 0) @memcpy(copy, unsafe { ptr.?[0..len] });
-    return copy;
+    let buf = OwnedBytes.fromSlice(std.heap.c_allocator, unsafe { ptr.?[0..len] }) catch return null;
+    return buf.toOwnedSlice() catch null;
 }
 
 fn feFreeAlloc(s: []const u8) {
-    if (s.len > 0) std.heap.c_allocator.free(s);
+    // Companion free for slices transferred out of feJsValToAlloc / feStripNewlinesAlloc.
+    if (s.len > 0) unsafe { std.heap.c_allocator.free(s); }
 }
 
 fn feGetPropBool(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): bool {
@@ -409,23 +412,14 @@ fn feTrimHtmlWs(s: []const u8): []const u8 {
 }
 
 fn feStripNewlinesAlloc(s: []const u8): ([]u8)? {
-    let buf = std.heap.c_allocator.alloc(u8, s.len) catch return null;
-    let j: usize = 0;
+    let buf = OwnedBytes.init(std.heap.c_allocator);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] != '\n' && s[i] != '\r') {
-            buf[j] = s[i];
-            j += 1;
+            buf.appendByte(s[i]) catch return null;
         }
     }
-    if (j == s.len) return buf;
-    let out = std.heap.c_allocator.alloc(u8, j) catch {
-        std.heap.c_allocator.free(buf);
-        return null;
-    };
-    if (j > 0) @memcpy(out, buf[0..j]);
-    std.heap.c_allocator.free(buf);
-    return out;
+    return buf.toOwnedSlice() catch null;
 }
 
 // ============================================================================
@@ -880,49 +874,47 @@ fn feSanitizeInputValueAlloc(
     }
     if (std.mem.eql(u8, t, "url")) {
         const no_nl = feStripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer feFreeAlloc(no_nl);
         const tr = feTrimHtmlWs(no_nl);
-        const out = std.heap.c_allocator.alloc(u8, tr.len) catch return null;
-        if (tr.len > 0) @memcpy(out, tr);
-        return out;
+        let out = OwnedBytes.fromSlice(std.heap.c_allocator, tr) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "email")) {
         const no_nl = feStripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer feFreeAlloc(no_nl);
         if (multiple) {
-            let list: std.ArrayListUnmanaged(u8) = .empty;
+            let list = OwnedBytes.init(std.heap.c_allocator);
             let it = std.mem.splitScalar(u8, no_nl, ',');
             let first = true;
             while (part := it.next()) {
-                if (!first) list.append(std.heap.c_allocator, ',') catch {};
+                if (!first) list.appendByte(',') catch {};
                 first = false;
-                list.appendSlice(std.heap.c_allocator, feTrimHtmlWs(part)) catch {};
+                list.appendSlice(feTrimHtmlWs(part)) catch {};
             }
-            return list.toOwnedSlice(std.heap.c_allocator) catch null;
+            return list.toOwnedSlice() catch null;
         }
         const tr = feTrimHtmlWs(no_nl);
-        const out = std.heap.c_allocator.alloc(u8, tr.len) catch return null;
-        if (tr.len > 0) @memcpy(out, tr);
-        return out;
+        let out = OwnedBytes.fromSlice(std.heap.c_allocator, tr) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "number")) {
         if (feParseInputNumber(raw) == null) {
-            return std.heap.c_allocator.alloc(u8, 0) catch null;
+            let empty_out = OwnedBytes.init(std.heap.c_allocator);
+            return empty_out.toOwnedSlice() catch null;
         }
-        const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
-        if (raw.len > 0) @memcpy(out, raw);
-        return out;
+        let out = OwnedBytes.fromSlice(std.heap.c_allocator, raw) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "date") || std.mem.eql(u8, t, "month") ||
         std.mem.eql(u8, t, "week") || std.mem.eql(u8, t, "time") ||
         std.mem.eql(u8, t, "datetime-local"))
     {
         if (feParseInputByType(t, raw) == null) {
-            return std.heap.c_allocator.alloc(u8, 0) catch null;
+            let empty_out = OwnedBytes.init(std.heap.c_allocator);
+            return empty_out.toOwnedSlice() catch null;
         }
-        const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
-        if (raw.len > 0) @memcpy(out, raw);
-        return out;
+        let out = OwnedBytes.fromSlice(std.heap.c_allocator, raw) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "range")) {
         let min_v: f64 = 0.0;
@@ -956,13 +948,12 @@ fn feSanitizeInputValueAlloc(
         }
         let buf: [64]u8 = [0; 64];
         const s = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch "";
-        const out = std.heap.c_allocator.alloc(u8, s.len) catch return null;
-        if (s.len > 0) @memcpy(out, s);
-        return out;
+        let out = OwnedBytes.fromSlice(std.heap.c_allocator, s) catch return null;
+        return out.toOwnedSlice() catch null;
     }
     if (std.mem.eql(u8, t, "color")) {
         const no_nl = feStripNewlinesAlloc(raw) ?? return null;
-        defer std.heap.c_allocator.free(no_nl);
+        defer feFreeAlloc(no_nl);
         let valid_hex = no_nl.len == 7 && no_nl[0] == '#';
         if (valid_hex) {
             let i: usize = 1;
@@ -975,21 +966,20 @@ fn feSanitizeInputValueAlloc(
                 }
             }
         }
-        let out = std.heap.c_allocator.alloc(u8, 7) catch return null;
+        let out = OwnedBytes.init(std.heap.c_allocator);
         if (valid_hex) {
             let i: usize = 0;
             while (i < 7) : (i += 1) {
                 const c = no_nl[i];
-                out[i] = if (c >= 'A' && c <= 'Z') (c + 32) else c;
+                out.appendByte(if (c >= 'A' && c <= 'Z') (c + 32) else c) catch return null;
             }
         } else {
-            @memcpy(out, "#000000");
+            out.appendSlice("#000000") catch return null;
         }
-        return out;
+        return out.toOwnedSlice() catch null;
     }
-    const out = std.heap.c_allocator.alloc(u8, raw.len) catch return null;
-    if (raw.len > 0) @memcpy(out, raw);
-    return out;
+    let out = OwnedBytes.fromSlice(std.heap.c_allocator, raw) catch return null;
+    return out.toOwnedSlice() catch null;
 }
 
 // ============================================================================
@@ -1203,12 +1193,11 @@ fn feTestPatternRegexJs(ctx: *JSContext, pattern: []const u8, val: []const u8): 
     }
     JS_FreeValue(ctx, check_re);
 
-    let wrapped = std.heap.c_allocator.alloc(u8, pattern.len + 6) catch return true;
-    defer std.heap.c_allocator.free(wrapped);
-    @memcpy(wrapped[0..4], "^(?:");
-    @memcpy(wrapped[4 .. 4 + pattern.len], pattern);
-    @memcpy(wrapped[4 + pattern.len ..], ")$");
-    const w_js = jsNewString(ctx, wrapped);
+    let wrapped = OwnedBytes.init(std.heap.c_allocator);
+    wrapped.appendSlice("^(?:") catch return true;
+    wrapped.appendSlice(pattern) catch return true;
+    wrapped.appendSlice(")$") catch return true;
+    const w_js = jsNewString(ctx, wrapped.asSlice());
     defer JS_FreeValue(ctx, w_js);
     const re = feNewGlobal2(ctx, "RegExp", w_js, flags_v);
     defer JS_FreeValue(ctx, re);
@@ -2586,14 +2575,13 @@ fn feCallMethod3Or2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSVa
         return webidlThrowTypeError(ctx, msg);
     }
 
-    let new_val_list: std.ArrayListUnmanaged(u8) = .empty;
-    defer new_val_list.deinit(std.heap.c_allocator);
-    new_val_list.appendSlice(std.heap.c_allocator, val_s[0..@as(usize, s)]) catch {};
-    new_val_list.appendSlice(std.heap.c_allocator, repl_s) catch {};
-    new_val_list.appendSlice(std.heap.c_allocator, val_s[@as(usize, e)..]) catch {};
-    const new_val_len: u32 = @as(u32, @intCast(new_val_list.items.len));
+    let new_val_list = OwnedBytes.init(std.heap.c_allocator);
+    new_val_list.appendSlice(val_s[0..@as(usize, s)]) catch {};
+    new_val_list.appendSlice(repl_s) catch {};
+    new_val_list.appendSlice(val_s[@as(usize, e)..]) catch {};
+    const new_val_len: u32 = @as(u32, @intCast(new_val_list.len));
 
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "value", jsNewString(ctx, new_val_list.items)); }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "value", jsNewString(ctx, new_val_list.asSlice())); }
 
     let new_start: i64 = @as(i64, old_start);
     let new_end: i64 = @as(i64, old_end);
@@ -3131,18 +3119,17 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
         g_fe_empty_mut[0..0];
     defer feFreeAlloc(raw);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(std.heap.c_allocator);
+    let out = OwnedBytes.init(std.heap.c_allocator);
     let i: usize = 0;
     while (i < raw.len) : (i += 1) {
         if (raw[i] == '\r') {
-            out.append(std.heap.c_allocator, '\n') catch {};
+            out.appendByte('\n') catch {};
             if (i + 1 < raw.len && raw[i + 1] == '\n') i += 1;
         } else {
-            out.append(std.heap.c_allocator, raw[i]) catch {};
+            out.appendByte(raw[i]) catch {};
         }
     }
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_customValidityMessage", jsNewString(ctx, out.items)); }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_customValidityMessage", jsNewString(ctx, out.asSlice())); }
     return jsUndefined();
 }
 
@@ -3385,7 +3372,9 @@ pub fn registerHtmlFormsExtra(ctx: *JSContext, global: JSValue) {
     const wm_ctor = unsafe { JS_GetPropertyStr(ctx, global, "WeakMap") };
     const wm_proto = unsafe { JS_GetPropertyStr(ctx, wm_ctor, "prototype") };
     let dummy: [1]JSValue = [jsUndefined()];
-    let st = std.heap.c_allocator.create(FormsExtraState) catch null;
+    // Allocate opaque FormsExtraState transferred to QuickJS GC finalizer.
+    let st: (*FormsExtraState)? = null;
+    unsafe { st = std.heap.c_allocator.create(FormsExtraState) catch null; }
     if (sp := st) {
         sp.* = FormsExtraState{
             validity_control_map: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),

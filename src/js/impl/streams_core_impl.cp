@@ -1,3 +1,4 @@
+import { ManagedVec } from "cap:col";
 // src/js/impl/streams_core_impl.cp
 // Native CP implementation for WHATWG Streams Standard:
 // ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader,
@@ -166,9 +167,9 @@ struct ReadableStreamData {
     reader_obj: JSValue,
     stored_error: JSValue,
     pending_byob_req_obj: JSValue,
-    queue: std.ArrayListUnmanaged(QueueItem) = .empty,
-    read_requests: std.ArrayListUnmanaged(ReadRequest) = .empty,
-    byob_requests: std.ArrayListUnmanaged(ByobReadRequest) = .empty,
+    queue: ManagedVec<QueueItem> = ManagedVec<QueueItem>.init(std.heap.c_allocator),
+    read_requests: ManagedVec<ReadRequest> = ManagedVec<ReadRequest>.init(std.heap.c_allocator),
+    byob_requests: ManagedVec<ByobReadRequest> = ManagedVec<ByobReadRequest>.init(std.heap.c_allocator),
     high_water_mark: f64,
     queue_total_size: f64,
     auto_allocate_chunk_size: f64,
@@ -287,7 +288,7 @@ struct WritableStreamData {
     pending_abort_promise: JSValue,
     pending_abort_resolve: JSValue,
     pending_abort_reject: JSValue,
-    write_queue: std.ArrayListUnmanaged(WriteQueueItem) = .empty,
+    write_queue: ManagedVec<WriteQueueItem> = ManagedVec<WriteQueueItem>.init(std.heap.c_allocator),
     high_water_mark: f64,
     queue_total_size: f64,
     state: WritableState,
@@ -718,7 +719,7 @@ fn rsEnqueueViewPrefixToQueue(ctx: *JSContext, s: *ReadableStreamData, view: JSV
             const u8_copy = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&full_ptr[off]), copy_len) };
             if (!jsIsException(u8_copy)) {
                 const sz = @as(f64, @floatFromInt(copy_len));
-                s.queue.append(std.heap.c_allocator, QueueItem{ value: u8_copy, size: sz }) catch {
+                s.queue.push(QueueItem{ value: u8_copy, size: sz }) catch {
                     JS_FreeValue(ctx, u8_copy);
                     return;
                 };
@@ -754,7 +755,7 @@ fn enqueueOddRemainder(ctx: *JSContext, s: *ReadableStreamData, view: JSValue, t
             const rem_u8 = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&full_ptr[off + commit_bytes]), rem_bytes) };
             if (!jsIsException(rem_u8)) {
                 const rsz = @as(f64, @floatFromInt(rem_bytes));
-                s.queue.insert(std.heap.c_allocator, 0, QueueItem{ value: rem_u8, size: rsz }) catch {
+                s.queue.insert(0, QueueItem{ value: rem_u8, size: rsz }) catch {
                     JS_FreeValue(ctx, rem_u8);
                 };
                 s.queue_total_size += rsz;
@@ -997,7 +998,7 @@ fn rsFinishClose(ctx: *JSContext, data: *ReadableStreamData) {
     let j: usize = 0;
     while (j < data.byob_requests.items.len) {
         if (data.was_canceled) {
-            const breq = data.byob_requests.orderedRemove(j);
+            const breq = data.byob_requests.orderedRemove(j).?;
             const res = makeReadResult(ctx, jsUndefined(), true);
             resolveFnCall(ctx, breq.resolve_fn, res);
             JS_FreeValue(ctx, res);
@@ -1243,21 +1244,22 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     while (i < data.queue.items.len) : (i += 1) {
         JS_FreeValueRT(rt, data.queue.items[i].value);
     }
-    data.queue.deinit(std.heap.c_allocator);
+    data.queue.deinit();
     let j: usize = 0;
     while (j < data.read_requests.items.len) : (j += 1) {
         JS_FreeValueRT(rt, data.read_requests.items[j].resolve_fn);
         JS_FreeValueRT(rt, data.read_requests.items[j].reject_fn);
     }
-    data.read_requests.deinit(std.heap.c_allocator);
+    data.read_requests.deinit();
     let k: usize = 0;
     while (k < data.byob_requests.items.len) : (k += 1) {
         JS_FreeValueRT(rt, data.byob_requests.items[k].view_obj);
         JS_FreeValueRT(rt, data.byob_requests.items[k].resolve_fn);
         JS_FreeValueRT(rt, data.byob_requests.items[k].reject_fn);
     }
-    data.byob_requests.deinit(std.heap.c_allocator);
-    std.heap.c_allocator.destroy(data);
+    data.byob_requests.deinit();
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(data); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -1277,7 +1279,8 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     if (ptr == null) return;
     let data = unsafe { @as(*RSDefaultControllerData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, data.stream_obj);
-    std.heap.c_allocator.destroy(data);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(data); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -1311,7 +1314,7 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     }
     const chunk = if (argc > 0) unsafe { argv[0] } else jsUndefined();
     if (s.read_requests.items.len > 0) {
-        const req = s.read_requests.orderedRemove(0);
+        const req = s.read_requests.orderedRemove(0).?;
         const res = makeReadResultForStream(ctx, ctrl.stream_obj, chunk, false);
         resolveFnCall(ctx, req.resolve_fn, res);
         JS_FreeValue(ctx, res);
@@ -1327,7 +1330,7 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
         return JS_Throw(ctx, exc);
     }
     if (s.state != .readable) return jsUndefined();
-    s.queue.append(std.heap.c_allocator, QueueItem{
+    s.queue.push(QueueItem{
         value: JS_DupValue(ctx, chunk),
         size: chunk_size,
     }) catch return webidlThrowTypeError(ctx, "Out of memory");
@@ -1405,7 +1408,8 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     if (ptr == null) return;
     let data = unsafe { @as(*RSByteControllerData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, data.stream_obj);
-    std.heap.c_allocator.destroy(data);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(data); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -1423,7 +1427,8 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
     let data = unsafe { @as(*RSBYOBRequestData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, data.controller_obj);
     JS_FreeValueRT(rt, data.view_obj);
-    std.heap.c_allocator.destroy(data);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(data); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -1442,7 +1447,8 @@ fn rsCancelInternal(ctx: *JSContext, data: *ReadableStreamData, reason: JSValue)
         const breq = s.byob_requests.items[0];
         const req_obj = JS_NewObjectClass(ctx, g_rs_byob_req_class_id);
         if (jsIsException(req_obj)) return req_obj;
-        let bdata = std.heap.c_allocator.create(RSBYOBRequestData) catch {
+        // QuickJS opaque Stream state; released in GC finalizer.
+        let bdata = unsafe { std.heap.c_allocator.create(RSBYOBRequestData) } catch {
             JS_FreeValue(ctx, req_obj);
             return webidlThrowTypeError(ctx, "Out of memory");
         };
@@ -1648,7 +1654,7 @@ fn copyBytesIntoViewAtOffset(
 
     while (s.byob_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc) {
         rsInvalidatePendingByobReq(ctx, s);
-        const auto_breq = s.byob_requests.orderedRemove(0);
+        const auto_breq = s.byob_requests.orderedRemove(0).?;
         JS_FreeValue(ctx, auto_breq.view_obj);
         if (!jsIsUndefined(auto_breq.resolve_fn)) {
             let u8_chunk = cloned_chunk;
@@ -1683,7 +1689,7 @@ fn copyBytesIntoViewAtOffset(
     }
 
     while (s.byob_requests.items.len > 0 && s.read_requests.items.len > 0 && jsIsUndefined(s.byob_requests.items[0].resolve_fn)) {
-        const rel_breq = s.byob_requests.orderedRemove(0);
+        const rel_breq = s.byob_requests.orderedRemove(0).?;
         rsInvalidatePendingByobReq(ctx, s);
         if (rel_breq.filled_bytes > 0) {
             rsEnqueueViewPrefixToQueue(ctx, s, rel_breq.view_obj, rel_breq.filled_bytes);
@@ -1712,12 +1718,9 @@ fn copyBytesIntoViewAtOffset(
             return webidlThrowTypeError(ctx, "Cannot enqueue into a detached BYOB request buffer");
         }
 
-        let pending_resolutions: std.ArrayListUnmanaged(ByobReadRequest) = .empty;
-        let pending_vals: std.ArrayListUnmanaged(JSValue) = .empty;
-        let pending_errs: std.ArrayListUnmanaged(bool) = .empty;
-        defer pending_resolutions.deinit(std.heap.c_allocator);
-        defer pending_vals.deinit(std.heap.c_allocator);
-        defer pending_errs.deinit(std.heap.c_allocator);
+        let pending_resolutions = ManagedVec<ByobReadRequest>.init(std.heap.c_allocator);
+        let pending_vals = ManagedVec<JSValue>.init(std.heap.c_allocator);
+        let pending_errs = ManagedVec<bool>.init(std.heap.c_allocator);
 
         let cur_chunk = cloned_chunk;
         while (!jsIsUndefined(cur_chunk) && s.byob_requests.items.len > 0) {
@@ -1738,27 +1741,27 @@ fn copyBytesIntoViewAtOffset(
             cur_chunk = rem;
             if (!ok) {
                 const exc = JS_GetException(ctx);
-                const removed = s.byob_requests.orderedRemove(0);
-                pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-                pending_vals.append(std.heap.c_allocator, exc) catch {};
-                pending_errs.append(std.heap.c_allocator, true) catch {};
+                const removed = s.byob_requests.orderedRemove(0).?;
+                pending_resolutions.push(removed) catch {};
+                pending_vals.push(exc) catch {};
+                pending_errs.push(true) catch {};
                 continue;
             }
             s.byob_requests.items[0].filled_bytes = cur_filled + n_copied;
             const total_filled = s.byob_requests.items[0].filled_bytes;
             if (total_filled >= s.byob_requests.items[0].min_bytes || total_filled >= dst_blen) {
-                const removed = s.byob_requests.orderedRemove(0);
+                const removed = s.byob_requests.orderedRemove(0).?;
                 const commit_bytes = enqueueOddRemainder(ctx, s, removed.view_obj, total_filled);
                 const filled_view = makeViewSliceCopy(ctx, removed.view_obj, commit_bytes);
                 if (jsIsException(filled_view)) {
                     const exc = JS_GetException(ctx);
-                    pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-                    pending_vals.append(std.heap.c_allocator, exc) catch {};
-                    pending_errs.append(std.heap.c_allocator, true) catch {};
+                    pending_resolutions.push(removed) catch {};
+                    pending_vals.push(exc) catch {};
+                    pending_errs.push(true) catch {};
                 } else {
-                    pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-                    pending_vals.append(std.heap.c_allocator, filled_view) catch {};
-                    pending_errs.append(std.heap.c_allocator, false) catch {};
+                    pending_resolutions.push(removed) catch {};
+                    pending_vals.push(filled_view) catch {};
+                    pending_errs.push(false) catch {};
                 }
             } else {
                 let breq_off: usize = 0;
@@ -1814,7 +1817,7 @@ fn copyBytesIntoViewAtOffset(
             const rab = getViewByteInfo(ctx, cur_chunk, &off, &rlen, &rbpe);
             JS_FreeValue(ctx, rab);
             const rsz = @as(f64, @floatFromInt(rlen));
-            s.queue.append(std.heap.c_allocator, QueueItem{ value: cur_chunk, size: rsz }) catch {
+            s.queue.push(QueueItem{ value: cur_chunk, size: rsz }) catch {
                 JS_FreeValue(ctx, cur_chunk);
                 return webidlThrowTypeError(ctx, "Out of memory");
             };
@@ -1845,7 +1848,7 @@ fn copyBytesIntoViewAtOffset(
     JS_FreeValue(ctx, qab);
 
     if (s.read_requests.items.len > 0) {
-        const req = s.read_requests.orderedRemove(0);
+        const req = s.read_requests.orderedRemove(0).?;
         const res = makeReadResult(ctx, u8_chunk, false);
         JS_FreeValue(ctx, u8_chunk);
         resolveFnCall(ctx, req.resolve_fn, res);
@@ -1856,7 +1859,7 @@ fn copyBytesIntoViewAtOffset(
         return jsUndefined();
     }
     const sz = @as(f64, @floatFromInt(qlen));
-    s.queue.append(std.heap.c_allocator, QueueItem{
+    s.queue.push(QueueItem{
         value: u8_chunk,
         size: sz,
     }) catch {
@@ -1936,7 +1939,7 @@ fn copyBytesIntoViewAtOffset(
         if (bw != 0) {
             return webidlThrowTypeError(ctx, "Cannot respond with non-zero bytesWritten when stream is closed");
         }
-        const breq = s.byob_requests.orderedRemove(0);
+        const breq = s.byob_requests.orderedRemove(0).?;
         rsInvalidatePendingByobReq(ctx, s);
         if (breq.filled_bytes > 0) {
             let hoff: usize = 0;
@@ -1978,7 +1981,7 @@ fn copyBytesIntoViewAtOffset(
         JS_FreeValue(ctx, breq.resolve_fn);
         JS_FreeValue(ctx, breq.reject_fn);
         while (s.byob_requests.items.len > 0) {
-            const next_breq = s.byob_requests.orderedRemove(0);
+            const next_breq = s.byob_requests.orderedRemove(0).?;
             if (next_breq.is_auto_alloc || s.was_canceled) {
                 const nres = makeReadResult(ctx, jsUndefined(), true);
                 resolveFnCall(ctx, next_breq.resolve_fn, nres);
@@ -2028,7 +2031,7 @@ fn copyBytesIntoViewAtOffset(
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
         return jsUndefined();
     }
-    const breq = s.byob_requests.orderedRemove(0);
+    const breq = s.byob_requests.orderedRemove(0).?;
     rsInvalidatePendingByobReq(ctx, s);
     if (jsIsUndefined(breq.resolve_fn)) {
         rsEnqueueViewPrefixToQueue(ctx, s, breq.view_obj, total_filled);
@@ -2061,10 +2064,10 @@ fn copyBytesIntoViewAtOffset(
 
 fn rsDrainQueueToDefaultReads(ctx: *JSContext, s: *ReadableStreamData) {
     while (s.queue.items.len > 0 && s.read_requests.items.len > 0) {
-        const item = s.queue.orderedRemove(0);
+        const item = s.queue.orderedRemove(0).?;
         s.queue_total_size -= item.size;
         if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
-        const req = s.read_requests.orderedRemove(0);
+        const req = s.read_requests.orderedRemove(0).?;
         const res = makeReadResult(ctx, item.value, false);
         JS_FreeValue(ctx, item.value);
         resolveFnCall(ctx, req.resolve_fn, res);
@@ -2075,16 +2078,13 @@ fn rsDrainQueueToDefaultReads(ctx: *JSContext, s: *ReadableStreamData) {
 }
 
 fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
-    let pending_resolutions: std.ArrayListUnmanaged(ByobReadRequest) = .empty;
-    let pending_vals: std.ArrayListUnmanaged(JSValue) = .empty;
-    let pending_errs: std.ArrayListUnmanaged(bool) = .empty;
-    defer pending_resolutions.deinit(std.heap.c_allocator);
-    defer pending_vals.deinit(std.heap.c_allocator);
-    defer pending_errs.deinit(std.heap.c_allocator);
+    let pending_resolutions = ManagedVec<ByobReadRequest>.init(std.heap.c_allocator);
+    let pending_vals = ManagedVec<JSValue>.init(std.heap.c_allocator);
+    let pending_errs = ManagedVec<bool>.init(std.heap.c_allocator);
 
     while (s.queue.items.len > 0 && s.byob_requests.items.len > 0) {
         if (s.read_requests.items.len > 0 && s.byob_requests.items[0].is_auto_alloc) break;
-        const item = s.queue.orderedRemove(0);
+        const item = s.queue.orderedRemove(0).?;
         s.queue_total_size -= item.size;
         if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
 
@@ -2105,10 +2105,10 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         if (!ok) {
             if (!jsIsUndefined(rem)) JS_FreeValue(ctx, rem);
             const exc = JS_GetException(ctx);
-            const removed = s.byob_requests.orderedRemove(0);
-            pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-            pending_vals.append(std.heap.c_allocator, exc) catch {};
-            pending_errs.append(std.heap.c_allocator, true) catch {};
+            const removed = s.byob_requests.orderedRemove(0).?;
+            pending_resolutions.push(removed) catch {};
+            pending_vals.push(exc) catch {};
+            pending_errs.push(true) catch {};
             continue;
         }
         if (!jsIsUndefined(rem)) {
@@ -2123,7 +2123,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
                 JS_FreeValue(ctx, exc);
             }
             const rsz = @as(f64, @floatFromInt(rlen));
-            s.queue.insert(std.heap.c_allocator, 0, QueueItem{ value: rem, size: rsz }) catch {
+            s.queue.insert(0, QueueItem{ value: rem, size: rsz }) catch {
                 JS_FreeValue(ctx, rem);
             };
             s.queue_total_size += rsz;
@@ -2131,18 +2131,18 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         s.byob_requests.items[0].filled_bytes = cur_filled + n_copied;
         const total_filled = s.byob_requests.items[0].filled_bytes;
         if (total_filled >= s.byob_requests.items[0].min_bytes || total_filled >= dst_blen) {
-            const removed = s.byob_requests.orderedRemove(0);
+            const removed = s.byob_requests.orderedRemove(0).?;
             const commit_bytes = enqueueOddRemainder(ctx, s, removed.view_obj, total_filled);
             const filled_view = makeViewSliceCopy(ctx, removed.view_obj, commit_bytes);
             if (jsIsException(filled_view)) {
                 const exc = JS_GetException(ctx);
-                pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-                pending_vals.append(std.heap.c_allocator, exc) catch {};
-                pending_errs.append(std.heap.c_allocator, true) catch {};
+                pending_resolutions.push(removed) catch {};
+                pending_vals.push(exc) catch {};
+                pending_errs.push(true) catch {};
             } else {
-                pending_resolutions.append(std.heap.c_allocator, removed) catch {};
-                pending_vals.append(std.heap.c_allocator, filled_view) catch {};
-                pending_errs.append(std.heap.c_allocator, false) catch {};
+                pending_resolutions.push(removed) catch {};
+                pending_vals.push(filled_view) catch {};
+                pending_errs.push(false) catch {};
             }
         }
     }
@@ -2212,7 +2212,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         if (nv_ab_sz != orig_buf_len) {
             return webidlThrowRangeError(ctx, "Cannot respondWithNewView with a view whose buffer has a different byteLength");
         }
-        const breq = s.byob_requests.orderedRemove(0);
+        const breq = s.byob_requests.orderedRemove(0).?;
         rsInvalidatePendingByobReq(ctx, s);
         if (breq.filled_bytes > 0) {
             let hoff: usize = 0;
@@ -2254,7 +2254,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         JS_FreeValue(ctx, breq.resolve_fn);
         JS_FreeValue(ctx, breq.reject_fn);
         while (s.byob_requests.items.len > 0) {
-            const next_breq = s.byob_requests.orderedRemove(0);
+            const next_breq = s.byob_requests.orderedRemove(0).?;
             if (next_breq.is_auto_alloc || s.was_canceled) {
                 const nres = makeReadResult(ctx, jsUndefined(), true);
                 resolveFnCall(ctx, next_breq.resolve_fn, nres);
@@ -2321,7 +2321,7 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
         rsCallPullIfNeeded(ctx, ctrl.stream_obj, s);
         return jsUndefined();
     }
-    let breq = s.byob_requests.orderedRemove(0);
+    let breq = s.byob_requests.orderedRemove(0).?;
     let out_view = jsUndefined();
     if (head_filled == 0) {
         const commit_bytes = enqueueOddRemainder(ctx, s, new_view, nv_len);
@@ -2431,7 +2431,8 @@ fn rsDrainQueueToByobRequests(ctx: *JSContext, s: *ReadableStreamData) {
     JS_FreeValueRT(rt, rd.closed_promise);
     JS_FreeValueRT(rt, rd.closed_resolve);
     JS_FreeValueRT(rt, rd.closed_reject);
-    std.heap.c_allocator.destroy(rd);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(rd); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -2447,7 +2448,8 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
         JS_FreeValue(ctx, reader_obj);
         return closed_prom;
     }
-    let rd = std.heap.c_allocator.create(RSDefaultReaderData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let rd = unsafe { std.heap.c_allocator.create(RSDefaultReaderData) } catch {
         JS_FreeValue(ctx, closed_prom);
         JS_FreeValue(ctx, funcs[0]);
         JS_FreeValue(ctx, funcs[1]);
@@ -2517,7 +2519,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
         return promiseRejectVal(ctx, s.stored_error);
     }
     if (s.queue.items.len > 0) {
-        const item = s.queue.orderedRemove(0);
+        const item = s.queue.orderedRemove(0).?;
         s.queue_total_size -= item.size;
         if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
         if (s.close_requested && s.queue.items.len == 0) {
@@ -2560,7 +2562,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
             JS_FreeValue(ctx, prom);
             return jsException();
         }
-        s.byob_requests.append(std.heap.c_allocator, ByobReadRequest{
+        s.byob_requests.push(ByobReadRequest{
             view_obj: auto_view,
             resolve_fn: funcs[0],
             reject_fn: funcs[1],
@@ -2578,7 +2580,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
         rsCallPullIfNeeded(ctx, rd.stream_obj, s);
         return prom;
     }
-    s.read_requests.append(std.heap.c_allocator, ReadRequest{
+    s.read_requests.push(ReadRequest{
         resolve_fn: funcs[0],
         reject_fn: funcs[1],
     }) catch {
@@ -2602,7 +2604,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
         let s = sdata_opt.?;
         const rel_err = makeTypeErrorObj(ctx, "Reader lock released");
         while (s.read_requests.items.len > 0) {
-            const req = s.read_requests.orderedRemove(0);
+            const req = s.read_requests.orderedRemove(0).?;
             resolveFnCall(ctx, req.reject_fn, rel_err);
             JS_FreeValue(ctx, req.resolve_fn);
             JS_FreeValue(ctx, req.reject_fn);
@@ -2616,7 +2618,7 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
                 s.byob_requests.items[0].reject_fn = jsUndefined();
             }
             while (s.byob_requests.items.len > 1) {
-                const extra_breq = s.byob_requests.orderedRemove(1);
+                const extra_breq = s.byob_requests.orderedRemove(1).?;
                 if (!jsIsUndefined(extra_breq.reject_fn)) {
                     resolveFnCall(ctx, extra_breq.reject_fn, rel_err);
                 }
@@ -2687,7 +2689,8 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
     JS_FreeValueRT(rt, brd.closed_promise);
     JS_FreeValueRT(rt, brd.closed_resolve);
     JS_FreeValueRT(rt, brd.closed_reject);
-    std.heap.c_allocator.destroy(brd);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(brd); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -2706,7 +2709,8 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         JS_FreeValue(ctx, reader_obj);
         return closed_prom;
     }
-    let brd = std.heap.c_allocator.create(RSBYOBReaderData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let brd = unsafe { std.heap.c_allocator.create(RSBYOBReaderData) } catch {
         JS_FreeValue(ctx, closed_prom);
         JS_FreeValue(ctx, funcs[0]);
         JS_FreeValue(ctx, funcs[1]);
@@ -2834,7 +2838,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
     if (s.queue.items.len > 0) {
         let filled_bytes: usize = 0;
         while (s.queue.items.len > 0 && filled_bytes < blen) {
-            const item = s.queue.orderedRemove(0);
+            const item = s.queue.orderedRemove(0).?;
             s.queue_total_size -= item.size;
             if (s.queue_total_size < 0.0) s.queue_total_size = 0.0;
             let rem = jsUndefined();
@@ -2857,7 +2861,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
                 const rab = getViewByteInfo(ctx, rem, &roff, &rlen, &rbpe);
                 JS_FreeValue(ctx, rab);
                 const rsz = @as(f64, @floatFromInt(rlen));
-                s.queue.insert(std.heap.c_allocator, 0, QueueItem{ value: rem, size: rsz }) catch {
+                s.queue.insert(0, QueueItem{ value: rem, size: rsz }) catch {
                     JS_FreeValue(ctx, rem);
                 };
                 s.queue_total_size += rsz;
@@ -2908,7 +2912,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
         const prom = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
         if (jsIsException(prom)) return prom;
-        s.byob_requests.append(std.heap.c_allocator, ByobReadRequest{
+        s.byob_requests.push(ByobReadRequest{
             view_obj: JS_DupValue(ctx, view),
             resolve_fn: funcs[0],
             reject_fn: funcs[1],
@@ -2949,7 +2953,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
     const prom = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
     if (jsIsException(prom)) return prom;
-    s.byob_requests.append(std.heap.c_allocator, ByobReadRequest{
+    s.byob_requests.push(ByobReadRequest{
         view_obj: JS_DupValue(ctx, view),
         resolve_fn: funcs[0],
         reject_fn: funcs[1],
@@ -2986,7 +2990,7 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
                 s.byob_requests.items[0].reject_fn = jsUndefined();
             }
             while (s.byob_requests.items.len > 1) {
-                const extra_breq = s.byob_requests.orderedRemove(1);
+                const extra_breq = s.byob_requests.orderedRemove(1).?;
                 if (!jsIsUndefined(extra_breq.reject_fn)) {
                     resolveFnCall(ctx, extra_breq.reject_fn, rel_err);
                 }
@@ -3143,7 +3147,8 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
     let ctrl_obj = jsNull();
     if (is_byte) {
         ctrl_obj = JS_NewObjectClass(ctx, g_rs_byte_ctrl_class_id);
-        let cdata = std.heap.c_allocator.create(RSByteControllerData) catch {
+        // QuickJS opaque Stream state; released in GC finalizer.
+        let cdata = unsafe { std.heap.c_allocator.create(RSByteControllerData) } catch {
             JS_FreeValue(ctx, ctrl_obj);
             JS_FreeValue(ctx, stream_obj);
             JS_FreeValue(ctx, cancel_fn); JS_FreeValue(ctx, pull_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, size_fn); JS_FreeValue(ctx, us_arg);
@@ -3153,7 +3158,8 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         * = JS_SetOpaque(ctrl_obj, cdata);
     } else {
         ctrl_obj = JS_NewObjectClass(ctx, g_rs_ctrl_class_id);
-        let cdata = std.heap.c_allocator.create(RSDefaultControllerData) catch {
+        // QuickJS opaque Stream state; released in GC finalizer.
+        let cdata = unsafe { std.heap.c_allocator.create(RSDefaultControllerData) } catch {
             JS_FreeValue(ctx, ctrl_obj);
             JS_FreeValue(ctx, stream_obj);
             JS_FreeValue(ctx, cancel_fn); JS_FreeValue(ctx, pull_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, size_fn); JS_FreeValue(ctx, us_arg);
@@ -3163,7 +3169,9 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
         * = JS_SetOpaque(ctrl_obj, cdata);
     }
 
-    let sdata = std.heap.c_allocator.create(ReadableStreamData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+
+    let sdata = unsafe { std.heap.c_allocator.create(ReadableStreamData) } catch {
         JS_FreeValue(ctx, ctrl_obj);
         JS_FreeValue(ctx, stream_obj);
         JS_FreeValue(ctx, cancel_fn); JS_FreeValue(ctx, pull_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, size_fn); JS_FreeValue(ctx, us_arg);
@@ -3304,7 +3312,8 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
     JS_FreeValueRT(rt, t.reason1);
     JS_FreeValueRT(rt, t.reason2);
     JS_FreeValueRT(rt, t.closed_error);
-    std.heap.c_allocator.destroy(t);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(t); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -3662,7 +3671,8 @@ fn teeStartPull(ctx: *JSContext, t_obj: JSValue, t: *TeeStateData, branch: i32) 
         JS_FreeValue(ctx, reader_obj);
         return c_prom;
     }
-    let t = std.heap.c_allocator.create(TeeStateData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let t = unsafe { std.heap.c_allocator.create(TeeStateData) } catch {
         JS_FreeValue(ctx, c_prom); JS_FreeValue(ctx, funcs[0]); JS_FreeValue(ctx, funcs[1]);
         JS_FreeValue(ctx, t_obj); JS_FreeValue(ctx, reader_obj);
         return webidlThrowTypeError(ctx, "Out of memory");
@@ -3770,7 +3780,8 @@ fn teeStartPull(ctx: *JSContext, t_obj: JSValue, t: *TeeStateData, branch: i32) 
     JS_FreeValueRT(rt, p.pipe_reject);
     JS_FreeValueRT(rt, p.current_write);
     JS_FreeValueRT(rt, p.pending_err);
-    std.heap.c_allocator.destroy(p);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(p); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -4253,7 +4264,9 @@ fn pipeToImpl(
         return pipe_prom;
     }
 
-    let p = std.heap.c_allocator.create(PipeStateData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+
+    let p = unsafe { std.heap.c_allocator.create(PipeStateData) } catch {
         JS_FreeValue(ctx, pipe_prom); JS_FreeValue(ctx, funcs[0]); JS_FreeValue(ctx, funcs[1]);
         JS_FreeValue(ctx, p_obj); JS_FreeValue(ctx, reader_obj); JS_FreeValue(ctx, writer_obj);
         return promiseRejectTypeError(ctx, "Out of memory");
@@ -4460,7 +4473,8 @@ fn pipeToImpl(
     let it = unsafe { @as(*RSAsyncIterData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, it.reader_obj);
     JS_FreeValueRT(rt, it.ongoing_promise);
-    std.heap.c_allocator.destroy(it);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(it); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -4650,7 +4664,8 @@ fn pipeToImpl(
     if (jsIsException(reader_obj)) return reader_obj;
     const it_obj = JS_NewObjectClass(ctx, g_rs_async_iter_class_id);
     if (jsIsException(it_obj)) { JS_FreeValue(ctx, reader_obj); return it_obj; }
-    let it = std.heap.c_allocator.create(RSAsyncIterData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let it = unsafe { std.heap.c_allocator.create(RSAsyncIterData) } catch {
         JS_FreeValue(ctx, it_obj);
         JS_FreeValue(ctx, reader_obj);
         return webidlThrowTypeError(ctx, "Out of memory");
@@ -4681,7 +4696,8 @@ fn pipeToImpl(
     if (ptr == null) return;
     let f = unsafe { @as(*FromIterStateData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, f.iter_obj);
-    std.heap.c_allocator.destroy(f);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(f); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -4836,7 +4852,8 @@ fn pipeToImpl(
 
     const f_obj = JS_NewObjectClass(ctx, g_from_iter_state_class_id);
     if (jsIsException(f_obj)) { JS_FreeValue(ctx, iter_obj); return f_obj; }
-    let f = std.heap.c_allocator.create(FromIterStateData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let f = unsafe { std.heap.c_allocator.create(FromIterStateData) } catch {
         JS_FreeValue(ctx, f_obj); JS_FreeValue(ctx, iter_obj);
         return webidlThrowTypeError(ctx, "Out of memory");
     };
@@ -5182,7 +5199,7 @@ fn wsFinishErroringWith(ctx: *JSContext, stream_obj: JSValue, w: *WritableStream
 fn wsAdvanceQueue(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData) {
     if (!w.started || w.in_flight || w.state != .writable) return;
     if (w.write_queue.items.len == 0) return;
-    const item = w.write_queue.orderedRemove(0);
+    const item = w.write_queue.orderedRemove(0).?;
     w.in_flight = true;
     if (item.is_close) {
         w.in_flight_close = true;
@@ -5338,8 +5355,9 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
         JS_FreeValueRT(rt, w.write_queue.items[i].resolve_fn);
         JS_FreeValueRT(rt, w.write_queue.items[i].reject_fn);
     }
-    w.write_queue.deinit(std.heap.c_allocator);
-    std.heap.c_allocator.destroy(w);
+    w.write_queue.deinit();
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(w); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -5457,7 +5475,8 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
         }
     }
     JS_FreeValue(ctx, ac_ctor);
-    let cdata = std.heap.c_allocator.create(WSDefaultControllerData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let cdata = unsafe { std.heap.c_allocator.create(WSDefaultControllerData) } catch {
         JS_FreeValue(ctx, sig_obj); JS_FreeValue(ctx, abort_ctrl); JS_FreeValue(ctx, ctrl_obj); JS_FreeValue(ctx, stream_obj);
         JS_FreeValue(ctx, abort_fn); JS_FreeValue(ctx, close_fn); JS_FreeValue(ctx, write_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, size_fn); JS_FreeValue(ctx, us_arg);
         return webidlThrowTypeError(ctx, "Out of memory");
@@ -5469,7 +5488,9 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
     };
     * = JS_SetOpaque(ctrl_obj, cdata);
 
-    let w = std.heap.c_allocator.create(WritableStreamData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+
+    let w = unsafe { std.heap.c_allocator.create(WritableStreamData) } catch {
         JS_FreeValue(ctx, ctrl_obj); JS_FreeValue(ctx, stream_obj);
         JS_FreeValue(ctx, abort_fn); JS_FreeValue(ctx, close_fn); JS_FreeValue(ctx, write_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, size_fn); JS_FreeValue(ctx, us_arg);
         return webidlThrowTypeError(ctx, "Out of memory");
@@ -5576,7 +5597,7 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
     w.has_close_req = true;
     w.close_req_resolve = JS_DupValue(ctx, funcs[0]);
     w.close_req_reject = JS_DupValue(ctx, funcs[1]);
-    w.write_queue.append(std.heap.c_allocator, WriteQueueItem{
+    w.write_queue.push(WriteQueueItem{
         is_close: true,
         chunk: jsUndefined(),
         size: 0.0,
@@ -5619,7 +5640,8 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
     JS_FreeValueRT(rt, c.stream_obj);
     JS_FreeValueRT(rt, c.abort_ctrl_obj);
     JS_FreeValueRT(rt, c.signal_obj);
-    std.heap.c_allocator.destroy(c);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(c); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -5677,7 +5699,8 @@ fn wsAbortInternal(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamData,
     JS_FreeValueRT(rt, wd.closed_promise);
     JS_FreeValueRT(rt, wd.closed_resolve);
     JS_FreeValueRT(rt, wd.closed_reject);
-    std.heap.c_allocator.destroy(wd);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(wd); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -5697,7 +5720,8 @@ fn createDefaultWriter(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamD
         JS_FreeValue(ctx, writer_obj);
         return closed_prom;
     }
-    let wd = std.heap.c_allocator.create(WSDefaultWriterData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let wd = unsafe { std.heap.c_allocator.create(WSDefaultWriterData) } catch {
         JS_FreeValue(ctx, closed_prom); JS_FreeValue(ctx, c_funcs[0]); JS_FreeValue(ctx, c_funcs[1]);
         JS_FreeValue(ctx, ready_prom); JS_FreeValue(ctx, r_funcs[0]); JS_FreeValue(ctx, r_funcs[1]);
         JS_FreeValue(ctx, writer_obj);
@@ -5834,7 +5858,7 @@ fn createDefaultWriter(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamD
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
     const prom = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
     if (jsIsException(prom)) return prom;
-    w.write_queue.append(std.heap.c_allocator, WriteQueueItem{
+    w.write_queue.push(WriteQueueItem{
         is_close: false,
         chunk: JS_DupValue(ctx, chunk),
         size: sz,
@@ -5889,7 +5913,7 @@ fn createDefaultWriter(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamD
     w.has_close_req = true;
     w.close_req_resolve = JS_DupValue(ctx, funcs[0]);
     w.close_req_reject = JS_DupValue(ctx, funcs[1]);
-    w.write_queue.append(std.heap.c_allocator, WriteQueueItem{
+    w.write_queue.push(WriteQueueItem{
         is_close: true,
         chunk: jsUndefined(),
         size: 0.0,
@@ -6030,7 +6054,8 @@ fn tsGetDataRaw(obj: JSValue): (*TransformStreamData)? {
     JS_FreeValueRT(rt, ts.finish_promise);
     JS_FreeValueRT(rt, ts.start_resolve);
     JS_FreeValueRT(rt, ts.controller_error);
-    std.heap.c_allocator.destroy(ts);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(ts); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -6046,7 +6071,8 @@ fn tsGetDataRaw(obj: JSValue): (*TransformStreamData)? {
     if (ptr == null) return;
     let c = unsafe { @as(*TSDefaultControllerData, @ptrCast(ptr.?)) };
     JS_FreeValueRT(rt, c.ts_obj);
-    std.heap.c_allocator.destroy(c);
+    // QuickJS GC finalizer releases opaque Stream state.
+    unsafe { std.heap.c_allocator.destroy(c); }
     * = JS_SetOpaque(val, null);
 }
 
@@ -6606,7 +6632,8 @@ fn tsDoTransform(ctx: *JSContext, ts_obj: JSValue, ts: *TransformStreamData, chu
     }
 
     const ctrl_obj = JS_NewObjectClass(ctx, g_ts_ctrl_class_id);
-    let cdata = std.heap.c_allocator.create(TSDefaultControllerData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let cdata = unsafe { std.heap.c_allocator.create(TSDefaultControllerData) } catch {
         JS_FreeValue(ctx, ctrl_obj); JS_FreeValue(ctx, ts_obj);
         JS_FreeValue(ctx, cancel_fn); JS_FreeValue(ctx, flush_fn); JS_FreeValue(ctx, transform_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, tf_arg);
         return webidlThrowTypeError(ctx, "Out of memory");
@@ -6618,7 +6645,9 @@ fn tsDoTransform(ctx: *JSContext, ts_obj: JSValue, ts: *TransformStreamData, chu
     const start_prom = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&s_funcs[0]) });
     JS_FreeValue(ctx, s_funcs[1]);
 
-    let ts = std.heap.c_allocator.create(TransformStreamData) catch {
+    // QuickJS opaque Stream state; released in GC finalizer.
+
+    let ts = unsafe { std.heap.c_allocator.create(TransformStreamData) } catch {
         JS_FreeValue(ctx, start_prom); JS_FreeValue(ctx, s_funcs[0]); JS_FreeValue(ctx, ctrl_obj); JS_FreeValue(ctx, ts_obj);
         JS_FreeValue(ctx, cancel_fn); JS_FreeValue(ctx, flush_fn); JS_FreeValue(ctx, transform_fn); JS_FreeValue(ctx, start_fn); JS_FreeValue(ctx, tf_arg);
         return webidlThrowTypeError(ctx, "Out of memory");

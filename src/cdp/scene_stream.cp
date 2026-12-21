@@ -60,7 +60,7 @@ pub struct SceneStreamState {
 
     fn freeLastRgba(*_) {
         if (buf := _.last_rgba) {
-            std.heap.c_allocator.free(buf);
+            unsafe { std.heap.c_allocator.free(buf); } // Reusable cross-frame RGBA cache freed on reset/eviction
             _.last_rgba = null;
         }
         _.last_rgba_w = 0;
@@ -79,10 +79,10 @@ pub struct SceneStreamState {
                 _.last_rgba_h = h;
                 return;
             }
-            std.heap.c_allocator.free(existing);
+            unsafe { std.heap.c_allocator.free(existing); } // Replace cross-frame RGBA cache when size changes
             _.last_rgba = null;
         }
-        const copy = std.heap.c_allocator.alloc(u8, rgba.len) catch return;
+        const copy = unsafe { std.heap.c_allocator.alloc(u8, rgba.len) } catch return; // Owned by SceneStream.last_rgba
         @memcpy(copy, rgba);
         _.last_rgba = copy;
         _.last_rgba_w = w;

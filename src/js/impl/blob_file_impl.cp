@@ -1,6 +1,7 @@
 // src/js/impl/blob_file_impl.cp
 // Native CP implementation for WHATWG Blob, File, and FileList
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -102,7 +103,7 @@ struct BlobData {
 }
 
 struct FileListData {
-    files: std.ArrayListUnmanaged(JSValue),
+    files: ManagedVec<JSValue>,
 }
 
 // ============================================================================
@@ -111,7 +112,8 @@ struct FileListData {
 
 fn bfAllocDupe(slice: []const u8): ([]u8)? {
     const alloc = std.heap.c_allocator;
-    const out = alloc.alloc(u8, slice.len) catch return null;
+    // Backing byte buffer owned by QuickJS opaque BlobData/File (freed in GC finalizer)
+    const out = unsafe { alloc.alloc(u8, slice.len) } catch return null;
     if (slice.len > 0) {
         @memcpy(out, slice);
     }
@@ -120,7 +122,8 @@ fn bfAllocDupe(slice: []const u8): ([]u8)? {
 
 fn bfAllocBlobData(bytes: []u8, mime_type: []u8, name: []u8, last_modified: f64, rel_path: []u8): (*BlobData!)? {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(BlobData) catch return null;
+    // QuickJS opaque BlobData is heap-allocated and released in GC finalizer
+    let data = unsafe { alloc.create(BlobData) } catch return null;
     unsafe {
         data.* = BlobData {
             bytes: bytes,
@@ -136,11 +139,12 @@ fn bfAllocBlobData(bytes: []u8, mime_type: []u8, name: []u8, last_modified: f64,
 fn bfFreeBlobData(data: *BlobData!) {
     const alloc = std.heap.c_allocator;
     unsafe {
-        if (data.bytes.len > 0) alloc.free(data.bytes);
-        if (data.mime_type.len > 0) alloc.free(data.mime_type);
-        if (data.name.len > 0) alloc.free(data.name);
-        if (data.webkit_relative_path.len > 0) alloc.free(data.webkit_relative_path);
-        alloc.destroy(data);
+        if (data.bytes.len > 0) unsafe { alloc.free(data.bytes); }
+        if (data.mime_type.len > 0) unsafe { alloc.free(data.mime_type); }
+        if (data.name.len > 0) unsafe { alloc.free(data.name); }
+        if (data.webkit_relative_path.len > 0) unsafe { alloc.free(data.webkit_relative_path); }
+        // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -172,24 +176,23 @@ fn bfHasCesu8Surrogate(s: []const u8): bool {
 fn bfSanitizeUSVSlice(s: []const u8): ([]u8)? {
     if (!bfHasCesu8Surrogate(s)) return bfAllocDupe(s);
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (bfIsCesu8SurrogateAt(s, i)) {
             if (bfIsCesu8SurrogatePairAt(s, i)) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch return null;
+                out.appendSlice(s[i .. i + 6]) catch return null;
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+            out.appendSlice("\xEF\xBF\xBD") catch return null;
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch return null;
+        out.appendByte(s[i]) catch return null;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn bfJsToUSVSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
@@ -201,34 +204,34 @@ fn bfJsToUSVSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
     return bfSanitizeUSVSlice(src);
 }
 
-fn bfAppendUSVPart(src: []const u8, native_endings: bool, out_list: *std.ArrayListUnmanaged(u8)): bool {
+fn bfAppendUSVPart(src: []const u8, native_endings: bool, out_list: *OwnedBytes): bool {
     const alloc = std.heap.c_allocator;
     if (!bfHasCesu8Surrogate(src)) {
         if (native_endings) return bfNormalizeNativeEndings(src, out_list);
-        out_list.appendSlice(alloc, src) catch return false;
+        out_list.appendSlice(src) catch return false;
         return true;
     }
     let i: usize = 0;
     while (i < src.len) {
         if (bfIsCesu8SurrogateAt(src, i)) {
             if (bfIsCesu8SurrogatePairAt(src, i)) {
-                out_list.appendSlice(alloc, src[i .. i + 6]) catch return false;
+                out_list.appendSlice(src[i .. i + 6]) catch return false;
                 i += 6;
                 continue;
             }
-            out_list.appendSlice(alloc, "\xEF\xBF\xBD") catch return false;
+            out_list.appendSlice("\xEF\xBF\xBD") catch return false;
             i += 3;
             continue;
         }
         if (native_endings && src[i] == '\r') {
-            out_list.append(alloc, '\n') catch return false;
+            out_list.appendByte('\n') catch return false;
             if (i + 1 < src.len && src[i + 1] == '\n') {
                 i += 2;
             } else {
                 i += 1;
             }
         } else {
-            out_list.append(alloc, src[i]) catch return false;
+            out_list.appendByte(src[i]) catch return false;
             i += 1;
         }
     }
@@ -242,7 +245,8 @@ fn bfNormalizeBlobTypeAlloc(raw: []const u8): ([]u8)? {
         }
     }
     const alloc = std.heap.c_allocator;
-    let out = alloc.alloc(u8, raw.len) catch return null;
+    // Backing mime buffer owned by QuickJS opaque BlobData/File (freed in GC finalizer)
+    let out = unsafe { alloc.alloc(u8, raw.len) } catch return null;
     let i: usize = 0;
     while (i < raw.len) : (i += 1) {
         const ch = raw[i];
@@ -251,17 +255,17 @@ fn bfNormalizeBlobTypeAlloc(raw: []const u8): ([]u8)? {
     return out;
 }
 
-fn bfNormalizeNativeEndings(src: []const u8, out_list: *std.ArrayListUnmanaged(u8)): bool {
+fn bfNormalizeNativeEndings(src: []const u8, out_list: *OwnedBytes): bool {
     const alloc = std.heap.c_allocator;
     let i: usize = 0;
     while (i < src.len) : (i += 1) {
         if (src[i] == '\r') {
-            out_list.append(alloc, '\n') catch return false;
+            out_list.appendByte('\n') catch return false;
             if (i + 1 < src.len && src[i + 1] == '\n') {
                 i += 1;
             }
         } else {
-            out_list.append(alloc, src[i]) catch return false;
+            out_list.appendByte(src[i]) catch return false;
         }
     }
     return true;
@@ -294,13 +298,13 @@ fn bfGetBlobDataFromAny(val: JSValue): (*BlobData!)? {
     return null;
 }
 
-fn bfExtractArrayBufferOrView(ctx: *JSContext, val: JSValue, out_bytes: *std.ArrayListUnmanaged(u8)): i32 {
+fn bfExtractArrayBufferOrView(ctx: *JSContext, val: JSValue, out_bytes: *OwnedBytes): i32 {
     // Returns: 1 = matched & appended, 0 = not AB/View, -1 = JS exception / OOM
     const alloc = std.heap.c_allocator;
     let ab_len: usize = 0;
     if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, val)) {
         if (ab_len > 0) {
-            out_bytes.appendSlice(alloc, unsafe { ab_ptr[0..ab_len] }) catch return -1;
+            out_bytes.appendSlice(unsafe { ab_ptr[0..ab_len] }) catch return -1;
         }
         return 1;
     }
@@ -314,7 +318,7 @@ fn bfExtractArrayBufferOrView(ctx: *JSContext, val: JSValue, out_bytes: *std.Arr
         let full_len: usize = 0;
         if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
             if (offset + byte_len <= full_len && byte_len > 0) {
-                out_bytes.appendSlice(alloc, unsafe { full_ptr[offset .. offset + byte_len] }) catch return -1;
+                out_bytes.appendSlice(unsafe { full_ptr[offset .. offset + byte_len] }) catch return -1;
             }
         }
         return 1;
@@ -350,7 +354,7 @@ fn bfExtractArrayBufferOrView(ctx: *JSContext, val: JSValue, out_bytes: *std.Arr
                     const uoff: usize = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else 0;
                     const ulen: usize = if (blen >= 0.0) @as(usize, @intFromFloat(blen)) else 0;
                     if (uoff + ulen <= full_len && ulen > 0) {
-                        out_bytes.appendSlice(alloc, unsafe { full_ptr[uoff .. uoff + ulen] }) catch return -1;
+                        out_bytes.appendSlice(unsafe { full_ptr[uoff .. uoff + ulen] }) catch return -1;
                     }
                 }
                 return 1;
@@ -363,11 +367,10 @@ fn bfExtractArrayBufferOrView(ctx: *JSContext, val: JSValue, out_bytes: *std.Arr
 
 fn bfCollectAndEncodeParts(ctx: *JSContext, parts_val: JSValue, native_endings: bool): ([]u8)? {
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
 
     if (jsIsUndefined(parts_val)) {
-        return out.toOwnedSlice(alloc) catch null;
+        return out.toOwnedSlice() catch null;
     }
     if (!bfIsObjectOrFunc(ctx, parts_val)) {
         * = webidlThrowTypeError(ctx, "Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
@@ -428,7 +431,7 @@ fn bfCollectAndEncodeParts(ctx: *JSContext, parts_val: JSValue, native_endings: 
             if (!bfAppendUSVPart(slice, native_endings, &out)) return null;
         } else if (bdata := bfGetBlobDataFromAny(part)) {
             if (bdata.bytes.len > 0) {
-                out.appendSlice(alloc, bdata.bytes) catch return null;
+                out.appendSlice(bdata.bytes) catch return null;
             }
         } else {
             const ab_rc = bfExtractArrayBufferOrView(ctx, part, &out);
@@ -444,7 +447,7 @@ fn bfCollectAndEncodeParts(ctx: *JSContext, parts_val: JSValue, native_endings: 
         }
     }
 
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn jsToBoolSafe(ctx: *JSContext, val: JSValue): bool {
@@ -485,21 +488,20 @@ fn bfMakeRejectedPromise(ctx: *JSContext, err_val: JSValue): JSValue {
 
 fn bfMakeSanitizedUtf8(bytes: []const u8): ([]u8)? {
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
 
     let i: usize = 0;
     while (i < bytes.len) {
         const b0 = bytes[i];
         if (b0 < 0x80) {
-            out.append(alloc, b0) catch return null;
+            out.appendByte(b0) catch return null;
             i += 1;
         } else if ((b0 & 0xE0) == 0xC0) {
             if (b0 >= 0xC2 && i + 1 < bytes.len && (bytes[i + 1] & 0xC0) == 0x80) {
-                out.appendSlice(alloc, bytes[i .. i + 2]) catch return null;
+                out.appendSlice(bytes[i .. i + 2]) catch return null;
                 i += 2;
             } else {
-                out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+                out.appendSlice("\xEF\xBF\xBD") catch return null;
                 i += 1;
             }
         } else if ((b0 & 0xF0) == 0xE0) {
@@ -507,14 +509,14 @@ fn bfMakeSanitizedUtf8(bytes: []const u8): ([]u8)? {
                 const b1 = bytes[i + 1];
                 const ok = !((b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0));
                 if (ok) {
-                    out.appendSlice(alloc, bytes[i .. i + 3]) catch return null;
+                    out.appendSlice(bytes[i .. i + 3]) catch return null;
                     i += 3;
                 } else {
-                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+                    out.appendSlice("\xEF\xBF\xBD") catch return null;
                     i += 1;
                 }
             } else {
-                out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+                out.appendSlice("\xEF\xBF\xBD") catch return null;
                 i += 1;
             }
         } else if ((b0 & 0xF8) == 0xF0) {
@@ -522,22 +524,22 @@ fn bfMakeSanitizedUtf8(bytes: []const u8): ([]u8)? {
                 const b1 = bytes[i + 1];
                 const ok = !((b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 > 0x8F));
                 if (ok) {
-                    out.appendSlice(alloc, bytes[i .. i + 4]) catch return null;
+                    out.appendSlice(bytes[i .. i + 4]) catch return null;
                     i += 4;
                 } else {
-                    out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+                    out.appendSlice("\xEF\xBF\xBD") catch return null;
                     i += 1;
                 }
             } else {
-                out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+                out.appendSlice("\xEF\xBF\xBD") catch return null;
                 i += 1;
             }
         } else {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+            out.appendSlice("\xEF\xBF\xBD") catch return null;
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn bfToClampedInt64(ctx: *JSContext, val: JSValue, fallback: i64): i64 {
@@ -579,7 +581,7 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
     if (!jsIsUndefined(endings_val)) {
         const e_slice = bfJsToSlice(ctx, endings_val);
         if (e_slice == null) return false;
-        defer std.heap.c_allocator.free(e_slice.?);
+        defer unsafe { std.heap.c_allocator.free(e_slice.?); }
         if (std.mem.eql(u8, e_slice.?, "native")) {
             out_native.* = true;
         } else if (!std.mem.eql(u8, e_slice.?, "transparent")) {
@@ -607,7 +609,7 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
     }
     const raw_str = bfJsToSlice(ctx, type_val);
     if (raw_str == null) return false;
-    defer std.heap.c_allocator.free(raw_str.?);
+    defer unsafe { std.heap.c_allocator.free(raw_str.?); }
     out_type.* = bfNormalizeBlobTypeAlloc(raw_str.?);
     return out_type.* != null;
 }
@@ -648,26 +650,26 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
 
     const bytes_opt = bfCollectAndEncodeParts(ctx, parts_val, native_endings);
     if (bytes_opt == null) {
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     }
     const bytes = bytes_opt.?;
 
     const empty_name = bfAllocDupe("") orelse {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     };
     const empty_rel = bfAllocDupe("") orelse {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     };
 
     const data_opt = bfAllocBlobData(bytes, mime_type, empty_name, 0.0, empty_rel);
     if (data_opt == null) {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     }
 
@@ -738,28 +740,28 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
         norm_type = bfAllocDupe("") orelse return jsException();
     } else {
         const raw_ct = bfJsToSlice(ctx, ct_val) orelse return jsException();
-        defer std.heap.c_allocator.free(raw_ct);
+        defer unsafe { std.heap.c_allocator.free(raw_ct); }
         norm_type = bfNormalizeBlobTypeAlloc(raw_ct) orelse return jsException();
     }
 
     const sliced = bfAllocDupe(data.bytes[start_idx .. start_idx + span]) orelse {
-        if (norm_type.len > 0) std.heap.c_allocator.free(norm_type);
+        if (norm_type.len > 0) unsafe { std.heap.c_allocator.free(norm_type); }
         return jsException();
     };
     const empty_name = bfAllocDupe("") orelse {
-        if (sliced.len > 0) std.heap.c_allocator.free(sliced);
-        if (norm_type.len > 0) std.heap.c_allocator.free(norm_type);
+        if (sliced.len > 0) unsafe { std.heap.c_allocator.free(sliced); }
+        if (norm_type.len > 0) unsafe { std.heap.c_allocator.free(norm_type); }
         return jsException();
     };
     const empty_rel = bfAllocDupe("") orelse {
-        if (sliced.len > 0) std.heap.c_allocator.free(sliced);
-        if (norm_type.len > 0) std.heap.c_allocator.free(norm_type);
+        if (sliced.len > 0) unsafe { std.heap.c_allocator.free(sliced); }
+        if (norm_type.len > 0) unsafe { std.heap.c_allocator.free(norm_type); }
         return jsException();
     };
 
     const new_data = bfAllocBlobData(sliced, norm_type, empty_name, 0.0, empty_rel) orelse {
-        if (sliced.len > 0) std.heap.c_allocator.free(sliced);
-        if (norm_type.len > 0) std.heap.c_allocator.free(norm_type);
+        if (sliced.len > 0) unsafe { std.heap.c_allocator.free(sliced); }
+        if (norm_type.len > 0) unsafe { std.heap.c_allocator.free(norm_type); }
         return jsException();
     };
 
@@ -785,7 +787,7 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
         const ex = JS_GetException(ctx);
         return bfMakeRejectedPromise(ctx, ex);
     };
-    defer if (clean.len > 0) std.heap.c_allocator.free(clean);
+    defer if (clean.len > 0) unsafe { std.heap.c_allocator.free(clean); }
     const str_val = jsNewString(ctx, clean);
     return bfMakeResolvedPromise(ctx, str_val);
 }
@@ -945,24 +947,24 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
 
     const bytes_opt = bfCollectAndEncodeParts(ctx, parts_val, native_endings);
     if (bytes_opt == null) {
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     }
     const bytes = bytes_opt.?;
 
     const file_name_opt = bfJsToUSVSlice(ctx, name_val);
     if (file_name_opt == null) {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
         return jsException();
     }
     const file_name = file_name_opt.?;
 
     let last_mod: f64 = @as(f64, @floatFromInt(getHostMilliTimestamp()));
     let rel_path: []u8 = bfAllocDupe("") orelse {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
-        if (file_name.len > 0) std.heap.c_allocator.free(file_name);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
+        if (file_name.len > 0) unsafe { std.heap.c_allocator.free(file_name); }
         return jsException();
     };
 
@@ -979,7 +981,7 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
         const wrp_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "webkitRelativePath") };
         if (!jsIsException(wrp_val) && jsToBoolSafe(ctx, wrp_val)) {
             if (wrp_slice := bfJsToSlice(ctx, wrp_val)) {
-                if (rel_path.len > 0) std.heap.c_allocator.free(rel_path);
+                if (rel_path.len > 0) unsafe { std.heap.c_allocator.free(rel_path); }
                 rel_path = wrp_slice;
             }
         }
@@ -988,10 +990,10 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
 
     const data_opt = bfAllocBlobData(bytes, mime_type, file_name, last_mod, rel_path);
     if (data_opt == null) {
-        if (bytes.len > 0) std.heap.c_allocator.free(bytes);
-        if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);
-        if (file_name.len > 0) std.heap.c_allocator.free(file_name);
-        if (rel_path.len > 0) std.heap.c_allocator.free(rel_path);
+        if (bytes.len > 0) unsafe { std.heap.c_allocator.free(bytes); }
+        if (mime_type.len > 0) unsafe { std.heap.c_allocator.free(mime_type); }
+        if (file_name.len > 0) unsafe { std.heap.c_allocator.free(file_name); }
+        if (rel_path.len > 0) unsafe { std.heap.c_allocator.free(rel_path); }
         return jsException();
     }
 
@@ -1044,8 +1046,9 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
         for (item of data.files.items) {
             JS_FreeValueRT(rt, item);
         }
-        data.files.deinit(alloc);
-        alloc.destroy(data);
+        data.files.deinit();
+        // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(data); }
         * = JS_SetOpaque(val, null);
     }
 }
@@ -1223,26 +1226,26 @@ pub fn cloneBlobOrFileJS(ctx: *JSContext, v: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const bytes_copy = bfAllocDupe(src.bytes) orelse return jsException();
     const mime_copy = bfAllocDupe(src.mime_type) orelse {
-        if (bytes_copy.len > 0) alloc.free(bytes_copy);
+        if (bytes_copy.len > 0) unsafe { alloc.free(bytes_copy); }
         return jsException();
     };
     const name_copy = bfAllocDupe(src.name) orelse {
-        if (bytes_copy.len > 0) alloc.free(bytes_copy);
-        if (mime_copy.len > 0) alloc.free(mime_copy);
+        if (bytes_copy.len > 0) unsafe { alloc.free(bytes_copy); }
+        if (mime_copy.len > 0) unsafe { alloc.free(mime_copy); }
         return jsException();
     };
     const rel_copy = bfAllocDupe(src.webkit_relative_path) orelse {
-        if (bytes_copy.len > 0) alloc.free(bytes_copy);
-        if (mime_copy.len > 0) alloc.free(mime_copy);
-        if (name_copy.len > 0) alloc.free(name_copy);
+        if (bytes_copy.len > 0) unsafe { alloc.free(bytes_copy); }
+        if (mime_copy.len > 0) unsafe { alloc.free(mime_copy); }
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
         return jsException();
     };
     const data_opt = bfAllocBlobData(bytes_copy, mime_copy, name_copy, src.last_modified, rel_copy);
     if (data_opt == null) {
-        if (bytes_copy.len > 0) alloc.free(bytes_copy);
-        if (mime_copy.len > 0) alloc.free(mime_copy);
-        if (name_copy.len > 0) alloc.free(name_copy);
-        if (rel_copy.len > 0) alloc.free(rel_copy);
+        if (bytes_copy.len > 0) unsafe { alloc.free(bytes_copy); }
+        if (mime_copy.len > 0) unsafe { alloc.free(mime_copy); }
+        if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
+        if (rel_copy.len > 0) unsafe { alloc.free(rel_copy); }
         return jsException();
     }
     const out = JS_NewObjectClass(ctx, class_id);
@@ -1276,25 +1279,28 @@ pub fn encodeBlobToPayloadJS(ctx: *JSContext, v: JSValue): JSValue {
 
 pub fn createFileListJS(ctx: *JSContext, files: []const JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(FileListData) catch return jsException();
+    // QuickJS opaque FileListData is heap-allocated and released in GC finalizer
+    let data = unsafe { alloc.create(FileListData) } catch return jsException();
     unsafe {
         data.* = FileListData {
-            files: .empty,
+            files: ManagedVec<JSValue>.init(alloc),
         };
     }
     for (f of files) {
-        data.files.append(alloc, JS_DupValue(ctx, f)) catch {
+        data.files.push(JS_DupValue(ctx, f)) catch {
             for (item of data.files.items) JS_FreeValue(ctx, item);
-            data.files.deinit(alloc);
-            alloc.destroy(data);
+            data.files.deinit();
+            // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(data); }
             return jsException();
         };
     }
     const obj = JS_NewObjectClass(ctx, g_filelist_class_id);
     if (jsIsException(obj)) {
         for (item of data.files.items) JS_FreeValue(ctx, item);
-        data.files.deinit(alloc);
-        alloc.destroy(data);
+        data.files.deinit();
+        // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -1408,7 +1414,7 @@ struct DataTransferItemData {
 }
 
 struct DataTransferData {
-    items: std.ArrayListUnmanaged(JSValue) = .empty;
+    items: ManagedVec<JSValue>;
     drop_effect: []u8;
     effect_allowed: []u8;
     item_list: JSValue;
@@ -1426,7 +1432,7 @@ fn syncDtFilesList(ctx: *JSContext, d: *DataTransferData) {
         if (ip := JS_GetOpaque(it, g_dti_class_id)) {
             const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
             if (std.mem.eql(u8, idata.kind, "file")) {
-                fld.files.append(alloc, JS_DupValue(ctx, idata.file_val)) catch {};
+                fld.files.push(JS_DupValue(ctx, idata.file_val)) catch {};
             }
         }
     }
@@ -1439,10 +1445,10 @@ struct DataTransferItemListData {
 @c fn qjs_create_file_list_global(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    let files: std.ArrayListUnmanaged(JSValue) = .empty;
+    let files = ManagedVec<JSValue>.init(alloc);
     defer {
         for (f of files.items) JS_FreeValue(ctx, f);
-        files.deinit(alloc);
+        files.deinit();
     }
     if (argc >= 1 && unsafe { argv[0].tag == JS_TAG_OBJECT }) {
         const len_v = unsafe { JS_GetPropertyStr(ctx, argv[0], "length") };
@@ -1452,21 +1458,21 @@ struct DataTransferItemListData {
         const n: i32 = if (f_len > 0.0) @as(i32, @intFromFloat(@min(f_len, 4096.0))) else 0;
         let i: i32 = 0;
         while (i < n) : (i += 1) {
-            files.append(alloc, JS_GetPropertyUint32(ctx, unsafe { argv[0] }, @as(u32, @intCast(i)))) catch {};
+            files.push(JS_GetPropertyUint32(ctx, unsafe { argv[0] }, @as(u32, @intCast(i)))) catch {};
         }
     }
     return createFileListJS(ctx, files.items);
 }
 
 fn dtNormalizeFormat(alloc: std.mem.Allocator, fmt: []const u8): []u8 {
-    const low = std.ascii.allocLowerString(alloc, fmt) catch return alloc.dupe(u8, "") catch unreachable;
+    const low = std.ascii.allocLowerString(alloc, fmt) catch return unsafe { alloc.dupe(u8, "") } catch unreachable;
     if (std.mem.eql(u8, low, "text")) {
-        alloc.free(low);
-        return alloc.dupe(u8, "text/plain") catch unreachable;
+        unsafe { alloc.free(low); }
+        return unsafe { alloc.dupe(u8, "text/plain") } catch unreachable;
     }
     if (std.mem.eql(u8, low, "url")) {
-        alloc.free(low);
-        return alloc.dupe(u8, "text/uri-list") catch unreachable;
+        unsafe { alloc.free(low); }
+        return unsafe { alloc.dupe(u8, "text/uri-list") } catch unreachable;
     }
     return low;
 }
@@ -1474,9 +1480,9 @@ fn dtNormalizeFormat(alloc: std.mem.Allocator, fmt: []const u8): []u8 {
 fn dtJsToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) unsafe { return alloc.dupe(u8, "") catch unreachable; }
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    const out = unsafe { alloc.alloc(u8, len) } catch return unsafe { alloc.dupe(u8, "") } catch unreachable;
     unsafe { @memcpy(out, ptr.?[0..len]); }
     return out;
 }
@@ -1485,11 +1491,12 @@ fn dtJsToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     if (ptr := JS_GetOpaque(val, g_dti_class_id)) {
         let d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
-        alloc.free(d.kind);
-        alloc.free(d.mime);
-        alloc.free(d.str_val);
+        unsafe { alloc.free(d.kind); }
+        unsafe { alloc.free(d.mime); }
+        unsafe { alloc.free(d.str_val); }
         JS_FreeValueRT(rt, d.file_val);
-        alloc.destroy(d);
+        // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -1511,11 +1518,12 @@ fn createDtiJS(ctx: *JSContext, kind: []const u8, mime: []const u8, str_val: []c
     const alloc = std.heap.c_allocator;
     const obj = JS_NewObjectClass(ctx, g_dti_class_id);
     if (jsIsException(obj)) return obj;
-    let d = alloc.create(DataTransferItemData) catch return jsException();
+    // QuickJS opaque DataTransferItemData is heap-allocated and released in GC finalizer
+    let d = unsafe { alloc.create(DataTransferItemData) } catch return jsException();
     d.* = DataTransferItemData{
-        kind: alloc.dupe(u8, kind) catch unreachable,
-        mime: alloc.dupe(u8, mime) catch unreachable,
-        str_val: alloc.dupe(u8, str_val) catch unreachable,
+        kind: unsafe { alloc.dupe(u8, kind) catch unreachable },
+        mime: unsafe { alloc.dupe(u8, mime) catch unreachable },
+        str_val: unsafe { alloc.dupe(u8, str_val) catch unreachable },
         file_val: JS_DupValue(ctx, file_val),
     };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
@@ -1592,7 +1600,8 @@ fn createDtiJS(ctx: *JSContext, kind: []const u8, mime: []const u8, str_val: []c
     if (ptr := JS_GetOpaque(val, g_dtil_class_id)) {
         let d = unsafe { @as(*DataTransferItemListData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, d.dt);
-        std.heap.c_allocator.destroy(d);
+        // QuickJS opaque state released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -1672,21 +1681,21 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         }
         const tv = unsafe { JS_GetPropertyStr(ctx, data_v, "type") };
         const mime = dtJsToSlice(ctx, alloc, tv);
-        defer alloc.free(mime);
+        defer unsafe { alloc.free(mime); }
         JS_FreeValue(ctx, tv);
         const item = createDtiJS(ctx, "file", mime, "", data_v);
         if (!jsIsException(item)) {
-            dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+            dtd.items.push(JS_DupValue(ctx, item)) catch {};
             syncDtFilesList(ctx, dtd);
         }
         return item;
     }
     const raw_type = dtJsToSlice(ctx, alloc, unsafe { argv[1] });
-    defer alloc.free(raw_type);
+    defer unsafe { alloc.free(raw_type); }
     const norm = dtNormalizeFormat(alloc, raw_type);
-    defer alloc.free(norm);
+    defer unsafe { alloc.free(norm); }
     const str_val = dtJsToSlice(ctx, alloc, data_v);
-    defer alloc.free(str_val);
+    defer unsafe { alloc.free(str_val); }
 
     for (it of dtd.items.items) {
         if (p := JS_GetOpaque(it, g_dti_class_id)) {
@@ -1697,7 +1706,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         }
     }
     const item = createDtiJS(ctx, "string", norm, str_val, jsNull());
-    if (!jsIsException(item)) dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+    if (!jsIsException(item)) dtd.items.push(JS_DupValue(ctx, item)) catch {};
     return item;
 }
 
@@ -1708,8 +1717,9 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     * = JS_ToFloat64(ctx, &f, unsafe { argv[0] });
     const idx: usize = if (std.math.isNan(f) || std.math.isInf(f) || f < 0.0) 0 else @as(usize, @intFromFloat(@trunc(f)));
     if (idx >= dtd.items.items.len) return jsUndefined();
-    const removed = dtd.items.orderedRemove(idx);
-    JS_FreeValue(ctx, removed);
+    if (removed := dtd.items.orderedRemove(idx)) {
+        JS_FreeValue(ctx, removed);
+    }
     syncDtFilesList(ctx, dtd);
     return jsUndefined();
 }
@@ -1754,12 +1764,13 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         let d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
         for (it of d.items.items) JS_FreeValueRT(rt, it);
-        d.items.deinit(alloc);
-        alloc.free(d.drop_effect);
-        alloc.free(d.effect_allowed);
+        d.items.deinit();
+        unsafe { alloc.free(d.drop_effect); }
+        unsafe { alloc.free(d.effect_allowed); }
         JS_FreeValueRT(rt, d.item_list);
         JS_FreeValueRT(rt, d.files_list);
-        alloc.destroy(d);
+        // QuickJS opaque state released in GC finalizer
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -1781,19 +1792,21 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     const obj = JS_NewObjectClass(ctx, g_dt_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(DataTransferData) catch return jsException();
+    // QuickJS opaque DataTransferData is heap-allocated and released in GC finalizer
+    let d = unsafe { alloc.create(DataTransferData) } catch return jsException();
     const dtil = JS_NewObjectClass(ctx, g_dtil_class_id);
     if (!jsIsException(dtil)) {
-        let ld = alloc.create(DataTransferItemListData) catch return jsException();
+        // QuickJS opaque DataTransferItemListData is heap-allocated and released in GC finalizer
+    let ld = unsafe { alloc.create(DataTransferItemListData) } catch return jsException();
         ld.* = DataTransferItemListData{ dt: JS_DupValue(ctx, obj) };
         * = unsafe { JS_SetOpaque(dtil, @ptrCast(ld)) };
     }
     let empty_files: [0]JSValue = [];
     const fl = createFileListJS(ctx, empty_files[0..0]);
     d.* = DataTransferData{
-        items: .empty,
-        drop_effect: alloc.dupe(u8, "none") catch unreachable,
-        effect_allowed: alloc.dupe(u8, "uninitialized") catch unreachable,
+        items: ManagedVec<JSValue>.init(alloc),
+        drop_effect: unsafe { alloc.dupe(u8, "none") catch unreachable },
+        effect_allowed: unsafe { alloc.dupe(u8, "uninitialized") catch unreachable },
         item_list: dtil,
         files_list: fl,
     };
@@ -1815,10 +1828,10 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     const alloc = std.heap.c_allocator;
     const s = dtJsToSlice(ctx, alloc, unsafe { argv[0] });
     if (std.mem.eql(u8, s, "none") || std.mem.eql(u8, s, "copy") || std.mem.eql(u8, s, "link") || std.mem.eql(u8, s, "move")) {
-        alloc.free(d.drop_effect);
+        unsafe { alloc.free(d.drop_effect); }
         d.drop_effect = s;
     } else {
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     }
     return jsUndefined();
 }
@@ -1839,10 +1852,10 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     if (std.mem.eql(u8, s, "none") || std.mem.eql(u8, s, "copy") || std.mem.eql(u8, s, "copyLink") ||
         std.mem.eql(u8, s, "copyMove") || std.mem.eql(u8, s, "link") || std.mem.eql(u8, s, "linkMove") ||
         std.mem.eql(u8, s, "move") || std.mem.eql(u8, s, "all") || std.mem.eql(u8, s, "uninitialized")) {
-        alloc.free(d.effect_allowed);
+        unsafe { alloc.free(d.effect_allowed); }
         d.effect_allowed = s;
     } else {
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     }
     return jsUndefined();
 }
@@ -1869,8 +1882,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
-    let seen: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer seen.deinit(alloc);
+    let seen = ManagedVec<[]const u8>.init(alloc);
     const out = JS_NewArray(ctx);
     let idx: u32 = 0;
     let has_files = false;
@@ -1885,7 +1897,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
                     if (std.mem.eql(u8, s, idata.mime)) { dup = true; break; }
                 }
                 if (!dup) {
-                    seen.append(alloc, idata.mime) catch {};
+                    seen.push(idata.mime) catch {};
                     * = JS_SetPropertyUint32(ctx, out, idx, jsNewString(ctx, idata.mime));
                     idx += 1;
                 }
@@ -1905,25 +1917,25 @@ const DTIL_EXOTIC = JSClassExoticMethods{
 @c fn qjs_dt_set_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let d = unsafe { @as(*DataTransferData, @ptrCast(JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
     const alloc = std.heap.c_allocator;
-    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(raw_fmt);
+    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else (unsafe { alloc.dupe(u8, "") } catch unreachable);
+    defer unsafe { alloc.free(raw_fmt); }
     const norm = dtNormalizeFormat(alloc, raw_fmt);
-    defer alloc.free(norm);
-    const str_val = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) dtJsToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(str_val);
+    defer unsafe { alloc.free(norm); }
+    const str_val = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) dtJsToSlice(ctx, alloc, unsafe { argv[1] }) else (unsafe { alloc.dupe(u8, "") } catch unreachable);
+    defer unsafe { alloc.free(str_val); }
 
     for (it of d.items.items) {
         if (ip := JS_GetOpaque(it, g_dti_class_id)) {
             let idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
             if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
-                alloc.free(idata.str_val);
-                idata.str_val = alloc.dupe(u8, str_val) catch unreachable;
+                unsafe { alloc.free(idata.str_val); }
+                idata.str_val = unsafe { alloc.dupe(u8, str_val) } catch unreachable;
                 return jsUndefined();
             }
         }
     }
     const item = createDtiJS(ctx, "string", norm, str_val, jsNull());
-    if (!jsIsException(item)) d.items.append(alloc, item) catch {};
+    if (!jsIsException(item)) d.items.push(item) catch {};
     return jsUndefined();
 }
 
@@ -1931,10 +1943,10 @@ const DTIL_EXOTIC = JSClassExoticMethods{
     const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
-    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
-    defer alloc.free(raw_fmt);
+    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else (unsafe { alloc.dupe(u8, "") } catch unreachable);
+    defer unsafe { alloc.free(raw_fmt); }
     const norm = dtNormalizeFormat(alloc, raw_fmt);
-    defer alloc.free(norm);
+    defer unsafe { alloc.free(norm); }
 
     for (it of d.items.items) {
         if (ip := JS_GetOpaque(it, g_dti_class_id)) {
@@ -1958,16 +1970,16 @@ const DTIL_EXOTIC = JSClassExoticMethods{
             if (ip := JS_GetOpaque(it, g_dti_class_id)) {
                 const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
                 if (std.mem.eql(u8, idata.kind, "string")) {
-                    JS_FreeValue(ctx, d.items.orderedRemove(i));
+                    if (rem := d.items.orderedRemove(i)) JS_FreeValue(ctx, rem);
                 }
             }
         }
         return jsUndefined();
     }
     const raw_fmt = dtJsToSlice(ctx, alloc, unsafe { argv[0] });
-    defer alloc.free(raw_fmt);
+    defer unsafe { alloc.free(raw_fmt); }
     const norm = dtNormalizeFormat(alloc, raw_fmt);
-    defer alloc.free(norm);
+    defer unsafe { alloc.free(norm); }
     let i: usize = d.items.items.len;
     while (i > 0) {
         i -= 1;
@@ -1975,7 +1987,7 @@ const DTIL_EXOTIC = JSClassExoticMethods{
         if (ip := JS_GetOpaque(it, g_dti_class_id)) {
             const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
             if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
-                JS_FreeValue(ctx, d.items.orderedRemove(i));
+                if (rem := d.items.orderedRemove(i)) JS_FreeValue(ctx, rem);
             }
         }
     }

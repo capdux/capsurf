@@ -1,6 +1,8 @@
 // src/js/impl/collections_impl.cp
 // Native CP implementation for DOMTokenList (Phase 1325A)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -79,7 +81,8 @@ struct DomTokenListData {
         JS_FreeValueRT(rt, data.getter);
         JS_FreeValueRT(rt, data.setter);
         JS_FreeValueRT(rt, data.supported_set);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object released by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -92,37 +95,31 @@ struct DomTokenListData {
     }
 }
 
-fn dtlCallGetterAlloc(ctx: *JSContext, data: *const DomTokenListData): []u8 {
+fn dtlCallGetterOwned(ctx: *JSContext, data: *const DomTokenListData): OwnedBytes {
+    const alloc = std.heap.c_allocator;
+    let out = OwnedBytes.init(alloc);
     if (jsIsUndefined(data.getter) || jsIsNull(data.getter)) {
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return out;
     }
     let dummy: [1]JSValue = [jsUndefined()];
     const res = JS_Call(ctx, data.getter, jsUndefined(), 0, unsafe { @ptrCast(&dummy[0]) });
     if (jsIsException(res)) {
         const ex = JS_GetException(ctx);
         JS_FreeValue(ctx, ex);
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return out;
     }
     defer JS_FreeValue(ctx, res);
     if (jsIsNull(res) || jsIsUndefined(res)) {
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return out;
     }
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, res, 0);
     if (cstr == null || len == 0) {
         if (cstr != null) JS_FreeCString(ctx, cstr);
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return out;
     }
     defer JS_FreeCString(ctx, cstr);
-    const out = std.heap.c_allocator.alloc(u8, len) catch {
-        let empty: [0]u8 = [];
-        return empty[0..0];
-    };
-    @memcpy(out, unsafe { cstr.?[0..len] });
+    out.appendSlice(unsafe { cstr.?[0..len] }) catch {};
     return out;
 }
 
@@ -138,7 +135,7 @@ fn isHtmlSpace(c: u8): bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0C;
 }
 
-fn dtlParseTokens(raw: []const u8, list: *std.ArrayListUnmanaged([]const u8), alloc: std.mem.Allocator) {
+fn dtlParseTokens(raw: []const u8, list: *ManagedVec<[]const u8>) {
     let i: usize = 0;
     while (i < raw.len) {
         while (i < raw.len && isHtmlSpace(raw[i])) i += 1;
@@ -154,7 +151,7 @@ fn dtlParseTokens(raw: []const u8, list: *std.ArrayListUnmanaged([]const u8), al
             }
         }
         if (!dup) {
-            list.append(alloc, tok) catch {};
+            list.push(tok) catch {};
         }
     }
 }
@@ -164,29 +161,17 @@ fn dtlSerializeAndSet(ctx: *JSContext, data: *const DomTokenListData, tokens: []
         dtlCallSetter(ctx, data, "");
         return;
     }
-    let total: usize = 0;
+    let out = OwnedBytes.init(std.heap.c_allocator);
+    defer out.deinit();
     let i: usize = 0;
     while (i < tokens.len) : (i += 1) {
-        if (i > 0) total += 1;
-        total += tokens[i].len;
+        if (i > 0) out.appendByte(' ') catch return;
+        out.appendSlice(tokens[i]) catch return;
     }
-    const alloc = std.heap.c_allocator;
-    let buf = alloc.alloc(u8, total) catch return;
-    defer alloc.free(buf);
-    let pos: usize = 0;
-    i = 0;
-    while (i < tokens.len) : (i += 1) {
-        if (i > 0) {
-            buf[pos] = ' ';
-            pos += 1;
-        }
-        @memcpy(buf[pos .. pos + tokens[i].len], tokens[i]);
-        pos += tokens[i].len;
-    }
-    dtlCallSetter(ctx, data, buf);
+    dtlCallSetter(ctx, data, out.asSlice());
 }
 
-fn validateDomToken(ctx: *JSContext, val: JSValue): ([]u8)? {
+fn validateDomTokenOwned(ctx: *JSContext, val: JSValue): OwnedBytes? {
     let len: usize = 0;
     const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (cstr == null) return null;
@@ -202,9 +187,7 @@ fn validateDomToken(ctx: *JSContext, val: JSValue): ([]u8)? {
             return null;
         }
     }
-    const out = std.heap.c_allocator.alloc(u8, s.len) catch return null;
-    @memcpy(out, s);
-    return out;
+    return OwnedBytes.fromSlice(std.heap.c_allocator, s) catch return null;
 }
 
 fn parseArrayIndexAtom(ctx: *JSContext, atom: u32): usize? {
@@ -226,11 +209,11 @@ fn parseArrayIndexAtom(ctx: *JSContext, atom: u32): usize? {
     const ptr = JS_GetOpaque(obj, g_domtokenlist_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(std.heap.c_allocator);
-    dtlParseTokens(raw, &list, std.heap.c_allocator);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
     if (idx >= list.items.len) return 0;
     if (d := desc) {
         d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
@@ -248,11 +231,11 @@ fn parseArrayIndexAtom(ctx: *JSContext, atom: u32): usize? {
         return 0;
     }
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(std.heap.c_allocator);
-    dtlParseTokens(raw, &list, std.heap.c_allocator);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
     const n: u32 = @as(u32, @intCast(list.items.len));
     unsafe { plen.* = n; }
     if (n == 0) {
@@ -291,7 +274,8 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomTokenListData) catch return jsException();
+    // QuickJS opaque state object released by GC finalizer (`qjs_dtl_finalizer`).
+    let data = unsafe { alloc.create(DomTokenListData) } catch return jsException();
     data.* = DomTokenListData {
         getter: if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsUndefined(),
         setter: if (argc >= 2) JS_DupValue(ctx, unsafe { argv[1] }) else jsUndefined(),
@@ -302,7 +286,7 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         JS_FreeValue(ctx, data.getter);
         JS_FreeValue(ctx, data.setter);
         JS_FreeValue(ctx, data.supported_set);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -314,11 +298,11 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(std.heap.c_allocator);
-    dtlParseTokens(raw, &list, std.heap.c_allocator);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
     return jsInt(@as(i32, @intCast(list.items.len)));
 }
 
@@ -327,9 +311,9 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    return jsNewString(ctx, raw);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    return jsNewString(ctx, raw.asSlice());
 }
 
 @c fn qjs_dtl_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -355,11 +339,11 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let idx: i32 = 0;
     if (argc >= 1) * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
     if (idx < 0) return jsNull();
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(std.heap.c_allocator);
-    dtlParseTokens(raw, &list, std.heap.c_allocator);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
     const uidx = @as(usize, @intCast(idx));
     if (uidx >= list.items.len) return jsNull();
     return jsNewString(ctx, list.items[uidx]);
@@ -376,11 +360,11 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     defer JS_FreeCString(ctx, t_ptr);
     const tok = unsafe { t_ptr.?[0..t_len] };
 
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) std.heap.c_allocator.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(std.heap.c_allocator);
-    dtlParseTokens(raw, &list, std.heap.c_allocator);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(std.heap.c_allocator);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
     for (item of list.items) {
         if (std.mem.eql(u8, item, tok)) return jsBool(true);
     }
@@ -393,22 +377,25 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     const alloc = std.heap.c_allocator;
 
-    let validated: std.ArrayListUnmanaged([]u8) = .empty;
+    let validated = ManagedVec<[]u8>.init(alloc);
     defer {
-        for (v of validated.items) alloc.free(v);
-        validated.deinit(alloc);
+        for (v of validated.items) {
+            unsafe { alloc.free(v); }
+        }
+        validated.deinit();
     }
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
-        const s = validateDomToken(ctx, unsafe { argv[i] }) orelse return jsException();
-        validated.append(alloc, s) catch { alloc.free(s); return jsException(); };
+        let sob = validateDomTokenOwned(ctx, unsafe { argv[i] }) orelse return jsException();
+        const s = sob.toOwnedSlice() catch { sob.deinit(); return jsException(); };
+        validated.push(s) catch { unsafe { alloc.free(s); } return jsException(); };
     }
 
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) alloc.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(alloc);
-    dtlParseTokens(raw, &list, alloc);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(alloc);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
 
     if (validated.items.len == 0) {
         const el_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_el") };
@@ -434,7 +421,7 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         for (item of list.items) {
             if (std.mem.eql(u8, item, v)) { found = true; break; }
         }
-        if (!found) list.append(alloc, v) catch {};
+        if (!found) list.push(v) catch {};
     }
     dtlSerializeAndSet(ctx, data, list.items);
     return jsUndefined();
@@ -446,15 +433,18 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     const alloc = std.heap.c_allocator;
 
-    let validated: std.ArrayListUnmanaged([]u8) = .empty;
+    let validated = ManagedVec<[]u8>.init(alloc);
     defer {
-        for (v of validated.items) alloc.free(v);
-        validated.deinit(alloc);
+        for (v of validated.items) {
+            unsafe { alloc.free(v); }
+        }
+        validated.deinit();
     }
     let i: usize = 0;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
-        const s = validateDomToken(ctx, unsafe { argv[i] }) orelse return jsException();
-        validated.append(alloc, s) catch { alloc.free(s); return jsException(); };
+        let sob = validateDomTokenOwned(ctx, unsafe { argv[i] }) orelse return jsException();
+        const s = sob.toOwnedSlice() catch { sob.deinit(); return jsException(); };
+        validated.push(s) catch { unsafe { alloc.free(s); } return jsException(); };
     }
 
     const el_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_el") };
@@ -473,11 +463,11 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         }
     }
 
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) alloc.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(alloc);
-    dtlParseTokens(raw, &list, alloc);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(alloc);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
 
     for (v of validated.items) {
         let j: usize = 0;
@@ -496,8 +486,8 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_toggle(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
-    const s = validateDomToken(ctx, if (argc >= 1) unsafe { argv[0] } else jsUndefined()) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    let s = validateDomTokenOwned(ctx, if (argc >= 1) unsafe { argv[0] } else jsUndefined()) orelse return jsException();
+    defer s.deinit();
 
     const has_v = qjs_dtl_contains(ctx, this_val, argc, argv);
     if (jsIsException(has_v)) return has_v;
@@ -534,24 +524,24 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let old_len: usize = 0;
     const old_cstr = JS_ToCStringLen2(ctx, &old_len, old_val, 0);
     if (old_cstr == null) return jsException();
-    const old_s = alloc.alloc(u8, old_len) catch {
+    let old_ob = OwnedBytes.fromSlice(alloc, unsafe { old_cstr.?[0..old_len] }) catch {
         JS_FreeCString(ctx, old_cstr);
         return jsException();
     };
-    if (old_len > 0) @memcpy(old_s, unsafe { old_cstr.?[0..old_len] });
     JS_FreeCString(ctx, old_cstr);
-    defer if (old_s.len > 0) alloc.free(old_s);
+    defer old_ob.deinit();
+    const old_s = old_ob.asSlice();
 
     let new_len: usize = 0;
     const new_cstr = JS_ToCStringLen2(ctx, &new_len, new_val, 0);
     if (new_cstr == null) return jsException();
-    const new_s = alloc.alloc(u8, new_len) catch {
+    let new_ob = OwnedBytes.fromSlice(alloc, unsafe { new_cstr.?[0..new_len] }) catch {
         JS_FreeCString(ctx, new_cstr);
         return jsException();
     };
-    if (new_len > 0) @memcpy(new_s, unsafe { new_cstr.?[0..new_len] });
     JS_FreeCString(ctx, new_cstr);
-    defer if (new_s.len > 0) alloc.free(new_s);
+    defer new_ob.deinit();
+    const new_s = new_ob.asSlice();
 
     if (old_s.len == 0 || new_s.len == 0) {
         return webidlThrowDOMException(ctx, "The token provided must not be empty.", "SyntaxError");
@@ -567,11 +557,11 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         }
     }
 
-    const raw = dtlCallGetterAlloc(ctx, data);
-    defer if (raw.len > 0) alloc.free(raw);
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer list.deinit(alloc);
-    dtlParseTokens(raw, &list, alloc);
+    let raw = dtlCallGetterOwned(ctx, data);
+    defer raw.deinit();
+    let list = ManagedVec<[]const u8>.init(alloc);
+    defer list.deinit();
+    dtlParseTokens(raw.asSlice(), &list);
 
     let found_idx: usize? = null;
     let i: usize = 0;
@@ -584,14 +574,14 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     if (found_idx == null) return jsBool(false);
     list.items[found_idx.?] = new_s;
 
-    let deduped: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer deduped.deinit(alloc);
+    let deduped = ManagedVec<[]const u8>.init(alloc);
+    defer deduped.deinit();
     for (item of list.items) {
         let seen = false;
         for (d of deduped.items) {
             if (std.mem.eql(u8, d, item)) { seen = true; break; }
         }
-        if (!seen) deduped.append(alloc, item) catch {};
+        if (!seen) deduped.push(item) catch {};
     }
     dtlSerializeAndSet(ctx, data, deduped.items);
     return jsBool(true);
@@ -610,16 +600,17 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     if (cstr == null) return jsException();
     defer JS_FreeCString(ctx, cstr);
     const s = unsafe { cstr.?[0..len] };
-    let lower = std.heap.c_allocator.alloc(u8, s.len) catch return jsBool(false);
-    defer std.heap.c_allocator.free(lower);
+    let lower = OwnedBytes.init(std.heap.c_allocator);
+    defer lower.deinit();
+    lower.reserve(s.len) catch return jsBool(false);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        lower[i] = std.ascii.toLower(s[i]);
+        lower.appendByte(std.ascii.toLower(s[i])) catch return jsBool(false);
     }
     const has_fn = unsafe { JS_GetPropertyStr(ctx, data.supported_set, "has") };
     defer JS_FreeValue(ctx, has_fn);
     if (jsIsUndefined(has_fn)) return jsBool(false);
-    let args: [1]JSValue = [jsNewString(ctx, lower)];
+    let args: [1]JSValue = [jsNewString(ctx, lower.asSlice())];
     const r = JS_Call(ctx, has_fn, data.supported_set, 1, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, args[0]);
     const res = jsToBool(ctx, r);

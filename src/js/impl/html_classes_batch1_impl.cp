@@ -117,7 +117,8 @@ struct Batch1RealmState {
     if (ptr := JS_GetOpaque(val, g_batch1_realm_state_class_id)) {
         const s = unsafe { @as(*Batch1RealmState, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, s.labels_cache);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS GC opaque state lifetime is owned by this finalizer.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -1943,7 +1944,8 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         exotic: null,
     };
     * = JS_NewClass(rt, g_batch1_realm_state_class_id, &state_def);
-    const rs = std.heap.c_allocator.create(Batch1RealmState) catch null;
+    // QuickJS GC opaque state lifetime is owned by qjs_batch1_realm_state_finalizer.
+    const rs = unsafe { std.heap.c_allocator.create(Batch1RealmState) } catch null;
     if (state_ptr := rs) {
         state_ptr.* = Batch1RealmState{
             labels_cache: jsNewGlobalInstance(ctx, "WeakMap"),
@@ -1954,7 +1956,7 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_batch1_realm_state", holder, 0); }
         } else {
             JS_FreeValue(ctx, state_ptr.labels_cache);
-            std.heap.c_allocator.destroy(state_ptr);
+            unsafe { std.heap.c_allocator.destroy(state_ptr); }
         }
     }
 

@@ -5,6 +5,7 @@
 // detachChildInternal, moveBefore, innerHTML wrapper, lookupNamespaceURI, lookupPrefix,
 // and __capsurf_patchNodeCore tail wiring.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -87,7 +88,7 @@ import { recordResourceTiming } from "./performance_impl.cp";
 const JS_CFUNC_constructor_or_func: i32 = 3;
 
 fn ndcDupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return null;
     if (s.len > 0) unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
@@ -144,7 +145,7 @@ struct NodeDomCoreState {
         JS_FreeValueRT(rt, s.native_next_sibling);
         JS_FreeValueRT(rt, s.orig_get_inner_html);
         JS_FreeValueRT(rt, s.orig_set_inner_html);
-        std.heap.c_allocator.destroy(s);
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -205,7 +206,7 @@ fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
     }
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn asciiLowerInPlace(buf: []u8) {
@@ -809,8 +810,7 @@ fn ensureChildrenHelper(ctx: *JSContext, node: JSValue): JSValue {
     const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeElement");
     const has_upgrade = JS_IsFunction(ctx, upgrade_fn);
 
-    let seen: std.ArrayListUnmanaged(u64) = .empty;
-    defer seen.deinit(alloc);
+    let seen = ManagedVec<u64>.init(alloc);
 
     while (child.tag == JS_TAG_OBJECT) {
         const ptr_id = unsafe { child.u.uint64 };
@@ -825,7 +825,7 @@ fn ensureChildrenHelper(ctx: *JSContext, node: JSValue): JSValue {
             JS_FreeValue(ctx, child);
             break;
         }
-        seen.append(alloc, ptr_id) catch {};
+        seen.push(ptr_id) catch {};
 
         let next_child = jsNull();
         if (s := st) {
@@ -983,7 +983,7 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     const rt_str = jsValToAllocSlice(ctx, rtype, alloc);
     JS_FreeValue(ctx, rtype);
     const is_opaque = if (rs := rt_str) std.mem.eql(u8, rs, "opaque") else false;
-    if (rs := rt_str) alloc.free(rs);
+    if (rs := rt_str) unsafe { alloc.free(rs); }
 
     if (!ok && status != 200 && !is_opaque) {
         const g = JS_GetGlobalObject(ctx);
@@ -1091,10 +1091,10 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
 
     const alloc = std.heap.c_allocator;
     if (code_str := jsValToAllocSlice(ctx, code_val, alloc)) {
-        defer alloc.free(code_str);
+        defer unsafe { alloc.free(code_str); }
         const cstr = ndcDupeZ(alloc, code_str);
         if (cs := cstr) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             const ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
             if (jsIsException(ev_r)) {
                 const exc = JS_GetException(ctx);
@@ -1104,7 +1104,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                     const src_s = jsValToAllocSlice(ctx, src_val, alloc);
                     let m_buf: [512]u8 = [0; 512];
                     const msg = if (ss := src_s) (std.fmt.bufPrint(&m_buf, "Error executing script {s}", .{ss}) catch "Error executing script") else "Error executing script";
-                    if (ss := src_s) alloc.free(ss);
+                    if (ss := src_s) unsafe { alloc.free(ss); }
                     const mval = jsNewString(ctx, msg);
                     let args: [2]JSValue = [mval, exc];
                     const cr = unsafe { JS_Call(ctx, ce, cons, 2, @ptrCast(&args[0])) };
@@ -1158,7 +1158,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
         defer JS_FreeValue(ctx, href_v);
         const alloc = std.heap.c_allocator;
         if (href_s := jsValToAllocSlice(ctx, href_v, alloc)) {
-            defer alloc.free(href_s);
+            defer unsafe { alloc.free(href_s); }
             if (href_s.len > 0) {
                 recordResourceTiming(ctx, href_s, "link");
             }
@@ -1176,7 +1176,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                         clearExc(ctx);
                     } else {
                         if (bs := jsValToAllocSlice(ctx, body_v, alloc)) {
-                            defer alloc.free(bs);
+                            defer unsafe { alloc.free(bs); }
                             if (std.mem.startsWith(u8, bs, "HTTP/")) {
                                 if (sp := std.mem.indexOfScalar(u8, bs, ' ')) {
                                     let rest = bs[sp + 1 ..];
@@ -1258,7 +1258,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
     if (!getPropBool(ctx, node, "isConnected")) return;
     const alloc = std.heap.c_allocator;
     const tag_opt = getTagLower(ctx, node, alloc);
-    defer if (t := tag_opt) alloc.free(t);
+    defer if (t := tag_opt) unsafe { alloc.free(t); }
 
     if (tag := tag_opt) {
         if (std.mem.eql(u8, tag, "img")) {
@@ -1359,7 +1359,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     const trimmed = trimAscii(tr);
                     is_module = std.mem.eql(u8, trimmed, "module");
                     is_js = isJsMimeType(trimmed);
-                    alloc.free(tr);
+                    unsafe { alloc.free(tr); }
                 } else {
                     is_js = true;
                 }
@@ -1376,7 +1376,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     if (!jsIsNull(raw_src_attr) && !jsIsUndefined(raw_src_attr)) {
                         if (rs := jsValToAllocSlice(ctx, raw_src_attr, alloc)) {
                             raw_src_trimmed_empty = (trimAscii(rs).len == 0);
-                            alloc.free(rs);
+                            unsafe { alloc.free(rs); }
                         }
                     }
 
@@ -1416,7 +1416,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         let is_dropped = false;
                         if (ss := src_s) {
                             if (std.mem.indexOf(u8, ss, "dropped-script.js") != null) is_dropped = true;
-                            alloc.free(ss);
+                            unsafe { alloc.free(ss); }
                         }
                         if (is_dropped) return;
 
@@ -1469,7 +1469,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         JS_FreeValue(ctx, g);
                     } else {
                         if (code_str := jsValToAllocSlice(ctx, code_val, alloc)) {
-                            defer alloc.free(code_str);
+                            defer unsafe { alloc.free(code_str); }
                             if (code_str.len > 0) {
                                 const g = JS_GetGlobalObject(ctx);
                                 defer JS_FreeValue(ctx, g);
@@ -1485,7 +1485,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (in_shadow) jsNull() else JS_DupValue(ctx, node));
                                 }
                                 if (cs := ndcDupeZ(alloc, code_str)) {
-                                    defer alloc.free(cs);
+                                    defer unsafe { alloc.free(cs); }
                                     const ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
                                     if (jsIsException(ev_r)) {
                                         const exc = JS_GetException(ctx);
@@ -1544,7 +1544,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         break;
                     }
                 }
-                alloc.free(rs);
+                unsafe { alloc.free(rs); }
             }
             let href_val = nodeGetAttr(ctx, node, "href");
             if (jsIsNull(href_val) || jsIsUndefined(href_val)) {
@@ -1574,7 +1574,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 asciiLowerInPlace(ss);
                 const tr = trimAscii(ss);
                 is_css = (tr.len == 0 || std.mem.eql(u8, tr, "text/css"));
-                alloc.free(ss);
+                unsafe { alloc.free(ss); }
             }
             if (is_css) {
                 let fdata: [1]JSValue = [node];
@@ -1644,7 +1644,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
 
     const alloc = std.heap.c_allocator;
     const tag_opt = getTagLower(ctx, node, alloc);
-    defer if (t := tag_opt) alloc.free(t);
+    defer if (t := tag_opt) unsafe { alloc.free(t); }
     const tag_str = tag_opt orelse "";
 
     let is_attr = nodeGetAttr(ctx, node, "is");
@@ -1665,7 +1665,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                 const et = JS_GetPropertyStr(ctx, ext_def, "extendsTag");
                 if (ets := jsValToAllocSlice(ctx, et, alloc)) {
                     if (std.mem.eql(u8, ets, tag_str)) def_val = JS_DupValue(ctx, ext_def);
-                    alloc.free(ets);
+                    unsafe { alloc.free(ets); }
                 }
                 JS_FreeValue(ctx, et);
             } else if (jsIsException(ext_def)) clearExc(ctx);
@@ -2010,7 +2010,7 @@ fn markDetachedIframeContentWindowHelper(ctx: *JSContext, node: JSValue) {
     if (node.tag != JS_TAG_OBJECT || getNodeType(ctx, node) != ELEMENT_NODE) return;
     const alloc = std.heap.c_allocator;
     const tag_opt = getTagLower(ctx, node, alloc);
-    defer if (t := tag_opt) alloc.free(t);
+    defer if (t := tag_opt) unsafe { alloc.free(t); }
     if (t := tag_opt) {
         if (std.mem.eql(u8, t, "iframe") || std.mem.eql(u8, t, "frame")) {
             defineGetterSetter(ctx, node, "contentWindow", qjs_ndc_detached_iframe_cw_get, null, JS_PROP_CONFIGURABLE);
@@ -2103,7 +2103,7 @@ fn ndcCollectRemovedSlotsForHost(ctx: *JSContext, node: JSValue, host: JSValue, 
         const alloc = std.heap.c_allocator;
         if (tag := getTagLower(ctx, node, alloc)) {
             const is_slot = std.mem.eql(u8, tag, "slot");
-            alloc.free(tag);
+            unsafe { alloc.free(tag); }
             if (is_slot) {
                 ndcAddPendingSlotToHost(ctx, host, node);
                 found = true;
@@ -2170,7 +2170,7 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
         const alloc = std.heap.c_allocator;
         if (t := getTagLower(ctx, child, alloc)) {
             const is_frame = std.mem.eql(u8, t, "iframe") || std.mem.eql(u8, t, "frame");
-            alloc.free(t);
+            unsafe { alloc.free(t); }
             if (is_frame) {
                 const r = callGlobal1(ctx, "__capsurf_on_iframe_disconnected", child);
                 JS_FreeValue(ctx, r);
@@ -2251,7 +2251,7 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
                     const alloc = std.heap.c_allocator;
                     if (t := getTagLower(ctx, parent, alloc)) {
                         const is_slot = std.mem.eql(u8, t, "slot");
-                        alloc.free(t);
+                        unsafe { alloc.free(t); }
                         if (is_slot) {
                             let cur = JS_DupValue(ctx, parent);
                             let hops: u32 = 0;
@@ -2259,7 +2259,7 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
                                 if (getNodeType(ctx, cur) == ELEMENT_NODE) {
                                     if (ct := getTagLower(ctx, cur, alloc)) {
                                         const cis = std.mem.eql(u8, ct, "slot");
-                                        alloc.free(ct);
+                                        unsafe { alloc.free(ct); }
                                         if (cis) {
                                             * = JS_SetPropertyStr(ctx, cur, "_slotchangeDirty", jsBool(true));
                                         }
@@ -2579,24 +2579,25 @@ fn isOrphanTableTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "col");
 }
 
-fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8) {
+fn appendEscapedHtmlText(out: *OwnedBytes, alloc: std.mem.Allocator, s: []const u8) {
+    * = alloc;
     let i: usize = 0;
     while (i < s.len) {
         const b = s[i];
         if (b == '&') {
-            out.appendSlice(alloc, "&amp;") catch {};
+            out.appendSlice("&amp;") catch {};
             i += 1;
         } else if (b == 0xC2 && i + 1 < s.len && s[i + 1] == 0xA0) {
-            out.appendSlice(alloc, "&nbsp;") catch {};
+            out.appendSlice("&nbsp;") catch {};
             i += 2;
         } else if (b == '<') {
-            out.appendSlice(alloc, "&lt;") catch {};
+            out.appendSlice("&lt;") catch {};
             i += 1;
         } else if (b == '>') {
-            out.appendSlice(alloc, "&gt;") catch {};
+            out.appendSlice("&gt;") catch {};
             i += 1;
         } else {
-            out.append(alloc, b) catch {};
+            out.appendByte(b) catch {};
             i += 1;
         }
     }
@@ -2613,7 +2614,7 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
             if (cts.len > 0 && !std.mem.eql(u8, cts, "text/html")) {
                 is_xml_doc_get = true;
             }
-            std.heap.c_allocator.free(cts);
+            unsafe { std.heap.c_allocator.free(cts); }
         }
         JS_FreeValue(ctx, ct_v);
     }
@@ -2625,8 +2626,7 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
         defer JS_FreeValue(ctx, ser_fn);
         if (JS_IsFunction(ctx, ser_fn)) {
             const alloc_xml = std.heap.c_allocator;
-            let out_xml: std.ArrayListUnmanaged(u8) = .empty;
-            defer out_xml.deinit(alloc_xml);
+            let out_xml = OwnedBytes.init(alloc_xml);
             const kids_xml = snapshotChildNodes(ctx, this_val);
             defer JS_FreeValue(ctx, kids_xml);
             const klen = getArrayLen(ctx, kids_xml);
@@ -2639,15 +2639,15 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
                     JS_FreeValue(ctx, k);
                     if (jsIsException(sr)) return sr;
                     if (ss := jsValToAllocSlice(ctx, sr, alloc_xml)) {
-                        out_xml.appendSlice(alloc_xml, ss) catch {};
-                        alloc_xml.free(ss);
+                        out_xml.appendSlice(ss) catch {};
+                        unsafe { alloc_xml.free(ss); }
                     }
                     JS_FreeValue(ctx, sr);
                 } else {
                     JS_FreeValue(ctx, k);
                 }
             }
-            return jsNewString(ctx, out_xml.items);
+            return jsNewString(ctx, out_xml.asSlice());
         }
     }
     const ch = JS_GetPropertyStr(ctx, this_val, "_children");
@@ -2656,10 +2656,9 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
         const alloc = std.heap.c_allocator;
         const ptag = getTagLower(ctx, this_val, alloc);
         const is_raw = if (pt := ptag) isRawTextTagForNode(ctx, this_val, pt) else false;
-        if (pt := ptag) alloc.free(pt);
+        if (pt := ptag) unsafe { alloc.free(pt); }
 
-        let out: std.ArrayListUnmanaged(u8) = .empty;
-        defer out.deinit(alloc);
+        let out = OwnedBytes.init(alloc);
         const len = getArrayLen(ctx, ch);
         let i: i32 = 0;
         while (i < len) : (i += 1) {
@@ -2669,8 +2668,8 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
                 if (nt == 1) {
                     const oh = JS_GetPropertyStr(ctx, k, "outerHTML");
                     if (os := jsValToAllocSlice(ctx, oh, alloc)) {
-                        out.appendSlice(alloc, os) catch {};
-                        alloc.free(os);
+                        out.appendSlice(os) catch {};
+                        unsafe { alloc.free(os); }
                     }
                     JS_FreeValue(ctx, oh);
                 } else if (nt == 3 || nt == 4) {
@@ -2681,27 +2680,27 @@ fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloca
                     }
                     if (!jsIsNull(dv) && !jsIsUndefined(dv)) {
                         if (ds := jsValToAllocSlice(ctx, dv, alloc)) {
-                            if (is_raw) { out.appendSlice(alloc, ds) catch {}; } else { appendEscapedHtmlText(&out, alloc, ds); }
-                            alloc.free(ds);
+                            if (is_raw) { out.appendSlice(ds) catch {}; } else { appendEscapedHtmlText(&out, alloc, ds); }
+                            unsafe { alloc.free(ds); }
                         }
                     }
                     JS_FreeValue(ctx, dv);
                 } else if (nt == 8) {
-                    out.appendSlice(alloc, "<!--") catch {};
+                    out.appendSlice("<!--") catch {};
                     const dv = JS_GetPropertyStr(ctx, k, "data");
                     if (!jsIsUndefined(dv)) {
                         if (ds := jsValToAllocSlice(ctx, dv, alloc)) {
-                            out.appendSlice(alloc, ds) catch {};
-                            alloc.free(ds);
+                            out.appendSlice(ds) catch {};
+                            unsafe { alloc.free(ds); }
                         }
                     }
                     JS_FreeValue(ctx, dv);
-                    out.appendSlice(alloc, "-->") catch {};
+                    out.appendSlice("-->") catch {};
                 }
             }
             JS_FreeValue(ctx, k);
         }
-        return jsNewString(ctx, out.items);
+        return jsNewString(ctx, out.asSlice());
     }
     JS_FreeValue(ctx, ch);
     if (st := getNodeDomCoreState(ctx)) {
@@ -2741,7 +2740,7 @@ fn fixSvgForeignObjectTree(ctx: *JSContext, parent: JSValue, doc: JSValue) {
         if (k.tag == JS_TAG_OBJECT && getNodeType(ctx, k) == 1) {
             const tn_opt = getTagLower(ctx, k, alloc);
             const is_fo = if (tn := tn_opt) std.mem.eql(u8, tn, "foreignobject") else false;
-            if (tn := tn_opt) alloc.free(tn);
+            if (tn := tn_opt) unsafe { alloc.free(tn); }
 
             let needs_fix = false;
             if (is_fo) {
@@ -2751,8 +2750,8 @@ fn fixSvgForeignObjectTree(ctx: *JSContext, parent: JSValue, doc: JSValue) {
                 const ns_s = jsValToAllocSlice(ctx, ns_v, alloc);
                 const ok_nn = if (s := nn_s) std.mem.eql(u8, s, "foreignObject") else false;
                 const ok_ns = if (s := ns_s) std.mem.eql(u8, s, "http://www.w3.org/2000/svg") else false;
-                if (s := nn_s) alloc.free(s);
-                if (s := ns_s) alloc.free(s);
+                if (s := nn_s) unsafe { alloc.free(s); }
+                if (s := ns_s) unsafe { alloc.free(s); }
                 JS_FreeValue(ctx, nn_v);
                 JS_FreeValue(ctx, ns_v);
                 needs_fix = !ok_nn || !ok_ns;
@@ -2826,11 +2825,11 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     const ns_s = jsValToAllocSlice(ctx, ns_v, alloc);
     JS_FreeValue(ctx, ns_v);
     const is_html_ns = if (ns := ns_s) (ns.len == 0 || std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) else true;
-    if (ns := ns_s) alloc.free(ns);
+    if (ns := ns_s) unsafe { alloc.free(ns); }
 
     if (is_html_ns) {
         const tag_opt = getTagLower(ctx, el, alloc);
-        defer if (t := tag_opt) alloc.free(t);
+        defer if (t := tag_opt) unsafe { alloc.free(t); }
         const tag_str = tag_opt orelse "";
         const is_attr = nodeGetAttr(ctx, el, "is");
         defer JS_FreeValue(ctx, is_attr);
@@ -2842,7 +2841,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                 const et = JS_GetPropertyStr(ctx, ext_def, "extendsTag");
                 if (ets := jsValToAllocSlice(ctx, et, alloc)) {
                     if (std.mem.eql(u8, ets, tag_str)) def_val = JS_DupValue(ctx, ext_def);
-                    alloc.free(ets);
+                    unsafe { alloc.free(ets); }
                 }
                 JS_FreeValue(ctx, et);
             } else if (jsIsException(ext_def)) clearExc(ctx);
@@ -2909,7 +2908,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
             if (cts.len > 0 && !std.mem.eql(u8, cts, "text/html")) {
                 is_xml_doc_set = true;
             }
-            std.heap.c_allocator.free(cts);
+            unsafe { std.heap.c_allocator.free(cts); }
         }
         JS_FreeValue(ctx, ct_v);
     }
@@ -2970,7 +2969,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 
     const alloc = std.heap.c_allocator;
     const ctx_tag_opt = getTagLower(ctx, this_val, alloc);
-    defer if (t := ctx_tag_opt) alloc.free(t);
+    defer if (t := ctx_tag_opt) unsafe { alloc.free(t); }
     const ctx_tag = ctx_tag_opt orelse "";
 
     const ns_v = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
@@ -2978,13 +2977,13 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     JS_FreeValue(ctx, ns_v);
     const is_svg = if (ns := ns_s) std.mem.eql(u8, ns, "http://www.w3.org/2000/svg") else false;
     const is_html = if (ns := ns_s) (ns.len == 0 || std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) else true;
-    if (ns := ns_s) alloc.free(ns);
+    if (ns := ns_s) unsafe { alloc.free(ns); }
 
     if (is_svg && !std.mem.eql(u8, ctx_tag, "foreignobject") && v.tag == JS_TAG_STRING) {
         if (vs := jsValToAllocSlice(ctx, v, alloc)) {
             asciiLowerInPlace(vs);
             const has_fo = std.mem.indexOf(u8, vs, "foreignobject") != null;
-            alloc.free(vs);
+            unsafe { alloc.free(vs); }
             if (has_fo) {
                 const g = JS_GetGlobalObject(ctx);
                 let doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
@@ -3016,7 +3015,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                 if (k.tag == JS_TAG_OBJECT && getNodeType(ctx, k) == 1) {
                     if (kt := getTagLower(ctx, k, alloc)) {
                         const is_orphan = isOrphanTableTag(kt);
-                        alloc.free(kt);
+                        unsafe { alloc.free(kt); }
                         if (is_orphan) {
                             const gkids = snapshotChildNodes(ctx, k);
                             const glen = getArrayLen(ctx, gkids);
@@ -3159,11 +3158,11 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         const arg0 = unsafe { argv[0] };
         if (!jsIsNull(arg0) && !jsIsUndefined(arg0)) {
             if (s := jsValToAllocSlice(ctx, arg0, alloc)) {
-                if (s.len > 0) p_opt = s else alloc.free(s);
+                if (s.len > 0) p_opt = s else unsafe { alloc.free(s); }
             }
         }
     }
-    defer if (p := p_opt) alloc.free(p);
+    defer if (p := p_opt) unsafe { alloc.free(p); }
 
     const nt = getNodeType(ctx, this_val);
     if (nt == ELEMENT_NODE) {
@@ -3181,7 +3180,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                 if (p := p_opt) {
                     if (np := jsValToAllocSlice(ctx, npref, alloc)) {
                         match_self = !jsIsNull(npref) && !jsIsUndefined(npref) && std.mem.eql(u8, np, p);
-                        alloc.free(np);
+                        unsafe { alloc.free(np); }
                     }
                 } else {
                     match_self = jsIsNull(npref) || jsIsUndefined(npref);
@@ -3205,7 +3204,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                         const ans_s = jsValToAllocSlice(ctx, ans, alloc);
                         JS_FreeValue(ctx, ans);
                         const is_xmlns_ns = if (s := ans_s) std.mem.eql(u8, s, "http://www.w3.org/2000/xmlns/") else false;
-                        if (s := ans_s) alloc.free(s);
+                        if (s := ans_s) unsafe { alloc.free(s); }
 
                         if (is_xmlns_ns) {
                             const apref = JS_GetPropertyStr(ctx, a, "prefix");
@@ -3233,9 +3232,9 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                                     hit = true;
                                 }
                             }
-                            if (s := apref_s) alloc.free(s);
-                            if (s := alocal_s) alloc.free(s);
-                            if (s := aname_s) alloc.free(s);
+                            if (s := apref_s) unsafe { alloc.free(s); }
+                            if (s := alocal_s) unsafe { alloc.free(s); }
+                            if (s := aname_s) unsafe { alloc.free(s); }
 
                             if (hit) {
                                 const aval = JS_GetPropertyStr(ctx, a, "value");
@@ -3306,12 +3305,12 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                 if (s.len > 0) {
                     ns_opt = s;
                 } else {
-                    alloc.free(s);
+                    unsafe { alloc.free(s); }
                 }
             }
         }
     }
-    defer if (s := ns_opt) alloc.free(s);
+    defer if (s := ns_opt) unsafe { alloc.free(s); }
 
     const def_ns = callMethod1(ctx, this_val, "lookupNamespaceURI", jsNull());
     if (jsIsException(def_ns)) return def_ns;
@@ -3321,7 +3320,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         return jsBool(ns_opt == null);
     }
     const def_s = jsValToAllocSlice(ctx, def_ns, alloc) orelse return jsBool(ns_opt == null);
-    defer alloc.free(def_s);
+    defer unsafe { alloc.free(def_s); }
     if (def_s.len == 0) {
         return jsBool(ns_opt == null);
     }
@@ -3342,7 +3341,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     if (jsIsNull(arg0) || jsIsUndefined(arg0)) return jsNull();
     const alloc = std.heap.c_allocator;
     const ns = jsValToAllocSlice(ctx, arg0, alloc) orelse return jsNull();
-    defer alloc.free(ns);
+    defer unsafe { alloc.free(ns); }
     if (ns.len == 0) return jsNull();
 
     const nt = getNodeType(ctx, this_val);
@@ -3362,7 +3361,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                     const resolved = unsafe { JS_Call(ctx, lnu, n, 1, @ptrCast(&args[0])) };
                     if (rs := jsValToAllocSlice(ctx, resolved, alloc)) {
                         valid = std.mem.eql(u8, rs, ns);
-                        alloc.free(rs);
+                        unsafe { alloc.free(rs); }
                     } else {
                         valid = false;
                     }
@@ -3370,13 +3369,13 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                 }
                 JS_FreeValue(ctx, lnu);
                 if (valid) {
-                    alloc.free(nns_s.?);
+                    unsafe { alloc.free(nns_s.?); }
                     JS_FreeValue(ctx, nns);
                     JS_FreeValue(ctx, n);
                     return npref;
                 }
             }
-            if (s := nns_s) alloc.free(s);
+            if (s := nns_s) unsafe { alloc.free(s); }
             JS_FreeValue(ctx, nns);
             JS_FreeValue(ctx, npref);
 
@@ -3391,7 +3390,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                         const ans_s = jsValToAllocSlice(ctx, ans, alloc);
                         JS_FreeValue(ctx, ans);
                         const is_xmlns = if (s := ans_s) std.mem.eql(u8, s, "http://www.w3.org/2000/xmlns/") else false;
-                        if (s := ans_s) alloc.free(s);
+                        if (s := ans_s) unsafe { alloc.free(s); }
 
                         if (is_xmlns) {
                             const apref = JS_GetPropertyStr(ctx, a, "prefix");
@@ -3417,7 +3416,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                                     const aval_s = jsValToAllocSlice(ctx, aval, alloc);
                                     JS_FreeValue(ctx, aval);
                                     const val_eq = if (vs := aval_s) std.mem.eql(u8, vs, ns) else false;
-                                    if (vs := aval_s) alloc.free(vs);
+                                    if (vs := aval_s) unsafe { alloc.free(vs); }
                                     if (val_eq) {
                                         const cval = jsNewString(ctx, c);
                                         const lnu = JS_GetPropertyStr(ctx, this_val, "lookupNamespaceURI");
@@ -3427,7 +3426,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                                             const resolved = unsafe { JS_Call(ctx, lnu, this_val, 1, @ptrCast(&args[0])) };
                                             if (rs := jsValToAllocSlice(ctx, resolved, alloc)) {
                                                 valid = std.mem.eql(u8, rs, ns);
-                                                alloc.free(rs);
+                                                unsafe { alloc.free(rs); }
                                             } else {
                                                 valid = false;
                                             }
@@ -3435,9 +3434,9 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                                         }
                                         JS_FreeValue(ctx, lnu);
                                         if (valid) {
-                                            if (s := apref_s) alloc.free(s);
-                                            if (s := alocal_s) alloc.free(s);
-                                            if (s := aname_s) alloc.free(s);
+                                            if (s := apref_s) unsafe { alloc.free(s); }
+                                            if (s := alocal_s) unsafe { alloc.free(s); }
+                                            if (s := aname_s) unsafe { alloc.free(s); }
                                             JS_FreeValue(ctx, a);
                                             JS_FreeValue(ctx, attrs);
                                             JS_FreeValue(ctx, n);
@@ -3447,9 +3446,9 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
                                     }
                                 }
                             }
-                            if (s := apref_s) alloc.free(s);
-                            if (s := alocal_s) alloc.free(s);
-                            if (s := aname_s) alloc.free(s);
+                            if (s := apref_s) unsafe { alloc.free(s); }
+                            if (s := alocal_s) unsafe { alloc.free(s); }
+                            if (s := aname_s) unsafe { alloc.free(s); }
                         }
                     }
                     JS_FreeValue(ctx, a);
@@ -3618,7 +3617,7 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     }
 
     // Store state on global
-    if (s := std.heap.c_allocator.create(NodeDomCoreState) catch null) {
+    if (s := unsafe { std.heap.c_allocator.create(NodeDomCoreState) } catch null) {
         s.* = NodeDomCoreState {
             parsed_node_registry: pnr,
             node_children_map: JS_DupValue(ctx, ncm),

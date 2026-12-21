@@ -57,6 +57,7 @@ import {
     brotliCompress,
     brotliDecompress,
 } from "cap:pack";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
     "quickjs.h",
@@ -135,12 +136,13 @@ fn compAppendBuf(buf_ptr: *([*]u8!?), buf_len: *usize, buf_cap: *usize, data: []
         while (next_cap < buf_len.* + data.len) {
             next_cap = next_cap * 2;
         }
-        const new_slice = alloc.alloc(u8, next_cap) catch return false;
+        // Low-level C-backed growable buffer owned by QuickJS opaque CompressionStreamData/DecompressionStreamData.
+        const new_slice = unsafe { alloc.alloc(u8, next_cap) } catch return false;
         if (old_p := buf_ptr.*) {
             if (buf_len.* > 0) {
                 unsafe { @memcpy(new_slice[0..buf_len.*], old_p[0..buf_len.*]); }
             }
-            alloc.free(unsafe { old_p[0..buf_cap.*] });
+            unsafe { alloc.free(old_p[0..buf_cap.*]); }
         }
         buf_ptr.* = new_slice.ptr;
         buf_cap.* = next_cap;
@@ -161,8 +163,8 @@ fn compExtractBufferSource(ctx: *JSContext, chunk: JSValue, out_need_free: *bool
     if (JS_IsArrayBuffer(chunk)) {
         let ab_len: usize = 0;
         if (ab_ptr := JS_GetArrayBuffer(ctx, &ab_len, chunk)) {
-            if (ab_len == 0) return alloc.alloc(u8, 0) catch null;
-            const copy = alloc.alloc(u8, ab_len) catch return null;
+            if (ab_len == 0) return unsafe { alloc.alloc(u8, 0) } catch null;
+            const copy = unsafe { alloc.alloc(u8, ab_len) } catch return null;
             @memcpy(copy, unsafe { ab_ptr[0..ab_len] });
             out_need_free.* = true;
             return copy;
@@ -183,9 +185,9 @@ fn compExtractBufferSource(ctx: *JSContext, chunk: JSValue, out_need_free: *bool
         }
         let full_len: usize = 0;
         if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
-            if (blen == 0) return alloc.alloc(u8, 0) catch null;
+            if (blen == 0) return unsafe { alloc.alloc(u8, 0) } catch null;
             if (off + blen <= full_len) {
-                const copy = alloc.alloc(u8, blen) catch return null;
+                const copy = unsafe { alloc.alloc(u8, blen) } catch return null;
                 @memcpy(copy, unsafe { full_ptr[off .. off + blen] });
                 out_need_free.* = true;
                 return copy;
@@ -217,9 +219,9 @@ fn compExtractBufferSource(ctx: *JSContext, chunk: JSValue, out_need_free: *bool
         if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, buf_prop)) {
             const uoff = if (boff >= 0.0) @as(usize, @intFromFloat(boff)) else @as(usize, 0);
             const ulen = if (blen2 >= 0.0) @as(usize, @intFromFloat(blen2)) else @as(usize, 0);
-            if (ulen == 0) return alloc.alloc(u8, 0) catch null;
+            if (ulen == 0) return unsafe { alloc.alloc(u8, 0) } catch null;
             if (uoff + ulen <= full_len) {
-                const copy = alloc.alloc(u8, ulen) catch return null;
+                const copy = unsafe { alloc.alloc(u8, ulen) } catch return null;
                 @memcpy(copy, unsafe { full_ptr[uoff .. uoff + ulen] });
                 out_need_free.* = true;
                 return copy;
@@ -269,13 +271,14 @@ fn compCreateTransformStream(ctx: *JSContext, transformer: JSValue): JSValue {
             * = NativeZlib.deflateEnd(&data.strm);
             data.strm_init = false;
         }
+        // QuickJS GC finalizer releases opaque CompressionStreamData and its buffer.
         if (p := data.buf) {
-            std.heap.c_allocator.free(unsafe { p[0..data.buf_cap] });
+            unsafe { std.heap.c_allocator.free(p[0..data.buf_cap]); }
             data.buf = null;
         }
         JS_FreeValueRT(rt, data.readable_val);
         JS_FreeValueRT(rt, data.writable_val);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -306,7 +309,7 @@ fn compCreateTransformStream(ctx: *JSContext, transformer: JSValue): JSValue {
     const chunk_opt = compExtractBufferSource(ctx, unsafe { argv[0] }, &need_free);
     if (chunk_opt == null) return jsException();
     const input = chunk_opt.?;
-    defer if (need_free) std.heap.c_allocator.free(input);
+    defer if (need_free) unsafe { std.heap.c_allocator.free(input); }
 
     const ctrl = unsafe { argv[1] };
 
@@ -364,8 +367,7 @@ const COMP_BR_COPY_NBITS: [24]u6 = [
 ];
 
 struct CompBrBitWriter {
-    buf: std.ArrayListUnmanaged(u8);
-    alloc: std.mem.Allocator;
+    buf: OwnedBytes;
     cur_byte: u8;
     bit_pos: u4;
     oom: bool;
@@ -376,7 +378,7 @@ struct CompBrBitWriter {
             _.cur_byte |= (@as(u8, 1) << @as(u3, @intCast(_.bit_pos)));
         }
         if (_.bit_pos == 7) {
-            _.buf.append(_.alloc, _.cur_byte) catch { _.oom = true; return; };
+            _.buf.appendByte(_.cur_byte) catch { _.oom = true; return; };
             _.cur_byte = 0;
             _.bit_pos = 0;
         } else {
@@ -395,7 +397,7 @@ struct CompBrBitWriter {
     fn flush(*_) {
         if (_.oom) return;
         if (_.bit_pos != 0) {
-            _.buf.append(_.alloc, _.cur_byte) catch { _.oom = true; return; };
+            _.buf.appendByte(_.cur_byte) catch { _.oom = true; return; };
             _.cur_byte = 0;
             _.bit_pos = 0;
         }
@@ -531,11 +533,12 @@ fn compBrBuildLengths(alloc: std.mem.Allocator, freqs: []const u32, lengths: []u
         return true;
     }
 
-    let nodes = alloc.alloc(CompBrHuffNode, n * 2) catch return false;
-    defer alloc.free(nodes);
+    // Fixed-size Huffman scratch buffers scoped to this function.
+    let nodes = unsafe { alloc.alloc(CompBrHuffNode, n * 2) } catch return false;
+    defer unsafe { alloc.free(nodes); }
     let node_count: usize = 0;
-    let sym_to_node = alloc.alloc(i16, n) catch return false;
-    defer alloc.free(sym_to_node);
+    let sym_to_node = unsafe { alloc.alloc(i16, n) } catch return false;
+    defer unsafe { alloc.free(sym_to_node); }
 
     i = 0;
     while (i < n) : (i += 1) {
@@ -742,12 +745,12 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     }
 
     const hash_size: usize = 16384;
-    let head = alloc.alloc(i32, hash_size) catch return brotliCompress(alloc, src);
-    defer alloc.free(head);
+    // Fixed-size LZ77 hash table scratch buffer scoped to this function.
+    let head = unsafe { alloc.alloc(i32, hash_size) } catch return brotliCompress(alloc, src);
+    defer unsafe { alloc.free(head); }
     @memset(head, -1);
 
-    let cmds = std.ArrayListUnmanaged(CompBrCmd).empty;
-    defer cmds.deinit(alloc);
+    let cmds = ManagedVec<CompBrCmd>.init(alloc);
 
     let pos: usize = 0;
     let lit_start: usize = 0;
@@ -768,7 +771,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
             {
                 let mlen: usize = 4;
                 while (pos + mlen < src.len && src[p + mlen] == src[pos + mlen]) : (mlen += 1) {}
-                cmds.append(alloc, CompBrCmd{
+                cmds.push(CompBrCmd{
                     lit_start: @as(u32, @intCast(lit_start)),
                     lit_len: @as(u32, @intCast(pos - lit_start)),
                     copy_len: @as(u32, @intCast(mlen)),
@@ -782,7 +785,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         pos += 1;
     }
     if (lit_start < src.len) {
-        cmds.append(alloc, CompBrCmd{
+        cmds.push(CompBrCmd{
             lit_start: @as(u32, @intCast(lit_start)),
             lit_len: @as(u32, @intCast(src.len - lit_start)),
             copy_len: 0,
@@ -791,8 +794,8 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     }
 
     let lit_freq: [256]u32 = [0; 256];
-    let iac_freq = alloc.alloc(u32, 704) catch return brotliCompress(alloc, src);
-    defer alloc.free(iac_freq);
+    let iac_freq = unsafe { alloc.alloc(u32, 704) } catch return brotliCompress(alloc, src);
+    defer unsafe { alloc.free(iac_freq); }
     @memset(iac_freq, 0);
     let dist_freq: [64]u32 = [0; 64];
 
@@ -821,8 +824,8 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     }
 
     let lit_lens: [256]u8 = [0; 256];
-    let iac_lens = alloc.alloc(u8, 704) catch return brotliCompress(alloc, src);
-    defer alloc.free(iac_lens);
+    let iac_lens = unsafe { alloc.alloc(u8, 704) } catch return brotliCompress(alloc, src);
+    defer unsafe { alloc.free(iac_lens); }
     let dist_lens: [64]u8 = [0; 64];
 
     if (!compBrBuildLengths(alloc, lit_freq[0..256], lit_lens[0..256])) return brotliCompress(alloc, src);
@@ -830,8 +833,8 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     if (!compBrBuildLengths(alloc, dist_freq[0..64], dist_lens[0..64])) return brotliCompress(alloc, src);
 
     let lit_codes: [256]u16 = [0; 256];
-    let iac_codes = alloc.alloc(u16, 704) catch return brotliCompress(alloc, src);
-    defer alloc.free(iac_codes);
+    let iac_codes = unsafe { alloc.alloc(u16, 704) } catch return brotliCompress(alloc, src);
+    defer unsafe { alloc.free(iac_codes); }
     let dist_codes: [64]u16 = [0; 64];
 
     compBrBuildCodes(lit_lens[0..256], lit_codes[0..256]);
@@ -843,8 +846,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const dist_single = compBrIsSingleSymbol(dist_lens[0..64]);
 
     let bw = CompBrBitWriter{
-        buf: std.ArrayListUnmanaged(u8).empty,
-        alloc: alloc,
+        buf: OwnedBytes.init(alloc),
         cur_byte: 0,
         bit_pos: 0,
         oom: false,
@@ -925,18 +927,16 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
 
     bw.flush();
     if (bw.oom || bw.buf.items.len >= src.len) {
-        bw.buf.deinit(alloc);
         return brotliCompress(alloc, src);
     }
-    const out = bw.buf.toOwnedSlice(alloc) catch {
-        bw.buf.deinit(alloc);
+    const out = bw.buf.toOwnedSlice() catch {
         return brotliCompress(alloc, src);
     };
     if (check := brotliDecompress(alloc, out) catch null) {
-        alloc.free(check);
+        unsafe { alloc.free(check); }
         return out;
     }
-    alloc.free(out);
+    unsafe { alloc.free(out); }
     return brotliCompress(alloc, src);
 }
 
@@ -964,7 +964,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         const compressed = compBrotliCompressBest(std.heap.c_allocator, src) catch {
             return webidlThrowTypeError(ctx, "Brotli compression failed");
         };
-        defer std.heap.c_allocator.free(compressed);
+        defer unsafe { std.heap.c_allocator.free(compressed); }
         compEnqueueBytes(ctx, ctrl, compressed);
         return jsUndefined();
     }
@@ -1001,7 +1001,8 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const fmt = fmt_opt.?;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(CompressionStreamData) catch return webidlThrowTypeError(ctx, "Out of memory");
+    // QuickJS opaque state object; released in qjs_cs_finalizer.
+    let data = unsafe { alloc.create(CompressionStreamData) } catch return webidlThrowTypeError(ctx, "Out of memory");
     data.* = CompressionStreamData{
         format: fmt,
         strm_init: false,
@@ -1027,7 +1028,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
             @as(i32, @intCast(@sizeOf(z_stream_s))),
         );
         if (ret != Z_OK) {
-            alloc.destroy(data);
+            unsafe { alloc.destroy(data); }
             return webidlThrowTypeError(ctx, "Failed to initialize CompressionStream");
         }
         data.strm_init = true;
@@ -1036,7 +1037,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const obj = JS_NewObjectClass(ctx, g_compression_stream_class_id);
     if (jsIsException(obj)) {
         if (data.strm_init) * = NativeZlib.deflateEnd(&data.strm);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);
@@ -1087,13 +1088,14 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
             * = NativeZlib.inflateEnd(&data.strm);
             data.strm_init = false;
         }
+        // QuickJS GC finalizer releases opaque DecompressionStreamData and its buffer.
         if (p := data.buf) {
-            std.heap.c_allocator.free(unsafe { p[0..data.buf_cap] });
+            unsafe { std.heap.c_allocator.free(p[0..data.buf_cap]); }
             data.buf = null;
         }
         JS_FreeValueRT(rt, data.readable_val);
         JS_FreeValueRT(rt, data.writable_val);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1124,7 +1126,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const chunk_opt = compExtractBufferSource(ctx, unsafe { argv[0] }, &need_free);
     if (chunk_opt == null) return jsException();
     const input = chunk_opt.?;
-    defer if (need_free) std.heap.c_allocator.free(input);
+    defer if (need_free) unsafe { std.heap.c_allocator.free(input); }
 
     const ctrl = unsafe { argv[1] };
 
@@ -1144,13 +1146,13 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         }
         if (src.len > 0) {
             if (decompressed := brotliDecompress(std.heap.c_allocator, src) catch null) {
-                defer std.heap.c_allocator.free(decompressed);
+                defer unsafe { std.heap.c_allocator.free(decompressed); }
                 compEnqueueBytes(ctx, ctrl, decompressed);
                 data.finished = true;
                 let has_trailing = false;
                 if (src.len > 1) {
                     if (prev_dec := brotliDecompress(std.heap.c_allocator, src[0 .. src.len - 1]) catch null) {
-                        std.heap.c_allocator.free(prev_dec);
+                        unsafe { std.heap.c_allocator.free(prev_dec); }
                         has_trailing = true;
                     }
                 }
@@ -1221,7 +1223,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
         const decompressed = brotliDecompress(std.heap.c_allocator, src) catch {
             return webidlThrowTypeError(ctx, "Brotli decompression failed");
         };
-        defer std.heap.c_allocator.free(decompressed);
+        defer unsafe { std.heap.c_allocator.free(decompressed); }
         compEnqueueBytes(ctx, ctrl, decompressed);
         data.finished = true;
         return jsUndefined();
@@ -1265,7 +1267,8 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const fmt = fmt_opt.?;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DecompressionStreamData) catch return webidlThrowTypeError(ctx, "Out of memory");
+    // QuickJS opaque state object; released in qjs_ds_finalizer.
+    let data = unsafe { alloc.create(DecompressionStreamData) } catch return webidlThrowTypeError(ctx, "Out of memory");
     data.* = DecompressionStreamData{
         format: fmt,
         strm_init: false,
@@ -1288,7 +1291,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
             @as(i32, @intCast(@sizeOf(z_stream_s))),
         );
         if (ret != Z_OK) {
-            alloc.destroy(data);
+            unsafe { alloc.destroy(data); }
             return webidlThrowTypeError(ctx, "Failed to initialize DecompressionStream");
         }
         data.strm_init = true;
@@ -1297,7 +1300,7 @@ fn compBrotliCompressBest(alloc: std.mem.Allocator, src: []const u8): []u8 ! any
     const obj = JS_NewObjectClass(ctx, g_decompression_stream_class_id);
     if (jsIsException(obj)) {
         if (data.strm_init) * = NativeZlib.inflateEnd(&data.strm);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, data);

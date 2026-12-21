@@ -220,7 +220,8 @@ pub struct MockFixtures {
             }
             return out_buf[0..total];
         } else {
-            const heap_buf = std.heap.page_allocator.alloc(u8, usize_sz) catch return null;
+            // Fixture exceeds caller stack buffer; transfer heap-allocated slice to caller.
+            const heap_buf = unsafe { std.heap.page_allocator.alloc(u8, usize_sz) } catch return null;
             let total: usize = 0;
             while (total < usize_sz) {
                 const chunk = read(fd, heap_buf.ptr + total, usize_sz - total);
@@ -555,7 +556,7 @@ pub struct MockFixtures {
             if (cookie_jar != null) {
                 const maybe_ck = cookie_jar.?.cookieHeaderForUrl(url, req_ctx, std.heap.page_allocator);
                 if (maybe_ck != null) {
-                    defer std.heap.page_allocator.free(maybe_ck.?);
+                    defer unsafe { std.heap.page_allocator.free(maybe_ck.?); }
                     if (maybe_ck.?.len > 0) {
                         has_jar_ck = true;
                         let esc_ck_buf: [2048]u8 = undefined;
@@ -619,7 +620,7 @@ pub struct MockFixtures {
             if (cookie_jar != null) {
                 const maybe_ck = cookie_jar.?.cookieHeaderForUrl(url, req_ctx, std.heap.page_allocator);
                 if (maybe_ck != null) {
-                    defer std.heap.page_allocator.free(maybe_ck.?);
+                    defer unsafe { std.heap.page_allocator.free(maybe_ck.?); }
                     if (maybe_ck.?.len > 0) {
                         has_jar_ck = true;
                         let esc_ck_buf: [2048]u8 = undefined;
@@ -678,7 +679,7 @@ pub struct MockFixtures {
             if (cookie_jar != null) {
                 const maybe_ck = cookie_jar.?.cookieHeaderForUrl(url, req_ctx, std.heap.page_allocator);
                 if (maybe_ck != null) {
-                    defer std.heap.page_allocator.free(maybe_ck.?);
+                    defer unsafe { std.heap.page_allocator.free(maybe_ck.?); }
                     if (maybe_ck.?.len > 0) {
                         has_jar_ck = true;
                         let esc_ck_buf: [2048]u8 = undefined;
@@ -721,9 +722,10 @@ pub struct MockFixtures {
         // 1.6. /cookies.html
         if (std.mem.indexOf(u8, url, "/cookies.html") != null) {
             if (cookie_jar != null) {
-                const u_dupe = cookie_jar.?.allocator.dupe(u8, url) catch url;
-                const h1_dupe = cookie_jar.?.allocator.dupe(u8, "server_cookie=hello; Path=/; Max-Age=3600") catch "server_cookie=hello; Path=/; Max-Age=3600";
-                const h2_dupe = cookie_jar.?.allocator.dupe(u8, "session_only=keep; Path=/") catch "session_only=keep; Path=/";
+                // Ownership transferred into cookie_jar allocator arena.
+                const u_dupe = unsafe { cookie_jar.?.allocator.dupe(u8, url) } catch url;
+                const h1_dupe = unsafe { cookie_jar.?.allocator.dupe(u8, "server_cookie=hello; Path=/; Max-Age=3600") } catch "server_cookie=hello; Path=/; Max-Age=3600";
+                const h2_dupe = unsafe { cookie_jar.?.allocator.dupe(u8, "session_only=keep; Path=/") } catch "session_only=keep; Path=/";
                 * = cookie_jar.?.setFromHeader(u_dupe, h1_dupe, null);
                 * = cookie_jar.?.setFromHeader(u_dupe, h2_dupe, null);
             }

@@ -5,6 +5,7 @@ import {
     isSafelistMethod,
     isHttpToken,
 } from "../../net/cors.cp";
+import { OwnedBytes } from "cap:col";
 import {
     ReferrerPolicy,
     parseReferrerPolicy,
@@ -151,27 +152,29 @@ pub fn responseGetClassId(): u32 {
 // ---------------------------------------------------------------------------
 
 fn rrAllocCopy(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    if (s.len == 0) {
-        return alloc.alloc(u8, 0) catch return g_empty_u8[0..0];
-    }
-    const out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
-    @memcpy(out, s);
-    return out;
+    let out = OwnedBytes.fromSlice(alloc, s) catch return g_empty_u8[0..0];
+    let empty_bytes: [0]u8 = [];
+    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
+    return owned;
 }
 
 fn rrFreeSlice(alloc: std.mem.Allocator, s: []u8) {
+    // Companion free for slices stored on QuickJS GC opaque RequestData / ResponseData.
     if (s.len > 0) {
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     }
 }
 
 fn rrAllocUpper(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return g_empty_u8[0..0];
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = std.ascii.toUpper(s[i]);
+        out.appendByte(std.ascii.toUpper(s[i])) catch return g_empty_u8[0..0];
     }
-    return out;
+    let empty_bytes: [0]u8 = [];
+    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
+    return owned;
 }
 
 fn rrToStringSlice(ctx: *JSContext, val: JSValue, out_len: *usize): [*]const u8!? {
@@ -473,7 +476,8 @@ fn rrExtractMimeFromHeaders(ctx: *JSContext, headers_obj: JSValue, alloc: std.me
     const s = unsafe { ptr.?[0..len] };
     // Lowercase and strip whitespace per MIME essence/raw type
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
-    let out = alloc.alloc(u8, trimmed.len) catch return rrAllocCopy(alloc, "");
+    let out = OwnedBytes.init(alloc);
+    out.reserve(trimmed.len) catch return rrAllocCopy(alloc, "");
     let in_param_val = false;
     let seen_semi = false;
     let i: usize = 0;
@@ -482,17 +486,19 @@ fn rrExtractMimeFromHeaders(ctx: *JSContext, headers_obj: JSValue, alloc: std.me
         if (ch == ';') {
             seen_semi = true;
             in_param_val = false;
-            out[i] = ch;
+            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
         } else if (seen_semi && !in_param_val && ch == '=') {
             in_param_val = true;
-            out[i] = ch;
+            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
         } else if (in_param_val) {
-            out[i] = ch;
+            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
         } else {
-            out[i] = std.ascii.toLower(ch);
+            out.appendByte(std.ascii.toLower(ch)) catch return rrAllocCopy(alloc, "");
         }
     }
-    return out;
+    let empty_bytes: [0]u8 = [];
+    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
+    return owned;
 }
 
 fn rrGetBaseUrl(ctx: *JSContext): JSValue {
@@ -632,7 +638,7 @@ fn rrResolveRequestReferrer(ctx: *JSContext, raw_ref: JSValue, alloc: std.mem.Al
     if (rrIsArrayBufferOrView(ctx, raw_body)) {
         const alloc = std.heap.c_allocator;
         if (bytes := webidlExtractBytes(ctx, raw_body, alloc)) {
-            defer alloc.free(bytes);
+            defer unsafe { alloc.free(bytes); }
             if (bytes.len > 0) {
                 const u8_val = unsafe { JS_NewUint8ArrayCopy(ctx, bytes.ptr, bytes.len) };
                 const enq = unsafe { JS_GetPropertyStr(ctx, controller, "enqueue") };
@@ -771,7 +777,8 @@ fn rrFinishChunksToPromise(ctx: *JSContext, chunks: JSValue, resolve_fn: JSValue
     }
 
     const alloc = std.heap.c_allocator;
-    const buf = alloc.alloc(u8, total_len) catch {
+    let buf_vec = OwnedBytes.init(alloc);
+    buf_vec.reserve(total_len) catch {
         const u8_empty = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(""), 0) };
         let rargs: [1]JSValue = [u8_empty];
         const r = JS_Call(ctx, resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&rargs[0]) });
@@ -779,7 +786,7 @@ fn rrFinishChunksToPromise(ctx: *JSContext, chunks: JSValue, resolve_fn: JSValue
         JS_FreeValue(ctx, u8_empty);
         return;
     };
-    defer alloc.free(buf);
+    let buf = buf_vec.buf[0..total_len];
 
     let off: usize = 0;
     i = 0;
@@ -1007,7 +1014,7 @@ fn rrReadBodyAsUint8Array(ctx: *JSContext, body: JSValue): JSValue {
     if (rrIsArrayBufferOrView(ctx, body)) {
         const alloc = std.heap.c_allocator;
         if (bytes := webidlExtractBytes(ctx, body, alloc)) {
-            defer alloc.free(bytes);
+            defer unsafe { alloc.free(bytes); }
             const u8_val = unsafe { JS_NewUint8ArrayCopy(ctx, bytes.ptr, bytes.len) };
             return rrMakeResolvedPromise(ctx, u8_val);
         }
@@ -1223,14 +1230,16 @@ fn rrParseFormDataFromBytes(ctx: *JSContext, bytes: []const u8, ct: []const u8):
     }
 
     const alloc = std.heap.c_allocator;
-    let delim = alloc.alloc(u8, boundary.len + 2) catch {
+    let delim_vec = OwnedBytes.init(alloc);
+    delim_vec.appendSlice("--") catch {
         JS_FreeValue(ctx, fd);
         return webidlThrowTypeError(ctx, "Out of memory");
     };
-    defer alloc.free(delim);
-    delim[0] = '-';
-    delim[1] = '-';
-    @memcpy(delim[2..], boundary);
+    delim_vec.appendSlice(boundary) catch {
+        JS_FreeValue(ctx, fd);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    const delim = delim_vec.asSlice();
 
     const first_idx = std.mem.indexOf(u8, bytes, delim);
     if (first_idx == null) {
@@ -1368,60 +1377,60 @@ struct RrFormDataCtOut {
     ct: []u8;
 }
 
-fn rrAppendNormalizedCRLF(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn rrAppendNormalizedCRLF(buf: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\r') {
-            * = buf.appendSlice(alloc, "\r\n") catch {};
+            * = buf.appendSlice("\r\n") catch {};
             if (i + 1 < s.len && s[i + 1] == '\n') {
                 i += 2;
             } else {
                 i += 1;
             }
         } else if (s[i] == '\n') {
-            * = buf.appendSlice(alloc, "\r\n") catch {};
+            * = buf.appendSlice("\r\n") catch {};
             i += 1;
         } else {
-            * = buf.append(alloc, s[i]) catch {};
+            * = buf.appendByte(s[i]) catch {};
             i += 1;
         }
     }
 }
 
-fn rrAppendEscapedFdName(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn rrAppendEscapedFdName(buf: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\r') {
-            * = buf.appendSlice(alloc, "%0D%0A") catch {};
+            * = buf.appendSlice("%0D%0A") catch {};
             if (i + 1 < s.len && s[i + 1] == '\n') {
                 i += 2;
             } else {
                 i += 1;
             }
         } else if (s[i] == '\n') {
-            * = buf.appendSlice(alloc, "%0D%0A") catch {};
+            * = buf.appendSlice("%0D%0A") catch {};
             i += 1;
         } else if (s[i] == '"') {
-            * = buf.appendSlice(alloc, "%22") catch {};
+            * = buf.appendSlice("%22") catch {};
             i += 1;
         } else {
-            * = buf.append(alloc, s[i]) catch {};
+            * = buf.appendByte(s[i]) catch {};
             i += 1;
         }
     }
 }
 
-fn rrAppendEscapedFdFilename(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn rrAppendEscapedFdFilename(buf: *OwnedBytes, s: []const u8) {
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '\r') {
-            * = buf.appendSlice(alloc, "%0D") catch {};
+            * = buf.appendSlice("%0D") catch {};
         } else if (s[i] == '\n') {
-            * = buf.appendSlice(alloc, "%0A") catch {};
+            * = buf.appendSlice("%0A") catch {};
         } else if (s[i] == '"') {
-            * = buf.appendSlice(alloc, "%22") catch {};
+            * = buf.appendSlice("%22") catch {};
         } else {
-            * = buf.append(alloc, s[i]) catch {};
+            * = buf.appendByte(s[i]) catch {};
         }
     }
 }
@@ -1434,8 +1443,7 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
         out_ct.ct = rrAllocCopy(alloc, "");
     }
 
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    defer buf.deinit(alloc);
+    let buf = OwnedBytes.init(alloc);
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -1469,11 +1477,11 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
                 const k_ptr = rrToStringSlice(ctx, k_val, &k_len);
                 const k_str = if (k_ptr != null) unsafe { k_ptr.?[0..k_len] } else "";
 
-                * = buf.appendSlice(alloc, "--") catch {};
-                * = buf.appendSlice(alloc, boundary) catch {};
-                * = buf.appendSlice(alloc, "\r\nContent-Disposition: form-data; name=\"") catch {};
-                rrAppendEscapedFdName(alloc, &buf, k_str);
-                * = buf.appendSlice(alloc, "\"") catch {};
+                * = buf.appendSlice("--") catch {};
+                * = buf.appendSlice(boundary) catch {};
+                * = buf.appendSlice("\r\nContent-Disposition: form-data; name=\"") catch {};
+                rrAppendEscapedFdName(&buf, k_str);
+                * = buf.appendSlice("\"") catch {};
 
                 const is_file = JS_IsFunction(ctx, file_ctor) && JS_IsInstanceOf(ctx, v_val, file_ctor) > 0;
                 const is_blob = !is_file && JS_IsFunction(ctx, blob_ctor) && JS_IsInstanceOf(ctx, v_val, blob_ctor) > 0;
@@ -1489,36 +1497,36 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
                         }
                         JS_FreeValue(ctx, fn_val);
                     }
-                    * = buf.appendSlice(alloc, "; filename=\"") catch {};
-                    rrAppendEscapedFdFilename(alloc, &buf, fname);
-                    * = buf.appendSlice(alloc, "\"\r\nContent-Type: ") catch {};
+                    * = buf.appendSlice("; filename=\"") catch {};
+                    rrAppendEscapedFdFilename(&buf, fname);
+                    * = buf.appendSlice("\"\r\nContent-Type: ") catch {};
                     if (fn_ptr != null) JS_FreeCString(ctx, fn_ptr);
 
                     const btype_val = unsafe { JS_GetPropertyStr(ctx, v_val, "type") };
                     let bt_len: usize = 0;
                     const bt_ptr = rrToStringSlice(ctx, btype_val, &bt_len);
                     const btype = if (bt_ptr != null && bt_len > 0) unsafe { bt_ptr.?[0..bt_len] } else "application/octet-stream";
-                    * = buf.appendSlice(alloc, btype) catch {};
-                    * = buf.appendSlice(alloc, "\r\n\r\n") catch {};
+                    * = buf.appendSlice(btype) catch {};
+                    * = buf.appendSlice("\r\n\r\n") catch {};
                     if (bt_ptr != null) JS_FreeCString(ctx, bt_ptr);
                     JS_FreeValue(ctx, btype_val);
 
                     const bbytes = unsafe { JS_GetPropertyStr(ctx, v_val, "_bytes") };
                     let bb_len: usize = 0;
                     if (bb_ptr := JS_GetUint8Array(ctx, &bb_len, bbytes)) {
-                        if (bb_len > 0) * = buf.appendSlice(alloc, unsafe { bb_ptr[0..bb_len] }) catch {};
+                        if (bb_len > 0) * = buf.appendSlice(unsafe { bb_ptr[0..bb_len] }) catch {};
                     }
                     JS_FreeValue(ctx, bbytes);
-                    * = buf.appendSlice(alloc, "\r\n") catch {};
+                    * = buf.appendSlice("\r\n") catch {};
                 } else {
-                    * = buf.appendSlice(alloc, "\r\n\r\n") catch {};
+                    * = buf.appendSlice("\r\n\r\n") catch {};
                     let v_len: usize = 0;
                     const v_ptr = rrToStringSlice(ctx, v_val, &v_len);
                     if (v_ptr != null) {
-                        rrAppendNormalizedCRLF(alloc, &buf, unsafe { v_ptr.?[0..v_len] });
+                        rrAppendNormalizedCRLF(&buf, unsafe { v_ptr.?[0..v_len] });
                         JS_FreeCString(ctx, v_ptr);
                     }
-                    * = buf.appendSlice(alloc, "\r\n") catch {};
+                    * = buf.appendSlice("\r\n") catch {};
                 }
 
                 if (k_ptr != null) JS_FreeCString(ctx, k_ptr);
@@ -1532,9 +1540,9 @@ fn rrSerializeFormDataBody(ctx: *JSContext, fd: JSValue, out_ct: *RrFormDataCtOu
         }
     }
 
-    * = buf.appendSlice(alloc, "--") catch {};
-    * = buf.appendSlice(alloc, boundary) catch {};
-    * = buf.appendSlice(alloc, "--\r\n") catch {};
+    * = buf.appendSlice("--") catch {};
+    * = buf.appendSlice(boundary) catch {};
+    * = buf.appendSlice("--\r\n") catch {};
     return unsafe { JS_NewUint8ArrayCopy(ctx, buf.items.ptr, buf.items.len) };
 }
 
@@ -1580,7 +1588,8 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
     JS_FreeValueRT(rt, data.body_stream);
     JS_FreeValueRT(rt, data.signal_obj);
     JS_FreeValueRT(rt, data.blob_obj);
-    alloc.destroy(data);
+    // QuickJS GC finalizer owns opaque RequestData.
+    unsafe { alloc.destroy(data); }
 }
 
 @c fn qjs_request_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -2394,9 +2403,13 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
         }
     }
 
-    let data = alloc.create(RequestData) catch {
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    // Opaque RequestData transferred to QuickJS GC finalizer.
+    let data: *RequestData = undefined;
+    unsafe {
+        data = alloc.create(RequestData) catch {
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = RequestData{
         url: resolved_url,
         method: method_slice,
@@ -2611,13 +2624,16 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
     }
 
     const alloc = std.heap.c_allocator;
-    let cloned = alloc.create(RequestData) catch {
-        JS_FreeValue(ctx, cloned_body);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let cloned: *RequestData = undefined;
+    unsafe {
+        cloned = alloc.create(RequestData) catch {
+            JS_FreeValue(ctx, cloned_body);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     const cloned_hdrs = rrNewHeaders(ctx, data.headers_obj, if (std.mem.eql(u8, data.mode, "no-cors")) "request-no-cors" else "request");
     if (jsIsException(cloned_hdrs)) {
-        alloc.destroy(cloned);
+        unsafe { alloc.destroy(cloned); }
         JS_FreeValue(ctx, cloned_body);
         return cloned_hdrs;
     }
@@ -2791,7 +2807,8 @@ fn rrBodyTextStream(ctx: *JSContext, body_val: JSValue, existing_stream: JSValue
     JS_FreeValueRT(rt, data.body_val);
     JS_FreeValueRT(rt, data.body_stream);
     JS_FreeValueRT(rt, data.signal_obj);
-    alloc.destroy(data);
+    // QuickJS GC finalizer owns opaque ResponseData.
+    unsafe { alloc.destroy(data); }
 }
 
 @c fn qjs_response_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -2996,7 +3013,7 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
             }
         } else if (rrIsArrayBufferOrView(ctx, body_arg)) {
             if (bytes := webidlExtractBytes(ctx, body_arg, alloc)) {
-                defer alloc.free(bytes);
+                defer unsafe { alloc.free(bytes); }
                 body_val = unsafe { JS_NewUint8ArrayCopy(ctx, bytes.ptr, bytes.len) };
             }
         } else if (rrIsReadableStreamLike(ctx, body_arg)) {
@@ -3032,9 +3049,13 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
 
     const raw_mime_type = rrExtractMimeFromHeaders(ctx, headers_obj, alloc);
 
-    let data = alloc.create(ResponseData) catch {
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    // Opaque ResponseData transferred to QuickJS GC finalizer.
+    let data: *ResponseData = undefined;
+    unsafe {
+        data = alloc.create(ResponseData) catch {
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = ResponseData{
         status: status,
         status_text: status_text,
@@ -3301,11 +3322,14 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
     }
 
     const alloc = std.heap.c_allocator;
-    let cloned = alloc.create(ResponseData) catch {
-        JS_FreeValue(ctx, cloned_hdrs);
-        JS_FreeValue(ctx, cloned_body);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let cloned: *ResponseData = undefined;
+    unsafe {
+        cloned = alloc.create(ResponseData) catch {
+            JS_FreeValue(ctx, cloned_hdrs);
+            JS_FreeValue(ctx, cloned_body);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     cloned.* = ResponseData{
         status: data.status,
         status_text: rrAllocCopy(alloc, data.status_text),
@@ -3416,9 +3440,10 @@ pub fn rrRequestGetBodyBytes(ctx: *JSContext, req_obj: JSValue, alloc: std.mem.A
         const cstr = JS_ToCStringLen2(ctx, &len, data.body_val, 0);
         if (cstr == null) return null;
         defer JS_FreeCString(ctx, cstr);
-        const out = alloc.alloc(u8, len) catch return null;
-        if (len > 0) @memcpy(out, unsafe { cstr.?[0..len] });
-        return out;
+        let out = OwnedBytes.fromSlice(alloc, unsafe { cstr.?[0..len] }) catch return null;
+        let empty_bytes: [0]u8 = [];
+    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
+    return owned;
     }
     if (bytes := webidlExtractBytes(ctx, data.body_val, alloc)) {
         return bytes;

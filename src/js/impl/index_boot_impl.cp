@@ -9,6 +9,7 @@
 // - Document.prototype enhancements (getElementsBy*, body/head/documentElement, doctype,
 //   firstChild/lastChild/childNodes, compatMode, createElement, createDocumentFragment, createTextNode + nativeTextProto)
 
+import { OwnedBytes } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -118,7 +119,8 @@ fn ibIsNum(v: JSValue): bool {
 }
 
 fn ibAsciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8! {
-    let out = alloc.alloc(u8, s.len)?;
+    // Low-level owned string slice freed by caller (defer alloc.free)
+    let out = unsafe { alloc.alloc(u8, s.len)? };
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
@@ -163,7 +165,8 @@ fn ibToOwnedSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8
     if (ptr == null) return error.JsException;
     defer JS_FreeCString(ctx, ptr);
     const src = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, len)?;
+    // Low-level owned string slice freed by caller (defer alloc.free)
+    const out = unsafe { alloc.alloc(u8, len)? };
     if (len > 0) {
         @memcpy(out, src);
     }
@@ -703,7 +706,7 @@ fn ibInstallNativeCtors(ctx: *JSContext, global: JSValue, gt: JSValue, win: JSVa
             const alloc = std.heap.c_allocator;
             const sl = ibToOwnedSlice(ctx, alloc, v) catch return jsException();
             s = jsNewString(ctx, sl);
-            alloc.free(sl);
+            unsafe { alloc.free(sl); }
         }
         unsafe {
             * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, s));
@@ -740,7 +743,7 @@ fn ibInstallNativeCtors(ctx: *JSContext, global: JSValue, gt: JSValue, win: JSVa
             const alloc = std.heap.c_allocator;
             const sl = ibToOwnedSlice(ctx, alloc, v) catch return jsException();
             s = jsNewString(ctx, sl);
-            alloc.free(sl);
+            unsafe { alloc.free(sl); }
         }
         unsafe {
             * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, s));
@@ -810,7 +813,7 @@ fn ibInstallNativeCtors(ctx: *JSContext, global: JSValue, gt: JSValue, win: JSVa
             const alloc = std.heap.c_allocator;
             const sl = ibToOwnedSlice(ctx, alloc, v) catch return jsException();
             s = jsNewString(ctx, sl);
-            alloc.free(sl);
+            unsafe { alloc.free(sl); }
         }
         unsafe { * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, s)); }
         if (!has_orig_set) {
@@ -848,7 +851,7 @@ fn ibInstallNativeCtors(ctx: *JSContext, global: JSValue, gt: JSValue, win: JSVa
             const alloc = std.heap.c_allocator;
             const sl = ibToOwnedSlice(ctx, alloc, v) catch return jsException();
             s = jsNewString(ctx, sl);
-            alloc.free(sl);
+            unsafe { alloc.free(sl); }
         }
         unsafe { * = JS_SetPropertyStr(ctx, this_val, "_data", s); }
     }
@@ -865,11 +868,11 @@ fn ibGetLowerTag(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8! 
     }
     if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
         JS_FreeValue(ctx, tag_val);
-        return alloc.alloc(u8, 0);
+        return unsafe { alloc.alloc(u8, 0) };
     }
     defer JS_FreeValue(ctx, tag_val);
     const raw = ibToOwnedSlice(ctx, alloc, tag_val)?;
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     return ibAsciiLowerAlloc(alloc, raw);
 }
 
@@ -892,7 +895,7 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
     }
     const alloc = std.heap.c_allocator;
     const tag = ibGetLowerTag(ctx, alloc, src) catch return JS_DupValue(ctx, dst);
-    defer alloc.free(tag);
+    defer unsafe { alloc.free(tag); }
 
     if (std.mem.eql(u8, tag, "input")) {
         const vd = JS_GetPropertyStr(ctx, src, "_valueDirty");
@@ -1105,7 +1108,7 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     if (!ibIsObj(node) || ibGetNodeType(ctx, node) != 1) return;
     const alloc = std.heap.c_allocator;
     const ln = ibGetLowerTag(ctx, alloc, node) catch return;
-    defer alloc.free(ln);
+    defer unsafe { alloc.free(ln); }
     const ln_val = jsNewString(ctx, ln);
     defer JS_FreeValue(ctx, ln_val);
 
@@ -1179,7 +1182,7 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
             if (ns_str.len > 0 && !std.mem.eql(u8, ns_str, IB_HTML_NS)) {
                 is_non_html_ns = true;
             }
-            alloc.free(ns_str);
+            unsafe { alloc.free(ns_str); }
         }
     }
     if (!is_xml_or_null_ns) {
@@ -1193,7 +1196,7 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     if (ibIsStr(pfx_val)) {
         if (pfx_str := ibToOwnedSlice(ctx, std.heap.c_allocator, pfx_val) catch null) {
             if (pfx_str.len > 0) has_prefix = true;
-            std.heap.c_allocator.free(pfx_str);
+            unsafe { std.heap.c_allocator.free(pfx_str); }
         }
     }
     JS_FreeValue(ctx, pfx_val);
@@ -1311,16 +1314,17 @@ fn ibLastIndexOfSubstr(hay: []const u8, needle: []const u8): usize? {
     return null;
 }
 
-fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), val: []const u8)! {
+fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const u8)! {
+    * = alloc;
     let i: usize = 0;
     while (i < val.len) : (i += 1) {
         const ch = val[i];
         if (ch == '&') {
-            out.appendSlice(alloc, "&amp;")?;
+            out.appendSlice("&amp;")?;
         } else if (ch == '"') {
-            out.appendSlice(alloc, "&quot;")?;
+            out.appendSlice("&quot;")?;
         } else {
-            out.append(alloc, ch)?;
+            out.appendByte(ch)?;
         }
     }
 }
@@ -1339,7 +1343,7 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
         JS_FreeValue(ctx, raw_val);
         return jsException();
     };
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
 
     let ns_val = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
     if (jsIsUndefined(ns_val)) {
@@ -1354,12 +1358,12 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
         if (ns_s := ibToOwnedSlice(ctx, alloc, ns_val) catch null) {
             is_svg = std.mem.eql(u8, ns_s, IB_SVG_NS);
             is_html = ns_s.len == 0 || std.mem.eql(u8, ns_s, IB_HTML_NS);
-            alloc.free(ns_s);
+            unsafe { alloc.free(ns_s); }
         }
     }
 
     const tag = ibGetLowerTag(ctx, alloc, this_val) catch return raw_val;
-    defer alloc.free(tag);
+    defer unsafe { alloc.free(tag); }
 
     if (is_svg) {
         const attrs = JS_GetPropertyStr(ctx, this_val, "_attrs");
@@ -1387,12 +1391,11 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
                 const tn_slice = if (jsToBool(ctx, tn_val)) (ibToOwnedSlice(ctx, alloc, tn_val) catch null) else null;
                 JS_FreeValue(ctx, tn_val);
                 const tname = tn_slice orelse tag;
-                defer if (tn_slice != null) alloc.free(tn_slice.?);
+                defer if (tn_slice != null) unsafe { alloc.free(tn_slice.?); }
 
-                let out: std.ArrayListUnmanaged(u8) = .empty;
-                defer out.deinit(alloc);
-                out.append(alloc, '<') catch return raw_val;
-                out.appendSlice(alloc, tname) catch return raw_val;
+                let out = OwnedBytes.init(alloc);
+                out.appendByte('<') catch return raw_val;
+                out.appendSlice(tname) catch return raw_val;
                 let ai: i32 = 0;
                 while (ai < alen) : (ai += 1) {
                     const a = JS_GetPropertyUint32(ctx, attr_list, @as(u32, ai));
@@ -1402,23 +1405,23 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
                             if (an_s := ibToOwnedSlice(ctx, alloc, an) catch null) {
                                 const av = JS_GetPropertyStr(ctx, a, "value");
                                 const av_s = if (jsIsNull(av) || jsIsUndefined(av)) null else (ibToOwnedSlice(ctx, alloc, av) catch null);
-                                out.append(alloc, ' ') catch {};
-                                out.appendSlice(alloc, an_s) catch {};
-                                out.appendSlice(alloc, "=\"") catch {};
+                                out.appendByte(' ') catch {};
+                                out.appendSlice(an_s) catch {};
+                                out.appendSlice("=\"") catch {};
                                 if (av_s != null) {
                                     ibAppendEscapedAttr(alloc, &out, av_s.?) catch {};
-                                    alloc.free(av_s.?);
+                                    unsafe { alloc.free(av_s.?); }
                                 }
-                                out.append(alloc, '"') catch {};
+                                out.appendByte('"') catch {};
                                 JS_FreeValue(ctx, av);
-                                alloc.free(an_s);
+                                unsafe { alloc.free(an_s); }
                             }
                         }
                         JS_FreeValue(ctx, an);
                     }
                     JS_FreeValue(ctx, a);
                 }
-                out.append(alloc, '>') catch return raw_val;
+                out.appendByte('>') catch return raw_val;
                 if (cidx := close_idx) {
                     if (cidx > gt) {
                         const kids = JS_GetPropertyStr(ctx, this_val, "_children");
@@ -1428,24 +1431,24 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
                             const ih = JS_GetPropertyStr(ctx, this_val, "innerHTML");
                             if (jsToBool(ctx, ih)) {
                                 if (ih_s := ibToOwnedSlice(ctx, alloc, ih) catch null) {
-                                    out.appendSlice(alloc, ih_s) catch {};
-                                    alloc.free(ih_s);
+                                    out.appendSlice(ih_s) catch {};
+                                    unsafe { alloc.free(ih_s); }
                                 }
                             }
                             JS_FreeValue(ctx, ih);
                         } else {
-                            out.appendSlice(alloc, raw[gt + 1 .. cidx]) catch {};
+                            out.appendSlice(raw[gt + 1 .. cidx]) catch {};
                         }
-                        out.appendSlice(alloc, "</") catch {};
-                        out.appendSlice(alloc, tname) catch {};
-                        out.append(alloc, '>') catch {};
+                        out.appendSlice("</") catch {};
+                        out.appendSlice(tname) catch {};
+                        out.appendByte('>') catch {};
                         JS_FreeValue(ctx, raw_val);
-                        return jsNewString(ctx, out.items);
+                        return jsNewString(ctx, out.asSlice());
                     }
                 }
-                out.appendSlice(alloc, raw[gt + 1 .. raw.len]) catch return raw_val;
+                out.appendSlice(raw[gt + 1 .. raw.len]) catch return raw_val;
                 JS_FreeValue(ctx, raw_val);
-                return jsNewString(ctx, out.items);
+                return jsNewString(ctx, out.asSlice());
             }
         }
     }
@@ -1474,18 +1477,17 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
                 if (cidx > gt) {
                     const ih = JS_GetPropertyStr(ctx, this_val, "innerHTML");
                     defer JS_FreeValue(ctx, ih);
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
-                    defer out.deinit(alloc);
-                    out.appendSlice(alloc, raw[0 .. gt + 1]) catch return raw_val;
+                    let out = OwnedBytes.init(alloc);
+                    out.appendSlice(raw[0 .. gt + 1]) catch return raw_val;
                     if (jsToBool(ctx, ih)) {
                         if (ih_s := ibToOwnedSlice(ctx, alloc, ih) catch null) {
-                            out.appendSlice(alloc, ih_s) catch {};
-                            alloc.free(ih_s);
+                            out.appendSlice(ih_s) catch {};
+                            unsafe { alloc.free(ih_s); }
                         }
                     }
-                    out.appendSlice(alloc, raw[cidx .. raw.len]) catch return raw_val;
+                    out.appendSlice(raw[cidx .. raw.len]) catch return raw_val;
                     JS_FreeValue(ctx, raw_val);
-                    return jsNewString(ctx, out.items);
+                    return jsNewString(ctx, out.asSlice());
                 }
             }
         }
@@ -1522,11 +1524,11 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
                 owned_ptag = pt;
                 ctx_tag_str = pt;
             } else {
-                alloc.free(pt);
+                unsafe { alloc.free(pt); }
             }
         }
     }
-    defer if (owned_ptag.len > 0) alloc.free(owned_ptag);
+    defer if (owned_ptag.len > 0) unsafe { alloc.free(owned_ptag); }
 
     const ctx_tag_val = jsNewString(ctx, ctx_tag_str);
     defer JS_FreeValue(ctx, ctx_tag_val);
@@ -1554,7 +1556,7 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
     } else {
         const s = ibToOwnedSlice(ctx, alloc, val) catch return jsException();
         unsafe { * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, s)); }
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     }
 
     const cdf = JS_GetPropertyStr(ctx, doc, "createDocumentFragment");
@@ -1675,9 +1677,9 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8
 
     const alloc = std.heap.c_allocator;
     const raw = ibToOwnedSlice(ctx, alloc, ibGetArg(argc, argv, 0)) catch return jsException();
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     const t = ibAsciiLowerAlloc(alloc, raw) catch return jsException();
-    defer alloc.free(t);
+    defer unsafe { alloc.free(t); }
 
     if (std.mem.eql(u8, t, "webgl") || std.mem.eql(u8, t, "webgl2") || std.mem.eql(u8, t, "experimental-webgl")) {
         return jsNull();
@@ -1758,7 +1760,7 @@ fn ibHasComplexPseudoOrNonAscii(sel: []const u8): bool {
             const alloc = std.heap.c_allocator;
             if (sel_s := ibToOwnedSlice(ctx, alloc, sel) catch null) {
                 const complex = ibHasComplexPseudoOrNonAscii(sel_s);
-                alloc.free(sel_s);
+                unsafe { alloc.free(sel_s); }
                 if (!complex) {
                     let o_args: [1]JSValue = [sel];
                     return JS_Call(ctx, orig_qs, this_val, 1, &o_args);
@@ -1875,7 +1877,7 @@ fn ibGetCanvasDim(ctx: *JSContext, el: JSValue, prop: [*:0]const u8, fallback: f
     }
     const alloc = std.heap.c_allocator;
     const du_slice = ibToOwnedSlice(ctx, alloc, data_url) catch return jsException();
-    defer alloc.free(du_slice);
+    defer unsafe { alloc.free(du_slice); }
     if (std.mem.eql(u8, du_slice, "data:,")) {
         let c_args: [1]JSValue = [jsNull()];
         return JS_Call(ctx, cb, jsUndefined(), 1, &c_args);
@@ -1900,7 +1902,7 @@ fn ibGetCanvasDim(ctx: *JSContext, el: JSValue, prop: [*:0]const u8, fallback: f
     defer JS_FreeValue(ctx, bin_val);
 
     const bin_s = ibToOwnedSlice(ctx, alloc, bin_val) catch return jsException();
-    defer alloc.free(bin_s);
+    defer unsafe { alloc.free(bin_s); }
     const u8_arr = JS_NewUint8ArrayCopy(ctx, bin_s.ptr, bin_s.len);
     defer JS_FreeValue(ctx, u8_arr);
 
@@ -2829,8 +2831,8 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
     let lower_tag_buf: [64]u8 = [0; 64];
     let exact_tag_heap: []u8 = ib_empty_u8[0..0];
     let lower_tag_heap: []u8 = ib_empty_u8[0..0];
-    defer if (exact_tag_heap.len > 0) alloc.free(exact_tag_heap);
-    defer if (lower_tag_heap.len > 0) alloc.free(lower_tag_heap);
+    defer if (exact_tag_heap.len > 0) unsafe { alloc.free(exact_tag_heap); }
+    defer if (lower_tag_heap.len > 0) unsafe { alloc.free(lower_tag_heap); }
     let exact_tag: []const u8 = "";
     let tag: []const u8 = "";
     if (jsToBool(ctx, raw_tag_val)) {
@@ -2843,7 +2845,7 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
                 exact_tag = exact_tag_buf[0..t_len];
                 tag = ibAsciiLowerBuf(exact_tag, lower_tag_buf[0..t_len]);
             } else {
-                exact_tag_heap = alloc.dupe(u8, t_slice) catch {
+                exact_tag_heap = unsafe { alloc.dupe(u8, t_slice) } catch {
                     JS_FreeCString(ctx, t_ptr);
                     return JS_DupValue(ctx, el);
                 };
@@ -2862,7 +2864,7 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
     defer JS_FreeValue(ctx, ns_val);
     let ns_buf: [64]u8 = [0; 64];
     let ns_heap: []u8 = ib_empty_u8[0..0];
-    defer if (ns_heap.len > 0) alloc.free(ns_heap);
+    defer if (ns_heap.len > 0) unsafe { alloc.free(ns_heap); }
     let ns_s: []const u8 = "";
     if (ibIsStr(ns_val)) {
         let n_len: usize = 0;
@@ -2873,7 +2875,7 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
                 std.mem.copyForwards(u8, ns_buf[0..n_len], n_slice);
                 ns_s = ns_buf[0..n_len];
             } else {
-                ns_heap = alloc.dupe(u8, n_slice) catch {
+                ns_heap = unsafe { alloc.dupe(u8, n_slice) } catch {
                     JS_FreeCString(ctx, n_ptr);
                     return JS_DupValue(ctx, el);
                 };
@@ -3022,7 +3024,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         // Call findInSubtree with a JS predicate
         const alloc = std.heap.c_allocator;
         const tn_s = ibToOwnedSlice(ctx, alloc, target_name) catch "";
-        defer if (tn_s.len > 0) alloc.free(tn_s);
+        defer if (tn_s.len > 0) unsafe { alloc.free(tn_s); }
         let p_data: [1]JSValue = [target_name];
         const pred = JS_NewCFunctionData2(ctx, qjs_ib_name_pred, "pred", 1, 0, 1, &p_data);
         defer JS_FreeValue(ctx, pred);
@@ -3071,9 +3073,9 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     if (!ibIsStr(attr_val)) return jsBool(false);
     const alloc = std.heap.c_allocator;
     const a_s = ibToOwnedSlice(ctx, alloc, attr_val) catch return jsBool(false);
-    defer alloc.free(a_s);
+    defer unsafe { alloc.free(a_s); }
     const t_s = ibToOwnedSlice(ctx, alloc, target_name) catch return jsBool(false);
-    defer alloc.free(t_s);
+    defer unsafe { alloc.free(t_s); }
     return jsBool(std.mem.eql(u8, a_s, t_s));
 }
 
@@ -3082,7 +3084,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     const alloc = std.heap.c_allocator;
     const tn = ibToOwnedSlice(ctx, alloc, unsafe { argv[0] }) catch return jsException();
     const tn_val = jsNewString(ctx, tn);
-    alloc.free(tn);
+    unsafe { alloc.free(tn); }
     defer JS_FreeValue(ctx, tn_val);
 
     let l_data: [2]JSValue = [this_val, tn_val];
@@ -3166,7 +3168,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
                     if (tn := ibGetLowerTag(ctx, alloc, k) catch null) {
                         const matched = (magic == 1 && std.mem.eql(u8, tn, "head")) ||
                             (magic == 0 && (std.mem.eql(u8, tn, "body") || std.mem.eql(u8, tn, "frameset")));
-                        alloc.free(tn);
+                        unsafe { alloc.free(tn); }
                         if (matched) {
                             if (JS_IsFunction(ctx, up_fn)) {
                                 let u_args: [1]JSValue = [k];
@@ -3214,7 +3216,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     }
     const alloc = std.heap.c_allocator;
     const tag = ibGetLowerTag(ctx, alloc, val) catch return jsException();
-    defer alloc.free(tag);
+    defer unsafe { alloc.free(tag); }
     if (!std.mem.eql(u8, tag, "body") && !std.mem.eql(u8, tag, "frameset")) {
         return ibThrowDomEx(ctx, "Failed to set the 'body' property on 'Document': The new body element is of an invalid type.", "HierarchyRequestError");
     }
@@ -3529,7 +3531,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         if (jsToBool(ctx, ct)) {
             if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
                 const is_html = ibAsciiEqlIgnoreCase(ct_s, "text/html");
-                alloc.free(ct_s);
+                unsafe { alloc.free(ct_s); }
                 if (!is_html) {
                     JS_FreeValue(ctx, ct);
                     return jsNewString(ctx, "CSS1Compat");
@@ -3564,7 +3566,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
                     ibEndsWithIgnoreCase(path, ".xht") ||
                     ibEndsWithIgnoreCase(path, ".xml") ||
                     ibEndsWithIgnoreCase(path, ".svg");
-                alloc.free(u_s);
+                unsafe { alloc.free(u_s); }
                 if (is_xml_ext) {
                     JS_FreeValue(ctx, url);
                     return jsNewString(ctx, "CSS1Compat");
@@ -3606,13 +3608,13 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         if (!is_html_doc) {
             if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
                 is_html_doc = std.mem.eql(u8, ct_s, "text/html");
-                alloc.free(ct_s);
+                unsafe { alloc.free(ct_s); }
             }
         }
         JS_FreeValue(ctx, ct);
 
         const raw_tag = ibToOwnedSlice(ctx, alloc, tag_name) catch "";
-        defer if (raw_tag.len > 0) alloc.free(raw_tag);
+        defer if (raw_tag.len > 0) unsafe { alloc.free(raw_tag); }
 
         if (is_html_doc) {
             unsafe {
@@ -3620,7 +3622,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
                 * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", jsNewString(ctx, IB_HTML_NS), IB_PROP_C_W);
             }
             const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch "";
-            defer if (lower_tag.len > 0) alloc.free(lower_tag);
+            defer if (lower_tag.len > 0) unsafe { alloc.free(lower_tag); }
             unsafe {
                 * = JS_DefinePropertyValueStr(ctx, el, "_qname", jsNewString(ctx, lower_tag), IB_PROP_C_W);
                 * = JS_DefinePropertyValueStr(ctx, el, "_localNameOverride", jsNewString(ctx, lower_tag), IB_PROP_C_W);
@@ -3772,7 +3774,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     const options = ibGetArg(argc, argv, 1);
     const alloc = std.heap.c_allocator;
     const raw_tag = ibToOwnedSlice(ctx, alloc, tag_name) catch return jsException();
-    defer alloc.free(raw_tag);
+    defer unsafe { alloc.free(raw_tag); }
 
     let is_html_doc = false;
     let is_xhtml_doc = false;
@@ -3789,7 +3791,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
             is_html_doc = std.mem.eql(u8, ct_s, "text/html");
             is_xhtml_doc = std.mem.eql(u8, ct_s, "application/xhtml+xml");
-            alloc.free(ct_s);
+            unsafe { alloc.free(ct_s); }
         }
         JS_FreeValue(ctx, ct);
     }
@@ -3804,12 +3806,11 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     JS_FreeValue(ctx, ih_v);
 
     if (!ibIsValidElementLocalName(raw_tag)) {
-        let msg: std.ArrayListUnmanaged(u8) = .empty;
-        defer msg.deinit(alloc);
-        msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
-        msg.appendSlice(alloc, raw_tag) catch {};
-        msg.appendSlice(alloc, "') is not a valid name.") catch {};
-        return ibThrowDomExForDoc(ctx, this_val, msg.items, "InvalidCharacterError");
+        let msg = OwnedBytes.init(alloc);
+        msg.appendSlice("Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
+        msg.appendSlice(raw_tag) catch {};
+        msg.appendSlice("') is not a valid name.") catch {};
+        return ibThrowDomExForDoc(ctx, this_val, msg.asSlice(), "InvalidCharacterError");
     }
 
     let c_args: [1]JSValue = [tag_name];
@@ -3827,7 +3828,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     }
 
     const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch return jsException();
-    defer alloc.free(lower_tag);
+    defer unsafe { alloc.free(lower_tag); }
 
     let is_xml_non_html_ns = false;
     if (ibIsObj(el)) {
@@ -3845,7 +3846,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             if (!use_html_ns && ibIsStr(cens)) {
                 if (cs := ibToOwnedSlice(ctx, alloc, cens) catch null) {
                     use_html_ns = std.mem.eql(u8, cs, IB_HTML_NS);
-                    alloc.free(cs);
+                    unsafe { alloc.free(cs); }
                 }
             }
             JS_FreeValue(ctx, cens);
@@ -3869,7 +3870,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 if (os := ibToOwnedSlice(ctx, alloc, ov) catch null) {
                     JS_FreeValue(ctx, is_opt);
                     is_opt = jsNewString(ctx, os);
-                    alloc.free(os);
+                    unsafe { alloc.free(os); }
                 }
             }
             JS_FreeValue(ctx, ov);
@@ -3901,7 +3902,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                                 JS_FreeValue(ctx, def);
                                 def = JS_DupValue(ctx, ed);
                             }
-                            alloc.free(es);
+                            unsafe { alloc.free(es); }
                         }
                     }
                     JS_FreeValue(ctx, ext_v);
@@ -3999,15 +4000,14 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     const tag_name = ibGetArg(argc, argv, 0);
     const alloc = std.heap.c_allocator;
     const raw_tag = ibToOwnedSlice(ctx, alloc, tag_name) catch return jsException();
-    defer alloc.free(raw_tag);
+    defer unsafe { alloc.free(raw_tag); }
 
     if (!ibIsValidElementLocalName(raw_tag)) {
-        let msg: std.ArrayListUnmanaged(u8) = .empty;
-        defer msg.deinit(alloc);
-        msg.appendSlice(alloc, "Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
-        msg.appendSlice(alloc, raw_tag) catch {};
-        msg.appendSlice(alloc, "') is not a valid name.") catch {};
-        return ibThrowDomExForDoc(ctx, this_val, msg.items, "InvalidCharacterError");
+        let msg = OwnedBytes.init(alloc);
+        msg.appendSlice("Failed to execute 'createElement' on 'Document': The tag name provided ('") catch {};
+        msg.appendSlice(raw_tag) catch {};
+        msg.appendSlice("') is not a valid name.") catch {};
+        return ibThrowDomExForDoc(ctx, this_val, msg.asSlice(), "InvalidCharacterError");
     }
 
     let c_args: [1]JSValue = [tag_name];
@@ -4020,13 +4020,13 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     if (ct_s := ibToOwnedSlice(ctx, alloc, ct) catch null) {
         is_html_doc = std.mem.eql(u8, ct_s, "text/html");
         is_xhtml_doc = std.mem.eql(u8, ct_s, "application/xhtml+xml");
-        alloc.free(ct_s);
+        unsafe { alloc.free(ct_s); }
     }
     JS_FreeValue(ctx, ct);
 
     if (is_html_doc) {
         const lower_tag = ibAsciiLowerAlloc(alloc, raw_tag) catch return jsException();
-        defer alloc.free(lower_tag);
+        defer unsafe { alloc.free(lower_tag); }
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, el, "localName", jsNewString(ctx, lower_tag), JS_PROP_C_W_E);
             * = JS_DefinePropertyValueStr(ctx, el, "prefix", jsNull(), JS_PROP_C_W_E);
@@ -4094,7 +4094,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     const alloc = std.heap.c_allocator;
     const s = ibToOwnedSlice(ctx, alloc, unsafe { argv[0] }) catch return jsException();
     const str_val = jsNewString(ctx, s);
-    alloc.free(s);
+    unsafe { alloc.free(s); }
     defer JS_FreeValue(ctx, str_val);
 
     const gt = JS_GetGlobalObject(ctx);
@@ -4162,7 +4162,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             const alloc = std.heap.c_allocator;
             const s = ibToOwnedSlice(ctx, alloc, v) catch return jsException();
             unsafe { * = JS_SetPropertyStr(ctx, this_val, "data", jsNewString(ctx, s)); }
-            alloc.free(s);
+            unsafe { alloc.free(s); }
         }
     }
     return jsUndefined();

@@ -6,6 +6,7 @@
 // subpixel snapping, and incremental scroll projection for CapSurf.
 
 import * as stylo from "cap:css/stylo";
+import { ManagedVec } from "cap:col";
 import {
     MoliLayoutTree,
     LayoutBoxNode,
@@ -1791,8 +1792,8 @@ pub fn computeBoxOverflowBounds(
 /// Enables fast bottom-up scroll-size and overflowing-axes queries across all boxes.
 pub struct OverflowProjection {
     allocator: std.mem.Allocator;
-    bounds: std.ArrayListUnmanaged(BoxOverflowBounds) = std.ArrayListUnmanaged(BoxOverflowBounds).empty;
-    scrollports: std.ArrayListUnmanaged(LayoutRect) = std.ArrayListUnmanaged(LayoutRect).empty;
+    bounds: ManagedVec<BoxOverflowBounds>;
+    scrollports: ManagedVec<LayoutRect>;
 
     /// Builds overflow bounds for every box in `tree`.
     static fn build(
@@ -1804,18 +1805,17 @@ pub struct OverflowProjection {
         const count = tree.boxes.items.len;
         let proj = OverflowProjection{
             allocator: allocator,
-            bounds: std.ArrayListUnmanaged(BoxOverflowBounds).empty,
-            scrollports: std.ArrayListUnmanaged(LayoutRect).empty,
+            bounds: ManagedVec<BoxOverflowBounds>.init(allocator),
+            scrollports: ManagedVec<LayoutRect>.init(allocator),
         };
-        errdefer proj.deinit();
 
-        proj.bounds.resize(allocator, count)?;
-        proj.scrollports.resize(allocator, count)?;
+        proj.bounds.reserve(count)?;
+        proj.scrollports.reserve(count)?;
 
         let i: usize = 0;
         while (i < count) : (i += 1) {
-            proj.bounds.items[i] = BoxOverflowBounds.zero();
-            proj.scrollports.items[i] = LayoutRect.zero();
+            proj.bounds.appendAssumeCapacity(BoxOverflowBounds.zero());
+            proj.scrollports.appendAssumeCapacity(LayoutRect.zero());
         }
 
         let bid: usize = 1;
@@ -1839,8 +1839,8 @@ pub struct OverflowProjection {
     }
 
     fn deinit(*_) {
-        _.bounds.deinit(_.allocator);
-        _.scrollports.deinit(_.allocator);
+        _.bounds.deinit();
+        _.scrollports.deinit();
     }
 
     /// Computes CSSOM `scrollWidth` / `scrollHeight` for `box_id` (`overflow.rs::scroll_size`).
@@ -2324,25 +2324,41 @@ pub struct ProjectedBoxGeometry {
 /// scrollbar reservations, and paint view metadata.
 pub struct ProjectionResult {
     allocator: std.mem.Allocator;
-    boxes: std.ArrayListUnmanaged(ProjectedBoxGeometry) = std.ArrayListUnmanaged(ProjectedBoxGeometry).empty;
-    paint_spaces: std.ArrayListUnmanaged(PaintSpace) = std.ArrayListUnmanaged(PaintSpace).empty;
-    clip_chain: std.ArrayListUnmanaged(LayoutClipNode) = std.ArrayListUnmanaged(LayoutClipNode).empty;
-    overflow_bounds: std.ArrayListUnmanaged(BoxOverflowBounds) = std.ArrayListUnmanaged(BoxOverflowBounds).empty;
-    scrollbar_reservations: std.ArrayListUnmanaged(ScrollbarReservation) = std.ArrayListUnmanaged(ScrollbarReservation).empty;
-    scrollbar_controls: std.ArrayListUnmanaged(LayoutScrollbarControls) = std.ArrayListUnmanaged(LayoutScrollbarControls).empty;
-    metadata: std.ArrayListUnmanaged(BoxPaintMetadata) = std.ArrayListUnmanaged(BoxPaintMetadata).empty;
+    boxes: ManagedVec<ProjectedBoxGeometry>;
+    paint_spaces: ManagedVec<PaintSpace>;
+    clip_chain: ManagedVec<LayoutClipNode>;
+    overflow_bounds: ManagedVec<BoxOverflowBounds>;
+    scrollbar_reservations: ManagedVec<ScrollbarReservation>;
+    scrollbar_controls: ManagedVec<LayoutScrollbarControls>;
+    metadata: ManagedVec<BoxPaintMetadata>;
     viewport: LayoutRect = LayoutRect{},
     scroll_x: f32 = 0.0,
     scroll_y: f32 = 0.0,
 
+    static fn empty(allocator: std.mem.Allocator, viewport: LayoutRect): ProjectionResult {
+        return ProjectionResult{
+            allocator: allocator,
+            boxes: ManagedVec<ProjectedBoxGeometry>.init(allocator),
+            paint_spaces: ManagedVec<PaintSpace>.init(allocator),
+            clip_chain: ManagedVec<LayoutClipNode>.init(allocator),
+            overflow_bounds: ManagedVec<BoxOverflowBounds>.init(allocator),
+            scrollbar_reservations: ManagedVec<ScrollbarReservation>.init(allocator),
+            scrollbar_controls: ManagedVec<LayoutScrollbarControls>.init(allocator),
+            metadata: ManagedVec<BoxPaintMetadata>.init(allocator),
+            viewport: viewport,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+        };
+    }
+
     fn deinit(*_) {
-        _.boxes.deinit(_.allocator);
-        _.paint_spaces.deinit(_.allocator);
-        _.clip_chain.deinit(_.allocator);
-        _.overflow_bounds.deinit(_.allocator);
-        _.scrollbar_reservations.deinit(_.allocator);
-        _.scrollbar_controls.deinit(_.allocator);
-        _.metadata.deinit(_.allocator);
+        _.boxes.deinit();
+        _.paint_spaces.deinit();
+        _.clip_chain.deinit();
+        _.overflow_bounds.deinit();
+        _.scrollbar_reservations.deinit();
+        _.scrollbar_controls.deinit();
+        _.metadata.deinit();
     }
 
     /// Returns the projected geometry for `box_id`, or `null` if out of range.
@@ -2698,7 +2714,7 @@ fn pj_walkProjectBox(
             is_rtl,
         );
         sb_ctrl_idx = @intCast(result.scrollbar_controls.items.len);
-        result.scrollbar_controls.append(result.allocator, ctrls)?;
+        result.scrollbar_controls.push(ctrls)?;
         has_sb_ctrl = true;
     }
 
@@ -2759,7 +2775,7 @@ fn pj_walkProjectBox(
         child_clip = next_clip;
 
         const clip_idx: u32 = @intCast(result.clip_chain.items.len);
-        result.clip_chain.append(result.allocator, LayoutClipNode{
+        result.clip_chain.push(LayoutClipNode{
             parent_clip_index: cur_parent_clip_idx,
             has_parent: cur_has_parent_clip,
             box_id: box_id,
@@ -2901,34 +2917,33 @@ pub fn projectLayoutTree(
 
     let result = ProjectionResult{
         allocator: allocator,
-        boxes: std.ArrayListUnmanaged(ProjectedBoxGeometry).empty,
-        paint_spaces: std.ArrayListUnmanaged(PaintSpace).empty,
-        clip_chain: std.ArrayListUnmanaged(LayoutClipNode).empty,
-        overflow_bounds: std.ArrayListUnmanaged(BoxOverflowBounds).empty,
-        scrollbar_reservations: std.ArrayListUnmanaged(ScrollbarReservation).empty,
-        scrollbar_controls: std.ArrayListUnmanaged(LayoutScrollbarControls).empty,
-        metadata: std.ArrayListUnmanaged(BoxPaintMetadata).empty,
+        boxes: ManagedVec<ProjectedBoxGeometry>.init(allocator),
+        paint_spaces: ManagedVec<PaintSpace>.init(allocator),
+        clip_chain: ManagedVec<LayoutClipNode>.init(allocator),
+        overflow_bounds: ManagedVec<BoxOverflowBounds>.init(allocator),
+        scrollbar_reservations: ManagedVec<ScrollbarReservation>.init(allocator),
+        scrollbar_controls: ManagedVec<LayoutScrollbarControls>.init(allocator),
+        metadata: ManagedVec<BoxPaintMetadata>.init(allocator),
         viewport: viewport,
         scroll_x: safe_sx,
         scroll_y: safe_sy,
     };
-    errdefer result.deinit();
 
-    result.boxes.resize(allocator, count)?;
-    result.paint_spaces.resize(allocator, count)?;
-    result.overflow_bounds.resize(allocator, count)?;
-    result.scrollbar_reservations.resize(allocator, count)?;
-    result.metadata.resize(allocator, count)?;
+    result.boxes.reserve(count)?;
+    result.paint_spaces.reserve(count)?;
+    result.overflow_bounds.reserve(count)?;
+    result.scrollbar_reservations.reserve(count)?;
+    result.metadata.reserve(count)?;
 
     let i: usize = 0;
     while (i < count) : (i += 1) {
         const bid: u32 = @intCast(i);
         const dom = if (i < count) tree.boxes.items[i].dom_node else NULL_DOM_NODE;
-        result.boxes.items[i] = ProjectedBoxGeometry.empty(bid, dom);
-        result.paint_spaces.items[i] = PaintSpace.root();
-        result.overflow_bounds.items[i] = BoxOverflowBounds.zero();
-        result.scrollbar_reservations.items[i] = ScrollbarReservation.zero();
-        result.metadata.items[i] = BoxPaintMetadata{ box_id: bid };
+        result.boxes.appendAssumeCapacity(ProjectedBoxGeometry.empty(bid, dom));
+        result.paint_spaces.appendAssumeCapacity(PaintSpace.root());
+        result.overflow_bounds.appendAssumeCapacity(BoxOverflowBounds.zero());
+        result.scrollbar_reservations.appendAssumeCapacity(ScrollbarReservation.zero());
+        result.metadata.appendAssumeCapacity(BoxPaintMetadata{ box_id: bid });
     }
 
     if (!tree.isValidBox(tree.root_box)) {

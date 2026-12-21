@@ -1,6 +1,7 @@
 // src/js/impl/element_ext_impl.cp
 // Native CP implementation for Element.prototype extensions (migrated from src/js/shim/element/element.js)
 
+import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import {
     JSRuntime,
@@ -68,6 +69,7 @@ import {
     jsIsNull,
     jsIsException,
 } from "../qjs_engine.cp";
+import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import { webidlDefineMethod, webidlThrowTypeError, webidlThrowDOMException } from "../webidl_runtime.cp";
 
@@ -212,7 +214,8 @@ struct ElementExtState {
         JS_FreeAtomRT(rt, s.atom_tag_name_override);
         JS_FreeAtomRT(rt, s.atom_prefix);
         JS_FreeAtomRT(rt, s.atom_tag_name);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS opaque state freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -792,12 +795,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
             if (p_ptr != null && l_ptr != null) {
                 defer JS_FreeCString(ctx, p_ptr);
                 defer JS_FreeCString(ctx, l_ptr);
-                let out: std.ArrayListUnmanaged(u8) = .empty;
-                defer out.deinit(std.heap.c_allocator);
-                * = out.appendSlice(std.heap.c_allocator, unsafe { p_ptr.?[0..p_len] }) catch {};
-                * = out.append(std.heap.c_allocator, ':') catch {};
-                * = out.appendSlice(std.heap.c_allocator, unsafe { l_ptr.?[0..l_len] }) catch {};
-                return jsNewString(ctx, out.items);
+                let out = OwnedBytes.init(std.heap.c_allocator);
+                * = out.appendSlice(unsafe { p_ptr.?[0..p_len] }) catch {};
+                * = out.appendByte(':') catch {};
+                * = out.appendSlice(unsafe { l_ptr.?[0..l_len] }) catch {};
+                return jsNewString(ctx, out.asSlice());
             }
             if (p_ptr != null) JS_FreeCString(ctx, p_ptr);
             if (l_ptr != null) JS_FreeCString(ctx, l_ptr);
@@ -859,14 +861,13 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
                 JS_FreeValue(ctx, pfx);
                 JS_FreeValue(ctx, lno_s);
                 if (p_ptr != null && l_ptr != null) {
-                    let out: std.ArrayListUnmanaged(u8) = .empty;
-                    defer out.deinit(std.heap.c_allocator);
-                    * = out.appendSlice(std.heap.c_allocator, unsafe { p_ptr.?[0..p_len] }) catch {};
-                    * = out.append(std.heap.c_allocator, ':') catch {};
-                    * = out.appendSlice(std.heap.c_allocator, unsafe { l_ptr.?[0..l_len] }) catch {};
+                    let out = OwnedBytes.init(std.heap.c_allocator);
+                    * = out.appendSlice(unsafe { p_ptr.?[0..p_len] }) catch {};
+                    * = out.appendByte(':') catch {};
+                    * = out.appendSlice(unsafe { l_ptr.?[0..l_len] }) catch {};
                     JS_FreeCString(ctx, p_ptr);
                     JS_FreeCString(ctx, l_ptr);
-                    qname_val = jsNewString(ctx, out.items);
+                    qname_val = jsNewString(ctx, out.asSlice());
                 } else {
                     if (p_ptr != null) JS_FreeCString(ctx, p_ptr);
                     if (l_ptr != null) JS_FreeCString(ctx, l_ptr);
@@ -935,8 +936,9 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
                     JS_FreeValue(ctx, qname_val);
                     return jsNewString(ctx, extAsciiUpperBuf(qslice, buf[0..]));
                 }
-                const upper = std.heap.c_allocator.alloc(u8, qlen) catch return qname_val;
-                defer std.heap.c_allocator.free(upper);
+                let upper_owned = OwnedBytes.init(std.heap.c_allocator);
+                upper_owned.reserve(qlen) catch return qname_val;
+                let upper = upper_owned.buf[0..qlen];
                 JS_FreeValue(ctx, qname_val);
                 return jsNewString(ctx, extAsciiUpperBuf(qslice, upper));
             } else {
@@ -953,8 +955,9 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
                         JS_FreeValue(ctx, qname_val);
                         return jsNewString(ctx, extAsciiLowerBuf(qslice, buf[0..]));
                     }
-                    const lower = std.heap.c_allocator.alloc(u8, qlen) catch return qname_val;
-                    defer std.heap.c_allocator.free(lower);
+                    let lower_owned = OwnedBytes.init(std.heap.c_allocator);
+                    lower_owned.reserve(qlen) catch return qname_val;
+                    let lower = lower_owned.buf[0..qlen];
                     JS_FreeValue(ctx, qname_val);
                     return jsNewString(ctx, extAsciiLowerBuf(qslice, lower));
                 }
@@ -1013,8 +1016,9 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     if (tlen <= buf.len) {
         return jsNewString(ctx, extAsciiLowerBuf(tslice, buf[0..]));
     }
-    const lower = std.heap.c_allocator.alloc(u8, tlen) catch return jsNewString(ctx, tslice);
-    defer std.heap.c_allocator.free(lower);
+    let lower_owned = OwnedBytes.init(std.heap.c_allocator);
+    lower_owned.reserve(tlen) catch return jsNewString(ctx, tslice);
+    let lower = lower_owned.buf[0..tlen];
     return jsNewString(ctx, extAsciiLowerBuf(tslice, lower));
 }
 
@@ -2311,11 +2315,12 @@ fn extFindXmlnsInRawAttrs(ctx: *JSContext, raw: JSValue, xmlns_key: []const u8):
                         if (nptr != null) {
                             const raw_name = unsafe { nptr.?[0..nlen] };
                             let lower_buf: [256]u8 = [0; 256];
-                            const lower_alloc = if (nlen > lower_buf.len) std.heap.c_allocator.alloc(u8, nlen) catch null else null;
-                            defer if (la := lower_alloc) std.heap.c_allocator.free(la);
+                            let lower_owned = OwnedBytes.init(std.heap.c_allocator);
                             let lower_dst: []u8 = lower_buf[0..];
-                            if (la := lower_alloc) {
-                                lower_dst = la;
+                            if (nlen > lower_buf.len) {
+                                if ((lower_owned.reserve(nlen) catch null) != null) {
+                                    lower_dst = lower_owned.buf[0..nlen];
+                                }
                             }
                             const ascii_lower = extAsciiLowerBuf(raw_name, lower_dst);
 
@@ -6101,14 +6106,15 @@ fn extSvgGetAttrAlloc(ctx: *JSContext, el: JSValue, name: []const u8): ([]u8)? {
     const cstr = JS_ToCStringLen2(ctx, &len, rv, 0);
     if (cstr == null) return null;
     defer JS_FreeCString(ctx, cstr);
-    const out = std.heap.c_allocator.alloc(u8, len) catch return null;
+    // Returned to callers within this file and freed explicitly.
+    const out = unsafe { std.heap.c_allocator.alloc(u8, len) } catch return null;
     if (len > 0) @memcpy(out, unsafe { cstr.?[0..len] });
     return out;
 }
 
 fn extSvgGetNumAttr(ctx: *JSContext, el: JSValue, name: []const u8, fallback: f64): f64 {
     const s = extSvgGetAttrAlloc(ctx, el, name) orelse return fallback;
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     const t = std.mem.trim(u8, s, " \t\n\r\x0c");
     if (t.len == 0) return fallback;
     return extParseFloatPrefix(t);
@@ -6116,7 +6122,7 @@ fn extSvgGetNumAttr(ctx: *JSContext, el: JSValue, name: []const u8, fallback: f6
 
 fn extSvgParseTranslate(ctx: *JSContext, el: JSValue): SvgPt {
     const s = extSvgGetAttrAlloc(ctx, el, "transform") orelse return SvgPt{ tx: 0.0, ty: 0.0 };
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     let tx: f64 = 0.0;
     let ty: f64 = 0.0;
     let pos: usize = 0;
@@ -6362,12 +6368,12 @@ fn extSvgLocalBBox(ctx: *JSContext, el: JSValue, depth: u32): SvgBBox {
     }
     if (std.mem.eql(u8, tag, "polygon") || std.mem.eql(u8, tag, "polyline")) {
         const pts = extSvgGetAttrAlloc(ctx, el, "points") orelse return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
-        defer std.heap.c_allocator.free(pts);
+        defer unsafe { std.heap.c_allocator.free(pts); }
         return extSvgPointsBBox(pts);
     }
     if (std.mem.eql(u8, tag, "path")) {
         const d_attr = extSvgGetAttrAlloc(ctx, el, "d") orelse return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
-        defer std.heap.c_allocator.free(d_attr);
+        defer unsafe { std.heap.c_allocator.free(d_attr); }
         return extSvgPathBBox(d_attr);
     }
     if (std.mem.eql(u8, tag, "g") || std.mem.eql(u8, tag, "a")) {
@@ -8691,7 +8697,8 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
 
     let dummy: [1]JSValue = [jsUndefined()];
     const alloc = std.heap.c_allocator;
-    if (st := alloc.create(ElementExtState) catch null) {
+    // QuickJS opaque state freed in qjs_ext_state_finalizer.
+    if (st := unsafe { alloc.create(ElementExtState) } catch null) {
         st.* = ElementExtState{
             proto: jsUndefined(),
             orig_tag_name_get: jsUndefined(),

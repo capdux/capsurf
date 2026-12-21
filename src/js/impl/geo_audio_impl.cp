@@ -2,6 +2,7 @@
 // Native CP implementation for Geolocation, GeolocationPositionError,
 // __capsurf_geolocation_instance, and AudioContext / webkitAudioContext.
 
+import { ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -68,7 +69,7 @@ struct WatchTimerEntry {
 
 struct GeolocationData {
     next_watch_id: i32;
-    watch_timers: std.ArrayListUnmanaged(WatchTimerEntry);
+    watch_timers: ManagedVec<WatchTimerEntry>;
 }
 
 // ---------------------------------------------------------------------------
@@ -213,8 +214,9 @@ fn gaMakeGeoPosError(ctx: *JSContext, code: i32, msg: []const u8): JSValue {
         for (entry of d.watch_timers.items) {
             JS_FreeValueRT(rt, entry.timer_val);
         }
-        d.watch_timers.deinit(alloc);
-        alloc.destroy(d);
+        d.watch_timers.deinit();
+        // QuickJS GC opaque state lifetime is owned by this finalizer.
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -222,12 +224,13 @@ fn gaCreateGeolocationInstance(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_geolocation_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
-    let d = alloc.create(GeolocationData) catch {
+    // QuickJS GC opaque state lifetime is owned by qjs_geolocation_finalizer.
+    let d = unsafe { alloc.create(GeolocationData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     d.next_watch_id = 1;
-    d.watch_timers = std.ArrayListUnmanaged(WatchTimerEntry).empty;
+    d.watch_timers = ManagedVec<WatchTimerEntry>.init(alloc);
     JS_SetOpaque(obj, unsafe { @ptrCast(d) });
     return obj;
 }
@@ -391,8 +394,9 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
         let i: usize = 0;
         while (i < d.watch_timers.items.len) : (i += 1) {
             if (d.watch_timers.items[i].id == watch_id) {
-                const removed = d.watch_timers.swapRemove(i);
-                JS_FreeValue(ctx, removed.timer_val);
+                if (removed := d.watch_timers.swapRemove(i)) {
+                    JS_FreeValue(ctx, removed.timer_val);
+                }
                 break;
             }
         }
@@ -430,8 +434,7 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     const tid = gaScheduleTimeout0(ctx, cb);
     JS_FreeValue(ctx, cb);
 
-    const alloc = std.heap.c_allocator;
-    d.watch_timers.append(alloc, WatchTimerEntry{
+    d.watch_timers.push(WatchTimerEntry{
         id: id,
         timer_val: tid,
     }) catch {
@@ -456,9 +459,10 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     let i: usize = 0;
     while (i < d.watch_timers.items.len) : (i += 1) {
         if (d.watch_timers.items[i].id == watch_id) {
-            const removed = d.watch_timers.swapRemove(i);
-            gaClearTimeout(ctx, removed.timer_val);
-            JS_FreeValue(ctx, removed.timer_val);
+            if (removed := d.watch_timers.swapRemove(i)) {
+                gaClearTimeout(ctx, removed.timer_val);
+                JS_FreeValue(ctx, removed.timer_val);
+            }
             break;
         }
     }

@@ -6,6 +6,7 @@
 // - WebRTC & MediaDevices & Permissions stubs (MediaStreamTrack, MediaStream, RTCPeerConnection, etc.)
 // - IdleDetector & __capsurf_autofill_trigger
 
+import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import {
     JSRuntime,
     JS_GetRuntime,
@@ -160,11 +161,12 @@ fn whpToStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
         whpClearExc(ctx);
-        return alloc.alloc(u8, 0) catch "";
+        return unsafe { alloc.alloc(u8, 0) } catch "";
     }
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, len) catch return "";
+    // Arena-scoped string copy owned by caller's ArenaAllocator
+    const out = unsafe { alloc.alloc(u8, len) } catch return "";
     std.mem.copyForwards(u8, out, slice);
     return out;
 }
@@ -174,17 +176,19 @@ fn whpToStrZ(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): [:0]u8 {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
         whpClearExc(ctx);
-        return alloc.allocSentinel(u8, 0, 0) catch unreachable;
+        return unsafe { alloc.allocSentinel(u8, 0, 0) } catch unreachable;
     }
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    const out = alloc.allocSentinel(u8, len, 0) catch return alloc.allocSentinel(u8, 0, 0) catch unreachable;
+    // Arena-scoped NUL-terminated string copy owned by caller's ArenaAllocator
+    const out = unsafe { alloc.allocSentinel(u8, len, 0) } catch return unsafe { alloc.allocSentinel(u8, 0, 0) } catch unreachable;
     std.mem.copyForwards(u8, out, slice);
     return out;
 }
 
 fn whpLowerAscii(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return "";
+    // Arena-scoped lowercase string copy owned by caller's ArenaAllocator
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = std.ascii.toLower(s[i]);
@@ -538,16 +542,15 @@ fn whpIsFrameLikeEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): boo
     return false;
 }
 
-fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out_list: *std.ArrayListUnmanaged(JSValue)) {
+fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out_list: *ManagedVec<JSValue>) {
     if (!whpIsObj(root)) return;
-    let stack = std.ArrayListUnmanaged(JSValue).empty;
+    let stack = ManagedVec<JSValue>.init(alloc);
     defer {
         for (item of stack.items) {
             JS_FreeValue(ctx, item);
         }
-        stack.deinit(alloc);
     }
-    stack.append(alloc, JS_DupValue(ctx, root)) catch return;
+    stack.push(JS_DupValue(ctx, root)) catch return;
 
     while (stack.items.len > 0) {
         const node = stack.pop().?;
@@ -560,7 +563,7 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
         * = JS_ToInt32(ctx, &nt_i, nt);
         JS_FreeValue(ctx, nt);
         if (nt_i == 1) {
-            out_list.append(alloc, JS_DupValue(ctx, node)) catch {};
+            out_list.push(JS_DupValue(ctx, node)) catch {};
         }
 
         // Traverse children without calling Element.prototype.querySelectorAll
@@ -573,17 +576,17 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
                 let i: i32 = @as(i32, @intCast(klen)) - 1;
                 while (i >= 0) : (i -= 1) {
                     const ch = JS_GetPropertyUint32(ctx, _kids, @as(u32, @intCast(i)));
-                    stack.append(alloc, ch) catch JS_FreeValue(ctx, ch);
+                    stack.push(ch) catch JS_FreeValue(ctx, ch);
                 }
             }
         }
         JS_FreeValue(ctx, _kids);
 
         if (!used_kids_arr) {
-            let temp = std.ArrayListUnmanaged(JSValue).empty;
+            let temp = ManagedVec<JSValue>.init(alloc);
             let cur_ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
             while (whpIsObj(cur_ch)) {
-                temp.append(alloc, cur_ch) catch {
+                temp.push(cur_ch) catch {
                     JS_FreeValue(ctx, cur_ch);
                     break;
                 };
@@ -593,11 +596,10 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
             JS_FreeValue(ctx, cur_ch);
             let i: isize = @as(isize, @intCast(temp.items.len)) - 1;
             while (i >= 0) : (i -= 1) {
-                stack.append(alloc, temp.items[@as(usize, @intCast(i))]) catch {
+                stack.push(temp.items[@as(usize, @intCast(i))]) catch {
                     JS_FreeValue(ctx, temp.items[@as(usize, @intCast(i))]);
                 };
             }
-            temp.deinit(alloc);
         }
 
         JS_FreeValue(ctx, node);
@@ -752,53 +754,43 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let elements = std.ArrayListUnmanaged(JSValue).empty;
+    let elements = ManagedVec<JSValue>.init(alloc);
     defer {
         for (el of elements.items) {
             JS_FreeValue(ctx, el);
         }
-        elements.deinit(alloc);
     }
     whpWalkConnectedElements(ctx, alloc, doc_el, &elements);
 
-    let iframes = std.ArrayListUnmanaged(JSValue).empty;
-    defer iframes.deinit(alloc);
+    let iframes = ManagedVec<JSValue>.init(alloc);
 
-    let id_keys = std.ArrayListUnmanaged([]const u8).empty;
-    let id_els = std.ArrayListUnmanaged(JSValue).empty;
-    let id_seen = std.StringHashMapUnmanaged(u8).empty;
-    defer {
-        id_keys.deinit(alloc);
-        id_els.deinit(alloc);
-        id_seen.deinit(alloc);
-    }
+    let id_keys = ManagedVec<[]const u8>.init(alloc);
+    let id_els = ManagedVec<JSValue>.init(alloc);
+    let id_seen = ManagedStringMap<u8>.init(alloc);
 
     for (el of elements.items) {
         if (whpIsFrameLikeEl(ctx, alloc, el)) {
-            iframes.append(alloc, el) catch {};
+            iframes.push(el) catch {};
         }
         const id_v = whpGetElAttrStr(ctx, el, "id");
         if (id_v.tag == JS_TAG_STRING) {
             const id_s = whpToStr(ctx, alloc, id_v);
             if (id_s.len > 0 && !id_seen.contains(id_s)) {
-                id_seen.put(alloc, id_s, 1) catch {};
-                id_keys.append(alloc, id_s) catch {};
-                id_els.append(alloc, el) catch {};
+                id_seen.put(id_s, 1) catch {};
+                id_keys.push(id_s) catch {};
+                id_els.push(el) catch {};
             }
         }
         JS_FreeValue(ctx, id_v);
     }
 
-    let next_keys = std.ArrayListUnmanaged([]const u8).empty;
-    let next_resolvers = std.ArrayListUnmanaged(JSValue).empty;
-    let next_seen = std.StringHashMapUnmanaged(u8).empty;
+    let next_keys = ManagedVec<[]const u8>.init(alloc);
+    let next_resolvers = ManagedVec<JSValue>.init(alloc);
+    let next_seen = ManagedStringMap<u8>.init(alloc);
     defer {
-        next_keys.deinit(alloc);
         for (rv of next_resolvers.items) {
             JS_FreeValue(ctx, rv);
         }
-        next_resolvers.deinit(alloc);
-        next_seen.deinit(alloc);
     }
 
     // 1. Child browsing contexts: register all canonical indices first, then frame names
@@ -809,12 +801,12 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
         if (!next_seen.contains(idx_key)) {
             let fdata: [1]JSValue = [ frame ];
             const rfn = unsafe { JS_NewCFunctionData2(ctx, whpFrameContentWinResolver, "", 0, 0, 1, @ptrCast(&fdata[0])) };
-            next_seen.put(alloc, idx_key, 1) catch {
+            next_seen.put(idx_key, 1) catch {
                 JS_FreeValue(ctx, rfn);
                 continue;
             };
-            next_keys.append(alloc, idx_key) catch {};
-            next_resolvers.append(alloc, rfn) catch {};
+            next_keys.push(idx_key) catch {};
+            next_resolvers.push(rfn) catch {};
         }
     }
 
@@ -827,13 +819,13 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
             if (fname_s.len > 0 && !next_seen.contains(fname_s)) {
                 let fdata: [1]JSValue = [ frame ];
                 const rfn = unsafe { JS_NewCFunctionData2(ctx, whpFrameContentWinResolver, "", 0, 0, 1, @ptrCast(&fdata[0])) };
-                next_seen.put(alloc, fname_s, 1) catch {
+                next_seen.put(fname_s, 1) catch {
                     JS_FreeValue(ctx, rfn);
                     JS_FreeValue(ctx, fname_v);
                     continue;
                 };
-                next_keys.append(alloc, fname_s) catch {};
-                next_resolvers.append(alloc, rfn) catch {};
+                next_keys.push(fname_s) catch {};
+                next_resolvers.push(rfn) catch {};
             }
         }
         JS_FreeValue(ctx, fname_v);
@@ -846,12 +838,12 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
         if (!next_seen.contains(id_k)) {
             let fdata: [1]JSValue = [ id_els.items[id_i] ];
             const rfn = unsafe { JS_NewCFunctionData2(ctx, whpElementIdentityResolver, "", 0, 0, 1, @ptrCast(&fdata[0])) };
-            next_seen.put(alloc, id_k, 1) catch {
+            next_seen.put(id_k, 1) catch {
                 JS_FreeValue(ctx, rfn);
                 continue;
             };
-            next_keys.append(alloc, id_k) catch {};
-            next_resolvers.append(alloc, rfn) catch {};
+            next_keys.push(id_k) catch {};
+            next_resolvers.push(rfn) catch {};
         }
     }
 
@@ -1245,12 +1237,11 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let elements = std.ArrayListUnmanaged(JSValue).empty;
+    let elements = ManagedVec<JSValue>.init(alloc);
     defer {
         for (el of elements.items) {
             JS_FreeValue(ctx, el);
         }
-        elements.deinit(alloc);
     }
     whpWalkConnectedElements(ctx, alloc, doc_el, &elements);
 
@@ -1742,7 +1733,7 @@ fn whpCopyAndDetachAB(ctx: *JSContext, global: JSValue, ab: JSValue, detach: boo
     return arr;
 }
 
-fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const std.ArrayListUnmanaged(JSValue)): JSValue {
+fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const ManagedVec<JSValue>): JSValue {
     if (jsIsUndefined(v)) {
         const o = JS_NewObject(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, o, "__t", jsNewString(ctx, "undef")); }
@@ -1976,12 +1967,11 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let transfer = std.ArrayListUnmanaged(JSValue).empty;
+    let transfer = ManagedVec<JSValue>.init(alloc);
     defer {
         for (it of transfer.items) {
             JS_FreeValue(ctx, it);
         }
-        transfer.deinit(alloc);
     }
 
     if (!jsIsUndefined(transfer_or_opts) && !jsIsNull(transfer_or_opts)) {
@@ -2013,7 +2003,7 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
             const llen = whpGetArrayLen(ctx, list);
             let i: u32 = 0;
             while (i < llen) : (i += 1) {
-                transfer.append(alloc, JS_GetPropertyUint32(ctx, list, i)) catch {};
+                transfer.push(JS_GetPropertyUint32(ctx, list, i)) catch {};
             }
             JS_FreeValue(ctx, list);
         } else {
@@ -2043,7 +2033,7 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
                 const llen = whpGetArrayLen(ctx, list);
                 let i: u32 = 0;
                 while (i < llen) : (i += 1) {
-                    transfer.append(alloc, JS_GetPropertyUint32(ctx, list, i)) catch {};
+                    transfer.push(JS_GetPropertyUint32(ctx, list, i)) catch {};
                 }
                 JS_FreeValue(ctx, list);
             } else {
@@ -2053,8 +2043,7 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
         JS_FreeAtom(ctx, iter_atom);
     }
 
-    let seen_abs = std.ArrayListUnmanaged(JSValue).empty;
-    defer seen_abs.deinit(alloc);
+    let seen_abs = ManagedVec<JSValue>.init(alloc);
 
     for (it of transfer.items) {
         if ((!whpIsObj(it) && !JS_IsFunction(ctx, it)) || jsIsNull(it)) {
@@ -2066,7 +2055,7 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
                 return JS_Throw(ctx, de);
             }
         }
-        seen_abs.append(alloc, it) catch {};
+        seen_abs.push(it) catch {};
         if (!whpIsInstanceByName(ctx, global, it, "ArrayBuffer")) {
             const de = whpNewDOMException(ctx, global, "CapSurf can only transfer ArrayBuffers to a worker", "DataCloneError");
             return JS_Throw(ctx, de);
@@ -4204,7 +4193,8 @@ fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
         }
     }
     if (!has_surrogate) return raw;
-    let out = alloc.alloc(u8, raw.len) catch return raw;
+    // Arena-scoped sanitized string copy owned by caller's ArenaAllocator
+    let out = unsafe { alloc.alloc(u8, raw.len) } catch return raw;
     let j: usize = 0;
     while (j < raw.len) {
         if (j + 2 < raw.len && raw[j] == 0xED && raw[j + 1] >= 0xA0 && raw[j + 1] <= 0xBF && raw[j + 2] >= 0x80 && raw[j + 2] <= 0xBF) {
@@ -4694,7 +4684,8 @@ fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
         const name_z = whpToStrZ(ctx, alloc, jsNewString(ctx, name_s));
         let granted = false;
         if (cur_origin_s.len > 0) {
-            const co_opt: ([:0]u8)? = alloc.allocSentinel(u8, cur_origin_s.len, 0) catch null;
+            // Arena-scoped NUL-terminated origin key owned by caller's ArenaAllocator
+            const co_opt: ([:0]u8)? = unsafe { alloc.allocSentinel(u8, cur_origin_s.len, 0) } catch null;
             if (co_z := co_opt) {
                 if (co_z.len == cur_origin_s.len) {
                     std.mem.copyForwards(u8, co_z, cur_origin_s);
@@ -4874,10 +4865,10 @@ fn whpGetIdleStates(ctx: *JSContext, g_idle: JSValue, out_user: *[]const u8, out
         JS_FreeAtom(ctx, atom);
         if (JS_IsArray(list)) {
             const llen = whpGetArrayLen(ctx, list);
-            let copy = std.ArrayListUnmanaged(JSValue).empty;
+            let copy = ManagedVec<JSValue>.init(alloc);
             let i: u32 = 0;
             while (i < llen) : (i += 1) {
-                copy.append(alloc, JS_GetPropertyUint32(ctx, list, i)) catch {};
+                copy.push(JS_GetPropertyUint32(ctx, list, i)) catch {};
             }
             for (cb of copy.items) {
                 const args: [1]JSValue = [ ev ];
@@ -4885,7 +4876,6 @@ fn whpGetIdleStates(ctx: *JSContext, g_idle: JSValue, out_user: *[]const u8, out
                 if (jsIsException(r)) whpClearExc(ctx) else JS_FreeValue(ctx, r);
                 JS_FreeValue(ctx, cb);
             }
-            copy.deinit(alloc);
         }
         JS_FreeValue(ctx, list);
     }
@@ -5191,12 +5181,11 @@ fn whpAutofillGetInputProp(ctx: *JSContext, alloc: std.mem.Allocator, inp: JSVal
     defer JS_FreeValue(ctx, root);
     if (!whpIsObj(root)) return jsBool(false);
 
-    let inputs = std.ArrayListUnmanaged(JSValue).empty;
+    let inputs = ManagedVec<JSValue>.init(alloc);
     defer {
         for (inp of inputs.items) {
             JS_FreeValue(ctx, inp);
         }
-        inputs.deinit(alloc);
     }
 
     const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
@@ -5209,7 +5198,7 @@ fn whpAutofillGetInputProp(ctx: *JSContext, alloc: std.mem.Allocator, inp: JSVal
             const nlen = whpGetArrayLen(ctx, nl);
             let i: u32 = 0;
             while (i < nlen) : (i += 1) {
-                inputs.append(alloc, JS_GetPropertyUint32(ctx, nl, i)) catch {};
+                inputs.push(JS_GetPropertyUint32(ctx, nl, i)) catch {};
             }
         } else if (jsIsException(nl)) {
             whpClearExc(ctx);
@@ -5218,7 +5207,7 @@ fn whpAutofillGetInputProp(ctx: *JSContext, alloc: std.mem.Allocator, inp: JSVal
     }
     JS_FreeValue(ctx, qsa);
     if (inputs.items.len == 0 && whpIsObj(el)) {
-        inputs.append(alloc, JS_DupValue(ctx, el)) catch {};
+        inputs.push(JS_DupValue(ctx, el)) catch {};
     }
 
     const card = unsafe { JS_GetPropertyStr(ctx, params, "card") };

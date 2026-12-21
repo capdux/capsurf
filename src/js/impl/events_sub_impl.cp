@@ -1,6 +1,8 @@
 // src/js/impl/events_sub_impl.cp
 // Native CP implementation for standalone Event subclasses
 
+import { OwnedBytes } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -92,12 +94,13 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
 }
 
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    // Releases heap-owned string slice stored inside QuickJS opaque EventData.
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn freeOptSlice(alloc: std.mem.Allocator, opt: ([]u8)?) {
     if (s := opt) {
-        if (s.len > 0) alloc.free(s);
+        if (s.len > 0) unsafe { alloc.free(s); }
     }
 }
 
@@ -110,7 +113,7 @@ fn dupeJsValueToString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, 
     }
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return "";
-    const copy = alloc.alloc(u8, len) catch {
+    const copy = unsafe { alloc.alloc(u8, len) } catch {
         ok.* = false;
         return "";
     };
@@ -128,43 +131,39 @@ fn evSanitizeUSVBytes(s: []const u8, alloc: std.mem.Allocator, ok: *bool): []u8 
         }
     }
     if (!has_surr) {
-        const copy = alloc.alloc(u8, s.len) catch {
+        const copy = unsafe { alloc.alloc(u8, s.len) } catch {
             ok.* = false;
             return "";
         };
         @memcpy(copy, s);
         return copy;
     }
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
+                out.appendSlice(s[i .. i + 6]) catch {
                     ok.* = false;
                     return "";
                 };
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
+            out.appendSlice("\xEF\xBF\xBD") catch {
                 ok.* = false;
                 return "";
             };
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(s[i]) catch {
             ok.* = false;
             return "";
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
         ok.* = false;
         return "";
     };
@@ -394,7 +393,8 @@ struct ErrorEventData {
         freeSlice(alloc, data.message);
         freeSlice(alloc, data.filename);
         JS_FreeValueRT(rt, data.error_val);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -432,7 +432,9 @@ struct ErrorEventData {
         return jsException();
     }
 
-    let data = alloc.create(ErrorEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(ErrorEventData) } catch {
         freeSlice(alloc, msg);
         freeSlice(alloc, filename);
         JS_FreeValue(ctx, err_val);
@@ -506,7 +508,8 @@ struct HashChangeEventData {
         const alloc = std.heap.c_allocator;
         freeSlice(alloc, data.old_url);
         freeSlice(alloc, data.new_url);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -533,7 +536,9 @@ struct HashChangeEventData {
         return jsException();
     }
 
-    let data = alloc.create(HashChangeEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(HashChangeEventData) } catch {
         freeSlice(alloc, old_url);
         freeSlice(alloc, new_url);
         JS_FreeValue(ctx, obj);
@@ -573,7 +578,8 @@ struct PopStateEventData {
     if (ptr := JS_GetOpaque(val, g_popstateevent_class_id)) {
         const data = unsafe { @as(*PopStateEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.state);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -605,7 +611,9 @@ struct PopStateEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(PopStateEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(PopStateEventData) } catch {
         JS_FreeValue(ctx, state);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -643,7 +651,8 @@ struct PageTransitionEventData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_pagetransitionevent_class_id)) {
         const data = unsafe { @as(*PageTransitionEventData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -666,7 +675,9 @@ struct PageTransitionEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(PageTransitionEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(PageTransitionEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
@@ -700,7 +711,8 @@ struct TransitionEventData {
         const alloc = std.heap.c_allocator;
         freeSlice(alloc, data.property_name);
         freeSlice(alloc, data.pseudo_element);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -745,7 +757,9 @@ struct TransitionEventData {
         return jsException();
     }
 
-    let data = alloc.create(TransitionEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(TransitionEventData) } catch {
         freeSlice(alloc, prop_name);
         freeSlice(alloc, pseudo_el);
         JS_FreeValue(ctx, obj);
@@ -801,7 +815,8 @@ struct AnimationEventData {
         const alloc = std.heap.c_allocator;
         freeSlice(alloc, data.animation_name);
         freeSlice(alloc, data.pseudo_element);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -846,7 +861,9 @@ struct AnimationEventData {
         return jsException();
     }
 
-    let data = alloc.create(AnimationEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(AnimationEventData) } catch {
         freeSlice(alloc, anim_name);
         freeSlice(alloc, pseudo_el);
         JS_FreeValue(ctx, obj);
@@ -899,7 +916,8 @@ struct BeforeUnloadEventData {
         const data = unsafe { @as(*BeforeUnloadEventData, @ptrCast(ptr)) };
         const alloc = std.heap.c_allocator;
         freeSlice(alloc, data.return_value);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -924,7 +942,9 @@ struct BeforeUnloadEventData {
         return jsException();
     }
 
-    let data = alloc.create(BeforeUnloadEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(BeforeUnloadEventData) } catch {
         freeSlice(alloc, rv);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -973,7 +993,8 @@ struct PromiseRejectionEventData {
         const data = unsafe { @as(*PromiseRejectionEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.promise);
         JS_FreeValueRT(rt, data.reason);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1015,7 +1036,9 @@ struct PromiseRejectionEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(PromiseRejectionEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(PromiseRejectionEventData) } catch {
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, reason);
         JS_FreeValue(ctx, obj);
@@ -1058,7 +1081,8 @@ struct SubmitEventData {
         const data = unsafe { @as(*SubmitEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.submitter);
         JS_FreeValueRT(rt, data.respond_with_promise);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1100,7 +1124,9 @@ struct SubmitEventData {
         }
     }
 
-    let data = std.heap.c_allocator.create(SubmitEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(SubmitEventData) } catch {
         JS_FreeValue(ctx, submitter);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1164,7 +1190,8 @@ struct FormDataEventData {
     if (ptr := JS_GetOpaque(val, g_formdataevent_class_id)) {
         const data = unsafe { @as(*FormDataEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.form_data);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1225,7 +1252,9 @@ fn isInstanceOfGlobalCtor(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(FormDataEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(FormDataEventData) } catch {
         JS_FreeValue(ctx, form_data);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1264,7 +1293,8 @@ struct StorageEventData {
         freeOptSlice(alloc, data.new_value);
         freeSlice(alloc, data.url);
         JS_FreeValueRT(rt, data.storage_area);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -1304,7 +1334,9 @@ struct StorageEventData {
         return jsException();
     }
 
-    let data = alloc.create(StorageEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(StorageEventData) } catch {
         freeOptSlice(alloc, key);
         freeOptSlice(alloc, old_val);
         freeOptSlice(alloc, new_val);
@@ -1446,7 +1478,8 @@ struct MessageEventData {
         JS_FreeValueRT(rt, d.source);
         JS_FreeValueRT(rt, d.ports);
         JS_FreeValueRT(rt, d.user_activation);
-        alloc.destroy(d);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(d); }
     }
 }
 
@@ -1578,7 +1611,9 @@ fn normalizeMessageEventPorts(ctx: *JSContext, ports_val: JSValue): JSValue {
         return jsException();
     }
 
-    let d = alloc.create(MessageEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let d = unsafe { alloc.create(MessageEventData) } catch {
         JS_FreeValue(ctx, msg_data);
         freeSlice(alloc, origin);
         freeSlice(alloc, last_id);
@@ -1725,7 +1760,8 @@ struct GamepadEventData {
     if (ptr := JS_GetOpaque(val, g_gamepadevent_class_id)) {
         const data = unsafe { @as(*GamepadEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.gamepad);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1756,7 +1792,9 @@ struct GamepadEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(GamepadEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(GamepadEventData) } catch {
         JS_FreeValue(ctx, gamepad);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1786,7 +1824,8 @@ struct ClipboardEventData {
     if (ptr := JS_GetOpaque(val, g_clipboardevent_class_id)) {
         const data = unsafe { @as(*ClipboardEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.clipboard_data);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1820,7 +1859,9 @@ struct ClipboardEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(ClipboardEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(ClipboardEventData) } catch {
         JS_FreeValue(ctx, cdata);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -1871,7 +1912,8 @@ struct SpvEventData {
         freeSlice(alloc, data.source_file);
         freeSlice(alloc, data.sample);
         freeSlice(alloc, data.disposition);
-        alloc.destroy(data);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -1917,7 +1959,7 @@ fn readPropUint32(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, ok: *bool)
         }
     }
     if (disp_slice.len == 0) {
-        disp_slice = alloc.dupe(u8, "enforce") catch return jsException();
+        disp_slice = unsafe { alloc.dupe(u8, "enforce") } catch return jsException();
     }
     if (!std.mem.eql(u8, disp_slice, "enforce") && !std.mem.eql(u8, disp_slice, "report")) {
         freeSlice(alloc, disp_slice);
@@ -1972,7 +2014,9 @@ fn readPropUint32(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, ok: *bool)
         return jsException();
     }
 
-    let data = alloc.create(SpvEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { alloc.create(SpvEventData) } catch {
         freeSlice(alloc, doc_uri);
         freeSlice(alloc, referrer);
         freeSlice(alloc, blocked_uri);
@@ -2103,7 +2147,8 @@ struct DeviceAccelData {
 @c fn qjs_accel_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_devicemotioneventaccel_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DeviceAccelData, @ptrCast(ptr)) });
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*DeviceAccelData, @ptrCast(ptr)) }); }
     }
 }
 
@@ -2150,7 +2195,8 @@ fn newDeviceAccel(ctx: *JSContext, init_val: JSValue, ok: *bool): JSValue {
         ok.* = false;
         return jsNull();
     }
-    let data = std.heap.c_allocator.create(DeviceAccelData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+    let data = unsafe { std.heap.c_allocator.create(DeviceAccelData) } catch {
         JS_FreeValue(ctx, obj);
         ok.* = false;
         return jsNull();
@@ -2172,7 +2218,8 @@ struct DeviceRotData {
 @c fn qjs_rot_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_devicemotioneventrot_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DeviceRotData, @ptrCast(ptr)) });
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*DeviceRotData, @ptrCast(ptr)) }); }
     }
 }
 
@@ -2219,7 +2266,8 @@ fn newDeviceRot(ctx: *JSContext, init_val: JSValue, ok: *bool): JSValue {
         ok.* = false;
         return jsNull();
     }
-    let data = std.heap.c_allocator.create(DeviceRotData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+    let data = unsafe { std.heap.c_allocator.create(DeviceRotData) } catch {
         JS_FreeValue(ctx, obj);
         ok.* = false;
         return jsNull();
@@ -2246,7 +2294,8 @@ struct DeviceMotionEventData {
         JS_FreeValueRT(rt, d.acceleration);
         JS_FreeValueRT(rt, d.acceleration_including_gravity);
         JS_FreeValueRT(rt, d.rotation_rate);
-        std.heap.c_allocator.destroy(d);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
 
@@ -2324,7 +2373,9 @@ struct DeviceMotionEventData {
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(DeviceMotionEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(DeviceMotionEventData) } catch {
         JS_FreeValue(ctx, accel);
         JS_FreeValue(ctx, accel_g);
         JS_FreeValue(ctx, rot);
@@ -2386,7 +2437,8 @@ struct DeviceOrientationEventData {
 @c fn qjs_deviceorientationevent_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_deviceorientationevent_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*DeviceOrientationEventData, @ptrCast(ptr)) });
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { std.heap.c_allocator.destroy(unsafe { @as(*DeviceOrientationEventData, @ptrCast(ptr)) }); }
     }
 }
 
@@ -2445,7 +2497,9 @@ fn readPropNumberOrNull(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, has_
         return jsException();
     }
 
-    let data = std.heap.c_allocator.create(DeviceOrientationEventData) catch {
+    // QuickJS opaque EventData; released in GC finalizer.
+
+    let data = unsafe { std.heap.c_allocator.create(DeviceOrientationEventData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };

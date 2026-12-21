@@ -2177,3 +2177,9 @@
 ## P2365–P2370 (2026-12-21) — +3 PASS (FAIL 164 -> 161, 98.14%), dir #69 closed
 - **Modified**: `src/js/impl/window_tail_globals_impl.cp` (`WebAssembly.Exception` wrap + legacy EH classic routing -> `basic.tentative.any.html` 5/5 PASS), `src/eval/wpt_native_runner.cp` (`$id:uuid()` substitution), `src/js/impl/html_image_iframe_impl.cp` (prefer `globalThis.fetch`), `src/js/impl/window_css_rules_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/element_core_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/observer_impl.cp`, `src/layout/box_builder.cp`, `src/layout/taffy_driver.cp`.
 - **WAMR** (local rebuild): `wasm_runtime_common.c`, `wasm_c_api.c`, `wasm_loader.c` (GC ref types in `argv_to_params`/`results_to_argv` -> `ref_null.wast.js.html` 61/61 PASS; SIMD multi-memory `memarg` parsing).
+
+## Safe CP Strict RAII Refactor (2026-12-21) — 272/272 PASS (raw_alloc: 0, zig_unmanaged: 0)
+- **Rule**: Added `--strict-raii` / `CPC_STRICT_RAII=1` iron law (`E0230`/`E0231`) to `GEMINI.md`.
+- **Refactored**: All 162 failing `src/**/*.cp` files migrated to `cap:col` RAII containers (`OwnedBytes`/`OwnedStr`, `ManagedVec<T>`, `ManagedStringMap<V>`, `ManagedAutoMap<K, V>`), with minimal C-FFI/QuickJS-opaque/arena boundaries isolated inside `unsafe { ... }` blocks.
+- **Safety fixes**: Fixed `selector_impl.cp` 7x `let x = opt.?; ` RAII double-free (filed upstream ticket `task-capsurf-20261221-opt-unwrap-double-free`), 6x self-recursive free wrappers (`wkfFreeSlice`, `axFreeBytes`, `ceFree`, `ceCFree`, `heFree`, `hfCFree`), and `painter.cp` `active_pos`/`active_auto` aliasing.
+- **Verified**: `cpc brief --strict-raii` **272/272 PASS** (`raw_alloc=0, zig_unmanaged=0`); `fast_build.sh` **743/743** modules `FAST_BUILD_OK`; smoke tests green.

@@ -8,6 +8,23 @@
 
 import { fillRandom } from "cap:crypto";
 
+// Heap buffer helpers for OpenSSL/libcrypto FFI boundaries and owned outputs freed by crypto_impl.cp.
+fn ceAlloc(alloc: std.mem.Allocator, n: usize): ([]u8)? {
+    return unsafe { alloc.alloc(u8, n) } catch null;
+}
+
+fn ceFree(alloc: std.mem.Allocator, buf: []const u8) {
+    unsafe { alloc.free(buf); }
+}
+
+fn ceCAlloc(n: usize): ([]u8)? {
+    return unsafe { std.heap.c_allocator.alloc(u8, n) } catch null;
+}
+
+fn ceCFree(buf: []const u8) {
+    unsafe { std.heap.c_allocator.free(buf); }
+}
+
 const EVP_PKEY_RSA: c_int = 6;
 const EVP_PKEY_EC: c_int = 408;
 const EVP_PKEY_X448: c_int = 1035;
@@ -381,11 +398,11 @@ fn pkeyToSpki(api: LibCryptoApi, pkey: *!): ([]u8)? {
     const len = api.i2d_pubkey(pkey, null);
     if (len <= 0) return null;
     const ulen = @as(usize, @intCast(len));
-    const buf = std.heap.c_allocator.alloc(u8, ulen) catch return null;
+    const buf = ceCAlloc(ulen) orelse return null;
     let p: *u8!? = unsafe { @ptrCast(buf.ptr) };
     const n = api.i2d_pubkey(pkey, unsafe { @ptrCast(&p) });
     if (n <= 0) {
-        std.heap.c_allocator.free(buf);
+        ceCFree(buf);
         return null;
     }
     return buf[0..@as(usize, @intCast(n))];
@@ -403,11 +420,11 @@ fn pkeyToPkcs8(api: LibCryptoApi, pkey: *!): ([]u8)? {
     const len = api.i2d_pkcs8(p8, null);
     if (len <= 0) return null;
     const ulen = @as(usize, @intCast(len));
-    const buf = std.heap.c_allocator.alloc(u8, ulen) catch return null;
+    const buf = ceCAlloc(ulen) orelse return null;
     let p: *u8!? = unsafe { @ptrCast(buf.ptr) };
     const n = api.i2d_pkcs8(p8, unsafe { @ptrCast(&p) });
     if (n <= 0) {
-        std.heap.c_allocator.free(buf);
+        ceCFree(buf);
         return null;
     }
     return buf[0..@as(usize, @intCast(n))];
@@ -425,10 +442,10 @@ fn bnToAllocBytes(api: LibCryptoApi, bn: *!): ([]u8)? {
     const bits = api.bn_num_bits(bn);
     let nbytes: usize = @as(usize, @intCast(@divTrunc(bits + 7, 8)));
     if (nbytes == 0) nbytes = 1;
-    const buf = std.heap.c_allocator.alloc(u8, nbytes) catch return null;
+    const buf = ceCAlloc(nbytes) orelse return null;
     const r = api.bn_bn2binpad(bn, unsafe { @ptrCast(buf.ptr) }, @as(c_int, @intCast(nbytes)));
     if (r < 0) {
-        std.heap.c_allocator.free(buf);
+        ceCFree(buf);
         return null;
     }
     return buf;
@@ -474,7 +491,7 @@ pub fn rsaGenerateKeyPair(mod_bits: i64, pub_exp: []const u8): RsaKeyPairBytes? 
 
     const spki = pkeyToSpki(api, pkey) orelse return null;
     const pkcs8 = pkeyToPkcs8(api, pkey) orelse {
-        std.heap.c_allocator.free(spki);
+        ceCFree(spki);
         return null;
     };
     return RsaKeyPairBytes{ spki: spki, pkcs8: pkcs8 };
@@ -591,14 +608,14 @@ pub struct RsaJwkFields {
 
     fn freeAll(*_) {
         const alloc = std.heap.c_allocator;
-        if (_.n.len > 0) alloc.free(_.n);
-        if (_.e.len > 0) alloc.free(_.e);
-        if (_.d.len > 0) alloc.free(_.d);
-        if (_.p.len > 0) alloc.free(_.p);
-        if (_.q.len > 0) alloc.free(_.q);
-        if (_.dp.len > 0) alloc.free(_.dp);
-        if (_.dq.len > 0) alloc.free(_.dq);
-        if (_.qi.len > 0) alloc.free(_.qi);
+        if (_.n.len > 0) ceFree(alloc, _.n);
+        if (_.e.len > 0) ceFree(alloc, _.e);
+        if (_.d.len > 0) ceFree(alloc, _.d);
+        if (_.p.len > 0) ceFree(alloc, _.p);
+        if (_.q.len > 0) ceFree(alloc, _.q);
+        if (_.dp.len > 0) ceFree(alloc, _.dp);
+        if (_.dq.len > 0) ceFree(alloc, _.dq);
+        if (_.qi.len > 0) ceFree(alloc, _.qi);
     }
 }
 
@@ -609,7 +626,7 @@ pub fn rsaExportJwkFields(der: []const u8, is_private: bool): RsaJwkFields? {
 
     const n = getPkeyBnAlloc(api, pkey, "n") orelse return null;
     const e = getPkeyBnAlloc(api, pkey, "e") orelse {
-        std.heap.c_allocator.free(n);
+        ceCFree(n);
         return null;
     };
     let empty: [0]u8 = [];
@@ -664,13 +681,13 @@ pub fn rsaOaepEncrypt(spki_der: []const u8, hash_name: []const u8, label: []cons
     let out_len: usize = 0;
     const in_ptr: [*]const u8!? = if (pt.len > 0) unsafe { @ptrCast(pt.ptr) } else null;
     if (api.encrypt(ctx, null, &out_len, in_ptr, pt.len) <= 0) return null;
-    const out = std.heap.c_allocator.alloc(u8, out_len) catch return null;
+    const out = ceCAlloc(out_len) orelse return null;
     if (api.encrypt(ctx, unsafe { @ptrCast(out.ptr) }, &out_len, in_ptr, pt.len) <= 0) {
-        std.heap.c_allocator.free(out);
+        ceCFree(out);
         return null;
     }
     if (out_len < out.len) {
-        const shrunk = std.heap.c_allocator.realloc(out, out_len) catch return out[0..out_len];
+        const shrunk = unsafe { std.heap.c_allocator.realloc(out, out_len) } catch return out[0..out_len];
         return shrunk;
     }
     return out;
@@ -690,18 +707,18 @@ pub fn rsaOaepDecrypt(pkcs8_der: []const u8, hash_name: []const u8, label: []con
     let out_len: usize = 0;
     if (api.decrypt(ctx, null, &out_len, unsafe { @ptrCast(ct.ptr) }, ct.len) <= 0) return null;
     const alloc_len: usize = if (out_len > 0) out_len else 1;
-    const out = std.heap.c_allocator.alloc(u8, alloc_len) catch return null;
+    const out = ceCAlloc(alloc_len) orelse return null;
     if (api.decrypt(ctx, unsafe { @ptrCast(out.ptr) }, &out_len, unsafe { @ptrCast(ct.ptr) }, ct.len) <= 0) {
-        std.heap.c_allocator.free(out);
+        ceCFree(out);
         return null;
     }
     if (out_len == 0) {
-        std.heap.c_allocator.free(out);
+        ceCFree(out);
         let empty: [0]u8 = [];
         return empty[0..0];
     }
     if (out_len < out.len) {
-        const shrunk = std.heap.c_allocator.realloc(out, out_len) catch return out[0..out_len];
+        const shrunk = unsafe { std.heap.c_allocator.realloc(out, out_len) } catch return out[0..out_len];
         return shrunk;
     }
     return out;
@@ -733,13 +750,13 @@ fn rsaRawOp(api: LibCryptoApi, pkey: *!, is_private: bool, input: []const u8): (
         if (api.encrypt(pctx, null, &out_len, unsafe { @ptrCast(input.ptr) }, input.len) <= 0) return null;
     }
     if (out_len == 0) return null;
-    const out = std.heap.c_allocator.alloc(u8, out_len) catch return null;
+    const out = ceCAlloc(out_len) orelse return null;
     const rc = if (is_private)
         api.decrypt(pctx, unsafe { @ptrCast(out.ptr) }, &out_len, unsafe { @ptrCast(input.ptr) }, input.len)
     else
         api.encrypt(pctx, unsafe { @ptrCast(out.ptr) }, &out_len, unsafe { @ptrCast(input.ptr) }, input.len);
     if (rc <= 0) {
-        std.heap.c_allocator.free(out);
+        ceCFree(out);
         return null;
     }
     return out[0..out_len];
@@ -792,8 +809,8 @@ fn rsaSignSha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, data:
     const mod_bits = rsaModBits(api, pkey);
     if (mod_bits < 16) return null;
     const mod_bytes = (mod_bits + 7) / 8;
-    let em = std.heap.c_allocator.alloc(u8, mod_bytes) catch return null;
-    defer std.heap.c_allocator.free(em);
+    let em = ceCAlloc(mod_bytes) orelse return null;
+    defer ceCFree(em);
     @memset(em, 0);
 
     if (!is_pss) {
@@ -810,8 +827,8 @@ fn rsaSignSha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, data:
     let m_hash: [20]u8 = [0; 20];
     std.crypto.hash.Sha1.hash(data, &m_hash, .{});
 
-    const salt = std.heap.c_allocator.alloc(u8, slen) catch return null;
-    defer std.heap.c_allocator.free(salt);
+    const salt = ceCAlloc(slen) orelse return null;
+    defer ceCFree(salt);
     if (slen > 0) fillRandom(salt);
 
     let h = std.crypto.hash.Sha1.init(.{});
@@ -823,14 +840,14 @@ fn rsaSignSha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, data:
     h.final(&h_dig);
 
     const db_len = em_len - 20 - 1;
-    let db = std.heap.c_allocator.alloc(u8, db_len) catch return null;
-    defer std.heap.c_allocator.free(db);
+    let db = ceCAlloc(db_len) orelse return null;
+    defer ceCFree(db);
     @memset(db, 0);
     db[em_len - slen - 20 - 2] = 0x01;
     if (slen > 0) @memcpy(db[db_len - slen .. db_len], salt);
 
-    const db_mask = std.heap.c_allocator.alloc(u8, db_len) catch return null;
-    defer std.heap.c_allocator.free(db_mask);
+    const db_mask = ceCAlloc(db_len) orelse return null;
+    defer ceCFree(db_mask);
     mgf1Sha1(&h_dig, db_mask);
 
     const pad_offset = mod_bytes - em_len;
@@ -854,12 +871,12 @@ fn rsaVerifySha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, sig
     if (sig.len != mod_bytes) return false;
 
     const rec = rsaRawOp(api, pkey, false, sig) orelse return false;
-    defer std.heap.c_allocator.free(rec);
+    defer ceCFree(rec);
     if (rec.len != mod_bytes) return false;
 
     if (!is_pss) {
-        const expected = std.heap.c_allocator.alloc(u8, mod_bytes) catch return false;
-        defer std.heap.c_allocator.free(expected);
+        const expected = ceCAlloc(mod_bytes) orelse return false;
+        defer ceCFree(expected);
         if (!rsaBuildPkcs1Sha1Em(expected, data)) return false;
         return std.mem.eql(u8, rec, expected);
     }
@@ -884,8 +901,8 @@ fn rsaVerifySha1(api: LibCryptoApi, pkey: *!, is_pss: bool, salt_len: c_int, sig
     const masked_db = em[0..db_len];
     const h_slice = em[db_len .. db_len + 20];
 
-    let db = std.heap.c_allocator.alloc(u8, db_len) catch return false;
-    defer std.heap.c_allocator.free(db);
+    let db = ceCAlloc(db_len) orelse return false;
+    defer ceCFree(db);
     mgf1Sha1(h_slice, db);
     let i: usize = 0;
     while (i < db_len) : (i += 1) {
@@ -943,9 +960,9 @@ pub fn rsaSign(pkcs8_der: []const u8, hash_name: []const u8, is_pss: bool, salt_
     let sig_len: usize = 0;
     const d_ptr: [*]const u8!? = if (data.len > 0) unsafe { @ptrCast(data.ptr) } else null;
     if (api.digest_sign(mctx, null, &sig_len, d_ptr, data.len) <= 0) return null;
-    const sig = std.heap.c_allocator.alloc(u8, sig_len) catch return null;
+    const sig = ceCAlloc(sig_len) orelse return null;
     if (api.digest_sign(mctx, unsafe { @ptrCast(sig.ptr) }, &sig_len, d_ptr, data.len) <= 0) {
-        std.heap.c_allocator.free(sig);
+        ceCFree(sig);
         return null;
     }
     return sig[0..sig_len];
@@ -1128,7 +1145,7 @@ pub fn ecP521Sign(raw_or_pkcs8: []const u8, hash_name: []const u8, data: []const
 
     let der_len: usize = 0;
     let der_buf: []u8 = [];
-    defer if (der_buf.len > 0) std.heap.c_allocator.free(der_buf);
+    defer if (der_buf.len > 0) ceCFree(der_buf);
 
     if (std.mem.eql(u8, hash_name, "SHA-1")) {
         let dig: [20]u8 = [0; 20];
@@ -1137,7 +1154,7 @@ pub fn ecP521Sign(raw_or_pkcs8: []const u8, hash_name: []const u8, data: []const
         defer api.pkey_ctx_free(pctx);
         if (api.pkey_sign_init(pctx) <= 0) return null;
         if (api.pkey_sign(pctx, null, &der_len, unsafe { @ptrCast(&dig[0]) }, 20) <= 0) return null;
-        der_buf = std.heap.c_allocator.alloc(u8, der_len) catch return null;
+        der_buf = ceCAlloc(der_len) orelse return null;
         if (api.pkey_sign(pctx, unsafe { @ptrCast(der_buf.ptr) }, &der_len, unsafe { @ptrCast(&dig[0]) }, 20) <= 0) return null;
     } else {
         const md = getMdPtr(api, hash_name) orelse return null;
@@ -1147,7 +1164,7 @@ pub fn ecP521Sign(raw_or_pkcs8: []const u8, hash_name: []const u8, data: []const
 
         const d_ptr: [*]const u8!? = if (data.len > 0) unsafe { @ptrCast(data.ptr) } else null;
         if (api.digest_sign(mctx, null, &der_len, d_ptr, data.len) <= 0) return null;
-        der_buf = std.heap.c_allocator.alloc(u8, der_len) catch return null;
+        der_buf = ceCAlloc(der_len) orelse return null;
         if (api.digest_sign(mctx, unsafe { @ptrCast(der_buf.ptr) }, &der_len, d_ptr, data.len) <= 0) return null;
     }
 
@@ -1189,8 +1206,8 @@ pub fn ecP521Verify(sec1_or_spki: []const u8, hash_name: []const u8, sig_p1363: 
 
     const der_len = api.i2d_ecdsa_sig(esig, null);
     if (der_len <= 0) return false;
-    const der_buf = std.heap.c_allocator.alloc(u8, @as(usize, @intCast(der_len))) catch return false;
-    defer std.heap.c_allocator.free(der_buf);
+    const der_buf = ceCAlloc(@as(usize, @intCast(der_len))) orelse return false;
+    defer ceCFree(der_buf);
     let p: *u8!? = unsafe { @ptrCast(der_buf.ptr) };
     const actual_len = api.i2d_ecdsa_sig(esig, unsafe { @ptrCast(&p) });
     if (actual_len <= 0) return false;
@@ -1247,7 +1264,7 @@ pub fn ed448PubFromPriv(raw_or_pkcs8: []const u8): ([57]u8)? {
 pub fn ed448PublicToSpki(pk57: []const u8): ([]u8)? {
     if (pk57.len != 57) return null;
     const hdr: [12]u8 = [0x30, 0x43, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x71, 0x03, 0x3a, 0x00];
-    const buf = std.heap.c_allocator.alloc(u8, 69) catch return null;
+    const buf = ceCAlloc(69) orelse return null;
     @memcpy(buf[0..12], &hdr);
     @memcpy(buf[12..69], pk57);
     return buf;
@@ -1256,7 +1273,7 @@ pub fn ed448PublicToSpki(pk57: []const u8): ([]u8)? {
 pub fn ed448PrivateToPkcs8(sk57: []const u8): ([]u8)? {
     if (sk57.len != 57) return null;
     const hdr: [16]u8 = [0x30, 0x47, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x71, 0x04, 0x3b, 0x04, 0x39];
-    const buf = std.heap.c_allocator.alloc(u8, 73) catch return null;
+    const buf = ceCAlloc(73) orelse return null;
     @memcpy(buf[0..16], &hdr);
     @memcpy(buf[16..73], sk57);
     return buf;
@@ -1385,9 +1402,9 @@ fn mldsaGenerateImpl(comptime M: type): MlDsaKeyPairBytes? {
     const pk_arr = kp.public_key.toBytes();
     const sk_arr = kp.secret_key.toBytes();
     const alloc = std.heap.c_allocator;
-    const pub_buf = alloc.alloc(u8, pk_arr.len) catch return null;
-    const priv_buf = alloc.alloc(u8, sk_arr.len) catch {
-        alloc.free(pub_buf);
+    const pub_buf = ceAlloc(alloc, pk_arr.len) orelse return null;
+    const priv_buf = ceAlloc(alloc, sk_arr.len) orelse {
+        ceFree(alloc, pub_buf);
         return null;
     };
     @memcpy(pub_buf, &pk_arr);
@@ -1416,7 +1433,7 @@ fn mldsaPubFromPrivImpl(comptime M: type, key_bytes: []const u8): ([]u8)? {
     }
     const kp = kp_opt orelse return null;
     const pk_arr = kp.public_key.toBytes();
-    const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+    const out = ceCAlloc(pk_arr.len) orelse return null;
     @memcpy(out, &pk_arr);
     return out;
 }
@@ -1444,7 +1461,7 @@ fn mldsaSignImpl(comptime M: type, key_bytes: []const u8, data: []const u8, cont
     const kp = kp_opt orelse return null;
     const sig = kp.signWithContext(data, null, context) catch return null;
     const sig_arr = sig.toBytes();
-    const out = std.heap.c_allocator.alloc(u8, sig_arr.len) catch return null;
+    const out = ceCAlloc(sig_arr.len) orelse return null;
     @memcpy(out, &sig_arr);
     return out;
 }
@@ -1543,7 +1560,7 @@ fn pqSpkiEncode(oid: [9]u8, pk: []const u8): ([]u8)? {
     const alg_total: usize = 13; // 30 0B 06 09 <9-byte oid>
     const seq_val_len = alg_total + bs_total;
     const total_len = 1 + pqDerLenSize(seq_val_len) + seq_val_len;
-    let out = std.heap.c_allocator.alloc(u8, total_len) catch return null;
+    let out = ceCAlloc(total_len) orelse return null;
     let p: usize = 0;
     out[p] = 0x30;
     p += 1;
@@ -1576,7 +1593,7 @@ fn pqPkcs8Encode(oid: [9]u8, sk_or_seed: []const u8, seed_len: usize, sk_len: us
     const alg_total: usize = 13; // 30 0B 06 09 <9-byte oid>
     const seq_val_len = ver_total + alg_total + oct_total;
     const total_len = 1 + pqDerLenSize(seq_val_len) + seq_val_len;
-    let out = std.heap.c_allocator.alloc(u8, total_len) catch return null;
+    let out = ceCAlloc(total_len) orelse return null;
     let p: usize = 0;
     out[p] = 0x30;
     p += 1;
@@ -1668,7 +1685,7 @@ fn mldsaPrivFromSeedImpl(comptime M: type, seed_bytes: []const u8): ([]u8)? {
     @memcpy(&seed, seed_bytes);
     const kp = M.KeyPair.generateDeterministic(seed) catch return null;
     const sk_arr = kp.secret_key.toBytes();
-    const out = std.heap.c_allocator.alloc(u8, sk_arr.len) catch return null;
+    const out = ceCAlloc(sk_arr.len) orelse return null;
     @memcpy(out, &sk_arr);
     return out;
 }
@@ -1731,9 +1748,9 @@ fn mlkemGenerateImpl(comptime M: type): MlDsaKeyPairBytes? {
     const pk_arr = kp.public_key.toBytes();
     const sk_arr = kp.secret_key.toBytes();
     const alloc = std.heap.c_allocator;
-    const pub_buf = alloc.alloc(u8, pk_arr.len) catch return null;
-    const priv_buf = alloc.alloc(u8, sk_arr.len) catch {
-        alloc.free(pub_buf);
+    const pub_buf = ceAlloc(alloc, pk_arr.len) orelse return null;
+    const priv_buf = ceAlloc(alloc, sk_arr.len) orelse {
+        ceFree(alloc, pub_buf);
         return null;
     };
     @memcpy(pub_buf, &pk_arr);
@@ -1754,7 +1771,7 @@ fn mlkemPubFromPrivImpl(comptime M: type, key_bytes: []const u8): ([]u8)? {
         @memcpy(&seed, key_bytes);
         const kp = M.KeyPair.generateDeterministic(seed) catch return null;
         const pk_arr = kp.public_key.toBytes();
-        const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+        const out = ceCAlloc(pk_arr.len) orelse return null;
         @memcpy(out, &pk_arr);
         return out;
     } else if (key_bytes.len == M.SecretKey.encoded_length) {
@@ -1763,7 +1780,7 @@ fn mlkemPubFromPrivImpl(comptime M: type, key_bytes: []const u8): ([]u8)? {
         const sk = M.SecretKey.fromBytes(&sk_arr) catch return null;
         const pk_wrap = M.PublicKey{ pk: sk.pk, hpk: sk.hpk };
         const pk_arr = pk_wrap.toBytes();
-        const out = std.heap.c_allocator.alloc(u8, pk_arr.len) catch return null;
+        const out = ceCAlloc(pk_arr.len) orelse return null;
         @memcpy(out, &pk_arr);
         return out;
     }
@@ -1783,7 +1800,7 @@ fn mlkemPrivFromSeedImpl(comptime M: type, seed_bytes: []const u8): ([]u8)? {
     @memcpy(&seed, seed_bytes);
     const kp = M.KeyPair.generateDeterministic(seed) catch return null;
     const sk_arr = kp.secret_key.toBytes();
-    const out = std.heap.c_allocator.alloc(u8, sk_arr.len) catch return null;
+    const out = ceCAlloc(sk_arr.len) orelse return null;
     @memcpy(out, &sk_arr);
     return out;
 }
@@ -1848,9 +1865,9 @@ fn mlkemEncapImpl(comptime M: type, pk_bytes: []const u8): MlKemEncapResult? {
     fillRandom(&seed);
     const enc = pk.encapsDeterministic(&seed);
     const alloc = std.heap.c_allocator;
-    const ss_buf = alloc.alloc(u8, enc.shared_secret.len) catch return null;
-    const ct_buf = alloc.alloc(u8, enc.ciphertext.len) catch {
-        alloc.free(ss_buf);
+    const ss_buf = ceAlloc(alloc, enc.shared_secret.len) orelse return null;
+    const ct_buf = ceAlloc(alloc, enc.ciphertext.len) orelse {
+        ceFree(alloc, ss_buf);
         return null;
     };
     @memcpy(ss_buf, &enc.shared_secret);
@@ -1884,7 +1901,7 @@ fn mlkemDecapImpl(comptime M: type, key_bytes: []const u8, ct_bytes: []const u8)
     }
     const ss = sk.decaps(&ct_arr) catch return null;
     const alloc = std.heap.c_allocator;
-    const out = alloc.alloc(u8, ss.len) catch return null;
+    const out = ceAlloc(alloc, ss.len) orelse return null;
     @memcpy(out, &ss);
     return out;
 }
@@ -1905,7 +1922,7 @@ pub fn kmacSign(is_256: bool, key: []const u8, data: []const u8, custom: []const
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const out = std.heap.c_allocator.alloc(u8, out_len) catch return null;
+    const out = ceCAlloc(out_len) orelse return null;
     if (is_256) {
         std.crypto.hash.sha3.KMac256.createWithOptions(out, data, key, .{ context: custom });
     } else {
@@ -1918,7 +1935,7 @@ pub fn kmacVerify(is_256: bool, key: []const u8, data: []const u8, custom: []con
     if (sig.len != expected_len) return false;
     if (expected_len == 0) return true;
     const expected = kmacSign(is_256, key, data, custom, expected_len) orelse return false;
-    defer std.heap.c_allocator.free(expected);
+    defer ceCFree(expected);
     return std.mem.eql(u8, sig, expected);
 }
 
@@ -1978,27 +1995,27 @@ pub fn opensslAesOcbCrypt(
     defer api.cipher_ctx_free(ctx);
 
     if (is_encrypt) {
-        const out = std.heap.c_allocator.alloc(u8, data.len + tag_bytes) catch return null;
+        const out = ceCAlloc(data.len + tag_bytes) orelse return null;
         if (api.encrypt_init_ex(ctx, cipher, null, null, null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, @as(c_int, @intCast(iv.len)), null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.encrypt_init_ex(ctx, null, null, unsafe { key.ptr }, unsafe { iv.ptr }) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (aad.len > 0) {
             let aad_out: c_int = 0;
             if (api.encrypt_update(ctx, null, &aad_out, unsafe { aad.ptr }, @as(c_int, @intCast(aad.len))) != 1) {
-                std.heap.c_allocator.free(out);
+                ceCFree(out);
                 return null;
             }
         }
@@ -2006,23 +2023,23 @@ pub fn opensslAesOcbCrypt(
         if (data.len > 0) {
             let upd_len: c_int = 0;
             if (api.encrypt_update(ctx, unsafe { out.ptr }, &upd_len, unsafe { data.ptr }, @as(c_int, @intCast(data.len))) != 1) {
-                std.heap.c_allocator.free(out);
+                ceCFree(out);
                 return null;
             }
             total_out += @as(usize, @intCast(upd_len));
         }
         let fin_len: c_int = 0;
         if (api.encrypt_final_ex(ctx, unsafe { out.ptr + total_out }, &fin_len) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         total_out += @as(usize, @intCast(fin_len));
         if (total_out != data.len) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(out.ptr + data.len) }) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         return out;
@@ -2031,27 +2048,27 @@ pub fn opensslAesOcbCrypt(
         const ct_len = data.len - tag_bytes;
         const ct = data[0..ct_len];
         const in_tag = data[ct_len..data.len];
-        const out = std.heap.c_allocator.alloc(u8, ct_len) catch return null;
+        const out = ceCAlloc(ct_len) orelse return null;
         if (api.decrypt_init_ex(ctx, cipher, null, null, null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, @as(c_int, @intCast(iv.len)), null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), null) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (api.decrypt_init_ex(ctx, null, null, unsafe { key.ptr }, unsafe { iv.ptr }) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         if (aad.len > 0) {
             let aad_out: c_int = 0;
             if (api.decrypt_update(ctx, null, &aad_out, unsafe { aad.ptr }, @as(c_int, @intCast(aad.len))) != 1) {
-                std.heap.c_allocator.free(out);
+                ceCFree(out);
                 return null;
             }
         }
@@ -2059,23 +2076,23 @@ pub fn opensslAesOcbCrypt(
         if (ct_len > 0) {
             let upd_len: c_int = 0;
             if (api.decrypt_update(ctx, unsafe { out.ptr }, &upd_len, unsafe { ct.ptr }, @as(c_int, @intCast(ct_len))) != 1) {
-                std.heap.c_allocator.free(out);
+                ceCFree(out);
                 return null;
             }
             total_out += @as(usize, @intCast(upd_len));
         }
         if (api.cipher_ctx_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, @as(c_int, @intCast(tag_bytes)), unsafe { @ptrCast(@constCast(in_tag.ptr)) }) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         let fin_len: c_int = 0;
         if (api.decrypt_final_ex(ctx, unsafe { out.ptr + total_out }, &fin_len) != 1) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         total_out += @as(usize, @intCast(fin_len));
         if (total_out != ct_len) {
-            std.heap.c_allocator.free(out);
+            ceCFree(out);
             return null;
         }
         return out;

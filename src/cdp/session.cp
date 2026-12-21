@@ -40,14 +40,24 @@ import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS
 import { MAX_CONCURRENT_OOPIF } from "./worker_budget.cp";
 import { ttyUaStylesheet, DEFAULT_TTY_CELL_WIDTH_PX, DEFAULT_TTY_CELL_HEIGHT_PX } from "../tty/nav_params.cp";
 import { CssCoverageSheetMeta, extractCssSourceUrl, formatLinkStyleSheetAddedPayload } from "./css.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 pub struct ChildIframeTarget {
     idx: i64 = -1,
     frame_id: []const u8 = "",
 }
 
+fn sessFreeBytes(alloc: std.mem.Allocator, s: []u8) {
+    if (s.len == 0) return;
+    // Free slice transferred out of OwnedBytes or external module allocation.
+    unsafe {
+        unsafe { alloc.free(s); }
+    }
+}
+
 fn tryAllocBytes(allocator: std.mem.Allocator, n: usize): ([]u8)? {
-    return allocator.alloc(u8, n) catch return null;
+    // Low-level scratch buffer allocation returned to callers.
+    return unsafe { allocator.alloc(u8, n) } catch return null;
 }
 
 fn tryBase64Encode(allocator: std.mem.Allocator, data: []const u8): ([]u8)? {
@@ -78,7 +88,7 @@ fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
 }
 
 fn sessionHttpGetWithType(session_ptr: *void, url: []const u8, rtype: []const u8, out_buf: []u8): i64 {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
         recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
@@ -182,7 +192,7 @@ fn stripUaFromHeadersJson(headers_json: []const u8, out_buf: []u8): []const u8 {
 }
 
 fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
         recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
@@ -243,7 +253,7 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
     else
         httpStatusText(@as(u16, @intCast(@min(fetch_res.status_code, 65535))));
     const hdrs_json = formatHttpHeadersJson(fetch_res.raw_headers, sess.allocator);
-    defer if (hdrs_json.len > 2) sess.allocator.free(hdrs_json);
+    defer if (hdrs_json.len > 2) unsafe { sess.allocator.free(hdrs_json); }
 
     let esc_url_buf: [2048]u8 = [0; 2048];
     const esc_url = escapeJsonString(resp_url, &esc_url_buf);
@@ -252,8 +262,9 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
     const redirected_str: []const u8 = if (fetch_res.redirect_count > 0) "true" else "false";
 
     const enc_len = std.base64.standard.Encoder.calcSize(fetch_res.html.len);
-    const b64_buf = std.heap.c_allocator.alloc(u8, enc_len) catch return -1;
-    defer std.heap.c_allocator.free(b64_buf);
+    // Scratch buffer for std.base64 encoder output.
+    const b64_buf = unsafe { std.heap.c_allocator.alloc(u8, enc_len) } catch return -1;
+    defer unsafe { std.heap.c_allocator.free(b64_buf); }
     const b64_str = if (enc_len > 0) std.base64.standard.Encoder.encode(b64_buf, fetch_res.html) else "";
 
     const out_json = std.fmt.bufPrint(
@@ -265,7 +276,7 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
 }
 
 fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
         recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
@@ -343,7 +354,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
                 if (!has_cookie_hdr) {
                     const cookie_hdr = sess.getActiveCookieJar().cookieHeaderForUrl(url, null, sess.allocator);
                     if (cookie_hdr != null) {
-                        defer sess.allocator.free(cookie_hdr.?);
+                        defer unsafe { sess.allocator.free(cookie_hdr.?); }
                         if (cookie_hdr.?.len > 0) {
                             let cookie_esc_buf: [2048]u8 = [0; 2048];
                             const esc_cookie = escapeJsonString(cookie_hdr.?, &cookie_esc_buf);
@@ -391,7 +402,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
         let pd_kv: []const u8 = "";
         if (post_data.len > 0) {
             const pd_b64 = Base64.encodeAlloc(sess.allocator, post_data) catch "";
-            defer if (pd_b64.len > 0) sess.allocator.free(pd_b64);
+            defer if (pd_b64.len > 0) unsafe { sess.allocator.free(pd_b64); }
             let pd_esc_buf: [1024]u8 = [0; 1024];
             const pd_esc = escapeJsonString(post_data, &pd_esc_buf);
             pd_kv = std.fmt.bufPrint(&pd_kv_buf, ",\"hasPostData\":true,\"postData\":\"{s}\",\"postDataEntries\":[{{\"bytes\":\"{s}\"}}]", .{ pd_esc, pd_b64 }) catch "";
@@ -410,8 +421,8 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     sess.redirect_live_emitted = false;
     defer sess.active_net_req_id_len = 0;
 
-    const http_buf = std.heap.c_allocator.alloc(u8, 1048576) catch return -1;
-    defer std.heap.c_allocator.free(http_buf);
+    const http_buf = unsafe { std.heap.c_allocator.alloc(u8, 1048576) } catch return -1;
+    defer unsafe { std.heap.c_allocator.free(http_buf); }
 
     const fetch_res = HttpLoader.fetchDocumentWithMethod(sess, url, method, post_data, http_buf, 0, "XHR") catch e => {
         if (sess.network_enabled && net_id.len > 0) {
@@ -460,7 +471,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     else
         httpStatusText(@as(u16, @intCast(@min(fetch_res.status_code, 65535))));
     const hdrs_json = formatHttpHeadersJson(fetch_res.raw_headers, sess.allocator);
-    defer if (hdrs_json.len > 2) sess.allocator.free(hdrs_json);
+    defer if (hdrs_json.len > 2) unsafe { sess.allocator.free(hdrs_json); }
 
     let esc_url_buf: [2048]u8 = [0; 2048];
     const esc_url = escapeJsonString(resp_url, &esc_url_buf);
@@ -492,12 +503,12 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     }
 
     const enc_len = std.base64.standard.Encoder.calcSize(fetch_res.html.len);
-    const b64_buf = std.heap.c_allocator.alloc(u8, enc_len) catch return -1;
-    defer std.heap.c_allocator.free(b64_buf);
+    const b64_buf = unsafe { std.heap.c_allocator.alloc(u8, enc_len) } catch return -1;
+    defer unsafe { std.heap.c_allocator.free(b64_buf); }
     const b64_str = if (enc_len > 0) std.base64.standard.Encoder.encode(b64_buf, fetch_res.html) else "";
 
-    const hdrs_esc_buf = std.heap.c_allocator.alloc(u8, hdrs_json.len * 2 + 16) catch return -1;
-    defer std.heap.c_allocator.free(hdrs_esc_buf);
+    const hdrs_esc_buf = unsafe { std.heap.c_allocator.alloc(u8, hdrs_json.len * 2 + 16) } catch return -1;
+    defer unsafe { std.heap.c_allocator.free(hdrs_esc_buf); }
     const hdrs_esc = escapeJsonString(hdrs_json, hdrs_esc_buf);
 
     const ok_str: []const u8 = if (fetch_res.status_code >= 200 && fetch_res.status_code < 300) "true" else "false";
@@ -510,7 +521,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
 }
 
 fn sessionShouldInterceptHook(session_ptr: *void, url: []const u8, rtype: []const u8): bool {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     return (sess.fetch_enabled || sess.fetch_state.enabled) && sess.fetch_state.shouldIntercept(url, rtype);
 }
 
@@ -525,7 +536,7 @@ fn sessionFetchPauseHook(
     resolve_fn: JSValue,
     reject_fn: JSValue,
 ): bool {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     let free_idx: (usize)? = null;
     let i: usize = 0;
     while (i < sess.pending_fetch_js.len) : (i += 1) {
@@ -662,7 +673,7 @@ pub struct PendingAsyncHttpSlot {
 
     fn freeRecvBuf(*_) {
         if (rb := _.recv_buf) {
-            std.heap.c_allocator.free(rb);
+            unsafe { std.heap.c_allocator.free(rb); }
             _.recv_buf = null;
         }
         _.recv_len = 0;
@@ -775,7 +786,7 @@ fn sessionHttpRequestAsyncHook(
     resolve_fn: JSValue,
     reject_fn: JSValue,
 ): bool {
-    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)); }
     if (MockFixtures.isFixtureUrl(url)) {
         if (std.mem.indexOf(u8, url, "slow-headers-red.png") != null || std.mem.indexOf(u8, url, "slow-red.png") != null) {
             if (ms_str := MockFixtures.extractQueryParam(url, "ms")) {
@@ -995,7 +1006,7 @@ fn sessionHttpRequestAsyncHook(
         }
     }
 
-    const rbuf = std.heap.c_allocator.alloc(u8, 65536) catch {
+    const rbuf = unsafe { std.heap.c_allocator.alloc(u8, 65536) } catch {
         * = std.c.close(sock_fd);
         return false;
     };
@@ -1026,12 +1037,12 @@ fn sessionHttpRequestAsyncHook(
         let pd_kv_buf: [4096]u8 = [0; 4096];
         let pd_kv_dyn: ([]u8)? = null;
         defer {
-            if (d := pd_kv_dyn) std.heap.c_allocator.free(d);
+            if (d := pd_kv_dyn) unsafe { std.heap.c_allocator.free(d); }
         }
         let pd_kv: []const u8 = "";
         if (post_data.len > 0) {
             const pd_b64 = Base64.encodeAlloc(sess.allocator, post_data) catch "";
-            defer if (pd_b64.len > 0) sess.allocator.free(pd_b64);
+            defer if (pd_b64.len > 0) unsafe { sess.allocator.free(pd_b64); }
             const esc_len = CdpPageSession.jsonEscapedLen(post_data);
             if (esc_len <= 1536) {
                 let pd_esc_buf: [1536]u8 = [0; 1536];
@@ -1044,8 +1055,8 @@ fn sessionHttpRequestAsyncHook(
                     break :blk "";
                 };
             } else {
-                if (pd_esc_buf := std.heap.c_allocator.alloc(u8, esc_len) catch null) {
-                    defer std.heap.c_allocator.free(pd_esc_buf);
+                if (pd_esc_buf := unsafe { std.heap.c_allocator.alloc(u8, esc_len) } catch null) {
+                    defer unsafe { std.heap.c_allocator.free(pd_esc_buf); }
                     const pd_esc = CdpPageSession.escapeJsonStringExact(post_data, pd_esc_buf);
                     if (dyn_buf := std.fmt.allocPrint(std.heap.c_allocator, ",\"hasPostData\":true,\"postData\":\"{s}\",\"postDataEntries\":[{{\"bytes\":\"{s}\"}}]", .{ pd_esc, pd_b64 }) catch null) {
                         pd_kv_dyn = dyn_buf;
@@ -1057,7 +1068,7 @@ fn sessionHttpRequestAsyncHook(
         let nev_buf: [4096]u8 = [0; 4096];
         let nev_dyn: ([]u8)? = null;
         defer {
-            if (d := nev_dyn) std.heap.c_allocator.free(d);
+            if (d := nev_dyn) unsafe { std.heap.c_allocator.free(d); }
         }
         const eff_frame_id = if (frame_id.len > 0) frame_id else sess.frame_id;
         const req_json = std.fmt.bufPrint(
@@ -1082,7 +1093,7 @@ fn sessionHttpRequestAsyncHook(
         if (crlf_r := std.mem.indexOf(u8, req_ht_full, "\r\n")) {
             const req_hdr_lines = if (rpos >= crlf_r + 4) req_ht_full[crlf_r + 2 .. rpos - 2] else "";
             const extra_req_hdrs = formatHttpHeadersExtraInfoJson(req_hdr_lines, sess.allocator);
-            defer if (extra_req_hdrs.len > 2) sess.allocator.free(extra_req_hdrs);
+            defer if (extra_req_hdrs.len > 2) unsafe { sess.allocator.free(extra_req_hdrs); }
             let req_ht_esc_buf: [8192]u8 = undefined;
             const req_ht_esc = escapeJsonString(req_ht_full, &req_ht_esc_buf);
             let extra_req_buf: [8192]u8 = undefined;
@@ -1158,7 +1169,7 @@ pub struct PendingFetchEventSlot {
 
     fn freeDyn(*_) {
         if (dyn_buf := _.params_dyn) {
-            std.heap.c_allocator.free(dyn_buf);
+            unsafe { std.heap.c_allocator.free(dyn_buf); }
             _.params_dyn = null;
         }
         _.params_dyn_consumed = false;
@@ -1718,7 +1729,7 @@ fn setModuleImportMeta(ctx: *JSContext, m: *JSModuleDef, full_url: []const u8) {
 
     let session_ptr: (*CdpPageSession)? = null;
     if (opaque_ptr != null) {
-        session_ptr = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+        session_ptr = unsafe { @ptrCast(@alignCast(opaque_ptr.?)); }
     }
 
     let base_url: []const u8 = "";
@@ -1781,7 +1792,7 @@ fn hasJsonExtension(url: []const u8): bool {
     const cstr = JS_ToCStringLen2(ctx, &len, type_val, 0);
     if (cstr != null) {
         defer JS_FreeCString(ctx, cstr);
-        const s = unsafe { cstr.?[0..len] };
+        const s = unsafe { cstr.?[0..len]; }
         if (std.mem.eql(u8, s, "json")) {
             return 0;
         }
@@ -1809,7 +1820,7 @@ fn hasJsonExtension(url: []const u8): bool {
             const tcstr = JS_ToCStringLen2(ctx, &tlen, type_val, 0);
             if (tcstr != null) {
                 defer JS_FreeCString(ctx, tcstr);
-                const ts = unsafe { tcstr.?[0..tlen] };
+                const ts = unsafe { tcstr.?[0..tlen]; }
                 if (std.mem.eql(u8, ts, "json")) {
                     want_json = true;
                 } else {
@@ -1826,7 +1837,7 @@ fn hasJsonExtension(url: []const u8): bool {
 
     let session_ptr: (*CdpPageSession)? = null;
     if (opaque_ptr != null) {
-        session_ptr = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+        session_ptr = unsafe { @ptrCast(@alignCast(opaque_ptr.?)); }
     }
 
     if (isBareSpecifier(raw_name)) {
@@ -1843,7 +1854,7 @@ fn hasJsonExtension(url: []const u8): bool {
             return null;
         }
         const ptr_s = @as(usize, @intCast(stub_eval.u.uint64));
-        const ms: *JSModuleDef = unsafe { @ptrFromInt(ptr_s) };
+        const ms: *JSModuleDef = unsafe { @ptrFromInt(ptr_s); }
         JS_FreeValue(ctx, stub_eval);
         setModuleImportMeta(ctx, ms, raw_name);
         return ms;
@@ -1872,7 +1883,7 @@ fn hasJsonExtension(url: []const u8): bool {
                     return null;
                 }
                 const ptr_im = @as(usize, @intCast(eval_im.u.uint64));
-                const m_im: *JSModuleDef = unsafe { @ptrFromInt(ptr_im) };
+                const m_im: *JSModuleDef = unsafe { @ptrFromInt(ptr_im); }
                 JS_FreeValue(ctx, eval_im);
                 setModuleImportMeta(ctx, m_im, item.url);
                 return m_im;
@@ -1890,7 +1901,7 @@ fn hasJsonExtension(url: []const u8): bool {
             const csp_ptr = JS_ToCStringLen2(ctx, &csp_len, csp_val, 0);
             if (csp_ptr != null) {
                 defer JS_FreeCString(ctx, csp_ptr);
-                const doc_csp = unsafe { csp_ptr.?[0..csp_len] };
+                const doc_csp = unsafe { csp_ptr.?[0..csp_len]; }
                 if (doc_csp.len > 0) {
                     let doc_origin: []const u8 = if (session_ptr != null) session_ptr.?.url else "";
                     let orig_ptr: ([*c]const u8)? = null;
@@ -1899,7 +1910,7 @@ fn hasJsonExtension(url: []const u8): bool {
                     if (orig_val.tag == JS_TAG_STRING) {
                         let orig_len: usize = 0;
                         orig_ptr = JS_ToCStringLen2(ctx, &orig_len, orig_val, 0);
-                        if (orig_ptr != null) doc_origin = unsafe { orig_ptr.?[0..orig_len] };
+                        if (orig_ptr != null) doc_origin = unsafe { orig_ptr.?[0..orig_len]; }
                     }
                     defer if (orig_ptr != null) JS_FreeCString(ctx, orig_ptr);
                     if (!isModuleUrlAllowedByCsp(doc_origin, doc_csp, full_url)) {
@@ -1911,8 +1922,8 @@ fn hasJsonExtension(url: []const u8): bool {
         }
     }
 
-    let static_buf = std.heap.c_allocator.alloc(u8, 262144) catch return null;
-    defer std.heap.c_allocator.free(static_buf);
+    let static_buf = unsafe { std.heap.c_allocator.alloc(u8, 262144) } catch return null;
+    defer unsafe { std.heap.c_allocator.free(static_buf); }
     let module_code: ([]const u8)? = null;
 
     if (std.mem.startsWith(u8, raw_name, "data:")) {
@@ -2024,7 +2035,7 @@ fn hasJsonExtension(url: []const u8): bool {
         return null;
     }
     const ptr_val = @as(usize, @intCast(eval_val.u.uint64));
-    const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+    const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val); }
     JS_FreeValue(ctx, eval_val);
     setModuleImportMeta(ctx, m, full_url);
     return m;
@@ -2110,18 +2121,18 @@ fn extractSourceUrl(code: []const u8, out_buf: []u8): [*c]const u8 {
     const n = @min(trimmed.len, out_buf.len - 1);
     @memcpy(out_buf[0..n], trimmed[0..n]);
     out_buf[n] = 0;
-    return unsafe { @ptrCast(&out_buf[0]) };
+    return unsafe { @ptrCast(&out_buf[0]); }
 }
 
 fn sessionCovHitHook(opaque_ptr: *!?, sid: u32, range_idx: u32): bool {
-    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)) };
+    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)); }
     sess.profiler_state.recordHit(sid, range_idx);
     return true;
 }
 
 fn sessionOnEvalHook(opaque_ptr: *!?, code: []const u8, did_alloc: *bool): ([]u8)? {
     did_alloc.* = false;
-    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)) };
+    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)); }
     if (!sess.profiler_state.precise_active && !sess.debugger_state.enabled) {
         return null;
     }
@@ -2132,7 +2143,7 @@ fn sessionOnEvalHook(opaque_ptr: *!?, code: []const u8, did_alloc: *bool): ([]u8
         return ib;
     }
     if (prepared.len == 0) return null;
-    const dup = std.heap.c_allocator.dupe(u8, prepared) catch return null;
+    const dup = unsafe { std.heap.c_allocator.dupe(u8, prepared) } catch return null;
     did_alloc.* = true;
     return dup;
 }
@@ -2195,11 +2206,11 @@ pub struct CdpPageSession {
     renderer_active: bool = false,
     frames_rendered: u64 = 0,
     nav_start_ms: i64 = 0,
-    import_map_entries: std.ArrayListUnmanaged(ImportMapEntry) = .empty,
-    inline_modules: std.ArrayListUnmanaged(InlineModuleEntry) = .empty,
-    resolved_modules: std.ArrayListUnmanaged(ResolvedModuleEntry) = .empty,
-    rejected_modules: std.ArrayListUnmanaged(ResolvedModuleEntry) = .empty,
-    modulepreload_pins: std.ArrayListUnmanaged(ModuleIntegrityEntry) = .empty,
+    import_map_entries: ManagedVec<ImportMapEntry>,
+    inline_modules: ManagedVec<InlineModuleEntry>,
+    resolved_modules: ManagedVec<ResolvedModuleEntry>,
+    rejected_modules: ManagedVec<ResolvedModuleEntry>,
+    modulepreload_pins: ManagedVec<ModuleIntegrityEntry>,
 
     // Emulation & Viewport overrides
     viewport_width: f32 = 1280.0,
@@ -2342,7 +2353,7 @@ pub struct CdpPageSession {
     // DOM domain mutation tracking
     dom_enabled: bool = false,
     dom_document_sent: bool = false,
-    known_dom_nodes: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty,
+    known_dom_nodes: ManagedVec<u8>,
 
     pending_css_events: [16]CdpEvent = [CdpEvent{}; 16],
     pending_css_event_count: usize = 0,
@@ -2422,12 +2433,12 @@ pub struct CdpPageSession {
     font_asset_cache_bytes: u64 = 0,
     deferred_fonts: [16]DeferredFontFace = [DeferredFontFace{}; 16],
     deferred_font_count: usize = 0,
-    new_document_scripts: std.ArrayListUnmanaged(NewDocumentScriptEntry) = .empty,
+    new_document_scripts: ManagedVec<NewDocumentScriptEntry>,
     next_new_doc_script_id: u64 = 1,
-    init_world_names: std.ArrayListUnmanaged([]const u8) = .empty,
+    init_world_names: ManagedVec<[]const u8>,
 
     pub static fn init(allocator: std.mem.Allocator): (*CdpPageSession)! {
-        let ptr = std.heap.c_allocator.create(CdpPageSession) catch return error.AllocFailed;
+        let ptr = unsafe { std.heap.c_allocator.create(CdpPageSession) } catch return error.AllocFailed;
         const document = Document.init(allocator) catch return error.DocInitFailed;
         const layout_tree = LayoutTree.init(allocator, 1280.0, 720.0) catch return error.LayoutInitFailed;
         const js_rt = JsRuntime.init(512 * 1024 * 1024, 40000) catch return error.JsRuntimeFailed;
@@ -2438,9 +2449,14 @@ pub struct CdpPageSession {
         ptr.doc = document;
         ptr.layout = layout_tree;
         ptr.rt = js_rt;
-        ptr.new_document_scripts = .empty;
+        ptr.import_map_entries = ManagedVec<ImportMapEntry>.init(std.heap.c_allocator);
+        ptr.inline_modules = ManagedVec<InlineModuleEntry>.init(std.heap.c_allocator);
+        ptr.resolved_modules = ManagedVec<ResolvedModuleEntry>.init(std.heap.c_allocator);
+        ptr.rejected_modules = ManagedVec<ResolvedModuleEntry>.init(std.heap.c_allocator);
+        ptr.modulepreload_pins = ManagedVec<ModuleIntegrityEntry>.init(std.heap.c_allocator);
+        ptr.new_document_scripts = ManagedVec<NewDocumentScriptEntry>.init(std.heap.c_allocator);
         ptr.next_new_doc_script_id = 1;
-        ptr.init_world_names = .empty;
+        ptr.init_world_names = ManagedVec<[]const u8>.init(std.heap.c_allocator);
         ptr.ctx = JsContext { raw_ctx: undefined, runtime: undefined };
         ptr.dom_ctx = null;
         ptr.url = "about:blank";
@@ -2508,7 +2524,7 @@ pub struct CdpPageSession {
         ptr.screencast_handler = ScreencastHandler.init();
         ptr.resource_store = ResourceStore.init();
         ptr.facade = KitesurfFacade{};
-        ptr.known_dom_nodes = std.ArrayListUnmanaged(u8).empty;
+        ptr.known_dom_nodes = ManagedVec<u8>.init(std.heap.c_allocator);
         ptr.next_context_id = 3;
         ptr.iframe_ctx_id = 3;
         ptr.next_nav_id = 1;
@@ -2614,7 +2630,7 @@ pub struct CdpPageSession {
                     if (!has_cookie_hdr) {
                         const cookie_hdr = _.getActiveCookieJar().cookieHeaderForUrl(target_url, null, _.allocator);
                         if (cookie_hdr != null) {
-                            defer _.allocator.free(cookie_hdr.?);
+                            defer unsafe { _.allocator.free(cookie_hdr.?); }
                             if (cookie_hdr.?.len > 0) {
                                 let cookie_esc_buf: [2048]u8 = [0; 2048];
                                 const esc_cookie = escapeJsonString(cookie_hdr.?, &cookie_esc_buf);
@@ -2706,11 +2722,11 @@ pub struct CdpPageSession {
             let mime_esc_buf: [128]u8 = [0; 128];
             const mime_esc = escapeJsonString(mime_type, &mime_esc_buf);
             const hdrs_json = formatHttpHeadersJson(res.raw_headers, _.allocator);
-            defer if (hdrs_json.len > 2) _.allocator.free(hdrs_json);
+            defer if (hdrs_json.len > 2) unsafe { _.allocator.free(hdrs_json); }
             let nev_buf: [4096]u8 = [0; 4096];
             let nev_dyn: ([]u8)? = null;
             defer {
-                if (d := nev_dyn) _.allocator.free(d);
+                if (d := nev_dyn) unsafe { _.allocator.free(d); }
             }
             const resp_json = std.fmt.bufPrint(
                 &nev_buf,
@@ -2747,10 +2763,9 @@ pub struct CdpPageSession {
         const alloc = std.heap.c_allocator;
         let i: usize = 0;
         while (i < _.init_world_names.items.len) : (i += 1) {
-            alloc.free(_.init_world_names.items[i]);
+            unsafe { alloc.free(_.init_world_names.items[i]); }
         }
-        _.init_world_names.deinit(alloc);
-        _.init_world_names = .empty;
+        _.init_world_names.clearRetainingCapacity();
     }
 
     pub fn registerInitWorldName(*_, world_name: []const u8) {
@@ -2760,9 +2775,9 @@ pub struct CdpPageSession {
             if (std.mem.eql(u8, _.init_world_names.items[i], world_name)) return;
         }
         const alloc = std.heap.c_allocator;
-        const dup = alloc.dupe(u8, world_name) catch return;
-        _.init_world_names.append(alloc, dup) catch {
-            alloc.free(dup);
+        const dup = unsafe { alloc.dupe(u8, world_name) } catch return;
+        _.init_world_names.push(dup) catch {
+            unsafe { alloc.free(dup); }
         };
     }
 
@@ -2770,11 +2785,10 @@ pub struct CdpPageSession {
         const alloc = std.heap.c_allocator;
         let i: usize = 0;
         while (i < _.new_document_scripts.items.len) : (i += 1) {
-            alloc.free(_.new_document_scripts.items[i].id);
-            alloc.free(_.new_document_scripts.items[i].source);
+            unsafe { alloc.free(_.new_document_scripts.items[i].id); }
+            unsafe { alloc.free(_.new_document_scripts.items[i].source); }
         }
-        _.new_document_scripts.deinit(alloc);
-        _.new_document_scripts = .empty;
+        _.new_document_scripts.clearRetainingCapacity();
     }
 
     pub fn addNewDocumentScript(*_, source: []const u8, out_id_buf: []u8): []const u8 {
@@ -2782,17 +2796,17 @@ pub struct CdpPageSession {
         const seq = _.next_new_doc_script_id;
         _.next_new_doc_script_id += 1;
         const id_slice = std.fmt.bufPrint(out_id_buf, "capsurf-script-{d}", .{seq}) catch "capsurf-script-1";
-        const dup_id = alloc.dupe(u8, id_slice) catch return id_slice;
-        const dup_src = alloc.dupe(u8, source) catch {
-            alloc.free(dup_id);
+        const dup_id = unsafe { alloc.dupe(u8, id_slice) } catch return id_slice;
+        const dup_src = unsafe { alloc.dupe(u8, source) } catch {
+            unsafe { alloc.free(dup_id); }
             return id_slice;
         };
-        _.new_document_scripts.append(alloc, NewDocumentScriptEntry{
+        _.new_document_scripts.push(NewDocumentScriptEntry{
             id: dup_id,
             source: dup_src,
         }) catch {
-            alloc.free(dup_id);
-            alloc.free(dup_src);
+            unsafe { alloc.free(dup_id); }
+            unsafe { alloc.free(dup_src); }
         };
         return id_slice;
     }
@@ -2802,8 +2816,8 @@ pub struct CdpPageSession {
         let i: usize = 0;
         while (i < _.new_document_scripts.items.len) {
             if (std.mem.eql(u8, _.new_document_scripts.items[i].id, id)) {
-                alloc.free(_.new_document_scripts.items[i].id);
-                alloc.free(_.new_document_scripts.items[i].source);
+                unsafe { alloc.free(_.new_document_scripts.items[i].id); }
+                unsafe { alloc.free(_.new_document_scripts.items[i].source); }
                 * = _.new_document_scripts.orderedRemove(i);
             } else {
                 i += 1;
@@ -2815,41 +2829,36 @@ pub struct CdpPageSession {
         const alloc = std.heap.c_allocator;
         let i: usize = 0;
         while (i < _.import_map_entries.items.len) : (i += 1) {
-            alloc.free(_.import_map_entries.items[i].key);
-            alloc.free(_.import_map_entries.items[i].val);
+            unsafe { alloc.free(_.import_map_entries.items[i].key); }
+            unsafe { alloc.free(_.import_map_entries.items[i].val); }
         }
-        _.import_map_entries.deinit(alloc);
-        _.import_map_entries = .empty;
+        _.import_map_entries.clearRetainingCapacity();
 
         let j: usize = 0;
         while (j < _.inline_modules.items.len) : (j += 1) {
-            alloc.free(_.inline_modules.items[j].url);
-            alloc.free(_.inline_modules.items[j].code);
+            unsafe { alloc.free(_.inline_modules.items[j].url); }
+            unsafe { alloc.free(_.inline_modules.items[j].code); }
         }
-        _.inline_modules.deinit(alloc);
-        _.inline_modules = .empty;
+        _.inline_modules.clearRetainingCapacity();
 
         let k: usize = 0;
         while (k < _.resolved_modules.items.len) : (k += 1) {
-            alloc.free(_.resolved_modules.items[k].url);
+            unsafe { alloc.free(_.resolved_modules.items[k].url); }
         }
-        _.resolved_modules.deinit(alloc);
-        _.resolved_modules = .empty;
+        _.resolved_modules.clearRetainingCapacity();
 
         let r: usize = 0;
         while (r < _.rejected_modules.items.len) : (r += 1) {
-            alloc.free(_.rejected_modules.items[r].url);
+            unsafe { alloc.free(_.rejected_modules.items[r].url); }
         }
-        _.rejected_modules.deinit(alloc);
-        _.rejected_modules = .empty;
+        _.rejected_modules.clearRetainingCapacity();
 
         let p: usize = 0;
         while (p < _.modulepreload_pins.items.len) : (p += 1) {
-            alloc.free(_.modulepreload_pins.items[p].url);
-            alloc.free(_.modulepreload_pins.items[p].integrity);
+            unsafe { alloc.free(_.modulepreload_pins.items[p].url); }
+            unsafe { alloc.free(_.modulepreload_pins.items[p].integrity); }
         }
-        _.modulepreload_pins.deinit(alloc);
-        _.modulepreload_pins = .empty;
+        _.modulepreload_pins.clearRetainingCapacity();
     }
 
     pub fn isModuleRejected(*_, url: []const u8): bool {
@@ -2862,9 +2871,9 @@ pub struct CdpPageSession {
 
     pub fn markModuleRejected(*_, url: []const u8) {
         if (url.len == 0 || _.isModuleRejected(url)) return;
-        const dup = std.heap.c_allocator.dupe(u8, url) catch return;
-        _.rejected_modules.append(std.heap.c_allocator, ResolvedModuleEntry{ url: dup }) catch {
-            std.heap.c_allocator.free(dup);
+        const dup = unsafe { std.heap.c_allocator.dupe(u8, url) } catch return;
+        _.rejected_modules.push(ResolvedModuleEntry{ url: dup }) catch {
+            unsafe { std.heap.c_allocator.free(dup); }
         };
     }
 
@@ -2874,20 +2883,20 @@ pub struct CdpPageSession {
         let i: usize = 0;
         while (i < _.modulepreload_pins.items.len) : (i += 1) {
             if (std.mem.eql(u8, _.modulepreload_pins.items[i].url, url)) {
-                const di = alloc.dupe(u8, integrity) catch return;
-                alloc.free(_.modulepreload_pins.items[i].integrity);
+                const di = unsafe { alloc.dupe(u8, integrity) } catch return;
+                unsafe { alloc.free(_.modulepreload_pins.items[i].integrity); }
                 _.modulepreload_pins.items[i].integrity = di;
                 return;
             }
         }
-        const du = alloc.dupe(u8, url) catch return;
-        const di = alloc.dupe(u8, integrity) catch {
-            alloc.free(du);
+        const du = unsafe { alloc.dupe(u8, url) } catch return;
+        const di = unsafe { alloc.dupe(u8, integrity) } catch {
+            unsafe { alloc.free(du); }
             return;
         };
-        _.modulepreload_pins.append(alloc, ModuleIntegrityEntry{ url: du, integrity: di }) catch {
-            alloc.free(du);
-            alloc.free(di);
+        _.modulepreload_pins.push(ModuleIntegrityEntry{ url: du, integrity: di }) catch {
+            unsafe { alloc.free(du); }
+            unsafe { alloc.free(di); }
         };
     }
 
@@ -2911,9 +2920,9 @@ pub struct CdpPageSession {
 
     pub fn markModuleResolved(*_, url: []const u8) {
         if (url.len == 0 || _.isModuleResolved(url)) return;
-        const dup = std.heap.c_allocator.dupe(u8, url) catch return;
-        _.resolved_modules.append(std.heap.c_allocator, ResolvedModuleEntry{ url: dup }) catch {
-            std.heap.c_allocator.free(dup);
+        const dup = unsafe { std.heap.c_allocator.dupe(u8, url) } catch return;
+        _.resolved_modules.push(ResolvedModuleEntry{ url: dup }) catch {
+            unsafe { std.heap.c_allocator.free(dup); }
         };
     }
 
@@ -2923,55 +2932,53 @@ pub struct CdpPageSession {
         let i: usize = 0;
         while (i < _.import_map_entries.items.len) : (i += 1) {
             if (std.mem.eql(u8, _.import_map_entries.items[i].key, key)) {
-                const new_val = alloc.dupe(u8, val) catch return;
-                alloc.free(_.import_map_entries.items[i].val);
+                const new_val = unsafe { alloc.dupe(u8, val) } catch return;
+                unsafe { alloc.free(_.import_map_entries.items[i].val); }
                 _.import_map_entries.items[i].val = new_val;
                 return;
             }
         }
-        const dk = alloc.dupe(u8, key) catch return;
-        const dv = alloc.dupe(u8, val) catch {
-            alloc.free(dk);
+        const dk = unsafe { alloc.dupe(u8, key) } catch return;
+        const dv = unsafe { alloc.dupe(u8, val) } catch {
+            unsafe { alloc.free(dk); }
             return;
         };
-        _.import_map_entries.append(alloc, ImportMapEntry{ key: dk, val: dv }) catch {
-            alloc.free(dk);
-            alloc.free(dv);
+        _.import_map_entries.push(ImportMapEntry{ key: dk, val: dv }) catch {
+            unsafe { alloc.free(dk); }
+            unsafe { alloc.free(dv); }
         };
     }
 
     pub fn syncImportMapToJs(*_) {
-        let js_buf = std.ArrayListUnmanaged(u8).empty;
-        defer js_buf.deinit(std.heap.c_allocator);
-        const alloc = std.heap.c_allocator;
-        js_buf.appendSlice(alloc, "globalThis.__capsurf_im_entries=[") catch return;
+        let js_buf = OwnedBytes.init(std.heap.c_allocator);
+        js_buf.appendSlice("globalThis.__capsurf_im_entries=[") catch return;
         let i: usize = 0;
         while (i < _.import_map_entries.items.len) : (i += 1) {
-            if (i > 0) js_buf.append(alloc, ',') catch return;
+            if (i > 0) js_buf.appendByte(',') catch return;
             let k_buf: [4096]u8 = undefined;
             let v_buf: [4096]u8 = undefined;
             const ek = escapeJsonString(_.import_map_entries.items[i].key, &k_buf);
             const ev = escapeJsonString(_.import_map_entries.items[i].val, &v_buf);
-            js_buf.appendSlice(alloc, "[\"") catch return;
-            js_buf.appendSlice(alloc, ek) catch return;
-            js_buf.appendSlice(alloc, "\",\"") catch return;
-            js_buf.appendSlice(alloc, ev) catch return;
-            js_buf.appendSlice(alloc, "\"]") catch return;
+            js_buf.appendSlice("[\"") catch return;
+            js_buf.appendSlice(ek) catch return;
+            js_buf.appendSlice("\",\"") catch return;
+            js_buf.appendSlice(ev) catch return;
+            js_buf.appendSlice("\"]") catch return;
         }
-        js_buf.appendSlice(alloc, "];") catch return;
-        const v = _.ctx.eval(js_buf.items);
+        js_buf.appendSlice("];") catch return;
+        const v = _.ctx.eval(js_buf.asSlice());
         _.ctx.freeValue(v);
     }
 
     pub fn processImportMapScript(*_, raw_json: []const u8, base_url: []const u8) {
-        let raw_esc = std.heap.c_allocator.alloc(u8, raw_json.len * 2 + 16) catch return;
-        defer std.heap.c_allocator.free(raw_esc);
+        let raw_esc = unsafe { std.heap.c_allocator.alloc(u8, raw_json.len * 2 + 16) } catch return;
+        defer unsafe { std.heap.c_allocator.free(raw_esc); }
         const esc_json = escapeJsonString(raw_json, raw_esc);
         let base_buf: [2048]u8 = undefined;
         const esc_base = escapeJsonString(base_url, &base_buf);
 
-        let script_buf = std.heap.c_allocator.alloc(u8, esc_json.len + esc_base.len + 1024) catch return;
-        defer std.heap.c_allocator.free(script_buf);
+        let script_buf = unsafe { std.heap.c_allocator.alloc(u8, esc_json.len + esc_base.len + 1024) } catch return;
+        defer unsafe { std.heap.c_allocator.free(script_buf); }
         const js = std.fmt.bufPrint(
             script_buf,
             "(function(){{try{{var obj=JSON.parse(\"{s}\");if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';var im=obj.imports;if(!im||typeof im!=='object'||Array.isArray(im))return '';var ks=Object.keys(im);var out=[];for(var i=0;i<ks.length;i++){{var k=ks[i];if(k.length>2048)return '';var v=im[k];if(typeof v!=='string')continue;if(v.length>2048)return '';var nk=k;if(/^(?:\\/|\\.\\.?\\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(k)){{try{{nk=new URL(k,\"{s}\").href;}}catch(e){{continue;}}}}var nv=v;try{{nv=new URL(v,\"{s}\").href;}}catch(e){{continue;}}out.push(nk+'\\n'+nv);}}return out.join('\\n');}}catch(e){{return '';}}}})()",
@@ -3105,7 +3112,7 @@ pub struct CdpPageSession {
     pub fn executeModuleScript(*_, code: []const u8, mod_url: []const u8, script_nid: usize, has_src: bool) {
         if (_.script_execution_disabled) return;
         let inst_buf: ([]u8)? = null;
-        defer if (ib := inst_buf) std.heap.c_allocator.free(ib);
+        defer if (ib := inst_buf) unsafe { std.heap.c_allocator.free(ib); }
         const exec_code = _.prepareScriptForEval(code, mod_url, true, false, false, &inst_buf);
 
         let url_buf: [1024]u8 = [0; 1024];
@@ -3113,8 +3120,8 @@ pub struct CdpPageSession {
         @memcpy(url_buf[0..ulen], mod_url[0..ulen]);
         url_buf[ulen] = 0;
 
-        let code_z = std.heap.c_allocator.alloc(u8, exec_code.len + 1) catch return;
-        defer std.heap.c_allocator.free(code_z);
+        let code_z = unsafe { std.heap.c_allocator.alloc(u8, exec_code.len + 1) } catch return;
+        defer unsafe { std.heap.c_allocator.free(code_z); }
         @memcpy(code_z[0..exec_code.len], exec_code);
         code_z[exec_code.len] = 0;
 
@@ -3132,7 +3139,7 @@ pub struct CdpPageSession {
             _.ctx.freeValue(exc);
         } else {
             const ptr_val = @as(usize, @intCast(compiled.u.uint64));
-            const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+            const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val); }
             setModuleImportMeta(_.ctx.raw_ctx, m, mod_url);
             const exec_res = JS_EvalFunction(_.ctx.raw_ctx, compiled);
             if (jsIsException(exec_res)) {
@@ -3169,8 +3176,8 @@ pub struct CdpPageSession {
             }
             return !_.checkWindowStopped();
         }
-        let code_buf = _.allocator.alloc(u8, 2097152) catch return !_.checkWindowStopped();
-        defer _.allocator.free(code_buf);
+        let code_buf = unsafe { _.allocator.alloc(u8, 2097152) } catch return !_.checkWindowStopped();
+        defer unsafe { _.allocator.free(code_buf); }
         let code_len: usize = 0;
         const fetch_res = _.fetchSubresourceWithFetchHook(item.url, nav_url, "Script", "*/*", code_buf) catch HttpLoaderResult{ status_code: 0 };
         _.pumpFetchVerdicts();
@@ -3248,19 +3255,19 @@ pub struct CdpPageSession {
         if (std.mem.eql(u8, parsed_slice, "<eval>") && fallback_url.len > 0 && fallback_url.len < url_z_buf.len) {
             @memcpy(url_z_buf[0..fallback_url.len], fallback_url);
             url_z_buf[fallback_url.len] = 0;
-            fname = unsafe { @ptrCast(&url_z_buf) };
+            fname = unsafe { @ptrCast(&url_z_buf); }
         }
         let inst_buf: ([]u8)? = null;
-        defer if (ib := inst_buf) std.heap.c_allocator.free(ib);
+        defer if (ib := inst_buf) unsafe { std.heap.c_allocator.free(ib); }
         const prepared_code = _.prepareScriptForEval(code, fallback_url, false, false, false, &inst_buf);
 
         let eval_code: []const u8 = prepared_code;
         let padded_buf: ([]u8)? = null;
-        defer if (pb := padded_buf) std.heap.page_allocator.free(pb);
+        defer if (pb := padded_buf) unsafe { unsafe { std.heap.page_allocator.free(pb); } }
         if (!has_src && script_nid > 0 && script_nid < _.doc.nodes.items.len) {
             const line_off = @as(usize, _.doc.nodes.items[script_nid].source_line);
             if (line_off > 0 && line_off <= 10000) {
-                if (buf := std.heap.page_allocator.alloc(u8, line_off + prepared_code.len) catch null) {
+                if (buf := unsafe { std.heap.page_allocator.alloc(u8, line_off + prepared_code.len) } catch null) {
                     @memset(buf[0..line_off], '\n');
                     if (prepared_code.len > 0) {
                         @memcpy(buf[line_off..line_off + prepared_code.len], prepared_code);
@@ -3305,11 +3312,11 @@ pub struct CdpPageSession {
         let ni: usize = 0;
         while (ni < nav_count) : (ni += 1) {
             if (_.nav_entries[ni].url.len > 0) {
-                _.allocator.free(_.nav_entries[ni].url);
+                unsafe { _.allocator.free(_.nav_entries[ni].url); }
                 _.nav_entries[ni].url = "";
             }
             if (_.nav_entries[ni].title.len > 0) {
-                _.allocator.free(_.nav_entries[ni].title);
+                unsafe { _.allocator.free(_.nav_entries[ni].title); }
                 _.nav_entries[ni].title = "";
             }
         }
@@ -3319,23 +3326,22 @@ pub struct CdpPageSession {
         let pi: usize = 0;
         while (pi < p_count) : (pi += 1) {
             if (_.pending_same_doc_urls[pi].len > 0) {
-                _.allocator.free(_.pending_same_doc_urls[pi]);
+                unsafe { _.allocator.free(_.pending_same_doc_urls[pi]); }
                 _.pending_same_doc_urls[pi] = "";
             }
         }
         _.pending_same_doc_count = 0;
 
         if (_.raw_html.len > 0) {
-            _.allocator.free(_.raw_html);
+            unsafe { _.allocator.free(_.raw_html); }
             _.raw_html = "";
         }
         if (_.dom_ctx != null) {
             _.dom_ctx.?.deinitDomMutations();
-            std.heap.c_allocator.destroy(_.dom_ctx.?);
+            unsafe { std.heap.c_allocator.destroy(_.dom_ctx.?); }
             _.dom_ctx = null;
         }
-        _.known_dom_nodes.deinit(std.heap.c_allocator);
-        _.known_dom_nodes = std.ArrayListUnmanaged(u8).empty;
+        _.known_dom_nodes.clearRetainingCapacity();
         _.wrappers_demoted = 0;
         _.wrappers_revived = 0;
         _.wrappers_reclaimed = 0;
@@ -3380,7 +3386,7 @@ pub struct CdpPageSession {
         _.rt.deinit();
         _.layout.deinit();
         _.doc.deinit();
-        std.heap.c_allocator.destroy(_);
+        unsafe { std.heap.c_allocator.destroy(_); }
     }
 
     pub fn clearCookies(*_) {
@@ -3519,7 +3525,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(v);
         if (jsIsException(v)) return;
         const json_str = _.ctx.toCString(v);
-        defer std.heap.c_allocator.free(json_str);
+        defer unsafe { std.heap.c_allocator.free(json_str); }
         if (json_str.len == 0 || json_str.len > 4096) return;
 
         let idx: usize = 0;
@@ -3609,8 +3615,8 @@ pub struct CdpPageSession {
             _.ctx.freeValue(ret_v);
         }
         _.webmcp_invocation_count = 0;
-        let saved_unload_consoles = _.allocator.alloc(ConsoleRecord, 16) catch null;
-        defer if (saved_unload_consoles != null) _.allocator.free(saved_unload_consoles.?);
+        let saved_unload_consoles = unsafe { _.allocator.alloc(ConsoleRecord, 16) } catch null;
+        defer if (saved_unload_consoles != null) unsafe { _.allocator.free(saved_unload_consoles.?); }
         let saved_unload_console_count: usize = 0;
         if (_.has_document) {
             const unload_res = _.ctx.eval(
@@ -3634,17 +3640,17 @@ pub struct CdpPageSession {
         _.title = "";
         _.doc.deinit();
         if (_.raw_html.len > 0) {
-            _.allocator.free(_.raw_html);
+            unsafe { _.allocator.free(_.raw_html); }
             _.raw_html = "";
         }
 
         let wrapped_html: []const u8 = html;
         let svg_buf: ([]u8)? = null;
-        defer if (svg_buf != null) _.allocator.free(svg_buf.?);
+        defer if (svg_buf != null) unsafe { _.allocator.free(svg_buf.?); }
 
         if (!_.in_set_document_content && isSvgDocument(nav_url, "", html)) {
             const extra_sz = 2048 + html.len * 2;
-            svg_buf = _.allocator.alloc(u8, extra_sz) catch null;
+            svg_buf = unsafe { _.allocator.alloc(u8, extra_sz) } catch null;
             if (svg_buf != null) {
                 const vw_u = @as(u32, @intFromFloat(_.viewport_width));
                 const vh_u = @as(u32, @intFromFloat(_.viewport_height));
@@ -3655,7 +3661,7 @@ pub struct CdpPageSession {
             }
         }
 
-        _.raw_html = _.allocator.dupe(u8, wrapped_html) catch return error.AllocFailed;
+        _.raw_html = unsafe { _.allocator.dupe(u8, wrapped_html) } catch return error.AllocFailed;
         _.doc = Document.init(_.allocator) catch return error.DocReinitFailed;
         _.doc.parseHtml(_.raw_html) catch return error.HtmlParseFailed;
         _.initial_html_max_nid = _.doc.nodes.items.len;
@@ -3670,24 +3676,24 @@ pub struct CdpPageSession {
         }
 
         // Layout & Styles: collect embedded <style> tags and external <link rel="stylesheet">
-        let css_buf = _.allocator.alloc(u8, 65536) catch null;
-        defer if (css_buf != null) _.allocator.free(css_buf.?);
+        let css_buf = unsafe { _.allocator.alloc(u8, 65536) } catch null;
+        defer if (css_buf != null) unsafe { _.allocator.free(css_buf.?); }
         let css_len: usize = 0;
-        let ext_css_buf = _.allocator.alloc(u8, 32768) catch null;
-        defer if (ext_css_buf != null) _.allocator.free(ext_css_buf.?);
+        let ext_css_buf = unsafe { _.allocator.alloc(u8, 32768) } catch null;
+        defer if (ext_css_buf != null) unsafe { _.allocator.free(ext_css_buf.?); }
         let ext_css_len: usize = 0;
-        let ext_link_urls = _.allocator.alloc([1024]u8, 16) catch null;
-        defer if (ext_link_urls != null) _.allocator.free(ext_link_urls.?);
+        let ext_link_urls = unsafe { _.allocator.alloc([1024]u8, 16) } catch null;
+        defer if (ext_link_urls != null) unsafe { _.allocator.free(ext_link_urls.?); }
         let ext_link_url_lens: [16]usize = [0; 16];
-        let ext_link_final_urls = _.allocator.alloc([1024]u8, 16) catch null;
-        defer if (ext_link_final_urls != null) _.allocator.free(ext_link_final_urls.?);
+        let ext_link_final_urls = unsafe { _.allocator.alloc([1024]u8, 16) } catch null;
+        defer if (ext_link_final_urls != null) unsafe { _.allocator.free(ext_link_final_urls.?); }
         let ext_link_final_lens: [16]usize = [0; 16];
         let ext_link_origin_clean: [16]bool = [true; 16];
         let ext_link_offs: [16]usize = [0; 16];
         let ext_link_lens: [16]usize = [0; 16];
         let ext_link_count: usize = 0;
-        let async_css_urls = _.allocator.alloc([1024]u8, 16) catch null;
-        defer if (async_css_urls != null) _.allocator.free(async_css_urls.?);
+        let async_css_urls = unsafe { _.allocator.alloc([1024]u8, 16) } catch null;
+        defer if (async_css_urls != null) unsafe { _.allocator.free(async_css_urls.?); }
         let async_css_url_lens: [16]usize = [0; 16];
         let async_css_count: usize = 0;
         let has_http_ext_css = false;
@@ -3783,8 +3789,8 @@ pub struct CdpPageSession {
                                             }
                                         }
                                     }
-                                    if (tmp_css_buf := _.allocator.alloc(u8, 16384) catch null) {
-                                        defer _.allocator.free(tmp_css_buf);
+                                    if (tmp_css_buf := unsafe { _.allocator.alloc(u8, 16384) } catch null) {
+                                        defer unsafe { _.allocator.free(tmp_css_buf); }
                                         let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_href, "", "", tmp_css_buf, null);
                                         if (loaded_css == null) {
                                             loaded_css = MockFixtures.handleFixtureRequest(href_attr, "", "", tmp_css_buf, null);
@@ -3835,23 +3841,23 @@ pub struct CdpPageSession {
         _.layout.viewport_width = _.viewport_width;
         _.layout.viewport_height = _.viewport_height;
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
-        defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
+        let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+        defer if (sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
         if (sheet_ptr != null) {
             sheet_ptr.?.* = StyleSheet{};
             sheet_ptr.?.dpr = _.device_scale_factor;
             StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme, _.emulated_media_print);
             const count = @max(@as(usize, 1), _.doc.nodeCount());
-            let styles = _.allocator.alloc(ComputedStyle, count) catch null;
-            defer if (styles != null) _.allocator.free(styles.?);
+            let styles = unsafe { _.allocator.alloc(ComputedStyle, count) } catch null;
+            defer if (styles != null) unsafe { _.allocator.free(styles.?); }
             if (styles != null) {
                 Cascade.computeStyles(&_.doc, sheet_ptr.?, styles.?, 16.0);
                 _.layout.computeLayout(&_.doc, styles.?) catch {};
                 if (sheet_ptr.?.container_rule_count > 0) {
-                    let box_w = _.allocator.alloc(f32, count) catch null;
-                    let box_h = _.allocator.alloc(f32, count) catch null;
-                    defer if (box_w != null) _.allocator.free(box_w.?);
-                    defer if (box_h != null) _.allocator.free(box_h.?);
+                    let box_w = unsafe { _.allocator.alloc(f32, count) } catch null;
+                    let box_h = unsafe { _.allocator.alloc(f32, count) } catch null;
+                    defer if (box_w != null) unsafe { _.allocator.free(box_w.?); }
+                    defer if (box_h != null) unsafe { _.allocator.free(box_h.?); }
                     if (box_w != null && box_h != null) {
                         let cq_pass: usize = 0;
                         while (cq_pass < 3) : (cq_pass += 1) {
@@ -3880,11 +3886,10 @@ pub struct CdpPageSession {
         // Mount to JS Context
         if (_.dom_ctx != null) {
             _.dom_ctx.?.deinitDomMutations();
-            std.heap.c_allocator.destroy(_.dom_ctx.?);
+            unsafe { std.heap.c_allocator.destroy(_.dom_ctx.?); }
             _.dom_ctx = null;
         }
-        _.known_dom_nodes.deinit(std.heap.c_allocator);
-        _.known_dom_nodes = std.ArrayListUnmanaged(u8).empty;
+        _.known_dom_nodes.clearRetainingCapacity();
         _.wrappers_demoted = 0;
         _.wrappers_revived = 0;
         _.wrappers_reclaimed = 0;
@@ -4099,8 +4104,8 @@ pub struct CdpPageSession {
         if (!_.skip_raster) {
             let wfnid: usize = 1;
             let found_ext_font = false;
-            if (wf_buf := _.allocator.alloc(u8, 8192) catch null) {
-                defer _.allocator.free(wf_buf);
+            if (wf_buf := unsafe { _.allocator.alloc(u8, 8192) } catch null) {
+                defer unsafe { _.allocator.free(wf_buf); }
                 while (wfnid < _.doc.nodes.items.len && !found_ext_font) : (wfnid += 1) {
                     const wfn = &_.doc.nodes.items[wfnid];
                     if (wfn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(wfn.tag_name, "style")) {
@@ -4195,8 +4200,8 @@ pub struct CdpPageSession {
                 }
                 if (m.fetch_count > 0 || sync_fetch_will_intercept) {
                     if (MockFixtures.isFixtureUrl(full_u) || MockFixtures.isFixtureUrl(href_a)) {
-                        if (tmp_css_buf := _.allocator.alloc(u8, 16384) catch null) {
-                            defer _.allocator.free(tmp_css_buf);
+                        if (tmp_css_buf := unsafe { _.allocator.alloc(u8, 16384) } catch null) {
+                            defer unsafe { _.allocator.free(tmp_css_buf); }
                             let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_u, "", _.user_agent, tmp_css_buf, null);
                             if (loaded_css == null) {
                                 loaded_css = MockFixtures.handleFixtureRequest(href_a, "", _.user_agent, tmp_css_buf, null);
@@ -4207,7 +4212,7 @@ pub struct CdpPageSession {
                         }
                     } else if (is_http_css) {
                         if (http_css_buf := tryAllocBytes(_.allocator, 65536)) {
-                            defer _.allocator.free(http_css_buf);
+                            defer unsafe { _.allocator.free(http_css_buf); }
                             let fetch_ok = true;
                             let fetch_err_text: []const u8 = "net::ERR_FAILED";
                             const fetch_res = _.fetchSubresourceWithFetchHook(full_u, nav_url, "Stylesheet", "text/css,*/*;q=0.1", http_css_buf) catch |e| blk: {
@@ -4271,14 +4276,14 @@ pub struct CdpPageSession {
             }
             if (has_http_ext_css && css_buf != null) {
                 const updated_css = css_buf.?[0..css_len];
-                let ext_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
-                defer if (ext_sheet_ptr != null) std.heap.c_allocator.destroy(ext_sheet_ptr.?);
+                let ext_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+                defer if (ext_sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(ext_sheet_ptr.?); }
                 if (ext_sheet_ptr != null) {
                     ext_sheet_ptr.?.* = StyleSheet{};
                     StyleSheet.parseInto(ext_sheet_ptr.?, updated_css, _.viewport_width, _.dark_color_scheme);
                     const count = @max(@as(usize, 1), _.doc.nodeCount());
-                    let ext_styles = _.allocator.alloc(ComputedStyle, count) catch null;
-                    defer if (ext_styles != null) _.allocator.free(ext_styles.?);
+                    let ext_styles = unsafe { _.allocator.alloc(ComputedStyle, count) } catch null;
+                    defer if (ext_styles != null) unsafe { _.allocator.free(ext_styles.?); }
                     if (ext_styles != null) {
                         Cascade.computeStyles(&_.doc, ext_sheet_ptr.?, ext_styles.?, 16.0);
                         _.layout.computeLayout(&_.doc, ext_styles.?) catch {};
@@ -4374,10 +4379,10 @@ pub struct CdpPageSession {
             set_url_json_stack_buf[0..]
         else
             blk: {
-                set_url_json_alloc = _.allocator.alloc(u8, needed_json_len) catch null;
+                set_url_json_alloc = unsafe { _.allocator.alloc(u8, needed_json_len) } catch null;
                 break :blk if (set_url_json_alloc != null) set_url_json_alloc.? else set_url_json_stack_buf[0..];
             };
-        defer if (set_url_json_alloc != null) _.allocator.free(set_url_json_alloc.?);
+        defer if (set_url_json_alloc != null) unsafe { _.allocator.free(set_url_json_alloc.?); }
 
         const escaped_nav_url = escapeJsonString(nav_url, json_buf);
         const needed_script_len = escaped_nav_url.len + 128;
@@ -4385,10 +4390,10 @@ pub struct CdpPageSession {
             set_url_stack_buf[0..]
         else
             blk: {
-                set_url_alloc = _.allocator.alloc(u8, needed_script_len) catch null;
+                set_url_alloc = unsafe { _.allocator.alloc(u8, needed_script_len) } catch null;
                 break :blk if (set_url_alloc != null) set_url_alloc.? else set_url_stack_buf[0..];
             };
-        defer if (set_url_alloc != null) _.allocator.free(set_url_alloc.?);
+        defer if (set_url_alloc != null) unsafe { _.allocator.free(set_url_alloc.?); }
 
         const set_url_script = std.fmt.bufPrint(
             script_buf,
@@ -4583,12 +4588,12 @@ pub struct CdpPageSession {
                     const esc_el_url = escapeJsonString(el_url, &esc_el_url_buf);
                     let esc_el_final_buf: [2048]u8 = undefined;
                     const esc_el_final = if (el_final_url.len > 0) escapeJsonString(el_final_url, &esc_el_final_buf) else "";
-                    let esc_el_css = _.allocator.alloc(u8, el_len * 2 + 16) catch null;
-                    defer if (esc_el_css != null) _.allocator.free(esc_el_css.?);
+                    let esc_el_css = unsafe { _.allocator.alloc(u8, el_len * 2 + 16) } catch null;
+                    defer if (esc_el_css != null) unsafe { _.allocator.free(esc_el_css.?); }
                     if (esc_el_css != null) {
                         const escaped_css = escapeJsonString(el_css, esc_el_css.?);
-                        let inj_buf = _.allocator.alloc(u8, escaped_css.len + esc_el_url.len + esc_el_final.len + 768) catch null;
-                        defer if (inj_buf != null) _.allocator.free(inj_buf.?);
+                        let inj_buf = unsafe { _.allocator.alloc(u8, escaped_css.len + esc_el_url.len + esc_el_final.len + 768) } catch null;
+                        defer if (inj_buf != null) unsafe { _.allocator.free(inj_buf.?); }
                         if (inj_buf != null) {
                             const oc_str = if (el_origin_clean) "true" else "false";
                             const inj_js = std.fmt.bufPrint(
@@ -4608,12 +4613,12 @@ pub struct CdpPageSession {
                     }
                 }
             } else {
-                let esc_ext_css = _.allocator.alloc(u8, ext_css_len * 2 + 16) catch null;
-                defer if (esc_ext_css != null) _.allocator.free(esc_ext_css.?);
+                let esc_ext_css = unsafe { _.allocator.alloc(u8, ext_css_len * 2 + 16) } catch null;
+                defer if (esc_ext_css != null) unsafe { _.allocator.free(esc_ext_css.?); }
                 if (esc_ext_css != null) {
                     const escaped_css = escapeJsonString(ext_css_buf.?[0..ext_css_len], esc_ext_css.?);
-                    let inj_buf = _.allocator.alloc(u8, escaped_css.len + 512) catch null;
-                    defer if (inj_buf != null) _.allocator.free(inj_buf.?);
+                    let inj_buf = unsafe { _.allocator.alloc(u8, escaped_css.len + 512) } catch null;
+                    defer if (inj_buf != null) unsafe { _.allocator.free(inj_buf.?); }
                     if (inj_buf != null) {
                         const inj_js = std.fmt.bufPrint(
                             inj_buf.?,
@@ -4671,13 +4676,13 @@ pub struct CdpPageSession {
                 const nd_src = _.new_document_scripts.items[ndi].source;
                 if (nd_src.len > 0) {
                     const esc_cap = nd_src.len * 2 + 64;
-                    let esc_buf = _.allocator.alloc(u8, esc_cap) catch null;
+                    let esc_buf = unsafe { _.allocator.alloc(u8, esc_cap) } catch null;
                     if (eb := esc_buf) {
-                        defer _.allocator.free(eb);
+                        defer unsafe { _.allocator.free(eb); }
                         const esc_src = escapeJsonString(nd_src, eb);
-                        let push_buf = _.allocator.alloc(u8, esc_src.len + 64) catch null;
+                        let push_buf = unsafe { _.allocator.alloc(u8, esc_src.len + 64) } catch null;
                         if (pb := push_buf) {
-                            defer _.allocator.free(pb);
+                            defer unsafe { _.allocator.free(pb); }
                             const pjs = std.fmt.bufPrint(pb, "globalThis.__capsurf_new_doc_scripts.push(\"{s}\");", .{esc_src}) catch "";
                             if (pjs.len > 0) {
                                 const pv = _.ctx.eval(pjs);
@@ -4880,25 +4885,25 @@ pub struct CdpPageSession {
 
         // Execute inline & external <script> tags in document order (with CSP/SRI/nosniff/redirect gate)
         const initial_node_count = _.doc.nodes.items.len;
-        let defer_scripts = std.ArrayListUnmanaged(PendingScriptItem).empty;
+        let defer_scripts = ManagedVec<PendingScriptItem>.init(std.heap.c_allocator);
         defer {
             let di: usize = 0;
             while (di < defer_scripts.items.len) : (di += 1) {
-                if (defer_scripts.items[di].code.len > 0) std.heap.c_allocator.free(defer_scripts.items[di].code);
-                if (defer_scripts.items[di].url.len > 0) std.heap.c_allocator.free(defer_scripts.items[di].url);
-                if (defer_scripts.items[di].integrity.len > 0) std.heap.c_allocator.free(defer_scripts.items[di].integrity);
+                if (defer_scripts.items[di].code.len > 0) unsafe { std.heap.c_allocator.free(defer_scripts.items[di].code); }
+                if (defer_scripts.items[di].url.len > 0) unsafe { std.heap.c_allocator.free(defer_scripts.items[di].url); }
+                if (defer_scripts.items[di].integrity.len > 0) unsafe { std.heap.c_allocator.free(defer_scripts.items[di].integrity); }
             }
-            defer_scripts.deinit(std.heap.c_allocator);
+            defer_scripts.deinit();
         }
-        let async_scripts = std.ArrayListUnmanaged(PendingScriptItem).empty;
+        let async_scripts = ManagedVec<PendingScriptItem>.init(std.heap.c_allocator);
         defer {
             let ai: usize = 0;
             while (ai < async_scripts.items.len) : (ai += 1) {
-                if (async_scripts.items[ai].code.len > 0) std.heap.c_allocator.free(async_scripts.items[ai].code);
-                if (async_scripts.items[ai].url.len > 0) std.heap.c_allocator.free(async_scripts.items[ai].url);
-                if (async_scripts.items[ai].integrity.len > 0) std.heap.c_allocator.free(async_scripts.items[ai].integrity);
+                if (async_scripts.items[ai].code.len > 0) unsafe { std.heap.c_allocator.free(async_scripts.items[ai].code); }
+                if (async_scripts.items[ai].url.len > 0) unsafe { std.heap.c_allocator.free(async_scripts.items[ai].url); }
+                if (async_scripts.items[ai].integrity.len > 0) unsafe { std.heap.c_allocator.free(async_scripts.items[ai].integrity); }
             }
-            async_scripts.deinit(std.heap.c_allocator);
+            async_scripts.deinit();
         }
         {
             const body_ol = _.ctx.eval("(function(){try{var b=document.body;if(b&&b.getAttribute){var ol=b.getAttribute('onload');if(ol&&typeof window.onload!=='function'){window.onload=new Function('event',ol);}}}catch(e){}})()");
@@ -4943,8 +4948,8 @@ pub struct CdpPageSession {
                 const has_crossorigin = n.hasAttribute("crossorigin");
 
                 const script_buf_cap: usize = if (n.hasAttribute("src")) 2097152 else 262144;
-                let code_buf = _.allocator.alloc(u8, script_buf_cap) catch break;
-                defer _.allocator.free(code_buf);
+                let code_buf = unsafe { _.allocator.alloc(u8, script_buf_cap) } catch break;
+                defer unsafe { _.allocator.free(code_buf); }
                 let code_len: usize = 0;
                 let has_src = false;
                 let script_url_buf: [1024]u8 = [0; 1024];
@@ -5028,8 +5033,8 @@ pub struct CdpPageSession {
                                 !MockFixtures.isFixtureUrl(src_attr))
                             {
                                 const alloc = std.heap.c_allocator;
-                                const du = alloc.dupe(u8, script_url) catch "";
-                                const di = if (integrity_attr.len > 0) (alloc.dupe(u8, integrity_attr) catch "") else "";
+                                const du = unsafe { alloc.dupe(u8, script_url) } catch "";
+                                const di = if (integrity_attr.len > 0) (unsafe { alloc.dupe(u8, integrity_attr) } catch "") else "";
                                 if (du.len > 0) {
                                     const item = PendingScriptItem{
                                         code: "",
@@ -5042,18 +5047,18 @@ pub struct CdpPageSession {
                                         needs_fetch: true,
                                     };
                                     if (has_async) {
-                                        async_scripts.append(alloc, item) catch {
-                                            alloc.free(du);
-                                            if (di.len > 0) alloc.free(di);
+                                        async_scripts.push(item) catch {
+                                            unsafe { alloc.free(du); }
+                                            if (di.len > 0) unsafe { alloc.free(di); }
                                         };
                                     } else {
-                                        defer_scripts.append(alloc, item) catch {
-                                            alloc.free(du);
-                                            if (di.len > 0) alloc.free(di);
+                                        defer_scripts.push(item) catch {
+                                            unsafe { alloc.free(du); }
+                                            if (di.len > 0) unsafe { alloc.free(di); }
                                         };
                                     }
                                 } else if (di.len > 0) {
-                                    alloc.free(di);
+                                    unsafe { alloc.free(di); }
                                 }
                                 continue;
                             }
@@ -5114,9 +5119,9 @@ pub struct CdpPageSession {
                             let d_idx2: usize = 0;
                             while (d_idx2 < defer_scripts.items.len) : (d_idx2 += 1) {
                                 * = _.fetchAndRunPendingScript(&defer_scripts.items[d_idx2], nav_url);
-                                if (defer_scripts.items[d_idx2].code.len > 0) im_alloc.free(defer_scripts.items[d_idx2].code);
-                                if (defer_scripts.items[d_idx2].url.len > 0) im_alloc.free(defer_scripts.items[d_idx2].url);
-                                if (defer_scripts.items[d_idx2].integrity.len > 0) im_alloc.free(defer_scripts.items[d_idx2].integrity);
+                                if (defer_scripts.items[d_idx2].code.len > 0) unsafe { im_alloc.free(defer_scripts.items[d_idx2].code); }
+                                if (defer_scripts.items[d_idx2].url.len > 0) unsafe { im_alloc.free(defer_scripts.items[d_idx2].url); }
+                                if (defer_scripts.items[d_idx2].integrity.len > 0) unsafe { im_alloc.free(defer_scripts.items[d_idx2].integrity); }
                             }
                             defer_scripts.clearRetainingCapacity();
                         }
@@ -5139,16 +5144,16 @@ pub struct CdpPageSession {
                         script_url = script_url_buf[0..iu_len];
 
                         const alloc = std.heap.c_allocator;
-                        const dup_u = alloc.dupe(u8, script_url) catch "";
-                        const dup_c = alloc.dupe(u8, code_buf[0..code_len]) catch "";
+                        const dup_u = unsafe { alloc.dupe(u8, script_url) } catch "";
+                        const dup_c = unsafe { alloc.dupe(u8, code_buf[0..code_len]) } catch "";
                         if (dup_u.len > 0 && dup_c.len > 0) {
-                            _.inline_modules.append(alloc, InlineModuleEntry{ url: dup_u, code: dup_c }) catch {
-                                alloc.free(dup_u);
-                                alloc.free(dup_c);
+                            _.inline_modules.push(InlineModuleEntry{ url: dup_u, code: dup_c }) catch {
+                                unsafe { alloc.free(dup_u); }
+                                unsafe { alloc.free(dup_c); }
                             };
                         } else {
-                            if (dup_u.len > 0) alloc.free(dup_u);
-                            if (dup_c.len > 0) alloc.free(dup_c);
+                            if (dup_u.len > 0) unsafe { alloc.free(dup_u); }
+                            if (dup_c.len > 0) unsafe { alloc.free(dup_c); }
                         }
                     }
                     if (is_module) {
@@ -5156,10 +5161,10 @@ pub struct CdpPageSession {
                     }
                     if (has_async && (has_src || is_module)) {
                         const alloc = std.heap.c_allocator;
-                        const dc = alloc.dupe(u8, code_buf[0..code_len]) catch "";
-                        const du = alloc.dupe(u8, script_url) catch "";
+                        const dc = unsafe { alloc.dupe(u8, code_buf[0..code_len]) } catch "";
+                        const du = unsafe { alloc.dupe(u8, script_url) } catch "";
                         if (dc.len > 0) {
-                            async_scripts.append(alloc, PendingScriptItem{
+                            async_scripts.push(PendingScriptItem{
                                 code: dc,
                                 url: du,
                                 script_idx: cur_script_idx,
@@ -5167,18 +5172,18 @@ pub struct CdpPageSession {
                                 is_module: is_module,
                                 has_src: has_src,
                             }) catch {
-                                alloc.free(dc);
-                                if (du.len > 0) alloc.free(du);
+                                unsafe { alloc.free(dc); }
+                                if (du.len > 0) unsafe { alloc.free(du); }
                             };
                         } else if (du.len > 0) {
-                            alloc.free(du);
+                            unsafe { alloc.free(du); }
                         }
                     } else if ((has_defer && has_src) || (is_module && !has_async)) {
                         const alloc = std.heap.c_allocator;
-                        const dc = alloc.dupe(u8, code_buf[0..code_len]) catch "";
-                        const du = alloc.dupe(u8, script_url) catch "";
+                        const dc = unsafe { alloc.dupe(u8, code_buf[0..code_len]) } catch "";
+                        const du = unsafe { alloc.dupe(u8, script_url) } catch "";
                         if (dc.len > 0) {
-                            defer_scripts.append(alloc, PendingScriptItem{
+                            defer_scripts.push(PendingScriptItem{
                                 code: dc,
                                 url: du,
                                 script_idx: cur_script_idx,
@@ -5186,11 +5191,11 @@ pub struct CdpPageSession {
                                 is_module: is_module,
                                 has_src: has_src,
                             }) catch {
-                                alloc.free(dc);
-                                if (du.len > 0) alloc.free(du);
+                                unsafe { alloc.free(dc); }
+                                if (du.len > 0) unsafe { alloc.free(du); }
                             };
                         } else if (du.len > 0) {
-                            alloc.free(du);
+                            unsafe { alloc.free(du); }
                         }
                     } else if (is_module) {
                         _.executeModuleScript(code_buf[0..code_len], script_url, nid, has_src);
@@ -5223,8 +5228,8 @@ pub struct CdpPageSession {
         _.ctx.drainJobs();
         if (!_.checkWindowStopped()) {
             // Dispatch error event on eager img[src] elements whose fixture URL is missing (404)
-            if (tmp_img_buf := _.allocator.alloc(u8, 65536) catch null) {
-                defer _.allocator.free(tmp_img_buf);
+            if (tmp_img_buf := unsafe { _.allocator.alloc(u8, 65536) } catch null) {
+                defer unsafe { _.allocator.free(tmp_img_buf); }
                 let img_nid: usize = 1;
                 while (img_nid < _.doc.nodes.items.len) : (img_nid += 1) {
                     const img_n = &_.doc.nodes.items[img_nid];
@@ -5763,12 +5768,10 @@ pub struct CdpPageSession {
         const idx = @as(usize, nid);
         if (idx >= _.known_dom_nodes.items.len) {
             if (!known) return;
-            const old_len = _.known_dom_nodes.items.len;
-            const new_len = idx + 1;
-            _.known_dom_nodes.resize(std.heap.c_allocator, new_len) catch return;
-            let k = old_len;
-            while (k < new_len) : (k += 1) {
-                _.known_dom_nodes.items[k] = 0;
+            const need = idx + 1 - _.known_dom_nodes.items.len;
+            _.known_dom_nodes.reserve(need) catch return;
+            while (_.known_dom_nodes.items.len <= idx) {
+                _.known_dom_nodes.push(0) catch return;
             }
         }
         _.known_dom_nodes.items[idx] = if (known) 1 else 0;
@@ -6204,7 +6207,7 @@ pub struct CdpPageSession {
         _.doc.nodes.items[@as(usize, node_id)].text_content = "";
 
         if (text.len > 0) {
-            const text_dup = _.allocator.dupe(u8, text) catch return false;
+            const text_dup = unsafe { _.allocator.dupe(u8, text) } catch return false;
             const text_id = _.doc.createTextNode(text_dup) catch return false;
             _.doc.appendChild(node_id, text_id);
         }
@@ -6364,7 +6367,7 @@ pub struct CdpPageSession {
     fn pushExceptionEvent(*_, exc: JSValue) {
         if (dom := _.dom_ctx) {
             const exc_str = _.ctx.toCString(exc);
-            defer std.heap.c_allocator.free(exc_str);
+            defer unsafe { std.heap.c_allocator.free(exc_str); }
 
             let class_name: []const u8 = "Error";
             if (colon_idx := std.mem.indexOf(u8, exc_str, ":")) {
@@ -6424,7 +6427,7 @@ pub struct CdpPageSession {
             }
         }
         const exc_str = _.ctx.toCString(exc);
-        defer std.heap.c_allocator.free(exc_str);
+        defer unsafe { std.heap.c_allocator.free(exc_str); }
 
         // Extract className: e.g. "TypeError", "RangeError", "SyntaxError", "Error"
         let class_name: []const u8 = "Error";
@@ -6509,7 +6512,7 @@ pub struct CdpPageSession {
 
         if (val.tag == JS_TAG_OBJECT) {
             const json_str = _.ctx.jsonStringify(val);
-            defer std.heap.c_allocator.free(json_str);
+            defer unsafe { std.heap.c_allocator.free(json_str); }
             if (json_str.len > 0 && (json_str[0] == '{' || json_str[0] == '[')) {
                 const formatted = std.fmt.bufPrint(
                     out_buf,
@@ -6521,7 +6524,7 @@ pub struct CdpPageSession {
         }
 
         const res_str = _.ctx.toCString(val);
-        defer std.heap.c_allocator.free(res_str);
+        defer unsafe { std.heap.c_allocator.free(res_str); }
 
         let esc_buf: [4096]u8 = [0; 4096];
         const esc_str = escapeJsonString(res_str, &esc_buf);
@@ -6569,7 +6572,7 @@ pub struct CdpPageSession {
                 const exc = _.ctx.getException();
                 const exc_s = _.ctx.toCString(exc);
                 const is_too_deep = std.mem.indexOf(u8, exc_s, "Object reference chain is too long") != null;
-                std.heap.c_allocator.free(exc_s);
+                unsafe { std.heap.c_allocator.free(exc_s); }
                 _.ctx.freeValue(exc);
                 if (is_too_deep) {
                     const deep_err = std.fmt.bufPrint(
@@ -6601,7 +6604,7 @@ pub struct CdpPageSession {
         }
 
         const json_str = _.ctx.jsonStringify(res_val);
-        defer std.heap.c_allocator.free(json_str);
+        defer unsafe { std.heap.c_allocator.free(json_str); }
         if (json_str.len == 0 || std.mem.eql(u8, json_str, "undefined")) {
             if (effective_rbv && val.tag == JS_TAG_OBJECT) {
                 const u_res = std.fmt.bufPrint(out_buf, "{{\"result\":{{\"type\":\"undefined\"}}}}", .{}) catch return 0;
@@ -6925,13 +6928,13 @@ pub struct CdpPageSession {
             const is_iso = context_id != null && _.isIsolatedWorldId(context_id.?);
             if (!is_iso) {
                 const esc_cap = expr.len * 6 + 256;
-                if (w_buf := _.allocator.alloc(u8, esc_cap) catch null) {
-                    defer _.allocator.free(w_buf);
+                if (w_buf := unsafe { _.allocator.alloc(u8, esc_cap) } catch null) {
+                    defer unsafe { _.allocator.free(w_buf); }
                     const esc_expr = escapeJsonString(expr, w_buf);
                     const prefix = "with(window){var __r=\"";
                     const suffix = "\";try{return eval('('+__r+'\\n)');}catch(e){if(e instanceof SyntaxError)return eval(__r);throw e;}}";
-                    if (full_buf := _.allocator.alloc(u8, prefix.len + esc_expr.len + suffix.len) catch null) {
-                        defer _.allocator.free(full_buf);
+                    if (full_buf := unsafe { _.allocator.alloc(u8, prefix.len + esc_expr.len + suffix.len) } catch null) {
+                        defer unsafe { _.allocator.free(full_buf); }
                         @memcpy(full_buf[0..prefix.len], prefix);
                         @memcpy(full_buf[prefix.len .. prefix.len + esc_expr.len], esc_expr);
                         @memcpy(full_buf[prefix.len + esc_expr.len ..], suffix);
@@ -7317,8 +7320,8 @@ pub struct CdpPageSession {
             _.ctx.freeValue(anim_v);
         }
         const count = @max(@as(usize, 1), _.doc.nodeCount());
-        let css_buf = _.allocator.alloc(u8, 65536) catch null;
-        defer if (css_buf != null) _.allocator.free(css_buf.?);
+        let css_buf = unsafe { _.allocator.alloc(u8, 65536) } catch null;
+        defer if (css_buf != null) unsafe { _.allocator.free(css_buf.?); }
         let css_len: usize = 0;
         if (css_buf != null) {
             let snid: usize = 0;
@@ -7358,12 +7361,12 @@ pub struct CdpPageSession {
             }
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
-        defer std.heap.c_allocator.destroy(sheet_ptr);
+        let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
+        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
         sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
-        let styles = _.allocator.alloc(ComputedStyle, count) catch return;
-        defer _.allocator.free(styles);
+        let styles = unsafe { _.allocator.alloc(ComputedStyle, count) } catch return;
+        defer unsafe { _.allocator.free(styles); }
         Cascade.computeStyles(&_.doc, sheet_ptr, styles, 16.0);
         _.layout.viewport_width = _.viewport_width;
         _.layout.viewport_height = _.viewport_height;
@@ -7587,7 +7590,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(child_val);
         if (!jsIsException(child_val)) {
             const child_s = _.ctx.toCString(child_val);
-            defer std.heap.c_allocator.free(child_s);
+            defer unsafe { std.heap.c_allocator.free(child_s); }
             if (child_s.len > 0) {
                 let it = std.mem.splitScalar(u8, child_s, '\n');
                 while (fid := it.next()) {
@@ -7686,12 +7689,12 @@ pub struct CdpPageSession {
         return emitted;
     }
 
-    fn markSubtreeLive(*_, root: NodeId, keep: []bool, stack: *std.ArrayListUnmanaged(NodeId)) {
+    fn markSubtreeLive(*_, root: NodeId, keep: []bool, stack: *ManagedVec<NodeId>) {
         const n_len = _.doc.nodes.items.len;
         if (root == NULL_NODE || @as(usize, root) >= n_len) return;
         if (_.doc.nodes.items[@as(usize, root)].id == NULL_NODE || keep[@as(usize, root)]) return;
         stack.clearRetainingCapacity();
-        stack.append(_.allocator, root) catch return;
+        stack.push(root) catch return;
         while (stack.items.len > 0) {
             const cur = stack.pop().?;
             const ci = @as(usize, cur);
@@ -7702,7 +7705,7 @@ pub struct CdpPageSession {
             while (ch != NULL_NODE && @as(usize, ch) < n_len) {
                 const chi = @as(usize, ch);
                 if (!keep[chi] && _.doc.nodes.items[chi].id != NULL_NODE) {
-                    stack.append(_.allocator, ch) catch {};
+                    stack.push(ch) catch {};
                 }
                 ch = _.doc.nodes.items[chi].next_sibling;
             }
@@ -7726,13 +7729,13 @@ pub struct CdpPageSession {
 
         const n_len = _.doc.nodes.items.len;
         if (n_len <= 1) return 0;
-        let keep = _.allocator.alloc(bool, n_len) catch return @as(u64, @intCast(n_len - 1));
-        defer _.allocator.free(keep);
+        let keep = unsafe { _.allocator.alloc(bool, n_len) } catch return @as(u64, @intCast(n_len - 1));
+        defer unsafe { _.allocator.free(keep); }
         @memset(keep, false);
         keep[0] = true;
 
-        let stack: std.ArrayListUnmanaged(NodeId) = .empty;
-        defer stack.deinit(_.allocator);
+        let stack = ManagedVec<NodeId>.init(std.heap.c_allocator);
+        defer stack.deinit();
         if (_.doc.root_element != NULL_NODE) {
             _.markSubtreeLive(_.doc.root_element, keep, &stack);
         }
@@ -7871,8 +7874,8 @@ pub struct CdpPageSession {
         _.renderer_active = true;
         _.frames_rendered += 1;
         const count = @max(@as(usize, 1), _.doc.nodeCount());
-        let css_buf = _.allocator.alloc(u8, 65536) catch null;
-        defer if (css_buf != null) _.allocator.free(css_buf.?);
+        let css_buf = unsafe { _.allocator.alloc(u8, 65536) } catch null;
+        defer if (css_buf != null) unsafe { _.allocator.free(css_buf.?); }
         let css_len: usize = 0;
         if (css_buf != null) {
             const base_css = "";
@@ -7938,8 +7941,8 @@ pub struct CdpPageSession {
             }
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return error.OutOfMemory;
-        defer std.heap.c_allocator.destroy(sheet_ptr);
+        let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return error.OutOfMemory;
+        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
         sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
 
@@ -7962,7 +7965,7 @@ pub struct CdpPageSession {
                         if (anid > 0 && @as(usize, anid) < _.doc.nodes.items.len && decls_s.len > 0) {
                             const orig = _.doc.nodes.items[@as(usize, anid)].inline_style;
                             const need_len = if (orig.len > 0) orig.len + 1 + decls_s.len else decls_s.len;
-                            if (maybe_buf := _.allocator.alloc(u8, need_len) catch null) {
+                            if (maybe_buf := unsafe { _.allocator.alloc(u8, need_len) } catch null) {
                                 let buf = maybe_buf;
                                 if (orig.len > 0) {
                                     @memcpy(buf[0..orig.len], orig);
@@ -7991,21 +7994,21 @@ pub struct CdpPageSession {
                     _.doc.nodes.items[@as(usize, anid)].inline_style = anim_orig_styles[ai];
                 }
                 if (b := anim_alloc_bufs[ai]) {
-                    _.allocator.free(b);
+                    unsafe { _.allocator.free(b); }
                 }
             }
         }
 
-        let styles = _.allocator.alloc(ComputedStyle, count)?;
-        defer _.allocator.free(styles);
+        let styles = unsafe { _.allocator.alloc(ComputedStyle, count) }?;
+        defer unsafe { _.allocator.free(styles); }
         Cascade.computeStyles(&_.doc, sheet_ptr, styles, 16.0);
 
         _.layout.computeLayout(&_.doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
-            let box_w = _.allocator.alloc(f32, count) catch null;
-            let box_h = _.allocator.alloc(f32, count) catch null;
-            defer if (box_w != null) _.allocator.free(box_w.?);
-            defer if (box_h != null) _.allocator.free(box_h.?);
+            let box_w = unsafe { _.allocator.alloc(f32, count) } catch null;
+            let box_h = unsafe { _.allocator.alloc(f32, count) } catch null;
+            defer if (box_w != null) unsafe { _.allocator.free(box_w.?); }
+            defer if (box_h != null) unsafe { _.allocator.free(box_h.?); }
             if (box_w != null && box_h != null) {
                 let cq_pass: usize = 0;
                 while (cq_pass < 3) : (cq_pass += 1) {
@@ -8029,8 +8032,8 @@ pub struct CdpPageSession {
         }
         _.paint_prepares += 1;
 
-        let rects = _.allocator.alloc(Rect, count)?;
-        defer _.allocator.free(rects);
+        let rects = unsafe { _.allocator.alloc(Rect, count) }?;
+        defer unsafe { _.allocator.free(rects); }
         let nid: usize = 0;
         while (nid < count) : (nid += 1) {
             rects[nid] = _.layout.getBoundingClientRect(@as(u32, @intCast(nid)));
@@ -8085,7 +8088,7 @@ pub struct CdpPageSession {
                                     if (cv_nid > 0 && cw > 0 && ch > 0 && canvas_count < 8) {
                                         const req_len = std.base64.standard.Decoder.calcSizeForSlice(b64_str) catch 0;
                                         if (req_len > 0) {
-                                            let px_buf = _.allocator.alloc(u8, req_len) catch null;
+                                            let px_buf = unsafe { _.allocator.alloc(u8, req_len) } catch null;
                                             if (px_buf != null) {
                                                 * = std.base64.standard.Decoder.decode(px_buf.?, b64_str) catch {};
                                                 canvas_bitmaps[canvas_count] = CanvasBitmap{
@@ -8124,7 +8127,7 @@ pub struct CdpPageSession {
 
                 let child_html: []const u8 = "";
                 let if_html_buf: ([]u8)? = null;
-                defer if (if_html_buf != null) _.allocator.free(if_html_buf.?);
+                defer if (if_html_buf != null) unsafe { _.allocator.free(if_html_buf.?); }
                 if (sd := if_srcdoc) {
                     child_html = sd;
                 } else {
@@ -8136,7 +8139,7 @@ pub struct CdpPageSession {
                         if (oopif_rendered >= MAX_CONCURRENT_OOPIF) continue;
                         oopif_rendered += 1;
                     }
-                    if_html_buf = _.allocator.alloc(u8, 65536) catch null;
+                    if_html_buf = unsafe { _.allocator.alloc(u8, 65536) } catch null;
                     if (if_html_buf == null) continue;
                     if (MockFixtures.isFixtureUrl(full_if_url)) {
                         if (fh := MockFixtures.handleFixtureRequest(full_if_url, "", _.user_agent, if_html_buf.?, _.getActiveCookieJar())) {
@@ -8166,7 +8169,7 @@ pub struct CdpPageSession {
                 let child_dom_ctx = mountDom(&child_ctx, &child_doc, &c_layout, _.getActiveCookieJar(), "") catch continue;
                 defer {
                     child_dom_ctx.deinitDomMutations();
-                    std.heap.c_allocator.destroy(child_dom_ctx);
+                    unsafe { std.heap.c_allocator.destroy(child_dom_ctx); }
                 }
 
                 const timer_shim = "(function(){var g=globalThis;g.__if_timers=[];g.setTimeout=function(fn,d){g.__if_timers.push({fn:fn,d:Number(d)||0});return g.__if_timers.length;};g.clearTimeout=function(id){if(id>0&&id<=g.__if_timers.length)g.__if_timers[id-1]=null;};var proto=(g.Element&&g.Element.prototype)||(g.document&&g.document.body?Object.getPrototypeOf(g.document.body):null);if(proto){Object.defineProperty(proto,'style',{configurable:true,get:function(){var el=this;return{set background(v){var cur=el.getAttribute('style')||'';el.setAttribute('style',cur+(cur?';':'')+'background:'+String(v));},set backgroundColor(v){var cur=el.getAttribute('style')||'';el.setAttribute('style',cur+(cur?';':'')+'background-color:'+String(v));},set cssText(v){el.setAttribute('style',String(v));}};}});}})()";
@@ -8216,17 +8219,17 @@ pub struct CdpPageSession {
                 }
 
                 const c_count = @max(@as(usize, 1), child_doc.nodeCount());
-                let c_styles = _.allocator.alloc(ComputedStyle, c_count) catch continue;
-                defer _.allocator.free(c_styles);
-                let c_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch continue;
-                defer std.heap.c_allocator.destroy(c_sheet_ptr);
+                let c_styles = unsafe { _.allocator.alloc(ComputedStyle, c_count) } catch continue;
+                defer unsafe { _.allocator.free(c_styles); }
+                let c_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch continue;
+                defer unsafe { std.heap.c_allocator.destroy(c_sheet_ptr); }
                 c_sheet_ptr.* = StyleSheet{};
                 StyleSheet.parseInto(c_sheet_ptr, "", @as(f32, @floatFromInt(iw)), false);
                 Cascade.computeStyles(&child_doc, c_sheet_ptr, c_styles, 16.0);
                 c_layout.computeLayout(&child_doc, c_styles) catch {};
 
-                let c_rects = _.allocator.alloc(Rect, c_count) catch continue;
-                defer _.allocator.free(c_rects);
+                let c_rects = unsafe { _.allocator.alloc(Rect, c_count) } catch continue;
+                defer unsafe { _.allocator.free(c_rects); }
                 let ci: usize = 0;
                 while (ci < c_count) : (ci += 1) {
                     c_rects[ci] = c_layout.getBoundingClientRect(@as(u32, @intCast(ci)));
@@ -8244,17 +8247,17 @@ pub struct CdpPageSession {
                     clear_color: c_bg,
                 };
                 const c_png = renderDocumentToPng(_.allocator, &child_doc, c_styles, c_rects, c_opts) catch continue;
-                defer _.allocator.free(c_png);
+                defer unsafe { _.allocator.free(c_png); }
                 if (c_png.len <= 57) continue;
                 const idat_len = (@as(usize, c_png[33]) << 24) | (@as(usize, c_png[34]) << 16) | (@as(usize, c_png[35]) << 8) | @as(usize, c_png[36]);
                 if (41 + idat_len > c_png.len) continue;
                 const row_stride = @as(usize, iw) * 4;
                 const scan_len = @as(usize, ih) * (row_stride + 1);
-                let raw_scan = _.allocator.alloc(u8, scan_len) catch continue;
-                defer _.allocator.free(raw_scan);
+                let raw_scan = unsafe { _.allocator.alloc(u8, scan_len) } catch continue;
+                defer unsafe { _.allocator.free(raw_scan); }
                 let dest_len: usize = scan_len;
                 if (uncompress(raw_scan.ptr, &dest_len, c_png[41 .. 41 + idat_len].ptr, idat_len) != 0) continue;
-                let px_buf = _.allocator.alloc(u8, @as(usize, ih) * row_stride) catch continue;
+                let px_buf = unsafe { _.allocator.alloc(u8, @as(usize, ih) * row_stride) } catch continue;
                 let py: usize = 0;
                 while (py < @as(usize, ih)) : (py += 1) {
                     const s_off = py * (row_stride + 1) + 1;
@@ -8274,7 +8277,7 @@ pub struct CdpPageSession {
             let i: usize = 0;
             while (i < canvas_count) : (i += 1) {
                 if (canvas_bitmaps[i].pixels.len > 0) {
-                    _.allocator.free(canvas_bitmaps[i].pixels);
+                    unsafe { _.allocator.free(canvas_bitmaps[i].pixels); }
                 }
             }
         }
@@ -8350,7 +8353,7 @@ pub struct CdpPageSession {
                                             let decoded_slice: []const u8 = "";
                                             const byte_len = hex_str.len / 2;
                                             if (byte_len > 0) {
-                                                const maybe_buf = _.allocator.alloc(u8, byte_len) catch null;
+                                                const maybe_buf = unsafe { _.allocator.alloc(u8, byte_len) } catch null;
                                                 if (maybe_buf != null) {
                                                     let buf = maybe_buf.?;
                                                     let bi: usize = 0;
@@ -8404,7 +8407,7 @@ pub struct CdpPageSession {
             let fi: usize = 0;
             while (fi < form_value_count) : (fi += 1) {
                 if (b := form_val_allocs[fi]) {
-                    _.allocator.free(b);
+                    unsafe { _.allocator.free(b); }
                 }
             }
         }
@@ -8702,7 +8705,7 @@ pub struct CdpPageSession {
                 js_text_slice = s;
             }
         }
-        defer if (js_text_owned != null) std.heap.c_allocator.free(js_text_owned.?);
+        defer if (js_text_owned != null) unsafe { std.heap.c_allocator.free(js_text_owned.?); }
 
         let i: usize = 0;
         while (i < _.deferred_font_count) : (i += 1) {
@@ -8730,7 +8733,7 @@ pub struct CdpPageSession {
             }
             _.pending_fetch_events[idx].params_len = payload.len;
         } else {
-            const dyn_buf = std.heap.c_allocator.alloc(u8, payload.len) catch return false;
+            const dyn_buf = unsafe { std.heap.c_allocator.alloc(u8, payload.len) } catch return false;
             @memcpy(dyn_buf, payload);
             _.pending_fetch_events[idx].params_dyn = dyn_buf;
             _.pending_fetch_events[idx].params_len = payload.len;
@@ -8909,7 +8912,7 @@ pub struct CdpPageSession {
             let pd_kv_buf: [2048]u8 = [0; 2048];
             let pd_kv_dyn: ([]u8)? = null;
             defer {
-                if (d := pd_kv_dyn) std.heap.c_allocator.free(d);
+                if (d := pd_kv_dyn) unsafe { std.heap.c_allocator.free(d); }
             }
             let pd_kv: []const u8 = "";
             if (post_data.len > 0) {
@@ -8925,8 +8928,8 @@ pub struct CdpPageSession {
                         break :blk "";
                     };
                 } else {
-                    if (pd_esc_buf := std.heap.c_allocator.alloc(u8, esc_len) catch null) {
-                        defer std.heap.c_allocator.free(pd_esc_buf);
+                    if (pd_esc_buf := unsafe { std.heap.c_allocator.alloc(u8, esc_len) } catch null) {
+                        defer unsafe { std.heap.c_allocator.free(pd_esc_buf); }
                         const pd_esc = CdpPageSession.escapeJsonStringExact(post_data, pd_esc_buf);
                         if (dyn_buf := std.fmt.allocPrint(std.heap.c_allocator, ",\"hasPostData\":true,\"postData\":\"{s}\"", .{pd_esc}) catch null) {
                             pd_kv_dyn = dyn_buf;
@@ -8942,7 +8945,7 @@ pub struct CdpPageSession {
             let nev_buf: [4096]u8 = [0; 4096];
             let nev_dyn: ([]u8)? = null;
             defer {
-                if (d := nev_dyn) std.heap.c_allocator.free(d);
+                if (d := nev_dyn) unsafe { std.heap.c_allocator.free(d); }
             }
             const req_json = std.fmt.bufPrint(
                 &nev_buf,
@@ -8967,7 +8970,7 @@ pub struct CdpPageSession {
         let fev_buf: [4096]u8 = [0; 4096];
         let fev_dyn: ([]u8)? = null;
         defer {
-            if (d := fev_dyn) std.heap.c_allocator.free(d);
+            if (d := fev_dyn) unsafe { std.heap.c_allocator.free(d); }
         }
         if (fev := FetchHandler.buildRequestPausedEventWithHeadersAndPost(req_id, esc_url, method, rtype, _.frame_id, net_id, pause_hdr_obj, post_data, &fev_buf, std.heap.c_allocator, &fev_dyn)) {
             * = _.addPendingFetchEvent(fev.method, fev.params_json);
@@ -9123,7 +9126,7 @@ pub struct CdpPageSession {
                     const raw_post = p.mockBody();
                     if (raw_post.len > 0) {
                         if (dec_buf := tryAllocBytes(_.allocator, raw_post.len)) {
-                            defer _.allocator.free(dec_buf);
+                            defer unsafe { _.allocator.free(dec_buf); }
                             const dec_len = Base64.decode(dec_buf, raw_post) catch 0;
                             if (dec_len > 0) {
                                 * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewUint8ArrayCopy(slot_ctx, dec_buf.ptr, dec_len));
@@ -9150,7 +9153,7 @@ pub struct CdpPageSession {
                 let resp_body_len: usize = 0;
                 if (raw_b64.len > 0) {
                     if (dec_buf := tryAllocBytes(_.allocator, raw_b64.len)) {
-                        defer _.allocator.free(dec_buf);
+                        defer unsafe { _.allocator.free(dec_buf); }
                         const dec_len = Base64.decode(dec_buf, raw_b64) catch 0;
                         if (dec_len > 0) {
                             resp_body_len = dec_len;
@@ -9175,7 +9178,7 @@ pub struct CdpPageSession {
                     let st_esc_buf: [128]u8 = [0; 128];
                     const st_esc = escapeJsonString(status_text, &st_esc_buf);
                     const hdrs_json = formatHttpHeadersJson(p.mockHeaders(), _.allocator);
-                    defer if (hdrs_json.len > 2) _.allocator.free(hdrs_json);
+                    defer if (hdrs_json.len > 2) unsafe { _.allocator.free(hdrs_json); }
                     let nev_buf: [4096]u8 = [0; 4096];
                     const resp_json = std.fmt.bufPrint(
                         &nev_buf,
@@ -9250,7 +9253,7 @@ pub struct CdpPageSession {
             if (!slot.active) continue;
             if (slot.is_delayed_fixture) {
                 if (getMilliTimestamp() < slot.delay_until_ms) continue;
-                const buf = std.heap.c_allocator.alloc(u8, 2097152) catch {
+                const buf = unsafe { std.heap.c_allocator.alloc(u8, 2097152) } catch {
                     JS_FreeValue(raw_ctx, slot.resolve_fn);
                     JS_FreeValue(raw_ctx, slot.reject_fn);
                     slot.resolve_fn = jsUndefined();
@@ -9259,7 +9262,7 @@ pub struct CdpPageSession {
                     slot.active = false;
                     continue;
                 };
-                defer std.heap.c_allocator.free(buf);
+                defer unsafe { std.heap.c_allocator.free(buf); }
                 const n = sessionHttpRequestHook(unsafe { @ptrCast(_) }, slot.url(), slot.method(), "", "", "", buf);
                 if (n >= 0) {
                     const j_str = JS_NewStringLen(raw_ctx, buf.ptr, @as(usize, @intCast(n)));
@@ -9296,7 +9299,7 @@ pub struct CdpPageSession {
                 let buf = slot.recv_buf.?;
                 if (slot.recv_len + 4096 > buf.len) {
                     const new_cap = buf.len * 2;
-                    if (new_buf := std.heap.c_allocator.realloc(buf, new_cap) catch null) {
+                    if (new_buf := unsafe { std.heap.c_allocator.realloc(buf, new_cap) } catch null) {
                         slot.recv_buf = new_buf;
                         buf = new_buf;
                     } else {
@@ -9417,9 +9420,9 @@ pub struct CdpPageSession {
             }
 
             const hdrs_json = formatHttpHeadersJson(raw_hdrs, _.allocator);
-            defer if (hdrs_json.len > 2) _.allocator.free(hdrs_json);
+            defer if (hdrs_json.len > 2) unsafe { _.allocator.free(hdrs_json); }
             const extra_hdrs_json = formatHttpHeadersExtraInfoJson(raw_hdrs, _.allocator);
-            defer if (extra_hdrs_json.len > 2) _.allocator.free(extra_hdrs_json);
+            defer if (extra_hdrs_json.len > 2) unsafe { _.allocator.free(extra_hdrs_json); }
             const mime_type = extractAsyncMime(raw_hdrs);
 
             if (!slot.no_redirect && (status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308) && slot.redirect_count < 8) {
@@ -9548,7 +9551,7 @@ pub struct CdpPageSession {
             * = JS_SetPropertyStr(raw_ctx, obj, "headersJson", JS_NewStringLen(raw_ctx, hdrs_json.ptr, hdrs_json.len));
             if (body_slice.len > 0) {
                 if (b64 := tryBase64Encode(_.allocator, body_slice)) {
-                    defer _.allocator.free(b64);
+                    defer unsafe { _.allocator.free(b64); }
                     * = JS_SetPropertyStr(raw_ctx, obj, "bodyBase64", JS_NewStringLen(raw_ctx, b64.ptr, b64.len));
                 } else {
                     * = JS_SetPropertyStr(raw_ctx, obj, "bodyBase64", JS_NewStringLen(raw_ctx, "", 0));
@@ -9633,20 +9636,20 @@ pub struct CdpPageSession {
                 const pending = consumePendingFetchBodyForSession(unsafe { @ptrCast(_) }, fetch_url);
                 if (skip_child_doc_dup) {
                     if (pending.found) {
-                        if (pending.body.len > 0) std.heap.c_allocator.free(pending.body);
-                        if (pending.raw_headers.len > 0) std.heap.c_allocator.free(pending.raw_headers);
-                        if (pending.req_headers_text.len > 0 && pending.redirect_count == 0) std.heap.c_allocator.free(pending.req_headers_text);
-                        if (pending.resp_headers_text.len > 0) std.heap.c_allocator.free(pending.resp_headers_text);
+                        if (pending.body.len > 0) unsafe { std.heap.c_allocator.free(pending.body); }
+                        if (pending.raw_headers.len > 0) unsafe { std.heap.c_allocator.free(pending.raw_headers); }
+                        if (pending.req_headers_text.len > 0 && pending.redirect_count == 0) unsafe { std.heap.c_allocator.free(pending.req_headers_text); }
+                        if (pending.resp_headers_text.len > 0) unsafe { std.heap.c_allocator.free(pending.resp_headers_text); }
                         if (pending.redirect_count > 0) {
                             let fhi_s: usize = 0;
                             while (fhi_s < 6) : (fhi_s += 1) {
                                 const fhop_s = &pending.redirect_hops[fhi_s];
-                                if (fhop_s.url.len > 0) std.heap.c_allocator.free(fhop_s.url);
-                                if (fhop_s.method.len > 0) std.heap.c_allocator.free(fhop_s.method);
-                                if (fhop_s.status_text.len > 0) std.heap.c_allocator.free(fhop_s.status_text);
-                                if (fhop_s.raw_headers.len > 0) std.heap.c_allocator.free(fhop_s.raw_headers);
-                                if (fhop_s.req_headers_text.len > 0) std.heap.c_allocator.free(fhop_s.req_headers_text);
-                                if (fhop_s.resp_headers_text.len > 0) std.heap.c_allocator.free(fhop_s.resp_headers_text);
+                                if (fhop_s.url.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.url); }
+                                if (fhop_s.method.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.method); }
+                                if (fhop_s.status_text.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.status_text); }
+                                if (fhop_s.raw_headers.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.raw_headers); }
+                                if (fhop_s.req_headers_text.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.req_headers_text); }
+                                if (fhop_s.resp_headers_text.len > 0) unsafe { std.heap.c_allocator.free(fhop_s.resp_headers_text); }
                             }
                         }
                     }
@@ -9675,7 +9678,7 @@ pub struct CdpPageSession {
                     resp_body_len = if (pending.has_meta && wire_total > 0) wire_total else pending.body.len;
                     recordResponseBodyForSession(_, eff_req_id, pending.body, false);
                     if (pending.body.len > 0) {
-                        std.heap.c_allocator.free(pending.body);
+                        unsafe { std.heap.c_allocator.free(pending.body); }
                     }
                     if (pending.has_meta) {
                         resp_status = pending.status_code;
@@ -9690,7 +9693,7 @@ pub struct CdpPageSession {
                         if (pending.raw_headers.len > 0) {
                             resp_headers_json = formatHttpHeadersJson(pending.raw_headers, _.allocator);
                             resp_extra_headers_json = formatHttpHeadersExtraInfoJson(pending.raw_headers, _.allocator);
-                            std.heap.c_allocator.free(pending.raw_headers);
+                            unsafe { std.heap.c_allocator.free(pending.raw_headers); }
                         }
                         if (pending.req_headers_text.len > 0) {
                             if (crlf := std.mem.indexOf(u8, pending.req_headers_text, "\r\n")) {
@@ -9698,22 +9701,22 @@ pub struct CdpPageSession {
                             }
                             req_headers_text_esc = escapeJsonString(pending.req_headers_text, &req_ht_esc_buf);
                             if (pending.redirect_count == 0) {
-                                std.heap.c_allocator.free(pending.req_headers_text);
+                                unsafe { std.heap.c_allocator.free(pending.req_headers_text); }
                             }
                         }
                         if (pending.resp_headers_text.len > 0) {
                             resp_headers_text_esc = escapeJsonString(pending.resp_headers_text, &resp_ht_esc_buf);
-                            std.heap.c_allocator.free(pending.resp_headers_text);
+                            unsafe { std.heap.c_allocator.free(pending.resp_headers_text); }
                         }
                     } else {
                         if (pending.raw_headers.len > 0) {
-                            std.heap.c_allocator.free(pending.raw_headers);
+                            unsafe { std.heap.c_allocator.free(pending.raw_headers); }
                         }
                         if (pending.req_headers_text.len > 0 && pending.redirect_count == 0) {
-                            std.heap.c_allocator.free(pending.req_headers_text);
+                            unsafe { std.heap.c_allocator.free(pending.req_headers_text); }
                         }
                         if (pending.resp_headers_text.len > 0) {
-                            std.heap.c_allocator.free(pending.resp_headers_text);
+                            unsafe { std.heap.c_allocator.free(pending.resp_headers_text); }
                         }
                     }
                 }
@@ -9951,22 +9954,22 @@ pub struct CdpPageSession {
                         }
                     }
                     if (pending.req_headers_text.len > 0) {
-                        std.heap.c_allocator.free(pending.req_headers_text);
+                        unsafe { std.heap.c_allocator.free(pending.req_headers_text); }
                     }
                 }
                 if (pending.found) {
                     if (pending.final_url.len > 0) {
-                        std.heap.c_allocator.free(pending.final_url);
+                        unsafe { std.heap.c_allocator.free(pending.final_url); }
                     }
                     let fhi: usize = 0;
                     while (fhi < 6) : (fhi += 1) {
                         const fhop = &pending.redirect_hops[fhi];
-                        if (fhop.url.len > 0) std.heap.c_allocator.free(fhop.url);
-                        if (fhop.method.len > 0) std.heap.c_allocator.free(fhop.method);
-                        if (fhop.status_text.len > 0) std.heap.c_allocator.free(fhop.status_text);
-                        if (fhop.raw_headers.len > 0) std.heap.c_allocator.free(fhop.raw_headers);
-                        if (fhop.req_headers_text.len > 0) std.heap.c_allocator.free(fhop.req_headers_text);
-                        if (fhop.resp_headers_text.len > 0) std.heap.c_allocator.free(fhop.resp_headers_text);
+                        if (fhop.url.len > 0) unsafe { std.heap.c_allocator.free(fhop.url); }
+                        if (fhop.method.len > 0) unsafe { std.heap.c_allocator.free(fhop.method); }
+                        if (fhop.status_text.len > 0) unsafe { std.heap.c_allocator.free(fhop.status_text); }
+                        if (fhop.raw_headers.len > 0) unsafe { std.heap.c_allocator.free(fhop.raw_headers); }
+                        if (fhop.req_headers_text.len > 0) unsafe { std.heap.c_allocator.free(fhop.req_headers_text); }
+                        if (fhop.resp_headers_text.len > 0) unsafe { std.heap.c_allocator.free(fhop.resp_headers_text); }
                     }
                 }
 
@@ -10366,13 +10369,13 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(val);
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.c_allocator.free(json_str);
+        defer unsafe { std.heap.c_allocator.free(json_str); }
 
         const ctx_drain_expr = "(function(){var q=globalThis.__capsurf_binding_ctx_queue;if(!q||!q.length)return '';globalThis.__capsurf_binding_ctx_queue=[];return q.join(',');})()";
         const ctx_val = _.ctx.eval(ctx_drain_expr);
         defer _.ctx.freeValue(ctx_val);
         const ctx_str = _.ctx.toCString(ctx_val);
-        defer std.heap.c_allocator.free(ctx_str);
+        defer unsafe { std.heap.c_allocator.free(ctx_str); }
 
         if (json_str.len <= 2) return 0;
 
@@ -10472,7 +10475,7 @@ pub struct CdpPageSession {
         if (!_.intercept_file_chooser || out_events.len == 0) return 0;
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.c_allocator.free(json_str);
+        defer unsafe { std.heap.c_allocator.free(json_str); }
 
         if (json_str.len <= 2) return 0;
 
@@ -10566,9 +10569,9 @@ pub struct CdpPageSession {
             if (std.mem.eql(u8, _.nav_entries[_.current_nav_index].url, nav_url)) {
                 if (nav_title.len > 0) {
                     if (_.nav_entries[_.current_nav_index].title.len > 0) {
-                        _.allocator.free(_.nav_entries[_.current_nav_index].title);
+                        unsafe { _.allocator.free(_.nav_entries[_.current_nav_index].title); }
                     }
-                    _.nav_entries[_.current_nav_index].title = _.allocator.dupe(u8, nav_title) catch "";
+                    _.nav_entries[_.current_nav_index].title = unsafe { _.allocator.dupe(u8, nav_title) } catch "";
                 }
                 _.nav_entries[_.current_nav_index].doc_gen = gen;
                 return;
@@ -10580,21 +10583,21 @@ pub struct CdpPageSession {
             let tr: usize = _.current_nav_index + 1;
             while (tr < _.nav_entry_count) : (tr += 1) {
                 if (_.nav_entries[tr].url.len > 0) {
-                    _.allocator.free(_.nav_entries[tr].url);
+                    unsafe { _.allocator.free(_.nav_entries[tr].url); }
                     _.nav_entries[tr].url = "";
                 }
                 if (_.nav_entries[tr].title.len > 0) {
-                    _.allocator.free(_.nav_entries[tr].title);
+                    unsafe { _.allocator.free(_.nav_entries[tr].title); }
                     _.nav_entries[tr].title = "";
                 }
             }
             _.nav_entry_count = _.current_nav_index + 1;
         }
 
-        const dup_url = _.allocator.dupe(u8, nav_url) catch "";
+        const dup_url = unsafe { _.allocator.dupe(u8, nav_url) } catch "";
         let dup_title: []const u8 = "";
         if (nav_title.len > 0) {
-            dup_title = _.allocator.dupe(u8, nav_title) catch "";
+            dup_title = unsafe { _.allocator.dupe(u8, nav_title) } catch "";
         }
 
         const entry_id = _.next_nav_id;
@@ -10613,10 +10616,10 @@ pub struct CdpPageSession {
         } else {
             // Drop oldest entry (slot 0)
             if (_.nav_entries[0].url.len > 0) {
-                _.allocator.free(_.nav_entries[0].url);
+                unsafe { _.allocator.free(_.nav_entries[0].url); }
             }
             if (_.nav_entries[0].title.len > 0) {
-                _.allocator.free(_.nav_entries[0].title);
+                unsafe { _.allocator.free(_.nav_entries[0].title); }
             }
 
             let s: usize = 0;
@@ -10638,9 +10641,9 @@ pub struct CdpPageSession {
         if (_.nav_entry_count > 0 && _.current_nav_index < _.nav_entry_count) {
             if (!std.mem.eql(u8, _.nav_entries[_.current_nav_index].title, new_title)) {
                 if (_.nav_entries[_.current_nav_index].title.len > 0) {
-                    _.allocator.free(_.nav_entries[_.current_nav_index].title);
+                    unsafe { _.allocator.free(_.nav_entries[_.current_nav_index].title); }
                 }
-                _.nav_entries[_.current_nav_index].title = _.allocator.dupe(u8, new_title) catch "";
+                _.nav_entries[_.current_nav_index].title = unsafe { _.allocator.dupe(u8, new_title) } catch "";
             }
         }
     }
@@ -10681,7 +10684,7 @@ pub struct CdpPageSession {
     pub fn pushNavigatedWithinDocEvent(*_, url: []const u8) {
         _.recordSameDocNavigation(url, true);
         if (_.pending_same_doc_count < _.pending_same_doc_urls.len) {
-            _.pending_same_doc_urls[_.pending_same_doc_count] = _.allocator.dupe(u8, url) catch url;
+            _.pending_same_doc_urls[_.pending_same_doc_count] = unsafe { _.allocator.dupe(u8, url) } catch url;
             _.pending_same_doc_count += 1;
         }
     }
@@ -10704,9 +10707,9 @@ pub struct CdpPageSession {
         } else {
             if (_.nav_entry_count > 0 && _.current_nav_index < _.nav_entry_count) {
                 if (_.nav_entries[_.current_nav_index].url.len > 0) {
-                    _.allocator.free(_.nav_entries[_.current_nav_index].url);
+                    unsafe { _.allocator.free(_.nav_entries[_.current_nav_index].url); }
                 }
-                _.nav_entries[_.current_nav_index].url = _.allocator.dupe(u8, url) catch "";
+                _.nav_entries[_.current_nav_index].url = unsafe { _.allocator.dupe(u8, url) } catch "";
                 _.nav_entries[_.current_nav_index].doc_gen = cur_doc_gen;
                 _.url = _.nav_entries[_.current_nav_index].url;
             }
@@ -10727,7 +10730,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(val);
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.c_allocator.free(json_str);
+        defer unsafe { std.heap.c_allocator.free(json_str); }
 
         if (json_str.len > 2) {
             let pos: usize = 0;
@@ -10792,7 +10795,7 @@ pub struct CdpPageSession {
             ) catch "";
 
             if (pending_url.len > 0) {
-                _.allocator.free(pending_url);
+                unsafe { _.allocator.free(pending_url); }
                 _.pending_same_doc_urls[pi] = "";
             }
 
@@ -10901,8 +10904,8 @@ pub struct CdpPageSession {
         let families: [16]RegisteredFamily = [RegisteredFamily{}; 16];
         let family_count: usize = 0;
 
-        let css_buf = _.allocator.alloc(u8, 65536) catch null;
-        defer if (css_buf != null) _.allocator.free(css_buf.?);
+        let css_buf = unsafe { _.allocator.alloc(u8, 65536) } catch null;
+        defer if (css_buf != null) unsafe { _.allocator.free(css_buf.?); }
         let css_len: usize = 0;
         if (css_buf != null) {
             let snid: usize = 0;
@@ -11268,7 +11271,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(res_val);
 
         const str = _.ctx.toCString(res_val);
-        defer std.heap.c_allocator.free(str);
+        defer unsafe { std.heap.c_allocator.free(str); }
         if (str.len > 0 && str.len <= out_buf.len) {
             @memcpy(out_buf[0..str.len], str);
             return out_buf[0..str.len];

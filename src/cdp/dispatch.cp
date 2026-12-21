@@ -19,6 +19,7 @@ import { DebuggerHandler } from "./debugger.cp";
 import { ProfilerHandler } from "./profiler.cp";
 import { CssHandler } from "./css.cp";
 import { BrowserHandler } from "./browser.cp";
+import { OwnedBytes } from "cap:col";
 
 pub struct CdpDispatcher {
     pub static fn dispatch(
@@ -262,14 +263,13 @@ pub struct CdpDispatcher {
         if (std.mem.eql(u8, req.method, "Autofill.trigger")) {
             if (session.has_document) {
                 const params_json = if (req.params_raw.len > 0) req.params_raw else "{}";
-                let js_list = std.ArrayListUnmanaged(u8).empty;
-                defer js_list.deinit(session.allocator);
+                let js_list = OwnedBytes.init(session.allocator);
                 let ok_append = true;
-                js_list.appendSlice(session.allocator, "(() => { if (typeof globalThis.__capsurf_autofill_trigger === 'function') globalThis.__capsurf_autofill_trigger(") catch { ok_append = false; };
-                if (ok_append) js_list.appendSlice(session.allocator, params_json) catch { ok_append = false; };
-                if (ok_append) js_list.appendSlice(session.allocator, "); })()") catch { ok_append = false; };
+                js_list.appendSlice("(() => { if (typeof globalThis.__capsurf_autofill_trigger === 'function') globalThis.__capsurf_autofill_trigger(") catch { ok_append = false; };
+                if (ok_append) js_list.appendSlice(params_json) catch { ok_append = false; };
+                if (ok_append) js_list.appendSlice("); })()") catch { ok_append = false; };
                 if (ok_append) {
-                    const v = session.ctx.eval(js_list.items);
+                    const v = session.ctx.eval(js_list.asSlice());
                     session.ctx.freeValue(v);
                     session.ctx.drainJobs();
                 }

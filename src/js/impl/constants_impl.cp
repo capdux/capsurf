@@ -4,6 +4,7 @@
 // DOMException toStringTag, internals stubs, Error.prototype.stack V8 header,
 // and DocumentFragment selector wiring (sunk from shim/constants.js & shim/selector.js).
 
+import { OwnedBytes } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -230,9 +231,9 @@ fn cmMarkNativeImpl(ctx: *JSContext, wm: JSValue, fn_val: JSValue, name_str: []c
             defer JS_FreeCString(ctx, rptr);
             const rslice = unsafe { rptr.?[0..rlen] };
             const alloc = std.heap.c_allocator;
-            const out = std.fmt.allocPrint(alloc, "function {s}() {{ [native code] }}", .{rslice}) catch return jsNewString(ctx, "function () { [native code] }");
-            defer alloc.free(out);
-            return jsNewString(ctx, out);
+            let out = OwnedBytes.init(alloc);
+            out.appendFmt("function {s}() {{ [native code] }}", .{rslice}) catch return jsNewString(ctx, "function () { [native code] }");
+            return jsNewString(ctx, out.asSlice());
         }
         cmClearExc(ctx);
         return jsNewString(ctx, "function () { [native code] }");
@@ -253,9 +254,9 @@ fn cmMarkNativeImpl(ctx: *JSContext, wm: JSValue, fn_val: JSValue, name_str: []c
                     JS_FreeValue(ctx, raw_val);
                     if (nm.len > 0) {
                         const alloc = std.heap.c_allocator;
-                        const out = std.fmt.allocPrint(alloc, "function {s}() {{ [native code] }}", .{nm}) catch return jsNewString(ctx, "function () { [native code] }");
-                        defer alloc.free(out);
-                        return jsNewString(ctx, out);
+                        let out = OwnedBytes.init(alloc);
+                        out.appendFmt("function {s}() {{ [native code] }}", .{nm}) catch return jsNewString(ctx, "function () { [native code] }");
+                        return jsNewString(ctx, out.asSlice());
                     }
                     return jsNewString(ctx, "function () { [native code] }");
                 }
@@ -459,7 +460,7 @@ fn cmInstallInternalsOnTarget(
 // Error.prototype.stack V8-compatible Header Patch
 // ============================================================================
 
-fn cmJsValToStringSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+fn cmJsValToOwnedBytes(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes? {
     let slen: usize = 0;
     const sptr = JS_ToCStringLen2(ctx, &slen, val, 0);
     if (sptr == null) {
@@ -468,7 +469,7 @@ fn cmJsValToStringSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator)
     }
     defer JS_FreeCString(ctx, sptr);
     const slice = unsafe { sptr.?[0..slen] };
-    return alloc.dupe(u8, slice) catch null;
+    return OwnedBytes.fromSlice(alloc, slice) catch null;
 }
 
 // func_data[0] = origGet
@@ -499,9 +500,7 @@ fn cmJsValToStringSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator)
     const raw_slice = unsafe { raw_ptr.?[0..raw_len] };
 
     const alloc = std.heap.c_allocator;
-    let header: []u8 = alloc.dupe(u8, "Error") catch return raw;
-    let header_owned = true;
-    defer if (header_owned) alloc.free(header);
+    let header = OwnedBytes.fromSlice(alloc, "Error") catch return raw;
 
     const name_v = JS_GetPropertyStr(ctx, this_val, "name");
     if (jsIsException(name_v)) {
@@ -513,66 +512,59 @@ fn cmJsValToStringSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator)
             cmClearExc(ctx);
         } else {
             defer JS_FreeValue(ctx, msg_v);
-            let name_buf: []u8 = alloc.dupe(u8, "Error") catch "";
+            let name_buf = OwnedBytes.fromSlice(alloc, "Error") catch OwnedBytes.init(alloc);
             let ok = true;
             if (!jsIsUndefined(name_v)) {
-                alloc.free(name_buf);
-                if (ns := cmJsValToStringSlice(ctx, name_v, alloc)) {
-                    name_buf = ns;
+                name_buf.clear();
+                if (ns := cmJsValToOwnedBytes(ctx, name_v, alloc)) {
+                    name_buf.deinit();
+                    name_buf = move ns;
                 } else {
-                    name_buf = alloc.dupe(u8, "") catch "";
                     ok = false;
                 }
             }
-            defer if (name_buf.len > 0) alloc.free(name_buf);
 
             if (ok) {
-                let msg_buf: []u8 = alloc.dupe(u8, "") catch "";
+                let msg_buf = OwnedBytes.init(alloc);
                 if (!jsIsUndefined(msg_v)) {
-                    alloc.free(msg_buf);
-                    if (ms := cmJsValToStringSlice(ctx, msg_v, alloc)) {
-                        msg_buf = ms;
+                    if (ms := cmJsValToOwnedBytes(ctx, msg_v, alloc)) {
+                        msg_buf.deinit();
+                        msg_buf = move ms;
                     } else {
-                        msg_buf = alloc.dupe(u8, "") catch "";
                         ok = false;
                     }
                 }
-                defer if (msg_buf.len > 0) alloc.free(msg_buf);
 
                 if (ok) {
-                    if (name_buf.len == 0) {
-                        alloc.free(header);
-                        header = alloc.dupe(u8, msg_buf) catch "";
-                        header_owned = header.len > 0;
-                    } else if (msg_buf.len == 0) {
-                        alloc.free(header);
-                        header = alloc.dupe(u8, name_buf) catch "";
-                        header_owned = header.len > 0;
+                    header.clear();
+                    if (name_buf.length() == 0) {
+                        header.appendSlice(msg_buf.asSlice()) catch {};
+                    } else if (msg_buf.length() == 0) {
+                        header.appendSlice(name_buf.asSlice()) catch {};
                     } else {
-                        alloc.free(header);
-                        header = std.fmt.allocPrint(alloc, "{s}: {s}", .{name_buf, msg_buf}) catch "";
-                        header_owned = header.len > 0;
+                        header.appendFmt("{s}: {s}", .{name_buf.asSlice(), msg_buf.asSlice()}) catch {};
                     }
                 }
             }
         }
     }
 
-    if (header.len == 0) return raw;
-    if (std.mem.eql(u8, raw_slice, header)) return raw;
-    if (raw_slice.len > header.len && std.mem.eql(u8, raw_slice[0..header.len], header) && raw_slice[header.len] == '\n') {
+    const header_s = header.asSlice();
+    if (header_s.len == 0) return raw;
+    if (std.mem.eql(u8, raw_slice, header_s)) return raw;
+    if (raw_slice.len > header_s.len && std.mem.eql(u8, raw_slice[0..header_s.len], header_s) && raw_slice[header_s.len] == '\n') {
         return raw;
     }
 
     if (raw_slice.len == 0) {
         JS_FreeValue(ctx, raw);
-        return jsNewString(ctx, header);
+        return jsNewString(ctx, header_s);
     }
 
-    const out = std.fmt.allocPrint(alloc, "{s}\n{s}", .{header, raw_slice}) catch return raw;
-    defer alloc.free(out);
+    let out = OwnedBytes.init(alloc);
+    out.appendFmt("{s}\n{s}", .{header_s, raw_slice}) catch return raw;
     JS_FreeValue(ctx, raw);
-    return jsNewString(ctx, out);
+    return jsNewString(ctx, out.asSlice());
 }
 
 // ============================================================================

@@ -2,6 +2,8 @@
 // CapSurf RFC 6265 & WHATWG Public Suffix List (PSL) Zero-Allocation Engine
 // Zero-heap suffix evaluation for cookie domain and same-site checks.
 
+import { OwnedBytes } from "cap:col";
+
 pub const MULTI_SUFFIXES: [390][]const u8 = [
     "ab.ca", "ac.at", "ac.cn", "ac.il", "ac.in", "ac.jp",
     "ac.kr", "ac.nz", "ac.uk", "ac.vn", "ac.za", "act.edu.au",
@@ -331,5 +333,6 @@ pub fn schemefulSiteAlloc(url_str: []const u8, allocator: std.mem.Allocator): ([
     let buf: [256]u8 = [0; 256];
     const s = schemefulSite(url_str, buf[0..256]);
     if (s == null) return null;
-    return allocator.dupe(u8, s.?) catch null;
+    let out = OwnedBytes.fromSlice(allocator, s.?) catch return null;
+    return out.toOwnedSlice() catch null;
 }

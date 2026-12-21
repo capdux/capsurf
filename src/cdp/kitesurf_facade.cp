@@ -261,7 +261,12 @@ pub struct KitesurfFacade {
                 const vh: u32 = if (session.viewport_height > 0.0) @as(u32, @intFromFloat(session.viewport_height)) else 720;
                 const png_bytes: []const u8 = session.captureScreencastFrame(vw, vh) catch "";
                 if (png_bytes.len > 0) {
-                    defer session.allocator.free(png_bytes);
+                    defer {
+                        // Owned slice returned by captureScreencastFrame must be freed via session.allocator.
+                        unsafe {
+                            session.allocator.free(png_bytes);
+                        }
+                    }
                     const h = ScreencastHandler.computeFrameHash(png_bytes);
                     if (_.has_last_record_scene && _.last_record_scene_hash == h && since_seq > 0) {
                         is_unchanged = true;

@@ -1,6 +1,7 @@
 // src/js/impl/observer_impl.cp
 // Native CP implementation for IntersectionObserverEntry, IntersectionObserver, and ResizeObserver.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import { registerObservableClasses } from "./observable_impl.cp";
 import {
@@ -134,7 +135,8 @@ fn jsValToAllocString(ctx: *JSContext, val: JSValue): ([]u8)? {
     }
     const cstr = cstr_opt.?;
     const slice = unsafe { cstr[0..len] };
-    const copy = std.heap.c_allocator.dupe(u8, slice) catch {
+    // Owned slice returned to caller; freed by caller or stored in IoTargetInfo.last_key
+    const copy = unsafe { std.heap.c_allocator.dupe(u8, slice) } catch {
         JS_FreeCString(ctx, cstr_opt);
         return null;
     };
@@ -436,7 +438,7 @@ struct IoEntryData {
         JS_FreeValueRT(rt, data.bounding_client_rect);
         JS_FreeValueRT(rt, data.intersection_rect);
         JS_FreeValueRT(rt, data.target);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -469,7 +471,8 @@ fn createIoEntryObj(
         JS_FreeValue(ctx, target);
         return obj;
     }
-    let data = std.heap.c_allocator.create(IoEntryData) catch {
+    // QuickJS opaque state freed by qjs_io_entry_finalizer
+    let data = unsafe { std.heap.c_allocator.create(IoEntryData) } catch {
         JS_FreeValue(ctx, root_bounds);
         JS_FreeValue(ctx, bounding_client_rect);
         JS_FreeValue(ctx, intersection_rect);
@@ -741,20 +744,17 @@ fn parseSingleIoMarginToken(tok: []const u8): IoMarginToken? {
     return IoMarginToken{ value: val, is_percent: is_percent };
 }
 
-fn formatMarginToken(buf: *std.ArrayListUnmanaged(u8), tok: IoMarginToken): bool {
+fn formatMarginToken(buf: *OwnedBytes, tok: IoMarginToken): bool {
     const unit: []const u8 = if (tok.is_percent) "%" else "px";
     let v = tok.value;
     if (v == 0.0) v = 0.0;
-    const s = std.fmt.allocPrint(std.heap.c_allocator, "{d}{s}", .{ v, unit }) catch return false;
-    defer std.heap.c_allocator.free(s);
-    buf.appendSlice(std.heap.c_allocator, s) catch return false;
+    buf.appendFmt("{d}{s}", .{ v, unit }) catch return false;
     return true;
 }
 
 fn parseIoMarginTokens(raw: []const u8): IoMarginParsed? {
     // Strip /* ... */ comments and replace with single space
-    let cleaned = std.ArrayListUnmanaged(u8).empty;
-    defer cleaned.deinit(std.heap.c_allocator);
+    let cleaned = OwnedBytes.init(std.heap.c_allocator);
 
     let i: usize = 0;
     while (i < raw.len) {
@@ -769,13 +769,13 @@ fn parseIoMarginTokens(raw: []const u8): IoMarginParsed? {
                 }
             }
             if (!closed) {
-                cleaned.append(std.heap.c_allocator, raw[i]) catch return null;
+                cleaned.appendByte(raw[i]) catch return null;
                 i += 1;
             } else {
-                cleaned.append(std.heap.c_allocator, ' ') catch return null;
+                cleaned.appendByte(' ') catch return null;
             }
         } else {
-            cleaned.append(std.heap.c_allocator, raw[i]) catch return null;
+            cleaned.appendByte(raw[i]) catch return null;
             i += 1;
         }
     }
@@ -836,24 +836,17 @@ fn parseIoMarginTokens(raw: []const u8): IoMarginParsed? {
         expanded[3] = parsed_raw[3];
     }
 
-    let text_buf = std.ArrayListUnmanaged(u8).empty;
+    let text_buf = OwnedBytes.init(std.heap.c_allocator);
     let ti: usize = 0;
     while (ti < 4) : (ti += 1) {
         if (ti > 0) {
-            text_buf.append(std.heap.c_allocator, ' ') catch {
-                text_buf.deinit(std.heap.c_allocator);
-                return null;
-            };
+            text_buf.appendByte(' ') catch return null;
         }
         if (!formatMarginToken(&text_buf, expanded[ti])) {
-            text_buf.deinit(std.heap.c_allocator);
             return null;
         }
     }
-    const owned_text = text_buf.toOwnedSlice(std.heap.c_allocator) catch {
-        text_buf.deinit(std.heap.c_allocator);
-        return null;
-    };
+    const owned_text = text_buf.toOwnedSlice() catch return null;
     return IoMarginParsed{
         tokens: expanded,
         text: owned_text,
@@ -899,8 +892,8 @@ struct IoData {
     thresholds: []f64;
     delay: i64;
     track_visibility: bool;
-    targets: std.ArrayListUnmanaged(IoTargetInfo);
-    records: std.ArrayListUnmanaged(JSValue);
+    targets: ManagedVec<IoTargetInfo>;
+    records: ManagedVec<JSValue>;
     pending_microtask: bool;
     poll_scheduled: bool;
     poll_count: u32;
@@ -913,21 +906,24 @@ struct IoData {
         JS_FreeValueRT(rt, data.callback);
         JS_FreeValueRT(rt, data.root);
         JS_FreeValueRT(rt, data.thresholds_val);
-        std.heap.c_allocator.free(data.root_margin.text);
-        std.heap.c_allocator.free(data.scroll_margin.text);
-        std.heap.c_allocator.free(data.thresholds);
+        unsafe {
+            // Owned slices stored in QuickJS opaque IoData, freed by GC finalizer
+            std.heap.c_allocator.free(data.root_margin.text);
+            std.heap.c_allocator.free(data.scroll_margin.text);
+            std.heap.c_allocator.free(data.thresholds);
+        }
         for (t of data.targets.items) {
             JS_FreeValueRT(rt, t.target);
             if (lk := t.last_key) {
-                std.heap.c_allocator.free(lk);
+                unsafe { std.heap.c_allocator.free(lk); }
             }
         }
-        data.targets.deinit(std.heap.c_allocator);
+        data.targets.deinit();
         for (rec of data.records.items) {
             JS_FreeValueRT(rt, rec);
         }
-        data.records.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.records.deinit();
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -1012,7 +1008,7 @@ fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
                 if (s := jsValToAllocString(ctx, disp)) {
                     const trimmed = std.mem.trim(u8, s, " \t\n\r");
                     const is_none = eqIgnoreCase(trimmed, "none");
-                    std.heap.c_allocator.free(s);
+                    unsafe { std.heap.c_allocator.free(s); }
                     if (is_none) {
                         JS_FreeValue(ctx, disp);
                         JS_FreeValue(ctx, cs);
@@ -1062,7 +1058,7 @@ fn isOverflowClipped(ctx: *JSContext, cs: JSValue, prop: [*c]const u8): bool {
     }
     defer JS_FreeValue(ctx, v);
     if (s := jsValToAllocString(ctx, v)) {
-        defer std.heap.c_allocator.free(s);
+        defer unsafe { std.heap.c_allocator.free(s); }
         return isOverflowClippedStr(s);
     }
     return false;
@@ -1132,7 +1128,7 @@ fn parseClipPathInset(ctx: *JSContext, cs: JSValue, ref_w: f64, ref_h: f64, out:
     const s_opt = jsValToAllocString(ctx, cp_v);
     if (s_opt == null) return false;
     const s = s_opt.?;
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     return parseClipPathInsetStr(s, ref_w, ref_h, out);
 }
 
@@ -1246,7 +1242,7 @@ fn parseAnimatedClipPathInset(ctx: *JSContext, cs: JSValue, doc_obj: JSValue, re
     } else {
         defer JS_FreeValue(ctx, an_v);
         if (an_full := jsValToAllocString(ctx, an_v)) {
-            defer std.heap.c_allocator.free(an_full);
+            defer unsafe { std.heap.c_allocator.free(an_full); }
             let first_end = an_full.len;
             let ci: usize = 0;
             while (ci < an_full.len) : (ci += 1) {
@@ -1271,7 +1267,7 @@ fn parseAnimatedClipPathInset(ctx: *JSContext, cs: JSValue, doc_obj: JSValue, re
         } else {
             defer JS_FreeValue(ctx, sh_v);
             if (sh_full := jsValToAllocString(ctx, sh_v)) {
-                defer std.heap.c_allocator.free(sh_full);
+                defer unsafe { std.heap.c_allocator.free(sh_full); }
                 const found = extractAnimNameFromShorthand(sh_full);
                 if (found.len > 0) {
                     const n = @min(found.len, anim_name_buf.len);
@@ -1313,7 +1309,7 @@ fn parseAnimatedClipPathInset(ctx: *JSContext, cs: JSValue, doc_obj: JSValue, re
         }
         if (css_str := jsValToAllocString(ctx, tc_v)) {
             const ok = findKeyframeClipPathInsetInCss(css_str, anim_name, ref_w, ref_h, out);
-            std.heap.c_allocator.free(css_str);
+            unsafe { std.heap.c_allocator.free(css_str); }
             JS_FreeValue(ctx, tc_v);
             if (ok) return true;
         } else {
@@ -1356,7 +1352,7 @@ fn ioIframeHasOpaqueSandbox(ctx: *JSContext, fe: JSValue): bool {
     const s_opt = jsValToAllocString(ctx, val);
     if (s_opt == null) return true;
     const s = s_opt.?;
-    defer std.heap.c_allocator.free(s);
+    defer unsafe { std.heap.c_allocator.free(s); }
     let pos: usize = 0;
     while (pos < s.len) {
         while (pos < s.len && isAsciiSpace(s[pos])) : (pos += 1) {}
@@ -1391,7 +1387,7 @@ fn ioGetDocEffectiveOrigin(ctx: *JSContext, doc_obj: JSValue, buf: []u8): ([]con
                     if (os := jsValToAllocString(ctx, orig_v)) {
                         const trimmed = std.mem.trim(u8, os, " \t\n\r");
                         if (eqIgnoreCase(trimmed, "null")) {
-                            std.heap.c_allocator.free(os);
+                            unsafe { std.heap.c_allocator.free(os); }
                             JS_FreeValue(ctx, orig_v);
                             JS_FreeValue(ctx, loc);
                             JS_FreeValue(ctx, dv);
@@ -1403,7 +1399,7 @@ fn ioGetDocEffectiveOrigin(ctx: *JSContext, doc_obj: JSValue, buf: []u8): ([]con
                         if (ext.len > 0 && ext.len <= buf.len) {
                             @memcpy(buf[0..ext.len], ext);
                             const out_len = ext.len;
-                            std.heap.c_allocator.free(os);
+                            unsafe { std.heap.c_allocator.free(os); }
                             JS_FreeValue(ctx, orig_v);
                             JS_FreeValue(ctx, loc);
                             JS_FreeValue(ctx, dv);
@@ -1411,7 +1407,7 @@ fn ioGetDocEffectiveOrigin(ctx: *JSContext, doc_obj: JSValue, buf: []u8): ([]con
                             JS_FreeValue(ctx, cur);
                             return buf[0..out_len];
                         }
-                        std.heap.c_allocator.free(os);
+                        unsafe { std.heap.c_allocator.free(os); }
                     }
                 }
                 if (jsIsException(orig_v)) clearPendingException(ctx) else JS_FreeValue(ctx, orig_v);
@@ -1428,13 +1424,13 @@ fn ioGetDocEffectiveOrigin(ctx: *JSContext, doc_obj: JSValue, buf: []u8): ([]con
                 if (ext.len > 0 && ext.len <= buf.len) {
                     @memcpy(buf[0..ext.len], ext);
                     const out_len = ext.len;
-                    std.heap.c_allocator.free(us);
+                    unsafe { std.heap.c_allocator.free(us); }
                     JS_FreeValue(ctx, url_v);
                     JS_FreeValue(ctx, fe);
                     JS_FreeValue(ctx, cur);
                     return buf[0..out_len];
                 }
-                std.heap.c_allocator.free(us);
+                unsafe { std.heap.c_allocator.free(us); }
             }
         }
         if (jsIsException(url_v)) clearPendingException(ctx) else JS_FreeValue(ctx, url_v);
@@ -3577,12 +3573,11 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
         target_z_range = getEl3dZRange(ctx, tcs, target_rect);
         JS_FreeValue(ctx, tcs);
     }
-    let stack = std.ArrayListUnmanaged(JSValue).empty;
+    let stack = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (v of stack.items) {
             JS_FreeValue(ctx, v);
         }
-        stack.deinit(std.heap.c_allocator);
     }
 
     // Push body's children in reverse order for pre-order DFS
@@ -3596,7 +3591,7 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
             bi -= 1;
             const ch = JS_GetPropertyUint32(ctx, b_children, bi);
             if (!jsIsException(ch) && isJsObject(ch)) {
-                stack.append(std.heap.c_allocator, ch) catch { JS_FreeValue(ctx, ch); };
+                stack.push(ch) catch { JS_FreeValue(ctx, ch); };
             } else if (jsIsException(ch)) {
                 clearPendingException(ctx);
             } else {
@@ -3736,7 +3731,7 @@ fn isOccludedInDoc(ctx: *JSContext, target: JSValue, target_doc: JSValue, target
                 ci -= 1;
                 const ch = JS_GetPropertyUint32(ctx, children, ci);
                 if (!jsIsException(ch) && isJsObject(ch)) {
-                    stack.append(std.heap.c_allocator, ch) catch { JS_FreeValue(ctx, ch); };
+                    stack.push(ch) catch { JS_FreeValue(ctx, ch); };
                 } else if (jsIsException(ch)) {
                     clearPendingException(ctx);
                 } else {
@@ -3888,12 +3883,11 @@ pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
         JS_FreeValue(ctx, arr);
         return;
     }
-    let snapshot = std.ArrayListUnmanaged(JSValue).empty;
+    let snapshot = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (v of snapshot.items) {
             JS_FreeValue(ctx, v);
         }
-        snapshot.deinit(std.heap.c_allocator);
     }
     let i: u32 = 0;
     while (i < len) : (i += 1) {
@@ -3903,7 +3897,7 @@ pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
             continue;
         }
         if (isJsObject(elem)) {
-            snapshot.append(std.heap.c_allocator, elem) catch {
+            snapshot.push(elem) catch {
                 JS_FreeValue(ctx, elem);
             };
         } else {
@@ -4080,9 +4074,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             }
             if (changed) {
                 if (lk := data.targets.items[ti].last_key) {
-                    std.heap.c_allocator.free(lk);
+                    unsafe { std.heap.c_allocator.free(lk); }
                 }
-                data.targets.items[ti].last_key = std.heap.c_allocator.dupe(u8, key) catch null;
+                data.targets.items[ti].last_key = unsafe { std.heap.c_allocator.dupe(u8, key) } catch null;
                 const zero1 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
                 const zero2 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
                 const zero3 = makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
@@ -4478,7 +4472,7 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
 
         if (key_changed) {
             if (lk := data.targets.items[ti].last_key) {
-                std.heap.c_allocator.free(lk);
+                unsafe { std.heap.c_allocator.free(lk); }
             }
             data.targets.items[ti].last_key = key_str;
 
@@ -4510,7 +4504,7 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                 clearPendingException(ctx);
             }
         } else if (ks := key_str) {
-            std.heap.c_allocator.free(ks);
+            unsafe { std.heap.c_allocator.free(ks); }
         }
     }
 
@@ -4628,24 +4622,23 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     }
 
     // threshold
-    let thresh_list = std.ArrayListUnmanaged(f64).empty;
+    let thresh_list = ManagedVec<f64>.init(std.heap.c_allocator);
     let thresh_ok = true;
     if (!jsIsUndefined(opts)) {
         const tv = JS_GetPropertyStr(ctx, opts, "threshold");
         if (jsIsException(tv)) {
             JS_FreeValue(ctx, root);
-            thresh_list.deinit(std.heap.c_allocator);
             return tv;
         }
         if (jsIsUndefined(tv) || jsIsNull(tv)) {
-            * = thresh_list.append(std.heap.c_allocator, 0.0) catch { thresh_ok = false; };
+            * = thresh_list.push(0.0) catch { thresh_ok = false; };
         } else if (JS_IsArray(tv)) {
             const len_v = JS_GetPropertyStr(ctx, tv, "length");
             const len = if (jsIsException(len_v)) 0.0 else toFiniteFloat(ctx, len_v, 0.0);
             if (jsIsException(len_v)) clearPendingException(ctx); else JS_FreeValue(ctx, len_v);
             const n = usize(if (len > 0.0) len else 0.0);
             if (n == 0) {
-                * = thresh_list.append(std.heap.c_allocator, 0.0) catch { thresh_ok = false; };
+                * = thresh_list.push(0.0) catch { thresh_ok = false; };
             } else {
                 let idx: usize = 0;
                 while (idx < n) : (idx += 1) {
@@ -4653,7 +4646,6 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
                     if (jsIsException(elem)) {
                         JS_FreeValue(ctx, tv);
                         JS_FreeValue(ctx, root);
-                        thresh_list.deinit(std.heap.c_allocator);
                         return elem;
                     }
                     const num_opt = toNumberStrict(ctx, elem);
@@ -4661,17 +4653,15 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
                     if (num_opt == null) {
                         JS_FreeValue(ctx, tv);
                         JS_FreeValue(ctx, root);
-                        thresh_list.deinit(std.heap.c_allocator);
                         return jsException();
                     }
                     const f = f64(f32(num_opt.?));
                     if (!std.math.isFinite(f)) {
                         JS_FreeValue(ctx, tv);
                         JS_FreeValue(ctx, root);
-                        thresh_list.deinit(std.heap.c_allocator);
                         return webidlThrowTypeError(ctx, "Failed to construct 'IntersectionObserver': The provided double value is non-finite.");
                     }
-                    * = thresh_list.append(std.heap.c_allocator, f) catch { thresh_ok = false; };
+                    * = thresh_list.push(f) catch { thresh_ok = false; };
                 }
             }
         } else {
@@ -4679,49 +4669,38 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
             if (num_opt == null) {
                 JS_FreeValue(ctx, tv);
                 JS_FreeValue(ctx, root);
-                thresh_list.deinit(std.heap.c_allocator);
                 return jsException();
             }
             const f = f64(f32(num_opt.?));
             if (!std.math.isFinite(f)) {
                 JS_FreeValue(ctx, tv);
                 JS_FreeValue(ctx, root);
-                thresh_list.deinit(std.heap.c_allocator);
                 return webidlThrowTypeError(ctx, "Failed to construct 'IntersectionObserver': The provided double value is non-finite.");
             }
-            * = thresh_list.append(std.heap.c_allocator, f) catch { thresh_ok = false; };
+            * = thresh_list.push(f) catch { thresh_ok = false; };
         }
         JS_FreeValue(ctx, tv);
     } else {
-        * = thresh_list.append(std.heap.c_allocator, 0.0) catch { thresh_ok = false; };
+        * = thresh_list.push(0.0) catch { thresh_ok = false; };
     }
 
     if (!thresh_ok) {
         JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
         return jsException();
     }
 
     // rootMargin & scrollMargin
-    let rm_str: []u8 = std.heap.c_allocator.dupe(u8, "") catch {
-        JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
-        return jsException();
-    };
-    let sm_str: []u8 = std.heap.c_allocator.dupe(u8, "") catch {
-        std.heap.c_allocator.free(rm_str);
-        JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
-        return jsException();
-    };
+    let rm_ob = OwnedBytes.init(std.heap.c_allocator);
+    let sm_ob = OwnedBytes.init(std.heap.c_allocator);
 
     if (!jsIsUndefined(opts)) {
         const rmv = JS_GetPropertyStr(ctx, opts, "rootMargin");
         if (!jsIsException(rmv)) {
             if (!jsIsUndefined(rmv) && !jsIsNull(rmv)) {
                 if (s := jsValToAllocString(ctx, rmv)) {
-                    std.heap.c_allocator.free(rm_str);
-                    rm_str = s;
+                    rm_ob.clear();
+                    rm_ob.appendSlice(s) catch {};
+                    unsafe { std.heap.c_allocator.free(s); }
                 }
             }
             JS_FreeValue(ctx, rmv);
@@ -4733,8 +4712,9 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         if (!jsIsException(smv)) {
             if (!jsIsUndefined(smv) && !jsIsNull(smv)) {
                 if (s := jsValToAllocString(ctx, smv)) {
-                    std.heap.c_allocator.free(sm_str);
-                    sm_str = s;
+                    sm_ob.clear();
+                    sm_ob.appendSlice(s) catch {};
+                    unsafe { std.heap.c_allocator.free(s); }
                 }
             }
             JS_FreeValue(ctx, smv);
@@ -4743,32 +4723,28 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         }
     }
 
-    const rm_parsed_opt = parseIoMarginTokens(rm_str);
-    std.heap.c_allocator.free(rm_str);
+    const rm_parsed_opt = parseIoMarginTokens(rm_ob.asSlice());
     if (rm_parsed_opt == null) {
-        std.heap.c_allocator.free(sm_str);
         JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
         return webidlThrowDOMException(ctx, "Failed to construct 'IntersectionObserver': Invalid rootMargin.", "SyntaxError");
     }
     const rm_parsed = rm_parsed_opt.?;
 
-    const sm_parsed_opt = parseIoMarginTokens(sm_str);
-    std.heap.c_allocator.free(sm_str);
+    const sm_parsed_opt = parseIoMarginTokens(sm_ob.asSlice());
     if (sm_parsed_opt == null) {
-        std.heap.c_allocator.free(rm_parsed.text);
+        unsafe { std.heap.c_allocator.free(rm_parsed.text); }
         JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
         return webidlThrowDOMException(ctx, "Failed to construct 'IntersectionObserver': Invalid scrollMargin.", "SyntaxError");
     }
     const sm_parsed = sm_parsed_opt.?;
 
     for (th of thresh_list.items) {
         if (th < 0.0 || th > 1.0) {
-            std.heap.c_allocator.free(rm_parsed.text);
-            std.heap.c_allocator.free(sm_parsed.text);
+            unsafe {
+                std.heap.c_allocator.free(rm_parsed.text);
+                std.heap.c_allocator.free(sm_parsed.text);
+            }
             JS_FreeValue(ctx, root);
-            thresh_list.deinit(std.heap.c_allocator);
             return webidlThrowRangeError(ctx, "Failed to construct 'IntersectionObserver': Thresholds must be in the range [0, 1].");
         }
     }
@@ -4786,20 +4762,23 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         }
     }
 
-    const thresholds_slice = thresh_list.toOwnedSlice(std.heap.c_allocator) catch {
-        std.heap.c_allocator.free(rm_parsed.text);
-        std.heap.c_allocator.free(sm_parsed.text);
+    const thresholds_slice = thresh_list.toOwnedSlice() catch {
+        unsafe {
+            std.heap.c_allocator.free(rm_parsed.text);
+            std.heap.c_allocator.free(sm_parsed.text);
+        }
         JS_FreeValue(ctx, root);
-        thresh_list.deinit(std.heap.c_allocator);
         return jsException();
     };
 
     // Build frozen JS array for thresholds
     const th_arr = JS_NewArray(ctx);
     if (jsIsException(th_arr)) {
-        std.heap.c_allocator.free(thresholds_slice);
-        std.heap.c_allocator.free(rm_parsed.text);
-        std.heap.c_allocator.free(sm_parsed.text);
+        unsafe {
+            std.heap.c_allocator.free(thresholds_slice);
+            std.heap.c_allocator.free(rm_parsed.text);
+            std.heap.c_allocator.free(sm_parsed.text);
+        }
         JS_FreeValue(ctx, root);
         return th_arr;
     }
@@ -4846,18 +4825,23 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     const obj = JS_NewObjectClass(ctx, g_io_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, th_arr);
-        std.heap.c_allocator.free(thresholds_slice);
-        std.heap.c_allocator.free(rm_parsed.text);
-        std.heap.c_allocator.free(sm_parsed.text);
+        unsafe {
+            std.heap.c_allocator.free(thresholds_slice);
+            std.heap.c_allocator.free(rm_parsed.text);
+            std.heap.c_allocator.free(sm_parsed.text);
+        }
         JS_FreeValue(ctx, root);
         return obj;
     }
 
-    let data = std.heap.c_allocator.create(IoData) catch {
+    // QuickJS opaque state freed by qjs_io_finalizer
+    let data = unsafe { std.heap.c_allocator.create(IoData) } catch {
         JS_FreeValue(ctx, th_arr);
-        std.heap.c_allocator.free(thresholds_slice);
-        std.heap.c_allocator.free(rm_parsed.text);
-        std.heap.c_allocator.free(sm_parsed.text);
+        unsafe {
+            std.heap.c_allocator.free(thresholds_slice);
+            std.heap.c_allocator.free(rm_parsed.text);
+            std.heap.c_allocator.free(sm_parsed.text);
+        }
         JS_FreeValue(ctx, root);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -4871,8 +4855,8 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         thresholds: thresholds_slice,
         delay: delay_val,
         track_visibility: track_vis,
-        targets: std.ArrayListUnmanaged(IoTargetInfo).empty,
-        records: std.ArrayListUnmanaged(JSValue).empty,
+        targets: ManagedVec<IoTargetInfo>.init(std.heap.c_allocator),
+        records: ManagedVec<JSValue>.init(std.heap.c_allocator),
         pending_microtask: false,
         poll_scheduled: false,
         poll_count: 0,
@@ -4956,7 +4940,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         }
     }
     if (!found) {
-        data.targets.append(std.heap.c_allocator, IoTargetInfo{
+        data.targets.push(IoTargetInfo{
             target: JS_DupValue(ctx, el),
             last_key: null,
         }) catch {};
@@ -4997,7 +4981,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
             const removed = data.targets.orderedRemove(idx);
             JS_FreeValue(ctx, removed.target);
             if (lk := removed.last_key) {
-                std.heap.c_allocator.free(lk);
+                unsafe { std.heap.c_allocator.free(lk); }
             }
             break;
         }
@@ -5016,7 +5000,7 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     for (t of data.targets.items) {
         JS_FreeValue(ctx, t.target);
         if (lk := t.last_key) {
-            std.heap.c_allocator.free(lk);
+            unsafe { std.heap.c_allocator.free(lk); }
         }
     }
     data.targets.clearRetainingCapacity();
@@ -5057,7 +5041,7 @@ struct RoTargetInfo {
 
 struct RoData {
     callback: JSValue;
-    targets: std.ArrayListUnmanaged(RoTargetInfo);
+    targets: ManagedVec<RoTargetInfo>;
     disconnected: bool;
     pending_microtask: bool;
     poll_scheduled: bool;
@@ -5081,8 +5065,8 @@ struct RoMeasured {
         for (t of data.targets.items) {
             JS_FreeValueRT(rt, t.target);
         }
-        data.targets.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.targets.deinit();
+        unsafe { std.heap.c_allocator.destroy(data); } // QuickJS GC finalizer
     }
 }
 
@@ -5118,7 +5102,7 @@ fn getCsPropPx(ctx: *JSContext, cs: JSValue, get_prop_fn: JSValue, prop: [*c]con
     }
     defer JS_FreeValue(ctx, val);
     if (s := jsValToAllocString(ctx, val)) {
-        defer std.heap.c_allocator.free(s);
+        defer unsafe { std.heap.c_allocator.free(s); }
         return parseCssPxValue(s);
     }
     return 0.0;
@@ -5134,7 +5118,7 @@ fn isBorderNoneOrHidden(ctx: *JSContext, cs: JSValue, get_prop_fn: JSValue, prop
     }
     defer JS_FreeValue(ctx, val);
     if (s := jsValToAllocString(ctx, val)) {
-        defer std.heap.c_allocator.free(s);
+        defer unsafe { std.heap.c_allocator.free(s); }
         const trimmed = std.mem.trim(u8, s, " \t\n\r");
         return eqIgnoreCase(trimmed, "none") || eqIgnoreCase(trimmed, "hidden");
     }
@@ -5318,13 +5302,14 @@ fn scheduleRoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *RoData) {
     const obj = JS_NewObjectClass(ctx, g_ro_class_id);
     if (jsIsException(obj)) return obj;
 
-    let data = std.heap.c_allocator.create(RoData) catch {
+    // QuickJS opaque state freed by qjs_ro_finalizer
+    let data = unsafe { std.heap.c_allocator.create(RoData) } catch {
         JS_FreeValue(ctx, obj);
         return jsException();
     };
     data.* = RoData{
         callback: JS_DupValue(ctx, callback),
-        targets: std.ArrayListUnmanaged(RoTargetInfo).empty,
+        targets: ManagedVec<RoTargetInfo>.init(std.heap.c_allocator),
         disconnected: false,
         pending_microtask: false,
         poll_scheduled: false,
@@ -5352,7 +5337,7 @@ fn scheduleRoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *RoData) {
         }
     }
     if (!found) {
-        data.targets.append(std.heap.c_allocator, RoTargetInfo{
+        data.targets.push(RoTargetInfo{
             target: JS_DupValue(ctx, el),
             has_last: false,
             last_width: 0.0,

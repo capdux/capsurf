@@ -1,6 +1,7 @@
 // src/js/impl/fetch_core_impl.cp
 // Native CP implementation for window.fetch core logic (WHATWG Fetch)
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import {
     stripHttpWhitespace,
@@ -151,8 +152,8 @@ pub struct FetchAsyncState {
     cache_mode: []u8,
     body_bytes: []u8,
     mime_type: []u8,
-    headers_list: std.ArrayListUnmanaged(FetchHeaderEntry),
-    visited_urls: std.ArrayListUnmanaged([]u8),
+    headers_list: ManagedVec<FetchHeaderEntry>,
+    visited_urls: ManagedVec<[]u8>,
     redirect_count: usize,
     range_header: []u8,
     has_range: bool,
@@ -171,25 +172,28 @@ pub struct FetchAsyncState {
     JS_FreeValueRT(rt, st.reject_fn);
     JS_FreeValueRT(rt, st.extra_val);
     const alloc = std.heap.c_allocator;
-    if (st.url.len > 0) alloc.free(st.url);
-    if (st.method.len > 0) alloc.free(st.method);
-    if (st.mode.len > 0) alloc.free(st.mode);
-    if (st.credentials.len > 0) alloc.free(st.credentials);
-    if (st.redirect_mode.len > 0) alloc.free(st.redirect_mode);
-    if (st.referrer_policy.len > 0) alloc.free(st.referrer_policy);
-    if (st.referrer.len > 0) alloc.free(st.referrer);
-    if (st.doc_origin.len > 0) alloc.free(st.doc_origin);
-    if (st.doc_url.len > 0) alloc.free(st.doc_url);
-    if (st.cache_mode.len > 0) alloc.free(st.cache_mode);
-    if (st.body_bytes.len > 0) alloc.free(st.body_bytes);
-    if (st.mime_type.len > 0) alloc.free(st.mime_type);
+    // QuickJS opaque FetchAsyncState owned slices freed by GC finalizer
+    unsafe {
+        if (st.url.len > 0) alloc.free(st.url);
+        if (st.method.len > 0) alloc.free(st.method);
+        if (st.mode.len > 0) alloc.free(st.mode);
+        if (st.credentials.len > 0) alloc.free(st.credentials);
+        if (st.redirect_mode.len > 0) alloc.free(st.redirect_mode);
+        if (st.referrer_policy.len > 0) alloc.free(st.referrer_policy);
+        if (st.referrer.len > 0) alloc.free(st.referrer);
+        if (st.doc_origin.len > 0) alloc.free(st.doc_origin);
+        if (st.doc_url.len > 0) alloc.free(st.doc_url);
+        if (st.cache_mode.len > 0) alloc.free(st.cache_mode);
+        if (st.body_bytes.len > 0) alloc.free(st.body_bytes);
+        if (st.mime_type.len > 0) alloc.free(st.mime_type);
+    }
     fcFreeHeaderEntries(alloc, &st.headers_list);
     for (vu of st.visited_urls.items) {
-        if (vu.len > 0) alloc.free(vu);
+        if (vu.len > 0) unsafe { alloc.free(vu); }
     }
-    st.visited_urls.deinit(alloc);
-    if (st.range_header.len > 0) alloc.free(st.range_header);
-    alloc.destroy(st);
+    st.visited_urls.deinit();
+    if (st.range_header.len > 0) unsafe { alloc.free(st.range_header); }
+    unsafe { alloc.destroy(st); }
 }
 
 @c fn qjs_fetch_state_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -208,18 +212,19 @@ pub struct FetchAsyncState {
 
 fn fcAllocCopy(alloc: std.mem.Allocator, s: []const u8): []u8 {
     if (s.len == 0) return g_empty_u8[0..0];
-    const out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    // Owned slice stored in FetchAsyncState / FetchHeaderEntry, freed via fcFreeSlice or GC finalizer
+    const out = unsafe { alloc.alloc(u8, s.len) } catch return g_empty_u8[0..0];
     @memcpy(out, s);
     return out;
 }
 
 fn fcFreeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn fcToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
     if (s.len == 0) return g_empty_u8[0..0];
-    let out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return g_empty_u8[0..0];
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = std.ascii.toLower(s[i]);
@@ -229,7 +234,7 @@ fn fcToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
 
 fn fcToUpperAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
     if (s.len == 0) return g_empty_u8[0..0];
-    let out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return g_empty_u8[0..0];
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = std.ascii.toUpper(s[i]);
@@ -430,15 +435,15 @@ fn fcGetWindowLocation(ctx: *JSContext, this_val: JSValue, alloc: std.mem.Alloca
     return { href: href, origin: origin };
 }
 
-fn fcFreeHeaderEntries(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+fn fcFreeHeaderEntries(alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>) {
     for (entry of list.items) {
         fcFreeSlice(alloc, entry.name);
         fcFreeSlice(alloc, entry.value);
     }
-    list.deinit(alloc);
+    list.deinit();
 }
 
-fn fcSetOrUpdateHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name: []const u8, value: []const u8) {
+fn fcSetOrUpdateHeader(alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>, name: []const u8, value: []const u8) {
     const low_name = fcToLowerAlloc(alloc, name);
     for (*entry of list.items) {
         if (std.mem.eql(u8, entry.name, low_name)) {
@@ -449,29 +454,29 @@ fn fcSetOrUpdateHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(F
         }
     }
     const v_copy = fcAllocCopy(alloc, value);
-    list.append(alloc, FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
+    list.push(FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
         fcFreeSlice(alloc, low_name);
         fcFreeSlice(alloc, v_copy);
     };
 }
 
-fn fcAppendHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name: []const u8, value: []const u8) {
+fn fcAppendHeader(alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>, name: []const u8, value: []const u8) {
     const low_name = fcToLowerAlloc(alloc, name);
     for (*entry of list.items) {
         if (std.mem.eql(u8, entry.name, low_name)) {
             fcFreeSlice(alloc, low_name);
-            let combined = alloc.alloc(u8, entry.value.len + 2 + value.len) catch return;
-            @memcpy(combined[0..entry.value.len], entry.value);
-            combined[entry.value.len] = ',';
-            combined[entry.value.len + 1] = ' ';
-            @memcpy(combined[entry.value.len + 2..], value);
+            let combined_ob = OwnedBytes.init(alloc);
+            combined_ob.appendSlice(entry.value) catch return;
+            combined_ob.appendSlice(", ") catch return;
+            combined_ob.appendSlice(value) catch return;
+            const combined = combined_ob.toOwnedSlice() catch return;
             fcFreeSlice(alloc, entry.value);
             entry.value = combined;
             return;
         }
     }
     const v_copy = fcAllocCopy(alloc, value);
-    list.append(alloc, FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
+    list.push(FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
         fcFreeSlice(alloc, low_name);
         fcFreeSlice(alloc, v_copy);
     };
@@ -484,7 +489,7 @@ fn fcFindHeader(list: []const FetchHeaderEntry, name_lower: []const u8): ([]cons
     return null;
 }
 
-fn fcRemoveHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name_lower: []const u8) {
+fn fcRemoveHeader(alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>, name_lower: []const u8) {
     let i: usize = 0;
     while (i < list.items.len) {
         if (std.mem.eql(u8, list.items[i].name, name_lower)) {
@@ -497,7 +502,7 @@ fn fcRemoveHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchH
     }
 }
 
-fn fcExtractHeadersFromJS(ctx: *JSContext, hdrs_val: JSValue, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+fn fcExtractHeadersFromJS(ctx: *JSContext, hdrs_val: JSValue, alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>) {
     if (hdrs_val.tag != JS_TAG_OBJECT) return;
     const entries_fn = unsafe { JS_GetPropertyStr(ctx, hdrs_val, "entries") };
     if (JS_IsFunction(ctx, entries_fn)) {
@@ -577,11 +582,11 @@ fn fcHeadersListToJSObject(ctx: *JSContext, list: []const FetchHeaderEntry): JSV
     const obj = JS_NewObject(ctx);
     for (entry of list) {
         if (entry.name.len == 0 || (entry.name[0] == '_' && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_no_redirect") && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_credentials"))) continue;
-        const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
-        @memcpy(c_key[0..entry.name.len], entry.name);
+        let c_key = OwnedBytes.init(std.heap.c_allocator);
+        c_key.appendSlice(entry.name) catch continue;
+        c_key.appendByte(0) catch continue;
         const v_js = jsNewString(ctx, entry.value);
-        * = unsafe { JS_SetPropertyStr(ctx, obj, c_key.ptr, v_js) };
-        std.heap.c_allocator.free(c_key);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, @ptrCast(c_key.asSlice().ptr), v_js) };
     }
     return obj;
 }
@@ -599,11 +604,11 @@ fn fcBuildFilteredResponseHeadersObj(
         if (entry.name.len == 0 || (entry.name[0] == '_' && !std.ascii.eqlIgnoreCase(entry.name, "__capsurf_no_redirect"))) continue;
         if (isForbiddenResponseHeader(entry.name)) continue;
         if (is_cors && !isCorsExposedHeaderName(expose_val, entry.name, credentials_include)) continue;
-        const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
-        @memcpy(c_key[0..entry.name.len], entry.name);
+        let c_key = OwnedBytes.init(std.heap.c_allocator);
+        c_key.appendSlice(entry.name) catch continue;
+        c_key.appendByte(0) catch continue;
         const v_js = jsNewString(ctx, entry.value);
-        * = unsafe { JS_SetPropertyStr(ctx, obj, c_key.ptr, v_js) };
-        std.heap.c_allocator.free(c_key);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, @ptrCast(c_key.asSlice().ptr), v_js) };
     }
     return obj;
 }
@@ -692,23 +697,23 @@ fn fcNormalizeDataMime(alloc: std.mem.Allocator, raw_mime: []const u8): []u8 {
     const sub_part = std.mem.trimEnd(u8, sub_raw, " \t\r\n");
     if (!fcIsHttpTokenStr(sub_part)) return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     const low_type = fcToLowerAlloc(alloc, type_part);
     const low_sub = fcToLowerAlloc(alloc, sub_part);
-    out.appendSlice(alloc, low_type) catch {};
-    out.append(alloc, '/') catch {};
-    out.appendSlice(alloc, low_sub) catch {};
+    out.appendSlice(low_type) catch {};
+    out.appendByte('/') catch {};
+    out.appendSlice(low_sub) catch {};
     fcFreeSlice(alloc, low_type);
     fcFreeSlice(alloc, low_sub);
 
     if (semi_idx_opt != null) {
         const rest_params = stripHttpWhitespace(after_slash[semi_idx_opt.? + 1..]);
         if (rest_params.len > 0) {
-            out.append(alloc, ';') catch {};
-            out.appendSlice(alloc, rest_params) catch {};
+            out.appendByte(';') catch {};
+            out.appendSlice(rest_params) catch {};
         }
     }
-    if (s := out.toOwnedSlice(alloc) catch null) return s;
+    if (s := out.toOwnedSlice() catch null) return s;
     return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
 }
 
@@ -720,22 +725,22 @@ fn fcHexVal(c: u8): u8? {
 }
 
 fn fcPercentDecodeAlloc(alloc: std.mem.Allocator, input: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < input.len) {
         if (input[i] == '%' && i + 2 < input.len) {
             const hi = fcHexVal(input[i + 1]);
             const lo = fcHexVal(input[i + 2]);
             if (hi != null && lo != null) {
-                out.append(alloc, (hi.? << 4) | lo.?) catch {};
+                out.appendByte((hi.? << 4) | lo.?) catch {};
                 i += 3;
                 continue;
             }
         }
-        out.append(alloc, input[i]) catch {};
+        out.appendByte(input[i]) catch {};
         i += 1;
     }
-    if (s := out.toOwnedSlice(alloc) catch null) return s;
+    if (s := out.toOwnedSlice() catch null) return s;
     return g_empty_u8[0..0];
 }
 
@@ -763,11 +768,10 @@ fn fcHandleDataUrl(ctx: *JSContext, url_str: []const u8, method: []const u8, red
     if (mime_raw.len == 0) {
         mime_owned = fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
     } else if (mime_raw[0] == ';') {
-        const prefixed = alloc.alloc(u8, 10 + mime_raw.len) catch return fcRejectTypeError(ctx, "Out of memory");
-        @memcpy(prefixed[0..10], "text/plain");
-        @memcpy(prefixed[10..], mime_raw);
-        mime_owned = fcNormalizeDataMime(alloc, prefixed);
-        alloc.free(prefixed);
+        let prefixed = OwnedBytes.init(alloc);
+        prefixed.appendSlice("text/plain") catch return fcRejectTypeError(ctx, "Out of memory");
+        prefixed.appendSlice(mime_raw) catch return fcRejectTypeError(ctx, "Out of memory");
+        mime_owned = fcNormalizeDataMime(alloc, prefixed.asSlice());
     } else {
         mime_owned = fcNormalizeDataMime(alloc, mime_raw);
     }
@@ -779,23 +783,24 @@ fn fcHandleDataUrl(ctx: *JSContext, url_str: []const u8, method: []const u8, red
         defer fcFreeSlice(alloc, pct_decoded);
 
         if (is_base64) {
-            let clean_b64 = std.ArrayListUnmanaged(u8).empty;
-            defer clean_b64.deinit(alloc);
+            let clean_b64 = OwnedBytes.init(alloc);
             for (c of pct_decoded) {
                 if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) {
-                    clean_b64.append(alloc, c) catch {};
+                    clean_b64.appendByte(c) catch {};
                 }
             }
-            const b64_slice = clean_b64.items;
+            const b64_slice = clean_b64.asSlice();
             const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_slice) catch {
                 return fcRejectTypeError(ctx, "Failed to fetch: invalid base64 in data URL");
             };
-            const dec_buf = alloc.alloc(u8, dec_len) catch return fcRejectTypeError(ctx, "Out of memory");
-            defer alloc.free(dec_buf);
-            std.base64.standard.Decoder.decode(dec_buf, b64_slice) catch {
+            let dec_buf = OwnedBytes.init(alloc);
+            dec_buf.reserve(dec_len) catch return fcRejectTypeError(ctx, "Out of memory");
+            dec_buf.len = dec_len;
+            dec_buf.items = dec_buf.buf[0..dec_len];
+            std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_slice) catch {
                 return fcRejectTypeError(ctx, "Failed to fetch: invalid base64 in data URL");
             };
-            body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.ptr, dec_buf.len);
+            body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.asSlice().ptr, dec_len);
         } else {
             body_js = JS_NewUint8ArrayCopy(ctx, pct_decoded.ptr, pct_decoded.len);
         }
@@ -999,7 +1004,7 @@ fn fcCallRecordFetchHook(ctx: *JSContext, url: []const u8, mime: []const u8, met
     JS_FreeValue(ctx, b_v);
 }
 
-fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const extra_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_get_extra_headers") };
@@ -1015,11 +1020,11 @@ fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *std.Arr
     defer fcFreeSlice(alloc, raw_str);
     if (raw_str.len == 0) return;
 
-    const c_str = alloc.allocSentinel(u8, raw_str.len, 0) catch return;
-    @memcpy(c_str[0..raw_str.len], raw_str);
-    defer alloc.free(c_str);
+    let c_str = OwnedBytes.init(alloc);
+    c_str.appendSlice(raw_str) catch return;
+    c_str.appendByte(0) catch return;
 
-    let parsed = JS_ParseJSON(ctx, c_str.ptr, raw_str.len, "<extra_headers>");
+    let parsed = JS_ParseJSON(ctx, unsafe { @ptrCast(c_str.asSlice().ptr) }, raw_str.len, "<extra_headers>");
     if (jsIsException(parsed)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
@@ -1039,7 +1044,7 @@ fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *std.Arr
         JS_FreeValue(ctx, hdrs_sub);
     }
 
-    let tmp_list = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    let tmp_list = ManagedVec<FetchHeaderEntry>.init(alloc);
     defer fcFreeHeaderEntries(alloc, &tmp_list);
     fcExtractHeadersFromJS(ctx, target, alloc, &tmp_list);
     JS_FreeValue(ctx, target);
@@ -1051,7 +1056,7 @@ fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *std.Arr
     }
 }
 
-fn fcApplyCookieHeader(ctx: *JSContext, url: []const u8, credentials: []const u8, is_same_origin: bool, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+fn fcApplyCookieHeader(ctx: *JSContext, url: []const u8, credentials: []const u8, is_same_origin: bool, alloc: std.mem.Allocator, list: *ManagedVec<FetchHeaderEntry>) {
     const include_creds = std.mem.eql(u8, credentials, "include") || (std.mem.eql(u8, credentials, "same-origin") && is_same_origin);
     if (!include_creds) return;
     const global = JS_GetGlobalObject(ctx);
@@ -1187,10 +1192,9 @@ fn fcRunCorsPreflight(
     req_headers: []const FetchHeaderEntry,
     alloc: std.mem.Allocator,
 ): bool {
-    let unsafe_names = std.ArrayListUnmanaged([]u8).empty;
+    let unsafe_names = ManagedVec<[]u8>.init(alloc);
     defer {
         for (u_item of unsafe_names.items) fcFreeSlice(alloc, u_item);
-        unsafe_names.deinit(alloc);
     }
 
     for (entry of req_headers) {
@@ -1215,7 +1219,7 @@ fn fcRunCorsPreflight(
             if (dup) {
                 fcFreeSlice(alloc, lower_n);
             } else {
-                unsafe_names.append(alloc, lower_n) catch fcFreeSlice(alloc, lower_n);
+                unsafe_names.push(lower_n) catch fcFreeSlice(alloc, lower_n);
             }
         }
     }
@@ -1236,15 +1240,14 @@ fn fcRunCorsPreflight(
         }
     }
 
-    let acrh_buf = std.ArrayListUnmanaged(u8).empty;
-    defer acrh_buf.deinit(alloc);
+    let acrh_buf = OwnedBytes.init(alloc);
     let idx_i: usize = 0;
     for (name_item of unsafe_names.items) {
-        if (idx_i > 0) acrh_buf.appendSlice(alloc, ",") catch {};
-        acrh_buf.appendSlice(alloc, name_item) catch {};
+        if (idx_i > 0) acrh_buf.appendSlice(",") catch {};
+        acrh_buf.appendSlice(name_item) catch {};
         idx_i += 1;
     }
-    const acrh_str = acrh_buf.items;
+    const acrh_str = acrh_buf.asSlice();
     const cred_include = std.mem.eql(u8, credentials, "include");
     const now_ms = getHostMilliTimestamp();
     const part_key = if (origin.len > 0) origin else "null";
@@ -1253,7 +1256,7 @@ fn fcRunCorsPreflight(
         return true;
     }
 
-    let pf_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    let pf_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
     defer fcFreeHeaderEntries(alloc, &pf_hdrs);
     fcSetOrUpdateHeader(alloc, &pf_hdrs, "origin", origin);
     fcSetOrUpdateHeader(alloc, &pf_hdrs, "access-control-request-method", method);
@@ -1282,11 +1285,11 @@ fn fcRunCorsPreflight(
     defer fcFreeSlice(alloc, pf_s);
     if (pf_s.len == 0 || pf_s[0] != '{') return false;
 
-    const c_pf = alloc.allocSentinel(u8, pf_s.len, 0) catch return false;
-    @memcpy(c_pf[0..pf_s.len], pf_s);
-    defer alloc.free(c_pf);
+    let c_pf = OwnedBytes.init(alloc);
+    c_pf.appendSlice(pf_s) catch return false;
+    c_pf.appendByte(0) catch return false;
 
-    const meta = JS_ParseJSON(ctx, c_pf.ptr, pf_s.len, "<preflight>");
+    const meta = JS_ParseJSON(ctx, unsafe { @ptrCast(c_pf.asSlice().ptr) }, pf_s.len, "<preflight>");
     if (jsIsException(meta) || meta.tag != JS_TAG_OBJECT) {
         if (jsIsException(meta)) {
             const exc = JS_GetException(ctx);
@@ -1306,7 +1309,7 @@ fn fcRunCorsPreflight(
 
     const hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
     defer JS_FreeValue(ctx, hdrs_obj);
-    let resp_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
     defer fcFreeHeaderEntries(alloc, &resp_hdrs);
     fcExtractHeadersFromJS(ctx, hdrs_obj, alloc, &resp_hdrs);
 
@@ -1528,13 +1531,16 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
 
     let is_json_meta = false;
     if (raw_s.len > 0 && raw_s[0] == '{') {
-        const c_raw = alloc.allocSentinel(u8, raw_s.len, 0) catch {
+        let c_raw = OwnedBytes.init(alloc);
+        c_raw.appendSlice(raw_s) catch {
             fcRejectFetchStateTypeError(ctx, st, "Out of memory");
             return 0;
         };
-        @memcpy(c_raw[0..raw_s.len], raw_s);
-        const meta = JS_ParseJSON(ctx, c_raw.ptr, raw_s.len, "<http_resp>");
-        alloc.free(c_raw);
+        c_raw.appendByte(0) catch {
+            fcRejectFetchStateTypeError(ctx, st, "Out of memory");
+            return 0;
+        };
+        const meta = JS_ParseJSON(ctx, unsafe { @ptrCast(c_raw.asSlice().ptr) }, raw_s.len, "<http_resp>");
         if (!jsIsException(meta) && meta.tag == JS_TAG_OBJECT) {
             let st_f: f64 = 0;
             const st_val = unsafe { JS_GetPropertyStr(ctx, meta, "status") };
@@ -1569,7 +1575,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                 const resp_redirected = host_redir || st.redirected;
 
                 const resp_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
-                let resp_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+                let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
                 fcExtractHeadersFromJS(ctx, resp_hdrs_obj, alloc, &resp_hdrs);
 
                 // Record Set-Cookie if present (only when credentials are included)
@@ -1668,11 +1674,10 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             return 0;
                         }
 
-                        st.visited_urls.append(alloc, fcAllocCopy(alloc, st.url)) catch {};
-                        let visited_views = std.ArrayListUnmanaged([]const u8).empty;
-                        for (vu of st.visited_urls.items) visited_views.append(alloc, vu) catch {};
+                        st.visited_urls.push(fcAllocCopy(alloc, st.url)) catch {};
+                        let visited_views = ManagedVec<[]const u8>.init(alloc);
+                        for (vu of st.visited_urls.items) visited_views.push(vu) catch {};
                         const is_loop = checkRedirectLoop(visited_views.items, next_url);
-                        visited_views.deinit(alloc);
                         if (is_loop) {
                             fcFreeSlice(alloc, next_url);
                             fcFreeHeaderEntries(alloc, &resp_hdrs);
@@ -1827,10 +1832,10 @@ fn fcOrbIsValidJson(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8)
     }
     if (s.len == 0) return false;
     if (!std.unicode.utf8ValidateSlice(s)) return false;
-    const c_buf = alloc.allocSentinel(u8, s.len, 0) catch return false;
-    defer alloc.free(c_buf);
-    @memcpy(c_buf[0..s.len], s);
-    const parsed = JS_ParseJSON(ctx, c_buf.ptr, s.len, "<orb-json>");
+    let c_buf = OwnedBytes.init(alloc);
+    c_buf.appendSlice(s) catch return false;
+    c_buf.appendByte(0) catch return false;
+    const parsed = JS_ParseJSON(ctx, unsafe { @ptrCast(c_buf.asSlice().ptr) }, s.len, "<orb-json>");
     if (jsIsException(parsed)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
@@ -1840,17 +1845,17 @@ fn fcOrbIsValidJson(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8)
     return true;
 }
 
-fn fcOrbAppendUtf8Codepoint(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u21): bool {
+fn fcOrbAppendUtf8Codepoint(list: *OwnedBytes, alloc: std.mem.Allocator, cp: u21): bool {
+    * = alloc;
     let tmp: [4]u8 = undefined;
     const len = std.unicode.utf8Encode(cp, &tmp) catch return false;
-    list.appendSlice(alloc, tmp[0..len]) catch return false;
+    list.appendSlice(tmp[0..len]) catch return false;
     return true;
 }
 
 fn fcOrbIsValidJs(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8, has_utf16_charset: bool): bool {
     if (body.len == 0) return false;
-    let utf8_list = std.ArrayListUnmanaged(u8).empty;
-    defer utf8_list.deinit(alloc);
+    let utf8_list = OwnedBytes.init(alloc);
 
     let is_utf16 = false;
     let is_be = false;
@@ -1896,7 +1901,7 @@ fn fcOrbIsValidJs(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8, h
     } else {
         const s = body[start..];
         if (std.unicode.utf8ValidateSlice(s)) {
-            utf8_list.appendSlice(alloc, s) catch return false;
+            utf8_list.appendSlice(s) catch return false;
         } else {
             // ISO-8859-1 fallback
             for (b of s) {
@@ -1906,7 +1911,7 @@ fn fcOrbIsValidJs(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8, h
     }
 
     if (utf8_list.items.len == 0) return false;
-    utf8_list.append(alloc, 0) catch return false;
+    utf8_list.appendByte(0) catch return false;
     const code_len = utf8_list.items.len - 1;
     const eval_res = unsafe { JS_Eval(ctx, utf8_list.items.ptr, code_len, "<orb>", 32) };
     if (jsIsException(eval_res)) {
@@ -1947,25 +1952,26 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
 }
 
                 if (!st.is_navigation && (st.is_cross || final_is_cross) && std.mem.eql(u8, st.mode, "no-cors")) {
-                    let orb_body: []u8 = "";
-                    let orb_body_owned = false;
+                    let orb_buf = OwnedBytes.init(alloc);
                     const orb_is_null_body = (status_i == 204 || status_i == 205 || status_i == 304 || std.mem.eql(u8, st.method, "HEAD"));
                     if (!orb_is_null_body) {
                         const ob64_s = fcJsStrDup(ctx, b64_val, alloc);
                         if (ob64_s.len > 0) {
                             const odec_len = std.base64.standard.Decoder.calcSizeForSlice(ob64_s) catch 0;
                             if (odec_len > 0) {
-                                if (odec_buf := alloc.alloc(u8, odec_len) catch null) {
-                                    std.base64.standard.Decoder.decode(odec_buf, ob64_s) catch {};
-                                    orb_body = odec_buf;
-                                    orb_body_owned = true;
+                                orb_buf.reserve(odec_len) catch {};
+                                if (orb_buf.capacity() >= odec_len) {
+                                    orb_buf.len = odec_len;
+                                    orb_buf.items = orb_buf.buf[0..odec_len];
+                                    std.base64.standard.Decoder.decode(orb_buf.asMutSlice(), ob64_s) catch {
+                                        orb_buf.clear();
+                                    };
                                 }
                             }
                         }
                         fcFreeSlice(alloc, ob64_s);
                     }
-                    const orb_blocked = fcShouldOrbBlock(ctx, alloc, status_i, resp_hdrs.items, orb_body);
-                    if (orb_body_owned) alloc.free(orb_body);
+                    const orb_blocked = fcShouldOrbBlock(ctx, alloc, status_i, resp_hdrs.items, orb_buf.asSlice());
 
                     fcFreeHeaderEntries(alloc, &resp_hdrs);
                     JS_FreeValue(ctx, resp_hdrs_obj);
@@ -2009,10 +2015,13 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     if (b64_s.len > 0) {
                         const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
                         if (dec_len > 0) {
-                            if (dec_buf := alloc.alloc(u8, dec_len) catch null) {
-                                std.base64.standard.Decoder.decode(dec_buf, b64_s) catch {};
-                                body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.ptr, dec_buf.len);
-                                alloc.free(dec_buf);
+                            let dec_buf = OwnedBytes.init(alloc);
+                            dec_buf.reserve(dec_len) catch {};
+                            if (dec_buf.capacity() >= dec_len) {
+                                dec_buf.len = dec_len;
+                                dec_buf.items = dec_buf.buf[0..dec_len];
+                                std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {};
+                                body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.asSlice().ptr, dec_len);
                             } else {
                                 body_js = JS_NewUint8ArrayCopy(ctx, g_empty_u8[0..0].ptr, 0);
                             }
@@ -2164,7 +2173,7 @@ fn fcExecuteHttpFetch(
     cache_mode: []const u8,
     initial_body: []const u8,
     initial_mime: []const u8,
-    req_headers: *std.ArrayListUnmanaged(FetchHeaderEntry),
+    req_headers: *ManagedVec<FetchHeaderEntry>,
     is_navigation: bool,
 ): JSValue {
     const alloc = std.heap.c_allocator;
@@ -2180,7 +2189,8 @@ fn fcExecuteHttpFetch(
         return fcRejectTypeError(ctx, "Out of memory");
     }
 
-    let st = alloc.create(FetchAsyncState) catch {
+    // QuickJS opaque state freed by qjs_fetch_state_finalizer
+    let st = unsafe { alloc.create(FetchAsyncState) } catch {
         JS_FreeValue(ctx, state_val);
         JS_FreeValue(ctx, funcs[0]);
         JS_FreeValue(ctx, funcs[1]);
@@ -2188,9 +2198,9 @@ fn fcExecuteHttpFetch(
         return fcRejectTypeError(ctx, "Out of memory");
     };
 
-    let cloned_headers = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    let cloned_headers = ManagedVec<FetchHeaderEntry>.init(alloc);
     for (entry of req_headers.items) {
-        cloned_headers.append(alloc, FetchHeaderEntry{
+        cloned_headers.push(FetchHeaderEntry{
             name: fcAllocCopy(alloc, entry.name),
             value: fcAllocCopy(alloc, entry.value),
         }) catch {};
@@ -2214,7 +2224,7 @@ fn fcExecuteHttpFetch(
         body_bytes: fcAllocCopy(alloc, initial_body),
         mime_type: fcAllocCopy(alloc, initial_mime),
         headers_list: cloned_headers,
-        visited_urls: std.ArrayListUnmanaged([]u8).empty,
+        visited_urls: ManagedVec<[]u8>.init(alloc),
         redirect_count: 0,
         range_header: g_empty_u8[0..0],
         has_range: false,
@@ -2346,7 +2356,7 @@ fn fcExecuteHttpFetch(
     defer fcFreeSlice(alloc, ref_s);
 
     // 4. Collect & validate headers
-    let req_headers = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    let req_headers = ManagedVec<FetchHeaderEntry>.init(alloc);
     defer fcFreeHeaderEntries(alloc, &req_headers);
 
     const nav_obj = unsafe { JS_GetPropertyStr(ctx, global, "navigator") };
@@ -2362,7 +2372,7 @@ fn fcExecuteHttpFetch(
 
     const req_hdrs_val = unsafe { JS_GetPropertyStr(ctx, req_obj, "headers") };
     if (req_hdrs_val.tag == JS_TAG_OBJECT) {
-        let user_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+        let user_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
         fcExtractHeadersFromJS(ctx, req_hdrs_val, alloc, &user_hdrs);
         for (uh of user_hdrs.items) {
             if (!isValidHeaderName(uh.name) || !isValidHeaderValue(uh.value)) {

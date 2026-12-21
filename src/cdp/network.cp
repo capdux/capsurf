@@ -2,6 +2,7 @@
 // CDP Network & Storage Domain Handler for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/network.ts and cookies.ts
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { CdpRequest, CdpResponse, extractJsonString, extractJsonInt, extractJsonBool } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
 import { CookieEntry, entryToCdp, parseUrlParts, domainMatches, pathMatches } from "../net/cookies.cp";
@@ -64,9 +65,12 @@ pub fn recordCachedDoc(
         g_cached_doc_cursor += 1;
     }
     if (slot.used) {
-        if (slot.raw_headers.len > 0) std.heap.c_allocator.free(slot.raw_headers);
-        if (slot.raw_body.len > 0) std.heap.c_allocator.free(slot.raw_body);
-        if (slot.html.len > 0) std.heap.c_allocator.free(slot.html);
+        // Fixed-size TLS cached document ring buffer with manual slot eviction.
+        unsafe {
+            if (slot.raw_headers.len > 0) std.heap.c_allocator.free(slot.raw_headers);
+            if (slot.raw_body.len > 0) std.heap.c_allocator.free(slot.raw_body);
+            if (slot.html.len > 0) std.heap.c_allocator.free(slot.html);
+        }
         slot.raw_headers = [];
         slot.raw_body = [];
         slot.html = [];
@@ -78,19 +82,19 @@ pub fn recordCachedDoc(
     slot.content_type_len = ct_n;
     slot.raw_body_base64 = raw_body_base64;
     if (raw_headers.len > 0) {
-        if (d := std.heap.c_allocator.alloc(u8, raw_headers.len) catch null) {
+        if (d := unsafe { std.heap.c_allocator.alloc(u8, raw_headers.len) } catch null) {
             @memcpy(d, raw_headers);
             slot.raw_headers = d;
         }
     }
     if (raw_body.len > 0) {
-        if (d := std.heap.c_allocator.alloc(u8, raw_body.len) catch null) {
+        if (d := unsafe { std.heap.c_allocator.alloc(u8, raw_body.len) } catch null) {
             @memcpy(d, raw_body);
             slot.raw_body = d;
         }
     }
     if (html.len > 0) {
-        if (d := std.heap.c_allocator.alloc(u8, html.len) catch null) {
+        if (d := unsafe { std.heap.c_allocator.alloc(u8, html.len) } catch null) {
             @memcpy(d, html);
             slot.html = d;
         }
@@ -121,7 +125,8 @@ pub fn clearDocResponseBodies() {
             const rid = g_stored_bodies[k].request_id_buf[0..g_stored_bodies[k].request_id_len];
             if (std.mem.startsWith(u8, rid, "doc-req-") || std.mem.startsWith(u8, rid, "capsurf-loader-")) {
                 if (g_stored_bodies[k].body.len > 0) {
-                    std.heap.c_allocator.free(g_stored_bodies[k].body);
+                    // Fixed-size TLS stored body ring buffer with manual eviction.
+                    unsafe { std.heap.c_allocator.free(g_stored_bodies[k].body); }
                 }
                 g_stored_bodies[k].body = [];
                 g_stored_bodies[k].used = false;
@@ -152,7 +157,7 @@ fn recordResponseBodyImpl(
         g_stored_body_cursor += 1;
     }
     if (slot.used && slot.body.len > 0) {
-        std.heap.c_allocator.free(slot.body);
+        unsafe { std.heap.c_allocator.free(slot.body); }
         slot.body = [];
     }
     const id_len = @min(request_id.len, slot.request_id_buf.len);
@@ -192,7 +197,7 @@ fn recordResponseBodyImpl(
         }
     }
     if (body.len > 0) {
-        const dup = std.heap.c_allocator.alloc(u8, body.len) catch {
+        const dup = unsafe { std.heap.c_allocator.alloc(u8, body.len) } catch {
             slot.body = [];
             slot.used = true;
             return;
@@ -227,12 +232,12 @@ pub fn findResponseBody(request_id: []const u8): (*const StoredResponseBody)? {
 
 pub struct HttpHeaderJoinEntry {
     key: []const u8 = "",
-    val: std.ArrayListUnmanaged(u8) = std.ArrayListUnmanaged(u8).empty,
+    val: OwnedBytes = OwnedBytes.init(std.heap.page_allocator),
 }
 
 pub fn formatHttpHeadersJsonWithSep(raw_headers: []const u8, allocator: std.mem.Allocator, default_sep: []const u8): []const u8 {
     if (raw_headers.len == 0) return "{}";
-    let entries = std.ArrayListUnmanaged(HttpHeaderJoinEntry).empty;
+    let entries = ManagedVec<HttpHeaderJoinEntry>.init(allocator);
     let it = std.mem.splitSequence(u8, raw_headers, "\r\n");
     while (line := it.next()) {
         if (line.len == 0) continue;
@@ -245,37 +250,40 @@ pub fn formatHttpHeadersJsonWithSep(raw_headers: []const u8, allocator: std.mem.
             while (ei < entries.items.len) : (ei += 1) {
                 if (std.ascii.eqlIgnoreCase(entries.items[ei].key, k_raw)) {
                     const sep = if (std.ascii.eqlIgnoreCase(k_raw, "set-cookie")) "\n" else default_sep;
-                    entries.items[ei].val.appendSlice(allocator, sep) catch break;
-                    entries.items[ei].val.appendSlice(allocator, v_raw) catch break;
+                    entries.items[ei].val.appendSlice(sep) catch break;
+                    entries.items[ei].val.appendSlice(v_raw) catch break;
                     matched = true;
                     break;
                 }
             }
             if (!matched) {
-                let entry = HttpHeaderJoinEntry{ key: k_raw };
-                entry.val.appendSlice(allocator, v_raw) catch continue;
-                entries.append(allocator, entry) catch continue;
+                let entry = HttpHeaderJoinEntry{
+                    key: k_raw,
+                    val: OwnedBytes.init(allocator),
+                };
+                entry.val.appendSlice(v_raw) catch continue;
+                entries.push(entry) catch continue;
             }
         }
     }
     if (entries.items.len == 0) return "{}";
-    let list = std.ArrayListUnmanaged(u8).empty;
-    list.append(allocator, '{') catch return "{}";
+    let list = OwnedBytes.init(allocator);
+    list.appendByte('{') catch return "{}";
     let i: usize = 0;
     while (i < entries.items.len) : (i += 1) {
         let k_esc_buf: [256]u8 = [0; 256];
         let v_esc_buf: [4096]u8 = [0; 4096];
         const k_esc = escapeJsonString(entries.items[i].key, &k_esc_buf);
         const v_esc = escapeJsonString(entries.items[i].val.items, &v_esc_buf);
-        if (i > 0) list.append(allocator, ',') catch break;
-        list.append(allocator, '"') catch break;
-        list.appendSlice(allocator, k_esc) catch break;
-        list.appendSlice(allocator, "\":\"") catch break;
-        list.appendSlice(allocator, v_esc) catch break;
-        list.append(allocator, '"') catch break;
+        if (i > 0) list.appendByte(',') catch break;
+        list.appendByte('"') catch break;
+        list.appendSlice(k_esc) catch break;
+        list.appendSlice("\":\"") catch break;
+        list.appendSlice(v_esc) catch break;
+        list.appendByte('"') catch break;
     }
-    list.append(allocator, '}') catch return "{}";
-    return list.items;
+    list.appendByte('}') catch return "{}";
+    return list.toOwnedSlice() catch return "{}";
 }
 
 pub fn formatHttpHeadersJson(raw_headers: []const u8, allocator: std.mem.Allocator): []const u8 {
@@ -325,35 +333,38 @@ const MAX_PENDING_FETCH_BODIES: usize = 32;
 
 fn dupePendingSlice(src: []const u8): []u8 {
     if (src.len == 0) return [];
-    const dup = std.heap.c_allocator.alloc(u8, src.len) catch return [];
+    // Fixed-size TLS pending fetch ring buffer with manual slot eviction.
+    const dup = unsafe { std.heap.c_allocator.alloc(u8, src.len) } catch return [];
     @memcpy(dup, src);
     return dup;
 }
 
 fn freePendingRedirectHop(hop: *PendingRedirectHop) {
-    if (hop.url.len > 0) {
-        std.heap.c_allocator.free(hop.url);
-        hop.url = [];
-    }
-    if (hop.method.len > 0) {
-        std.heap.c_allocator.free(hop.method);
-        hop.method = [];
-    }
-    if (hop.status_text.len > 0) {
-        std.heap.c_allocator.free(hop.status_text);
-        hop.status_text = [];
-    }
-    if (hop.raw_headers.len > 0) {
-        std.heap.c_allocator.free(hop.raw_headers);
-        hop.raw_headers = [];
-    }
-    if (hop.req_headers_text.len > 0) {
-        std.heap.c_allocator.free(hop.req_headers_text);
-        hop.req_headers_text = [];
-    }
-    if (hop.resp_headers_text.len > 0) {
-        std.heap.c_allocator.free(hop.resp_headers_text);
-        hop.resp_headers_text = [];
+    unsafe {
+        if (hop.url.len > 0) {
+            std.heap.c_allocator.free(hop.url);
+            hop.url = [];
+        }
+        if (hop.method.len > 0) {
+            std.heap.c_allocator.free(hop.method);
+            hop.method = [];
+        }
+        if (hop.status_text.len > 0) {
+            std.heap.c_allocator.free(hop.status_text);
+            hop.status_text = [];
+        }
+        if (hop.raw_headers.len > 0) {
+            std.heap.c_allocator.free(hop.raw_headers);
+            hop.raw_headers = [];
+        }
+        if (hop.req_headers_text.len > 0) {
+            std.heap.c_allocator.free(hop.req_headers_text);
+            hop.req_headers_text = [];
+        }
+        if (hop.resp_headers_text.len > 0) {
+            std.heap.c_allocator.free(hop.resp_headers_text);
+            hop.resp_headers_text = [];
+        }
     }
     hop.status_code = 0;
     hop.wire_body_len = 0;
@@ -379,26 +390,28 @@ fn writePendingFetchSlot(
     if (url.len == 0) return;
     let slot = &g_pending_fetch_bodies[g_pending_fetch_cursor % MAX_PENDING_FETCH_BODIES];
     g_pending_fetch_cursor += 1;
-    if (slot.active && slot.body.len > 0) {
-        std.heap.c_allocator.free(slot.body);
+    unsafe {
+        if (slot.active && slot.body.len > 0) {
+            std.heap.c_allocator.free(slot.body);
+        }
+        slot.body = [];
+        if (slot.active && slot.final_url.len > 0) {
+            std.heap.c_allocator.free(slot.final_url);
+        }
+        slot.final_url = [];
+        if (slot.active && slot.raw_headers.len > 0) {
+            std.heap.c_allocator.free(slot.raw_headers);
+        }
+        slot.raw_headers = [];
+        if (slot.active && slot.req_headers_text.len > 0) {
+            std.heap.c_allocator.free(slot.req_headers_text);
+        }
+        slot.req_headers_text = [];
+        if (slot.active && slot.resp_headers_text.len > 0) {
+            std.heap.c_allocator.free(slot.resp_headers_text);
+        }
+        slot.resp_headers_text = [];
     }
-    slot.body = [];
-    if (slot.active && slot.final_url.len > 0) {
-        std.heap.c_allocator.free(slot.final_url);
-    }
-    slot.final_url = [];
-    if (slot.active && slot.raw_headers.len > 0) {
-        std.heap.c_allocator.free(slot.raw_headers);
-    }
-    slot.raw_headers = [];
-    if (slot.active && slot.req_headers_text.len > 0) {
-        std.heap.c_allocator.free(slot.req_headers_text);
-    }
-    slot.req_headers_text = [];
-    if (slot.active && slot.resp_headers_text.len > 0) {
-        std.heap.c_allocator.free(slot.resp_headers_text);
-    }
-    slot.resp_headers_text = [];
     let hi: usize = 0;
     while (hi < 6) : (hi += 1) {
         if (slot.active) {
@@ -633,7 +646,8 @@ fn jsonEscapeBody(src: []const u8, allocator: std.mem.Allocator): ([]u8)! {
             extra += 5;
         }
     }
-    let out = allocator.alloc(u8, src.len + extra) catch return error.OutOfMemory;
+    // Caller receives ownership of escaped buffer (freed via session allocator/arena).
+    let out = unsafe { allocator.alloc(u8, src.len + extra) } catch return error.OutOfMemory;
     let pos: usize = 0;
     i = 0;
     while (i < src.len) : (i += 1) {
@@ -687,12 +701,12 @@ fn sanitizeAcceptEncoding(allocator: std.mem.Allocator, raw: []const u8): []cons
     }
 
     if (found_idx == null) {
-        return allocator.dupe(u8, raw) catch raw;
+        return unsafe { allocator.dupe(u8, raw) } catch raw;
     }
 
     let cursor = found_idx.? + key_len;
     while (cursor < raw.len && (raw[cursor] == '"' || raw[cursor] == ':' || raw[cursor] == ' ' || raw[cursor] == '\t')) : (cursor += 1) {}
-    if (cursor >= raw.len) return allocator.dupe(u8, raw) catch raw;
+    if (cursor >= raw.len) return unsafe { allocator.dupe(u8, raw) } catch raw;
 
     let val_start: usize = cursor;
     let val_end: usize = cursor;
@@ -714,12 +728,12 @@ fn sanitizeAcceptEncoding(allocator: std.mem.Allocator, raw: []const u8): []cons
     }
 
     if (!needs_sanitize) {
-        return allocator.dupe(u8, raw) catch raw;
+        return unsafe { allocator.dupe(u8, raw) } catch raw;
     }
 
     const repl = "gzip, br";
     const new_len = raw.len - val.len + repl.len;
-    let buf = allocator.alloc(u8, new_len) catch return allocator.dupe(u8, raw) catch raw;
+    let buf = unsafe { allocator.alloc(u8, new_len) } catch return unsafe { allocator.dupe(u8, raw) } catch raw;
     @memcpy(buf[0..val_start], raw[0..val_start]);
     @memcpy(buf[val_start .. val_start + repl.len], repl);
     @memcpy(buf[val_start + repl.len .. new_len], raw[val_end..]);
@@ -976,12 +990,12 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                 const sec_str = if (is_sec) "; Secure" else "";
                 const ho_str = if (is_http_only) "; HttpOnly" else "";
 
-                const set_cookie_str = std.fmt.allocPrint(
-                    session.allocator,
+                let set_cookie_buf = OwnedBytes.init(session.allocator);
+                set_cookie_buf.appendFmt(
                     "{s}={s}{s}{s}{s}{s}{s}",
                     .{ name, val, d_str, p_str, sec_str, ho_str, ss_str },
-                ) catch "";
-                defer if (set_cookie_str.len > 0) session.allocator.free(set_cookie_str);
+                ) catch {};
+                const set_cookie_str = set_cookie_buf.asSlice();
 
                 if (url_str.len > 0 && set_cookie_str.len > 0) {
                     * = jar.setFromHeader(url_str, set_cookie_str, null);
@@ -1095,12 +1109,12 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                                 const sec_str = if (is_sec) "; Secure" else "";
                                 const ho_str = if (is_http_only) "; HttpOnly" else "";
 
-                                const set_cookie_str = std.fmt.allocPrint(
-                                    session.allocator,
+                                let set_cookie_buf = OwnedBytes.init(session.allocator);
+                                set_cookie_buf.appendFmt(
                                     "{s}={s}{s}{s}{s}{s}{s}",
                                     .{ name, val, d_str, p_str, sec_str, ho_str, ss_str },
-                                ) catch "";
-                                defer if (set_cookie_str.len > 0) session.allocator.free(set_cookie_str);
+                                ) catch {};
+                                const set_cookie_str = set_cookie_buf.asSlice();
 
                                 if (url_str.len > 0 && set_cookie_str.len > 0) {
                                     * = jar.setFromHeader(url_str, set_cookie_str, null);
@@ -1187,7 +1201,9 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                 allocated_escaped = esc;
                 body_escaped = esc;
             }
-            defer if (allocated_escaped != null) session.allocator.free(allocated_escaped.?);
+            defer if (allocated_escaped != null) {
+                unsafe { session.allocator.free(allocated_escaped.?); }
+            }
 
             const total_len = prefix.len + body_escaped.len + suffix.len;
             if (out_buf.len >= total_len) {
@@ -1196,7 +1212,8 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                 @memcpy(out_buf[prefix.len + body_escaped.len .. total_len], suffix);
                 return CdpResponse.ok(req.id, out_buf[0..total_len]);
             } else {
-                let res_mem = session.allocator.alloc(u8, total_len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                // Returned CDP response payload slice owned by session allocator/arena.
+                let res_mem = unsafe { session.allocator.alloc(u8, total_len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
                 @memcpy(res_mem[0..prefix.len], prefix);
                 @memcpy(res_mem[prefix.len .. prefix.len + body_escaped.len], body_escaped);
                 @memcpy(res_mem[prefix.len + body_escaped.len .. total_len], suffix);

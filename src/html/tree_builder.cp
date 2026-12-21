@@ -4,6 +4,7 @@
 // Operates directly on u32 NodeIds in contiguous Arena DOM storage, eliminating borrow
 // conflicts and providing Adoption Agency Algorithm (AAA) and Foster Parenting.
 
+import { OwnedBytes } from "cap:col";
 import { NodeId, NULL_NODE, Document, NodeType } from "../dom/dom.cp";
 import { HtmlTag } from "./tags.cp";
 import { Token, TagToken, TagKind, Attribute, DoctypeToken, NextTokenizerState } from "./tokens.cp";
@@ -573,23 +574,22 @@ pub struct TreeBuilder {
 
     static fn decodeAttrValue(doc: *Document, raw: []const u8): []const u8 {
         if (std.mem.indexOfScalar(u8, raw, '&') == null) return raw;
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        defer buf.deinit(doc.allocator);
+        let buf = OwnedBytes.init(doc.allocator);
         let pos: usize = 0;
         while (pos < raw.len) {
             if (raw[pos] == '&') {
                 if (ent := decodeEntity(raw[pos..], true)) {
                     let eb: [8]u8 = [0; 8];
                     const written = ent.toUtf8(eb[0..8]);
-                    buf.appendSlice(doc.allocator, eb[0..written]) catch return raw;
+                    buf.appendSlice(eb[0..written]) catch return raw;
                     pos += ent.bytes_consumed;
                     continue;
                 }
             }
-            buf.append(doc.allocator, raw[pos]) catch return raw;
+            buf.appendByte(raw[pos]) catch return raw;
             pos += 1;
         }
-        return doc.allocString(buf.items) catch raw;
+        return doc.allocString(buf.asSlice()) catch raw;
     }
 
     static fn adjustSvgAttrName(name: []const u8): []const u8 {
@@ -1326,13 +1326,24 @@ pub struct TreeBuilder {
             .Doctype => |dt| {
                 _.doc.has_doctype = true;
                 if (dt.name.len > 0) {
-                    if (dn_buf := _.doc.allocator.alloc(u8, dt.name.len) catch null) {
-                        let dn = dn_buf;
+                    let dn_buf = OwnedBytes.init(_.doc.allocator);
+                    let dn_ok = true;
+                    dn_buf.reserve(dt.name.len) catch { dn_ok = false; };
+                    if (dn_ok) {
                         let di: usize = 0;
                         while (di < dt.name.len) : (di += 1) {
-                            dn[di] = std.ascii.toLower(dt.name[di]);
+                            dn_buf.appendByte(std.ascii.toLower(dt.name[di])) catch {
+                                dn_ok = false;
+                                break;
+                            };
                         }
-                        _.doc.doctype_name = dn;
+                    }
+                    if (dn_ok) {
+                        if (owned_dn := dn_buf.toOwnedSlice() catch null) {
+                            _.doc.doctype_name = owned_dn;
+                        } else {
+                            _.doc.doctype_name = _.doc.allocString(dt.name) catch "";
+                        }
                     } else {
                         _.doc.doctype_name = _.doc.allocString(dt.name) catch "";
                     }
@@ -1938,42 +1949,40 @@ pub struct TreeBuilder {
                     }
                 }
                 if (_.is_xhtml && _.text_tokenizer_state == NextTokenizerState.ScriptData && std.mem.indexOfScalar(u8, eff_text, '&') != null) {
-                    const alloc = std.heap.c_allocator;
-                    let dec_buf = std.ArrayListUnmanaged(u8).empty;
-                    defer dec_buf.deinit(alloc);
+                    let dec_buf = OwnedBytes.init(std.heap.c_allocator);
                     let ri: usize = 0;
                     while (ri < eff_text.len) {
                         if (eff_text[ri] == '&') {
                             if (ri + 4 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 4], "&lt;")) {
-                                dec_buf.append(alloc, '<') catch {};
+                                dec_buf.appendByte('<') catch {};
                                 ri += 4;
                                 continue;
                             }
                             if (ri + 4 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 4], "&gt;")) {
-                                dec_buf.append(alloc, '>') catch {};
+                                dec_buf.appendByte('>') catch {};
                                 ri += 4;
                                 continue;
                             }
                             if (ri + 5 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 5], "&amp;")) {
-                                dec_buf.append(alloc, '&') catch {};
+                                dec_buf.appendByte('&') catch {};
                                 ri += 5;
                                 continue;
                             }
                             if (ri + 6 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 6], "&quot;")) {
-                                dec_buf.append(alloc, '"') catch {};
+                                dec_buf.appendByte('"') catch {};
                                 ri += 6;
                                 continue;
                             }
                             if (ri + 6 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 6], "&apos;")) {
-                                dec_buf.append(alloc, '\'') catch {};
+                                dec_buf.appendByte('\'') catch {};
                                 ri += 6;
                                 continue;
                             }
                         }
-                        dec_buf.append(alloc, eff_text[ri]) catch {};
+                        dec_buf.appendByte(eff_text[ri]) catch {};
                         ri += 1;
                     }
-                    _.insertCharacter(dec_buf.items);
+                    _.insertCharacter(dec_buf.asSlice());
                 } else {
                     _.insertCharacter(eff_text);
                 }

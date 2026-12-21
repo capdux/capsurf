@@ -3,6 +3,7 @@
 
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonBool } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
+import { OwnedBytes } from "cap:col";
 
 pub const MAX_PROFILED_SCRIPTS: usize = 64;
 pub const MAX_COV_RANGES: usize = 64;
@@ -163,15 +164,14 @@ pub struct ProfilerState {
         // Sort edits by (pos, is_close, seq)
         sortCovEdits(edits[0..edit_count]);
 
-        let list = std.ArrayListUnmanaged(u8).empty;
+        let list = OwnedBytes.init(std.heap.c_allocator);
         let cur: usize = 0;
         let ei: usize = 0;
         let hook_buf: [64]u8 = [0; 64];
         while (ei < edit_count) : (ei += 1) {
             const ed = edits[ei];
             if (ed.pos > cur && ed.pos <= code.len) {
-                list.appendSlice(std.heap.c_allocator, code[cur..ed.pos]) catch {
-                    list.deinit(std.heap.c_allocator);
+                list.appendSlice(code[cur..ed.pos]) catch {
                     return code;
                 };
                 cur = ed.pos;
@@ -185,21 +185,18 @@ pub struct ProfilerState {
                 else => "",
             };
             if (piece.len > 0) {
-                list.appendSlice(std.heap.c_allocator, piece) catch {
-                    list.deinit(std.heap.c_allocator);
+                list.appendSlice(piece) catch {
                     return code;
                 };
             }
         }
         if (cur < code.len) {
-            list.appendSlice(std.heap.c_allocator, code[cur..code.len]) catch {
-                list.deinit(std.heap.c_allocator);
+            list.appendSlice(code[cur..code.len]) catch {
                 return code;
             };
         }
 
-        const owned = list.toOwnedSlice(std.heap.c_allocator) catch {
-            list.deinit(std.heap.c_allocator);
+        const owned = list.toOwnedSlice() catch {
             return code;
         };
         out_buf.* = owned;

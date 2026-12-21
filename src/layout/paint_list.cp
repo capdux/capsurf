@@ -3,6 +3,7 @@
 // CSS 2.1 Appendix E 7-layer stacking-context paint ordering, conservative
 // viewport culling, and balanced state-stack command emission.
 
+import { ManagedVec } from "cap:col";
 import * as stylo from "cap:css/stylo";
 import {
     MoliLayoutTree,
@@ -371,21 +372,21 @@ pub struct PaintCommand {
 /// Owned display list produced by `buildPaintList`.
 pub struct PaintList {
     allocator: std.mem.Allocator;
-    commands: std.ArrayListUnmanaged(PaintCommand) = std.ArrayListUnmanaged(PaintCommand).empty;
+    commands: ManagedVec<PaintCommand>;
     culled_boxes: u32 = 0;
     emitted_boxes: u32 = 0;
 
     static fn init(allocator: std.mem.Allocator): PaintList {
         return PaintList{
             allocator: allocator,
-            commands: std.ArrayListUnmanaged(PaintCommand).empty,
+            commands: ManagedVec<PaintCommand>.init(allocator),
             culled_boxes: 0,
             emitted_boxes: 0,
         };
     }
 
     fn deinit(*_) {
-        _.commands.deinit(_.allocator);
+        _.commands.deinit();
     }
 
     fn clear(*_) {
@@ -399,7 +400,7 @@ pub struct PaintList {
     }
 
     fn push(*_, cmd: PaintCommand)! {
-        _.commands.append(_.allocator, cmd)?;
+        _.commands.push(cmd)?;
     }
 }
 
@@ -432,48 +433,48 @@ struct OrderedChildItem {
 
 struct FlowCollection {
     allocator: std.mem.Allocator;
-    blocks: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
-    floats: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
-    inlines: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
-    outlines: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty;
+    blocks: ManagedVec<u32>;
+    floats: ManagedVec<u32>;
+    inlines: ManagedVec<u32>;
+    outlines: ManagedVec<u32>;
 
     static fn init(allocator: std.mem.Allocator): FlowCollection {
         return FlowCollection{
             allocator: allocator,
-            blocks: std.ArrayListUnmanaged(u32).empty,
-            floats: std.ArrayListUnmanaged(u32).empty,
-            inlines: std.ArrayListUnmanaged(u32).empty,
-            outlines: std.ArrayListUnmanaged(u32).empty,
+            blocks: ManagedVec<u32>.init(allocator),
+            floats: ManagedVec<u32>.init(allocator),
+            inlines: ManagedVec<u32>.init(allocator),
+            outlines: ManagedVec<u32>.init(allocator),
         };
     }
 
     fn deinit(*_) {
-        _.blocks.deinit(_.allocator);
-        _.floats.deinit(_.allocator);
-        _.inlines.deinit(_.allocator);
-        _.outlines.deinit(_.allocator);
+        _.blocks.deinit();
+        _.floats.deinit();
+        _.inlines.deinit();
+        _.outlines.deinit();
     }
 }
 
 struct StackingDescendants {
     allocator: std.mem.Allocator;
-    negative: std.ArrayListUnmanaged(StackingContextItem) = std.ArrayListUnmanaged(StackingContextItem).empty;
-    positioned: std.ArrayListUnmanaged(PositionedItem) = std.ArrayListUnmanaged(PositionedItem).empty;
-    positive: std.ArrayListUnmanaged(StackingContextItem) = std.ArrayListUnmanaged(StackingContextItem).empty;
+    negative: ManagedVec<StackingContextItem>;
+    positioned: ManagedVec<PositionedItem>;
+    positive: ManagedVec<StackingContextItem>;
 
     static fn init(allocator: std.mem.Allocator): StackingDescendants {
         return StackingDescendants{
             allocator: allocator,
-            negative: std.ArrayListUnmanaged(StackingContextItem).empty,
-            positioned: std.ArrayListUnmanaged(PositionedItem).empty,
-            positive: std.ArrayListUnmanaged(StackingContextItem).empty,
+            negative: ManagedVec<StackingContextItem>.init(allocator),
+            positioned: ManagedVec<PositionedItem>.init(allocator),
+            positive: ManagedVec<StackingContextItem>.init(allocator),
         };
     }
 
     fn deinit(*_) {
-        _.negative.deinit(_.allocator);
-        _.positioned.deinit(_.allocator);
-        _.positive.deinit(_.allocator);
+        _.negative.deinit();
+        _.positioned.deinit();
+        _.positive.deinit();
     }
 }
 
@@ -695,7 +696,7 @@ fn pl_collectOrderedChildren(
     tree: *const MoliLayoutTree,
     styles: []const stylo.ComputedValues,
     parent_id: u32,
-    out: *std.ArrayListUnmanaged(u32),
+    out: *ManagedVec<u32>,
 )! {
     const parent = tree.boxes.items[@as(usize, parent_id)];
     const needs_order_sort = pl_isFlexOrGridContainer(styles, parent);
@@ -704,7 +705,7 @@ fn pl_collectOrderedChildren(
         let cur = parent.first_child;
         let guard: usize = 0;
         while (tree.isValidBox(cur) && guard < tree.boxes.items.len) : (guard += 1) {
-            out.append(allocator, cur)?;
+            out.push(cur)?;
             const nxt = tree.boxes.items[@as(usize, cur)].next_sibling;
             if (nxt == cur) break;
             cur = nxt;
@@ -712,8 +713,7 @@ fn pl_collectOrderedChildren(
         return;
     }
 
-    let ordered = std.ArrayListUnmanaged(OrderedChildItem).empty;
-    defer ordered.deinit(allocator);
+    let ordered = ManagedVec<OrderedChildItem>.init(allocator);
 
     let cur = parent.first_child;
     let dom_idx: u32 = 0;
@@ -727,7 +727,7 @@ fn pl_collectOrderedChildren(
                 css_order = styles[idx].flex_grid.order;
             }
         }
-        ordered.append(allocator, OrderedChildItem{
+        ordered.push(OrderedChildItem{
             box_id: cur,
             css_order: css_order,
             dom_index: dom_idx,
@@ -740,7 +740,7 @@ fn pl_collectOrderedChildren(
 
     pl_sortOrderedChildren(ordered.items);
     for (item of ordered.items) {
-        out.append(allocator, item.box_id)?;
+        out.push(item.box_id)?;
     }
 }
 
@@ -759,8 +759,7 @@ fn pl_assignTreeOrder(
     sequence[@as(usize, box_id)] = next_seq.*;
     next_seq.* += 1;
 
-    let children = std.ArrayListUnmanaged(u32).empty;
-    defer children.deinit(allocator);
+    let children = ManagedVec<u32>.init(allocator);
     pl_collectOrderedChildren(allocator, tree, styles, box_id, &children)?;
     for (child_id of children.items) {
         pl_assignTreeOrder(allocator, tree, styles, child_id, sequence, next_seq, depth + 1)?;
@@ -1018,8 +1017,7 @@ fn pl_hoistEscapingStacking(
         return;
     }
 
-    let children = std.ArrayListUnmanaged(u32).empty;
-    defer children.deinit(allocator);
+    let children = ManagedVec<u32>.init(allocator);
     pl_collectOrderedChildren(allocator, tree, styles, parent_id, &children)?;
 
     for (child_id of children.items) {
@@ -1028,19 +1026,19 @@ fn pl_hoistEscapingStacking(
             const z = pl_effectiveZIndex(styles, node);
             const seq = sequence[@as(usize, child_id)];
             if (z < 0) {
-                stacking.negative.append(allocator, StackingContextItem{
+                stacking.negative.push(StackingContextItem{
                     box_id: child_id,
                     z_index: z,
                     tree_order: seq,
                 })?;
             } else if (z > 0) {
-                stacking.positive.append(allocator, StackingContextItem{
+                stacking.positive.push(StackingContextItem{
                     box_id: child_id,
                     z_index: z,
                     tree_order: seq,
                 })?;
             } else {
-                stacking.positioned.append(allocator, PositionedItem{
+                stacking.positioned.push(PositionedItem{
                     box_id: child_id,
                     tree_order: seq,
                     kind: .StackingContext,
@@ -1050,7 +1048,7 @@ fn pl_hoistEscapingStacking(
         }
 
         if (pl_isPositioned(styles, node)) {
-            stacking.positioned.append(allocator, PositionedItem{
+            stacking.positioned.push(PositionedItem{
                 box_id: child_id,
                 tree_order: sequence[@as(usize, child_id)],
                 kind: .PositionedGroup,
@@ -1130,19 +1128,19 @@ fn pl_collectSubtree(
             const z = pl_effectiveZIndex(styles, node);
             const seq = sequence[@as(usize, box_id)];
             if (z < 0) {
-                stk.negative.append(allocator, StackingContextItem{
+                stk.negative.push(StackingContextItem{
                     box_id: box_id,
                     z_index: z,
                     tree_order: seq,
                 })?;
             } else if (z > 0) {
-                stk.positive.append(allocator, StackingContextItem{
+                stk.positive.push(StackingContextItem{
                     box_id: box_id,
                     z_index: z,
                     tree_order: seq,
                 })?;
             } else {
-                stk.positioned.append(allocator, PositionedItem{
+                stk.positioned.push(PositionedItem{
                     box_id: box_id,
                     tree_order: seq,
                     kind: .StackingContext,
@@ -1155,7 +1153,7 @@ fn pl_collectSubtree(
     // 2. Positioned descendant with `z-index: auto` (does not establish stacking context) -> Layer 6.
     if (pl_isPositioned(styles, node)) {
         if (stk := stacking) {
-            stk.positioned.append(allocator, PositionedItem{
+            stk.positioned.push(PositionedItem{
                 box_id: box_id,
                 tree_order: sequence[@as(usize, box_id)],
                 kind: .PositionedGroup,
@@ -1176,7 +1174,7 @@ fn pl_collectSubtree(
 
     // 3. Non-positioned floating descendant -> Layer 4.
     if (pl_isFloated(tree, styles, box_id)) {
-        flow.floats.append(allocator, box_id)?;
+        flow.floats.push(box_id)?;
         if (stk := stacking) {
             pl_hoistEscapingStacking(
                 allocator,
@@ -1194,7 +1192,7 @@ fn pl_collectSubtree(
 
     // 4. Inline-level descendant (inline, inline-block, text run, replaced) -> Layer 5.
     if (pl_isInlineLevel(styles, node)) {
-        flow.inlines.append(allocator, box_id)?;
+        flow.inlines.push(box_id)?;
         if (stk := stacking) {
             pl_hoistEscapingStacking(
                 allocator,
@@ -1219,7 +1217,7 @@ fn pl_collectSubtree(
             out.culled_boxes += pl_countSubtreeBoxes(tree, box_id, depth);
             return;
         }
-        flow.blocks.append(allocator, box_id)?;
+        flow.blocks.push(box_id)?;
         if (stk := stacking) {
             const next_cull = cull_region.intersect(vp_clip);
             pl_hoistEscapingStacking(
@@ -1237,11 +1235,10 @@ fn pl_collectSubtree(
     }
 
     // 6. Standard in-flow non-clipping block descendant -> Layer 3 + recurse children.
-    flow.blocks.append(allocator, box_id)?;
-    flow.outlines.append(allocator, box_id)?;
+    flow.blocks.push(box_id)?;
+    flow.outlines.push(box_id)?;
 
-    let children = std.ArrayListUnmanaged(u32).empty;
-    defer children.deinit(allocator);
+    let children = ManagedVec<u32>.init(allocator);
     pl_collectOrderedChildren(allocator, tree, styles, box_id, &children)?;
     for (child_id of children.items) {
         pl_collectSubtree(
@@ -1308,8 +1305,7 @@ fn pl_emitPseudoGroup(
     let local_flow = FlowCollection.init(allocator);
     defer local_flow.deinit();
 
-    let children = std.ArrayListUnmanaged(u32).empty;
-    defer children.deinit(allocator);
+    let children = ManagedVec<u32>.init(allocator);
     pl_collectOrderedChildren(allocator, tree, styles, box_id, &children)?;
     for (child_id of children.items) {
         pl_collectSubtree(
@@ -1496,8 +1492,7 @@ fn pl_emitStackingContext(
     let stacking = StackingDescendants.init(allocator);
     defer stacking.deinit();
 
-    let children = std.ArrayListUnmanaged(u32).empty;
-    defer children.deinit(allocator);
+    let children = ManagedVec<u32>.init(allocator);
     pl_collectOrderedChildren(allocator, tree, styles, root_id, &children)?;
     for (child_id of children.items) {
         pl_collectSubtree(
@@ -1640,12 +1635,11 @@ pub fn buildPaintList(
     }
 
     const total = tree.boxes.items.len;
-    let sequence = std.ArrayListUnmanaged(u32).empty;
-    defer sequence.deinit(allocator);
-    sequence.resize(allocator, total)?;
+    let sequence = ManagedVec<u32>.init(allocator);
+    sequence.reserve(total)?;
     let i: usize = 0;
     while (i < total) : (i += 1) {
-        sequence.items[i] = 0;
+        sequence.appendAssumeCapacity(0);
     }
 
     let next_seq: u32 = 1;

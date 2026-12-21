@@ -2,6 +2,8 @@
 // Native CP implementation for HTMLImageElement helpers, HTMLIFrameElement, and HTMLFrameElement
 // Migrated from src/js/shim/element/html-classes.js lines 1013-3499
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -155,7 +157,7 @@ struct ImageIframeRealmState {
         JS_FreeValueRT(rt, st.uint8_array_ctor);
         JS_FreeValueRT(rt, st.promise_ctor);
         JS_FreeValueRT(rt, st.resolved_promise);
-        std.heap.c_allocator.destroy(st);
+        unsafe { std.heap.c_allocator.destroy(st); }
     }
 }
 
@@ -177,7 +179,7 @@ fn iiToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    const out = alloc.alloc(u8, len) catch return null;
+    const out = unsafe { alloc.alloc(u8, len) } catch return null;
     @memcpy(out, slice);
     return out;
 }
@@ -327,9 +329,8 @@ fn iiRewriteQueryUtf8ToLatin1(href: []const u8, alloc: std.mem.Allocator): ([]u8
         return null;
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
-    out.appendSlice(alloc, href[0..q_pos + 1]) catch return null;
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(href[0..q_pos + 1]) catch return null;
     let i: usize = 0;
     let changed = false;
     while (i < q_slice.len) {
@@ -343,24 +344,23 @@ fn iiRewriteQueryUtf8ToLatin1(href: []const u8, alloc: std.mem.Allocator): ([]u8
                 const b2 = ((h2 as u8) << 4) | (l2 as u8);
                 if ((b1 == 0xC2 || b1 == 0xC3) && b2 >= 0x80 && b2 <= 0xBF) {
                     const out_b: u8 = if (b1 == 0xC2) b2 else (b2 + 0x40);
-                    out.append(alloc, '%') catch return null;
-                    out.append(alloc, iiHexUpperNibble(out_b >> 4)) catch return null;
-                    out.append(alloc, iiHexUpperNibble(out_b & 0x0F)) catch return null;
+                    out.appendByte('%') catch return null;
+                    out.appendByte(iiHexUpperNibble(out_b >> 4)) catch return null;
+                    out.appendByte(iiHexUpperNibble(out_b & 0x0F)) catch return null;
                     i += 6;
                     changed = true;
                     continue;
                 }
             }
         }
-        out.append(alloc, q_slice[i]) catch return null;
+        out.appendByte(q_slice[i]) catch return null;
         i += 1;
     }
     if (!changed) {
-        out.deinit(alloc);
         return null;
     }
-    out.appendSlice(alloc, href[h_pos..]) catch return null;
-    return out.toOwnedSlice(alloc) catch return null;
+    out.appendSlice(href[h_pos..]) catch return null;
+    return out.toOwnedSlice() catch return null;
 }
 
 fn iiResolveUrlWithBase(ctx: *JSContext, raw_url: JSValue, base_val: JSValue): JSValue {
@@ -380,12 +380,12 @@ fn iiResolveUrlWithBase(ctx: *JSContext, raw_url: JSValue, base_val: JSValue): J
     if (iiIsObjectOrFunction(doc)) {
         const alloc = std.heap.c_allocator;
         if (cs := iiGetPropStrSlice(ctx, doc, "characterSet", alloc)) {
-            defer alloc.free(cs);
+            defer unsafe { alloc.free(cs); }
             if (iiIsLatin1QueryCharset(cs)) {
                 if (href_s := iiToSliceAlloc(ctx, href_val, alloc)) {
-                    defer alloc.free(href_s);
+                    defer unsafe { alloc.free(href_s); }
                     if (rewritten := iiRewriteQueryUtf8ToLatin1(href_s, alloc)) {
-                        defer alloc.free(rewritten);
+                        defer unsafe { alloc.free(rewritten); }
                         JS_FreeValue(ctx, href_val);
                         return iiJsNewStringSlice(ctx, rewritten);
                     }
@@ -398,8 +398,8 @@ fn iiResolveUrlWithBase(ctx: *JSContext, raw_url: JSValue, base_val: JSValue): J
 
 fn iiEvalCode(ctx: *JSContext, code: []const u8, filename: [*:0]const u8): JSValue {
     const alloc = std.heap.c_allocator;
-    let buf = alloc.alloc(u8, code.len + 1) catch return jsException();
-    defer alloc.free(buf);
+    let buf = unsafe { alloc.alloc(u8, code.len + 1) } catch return jsException();
+    defer unsafe { alloc.free(buf); }
     @memcpy(buf[0..code.len], code);
     buf[code.len] = 0;
     return unsafe { JS_Eval(ctx, @ptrCast(buf.ptr), code.len, filename, 0) };
@@ -473,8 +473,8 @@ fn iiDecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
     for (ch of b64) {
         if (iiIsBase64Char(ch)) clean_len += 1;
     }
-    let clean = alloc.alloc(u8, clean_len) catch return null;
-    defer alloc.free(clean);
+    let clean = unsafe { alloc.alloc(u8, clean_len) } catch return null;
+    defer unsafe { alloc.free(clean); }
     let idx: usize = 0;
     for (ch of b64) {
         if (iiIsBase64Char(ch)) {
@@ -484,7 +484,7 @@ fn iiDecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
     }
 
     const byte_len: usize = (clean_len * 3) / 4;
-    let bytes = alloc.alloc(u8, byte_len) catch return null;
+    let bytes = unsafe { alloc.alloc(u8, byte_len) } catch return null;
     let p: usize = 0;
     let i: usize = 0;
     while (i < clean_len) : (i += 4) {
@@ -506,12 +506,12 @@ fn iiDecodeBase64ToBytes(b64: []const u8, alloc: std.mem.Allocator): ([]u8)? {
         }
     }
     if (p == byte_len) return bytes;
-    const trimmed = alloc.alloc(u8, p) catch {
-        alloc.free(bytes);
+    const trimmed = unsafe { alloc.alloc(u8, p) } catch {
+        unsafe { alloc.free(bytes); }
         return null;
     };
     @memcpy(trimmed, bytes[0..p]);
-    alloc.free(bytes);
+    unsafe { alloc.free(bytes); }
     return trimmed;
 }
 
@@ -543,7 +543,7 @@ fn iiHexVal(c: u8): i32 {
 }
 
 fn iiDecodeUriComponentAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return null;
     let i: usize = 0;
     let p: usize = 0;
     while (i < s.len) {
@@ -561,12 +561,12 @@ fn iiDecodeUriComponentAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
         p += 1;
         i += 1;
     }
-    const res = alloc.alloc(u8, p) catch {
-        alloc.free(out);
+    const res = unsafe { alloc.alloc(u8, p) } catch {
+        unsafe { alloc.free(out); }
         return null;
     };
     @memcpy(res, out[0..p]);
-    alloc.free(out);
+    unsafe { alloc.free(out); }
     return res;
 }
 
@@ -877,7 +877,7 @@ fn iiDataUrlSvgNoDensityMask(url: []const u8, alloc: std.mem.Allocator): u8 {
     const raw_data = url[(comma + 1)..];
     let owned: ([]u8)? = null;
     defer {
-        if (ov := owned) alloc.free(ov);
+        if (ov := owned) unsafe { alloc.free(ov); }
     }
     let svg_text: []const u8 = raw_data;
     if (iiAsciiContainsIgnoreCase(meta, ";base64")) {
@@ -902,7 +902,7 @@ fn iiSniffDataUrlSvgAspectRatioOnly(url: []const u8, alloc: std.mem.Allocator): 
     const raw_data = url[(comma + 1)..];
     let owned: ([]u8)? = null;
     defer {
-        if (ov := owned) alloc.free(ov);
+        if (ov := owned) unsafe { alloc.free(ov); }
     }
     let svg_text: []const u8 = raw_data;
     if (iiAsciiContainsIgnoreCase(meta, ";base64")) {
@@ -937,7 +937,7 @@ fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
         (iiAsciiContainsIgnoreCase(meta, ";base64") && !iiAsciiContainsIgnoreCase(meta, "image/svg+xml"))) {
         const prefix_len = @min(raw_data.len, 8192);
         if (bytes := iiDecodeBase64ToBytes(raw_data[0..prefix_len], alloc)) {
-            defer alloc.free(bytes);
+            defer unsafe { alloc.free(bytes); }
             const rd = iiSniffRasterImageBytes(bytes);
             if (rd.ok) return rd;
         }
@@ -946,7 +946,7 @@ fn iiSniffDataUrlDims(url: []const u8, alloc: std.mem.Allocator): ImageDims {
     if (iiAsciiContainsIgnoreCase(meta, "image/svg+xml")) {
         let owned_svg: ([]u8)? = null;
         defer {
-            if (sv := owned_svg) alloc.free(sv);
+            if (sv := owned_svg) unsafe { alloc.free(sv); }
         }
         let svg_text: []const u8 = raw_data;
         if (iiAsciiContainsIgnoreCase(meta, ";base64")) {
@@ -1127,14 +1127,14 @@ fn iiGetImageEffectiveSlotWidth(ctx: *JSContext, img: JSValue, alloc: std.mem.Al
     const vw = iiGetViewportWidth(ctx);
     let is_lazy = false;
     if (loading := iiGetAttrOrPropSlice(ctx, img, "loading", "loading", alloc)) {
-        defer alloc.free(loading);
+        defer unsafe { alloc.free(loading); }
         const lt = std.mem.trim(u8, loading, " \t\r\n");
         if (std.ascii.eqlIgnoreCase(lt, "lazy")) is_lazy = true;
     }
 
     let is_auto = false;
     let sizes_buf: ([]u8)? = iiGetAttrOrPropSlice(ctx, img, "sizes", "sizes", alloc);
-    defer if (sb := sizes_buf) alloc.free(sb);
+    defer if (sb := sizes_buf) unsafe { alloc.free(sb); }
     if (sb := sizes_buf) {
         const st = std.mem.trim(u8, sb, " \t\r\n");
         if (st.len >= 4 && iiAsciiStartsWithIgnoreCase(st, "auto")) {
@@ -1175,7 +1175,7 @@ fn iiGetImageEffectiveSlotWidth(ctx: *JSContext, img: JSValue, alloc: std.mem.Al
             defer JS_FreeValue(ctx, cs);
             if (!jsIsException(cs) && iiIsObjectOrFunction(cs)) {
                 if (cw := iiGetPropStrSlice(ctx, cs, "width", alloc)) {
-                    defer alloc.free(cw);
+                    defer unsafe { alloc.free(cw); }
                     const ct = std.mem.trim(u8, cw, " \t\r\n");
                     if (ct.len > 2 && iiAsciiEndsWithIgnoreCase(ct, "px")) {
                         if (num := std.fmt.parseFloat(f64, ct[0..(ct.len - 2)]) catch null) {
@@ -1189,7 +1189,7 @@ fn iiGetImageEffectiveSlotWidth(ctx: *JSContext, img: JSValue, alloc: std.mem.Al
         }
         // Fallback: width attribute
         if (wa := iiGetAttrOrPropSlice(ctx, img, "width", "width", alloc)) {
-            defer alloc.free(wa);
+            defer unsafe { alloc.free(wa); }
             if (num := std.fmt.parseFloat(f64, std.mem.trim(u8, wa, " \t\r\n")) catch null) {
                 if (!std.math.isNan(num) && num > 0.0) return num;
             }
@@ -1231,11 +1231,11 @@ fn iiGetAttrOrPropSlice(ctx: *JSContext, el: JSValue, attr: []const u8, prop: [*
 fn iiGetSrcsetSlice(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     if (ss := iiGetAttrOrPropSlice(ctx, el, "srcset", "srcset", alloc)) {
         if (ss.len > 0) return ss;
-        alloc.free(ss);
+        unsafe { alloc.free(ss); }
     }
     if (ss2 := iiGetAttrOrPropSlice(ctx, el, "srcSet", "srcset", alloc)) {
         if (ss2.len > 0) return ss2;
-        alloc.free(ss2);
+        unsafe { alloc.free(ss2); }
     }
     return iiGetPropStrSlice(ctx, el, "srcset", alloc);
 }
@@ -1247,7 +1247,7 @@ struct SelectedImageSource {
 
 fn iiSelectImageSourceWithDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): SelectedImageSource? {
     if (!iiIsObjectOrFunction(img)) {
-        const empty = alloc.dupe(u8, "") catch return null;
+        const empty = unsafe { alloc.dupe(u8, "") } catch return null;
         return SelectedImageSource{ url: empty, density: 1.0 };
     }
 
@@ -1256,12 +1256,12 @@ fn iiSelectImageSourceWithDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.
     if (iiIsObjectOrFunction(parent)) {
         let is_picture = false;
         if (ptag := iiGetPropStrSlice(ctx, parent, "tagName", alloc)) {
-            defer alloc.free(ptag);
+            defer unsafe { alloc.free(ptag); }
             if (std.ascii.eqlIgnoreCase(ptag, "picture")) is_picture = true;
         }
         if (!is_picture) {
             if (pln := iiGetPropStrSlice(ctx, parent, "localName", alloc)) {
-                defer alloc.free(pln);
+                defer unsafe { alloc.free(pln); }
                 if (std.ascii.eqlIgnoreCase(pln, "picture")) is_picture = true;
             }
         }
@@ -1295,29 +1295,29 @@ fn iiSelectImageSourceWithDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.
 
                     let is_source = false;
                     if (ctag := iiGetPropStrSlice(ctx, child, "tagName", alloc)) {
-                        defer alloc.free(ctag);
+                        defer unsafe { alloc.free(ctag); }
                         if (std.ascii.eqlIgnoreCase(ctag, "source")) is_source = true;
                     } else if (cln := iiGetPropStrSlice(ctx, child, "localName", alloc)) {
-                        defer alloc.free(cln);
+                        defer unsafe { alloc.free(cln); }
                         if (std.ascii.eqlIgnoreCase(cln, "source")) is_source = true;
                     }
                     if (!is_source) continue;
 
                     if (tp := iiGetAttrOrPropSlice(ctx, child, "type", "type", alloc)) {
-                        defer alloc.free(tp);
+                        defer unsafe { alloc.free(tp); }
                         if (!iiIsSupportedPictureSourceType(tp)) continue;
                     }
                     if (ss := iiGetSrcsetSlice(ctx, child, alloc)) {
-                        defer alloc.free(ss);
+                        defer unsafe { alloc.free(ss); }
                         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
                         if (cand := iiPickSrcsetCandidateInfoWithWidth(ss, slot_w)) {
-                            const dup = alloc.dupe(u8, cand.url) catch return null;
+                            const dup = unsafe { alloc.dupe(u8, cand.url) } catch return null;
                             return SelectedImageSource{ url: dup, density: cand.density };
                         }
                     }
                     if (s := iiGetAttrOrPropSlice(ctx, child, "src", "src", alloc)) {
                         if (s.len > 0) return SelectedImageSource{ url: s, density: 1.0 };
-                        alloc.free(s);
+                        unsafe { alloc.free(s); }
                     }
                 }
             }
@@ -1325,18 +1325,18 @@ fn iiSelectImageSourceWithDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.
     }
 
     if (ss := iiGetSrcsetSlice(ctx, img, alloc)) {
-        defer alloc.free(ss);
+        defer unsafe { alloc.free(ss); }
         const slot_w = iiGetImageEffectiveSlotWidth(ctx, img, alloc);
         if (cand := iiPickSrcsetCandidateInfoWithWidth(ss, slot_w)) {
-            const dup = alloc.dupe(u8, cand.url) catch return null;
+            const dup = unsafe { alloc.dupe(u8, cand.url) } catch return null;
             return SelectedImageSource{ url: dup, density: cand.density };
         }
     }
     if (s := iiGetAttrOrPropSlice(ctx, img, "src", "src", alloc)) {
         if (s.len > 0) return SelectedImageSource{ url: s, density: 1.0 };
-        alloc.free(s);
+        unsafe { alloc.free(s); }
     }
-    const empty = alloc.dupe(u8, "") catch return null;
+    const empty = unsafe { alloc.dupe(u8, "") } catch return null;
     return SelectedImageSource{ url: empty, density: 1.0 };
 }
 
@@ -1349,7 +1349,7 @@ fn iiSelectImageSource(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator):
 
 fn iiGetImageDensity(ctx: *JSContext, img: JSValue, alloc: std.mem.Allocator): f64 {
     if (sel := iiSelectImageSourceWithDensity(ctx, img, alloc)) {
-        alloc.free(sel.url);
+        unsafe { alloc.free(sel.url); }
         return sel.density;
     }
     return 1.0;
@@ -1424,7 +1424,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
                 if (!jsIsNull(orient) && !jsIsUndefined(orient)) {
                     const alloc = std.heap.c_allocator;
                     if (os := iiToSliceAlloc(ctx, orient, alloc)) {
-                        defer alloc.free(os);
+                        defer unsafe { alloc.free(os); }
                         const trimmed = std.mem.trim(u8, os, " \t\r\n");
                         if (std.ascii.eqlIgnoreCase(trimmed, "none")) is_none = true;
                     }
@@ -1443,9 +1443,9 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (argc < 1) return jsUndefined();
     const alloc = std.heap.c_allocator;
     const b64 = iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsUndefined();
-    defer alloc.free(b64);
+    defer unsafe { alloc.free(b64); }
     const bytes = iiDecodeBase64ToBytes(b64, alloc) orelse return jsUndefined();
-    defer alloc.free(bytes);
+    defer unsafe { alloc.free(bytes); }
 
     const ab = unsafe { JS_NewArrayBufferCopy(ctx, bytes.ptr, bytes.len) };
     if (jsIsException(ab)) return ab;
@@ -1467,7 +1467,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (v.tag != JS_TAG_STRING) return jsNull();
     const alloc = std.heap.c_allocator;
     const url = iiToSliceAlloc(ctx, v, alloc) orelse return jsNull();
-    defer alloc.free(url);
+    defer unsafe { alloc.free(url); }
     const d = iiSniffDataUrlDims(url, alloc);
     if (!d.ok) return jsNull();
     const obj = JS_NewObject(ctx);
@@ -1483,7 +1483,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (!iiIsObjectOrFunction(img)) return jsFloat(0.0);
     const alloc = std.heap.c_allocator;
     const cand = iiSelectImageSource(ctx, img, alloc) orelse return jsFloat(0.0);
-    defer alloc.free(cand);
+    defer unsafe { alloc.free(cand); }
     const ratio = iiSniffDataUrlSvgAspectRatioOnly(cand, alloc);
     return jsFloat(ratio);
 }
@@ -1495,7 +1495,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (v.tag != JS_TAG_STRING) return jsNull();
     const alloc = std.heap.c_allocator;
     const ss = iiToSliceAlloc(ctx, v, alloc) orelse return jsNull();
-    defer alloc.free(ss);
+    defer unsafe { alloc.free(ss); }
     if (cand := iiPickSrcsetCandidate(ss)) {
         return iiJsNewStringSlice(ctx, cand);
     }
@@ -1507,7 +1507,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
     const res = iiSelectImageSource(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(res);
+    defer unsafe { alloc.free(res); }
     return iiJsNewStringSlice(ctx, res);
 }
 
@@ -1516,7 +1516,7 @@ fn iiApplyImageOrientationDims(ctx: *JSContext, img: JSValue, w: i32, h: i32, ex
     if (argc < 1) return jsNull();
     const alloc = std.heap.c_allocator;
     const cand = iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(cand);
+    defer unsafe { alloc.free(cand); }
     const info = iiGetKnownFixtureImageInfo(cand);
     if (!info.ok) return jsNull();
     const obj = JS_NewObject(ctx);
@@ -1573,7 +1573,7 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
     const sel = iiSelectImageSourceWithDensity(ctx, img, alloc) orelse return jsNull();
     const cand = sel.url;
     const density = sel.density;
-    defer alloc.free(cand);
+    defer unsafe { alloc.free(cand); }
 
     const complete_v = unsafe { JS_GetPropertyStr(ctx, img, "_imgComplete") };
     const is_incomplete = complete_v.tag == JS_TAG_BOOL && !iiIsTruthy(ctx, complete_v);
@@ -1588,7 +1588,7 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
     }
 
     if (last_cand := iiGetPropStrSlice(ctx, img, "_lastCandidate", alloc)) {
-        defer alloc.free(last_cand);
+        defer unsafe { alloc.free(last_cand); }
         if (std.mem.eql(u8, last_cand, cand)) {
             const ld = unsafe { JS_GetPropertyStr(ctx, img, "_lastDims") };
             defer JS_FreeValue(ctx, ld);
@@ -1685,7 +1685,7 @@ fn iiIsFetchableUrlScheme(u: []const u8): bool {
             const disp = unsafe { JS_GetPropertyStr(ctx, st, "display") };
             const alloc = std.heap.c_allocator;
             if (ds := iiToSliceAlloc(ctx, disp, alloc)) {
-                defer alloc.free(ds);
+                defer unsafe { alloc.free(ds); }
                 if (std.mem.eql(u8, ds, "none")) {
                     JS_FreeValue(ctx, disp);
                     JS_FreeValue(ctx, st);
@@ -1774,11 +1774,11 @@ fn iiSetImageLoadedStateEx(ctx: *JSContext, img: JSValue, src_val: JSValue, w: i
             const resolved_val = iiResolveImageUrl(ctx, img, src_val);
             defer JS_FreeValue(ctx, resolved_val);
             if (rkey := iiToSliceAlloc(ctx, resolved_val, alloc)) {
-                defer alloc.free(rkey);
+                defer unsafe { alloc.free(rkey); }
                 if (rkey.len > 0) {
-                    if (rkey_raw := alloc.alloc(u8, rkey.len + 1) catch null) {
+                    if (rkey_raw := unsafe { alloc.alloc(u8, rkey.len + 1) } catch null) {
                         let rkey_z = rkey_raw;
-                        defer alloc.free(rkey_z);
+                        defer unsafe { alloc.free(rkey_z); }
                         @memcpy(rkey_z[0..rkey.len], rkey);
                         rkey_z[rkey.len] = 0;
                         const entry = JS_NewObject(ctx);
@@ -1910,7 +1910,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
 
     const alloc = std.heap.c_allocator;
     const src = iiToSliceAlloc(ctx, src_val, alloc) orelse return jsUndefined();
-    defer alloc.free(src);
+    defer unsafe { alloc.free(src); }
 
     if (iiAsciiStartsWithIgnoreCase(src, "data:")) {
         const d = iiSniffDataUrlDims(src, alloc);
@@ -1928,7 +1928,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     const resolved_val = iiResolveImageUrl(ctx, img, src_val);
     defer JS_FreeValue(ctx, resolved_val);
     const resolved = iiToSliceAlloc(ctx, resolved_val, alloc) orelse "";
-    defer if (resolved.len > 0) alloc.free(resolved);
+    defer if (resolved.len > 0) unsafe { alloc.free(resolved); }
 
     const fx = iiGetKnownFixtureImageInfo(if (resolved.len > 0) resolved else src);
     if (fx.ok) {
@@ -1965,7 +1965,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                 JS_FreeValue(ctx, JS_GetException(ctx));
             } else if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
                 if (fbytes := iiToSliceAlloc(ctx, fv, alloc)) {
-                    defer alloc.free(fbytes);
+                    defer unsafe { alloc.free(fbytes); }
                     if (fbytes.len == 0 && has_fetch_helper) {
                         // Binary fixture loader returns "" as placeholder for binary extensions
                         // (including missing files like brokenimg.jpg); fall through to fetch
@@ -2050,7 +2050,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
 
     const alloc = std.heap.c_allocator;
     const src = iiToSliceAlloc(ctx, src_val, alloc) orelse "";
-    defer if (src.len > 0) alloc.free(src);
+    defer if (src.len > 0) unsafe { alloc.free(src); }
     if (src.len == 0) {
         unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(true)); }
         unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(false)); }
@@ -2073,9 +2073,9 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
         const resolved_val_c = iiResolveImageUrl(ctx, img, src_val);
         if (rkey_c := iiToSliceAlloc(ctx, resolved_val_c, alloc)) {
             if (rkey_c.len > 0) {
-                if (rkey_craw := alloc.alloc(u8, rkey_c.len + 1) catch null) {
+                if (rkey_craw := unsafe { alloc.alloc(u8, rkey_c.len + 1) } catch null) {
                     let rkey_cz = rkey_craw;
-                    defer alloc.free(rkey_cz);
+                    defer unsafe { alloc.free(rkey_cz); }
                     @memcpy(rkey_cz[0..rkey_c.len], rkey_c);
                     rkey_cz[rkey_c.len] = 0;
                     const entry_c = unsafe { JS_GetPropertyStr(ctx, cache, @ptrCast(rkey_cz.ptr)) };
@@ -2112,7 +2112,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         JS_FreeValue(ctx, ndwv);
                         JS_FreeValue(ctx, ndhv);
                         JS_FreeValue(ctx, entry_c);
-                        alloc.free(rkey_c);
+                        unsafe { alloc.free(rkey_c); }
                         JS_FreeValue(ctx, resolved_val_c);
                         JS_FreeValue(ctx, cache);
                         iiSetImageLoadedStateEx(ctx, img, src_val, cw, ch, cswap, false, cno_density_mask);
@@ -2142,7 +2142,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                     JS_FreeValue(ctx, entry_c);
                 }
             }
-            alloc.free(rkey_c);
+            unsafe { alloc.free(rkey_c); }
         }
         JS_FreeValue(ctx, resolved_val_c);
         JS_FreeValue(ctx, cache);
@@ -2160,7 +2160,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
         const resolved_val = iiResolveImageUrl(ctx, img, src_val);
         defer JS_FreeValue(ctx, resolved_val);
         const resolved = iiToSliceAlloc(ctx, resolved_val, alloc) orelse "";
-        defer if (resolved.len > 0) alloc.free(resolved);
+        defer if (resolved.len > 0) unsafe { alloc.free(resolved); }
         const target_url = if (resolved.len > 0) resolved else src;
         const is_http_url = iiAsciiStartsWithIgnoreCase(target_url, "http://") || iiAsciiStartsWithIgnoreCase(target_url, "https://");
         if (is_http_url) {
@@ -2233,14 +2233,15 @@ struct TextEdit {
 
 struct FnScope {
     brace_depth: usize,
-    names: std.ArrayList([]const u8),
+    names: ManagedVec<[]const u8>,
 }
 
-fn iiAppendUniqueName(list: *std.ArrayList([]const u8), name: []const u8, alloc: std.mem.Allocator): bool {
+fn iiAppendUniqueName(list: *ManagedVec<[]const u8>, name: []const u8, alloc: std.mem.Allocator): bool {
+    * = alloc;
     for (existing of list.items) {
         if (std.mem.eql(u8, existing, name)) return true;
     }
-    list.append(alloc, name) catch return false;
+    list.push(name) catch return false;
     return true;
 }
 
@@ -2273,38 +2274,38 @@ fn iiRewriteIframeTopLevelVars(
     src: []const u8,
     alloc: std.mem.Allocator,
 ): struct { code: []u8, vars: [][]u8 }? {
-    let vars_list = std.ArrayList([]u8).initCapacity(alloc, 8) catch return null;
+    let vars_list = ManagedVec<[]u8>.init(alloc);
+    vars_list.reserve(8) catch return null;
     errdefer {
-        for (v of vars_list.items) alloc.free(v);
-        vars_list.deinit(alloc);
+        for (v of vars_list.items) unsafe { alloc.free(v); }
     }
 
     if (std.mem.indexOf(u8, src, "var") == null && std.mem.indexOf(u8, src, "eval") == null) {
-        const dup = alloc.dupe(u8, src) catch return null;
-        const empty_vars = vars_list.toOwnedSlice(alloc) catch {
-            alloc.free(dup);
+        const dup = unsafe { alloc.dupe(u8, src) } catch return null;
+        const empty_vars = vars_list.toOwnedSlice() catch {
+            unsafe { alloc.free(dup); }
             return null;
         };
         return .{ code: dup, vars: empty_vars };
     }
 
-    let edits = std.ArrayList(TextEdit).initCapacity(alloc, 8) catch return null;
-    defer edits.deinit(alloc);
+    let edits = ManagedVec<TextEdit>.init(alloc);
+    edits.reserve(8) catch return null;
 
-    let owned_inserts = std.ArrayList([]u8).initCapacity(alloc, 4) catch return null;
+    let owned_inserts = ManagedVec<[]u8>.init(alloc);
+    owned_inserts.reserve(4) catch return null;
     defer {
-        for (ins of owned_inserts.items) alloc.free(ins);
-        owned_inserts.deinit(alloc);
+        for (ins of owned_inserts.items) unsafe { alloc.free(ins); }
     }
 
-    let scopes = std.ArrayList(FnScope).initCapacity(alloc, 4) catch return null;
+    let scopes = ManagedVec<FnScope>.init(alloc);
+    scopes.reserve(4) catch return null;
     defer {
-        for (*sc of scopes.items) sc.names.deinit(alloc);
-        scopes.deinit(alloc);
+        for (*sc of scopes.items) sc.names.deinit();
     }
 
-    let pending_names = std.ArrayList([]const u8).initCapacity(alloc, 4) catch return null;
-    defer pending_names.deinit(alloc);
+    let pending_names = ManagedVec<[]const u8>.init(alloc);
+    pending_names.reserve(4) catch return null;
     let has_pending_scope = false;
 
     let brace: usize = 0;
@@ -2389,15 +2390,14 @@ fn iiRewriteIframeTopLevelVars(
         if (ch == '{') {
             brace += 1;
             if (has_pending_scope) {
-                let sc_names = std.ArrayList([]const u8).initCapacity(alloc, pending_names.items.len) catch return null;
+                let sc_names = ManagedVec<[]const u8>.init(alloc);
+                sc_names.reserve(pending_names.items.len) catch return null;
                 for (pn of pending_names.items) {
                     if (!iiAppendUniqueName(&sc_names, pn, alloc)) {
-                        sc_names.deinit(alloc);
                         return null;
                     }
                 }
-                scopes.append(alloc, FnScope{ brace_depth: brace, names: sc_names }) catch {
-                    sc_names.deinit(alloc);
+                scopes.push(FnScope{ brace_depth: brace, names: move sc_names }) catch {
                     return null;
                 };
                 pending_names.clearRetainingCapacity();
@@ -2410,7 +2410,7 @@ fn iiRewriteIframeTopLevelVars(
         if (ch == '}') {
             while (scopes.items.len > 0 && scopes.items[scopes.items.len - 1].brace_depth == brace) {
                 let popped = scopes.pop() orelse break;
-                popped.names.deinit(alloc);
+                popped.names.deinit();
             }
             if (brace > 0) brace -= 1;
             last_tok = src[i..(i + 1)];
@@ -2477,46 +2477,46 @@ fn iiRewriteIframeTopLevelVars(
                 if (open_p < n && src[open_p] == '(') {
                     const after_open = iiSkipWsAndComments(src, open_p + 1);
                     const empty_call = (after_open < n && src[after_open] == ')');
-                    let local_names = std.ArrayList([]const u8).initCapacity(alloc, 4) catch return null;
-                    defer local_names.deinit(alloc);
+                    let local_names = ManagedVec<[]const u8>.init(alloc);
+                    local_names.reserve(4) catch return null;
                     for (sc of scopes.items) {
                         for (nm of sc.names.items) {
                             * = iiAppendUniqueName(&local_names, nm, alloc);
                         }
                     }
-                    let ins_buf = std.ArrayList(u8).initCapacity(alloc, 48) catch return null;
-                    errdefer ins_buf.deinit(alloc);
-                    ins_buf.appendSlice(alloc, "__capsurf_wrap_eval(") catch return null;
+                    let ins_buf = OwnedBytes.init(alloc);
+                    ins_buf.reserve(48) catch return null;
+                    ins_buf.appendSlice("__capsurf_wrap_eval(") catch return null;
                     if (local_names.items.len == 0) {
-                        ins_buf.appendSlice(alloc, "null") catch return null;
+                        ins_buf.appendSlice("null") catch return null;
                     } else {
-                        ins_buf.appendSlice(alloc, "{ ") catch return null;
+                        ins_buf.appendSlice("{ ") catch return null;
                         let li: usize = 0;
                         for (ln of local_names.items) {
-                            if (li > 0) ins_buf.appendSlice(alloc, ", ") catch return null;
-                            ins_buf.appendSlice(alloc, ln) catch return null;
-                            ins_buf.appendSlice(alloc, ": ") catch return null;
-                            ins_buf.appendSlice(alloc, ln) catch return null;
+                            if (li > 0) ins_buf.appendSlice(", ") catch return null;
+                            ins_buf.appendSlice(ln) catch return null;
+                            ins_buf.appendSlice(": ") catch return null;
+                            ins_buf.appendSlice(ln) catch return null;
                             li += 1;
                         }
-                        ins_buf.appendSlice(alloc, " }") catch return null;
+                        ins_buf.appendSlice(" }") catch return null;
                     }
                     if (!empty_call) {
-                        ins_buf.appendSlice(alloc, ", ") catch return null;
+                        ins_buf.appendSlice(", ") catch return null;
                     }
-                    const ins_slice = ins_buf.toOwnedSlice(alloc) catch return null;
-                    owned_inserts.append(alloc, ins_slice) catch {
-                        alloc.free(ins_slice);
+                    const ins_slice = ins_buf.toOwnedSlice() catch return null;
+                    owned_inserts.push(ins_slice) catch {
+                        unsafe { alloc.free(ins_slice); }
                         return null;
                     };
-                    edits.append(alloc, TextEdit{ start: start, end: open_p + 1, insert: ins_slice }) catch return null;
+                    edits.push(TextEdit{ start: start, end: open_p + 1, insert: ins_slice }) catch return null;
                 }
             }
             if (std.mem.eql(u8, word, "var") && brace == 0 && paren == 0 && bracket == 0 && !std.mem.eql(u8, last_tok, ".")) {
                 let j = i;
                 while (j < n && (src[j] == ' ' || src[j] == '\t')) : (j += 1) {}
                 if (j < n && iiIsIdStart(src[j])) {
-                    edits.append(alloc, TextEdit{ start: start, end: j, insert: "" }) catch return null;
+                    edits.push(TextEdit{ start: start, end: j, insert: "" }) catch return null;
                     let sb: usize = 0;
                     let sp: usize = 0;
                     let sk: usize = 0;
@@ -2577,9 +2577,9 @@ fn iiRewriteIframeTopLevelVars(
                                     }
                                 }
                                 if (!seen) {
-                                    const vdup = alloc.dupe(u8, vname) catch return null;
-                                    vars_list.append(alloc, vdup) catch {
-                                        alloc.free(vdup);
+                                    const vdup = unsafe { alloc.dupe(u8, vname) } catch return null;
+                                    vars_list.push(vdup) catch {
+                                        unsafe { alloc.free(vdup); }
                                         return null;
                                     };
                                 }
@@ -2601,9 +2601,9 @@ fn iiRewriteIframeTopLevelVars(
     }
 
     if (edits.items.len == 0) {
-        const dup = alloc.dupe(u8, src) catch return null;
-        const owned_vars = vars_list.toOwnedSlice(alloc) catch {
-            alloc.free(dup);
+        const dup = unsafe { alloc.dupe(u8, src) } catch return null;
+        const owned_vars = vars_list.toOwnedSlice() catch {
+            unsafe { alloc.free(dup); }
             return null;
         };
         return .{ code: dup, vars: owned_vars };
@@ -2619,26 +2619,26 @@ fn iiRewriteIframeTopLevelVars(
         edits.items[ej] = key;
     }
 
-    let out = std.ArrayList(u8).initCapacity(alloc, n + edits.items.len * 16) catch return null;
-    errdefer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    out.reserve(n + edits.items.len * 16) catch return null;
     let prev: usize = 0;
     for (ed of edits.items) {
         if (ed.start < prev) continue;
         if (ed.start > prev) {
-            out.appendSlice(alloc, src[prev..ed.start]) catch return null;
+            out.appendSlice(src[prev..ed.start]) catch return null;
         }
         if (ed.insert.len > 0) {
-            out.appendSlice(alloc, ed.insert) catch return null;
+            out.appendSlice(ed.insert) catch return null;
         }
         prev = ed.end;
     }
     if (prev < n) {
-        out.appendSlice(alloc, src[prev..n]) catch return null;
+        out.appendSlice(src[prev..n]) catch return null;
     }
 
-    const owned_code = out.toOwnedSlice(alloc) catch return null;
-    const owned_vars = vars_list.toOwnedSlice(alloc) catch {
-        alloc.free(owned_code);
+    const owned_code = out.toOwnedSlice() catch return null;
+    const owned_vars = vars_list.toOwnedSlice() catch {
+        unsafe { alloc.free(owned_code); }
         return null;
     };
     return .{ code: owned_code, vars: owned_vars };
@@ -2647,13 +2647,13 @@ fn iiRewriteIframeTopLevelVars(
 @c fn qjs_ii_rewrite_top_level_vars(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const src = if (argc >= 1) (iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsUndefined()) else (alloc.dupe(u8, "") catch return jsUndefined());
-    defer alloc.free(src);
+    const src = if (argc >= 1) (iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsUndefined()) else (unsafe { alloc.dupe(u8, "") } catch return jsUndefined());
+    defer unsafe { alloc.free(src); }
     const rw = iiRewriteIframeTopLevelVars(src, alloc) orelse return jsUndefined();
-    defer alloc.free(rw.code);
+    defer unsafe { alloc.free(rw.code); }
     defer {
-        for (v of rw.vars) alloc.free(v);
-        alloc.free(rw.vars);
+        for (v of rw.vars) unsafe { alloc.free(v); }
+        unsafe { alloc.free(rw.vars); }
     }
     const res = JS_NewObject(ctx);
     unsafe { * = JS_SetPropertyStr(ctx, res, "code", iiJsNewStringSlice(ctx, rw.code)); }
@@ -2677,7 +2677,7 @@ fn iiLocationInputString(ctx: *JSContext, val: JSValue): JSValue {
     }
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, val, alloc) orelse return jsException();
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     return iiJsNewStringSlice(ctx, s);
 }
 
@@ -3025,14 +3025,14 @@ fn iiComputeIframeReferrer(ctx: *JSContext, target_url: []const u8, is_initial_a
     defer JS_FreeValue(ctx, loc);
     let creator_url: ([]u8)? = null;
     defer {
-        if (cu := creator_url) alloc.free(cu);
+        if (cu := creator_url) unsafe { alloc.free(cu); }
     }
     if (iiIsObjectOrFunction(loc)) {
         if (href := iiGetPropStrSlice(ctx, loc, "href", alloc)) {
             if (href.len > 0 && !std.mem.eql(u8, href, "about:blank")) {
                 creator_url = href;
             } else {
-                alloc.free(href);
+                unsafe { alloc.free(href); }
             }
         }
     }
@@ -3047,7 +3047,7 @@ fn iiComputeIframeReferrer(ctx: *JSContext, target_url: []const u8, is_initial_a
 
     let creator_origin: ([]u8)? = null;
     defer {
-        if (co := creator_origin) alloc.free(co);
+        if (co := creator_origin) unsafe { alloc.free(co); }
     }
     if (JS_IsFunction(ctx, url_ctor)) {
         let uargs: [1]JSValue = [cu_js];
@@ -3058,17 +3058,17 @@ fn iiComputeIframeReferrer(ctx: *JSContext, target_url: []const u8, is_initial_a
         JS_FreeValue(ctx, uobj);
     }
 
-    let origin_with_slash: []u8 = alloc.dupe(u8, "") catch return jsNewString(ctx, "");
-    defer alloc.free(origin_with_slash);
+    let origin_with_slash: []u8 = unsafe { alloc.dupe(u8, "") } catch return jsNewString(ctx, "");
+    defer unsafe { alloc.free(origin_with_slash); }
     if (co := creator_origin) {
         if (co.len > 0 && !std.mem.eql(u8, co, "null")) {
-            alloc.free(origin_with_slash);
+            unsafe { alloc.free(origin_with_slash); }
             origin_with_slash = std.fmt.allocPrint(alloc, "{s}/", .{co}) catch return jsNewString(ctx, "");
         }
     }
 
-    let policy: []u8 = alloc.dupe(u8, "strict-origin-when-cross-origin") catch return jsNewString(ctx, "");
-    defer alloc.free(policy);
+    let policy: []u8 = unsafe { alloc.dupe(u8, "strict-origin-when-cross-origin") } catch return jsNewString(ctx, "");
+    defer unsafe { alloc.free(policy); }
     if (q_idx := std.mem.indexOfScalar(u8, cu, '?')) {
         let search_part = cu[(q_idx + 1)..];
         if (h_idx := std.mem.indexOfScalar(u8, search_part, '#')) {
@@ -3083,7 +3083,7 @@ fn iiComputeIframeReferrer(ctx: *JSContext, target_url: []const u8, is_initial_a
                     while (di < dec_buf.len) : (di += 1) {
                         dec_buf[di] = std.ascii.toLower(dec_buf[di]);
                     }
-                    alloc.free(policy);
+                    unsafe { alloc.free(policy); }
                     policy = dec_buf;
                 }
                 break;
@@ -3108,7 +3108,7 @@ fn iiComputeIframeReferrer(ctx: *JSContext, target_url: []const u8, is_initial_a
         const tu_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&targs[0])) };
         if (!jsIsException(tu_obj) && iiIsObjectOrFunction(tu_obj)) {
             if (to := iiGetPropStrSlice(ctx, tu_obj, "origin", alloc)) {
-                defer alloc.free(to);
+                defer unsafe { alloc.free(to); }
                 if (co := creator_origin) {
                     if (co.len > 0 && std.mem.eql(u8, to, co)) same_origin = true;
                 }
@@ -3148,7 +3148,7 @@ fn iiStripInlineEventHandlers(ctx: *JSContext, node: JSValue) {
                 while (i < ulen) : (i += 1) {
                     const nv = JS_GetPropertyUint32(ctx, names, i);
                     if (ns := iiToSliceAlloc(ctx, nv, alloc)) {
-                        defer alloc.free(ns);
+                        defer unsafe { alloc.free(ns); }
                         if (ns.len >= 2 && (ns[0] == 'o' || ns[0] == 'O') && (ns[1] == 'n' || ns[1] == 'N')) {
                             const r = iiCall1(ctx, rem_attr, node, nv);
                             JS_FreeValue(ctx, r);
@@ -4393,12 +4393,12 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     JS_FreeValue(ctx, existing);
 
     const alloc = std.heap.c_allocator;
-    let initial_url: []u8 = alloc.dupe(u8, "about:blank") catch return jsNull();
-    defer alloc.free(initial_url);
+    let initial_url: []u8 = unsafe { alloc.dupe(u8, "about:blank") } catch return jsNull();
+    defer unsafe { alloc.free(initial_url); }
 
     let is_lazy_unloaded = false;
     if (ls_init := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
-        defer alloc.free(ls_init);
+        defer unsafe { alloc.free(ls_init); }
         if (std.ascii.eqlIgnoreCase(ls_init, "lazy")) {
             const hld = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_hasLoadedDocument") };
             is_lazy_unloaded = !iiIsTruthy(ctx, hld);
@@ -4406,11 +4406,11 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         }
     }
     if (false && !is_lazy_unloaded && iiHasAttribute(ctx, iframe_el, "srcdoc")) {
-        alloc.free(initial_url);
-        initial_url = alloc.dupe(u8, "about:srcdoc") catch return jsNull();
+        unsafe { alloc.free(initial_url); }
+        initial_url = unsafe { alloc.dupe(u8, "about:srcdoc") } catch return jsNull();
     } else if (!is_lazy_unloaded && !iiHasAttribute(ctx, iframe_el, "srcdoc")) {
         if (raw_src := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
-            defer alloc.free(raw_src);
+            defer unsafe { alloc.free(raw_src); }
             const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
             if (raw_src.len > 0 && !std.mem.eql(u8, raw_src, "about:blank") && !iiAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {
                 const base_v = iiResolveBaseHref(ctx, "about:blank");
@@ -4420,7 +4420,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
                 const resolved_v = iiResolveUrlWithBase(ctx, raw_v, base_v);
                 if (!jsIsException(resolved_v)) {
                     if (rs := iiToSliceAlloc(ctx, resolved_v, alloc)) {
-                        alloc.free(initial_url);
+                        unsafe { alloc.free(initial_url); }
                         initial_url = rs;
                     }
                 }
@@ -5407,7 +5407,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         has_opaque_init = true;
         is_opaque_init = true;
         if (sb_raw := iiGetAttrSlice(ctx, iframe_el, "sandbox", alloc)) {
-            defer alloc.free(sb_raw);
+            defer unsafe { alloc.free(sb_raw); }
             let it = std.mem.tokenizeAny(u8, sb_raw, " \t\r\n\x0c");
             while (tok := it.next()) {
                 if (std.ascii.eqlIgnoreCase(tok, "allow-same-origin")) {
@@ -5422,7 +5422,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         has_opaque_init = true;
         let csp_opaque = true;
         if (csb := iiGetPropStrSlice(ctx, iframe_el, "_cspSandbox", alloc)) {
-            defer alloc.free(csb);
+            defer unsafe { alloc.free(csb); }
             let it2 = std.mem.tokenizeAny(u8, csb, " \t\r\n\x0c");
             while (tok2 := it2.next()) {
                 if (std.ascii.eqlIgnoreCase(tok2, "allow-same-origin")) {
@@ -5444,7 +5444,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             has_opaque_init = true;
             let od_opaque = true;
             if (ocsb := iiGetPropStrSlice(ctx, owner_doc, "_cspSandbox", alloc)) {
-                defer alloc.free(ocsb);
+                defer unsafe { alloc.free(ocsb); }
                 let it3 = std.mem.tokenizeAny(u8, ocsb, " \t\r\n\x0c");
                 while (tok3 := it3.next()) {
                     if (std.ascii.eqlIgnoreCase(tok3, "allow-same-origin")) {
@@ -6685,11 +6685,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         JS_FreeValue(ctx, fl);
     }
     if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
-        defer alloc.free(loading_s);
+        defer unsafe { alloc.free(loading_s); }
         if (std.ascii.eqlIgnoreCase(loading_s, "lazy") && !force_lazy) {
             unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(true)); }
             if (rp_l := iiGetAttrSlice(ctx, iframe_el, "referrerpolicy", alloc)) {
-                defer alloc.free(rp_l);
+                defer unsafe { alloc.free(rp_l); }
                 const js_rp = iiJsNewStringSlice(ctx, rp_l);
                 unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyReferrerPolicy", js_rp); }
             }
@@ -6726,7 +6726,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     }
 
     if (raw_src := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
-        defer alloc.free(raw_src);
+        defer unsafe { alloc.free(raw_src); }
         if (raw_src.len > 0 && !std.mem.eql(u8, raw_src, "about:blank")) {
             const cw = iiGetOrCreateIframeWindow(ctx, iframe_el, skip_opts);
             JS_FreeValue(ctx, cw);
@@ -6783,7 +6783,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             }
             if (!rp_set) {
                 if (rp_attr := iiGetAttrSlice(ctx, iframe_el, "referrerpolicy", alloc)) {
-                    defer alloc.free(rp_attr);
+                    defer unsafe { alloc.free(rp_attr); }
                     if (rp_attr.len > 0) {
                         const js_rpa = iiJsNewStringSlice(ctx, rp_attr);
                         unsafe { * = JS_SetPropertyStr(ctx, nav_opts, "referrerPolicy", js_rpa); }
@@ -6820,7 +6820,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
 
     const alloc = std.heap.c_allocator;
     const key_s = iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsUndefined();
-    defer alloc.free(key_s);
+    defer unsafe { alloc.free(key_s); }
 
     if (std.ascii.eqlIgnoreCase(key_s, "loading")) {
         const def_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyDeferred") };
@@ -6830,7 +6830,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             let still_lazy = false;
             if (ls := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
                 still_lazy = std.ascii.eqlIgnoreCase(ls, "lazy");
-                alloc.free(ls);
+                unsafe { alloc.free(ls); }
             }
             if (!still_lazy) {
                 const force_opts = JS_NewObject(ctx);
@@ -6876,11 +6876,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     if (iiHasAttribute(ctx, iframe_el, "srcdoc")) return jsUndefined();
 
     if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
-        defer alloc.free(loading_s);
+        defer unsafe { alloc.free(loading_s); }
         if (std.ascii.eqlIgnoreCase(loading_s, "lazy")) {
             unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(true)); }
             if (rp_l := iiGetAttrSlice(ctx, iframe_el, "referrerpolicy", alloc)) {
-                defer alloc.free(rp_l);
+                defer unsafe { alloc.free(rp_l); }
                 const js_rp = iiJsNewStringSlice(ctx, rp_l);
                 unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyReferrerPolicy", js_rp); }
             }
@@ -6917,7 +6917,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             JS_FreeValue(ctx, ab);
             return jsUndefined();
         });
-    defer alloc.free(raw_src);
+    defer unsafe { alloc.free(raw_src); }
 
     const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
     if (iiAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {
@@ -7122,8 +7122,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
 @c fn qjs_ii_compute_iframe_referrer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const alloc = std.heap.c_allocator;
-    const target = if (argc >= 1) (iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "")) else (alloc.dupe(u8, "") catch return jsNewString(ctx, ""));
-    defer alloc.free(target);
+    const target = if (argc >= 1) (iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "")) else (unsafe { alloc.dupe(u8, "") } catch return jsNewString(ctx, ""));
+    defer unsafe { alloc.free(target); }
     const is_init = if (argc >= 2) iiIsTruthy(ctx, unsafe { argv[1] }) else false;
     return iiComputeIframeReferrer(ctx, target, is_init);
 }
@@ -7139,7 +7139,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     if (argc < 2) return jsNull();
     const alloc = std.heap.c_allocator;
     const url = iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
-    defer alloc.free(url);
+    defer unsafe { alloc.free(url); }
     const is_init = if (argc >= 3) iiIsTruthy(ctx, unsafe { argv[2] }) else false;
     return iiCreateIframePlaceholderDoc(ctx, url, unsafe { argv[1] }, is_init);
 }
@@ -7166,7 +7166,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     if (!iiIsObjectOrFunction(iframe_el)) return false;
     const alloc = std.heap.c_allocator;
     const raw_src = iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse return false;
-    defer alloc.free(raw_src);
+    defer unsafe { alloc.free(raw_src); }
     if (iiAsciiStartsWithIgnoreCase(raw_src, "data:")) {
         return true;
     }
@@ -7198,7 +7198,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
 
     let is_http = false;
     if (proto := iiGetPropStrSlice(ctx, target_url, "protocol", alloc)) {
-        defer alloc.free(proto);
+        defer unsafe { alloc.free(proto); }
         if (std.mem.eql(u8, proto, "http:") || std.mem.eql(u8, proto, "https:")) is_http = true;
     }
     if (!is_http) return false;
@@ -7212,9 +7212,9 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     defer JS_FreeValue(ctx, base_url);
 
     const target_orig = iiGetPropStrSlice(ctx, target_url, "origin", alloc) orelse return false;
-    defer alloc.free(target_orig);
+    defer unsafe { alloc.free(target_orig); }
     const base_orig = iiGetPropStrSlice(ctx, base_url, "origin", alloc) orelse return false;
-    defer alloc.free(base_orig);
+    defer unsafe { alloc.free(base_orig); }
 
     if (base_orig.len > 0 && !std.mem.eql(u8, base_orig, "null") && !std.mem.eql(u8, target_orig, base_orig)) {
         return true;
@@ -7240,7 +7240,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     const js_s = iiJsNewStringSlice(ctx, s);
     defer JS_FreeValue(ctx, js_s);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_deferLoad", jsBool(false)); }
@@ -7268,44 +7268,32 @@ fn iiHasCesu8Surrogate(s: []const u8): bool {
 }
 
 fn iiSanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
-                out.appendSlice(alloc, s[i .. i + 6]) catch {
-                    out.deinit(alloc);
-                    return null;
-                };
+                out.appendSlice(s[i .. i + 6]) catch return null;
                 i += 6;
                 continue;
             }
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
-                out.deinit(alloc);
-                return null;
-            };
+            out.appendSlice("\xEF\xBF\xBD") catch return null;
             i += 3;
             continue;
         }
-        out.append(alloc, s[i]) catch {
-            out.deinit(alloc);
-            return null;
-        };
+        out.appendByte(s[i]) catch return null;
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
-        return null;
-    };
+    return out.toOwnedSlice() catch return null;
 }
 
 fn iiToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, val, alloc) orelse return JS_DupValue(ctx, val);
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     if (!iiHasCesu8Surrogate(s)) return JS_DupValue(ctx, val);
     const san = iiSanitizeUSVAlloc(s, alloc) orelse return JS_DupValue(ctx, val);
-    defer alloc.free(san);
+    defer unsafe { alloc.free(san); }
     return iiJsNewStringSlice(ctx, san);
 }
 
@@ -7337,11 +7325,11 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     let js_s = iiJsNewStringSlice(ctx, s);
     if (iiHasCesu8Surrogate(s)) {
         if (san := iiSanitizeUSVAlloc(s, alloc)) {
-            defer alloc.free(san);
+            defer unsafe { alloc.free(san); }
             JS_FreeValue(ctx, js_s);
             js_s = iiJsNewStringSlice(ctx, san);
         }
@@ -7359,7 +7347,7 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
         if (check_srcdoc) {
             if (loading_s := iiGetAttrSlice(ctx, this_val, "loading", alloc)) {
                 const is_lazy = std.ascii.eqlIgnoreCase(loading_s, "lazy");
-                alloc.free(loading_s);
+                unsafe { alloc.free(loading_s); }
                 if (is_lazy) {
                     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lazyDeferred", jsBool(true)); }
                     let lazy_base = jsUndefined();
@@ -7388,7 +7376,7 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
                     if (dbu_s.len > 0 && !std.mem.eql(u8, dbu_s, "about:blank")) {
                         base_v = JS_DupValue(ctx, dbu_b);
                     }
-                    alloc.free(dbu_s);
+                    unsafe { alloc.free(dbu_s); }
                 }
             }
             JS_FreeValue(ctx, dbu_b);
@@ -7552,7 +7540,7 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
     if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     if (ls := iiGetAttrSlice(ctx, this_val, "loading", alloc)) {
-        defer alloc.free(ls);
+        defer unsafe { alloc.free(ls); }
         if (std.ascii.eqlIgnoreCase(ls, "lazy")) return jsNewString(ctx, "lazy");
     }
     return jsNewString(ctx, "eager");
@@ -7563,7 +7551,7 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
-    defer alloc.free(s);
+    defer unsafe { alloc.free(s); }
     const js_s = iiJsNewStringSlice(ctx, s);
     defer JS_FreeValue(ctx, js_s);
     iiSetAttribute(ctx, this_val, "loading", js_s);
@@ -7648,7 +7636,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const raw = iiGetAttrSlice(ctx, this_val, "referrerpolicy", alloc) orelse return jsNewString(ctx, "");
-    defer alloc.free(raw);
+    defer unsafe { alloc.free(raw); }
     const trimmed = std.mem.trim(u8, raw, " \t\r\n");
     const valid: [8][]const u8 = [
         "no-referrer",
@@ -7949,7 +7937,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const existing_holder = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_ii_realm_state") };
     if (!iiIsObjectOrFunction(existing_holder)) {
         JS_FreeValue(ctx, existing_holder);
-        let st = std.heap.c_allocator.create(ImageIframeRealmState) catch return;
+        let st = unsafe { std.heap.c_allocator.create(ImageIframeRealmState) } catch return;
         const wm_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "WeakMap") };
         let empty_args: [1]JSValue = [jsUndefined()];
         const wm = if (JS_IsFunction(ctx, wm_ctor))

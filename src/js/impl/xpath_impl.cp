@@ -2,6 +2,8 @@
 // Native CP implementation for DOM XPath 1.0 Engine:
 // XPathResult, XPathExpression, XPathEvaluator
 
+import { ManagedVec, OwnedBytes, ManagedAutoMap, ManagedStringMap } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -112,7 +114,7 @@ fn jsToAllocSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]u
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, slice) catch null;
+    return unsafe { alloc.dupe(u8, slice) } catch null;
 }
 
 fn jsToSliceDefault(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []const u8 {
@@ -125,8 +127,8 @@ fn jsToSliceDefault(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []
         return "";
     }
     defer JS_FreeCString(ctx, ptr);
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
-    * = buf.appendSlice(alloc, unsafe { ptr.?[0..len] }) catch return "";
+    let buf = OwnedBytes.init(alloc);
+    * = buf.appendSlice(unsafe { ptr.?[0..len] }) catch return "";
     return buf.items;
 }
 
@@ -316,7 +318,7 @@ fn isAsciiDigit(c: u8): bool {
 }
 
 fn asciiLowercase(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let buf = alloc.alloc(u8, s.len) catch return s;
+    let buf = unsafe { alloc.alloc(u8, s.len) } catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
@@ -428,7 +430,7 @@ fn readNcName(src: []const u8, pos: *usize): ([]const u8)? {
 }
 
 fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
-    let toks: std.ArrayListUnmanaged(Token) = .empty;
+    let toks = ManagedVec<Token>.init(alloc);
     let i: usize = 0;
     const n = src.len;
 
@@ -442,7 +444,7 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
             let end = i + 1;
             while (end < n && src[end] != c) : (end += 1) {}
             if (end >= n) return null;
-            * = toks.append(alloc, Token{ kind: .tok_str, val: src[i + 1 .. end] }) catch return null;
+            * = toks.push(Token{ kind: .tok_str, val: src[i + 1 .. end] }) catch return null;
             i = end + 1;
             continue;
         }
@@ -458,37 +460,37 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
                     while (i < n && isAsciiDigit(src[i])) : (i += 1) {}
                 }
             }
-            * = toks.append(alloc, Token{ kind: .tok_num, val: src[start..i] }) catch return null;
+            * = toks.push(Token{ kind: .tok_num, val: src[start..i] }) catch return null;
             continue;
         }
         if (i + 1 < n) {
             const two = src[i .. i + 2];
             if (std.mem.eql(u8, two, "..") || std.mem.eql(u8, two, "::")) {
-                * = toks.append(alloc, Token{ kind: .tok_punct, val: two }) catch return null;
+                * = toks.push(Token{ kind: .tok_punct, val: two }) catch return null;
                 i += 2;
                 continue;
             }
             if (std.mem.eql(u8, two, "//") || std.mem.eql(u8, two, "!=") ||
                 std.mem.eql(u8, two, "<=") || std.mem.eql(u8, two, ">="))
             {
-                * = toks.append(alloc, Token{ kind: .tok_op, val: two }) catch return null;
+                * = toks.push(Token{ kind: .tok_op, val: two }) catch return null;
                 i += 2;
                 continue;
             }
         }
         if (c == '(' || c == ')' || c == '.' || c == '[' || c == ']' || c == '@' || c == ',') {
-            * = toks.append(alloc, Token{ kind: .tok_punct, val: src[i .. i + 1] }) catch return null;
+            * = toks.push(Token{ kind: .tok_punct, val: src[i .. i + 1] }) catch return null;
             i += 1;
             continue;
         }
         if (c == '/' || c == '|' || c == '+' || c == '-' || c == '=' || c == '<' || c == '>') {
-            * = toks.append(alloc, Token{ kind: .tok_op, val: src[i .. i + 1] }) catch return null;
+            * = toks.push(Token{ kind: .tok_op, val: src[i .. i + 1] }) catch return null;
             i += 1;
             continue;
         }
         if (c == '*') {
             const k: TokenKind = if (operatorMayFollow(toks.items)) .tok_op else .tok_name;
-            * = toks.append(alloc, Token{ kind: k, val: "*" }) catch return null;
+            * = toks.push(Token{ kind: k, val: "*" }) catch return null;
             i += 1;
             continue;
         }
@@ -499,9 +501,9 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
                 const start_pos = i - n1.len;
                 i += 1;
                 * = readNcName(src, &i) orelse return null;
-                * = toks.append(alloc, Token{ kind: .tok_var, val: src[start_pos..i] }) catch return null;
+                * = toks.push(Token{ kind: .tok_var, val: src[start_pos..i] }) catch return null;
             } else {
-                * = toks.append(alloc, Token{ kind: .tok_var, val: n1 }) catch return null;
+                * = toks.push(Token{ kind: .tok_var, val: n1 }) catch return null;
             }
             continue;
         }
@@ -510,7 +512,7 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
         const first_nc = readNcName(src, &i) orelse return null;
         if (operatorMayFollow(toks.items)) {
             if (!isOperatorName(first_nc)) return null;
-            * = toks.append(alloc, Token{ kind: .tok_op, val: first_nc }) catch return null;
+            * = toks.push(Token{ kind: .tok_op, val: first_nc }) catch return null;
             continue;
         }
         let full_name = first_nc;
@@ -519,7 +521,7 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
             if (i < n && src[i] == '*') {
                 i += 1;
                 full_name = src[start_name..i];
-                * = toks.append(alloc, Token{ kind: .tok_name, val: full_name }) catch return null;
+                * = toks.push(Token{ kind: .tok_name, val: full_name }) catch return null;
                 continue;
             }
             * = readNcName(src, &i) orelse return null;
@@ -529,15 +531,15 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
         while (next_pos < n && isXPathSpace(src[next_pos])) : (next_pos += 1) {}
         if (next_pos < n && src[next_pos] == '(') {
             const k: TokenKind = if (isNodeTypeName(full_name)) .tok_type else .tok_fn;
-            * = toks.append(alloc, Token{ kind: k, val: full_name }) catch return null;
+            * = toks.push(Token{ kind: k, val: full_name }) catch return null;
         } else if (next_pos + 1 < n && src[next_pos] == ':' && src[next_pos + 1] == ':') {
             if (parseAxisName(full_name) == null) return null;
-            * = toks.append(alloc, Token{ kind: .tok_axis, val: full_name }) catch return null;
+            * = toks.push(Token{ kind: .tok_axis, val: full_name }) catch return null;
         } else {
-            * = toks.append(alloc, Token{ kind: .tok_name, val: full_name }) catch return null;
+            * = toks.push(Token{ kind: .tok_name, val: full_name }) catch return null;
         }
     }
-    * = toks.append(alloc, Token{ kind: .tok_eof, val: "" }) catch return null;
+    * = toks.push(Token{ kind: .tok_eof, val: "" }) catch return null;
     return toks.items;
 }
 
@@ -728,7 +730,7 @@ struct Parser {
     }
 
     fn newExpr(*_, e: Expr): (*Expr!)? {
-        let ptr = _.alloc.create(Expr) catch {
+        let ptr = unsafe { _.alloc.create(Expr) } catch {
             _.err_kind = .syntax_error;
             return null;
         };
@@ -921,7 +923,7 @@ struct Parser {
             e = _.newExpr(Expr{ kind: .ex_filter, left: primary, preds: preds }) orelse return null;
         }
         if (_.isToken(.tok_op, "/") || _.isToken(.tok_op, "//")) {
-            let steps: std.ArrayListUnmanaged(Step) = .empty;
+            let steps = ManagedVec<Step>.init(_.alloc);
             if (!_.relativePath(&steps, true)) return null;
             e = _.newExpr(Expr{ kind: .ex_path, path_start: .ps_expr, left: e, steps: steps.items }) orelse return null;
         }
@@ -955,17 +957,17 @@ struct Parser {
                 return null;
             };
             * = _.expect(.tok_punct, "(") orelse return null;
-            let args: std.ArrayListUnmanaged(*Expr!) = .empty;
+            let args = ManagedVec<*Expr!>.init(_.alloc);
             if (!_.isToken(.tok_punct, ")")) {
                 const a0 = _.orExpr() orelse return null;
-                * = args.append(_.alloc, a0) catch {
+                * = args.push(a0) catch {
                     _.err_kind = .syntax_error;
                     return null;
                 };
                 while (_.isToken(.tok_punct, ",")) {
                     * = _.next();
                     const ai = _.orExpr() orelse return null;
-                    * = args.append(_.alloc, ai) catch {
+                    * = args.push(ai) catch {
                         _.err_kind = .syntax_error;
                         return null;
                     };
@@ -983,12 +985,12 @@ struct Parser {
     }
 
     fn predicates(*_): ([]*Expr!)? {
-        let preds: std.ArrayListUnmanaged(*Expr!) = .empty;
+        let preds = ManagedVec<*Expr!>.init(_.alloc);
         while (_.isToken(.tok_punct, "[")) {
             * = _.next();
             const pe = _.orExpr() orelse return null;
             * = _.expect(.tok_punct, "]") orelse return null;
-            * = preds.append(_.alloc, pe) catch {
+            * = preds.push(pe) catch {
                 _.err_kind = .syntax_error;
                 return null;
             };
@@ -1006,7 +1008,7 @@ struct Parser {
     }
 
     fn locationPath(*_): (*Expr!)? {
-        let steps: std.ArrayListUnmanaged(Step) = .empty;
+        let steps = ManagedVec<Step>.init(_.alloc);
         if (_.isToken(.tok_op, "/")) {
             * = _.next();
             if (_.startsStep()) {
@@ -1022,19 +1024,19 @@ struct Parser {
         return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_context, steps: steps.items });
     }
 
-    fn relativePath(*_, steps: *std.ArrayListUnmanaged(Step), leading_sep: bool): bool {
+    fn relativePath(*_, steps: *ManagedVec<Step>, leading_sep: bool): bool {
         if (leading_sep) {
             if (!_.separator(steps)) return false;
         }
         const s0 = _.step() orelse return false;
-        * = steps.append(_.alloc, s0) catch {
+        * = steps.push(s0) catch {
             _.err_kind = .syntax_error;
             return false;
         };
         while (_.isToken(.tok_op, "/") || _.isToken(.tok_op, "//")) {
             if (!_.separator(steps)) return false;
             const si = _.step() orelse return false;
-            * = steps.append(_.alloc, si) catch {
+            * = steps.push(si) catch {
                 _.err_kind = .syntax_error;
                 return false;
             };
@@ -1042,10 +1044,10 @@ struct Parser {
         return true;
     }
 
-    fn separator(*_, steps: *std.ArrayListUnmanaged(Step)): bool {
+    fn separator(*_, steps: *ManagedVec<Step>): bool {
         const sep = _.next();
         if (std.mem.eql(u8, sep.val, "//")) {
-            * = steps.append(_.alloc, Step{
+            * = steps.push(Step{
                 axis: .ax_descendant_or_self,
                 node_test: NodeTest{ kind: .nt_node },
                 preds: [],
@@ -1124,8 +1126,8 @@ struct EvalContext {
     ctx: *JSContext,
     alloc: std.mem.Allocator,
     root: JSValue,
-    tracked: std.ArrayListUnmanaged(JSValue) = .empty,
-    order_map: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    tracked: ManagedVec<JSValue>,
+    order_map: ManagedAutoMap<u64, usize>,
     order_built: bool = false,
     eval_err: bool = false,
     eval_err_type: u8 = 0, // 0=none, 1=TypeError, 2=SyntaxError
@@ -1133,7 +1135,7 @@ struct EvalContext {
 
     fn track(*_, v: JSValue) {
         if (jsIsObj(v)) {
-            * = _.tracked.append(_.alloc, v) catch {};
+            * = _.tracked.push(v) catch {};
         } else {
             JS_FreeValue(_.ctx, v);
         }
@@ -1143,8 +1145,8 @@ struct EvalContext {
         for (v of _.tracked.items) {
             JS_FreeValue(_.ctx, v);
         }
-        _.tracked.deinit(_.alloc);
-        _.order_map.deinit(_.alloc);
+        _.tracked.deinit();
+        _.order_map.deinit();
     }
 
     fn getPropObj(*_, obj: JSValue, name: [*c]const u8): JSValue {
@@ -1171,8 +1173,8 @@ struct EvalContext {
             JS_FreeValue(_.ctx, raw_val);
             return "";
         }
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
-        * = buf.appendSlice(_.alloc, unsafe { ptr.?[0..len] }) catch {};
+        let buf = OwnedBytes.init(_.alloc);
+        * = buf.appendSlice(unsafe { ptr.?[0..len] }) catch {};
         JS_FreeCString(_.ctx, ptr);
         JS_FreeValue(_.ctx, raw_val);
         return buf.items;
@@ -1258,25 +1260,25 @@ struct EvalContext {
         return c;
     }
 
-    fn descendants(*_, n: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    fn descendants(*_, n: JSValue, out: *ManagedVec<JSValue>) {
         let c = _.firstChild(n);
         while (jsIsObj(c)) {
-            * = out.append(_.alloc, c) catch {};
+            * = out.push(c) catch {};
             _.descendants(c, out);
             c = _.nextSibling(c);
         }
     }
 
-    fn descendantsReversed(*_, n: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    fn descendantsReversed(*_, n: JSValue, out: *ManagedVec<JSValue>) {
         let c = _.lastChild(n);
         while (jsIsObj(c)) {
             _.descendantsReversed(c, out);
-            * = out.append(_.alloc, c) catch {};
+            * = out.push(c) catch {};
             c = _.previousSibling(c);
         }
     }
 
-    fn attributesOf(*_, n: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    fn attributesOf(*_, n: JSValue, out: *ManagedVec<JSValue>) {
         if (getNodeType(_.ctx, n) != 1) return;
         const list = _.getPropObj(n, "attributes");
         if (!jsIsObj(list)) return;
@@ -1305,45 +1307,45 @@ struct EvalContext {
             if (aname := _.getPropStr(a, "name")) {
                 if (std.mem.eql(u8, aname, "xmlns") || std.mem.startsWith(u8, aname, "xmlns:")) continue;
             }
-            * = out.append(_.alloc, a) catch {};
+            * = out.push(a) catch {};
         }
     }
 
     fn axisNodes(*_, ax: Axis, n: JSValue): []JSValue {
-        let out: std.ArrayListUnmanaged(JSValue) = .empty;
+        let out = ManagedVec<JSValue>.init(_.alloc);
         if (ax == .ax_self) {
-            * = out.append(_.alloc, n) catch {};
+            * = out.push(n) catch {};
         } else if (ax == .ax_child) {
             let c = _.firstChild(n);
             while (jsIsObj(c)) {
-                * = out.append(_.alloc, c) catch {};
+                * = out.push(c) catch {};
                 c = _.nextSibling(c);
             }
         } else if (ax == .ax_descendant) {
             _.descendants(n, &out);
         } else if (ax == .ax_descendant_or_self) {
-            * = out.append(_.alloc, n) catch {};
+            * = out.push(n) catch {};
             _.descendants(n, &out);
         } else if (ax == .ax_parent) {
             const p = _.parentOf(n);
-            if (jsIsObj(p)) * = out.append(_.alloc, p) catch {};
+            if (jsIsObj(p)) * = out.push(p) catch {};
         } else if (ax == .ax_ancestor || ax == .ax_ancestor_or_self) {
-            if (ax == .ax_ancestor_or_self) * = out.append(_.alloc, n) catch {};
+            if (ax == .ax_ancestor_or_self) * = out.push(n) catch {};
             let p = _.parentOf(n);
             while (jsIsObj(p)) {
-                * = out.append(_.alloc, p) catch {};
+                * = out.push(p) catch {};
                 p = _.parentOf(p);
             }
         } else if (ax == .ax_following_sibling) {
             let s = _.nextSibling(n);
             while (jsIsObj(s)) {
-                * = out.append(_.alloc, s) catch {};
+                * = out.push(s) catch {};
                 s = _.nextSibling(s);
             }
         } else if (ax == .ax_preceding_sibling) {
             let s = _.previousSibling(n);
             while (jsIsObj(s)) {
-                * = out.append(_.alloc, s) catch {};
+                * = out.push(s) catch {};
                 s = _.previousSibling(s);
             }
         } else if (ax == .ax_following) {
@@ -1356,7 +1358,7 @@ struct EvalContext {
             while (jsIsObj(a)) {
                 let s = _.nextSibling(a);
                 while (jsIsObj(s)) {
-                    * = out.append(_.alloc, s) catch {};
+                    * = out.push(s) catch {};
                     _.descendants(s, &out);
                     s = _.nextSibling(s);
                 }
@@ -1368,7 +1370,7 @@ struct EvalContext {
                 let s = _.previousSibling(a);
                 while (jsIsObj(s)) {
                     _.descendantsReversed(s, &out);
-                    * = out.append(_.alloc, s) catch {};
+                    * = out.push(s) catch {};
                     s = _.previousSibling(s);
                 }
                 a = _.parentOf(a);
@@ -1397,13 +1399,13 @@ struct EvalContext {
     }
 
     fn visitOrder(*_, n: JSValue, k: *usize) {
-        * = _.order_map.put(_.alloc, n.u.uint64, k.*) catch {};
+        * = _.order_map.put(n.u.uint64, k.*) catch {};
         k.* += 1;
         if (getNodeType(_.ctx, n) == 1) {
-            let attrs: std.ArrayListUnmanaged(JSValue) = .empty;
+            let attrs = ManagedVec<JSValue>.init(_.alloc);
             _.attributesOf(n, &attrs);
             for (a of attrs.items) {
-                * = _.order_map.put(_.alloc, a.u.uint64, k.*) catch {};
+                * = _.order_map.put(a.u.uint64, k.*) catch {};
                 k.* += 1;
             }
         }
@@ -1424,12 +1426,12 @@ struct EvalContext {
     }
 
     fn sortNodes(*_, nodes: []const JSValue): []JSValue {
-        let seen = std.AutoHashMapUnmanaged(u64, u8).empty;
-        let unique: std.ArrayListUnmanaged(JSValue) = .empty;
+        let seen = ManagedAutoMap<u64, u8>.init(_.alloc);
+        let unique = ManagedVec<JSValue>.init(_.alloc);
         for (n of nodes) {
             if (!seen.contains(n.u.uint64)) {
-                * = seen.put(_.alloc, n.u.uint64, 1) catch {};
-                * = unique.append(_.alloc, n) catch {};
+                * = seen.put(n.u.uint64, 1) catch {};
+                * = unique.push(n) catch {};
             }
         }
         if (unique.items.len < 2) return unique.items;
@@ -1555,13 +1557,13 @@ struct EvalContext {
             return _.getPropStr(n, "textContent") orelse "";
         }
         if (t == 9) {
-            let buf: std.ArrayListUnmanaged(u8) = .empty;
+            let buf = OwnedBytes.init(_.alloc);
             let c = _.firstChild(n);
             while (jsIsObj(c)) {
                 const ct = getNodeType(_.ctx, c);
                 if (ct == 1 || ct == 3 || ct == 4) {
                     if (tc := _.getPropStr(c, "textContent")) {
-                        * = buf.appendSlice(_.alloc, tc) catch {};
+                        * = buf.appendSlice(tc) catch {};
                     }
                 }
                 c = _.nextSibling(c);
@@ -1651,7 +1653,7 @@ fn numberToString(ev: *EvalContext, x: f64): []const u8 {
     const exp_val = std.fmt.parseInt(i32, exp_str, 10) catch return s;
     const neg = mant.len > 0 && mant[0] == '-';
     const mant_unsigned = if (neg) mant[1..] else mant;
-    let digits: std.ArrayListUnmanaged(u8) = .empty;
+    let digits = OwnedBytes.init(ev.alloc);
     let int_len: i32 = 0;
     let seen_dot = false;
     for (ch of mant_unsigned) {
@@ -1659,26 +1661,26 @@ fn numberToString(ev: *EvalContext, x: f64): []const u8 {
             seen_dot = true;
         } else {
             if (!seen_dot) int_len += 1;
-            * = digits.append(ev.alloc, ch) catch {};
+            * = digits.appendByte(ch) catch {};
         }
     }
     const exp = exp_val + int_len;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    if (neg) * = out.append(ev.alloc, '-') catch {};
+    let out = OwnedBytes.init(ev.alloc);
+    if (neg) * = out.appendByte('-') catch {};
     if (exp <= 0) {
-        * = out.appendSlice(ev.alloc, "0.") catch {};
+        * = out.appendSlice("0.") catch {};
         let z: i32 = 0;
-        while (z < -exp) : (z += 1) * = out.append(ev.alloc, '0') catch {};
-        * = out.appendSlice(ev.alloc, digits.items) catch {};
+        while (z < -exp) : (z += 1) * = out.appendByte('0') catch {};
+        * = out.appendSlice(digits.items) catch {};
     } else if (@as(usize, @intCast(exp)) >= digits.items.len) {
-        * = out.appendSlice(ev.alloc, digits.items) catch {};
+        * = out.appendSlice(digits.items) catch {};
         let z: usize = @as(usize, @intCast(exp)) - digits.items.len;
-        while (z > 0) : (z -= 1) * = out.append(ev.alloc, '0') catch {};
+        while (z > 0) : (z -= 1) * = out.appendByte('0') catch {};
     } else {
         const split_at: usize = @intCast(exp);
-        * = out.appendSlice(ev.alloc, digits.items[0..split_at]) catch {};
-        * = out.append(ev.alloc, '.') catch {};
-        * = out.appendSlice(ev.alloc, digits.items[split_at..]) catch {};
+        * = out.appendSlice(digits.items[0..split_at]) catch {};
+        * = out.appendByte('.') catch {};
+        * = out.appendSlice(digits.items[split_at..]) catch {};
     }
     return out.items;
 }
@@ -1736,7 +1738,7 @@ fn compareAtoms(ev: *EvalContext, op: OpKind, a: XVal, b: XVal): bool {
 
 fn compareXVal(ev: *EvalContext, op: OpKind, a: XVal, b: XVal): bool {
     if (a.kind == .xv_nodeset && b.kind == .xv_nodeset) {
-        let bs = ev.alloc.alloc([]const u8, b.nodes.len) catch return false;
+        let bs = unsafe { ev.alloc.alloc([]const u8, b.nodes.len) } catch return false;
         let i: usize = 0;
         while (i < b.nodes.len) : (i += 1) {
             bs[i] = ev.stringValue(b.nodes[i]);
@@ -1787,7 +1789,7 @@ fn filterByPredicates(ev: *EvalContext, nodes: []JSValue, preds: []const *Expr!)
     for (pred of preds) {
         if (ev.eval_err) return [];
         const size = cur.len;
-        let next_list: std.ArrayListUnmanaged(JSValue) = .empty;
+        let next_list = ManagedVec<JSValue>.init(ev.alloc);
         let i: usize = 0;
         while (i < size) : (i += 1) {
             const v = evalExpr(ev, pred, cur[i], i + 1, size);
@@ -1797,7 +1799,7 @@ fn filterByPredicates(ev: *EvalContext, nodes: []JSValue, preds: []const *Expr!)
             else
                 toBoolean(v);
             if (keep) {
-                * = next_list.append(ev.alloc, cur[i]) catch {};
+                * = next_list.push(cur[i]) catch {};
             }
         }
         cur = next_list.items;
@@ -1806,19 +1808,19 @@ fn filterByPredicates(ev: *EvalContext, nodes: []JSValue, preds: []const *Expr!)
 }
 
 fn applyStep(ev: *EvalContext, step: Step, contexts: []const JSValue): []JSValue {
-    let out: std.ArrayListUnmanaged(JSValue) = .empty;
+    let out = ManagedVec<JSValue>.init(ev.alloc);
     for (n of contexts) {
         const raw = ev.axisNodes(step.axis, n);
-        let picked: std.ArrayListUnmanaged(JSValue) = .empty;
+        let picked = ManagedVec<JSValue>.init(ev.alloc);
         for (m of raw) {
             if (ev.matches(step.node_test, step.axis, m)) {
-                * = picked.append(ev.alloc, m) catch {};
+                * = picked.push(m) catch {};
             }
         }
         const filtered = filterByPredicates(ev, picked.items, step.preds);
         if (ev.eval_err) return [];
         for (fn_node of filtered) {
-            * = out.append(ev.alloc, fn_node) catch {};
+            * = out.push(fn_node) catch {};
         }
     }
     if (contexts.len == 1) {
@@ -1865,19 +1867,19 @@ fn qualifiedNameOf(ev: *EvalContext, n: JSValue): []const u8 {
     return "";
 }
 
-fn splitIdTokens(ev: *EvalContext, s: []const u8, wanted: *std.StringHashMapUnmanaged(u8)) {
+fn splitIdTokens(ev: *EvalContext, s: []const u8, wanted: *ManagedStringMap<u8>) {
     let i: usize = 0;
     while (i < s.len) {
         while (i < s.len && isXPathSpace(s[i])) : (i += 1) {}
         const start = i;
         while (i < s.len && !isXPathSpace(s[i])) : (i += 1) {}
         if (i > start) {
-            * = wanted.put(ev.alloc, s[start..i], 1) catch {};
+            * = wanted.put(s[start..i], 1) catch {};
         }
     }
 }
 
-fn walkIdLookup(ev: *EvalContext, n: JSValue, wanted: *std.StringHashMapUnmanaged(u8), found: *std.ArrayListUnmanaged(JSValue)) {
+fn walkIdLookup(ev: *EvalContext, n: JSValue, wanted: *ManagedStringMap<u8>, found: *ManagedVec<JSValue>) {
     if (wanted.count() == 0) return;
     if (getNodeType(ev.ctx, n) == 1) {
         let id_val = jsNull();
@@ -1895,7 +1897,7 @@ fn walkIdLookup(ev: *EvalContext, n: JSValue, wanted: *std.StringHashMapUnmanage
         if (!jsIsNull(id_val) && !jsIsUndefined(id_val)) {
             const id_str = jsToSliceDefault(ev.ctx, ev.alloc, id_val);
             if (wanted.contains(id_str)) {
-                * = found.append(ev.alloc, n) catch {};
+                * = found.push(n) catch {};
                 * = wanted.remove(id_str);
             }
         }
@@ -1908,40 +1910,40 @@ fn walkIdLookup(ev: *EvalContext, n: JSValue, wanted: *std.StringHashMapUnmanage
 }
 
 fn decodeCodepoints(alloc: std.mem.Allocator, s: []const u8): []i32 {
-    let cps: std.ArrayListUnmanaged(i32) = .empty;
+    let cps = ManagedVec<i32>.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         let blen: usize = 0;
         const cp = decodeUtf8At(s, i, &blen);
-        * = cps.append(alloc, if (cp >= 0) cp else @as(i32, s[i])) catch {};
+        * = cps.push(if (cp >= 0) cp else @as(i32, s[i])) catch {};
         i += if (blen > 0) blen else 1;
     }
     return cps.items;
 }
 
-fn encodeCodepoint(alloc: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), cp: i32) {
+fn encodeCodepoint(alloc: std.mem.Allocator, buf: *OwnedBytes, cp: i32) {
     if (cp < 0x80) {
-        * = buf.append(alloc, @intCast(cp)) catch {};
+        * = buf.appendByte(@intCast(cp)) catch {};
     } else if (cp < 0x800) {
-        * = buf.append(alloc, @intCast(0xC0 | (cp >> 6))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | (cp & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0xC0 | (cp >> 6))) catch {};
+        * = buf.appendByte(@intCast(0x80 | (cp & 0x3F))) catch {};
     } else if (cp < 0x10000) {
-        * = buf.append(alloc, @intCast(0xE0 | (cp >> 12))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | ((cp >> 6) & 0x3F))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | (cp & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0xE0 | (cp >> 12))) catch {};
+        * = buf.appendByte(@intCast(0x80 | ((cp >> 6) & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0x80 | (cp & 0x3F))) catch {};
     } else {
-        * = buf.append(alloc, @intCast(0xF0 | (cp >> 18))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | ((cp >> 12) & 0x3F))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | ((cp >> 6) & 0x3F))) catch {};
-        * = buf.append(alloc, @intCast(0x80 | (cp & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0xF0 | (cp >> 18))) catch {};
+        * = buf.appendByte(@intCast(0x80 | ((cp >> 12) & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0x80 | ((cp >> 6) & 0x3F))) catch {};
+        * = buf.appendByte(@intCast(0x80 | (cp & 0x3F))) catch {};
     }
 }
 
-fn evalArgToBuf(ev: *EvalContext, expr: *const Expr, node: JSValue, pos: usize, size: usize, out_buf: *std.ArrayListUnmanaged(u8)): bool {
+fn evalArgToBuf(ev: *EvalContext, expr: *const Expr, node: JSValue, pos: usize, size: usize, out_buf: *OwnedBytes): bool {
     const v = evalExpr(ev, expr, node, pos, size);
     if (ev.eval_err) return false;
     const s = toStringValue(ev, v);
-    * = out_buf.appendSlice(std.heap.c_allocator, s) catch {};
+    * = out_buf.appendSlice(s) catch {};
     return true;
 }
 
@@ -1960,7 +1962,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
     if (fn_id == .fn_id) {
         const v = evalExpr(ev, args[0], node, pos, size);
         if (ev.eval_err) return xvalNodes([]);
-        let wanted = std.StringHashMapUnmanaged(u8).empty;
+        let wanted = ManagedStringMap<u8>.init(ev.alloc);
         if (v.kind == .xv_nodeset) {
             for (nd of v.nodes) {
                 splitIdTokens(ev, ev.stringValue(nd), &wanted);
@@ -1968,7 +1970,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
         } else {
             splitIdTokens(ev, toStringValue(ev, v), &wanted);
         }
-        let found: std.ArrayListUnmanaged(JSValue) = .empty;
+        let found = ManagedVec<JSValue>.init(ev.alloc);
         if (wanted.count() > 0) {
             walkIdLookup(ev, ev.root, &wanted, &found);
         }
@@ -1998,59 +2000,59 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
         return xvalStr(toStringValue(ev, v));
     }
     if (fn_id == .fn_concat) {
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(ev.alloc);
         for (a of args) {
             const v = evalExpr(ev, a, node, pos, size);
             if (ev.eval_err) return xvalStr("");
-            * = buf.appendSlice(ev.alloc, toStringValue(ev, v)) catch {};
+            * = buf.appendSlice(toStringValue(ev, v)) catch {};
         }
         return xvalStr(buf.items);
     }
     if (fn_id == .fn_starts_with) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalBool(false);
-        let b1: std.ArrayListUnmanaged(u8) = .empty;
-        defer b1.deinit(std.heap.c_allocator);
+        let b1 = OwnedBytes.init(ev.alloc);
+        defer b1.deinit();
         if (!evalArgToBuf(ev, args[1], node, pos, size, &b1)) return xvalBool(false);
         return xvalBool(std.mem.startsWith(u8, b0.items, b1.items));
     }
     if (fn_id == .fn_contains) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalBool(false);
-        let b1: std.ArrayListUnmanaged(u8) = .empty;
-        defer b1.deinit(std.heap.c_allocator);
+        let b1 = OwnedBytes.init(ev.alloc);
+        defer b1.deinit();
         if (!evalArgToBuf(ev, args[1], node, pos, size, &b1)) return xvalBool(false);
         return xvalBool(std.mem.indexOf(u8, b0.items, b1.items) != null);
     }
     if (fn_id == .fn_substring_before) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalStr("");
-        let b1: std.ArrayListUnmanaged(u8) = .empty;
-        defer b1.deinit(std.heap.c_allocator);
+        let b1 = OwnedBytes.init(ev.alloc);
+        defer b1.deinit();
         if (!evalArgToBuf(ev, args[1], node, pos, size, &b1)) return xvalStr("");
         if (idx := std.mem.indexOf(u8, b0.items, b1.items)) {
-            return xvalStr(ev.alloc.dupe(u8, b0.items[0..idx]) catch "");
+            return xvalStr(unsafe { ev.alloc.dupe(u8, b0.items[0..idx]) } catch "");
         }
         return xvalStr("");
     }
     if (fn_id == .fn_substring_after) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalStr("");
-        let b1: std.ArrayListUnmanaged(u8) = .empty;
-        defer b1.deinit(std.heap.c_allocator);
+        let b1 = OwnedBytes.init(ev.alloc);
+        defer b1.deinit();
         if (!evalArgToBuf(ev, args[1], node, pos, size, &b1)) return xvalStr("");
         if (idx := std.mem.indexOf(u8, b0.items, b1.items)) {
-            return xvalStr(ev.alloc.dupe(u8, b0.items[idx + b1.items.len ..]) catch "");
+            return xvalStr(unsafe { ev.alloc.dupe(u8, b0.items[idx + b1.items.len ..]) } catch "");
         }
         return xvalStr("");
     }
     if (fn_id == .fn_substring) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalStr("");
         const start = xpathRound(toNumber(ev, evalExpr(ev, args[1], node, pos, size)));
         if (ev.eval_err) return xvalStr("");
@@ -2060,7 +2062,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
             if (ev.eval_err) return xvalStr("");
         }
         const cps = decodeCodepoints(ev.alloc, b0.items);
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(ev.alloc);
         let idx: usize = 0;
         while (idx < cps.len) : (idx += 1) {
             const p1: f64 = @floatFromInt(idx + 1);
@@ -2085,38 +2087,38 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
         else
             ev.stringValue(node);
         if (ev.eval_err) return xvalStr("");
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(ev.alloc);
         let in_space = true;
         for (ch of s) {
             if (isXPathSpace(ch)) {
                 if (!in_space) {
-                    * = buf.append(ev.alloc, ' ') catch {};
+                    * = buf.appendByte(' ') catch {};
                     in_space = true;
                 }
             } else {
-                * = buf.append(ev.alloc, ch) catch {};
+                * = buf.appendByte(ch) catch {};
                 in_space = false;
             }
         }
         if (buf.items.len > 0 && buf.items[buf.items.len - 1] == ' ') {
-            * = buf.pop();
+            buf.truncate(buf.items.len - 1);
         }
         return xvalStr(buf.items);
     }
     if (fn_id == .fn_translate) {
-        let b0: std.ArrayListUnmanaged(u8) = .empty;
-        defer b0.deinit(std.heap.c_allocator);
+        let b0 = OwnedBytes.init(ev.alloc);
+        defer b0.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &b0)) return xvalStr("");
-        let b1: std.ArrayListUnmanaged(u8) = .empty;
-        defer b1.deinit(std.heap.c_allocator);
+        let b1 = OwnedBytes.init(ev.alloc);
+        defer b1.deinit();
         if (!evalArgToBuf(ev, args[1], node, pos, size, &b1)) return xvalStr("");
-        let b2: std.ArrayListUnmanaged(u8) = .empty;
-        defer b2.deinit(std.heap.c_allocator);
+        let b2 = OwnedBytes.init(ev.alloc);
+        defer b2.deinit();
         if (!evalArgToBuf(ev, args[2], node, pos, size, &b2)) return xvalStr("");
         const src_cps = decodeCodepoints(ev.alloc, b0.items);
         const from_cps = decodeCodepoints(ev.alloc, b1.items);
         const to_cps = decodeCodepoints(ev.alloc, b2.items);
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(ev.alloc);
         for (ch of src_cps) {
             let found_idx: usize? = null;
             let j: usize = 0;
@@ -2147,15 +2149,15 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
         return xvalBool(!toBoolean(v));
     }
     if (fn_id == .fn_lang) {
-        let want_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer want_buf.deinit(std.heap.c_allocator);
+        let want_buf = OwnedBytes.init(ev.alloc);
+        defer want_buf.deinit();
         if (!evalArgToBuf(ev, args[0], node, pos, size, &want_buf)) return xvalBool(false);
         const want = asciiLowercase(ev.alloc, want_buf.items);
         let n = if (ev.isAttr(node)) ev.getPropObj(node, "ownerElement") else node;
         while (jsIsObj(n)) {
             if (getNodeType(ev.ctx, n) == 1) {
-                let lang_buf: std.ArrayListUnmanaged(u8) = .empty;
-                defer lang_buf.deinit(std.heap.c_allocator);
+                let lang_buf = OwnedBytes.init(ev.alloc);
+                defer lang_buf.deinit();
                 let has_lang = false;
                 const hans = jsGetProp(ev.ctx, n, "hasAttributeNS");
                 defer JS_FreeValue(ev.ctx, hans);
@@ -2173,7 +2175,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
                     if (has_b) {
                         const lv = jsClearException(ev.ctx, unsafe { JS_Call(ev.ctx, gans, n, 2, @ptrCast(&argv[0])) });
                         defer JS_FreeValue(ev.ctx, lv);
-                        * = lang_buf.appendSlice(std.heap.c_allocator, jsToSliceDefault(ev.ctx, ev.alloc, lv)) catch {};
+                        * = lang_buf.appendSlice(jsToSliceDefault(ev.ctx, ev.alloc, lv)) catch {};
                         has_lang = true;
                     }
                 }
@@ -2192,7 +2194,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
                         if (has_b) {
                             const lv = jsClearException(ev.ctx, unsafe { JS_Call(ev.ctx, ga, n, 1, @ptrCast(&argv[0])) });
                             defer JS_FreeValue(ev.ctx, lv);
-                            * = lang_buf.appendSlice(std.heap.c_allocator, jsToSliceDefault(ev.ctx, ev.alloc, lv)) catch {};
+                            * = lang_buf.appendSlice(jsToSliceDefault(ev.ctx, ev.alloc, lv)) catch {};
                             has_lang = true;
                         }
                     } else if (JS_IsFunction(ev.ctx, ga)) {
@@ -2204,7 +2206,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
                         if (!jsIsNull(lv) && !jsIsUndefined(lv)) {
                             const ls = jsToSliceDefault(ev.ctx, ev.alloc, lv);
                             if (ls.len > 0) {
-                                * = lang_buf.appendSlice(std.heap.c_allocator, ls) catch {};
+                                * = lang_buf.appendSlice(ls) catch {};
                                 has_lang = true;
                             }
                         }
@@ -2289,9 +2291,9 @@ fn evalExpr(ev: *EvalContext, e: *const Expr, node: JSValue, pos: usize, size: u
 
         if (e.op == .op_union) {
             if (lv.kind != .xv_nodeset || rv.kind != .xv_nodeset) return failNotNodeSet(ev);
-            let combined: std.ArrayListUnmanaged(JSValue) = .empty;
-            for (n of lv.nodes) * = combined.append(ev.alloc, n) catch {};
-            for (n of rv.nodes) * = combined.append(ev.alloc, n) catch {};
+            let combined = ManagedVec<JSValue>.init(ev.alloc);
+            for (n of lv.nodes) * = combined.push(n) catch {};
+            for (n of rv.nodes) * = combined.push(n) catch {};
             return xvalNodes(ev.sortNodes(combined.items));
         }
         if (e.op == .op_eq || e.op == .op_ne || e.op == .op_lt ||
@@ -2317,11 +2319,11 @@ fn evalExpr(ev: *EvalContext, e: *const Expr, node: JSValue, pos: usize, size: u
     if (e.kind == .ex_path) {
         let nodes: []JSValue = [];
         if (e.path_start == .ps_root) {
-            let arr = ev.alloc.alloc(JSValue, 1) catch return xvalNodes([]);
+            let arr = unsafe { ev.alloc.alloc(JSValue, 1) } catch return xvalNodes([]);
             arr[0] = ev.root;
             nodes = arr;
         } else if (e.path_start == .ps_context) {
-            let arr = ev.alloc.alloc(JSValue, 1) catch return xvalNodes([]);
+            let arr = unsafe { ev.alloc.alloc(JSValue, 1) } catch return xvalNodes([]);
             arr[0] = node;
             nodes = arr;
         } else {
@@ -2346,7 +2348,7 @@ struct XPathResultData {
     num_val: f64,
     bool_val: bool,
     str_val: []u8,
-    nodes: std.ArrayListUnmanaged(JSValue),
+    nodes: ManagedVec<JSValue>,
     seq: i64,
     cursor: usize,
 }
@@ -2362,7 +2364,7 @@ struct XPathEvaluatorData {
 
 fn freeXPathResultPayload(rt: *JSRuntime, data: *XPathResultData) {
     if (data.str_val.len > 0) {
-        std.heap.c_allocator.free(data.str_val);
+        unsafe { std.heap.c_allocator.free(data.str_val); }
         data.str_val = [];
     }
     for (n of data.nodes.items) {
@@ -2375,8 +2377,8 @@ fn freeXPathResultPayload(rt: *JSRuntime, data: *XPathResultData) {
     if (ptr := JS_GetOpaque(val, g_xpath_result_class_id)) {
         const data = unsafe { @as(*XPathResultData, @ptrCast(ptr)) };
         freeXPathResultPayload(rt, data);
-        data.nodes.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.nodes.deinit();
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -2393,14 +2395,14 @@ fn freeXPathResultPayload(rt: *JSRuntime, data: *XPathResultData) {
     if (ptr := JS_GetOpaque(val, g_xpath_expression_class_id)) {
         const data = unsafe { @as(*XPathExpressionData, @ptrCast(ptr)) };
         data.ast_arena.deinit();
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
 @c fn qjs_xev_finalizer(_: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_xpath_evaluator_class_id)) {
         const data = unsafe { @as(*XPathEvaluatorData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -2426,13 +2428,13 @@ fn checkXPathExpression(ctx: *JSContext, this_val: JSValue): (*XPathExpressionDa
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'XPathEvaluator': Please use the 'new' operator.");
     }
-    let data = std.heap.c_allocator.create(XPathEvaluatorData) catch {
+    let data = unsafe { std.heap.c_allocator.create(XPathEvaluatorData) } catch {
         return webidlThrowTypeError(ctx, "Out of memory");
     };
     data.* = XPathEvaluatorData{ dummy: 0 };
     const obj = JS_NewObjectClass(ctx, g_xpath_evaluator_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     JS_SetOpaque(obj, data);
@@ -2595,7 +2597,7 @@ fn makeResult(ctx: *JSContext, ev: *EvalContext, val: XVal, req_type: u32, reuse
         num_val = toNumber(ev, val);
     } else if (t == XPATH_STRING_TYPE) {
         const sv = toStringValue(ev, val);
-        str_slice = std.heap.c_allocator.dupe(u8, sv) catch [];
+        str_slice = unsafe { std.heap.c_allocator.dupe(u8, sv) } catch [];
     } else if (t == XPATH_BOOLEAN_TYPE) {
         bool_val = toBoolean(val);
     } else {
@@ -2616,14 +2618,14 @@ fn makeResult(ctx: *JSContext, ev: *EvalContext, val: XVal, req_type: u32, reuse
         reuse.cursor = 0;
         if (is_nodeset) {
             for (n of val.nodes) {
-                * = reuse.nodes.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+                * = reuse.nodes.push(JS_DupValue(ctx, n)) catch {};
             }
         }
         return JS_DupValue(ctx, reuse_val);
     }
 
-    let data = std.heap.c_allocator.create(XPathResultData) catch {
-        if (str_slice.len > 0) std.heap.c_allocator.free(str_slice);
+    let data = unsafe { std.heap.c_allocator.create(XPathResultData) } catch {
+        if (str_slice.len > 0) unsafe { std.heap.c_allocator.free(str_slice); }
         return webidlThrowTypeError(ctx, "Out of memory");
     };
     data.* = XPathResultData{
@@ -2631,20 +2633,20 @@ fn makeResult(ctx: *JSContext, ev: *EvalContext, val: XVal, req_type: u32, reuse
         num_val: num_val,
         bool_val: bool_val,
         str_val: str_slice,
-        nodes: .empty,
+        nodes: ManagedVec<JSValue>.init(std.heap.c_allocator),
         seq: seq,
         cursor: 0,
     };
     if (is_nodeset) {
         for (n of val.nodes) {
-            * = data.nodes.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+            * = data.nodes.push(JS_DupValue(ctx, n)) catch {};
         }
     }
     const obj = JS_NewObjectClass(ctx, g_xpath_result_class_id);
     if (jsIsException(obj)) {
         freeXPathResultPayload(JS_GetRuntime(ctx), data);
-        data.nodes.deinit(std.heap.c_allocator);
-        std.heap.c_allocator.destroy(data);
+        data.nodes.deinit();
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     JS_SetOpaque(obj, data);
@@ -2666,7 +2668,7 @@ fn compileExpression(ctx: *JSContext, expr_val: JSValue, resolver: JSValue): JSV
     defer JS_FreeCString(ctx, cstr);
     const raw_src = unsafe { cstr.?[0..len] };
 
-    let data = std.heap.c_allocator.create(XPathExpressionData) catch {
+    let data = unsafe { std.heap.c_allocator.create(XPathExpressionData) } catch {
         return webidlThrowTypeError(ctx, "Out of memory");
     };
     data.* = XPathExpressionData{
@@ -2674,15 +2676,15 @@ fn compileExpression(ctx: *JSContext, expr_val: JSValue, resolver: JSValue): JSV
         root_expr: undefined,
     };
     const alloc = data.ast_arena.allocator();
-    const src = alloc.dupe(u8, raw_src) catch {
+    const src = unsafe { alloc.dupe(u8, raw_src) } catch {
         data.ast_arena.deinit();
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return webidlThrowTypeError(ctx, "Out of memory");
     };
 
     const toks = lexXPath(alloc, src) orelse {
         data.ast_arena.deinit();
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return webidlThrowDOMException(ctx, "The expression is not a legal expression.", "SyntaxError");
     };
 
@@ -2695,7 +2697,7 @@ fn compileExpression(ctx: *JSContext, expr_val: JSValue, resolver: JSValue): JSV
     const root_expr = parser.parse() orelse {
         const ek = parser.err_kind;
         data.ast_arena.deinit();
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         if (ek == .namespace_error) {
             return webidlThrowDOMException(ctx, "The expression contains an unresolvable namespace prefix.", "NamespaceError");
         }
@@ -2706,7 +2708,7 @@ fn compileExpression(ctx: *JSContext, expr_val: JSValue, resolver: JSValue): JSV
     const obj = JS_NewObjectClass(ctx, g_xpath_expression_class_id);
     if (jsIsException(obj)) {
         data.ast_arena.deinit();
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     JS_SetOpaque(obj, data);
@@ -2732,6 +2734,8 @@ fn evaluateCompiledExpr(ctx: *JSContext, data: *XPathExpressionData, context_nod
         ctx: ctx,
         alloc: eval_arena.allocator(),
         root: jsNull(),
+        tracked: ManagedVec<JSValue>.init(eval_arena.allocator()),
+        order_map: ManagedAutoMap<u64, usize>.init(eval_arena.allocator()),
     };
     defer ev.deinit();
 

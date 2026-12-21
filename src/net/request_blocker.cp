@@ -3,6 +3,7 @@
 // High-efficiency blocking of Images, Media, Fonts, Ads and Trackers.
 
 import { siteKey } from "./public_suffix.cp";
+import { ManagedStringMap } from "cap:col";
 
 pub enum ResourceType {
     Document,
@@ -73,18 +74,28 @@ pub fn parseResourceType(value: []const u8): ResourceType {
     return ResourceType.Other;
 }
 
-pub threadlocal let g_blocker_registry: std.StringHashMapUnmanaged(*RequestBlocker) = .{};
+pub threadlocal let g_blocker_registry: ManagedStringMap<*RequestBlocker>? = null;
 
 pub fn registerRequestBlocker(allocator: std.mem.Allocator, connection_id: []const u8, blocker: *RequestBlocker) {
-    g_blocker_registry.put(allocator, connection_id, blocker) catch return;
+    if (g_blocker_registry == null) {
+        g_blocker_registry = ManagedStringMap<*RequestBlocker>.init(allocator);
+    }
+    if (*reg := g_blocker_registry) {
+        reg.put(connection_id, blocker) catch return;
+    }
 }
 
 pub fn unregisterRequestBlocker(connection_id: []const u8) {
-    * = g_blocker_registry.remove(connection_id);
+    if (*reg := g_blocker_registry) {
+        * = reg.remove(connection_id);
+    }
 }
 
 pub fn getRequestBlocker(connection_id: []const u8): (*RequestBlocker)? {
-    return g_blocker_registry.get(connection_id);
+    if (reg := g_blocker_registry) {
+        return reg.get(connection_id);
+    }
+    return null;
 }
 
 pub fn classifyRequest(

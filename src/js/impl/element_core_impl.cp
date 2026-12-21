@@ -1,6 +1,7 @@
 // src/js/impl/element_core_impl.cp
 // Native CP implementation for core Element.prototype methods and properties
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -95,7 +96,8 @@ struct ElementCoreState {
         JS_FreeValueRT(rt, s.orig_set_attribute_ns);
         JS_FreeValueRT(rt, s.orig_remove_attribute);
         JS_FreeValueRT(rt, s.orig_has_attribute);
-        std.heap.c_allocator.destroy(s);
+        // QuickJS opaque ElementCoreState is heap-allocated and released in GC finalizer
+        unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
 
@@ -151,20 +153,21 @@ fn clearPendingException(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
-fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): OwnedBytes? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return OwnedBytes.fromSlice(alloc, s) catch null;
 }
 
-fn asciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+fn asciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): OwnedBytes? {
+    let out = OwnedBytes.fromSlice(alloc, s) catch return null;
+    let ms = out.asMutSlice();
     let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        out[i] = std.ascii.toLower(s[i]);
+    while (i < ms.len) : (i += 1) {
+        ms[i] = std.ascii.toLower(ms[i]);
     }
     return out;
 }
@@ -489,14 +492,14 @@ fn isHtmlDocumentJs(ctx: *JSContext, el: JSValue): bool {
     if (od.tag == JS_TAG_OBJECT) {
         const ct = JS_GetPropertyStr(ctx, od, "contentType");
         defer JS_FreeValue(ctx, ct);
-        if (ct_s := jsValToAllocSlice(ctx, ct, alloc)) {
-            defer alloc.free(ct_s);
+        if (ct_s_ob := jsValToAllocSlice(ctx, ct, alloc)) {
+            const ct_s = ct_s_ob.asSlice();
             return std.mem.eql(u8, ct_s, "text/html");
         }
         const ct2 = JS_GetPropertyStr(ctx, od, "_contentType");
         defer JS_FreeValue(ctx, ct2);
-        if (ct2_s := jsValToAllocSlice(ctx, ct2, alloc)) {
-            defer alloc.free(ct2_s);
+        if (ct2_s_ob := jsValToAllocSlice(ctx, ct2, alloc)) {
+            const ct2_s = ct2_s_ob.asSlice();
             return std.mem.eql(u8, ct2_s, "text/html");
         }
     }
@@ -506,14 +509,15 @@ fn isHtmlDocumentJs(ctx: *JSContext, el: JSValue): bool {
 fn lookupXmlnsAttrUpwards(ctx: *JSContext, el: JSValue, prefix: JSValue): JSValue {
     if (prefix.tag != JS_TAG_STRING) return jsNull();
     const alloc = std.heap.c_allocator;
-    const pfx_s = jsValToAllocSlice(ctx, prefix, alloc) orelse return jsNull();
-    defer alloc.free(pfx_s);
+    const pfx_s_ob = jsValToAllocSlice(ctx, prefix, alloc) orelse return jsNull();
+    const pfx_s = pfx_s_ob.asSlice();
     if (pfx_s.len == 0) return jsNull();
     if (std.mem.eql(u8, pfx_s, "xml")) return jsNewString(ctx, "http://www.w3.org/XML/1998/namespace");
     if (std.mem.eql(u8, pfx_s, "xmlns")) return jsNewString(ctx, "http://www.w3.org/2000/xmlns/");
 
-    const xmlns_name = std.fmt.allocPrint(alloc, "xmlns:{s}", .{ pfx_s }) catch return jsNull();
-    defer alloc.free(xmlns_name);
+    let xmlns_ob = OwnedBytes.init(alloc);
+    xmlns_ob.appendFmt("xmlns:{s}", .{ pfx_s }) catch return jsNull();
+    const xmlns_name = xmlns_ob.asSlice();
     const xmlns_js = jsNewString(ctx, xmlns_name);
     defer JS_FreeValue(ctx, xmlns_js);
 
@@ -524,9 +528,9 @@ fn lookupXmlnsAttrUpwards(ctx: *JSContext, el: JSValue, prefix: JSValue): JSValu
         if (jsIsException(attr_v)) {
             clearPendingException(ctx);
         } else if (attr_v.tag == JS_TAG_STRING) {
-            if (val_s := jsValToAllocSlice(ctx, attr_v, alloc)) {
+            if (val_s_ob := jsValToAllocSlice(ctx, attr_v, alloc)) {
+                const val_s = val_s_ob.asSlice();
                 const is_non_empty = val_s.len > 0;
-                alloc.free(val_s);
                 if (is_non_empty) {
                     JS_FreeValue(ctx, curr);
                     return attr_v;
@@ -821,9 +825,9 @@ fn getElementTagLower(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocator): (
     const tag_val = JS_GetPropertyStr(ctx, el, "tagName");
     defer JS_FreeValue(ctx, tag_val);
     if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) return null;
-    const raw = jsValToAllocSlice(ctx, tag_val, alloc) orelse return null;
-    defer alloc.free(raw);
-    return asciiLowerAlloc(alloc, raw);
+    const raw_ob = jsValToAllocSlice(ctx, tag_val, alloc) orelse return null;
+    let ob = asciiLowerAlloc(alloc, raw_ob.asSlice()) orelse return null;
+    return ob.toOwnedSlice() catch null;
 }
 
 fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
@@ -840,12 +844,11 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const raw_name = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsNull();
-    defer alloc.free(raw_name);
+    const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsNull();
+    const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
-    const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsNull()) else (alloc.dupe(u8, raw_name) catch return jsNull());
-    defer alloc.free(key);
-
+    const key_ob = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsNull()) else (OwnedBytes.fromSlice(alloc, raw_name) catch return jsNull());
+    const key = key_ob.asSlice();
     ensureAttrsSynced(ctx, this_val);
 
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
@@ -856,12 +859,12 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_name_v = JS_GetPropertyStr(ctx, item, "name");
-            if (item_name := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+            if (item_name_ob := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+                const item_name = item_name_ob.asSlice();
                 const matched = if (is_html)
                     std.mem.eql(u8, item_name, key)
                 else
                     (std.mem.eql(u8, item_name, key) || (std.mem.eql(u8, key, "xmlns") && std.ascii.eqlIgnoreCase(item_name, "xmlns")));
-                alloc.free(item_name);
                 if (matched) {
                     const val = JS_GetPropertyStr(ctx, item, "value");
                     JS_FreeValue(ctx, item_name_v);
@@ -916,23 +919,23 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const val_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    const raw_name = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
-    defer alloc.free(raw_name);
-
+    const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
+    const raw_name = raw_name_ob.asSlice();
     if (!isValidAttrName(raw_name)) {
-        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttribute' on 'Element': '{s}' is not a valid attribute name.", .{raw_name}) catch "Invalid attribute name";
-        defer if (!std.mem.eql(u8, msg, "Invalid attribute name")) alloc.free(msg);
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("Failed to execute 'setAttribute' on 'Element': '{s}' is not a valid attribute name.", .{raw_name}) catch {};
+        const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "Invalid attribute name";
         return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
     }
 
     const is_html = isHtmlElementJs(ctx, this_val);
-    const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsException()) else (alloc.dupe(u8, raw_name) catch return jsException());
-    defer alloc.free(key);
-
+    const key_ob = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsException()) else (OwnedBytes.fromSlice(alloc, raw_name) catch return jsException());
+    const key = key_ob.asSlice();
     clearAriaOrPopoverExplicit(ctx, this_val, key);
 
-    const val_str = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
-    defer alloc.free(val_str);
+    const val_str_ob = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
+
+    const val_str = val_str_ob.asSlice();
     const val_js = jsNewString(ctx, val_str);
     defer JS_FreeValue(ctx, val_js);
     const key_js = jsNewString(ctx, key);
@@ -955,9 +958,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_name_v = JS_GetPropertyStr(ctx, item, "name");
-            if (item_name := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+            if (item_name_ob := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+                const item_name = item_name_ob.asSlice();
                 const matched = if (is_html) std.ascii.eqlIgnoreCase(item_name, key) else std.mem.eql(u8, item_name, key);
-                alloc.free(item_name);
                 if (matched) {
                     existing = item;
                     JS_FreeValue(ctx, item_name_v);
@@ -1027,7 +1030,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         }
     } else if (std.ascii.eqlIgnoreCase(key, "selected")) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
-            defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "option")) {
                 * = JS_SetPropertyStr(ctx, this_val, "_selected", jsBool(true));
             }
@@ -1067,7 +1069,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     if ((std.mem.eql(u8, key, "rel") || std.mem.eql(u8, key, "href")) && isElementConnected(ctx, this_val)) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
-            defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "link")) {
                 callGlobal1(ctx, "__capsurf_triggerLinkLoad", this_val);
             }
@@ -1075,7 +1076,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     if ((std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc") || std.mem.eql(u8, key, "loading") || std.mem.eql(u8, key, "hidden")) && isElementConnected(ctx, this_val)) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
-            defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "iframe") || (std.mem.eql(u8, tag_l, "frame") && std.mem.eql(u8, key, "src"))) {
                 callGlobal3(ctx, "__capsurf_on_iframe_attr_changed", this_val, key_js, val_js);
             }
@@ -1089,11 +1089,11 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const raw_name = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsUndefined();
-    defer alloc.free(raw_name);
+    const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsUndefined();
+    const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
-    const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsUndefined()) else (alloc.dupe(u8, raw_name) catch return jsUndefined());
-    defer alloc.free(key);
+    const key_ob = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsUndefined()) else (OwnedBytes.fromSlice(alloc, raw_name) catch return jsUndefined());
+    const key = key_ob.asSlice();
     const key_js = jsNewString(ctx, key);
     defer JS_FreeValue(ctx, key_js);
 
@@ -1111,9 +1111,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_name_v = JS_GetPropertyStr(ctx, item, "name");
-            if (item_name := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+            if (item_name_ob := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+                const item_name = item_name_ob.asSlice();
                 const matched = std.mem.eql(u8, item_name, key);
-                alloc.free(item_name);
                 if (matched) {
                     old_val = JS_GetPropertyStr(ctx, item, "value");
                     const sp_res = callMethod2(ctx, attr_list, "splice", jsInt(@as(i32, @intCast(i))), jsInt(1));
@@ -1160,7 +1160,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
     } else if (std.ascii.eqlIgnoreCase(key, "selected")) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
-            defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "option")) {
                 * = JS_SetPropertyStr(ctx, this_val, "_selected", jsBool(false));
             }
@@ -1176,8 +1175,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         }
     }
 
-    const rem_key = asciiLowerAlloc(alloc, raw_name) orelse return jsUndefined();
-    defer alloc.free(rem_key);
+    const rem_key_ob = asciiLowerAlloc(alloc, raw_name) orelse return jsUndefined();
+
+    const rem_key = rem_key_ob.asSlice();
     if (rem_key.len > 2 && rem_key[0] == 'o' && rem_key[1] == 'n') {
         const rk_js = jsNewString(ctx, rem_key);
         callGlobal3(ctx, "__capsurf_syncContentEventHandlerAttr", this_val, rk_js, jsNull());
@@ -1203,7 +1203,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     if (had_attr && (std.mem.eql(u8, key, "src") || std.mem.eql(u8, key, "srcdoc") || std.mem.eql(u8, key, "loading") || std.mem.eql(u8, key, "hidden")) && isElementConnected(ctx, this_val)) {
         if (tag_l := getElementTagLower(ctx, this_val, alloc)) {
-            defer alloc.free(tag_l);
             if (std.mem.eql(u8, tag_l, "iframe") || (std.mem.eql(u8, tag_l, "frame") && std.mem.eql(u8, key, "src"))) {
                 callGlobal3(ctx, "__capsurf_on_iframe_attr_changed", this_val, key_js, jsNull());
             }
@@ -1216,12 +1215,11 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const raw_name = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsBool(false);
-    defer alloc.free(raw_name);
+    const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsBool(false);
+    const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
-    const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsBool(false)) else (alloc.dupe(u8, raw_name) catch return jsBool(false));
-    defer alloc.free(key);
-
+    const key_ob = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsBool(false)) else (OwnedBytes.fromSlice(alloc, raw_name) catch return jsBool(false));
+    const key = key_ob.asSlice();
     ensureAttrsSynced(ctx, this_val);
 
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
@@ -1232,9 +1230,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_name_v = JS_GetPropertyStr(ctx, item, "name");
-            if (item_name := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+            if (item_name_ob := jsValToAllocSlice(ctx, item_name_v, alloc)) {
+                const item_name = item_name_ob.asSlice();
                 const matched = std.mem.eql(u8, item_name, key);
-                alloc.free(item_name);
                 if (matched) {
                     JS_FreeValue(ctx, item_name_v);
                     JS_FreeValue(ctx, item);
@@ -1279,16 +1277,17 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const raw_name = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
-    defer alloc.free(raw_name);
+    const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
+    const raw_name = raw_name_ob.asSlice();
     if (!isValidAttrName(raw_name)) {
-        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'toggleAttribute' on 'Element': '{s}' is not a valid attribute name.", .{raw_name}) catch "Invalid attribute name";
-        defer if (!std.mem.eql(u8, msg, "Invalid attribute name")) alloc.free(msg);
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt("Failed to execute 'toggleAttribute' on 'Element': '{s}' is not a valid attribute name.", .{raw_name}) catch {};
+        const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "Invalid attribute name";
         return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
     }
     const is_html = isHtmlElementJs(ctx, this_val);
-    const attr_name = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsException()) else (alloc.dupe(u8, raw_name) catch return jsException());
-    defer alloc.free(attr_name);
+    const attr_name_ob = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsException()) else (OwnedBytes.fromSlice(alloc, raw_name) catch return jsException());
+    const attr_name = attr_name_ob.asSlice();
     const attr_js = jsNewString(ctx, attr_name);
     defer JS_FreeValue(ctx, attr_js);
 
@@ -1406,16 +1405,19 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     ensureAttrsSynced(ctx, this_val);
     const alloc = std.heap.c_allocator;
     const ns_arg = unsafe { argv[0] };
-    let ns_str: ([]u8)? = null;
-    defer if (ns_s := ns_str) alloc.free(ns_s);
+    let ns_str = OwnedBytes.init(alloc);
+    
     if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
-        if (s := jsValToAllocSlice(ctx, ns_arg, alloc)) {
-            if (s.len > 0) ns_str = s else alloc.free(s);
+        if (s_ob := jsValToAllocSlice(ctx, ns_arg, alloc)) {
+            const s = s_ob.asSlice();
+            if (s.len > 0) {
+                ns_str.clear();
+                ns_str.appendSlice(s) catch {};
+            }
         }
     }
-    const loc_raw = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsNull();
-    defer alloc.free(loc_raw);
-
+    const loc_raw_ob = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsNull();
+    const loc_raw = loc_raw_ob.asSlice();
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
     defer JS_FreeValue(ctx, attr_list);
     if (!JS_IsArray(attr_list)) return jsNull();
@@ -1424,10 +1426,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     while (i < len) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, attr_list, i);
         const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
-        let item_ns: ([]u8)? = null;
+        let item_ns = OwnedBytes.init(alloc);
         if (!jsIsNull(item_ns_v) && !jsIsUndefined(item_ns_v)) {
-            if (s := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
-                if (s.len > 0) item_ns = s else alloc.free(s);
+            if (s_ob := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                const s = s_ob.asSlice();
+                if (s.len > 0) {
+                    item_ns.clear();
+                    item_ns.appendSlice(s) catch {};
+                }
             }
         }
         JS_FreeValue(ctx, item_ns_v);
@@ -1437,16 +1443,16 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             JS_FreeValue(ctx, item_loc_v);
             item_loc_v = JS_GetPropertyStr(ctx, item, "name");
         }
-        const item_loc = jsValToAllocSlice(ctx, item_loc_v, alloc);
+        const item_loc_ob = jsValToAllocSlice(ctx, item_loc_v, alloc);
         JS_FreeValue(ctx, item_loc_v);
 
         let matched = false;
-        if (il := item_loc) {
-            const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
+        if (il_ob := item_loc_ob) {
+            const il = il_ob.asSlice();
+            const ns_eq = std.mem.eql(u8, ns_str.asSlice(), item_ns.asSlice());
             if (ns_eq && std.mem.eql(u8, il, loc_raw)) matched = true;
-            alloc.free(il);
         }
-        if (in_s := item_ns) alloc.free(in_s);
+        
         if (matched) {
             const val = JS_GetPropertyStr(ctx, item, "value");
             JS_FreeValue(ctx, item);
@@ -1454,7 +1460,8 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         }
         JS_FreeValue(ctx, item);
     }
-    if (ns_a := ns_str) {
+    if (ns_str.len > 0) {
+        const ns_a = ns_str.asSlice();
         let j: u32 = 0;
         while (j < len) : (j += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, j);
@@ -1462,27 +1469,27 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
                 const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
                 let is_null_ns = jsIsNull(item_ns_v) || jsIsUndefined(item_ns_v);
                 if (!is_null_ns) {
-                    if (s := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                    if (s_ob := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                        const s = s_ob.asSlice();
                         if (s.len == 0) is_null_ns = true;
-                        alloc.free(s);
                     }
                 }
                 JS_FreeValue(ctx, item_ns_v);
                 if (is_null_ns) {
                     const name_v = JS_GetPropertyStr(ctx, item, "name");
-                    const name_s = jsValToAllocSlice(ctx, name_v, alloc);
+                    const name_s_ob = jsValToAllocSlice(ctx, name_v, alloc);
+                    const name_s = if (ns_ob := name_s_ob) ns_ob.asSlice() else null;
                     JS_FreeValue(ctx, name_v);
                     if (ns_name := name_s) {
-                        defer alloc.free(ns_name);
                         if (colon := std.mem.indexOfScalar(u8, ns_name, ':')) {
                             const pfx_s = ns_name[0..colon];
                             const suf_s = ns_name[colon + 1 ..];
                             let loc_match = std.mem.eql(u8, suf_s, loc_raw);
                             if (!loc_match) {
                                 const loc_v = JS_GetPropertyStr(ctx, item, "localName");
-                                if (il := jsValToAllocSlice(ctx, loc_v, alloc)) {
+                                if (il_ob := jsValToAllocSlice(ctx, loc_v, alloc)) {
+                                    const il = il_ob.asSlice();
                                     loc_match = std.mem.eql(u8, il, loc_raw);
-                                    alloc.free(il);
                                 }
                                 JS_FreeValue(ctx, loc_v);
                             }
@@ -1492,9 +1499,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
                                 JS_FreeValue(ctx, pfx_js);
                                 if (resolved_ns.tag == JS_TAG_STRING) {
                                     let ns_matched = false;
-                                    if (res_s := jsValToAllocSlice(ctx, resolved_ns, alloc)) {
+                                    if (res_s_ob := jsValToAllocSlice(ctx, resolved_ns, alloc)) {
+                                        const res_s = res_s_ob.asSlice();
                                         ns_matched = std.mem.eql(u8, res_s, ns_a);
-                                        alloc.free(res_s);
                                     }
                                     if (ns_matched) {
                                         * = JS_SetPropertyStr(ctx, item, "namespaceURI", resolved_ns);
@@ -1530,16 +1537,20 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const qname_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const val_arg = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
 
-    const qname = jsValToAllocSlice(ctx, qname_arg, alloc) orelse return jsException();
-    defer alloc.free(qname);
-    const val_str = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
-    defer alloc.free(val_str);
+    const qname_ob = jsValToAllocSlice(ctx, qname_arg, alloc) orelse return jsException();
 
-    let ns_str: ([]u8)? = null;
-    defer if (ns_s := ns_str) alloc.free(ns_s);
+    const qname = qname_ob.asSlice();
+    const val_str_ob = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
+    const val_str = val_str_ob.asSlice();
+    let ns_str = OwnedBytes.init(alloc);
+    
     if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
-        if (s := jsValToAllocSlice(ctx, ns_arg, alloc)) {
-            if (s.len > 0) ns_str = s else alloc.free(s);
+        if (s_ob := jsValToAllocSlice(ctx, ns_arg, alloc)) {
+            const s = s_ob.asSlice();
+            if (s.len > 0) {
+                ns_str.clear();
+                ns_str.appendSlice(s) catch {};
+            }
         }
     }
 
@@ -1550,23 +1561,25 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
     if (has_prefix) {
         if (!isValidNamespacePrefix(prefix) || !isValidAttrName(local_name) || std.mem.indexOfScalar(u8, local_name, ':') != null) {
-            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid qualified name.", .{qname}) catch "Invalid qualified name";
-            defer if (!std.mem.eql(u8, msg, "Invalid qualified name")) alloc.free(msg);
+            let msg_ob = OwnedBytes.init(alloc);
+            msg_ob.appendFmt("Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid qualified name.", .{qname}) catch {};
+            const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "Invalid qualified name";
             return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
         }
     } else {
         if (!isValidAttrName(qname)) {
-            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid attribute name.", .{qname}) catch "Invalid attribute name";
-            defer if (!std.mem.eql(u8, msg, "Invalid attribute name")) alloc.free(msg);
+            let msg_ob = OwnedBytes.init(alloc);
+            msg_ob.appendFmt("Failed to execute 'setAttributeNS' on 'Element': '{s}' is not a valid attribute name.", .{qname}) catch {};
+            const msg = if (msg_ob.len > 0) msg_ob.asSlice() else "Invalid attribute name";
             return throwDomErrorWithCode(ctx, msg, "InvalidCharacterError", 5);
         }
     }
 
     const XML_NS: []const u8 = "http://www.w3.org/XML/1998/namespace";
     const XMLNS_NS: []const u8 = "http://www.w3.org/2000/xmlns/";
-    const is_xml_ns = if (ns_s := ns_str) std.mem.eql(u8, ns_s, XML_NS) else false;
-    const is_xmlns_ns = if (ns_s := ns_str) std.mem.eql(u8, ns_s, XMLNS_NS) else false;
-    if (has_prefix && ns_str == null) {
+    const is_xml_ns = if (ns_str.len > 0) std.mem.eql(u8, ns_str.asSlice(), XML_NS) else false;
+    const is_xmlns_ns = if (ns_str.len > 0) std.mem.eql(u8, ns_str.asSlice(), XMLNS_NS) else false;
+    if (has_prefix && ns_str.len == 0) {
         return throwDomErrorWithCode(ctx, "Failed to execute 'setAttributeNS' on 'Element': A prefix cannot be used when namespace is null.", "NamespaceError", 14);
     }
     if (has_prefix && std.mem.eql(u8, prefix, "xml") && !is_xml_ns) {
@@ -1589,10 +1602,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
-            let item_ns: ([]u8)? = null;
+            let item_ns = OwnedBytes.init(alloc);
             if (!jsIsNull(item_ns_v) && !jsIsUndefined(item_ns_v)) {
-                if (s := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
-                    if (s.len > 0) item_ns = s else alloc.free(s);
+                if (s_ob := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                    const s = s_ob.asSlice();
+                    if (s.len > 0) {
+                    item_ns.clear();
+                    item_ns.appendSlice(s) catch {};
+                }
                 }
             }
             JS_FreeValue(ctx, item_ns_v);
@@ -1602,16 +1619,16 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
                 JS_FreeValue(ctx, item_loc_v);
                 item_loc_v = JS_GetPropertyStr(ctx, item, "name");
             }
-            const item_loc = jsValToAllocSlice(ctx, item_loc_v, alloc);
+            const item_loc_ob = jsValToAllocSlice(ctx, item_loc_v, alloc);
             JS_FreeValue(ctx, item_loc_v);
 
             let matched = false;
-            if (il := item_loc) {
-                const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
+            if (il_ob := item_loc_ob) {
+                const il = il_ob.asSlice();
+                const ns_eq = std.mem.eql(u8, ns_str.asSlice(), item_ns.asSlice());
                 if (ns_eq && std.mem.eql(u8, il, local_name)) matched = true;
-                alloc.free(il);
             }
-            if (in_s := item_ns) alloc.free(in_s);
+            
             if (matched) {
                 existing = item;
                 break;
@@ -1624,7 +1641,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     defer JS_FreeValue(ctx, qname_js);
     const val_js = jsNewString(ctx, val_str);
     defer JS_FreeValue(ctx, val_js);
-    const ns_js = if (ns_s := ns_str) jsNewString(ctx, ns_s) else jsNull();
+    const ns_js = if (ns_str.len > 0) jsNewString(ctx, ns_str.asSlice()) else jsNull();
     defer JS_FreeValue(ctx, ns_js);
     const local_js = jsNewString(ctx, local_name);
     defer JS_FreeValue(ctx, local_js);
@@ -1687,7 +1704,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
     bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
-    if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "style")) {
+    if (ns_str.len == 0 && std.ascii.eqlIgnoreCase(qname, "style")) {
         bumpGlobalEpoch(ctx, "__capsurf_inlineStyleEpoch");
         * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(isDisplayNoneCss(val_str)));
         * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
@@ -1696,7 +1713,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (std.ascii.eqlIgnoreCase(qname, "async") || std.ascii.eqlIgnoreCase(local_name, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     }
-    if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "class")) {
+    if (ns_str.len == 0 && std.ascii.eqlIgnoreCase(qname, "class")) {
         * = JS_SetPropertyStr(ctx, this_val, "className", JS_DupValue(ctx, val_js));
     }
 
@@ -1716,7 +1733,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     syncAttributesMap(ctx, this_val);
     notifyAttrMutation(ctx, this_val, local_js, ns_js, old_val);
     notifyCeAttrChanged(ctx, this_val, local_js, old_val, val_js, ns_js);
-    if (ns_str == null && (std.mem.eql(u8, qname, "class") || std.mem.eql(u8, qname, "style"))) {
+    if (ns_str.len == 0 && (std.mem.eql(u8, qname, "class") || std.mem.eql(u8, qname, "style"))) {
         callGlobal1(ctx, "__capsurf_notifyCssStyleChange", this_val);
     }
     JS_FreeValue(ctx, old_val);
@@ -1729,18 +1746,22 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const loc_arg = unsafe { argv[1] };
     if (loc_arg.tag != JS_TAG_STRING) return jsUndefined();
     const alloc = std.heap.c_allocator;
-    const loc_raw = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsUndefined();
-    defer alloc.free(loc_raw);
+    const loc_raw_ob = jsValToAllocSlice(ctx, loc_arg, alloc) orelse return jsUndefined();
+    const loc_raw = loc_raw_ob.asSlice();
     if (loc_raw.len == 0) return jsUndefined();
 
     ensureAttrsSynced(ctx, this_val);
 
-    let ns_str: ([]u8)? = null;
-    defer if (ns_s := ns_str) alloc.free(ns_s);
+    let ns_str = OwnedBytes.init(alloc);
+    
     const ns_arg = unsafe { argv[0] };
     if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
-        if (s := jsValToAllocSlice(ctx, ns_arg, alloc)) {
-            if (s.len > 0) ns_str = s else alloc.free(s);
+        if (s_ob := jsValToAllocSlice(ctx, ns_arg, alloc)) {
+            const s = s_ob.asSlice();
+            if (s.len > 0) {
+                ns_str.clear();
+                ns_str.appendSlice(s) catch {};
+            }
         }
     }
 
@@ -1752,10 +1773,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         while (i < len) : (i += 1) {
             const item = JS_GetPropertyUint32(ctx, attr_list, i);
             const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
-            let item_ns: ([]u8)? = null;
+            let item_ns = OwnedBytes.init(alloc);
             if (!jsIsNull(item_ns_v) && !jsIsUndefined(item_ns_v)) {
-                if (s := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
-                    if (s.len > 0) item_ns = s else alloc.free(s);
+                if (s_ob := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                    const s = s_ob.asSlice();
+                    if (s.len > 0) {
+                    item_ns.clear();
+                    item_ns.appendSlice(s) catch {};
+                }
                 }
             }
             JS_FreeValue(ctx, item_ns_v);
@@ -1765,16 +1790,16 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
                 JS_FreeValue(ctx, item_loc_v);
                 item_loc_v = JS_GetPropertyStr(ctx, item, "name");
             }
-            const item_loc = jsValToAllocSlice(ctx, item_loc_v, alloc);
+            const item_loc_ob = jsValToAllocSlice(ctx, item_loc_v, alloc);
             JS_FreeValue(ctx, item_loc_v);
 
             let matched = false;
-            if (il := item_loc) {
-                const ns_eq = if (ns_a := ns_str) (if (ns_b := item_ns) std.mem.eql(u8, ns_a, ns_b) else false) else (item_ns == null);
+            if (il_ob := item_loc_ob) {
+                const il = il_ob.asSlice();
+                const ns_eq = std.mem.eql(u8, ns_str.asSlice(), item_ns.asSlice());
                 if (ns_eq && std.mem.eql(u8, il, loc_raw)) matched = true;
-                alloc.free(il);
             }
-            if (in_s := item_ns) alloc.free(in_s);
+            
             if (matched) {
                 removed = item;
                 const sp_res = callMethod2(ctx, attr_list, "splice", jsInt(@as(i32, @intCast(i))), jsInt(1));
@@ -1796,14 +1821,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
     const attrs = JS_GetPropertyStr(ctx, this_val, "_attrs");
     if (attrs.tag == JS_TAG_OBJECT) {
-        if (rn := jsValToAllocSlice(ctx, rem_name_js, alloc)) {
-            if (rn_l := asciiLowerAlloc(alloc, rn)) {
+        if (rn_ob := jsValToAllocSlice(ctx, rem_name_js, alloc)) {
+            const rn = rn_ob.asSlice();
+            if (rn_l_ob := asciiLowerAlloc(alloc, rn)) {
+                const rn_l = rn_l_ob.asSlice();
                 const rn_l_js = jsNewString(ctx, rn_l);
                 mapDelete(ctx, attrs, rn_l_js);
                 JS_FreeValue(ctx, rn_l_js);
-                alloc.free(rn_l);
             }
-            alloc.free(rn);
         }
         const loc_js = jsNewString(ctx, loc_raw);
         mapDelete(ctx, attrs, loc_js);
@@ -1813,7 +1838,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
     bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
-    if (ns_str == null && std.ascii.eqlIgnoreCase(loc_raw, "style")) {
+    if (ns_str.len == 0 && std.ascii.eqlIgnoreCase(loc_raw, "style")) {
         bumpGlobalEpoch(ctx, "__capsurf_inlineStyleEpoch");
         * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(false));
         * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
@@ -1832,7 +1857,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     syncAttributesMap(ctx, this_val);
     if (removed.tag == JS_TAG_OBJECT) {
-        const ns_js = if (ns_s := ns_str) jsNewString(ctx, ns_s) else jsNull();
+        const ns_js = if (ns_str.len > 0) jsNewString(ctx, ns_str.asSlice()) else jsNull();
         const loc_js = jsNewString(ctx, loc_raw);
         notifyAttrMutation(ctx, this_val, rem_name_js, ns_js, old_val);
         notifyCeAttrChanged(ctx, this_val, loc_js, old_val, jsNull(), ns_js);
@@ -1946,9 +1971,8 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const elem_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    const pos = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
-    defer alloc.free(pos);
-
+    const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
+    const pos = pos_ob.asSlice();
     if (std.ascii.eqlIgnoreCase(pos, "beforebegin")) {
         const p = JS_GetPropertyStr(ctx, this_val, "parentNode");
         defer JS_FreeValue(ctx, p);
@@ -1979,10 +2003,10 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const data_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    const pos = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
-    defer alloc.free(pos);
-    const data_str = jsValToAllocSlice(ctx, data_arg, alloc) orelse return jsException();
-    defer alloc.free(data_str);
+    const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
+    const pos = pos_ob.asSlice();
+    const data_str_ob = jsValToAllocSlice(ctx, data_arg, alloc) orelse return jsException();
+    const data_str = data_str_ob.asSlice();
     const data_js = jsNewString(ctx, data_str);
     defer JS_FreeValue(ctx, data_js);
 
@@ -2064,9 +2088,8 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const text_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    const pos = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
-    defer alloc.free(pos);
-
+    const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
+    const pos = pos_ob.asSlice();
     const is_bb = std.ascii.eqlIgnoreCase(pos, "beforebegin");
     const is_ab = std.ascii.eqlIgnoreCase(pos, "afterbegin");
     const is_be = std.ascii.eqlIgnoreCase(pos, "beforeend");
@@ -2109,16 +2132,15 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
 
     let is_svg_ns = false;
     let is_html_ns = true;
-    let ctx_tag = alloc.dupe(u8, "body") catch return jsException();
-    defer alloc.free(ctx_tag);
+    let ctx_tag_ob = OwnedBytes.fromSlice(alloc, "body") catch return jsException();
 
     if (ctx_nt == 1) {
         const ns_v = JS_GetPropertyStr(ctx, ctx_node, "namespaceURI");
         if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
-            if (ns_s := jsValToAllocSlice(ctx, ns_v, alloc)) {
+            if (ns_s_ob := jsValToAllocSlice(ctx, ns_v, alloc)) {
+                const ns_s = ns_s_ob.asSlice();
                 is_svg_ns = std.mem.eql(u8, ns_s, "http://www.w3.org/2000/svg");
                 is_html_ns = std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml");
-                alloc.free(ns_s);
             }
         }
         JS_FreeValue(ctx, ns_v);
@@ -2128,30 +2150,33 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
             JS_FreeValue(ctx, tag_v);
             tag_v = JS_GetPropertyStr(ctx, ctx_node, "tagName");
         }
-        if (tv := jsValToAllocSlice(ctx, tag_v, alloc)) {
-            alloc.free(ctx_tag);
-            ctx_tag = tv;
+        if (tv_ob := jsValToAllocSlice(ctx, tag_v, alloc)) {
+            const tv = tv_ob.asSlice();
+            ctx_tag_ob.clear();
+            ctx_tag_ob.appendSlice(tv) catch {};
         }
         JS_FreeValue(ctx, tag_v);
     }
 
-    const ctx_lower = asciiLowerAlloc(alloc, ctx_tag) orelse return jsException();
-    defer alloc.free(ctx_lower);
+    const ctx_lower_ob = asciiLowerAlloc(alloc, ctx_tag_ob.asSlice()) orelse return jsException();
+
+    const ctx_lower = ctx_lower_ob.asSlice();
     const effective_tag = if (std.mem.eql(u8, ctx_lower, "html")) "body" else ctx_lower;
 
-    const html_str = jsValToAllocSlice(ctx, text_arg, alloc) orelse return jsException();
-    defer alloc.free(html_str);
+    const html_str_ob = jsValToAllocSlice(ctx, text_arg, alloc) orelse return jsException();
+
+    const html_str = html_str_ob.asSlice();
     const html_js = jsNewString(ctx, html_str);
     defer JS_FreeValue(ctx, html_js);
 
     // XML/XHTML documents must throw SyntaxError when markup is not well-formed XML.
     const doc_ct_v = JS_GetPropertyStr(ctx, doc, "contentType");
     let is_xml_doc_iah = false;
-    if (dct := jsValToAllocSlice(ctx, doc_ct_v, alloc)) {
+    if (dct_ob := jsValToAllocSlice(ctx, doc_ct_v, alloc)) {
+        const dct = dct_ob.asSlice();
         if (dct.len > 0 && !std.mem.eql(u8, dct, "text/html")) {
             is_xml_doc_iah = true;
         }
-        alloc.free(dct);
     }
     JS_FreeValue(ctx, doc_ct_v);
     if (is_xml_doc_iah) {
@@ -2185,7 +2210,7 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
         let temp = jsNull();
         if (is_svg_ns && !std.mem.eql(u8, effective_tag, "foreignobject")) {
             const svg_ns_js = jsNewString(ctx, "http://www.w3.org/2000/svg");
-            const tag_js = jsNewString(ctx, ctx_tag);
+            const tag_js = jsNewString(ctx, ctx_tag_ob.asSlice());
             temp = callMethod2(ctx, doc, "createElementNS", svg_ns_js, tag_js);
             JS_FreeValue(ctx, svg_ns_js);
             JS_FreeValue(ctx, tag_js);
@@ -2313,8 +2338,8 @@ fn ecValidateScrollArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): bo
             if (jsIsException(bv)) return false;
             if (!jsIsUndefined(bv)) {
                 const alloc = std.heap.c_allocator;
-                if (bs := jsValToAllocSlice(ctx, bv, alloc)) {
-                    defer alloc.free(bs);
+                if (bs_ob := jsValToAllocSlice(ctx, bv, alloc)) {
+                    const bs = bs_ob.asSlice();
                     if (!std.mem.eql(u8, bs, "auto") && !std.mem.eql(u8, bs, "instant") && !std.mem.eql(u8, bs, "smooth")) {
                         * = webidlThrowTypeError(ctx, "Failed to execute 'scroll': The provided value is not a valid enum value of type ScrollBehavior.");
                         return false;
@@ -2518,9 +2543,9 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
         }
         let is_svg_root = false;
         const cur_ln = JS_GetPropertyStr(ctx, cur, "localName");
-        if (ln_s := jsValToAllocSlice(ctx, cur_ln, alloc)) {
+        if (ln_s_ob := jsValToAllocSlice(ctx, cur_ln, alloc)) {
+            const ln_s = ln_s_ob.asSlice();
             is_svg_root = std.ascii.eqlIgnoreCase(ln_s, "svg");
-            alloc.free(ln_s);
         }
         JS_FreeValue(ctx, cur_ln);
         if (is_svg_root) {
@@ -2536,16 +2561,16 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
             const cs = unsafe { JS_Call(ctx, gcs_fn, global, 1, @ptrCast(&args[0])) };
             if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
                 const ox_v = JS_GetPropertyStr(ctx, cs, "overflowX");
-                if (ox := jsValToAllocSlice(ctx, ox_v, alloc)) {
+                if (ox_ob := jsValToAllocSlice(ctx, ox_v, alloc)) {
+                    const ox = ox_ob.asSlice();
                     scroll_x_css = isScrollOverflowValue(ox);
-                    alloc.free(ox);
                 }
                 JS_FreeValue(ctx, ox_v);
 
                 const oy_v = JS_GetPropertyStr(ctx, cs, "overflowY");
-                if (oy := jsValToAllocSlice(ctx, oy_v, alloc)) {
+                if (oy_ob := jsValToAllocSlice(ctx, oy_v, alloc)) {
+                    const oy = oy_ob.asSlice();
                     scroll_y_css = isScrollOverflowValue(oy);
-                    alloc.free(oy);
                 }
                 JS_FreeValue(ctx, oy_v);
             } else {
@@ -2640,36 +2665,36 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
 @c fn qjs_element_scroll_into_view(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
-    let block = alloc.dupe(u8, "start") catch return jsUndefined();
-    defer alloc.free(block);
-    let inline_align = alloc.dupe(u8, "nearest") catch return jsUndefined();
-    defer alloc.free(inline_align);
+    let block_ob = OwnedBytes.fromSlice(alloc, "start") catch return jsUndefined();
+    let inline_align_ob = OwnedBytes.fromSlice(alloc, "nearest") catch return jsUndefined();
 
     if (argc >= 1) {
         const arg = unsafe { argv[0] };
         if (arg.tag == JS_TAG_BOOL && JS_ToBool(ctx, arg) == 0) {
-            alloc.free(block);
-            block = alloc.dupe(u8, "end") catch return jsUndefined();
+            block_ob.deinit();
+            block_ob = OwnedBytes.fromSlice(alloc, "end") catch return jsUndefined();
         } else if (arg.tag == JS_TAG_OBJECT) {
             const b_v = JS_GetPropertyStr(ctx, arg, "block");
             if (!jsIsUndefined(b_v) && !jsIsNull(b_v)) {
-                if (bs := jsValToAllocSlice(ctx, b_v, alloc)) {
-                    alloc.free(block);
-                    block = bs;
+                if (bs_ob := jsValToAllocSlice(ctx, b_v, alloc)) {
+                    const bs = bs_ob.asSlice();
+                    block_ob.clear();
+                    block_ob.appendSlice(bs) catch {};
                 }
             }
             JS_FreeValue(ctx, b_v);
             const i_v = JS_GetPropertyStr(ctx, arg, "inline");
             if (!jsIsUndefined(i_v) && !jsIsNull(i_v)) {
-                if (is := jsValToAllocSlice(ctx, i_v, alloc)) {
-                    alloc.free(inline_align);
-                    inline_align = is;
+                if (is_ob := jsValToAllocSlice(ctx, i_v, alloc)) {
+                    const is = is_ob.asSlice();
+                    inline_align_ob.clear();
+                    inline_align_ob.appendSlice(is) catch {};
                 }
             }
             JS_FreeValue(ctx, i_v);
         }
     }
-    scrollIntoViewInternal(ctx, this_val, block, inline_align, false);
+    scrollIntoViewInternal(ctx, this_val, block_ob.asSlice(), inline_align_ob.asSlice(), false);
     return jsUndefined();
 }
 
@@ -2784,9 +2809,9 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
                 const cs = unsafe { JS_Call(ctx, gcs_fn, global, 1, @ptrCast(&args[0])) };
                 if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
                     const disp_v = JS_GetPropertyStr(ctx, cs, "display");
-                    if (disp := jsValToAllocSlice(ctx, disp_v, alloc)) {
+                    if (disp_ob := jsValToAllocSlice(ctx, disp_v, alloc)) {
+                        const disp = disp_ob.asSlice();
                         const hidden_disp = std.ascii.eqlIgnoreCase(disp, "none") || (is_self && std.ascii.eqlIgnoreCase(disp, "contents"));
-                        alloc.free(disp);
                         if (hidden_disp) {
                             JS_FreeValue(ctx, disp_v);
                             JS_FreeValue(ctx, cs);
@@ -2800,14 +2825,14 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
                         const cv_v = JS_GetPropertyStr(ctx, cs, "contentVisibility");
                         let cv_hidden = false;
                         let cv_auto = false;
-                        if (cv_s := jsValToAllocSlice(ctx, cv_v, alloc)) {
+                        if (cv_s_ob := jsValToAllocSlice(ctx, cv_v, alloc)) {
+                            const cv_s = cv_s_ob.asSlice();
                             const cv_t = std.mem.trim(u8, cv_s, " \t\n\r");
                             if (std.ascii.eqlIgnoreCase(cv_t, "hidden")) {
                                 cv_hidden = true;
                             } else if (check_cv_auto && std.ascii.eqlIgnoreCase(cv_t, "auto")) {
                                 cv_auto = true;
                             }
-                            alloc.free(cv_s);
                         }
                         JS_FreeValue(ctx, cv_v);
                         if (cv_hidden) {
@@ -2840,14 +2865,14 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
 
                     if (check_opacity) {
                         const op_v = JS_GetPropertyStr(ctx, cs, "opacity");
-                        if (op_s := jsValToAllocSlice(ctx, op_v, alloc)) {
+                        if (op_s_ob := jsValToAllocSlice(ctx, op_v, alloc)) {
+                            const op_s = op_s_ob.asSlice();
                             const trimmed = std.mem.trim(u8, op_s, " \t\n\r");
                             let is_zero = false;
                             if (trimmed.len > 0) {
                                 const f = std.fmt.parseFloat(f64, trimmed) catch 1.0;
                                 if (f == 0.0) is_zero = true;
                             }
-                            alloc.free(op_s);
                             if (is_zero) {
                                 JS_FreeValue(ctx, op_v);
                                 JS_FreeValue(ctx, cs);
@@ -2860,9 +2885,9 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
 
                     if (is_self && check_vis) {
                         const vis_v = JS_GetPropertyStr(ctx, cs, "visibility");
-                        if (vis := jsValToAllocSlice(ctx, vis_v, alloc)) {
+                        if (vis_ob := jsValToAllocSlice(ctx, vis_v, alloc)) {
+                            const vis = vis_ob.asSlice();
                             const hidden_vis = std.ascii.eqlIgnoreCase(vis, "hidden") || std.ascii.eqlIgnoreCase(vis, "collapse");
-                            alloc.free(vis);
                             if (hidden_vis) {
                                 JS_FreeValue(ctx, vis_v);
                                 JS_FreeValue(ctx, cs);
@@ -2970,8 +2995,8 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         return webidlThrowTypeError(ctx, "Failed to execute 'attachShadow' on 'Element': 1 argument required, but only 0 present.");
     }
     const alloc = std.heap.c_allocator;
-    const mode = jsValToAllocSlice(ctx, mode_v, alloc) orelse return jsException();
-    defer alloc.free(mode);
+    const mode_ob = jsValToAllocSlice(ctx, mode_v, alloc) orelse return jsException();
+    const mode = mode_ob.asSlice();
     if (!std.mem.eql(u8, mode, "open") && !std.mem.eql(u8, mode, "closed")) {
         return webidlThrowTypeError(ctx, "Failed to execute 'attachShadow' on 'Element': invalid mode.");
     }
@@ -2980,8 +3005,8 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     defer JS_FreeValue(ctx, sa_v);
     let is_manual_slot = false;
     if (!jsIsUndefined(sa_v)) {
-        const sa = jsValToAllocSlice(ctx, sa_v, alloc) orelse return jsException();
-        defer alloc.free(sa);
+        const sa_ob = jsValToAllocSlice(ctx, sa_v, alloc) orelse return jsException();
+        const sa = sa_ob.asSlice();
         if (!std.mem.eql(u8, sa, "named") && !std.mem.eql(u8, sa, "manual")) {
             return webidlThrowTypeError(ctx, "Failed to execute 'attachShadow' on 'Element': invalid slotAssignment.");
         }
@@ -2992,9 +3017,9 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     defer JS_FreeValue(ctx, ns_v);
     let is_html_ns = false;
     if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
-        if (ns_s := jsValToAllocSlice(ctx, ns_v, alloc)) {
+        if (ns_s_ob := jsValToAllocSlice(ctx, ns_v, alloc)) {
+            const ns_s = ns_s_ob.asSlice();
             is_html_ns = std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml");
-            alloc.free(ns_s);
         }
     }
     let tag_v = JS_GetPropertyStr(ctx, this_val, "localName");
@@ -3003,10 +3028,10 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         tag_v = JS_GetPropertyStr(ctx, this_val, "tagName");
     }
     defer JS_FreeValue(ctx, tag_v);
-    const raw_local = jsValToAllocSlice(ctx, tag_v, alloc) orelse "";
-    defer if (raw_local.len > 0) alloc.free(raw_local);
-    const local_lower = asciiLowerAlloc(alloc, raw_local) orelse return jsException();
-    defer alloc.free(local_lower);
+    const raw_local_ob_ob = jsValToAllocSlice(ctx, tag_v, alloc) orelse OwnedBytes.init(alloc);
+    const raw_local_ob = raw_local_ob_ob.asSlice();
+    const local_lower_ob_ob = asciiLowerAlloc(alloc, raw_local_ob) orelse return jsException();
+    const local_lower = local_lower_ob_ob.asSlice();
     const host_local = if (c := std.mem.indexOfScalar(u8, local_lower, ':')) local_lower[c + 1..] else local_lower;
 
     if (!is_html_ns || !isValidShadowHostName(host_local)) {
@@ -3046,9 +3071,9 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         JS_FreeValue(ctx, decl_v);
         const ex_mode_v = JS_GetPropertyStr(ctx, existing_sr, "mode");
         let same_mode = false;
-        if (em := jsValToAllocSlice(ctx, ex_mode_v, alloc)) {
+        if (em_ob := jsValToAllocSlice(ctx, ex_mode_v, alloc)) {
+            const em = em_ob.asSlice();
             same_mode = std.mem.eql(u8, em, mode);
-            alloc.free(em);
         }
         JS_FreeValue(ctx, ex_mode_v);
         if (is_decl && same_mode) {
@@ -3131,9 +3156,9 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     const mode_v = JS_GetPropertyStr(ctx, sr, "mode");
     defer JS_FreeValue(ctx, mode_v);
     const alloc = std.heap.c_allocator;
-    if (mode := jsValToAllocSlice(ctx, mode_v, alloc)) {
+    if (mode_ob := jsValToAllocSlice(ctx, mode_v, alloc)) {
+        const mode = mode_ob.asSlice();
         const is_open = std.mem.eql(u8, mode, "open");
-        alloc.free(mode);
         if (is_open) return sr;
     }
     JS_FreeValue(ctx, sr);
@@ -3270,7 +3295,8 @@ pub fn registerElementCoreHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const wm_proto = JS_GetPropertyStr(ctx, wm_ctor, "prototype");
     let dummy: [1]JSValue = [jsUndefined()];
     const alloc = std.heap.c_allocator;
-    if (core := alloc.create(ElementCoreState) catch null) {
+    // QuickJS opaque ElementCoreState is heap-allocated and released in GC finalizer
+    if (core := unsafe { alloc.create(ElementCoreState) } catch null) {
         core.* = ElementCoreState{
             shadow_root_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             wm_get: JS_GetPropertyStr(ctx, wm_proto, "get"),

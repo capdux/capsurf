@@ -7,6 +7,7 @@
 // parseCssRulesInto, BLOCK_LEVEL_TAGS, HIDDEN_BY_DEFAULT_TAGS, INHERITED_CSS_PROPS,
 // getDefaultDisplayForElement.
 
+import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -82,7 +83,7 @@ fn wcrToLowerAscii(c: u8): u8 {
 
 fn wcrToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (s.len == 0) return "";
-    let out = alloc.alloc(u8, s.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return "";
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = wcrToLowerAscii(s[i]);
@@ -146,14 +147,14 @@ fn wcrIndexOfByte(hay: []const u8, b: u8): usize? {
 }
 
 fn wcrJoin2(alloc: std.mem.Allocator, a: []const u8, b: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, a.len + b.len) } catch return "";
     if (a.len > 0) unsafe { @memcpy(out[0..a.len], a); }
     if (b.len > 0) unsafe { @memcpy(out[a.len .. a.len + b.len], b); }
     return out;
 }
 
 fn wcrJoin3(alloc: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u8): []const u8 {
-    let out = alloc.alloc(u8, a.len + b.len + c.len) catch return "";
+    let out = unsafe { alloc.alloc(u8, a.len + b.len + c.len) } catch return "";
     let pos: usize = 0;
     if (a.len > 0) {
         unsafe { @memcpy(out[pos .. pos + a.len], a); }
@@ -170,7 +171,7 @@ fn wcrJoin3(alloc: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u
 }
 
 fn wcrDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return "";
     if (s.len > 0) unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
@@ -221,7 +222,7 @@ fn wcrJsToOptStr(ctx: *JSContext, alloc: std.mem.Allocator, v: JSValue): ([]cons
     }
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 fn wcrJsToStr(ctx: *JSContext, alloc: std.mem.Allocator, v: JSValue): []const u8 {
@@ -547,7 +548,7 @@ fn wcrGetStrPropLower(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, n
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return "";
     const s = unsafe { ptr.?[0..len] };
-    let out = alloc.alloc(u8, len) catch return "";
+    let out = unsafe { alloc.alloc(u8, len) } catch return "";
     let i: usize = 0;
     while (i < len) : (i += 1) {
         out[i] = wcrToLowerAscii(s[i]);
@@ -592,8 +593,8 @@ fn wcrGetDefaultDisplayForElement(wctx: WcrCtx, el: JSValue): []const u8 {
 // 4. Declaration Splitting, attr() Evaluation & Whitespace Splitting
 // =========================================================================
 
-fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): ManagedVec<[]const u8> {
+    let parts = ManagedVec<[]const u8>.init(alloc);
     let paren_depth: i32 = 0;
     let brace_depth: i32 = 0;
     let bracket_depth: i32 = 0;
@@ -625,12 +626,12 @@ fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): std.Arr
         } else if (c == ']') {
             if (bracket_depth > 0) bracket_depth -= 1;
         } else if (c == ';' && paren_depth == 0 && brace_depth == 0 && bracket_depth == 0) {
-            parts.append(alloc, block[start..i]) catch {};
+            parts.push(block[start..i]) catch {};
             start = i + 1;
         }
     }
     if (start < block.len) {
-        parts.append(alloc, block[start..]) catch {};
+        parts.push(block[start..]) catch {};
     }
     return parts;
 }
@@ -750,24 +751,24 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
     }
 
     const fb_val = fallback ?? "";
-    let tokens: std.ArrayListUnmanaged([]const u8) = .empty;
+    let tokens = ManagedVec<[]const u8>.init(wctx.alloc);
     let ti: usize = 0;
     while (ti < main_part.len) {
         while (ti < main_part.len && wcrIsWs(main_part[ti])) : (ti += 1) {}
         if (ti >= main_part.len) break;
         const ts = ti;
         while (ti < main_part.len && !wcrIsWs(main_part[ti])) : (ti += 1) {}
-        tokens.append(wctx.alloc, main_part[ts..ti]) catch {};
+        tokens.push(main_part[ts..ti]) catch {};
     }
     if (tokens.items.len == 0) return fb_val;
 
     const attr_name = tokens.items[0];
-    let type_buf: std.ArrayListUnmanaged(u8) = .empty;
+    let type_buf = OwnedBytes.init(wctx.alloc);
     let k: usize = 1;
     while (k < tokens.items.len) : (k += 1) {
-        if (k > 1) type_buf.append(wctx.alloc, ' ') catch {};
+        if (k > 1) type_buf.appendByte(' ') catch {};
         const tok_low = wcrToLowerAlloc(wctx.alloc, tokens.items[k]);
-        type_buf.appendSlice(wctx.alloc, tok_low) catch {};
+        type_buf.appendSlice(tok_low) catch {};
     }
     const type_part = type_buf.items;
 
@@ -782,13 +783,13 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
         attr_val = wcrJsToOptStr(wctx.ctx, wctx.alloc, attr_js);
     }
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     if (wcrIndexOf(type_part, "number") != null || wcrIndexOf(type_part, "integer") != null) {
         if (attr_val != null) {
             const trimmed = wcrTrim(attr_val.?);
             if (trimmed.len > 0 && wcrIsNumericStr(trimmed)) {
-                out.appendSlice(wctx.alloc, trimmed) catch {};
-                return out.items;
+                out.appendSlice(trimmed) catch {};
+                return out.toOwnedSlice() catch "";
             }
         }
         return fb_val;
@@ -799,14 +800,14 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
             const trimmed = wcrTrim(attr_val.?);
             if (trimmed.len > 0) {
                 if (nu := wcrParseNumAndUnit(trimmed)) {
-                    out.appendSlice(wctx.alloc, nu.num) catch {};
-                    out.appendSlice(wctx.alloc, wcrToLowerAlloc(wctx.alloc, nu.unit)) catch {};
-                    return out.items;
+                    out.appendSlice(nu.num) catch {};
+                    out.appendSlice(wcrToLowerAlloc(wctx.alloc, nu.unit)) catch {};
+                    return out.toOwnedSlice() catch "";
                 }
                 if (wcrEql(trimmed, "0") && wcrIndexOf(type_part, "length") != null) return "0px";
                 if (wcrIsNumericStr(trimmed)) {
-                    out.appendSlice(wctx.alloc, trimmed) catch {};
-                    return out.items;
+                    out.appendSlice(trimmed) catch {};
+                    return out.toOwnedSlice() catch "";
                 }
             }
         }
@@ -818,9 +819,9 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
             const trimmed = wcrTrim(attr_val.?);
             if (trimmed.len > 0 && wcrIsNumericStr(trimmed)) {
                 const suffix = if (wcrEql(type_part, "q")) "Q" else type_part;
-                out.appendSlice(wctx.alloc, trimmed) catch {};
-                out.appendSlice(wctx.alloc, suffix) catch {};
-                return out.items;
+                out.appendSlice(trimmed) catch {};
+                out.appendSlice(suffix) catch {};
+                return out.toOwnedSlice() catch "";
             }
         }
         return fb_val;
@@ -828,38 +829,38 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
 
     if (type_part.len == 0 || wcrIndexOf(type_part, "string") != null) {
         if (attr_val != null) {
-            out.append(wctx.alloc, '"') catch {};
+            out.appendByte('"') catch {};
             for (ch of attr_val.?) {
                 if (ch == '"' || ch == '\\') {
-                    out.append(wctx.alloc, '\\') catch {};
+                    out.appendByte('\\') catch {};
                 }
-                out.append(wctx.alloc, ch) catch {};
+                out.appendByte(ch) catch {};
             }
-            out.append(wctx.alloc, '"') catch {};
-            return out.items;
+            out.appendByte('"') catch {};
+            return out.toOwnedSlice() catch "";
         }
         return fb_val;
     }
 
     if (attr_val != null) {
-        out.appendSlice(wctx.alloc, attr_val.?) catch {};
-        return out.items;
+        out.appendSlice(attr_val.?) catch {};
+        return out.toOwnedSlice() catch "";
     }
     return fb_val;
 }
 
 fn wcrResolveAttrExpressions(wctx: WcrCtx, element: JSValue, val: []const u8): []const u8 {
     if (wcrIndexOfIgnoreCase(val, "attr(") == null) return val;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < val.len) {
         const rel_opt = wcrIndexOfIgnoreCase(val[i..], "attr(");
         if (rel_opt == null) {
-            out.appendSlice(wctx.alloc, val[i..]) catch {};
+            out.appendSlice(val[i..]) catch {};
             break;
         }
         const idx = i + rel_opt.?;
-        out.appendSlice(wctx.alloc, val[i..idx]) catch {};
+        out.appendSlice(val[i..idx]) catch {};
         let depth: i32 = 1;
         let j: usize = idx + 5;
         let in_quote: u8 = 0;
@@ -878,43 +879,43 @@ fn wcrResolveAttrExpressions(wctx: WcrCtx, element: JSValue, val: []const u8): [
         }
         const inside = if (j > idx + 5) wcrTrim(val[idx + 5 .. j - 1]) else "";
         const evaluated = wcrEvaluateAttr(wctx, element, inside);
-        out.appendSlice(wctx.alloc, evaluated) catch {};
+        out.appendSlice(evaluated) catch {};
         i = j;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
-fn wcrSplitCssTopLevelWhitespace(alloc: std.mem.Allocator, str: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let tokens: std.ArrayListUnmanaged([]const u8) = .empty;
+fn wcrSplitCssTopLevelWhitespace(alloc: std.mem.Allocator, str: []const u8): ManagedVec<[]const u8> {
+    let tokens = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let in_quote: u8 = 0;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let cur = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
         const c = str[i];
         if (in_quote != 0) {
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
             if (c == in_quote && i > 0 && str[i - 1] != '\\') in_quote = 0;
         } else if (c == '"' || c == '\'') {
             in_quote = c;
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
         } else if (c == '(') {
             depth += 1;
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
         } else if (c == ')') {
             if (depth > 0) depth -= 1;
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
         } else if (depth == 0 && wcrIsWs(c)) {
             if (cur.items.len > 0) {
-                tokens.append(alloc, cur.items) catch {};
-                cur = .empty;
+                tokens.push(cur.toOwnedSlice() catch "") catch {};
+                cur = OwnedBytes.init(alloc);
             }
         } else {
-            cur.append(alloc, c) catch {};
+            cur.appendByte(c) catch {};
         }
     }
     if (cur.items.len > 0) {
-        tokens.append(alloc, cur.items) catch {};
+        tokens.push(cur.toOwnedSlice() catch "") catch {};
     }
     return tokens;
 }
@@ -1133,7 +1134,7 @@ fn wcrIsFlexNum(alloc: std.mem.Allocator, s: []const u8): bool {
     }
     if (wcrStartsWithIgnoreCase(s, "calc(") || wcrStartsWithIgnoreCase(s, "min(") || wcrStartsWithIgnoreCase(s, "max(") || wcrStartsWithIgnoreCase(s, "clamp(")) {
         // Strip sign(...) before checking length/percentage units
-        let buf: std.ArrayListUnmanaged(u8) = .empty;
+        let buf = OwnedBytes.init(alloc);
         let i: usize = 0;
         while (i < s.len) {
             if (i + 5 <= s.len && wcrEqlIgnoreCase(s[i .. i + 5], "sign(")) {
@@ -1144,7 +1145,7 @@ fn wcrIsFlexNum(alloc: std.mem.Allocator, s: []const u8): bool {
                     continue;
                 }
             }
-            buf.append(alloc, s[i]) catch {};
+            buf.appendByte(s[i]) catch {};
             i += 1;
         }
         const cleaned = buf.items;
@@ -1291,13 +1292,13 @@ fn wcrNormAlignPart(alloc: std.mem.Allocator, parts: []const []const u8): []cons
         if (wcrEql(p1, "legacy")) return wcrJoin2(alloc, "legacy ", p0);
         return wcrJoin3(alloc, p0, " ", p1);
     }
-    let buf: std.ArrayListUnmanaged(u8) = .empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < parts.len) : (i += 1) {
-        if (i > 0) buf.append(alloc, ' ') catch {};
-        buf.appendSlice(alloc, wcrToLowerAlloc(alloc, parts[i])) catch {};
+        if (i > 0) buf.appendByte(' ') catch {};
+        buf.appendSlice(wcrToLowerAlloc(alloc, parts[i])) catch {};
     }
-    return buf.items;
+    return buf.toOwnedSlice() catch "";
 }
 
 fn wcrJoinSlice(alloc: std.mem.Allocator, parts: []const []const u8, sep: []const u8): []const u8 {
@@ -1391,7 +1392,7 @@ fn wcrHexDigitVal(c: u8): u32 {
 
 fn wcrUnescapeIdentHex(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
     if (s.len == 0) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const ch = s[i];
@@ -1415,14 +1416,14 @@ fn wcrUnescapeIdentHex(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
             if (cp > 0x7F) return null;
             const c8 = @as(u8, @intCast(cp));
             if (!wcrIsAsciiHex(c8)) return null;
-            out.append(alloc, c8) catch return null;
+            out.appendByte(c8) catch return null;
         } else {
             if (!wcrIsAsciiHex(ch)) return null;
-            out.append(alloc, ch) catch return null;
+            out.appendByte(ch) catch return null;
             i += 1;
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]const u8)? {
@@ -1445,7 +1446,7 @@ fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]con
             const unit_hex = wcrUnescapeIdentHex(alloc, tok[pos..]) orelse return null;
             const total_len = digits.len + unit_hex.len;
             if (total_len == 0 || total_len > 6) return null;
-            let buf = alloc.alloc(u8, 7) catch return null;
+            let buf = unsafe { alloc.alloc(u8, 7) } catch return null;
             buf[0] = '#';
             const pad = 6 - total_len;
             let k: usize = 0;
@@ -1454,7 +1455,7 @@ fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]con
             unsafe { @memcpy(buf[1 + pad + digits.len .. 7], unit_hex); }
             return buf;
         } else {
-            let buf = alloc.alloc(u8, 7) catch return null;
+            let buf = unsafe { alloc.alloc(u8, 7) } catch return null;
             buf[0] = '#';
             const pad = 6 - digits.len;
             let k: usize = 0;
@@ -1466,7 +1467,7 @@ fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]con
     if ((tok[0] >= 'a' && tok[0] <= 'f') || (tok[0] >= 'A' && tok[0] <= 'F') || tok[0] == '\\') {
         const ident_hex = wcrUnescapeIdentHex(alloc, tok) orelse return null;
         if (ident_hex.len != 3 && ident_hex.len != 6) return null;
-        let buf = alloc.alloc(u8, 1 + ident_hex.len) catch return null;
+        let buf = unsafe { alloc.alloc(u8, 1 + ident_hex.len) } catch return null;
         buf[0] = '#';
         unsafe { @memcpy(buf[1 .. 1 + ident_hex.len], ident_hex); }
         return buf;
@@ -1476,7 +1477,7 @@ fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]con
 
 fn wcrRewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     if (wcrIndexOfIgnoreCase(raw, "clamp(") == null) return null;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let changed = false;
     while (i < raw.len) {
@@ -1505,14 +1506,14 @@ fn wcrRewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8
                     return null;
                 }
             }
-            out.appendSlice(alloc, "calc(") catch return null;
-            out.appendSlice(alloc, p1) catch return null;
-            out.append(alloc, ')') catch return null;
+            out.appendSlice("calc(") catch return null;
+            out.appendSlice(p1) catch return null;
+            out.appendByte(')') catch return null;
             changed = true;
             i = j;
             continue;
         }
-        out.append(alloc, raw[i]) catch return null;
+        out.appendByte(raw[i]) catch return null;
         i += 1;
     }
     return if (changed) out.items else null;
@@ -1550,13 +1551,13 @@ fn wcrValidateAndNormQuirkColorValue(
     if (wcrEql(key, "border-color")) {
         const toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, val);
         if (toks.items.len == 0 || toks.items.len > 4) return null;
-        let norm_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        let norm_parts = ManagedVec<[]const u8>.init(wctx.alloc);
         for (tk of toks.items) {
             if (wcrIsValidStandardColor(wctx, tk)) {
-                norm_parts.append(wctx.alloc, tk) catch return null;
+                norm_parts.push(tk) catch return null;
             } else if (is_quirks) {
                 const q = wcrTryParseQuirkyColor(wctx.alloc, tk) orelse return null;
-                norm_parts.append(wctx.alloc, q) catch return null;
+                norm_parts.push(q) catch return null;
             } else {
                 return null;
             }
@@ -1760,7 +1761,7 @@ fn wcrValidateAndNormQuirkLengthValue(alloc: std.mem.Allocator, key: []const u8,
 
     if (wcrEql(key, "background-position")) {
         let changed = false;
-        let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_layers = ManagedVec<[]const u8>.init(alloc);
         let start: usize = 0;
         let depth: i32 = 0;
         let i: usize = 0;
@@ -1774,13 +1775,13 @@ fn wcrValidateAndNormQuirkLengthValue(alloc: std.mem.Allocator, key: []const u8,
                 if (layer.len == 0) return null;
                 const toks = wcrSplitCssTopLevelWhitespace(alloc, layer);
                 if (toks.items.len < 1 || toks.items.len > 4) return null;
-                let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+                let out_toks = ManagedVec<[]const u8>.init(alloc);
                 for (tk of toks.items) {
                     const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
                     if (n_opt == null) return null;
-                    out_toks.append(alloc, n_opt.?) catch return null;
+                    out_toks.push(n_opt.?) catch return null;
                 }
-                out_layers.append(alloc, wcrJoinSlice(alloc, out_toks.items, " ")) catch return null;
+                out_layers.push(wcrJoinSlice(alloc, out_toks.items, " ")) catch return null;
                 start = i + 1;
             }
         }
@@ -1793,15 +1794,15 @@ fn wcrValidateAndNormQuirkLengthValue(alloc: std.mem.Allocator, key: []const u8,
         if (toks.items.len < 1 || toks.items.len > 3) return null;
         let changed = false;
         let len_count: usize = 0;
-        let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_toks = ManagedVec<[]const u8>.init(alloc);
         for (tk of toks.items) {
             if (wcrEqlIgnoreCase(tk, "hanging") || wcrEqlIgnoreCase(tk, "each-line")) {
-                out_toks.append(alloc, tk) catch return null;
+                out_toks.push(tk) catch return null;
             } else {
                 const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
                 if (n_opt == null) return null;
                 len_count += 1;
-                out_toks.append(alloc, n_opt.?) catch return null;
+                out_toks.push(n_opt.?) catch return null;
             }
         }
         if (len_count != 1) return null;
@@ -1818,11 +1819,11 @@ fn wcrValidateAndNormQuirkLengthValue(alloc: std.mem.Allocator, key: []const u8,
     const toks = wcrSplitCssTopLevelWhitespace(alloc, val);
     if (toks.items.len < 1 || toks.items.len > max_toks) return null;
     let changed = false;
-    let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    let out_toks = ManagedVec<[]const u8>.init(alloc);
     for (tk of toks.items) {
         const n_opt = wcrValidateAndNormSingleLenTok(alloc, key, tk, allow_quirk, &changed);
         if (n_opt == null) return null;
-        out_toks.append(alloc, n_opt.?) catch return null;
+        out_toks.push(n_opt.?) catch return null;
     }
     if (!changed) return val;
     return wcrJoinSlice(alloc, out_toks.items, " ");
@@ -2282,11 +2283,11 @@ fn wcrParseDeclarationsBlockInto(
                         let grow: []const u8 = "1";
                         let shrink: []const u8 = "1";
                         let basis: []const u8 = "0%";
-                        let nums: std.ArrayListUnmanaged([]const u8) = .empty;
+                        let nums = ManagedVec<[]const u8>.init(wctx.alloc);
                         let found_basis: []const u8 = "";
                         for (p of parts.items) {
                             if (wcrIsFlexNum(wctx.alloc, p) && !(nums.items.len == 2 && wcrEql(p, "0"))) {
-                                nums.append(wctx.alloc, p) catch {};
+                                nums.push(p) catch {};
                             } else {
                                 found_basis = p;
                             }
@@ -2335,7 +2336,11 @@ fn wcrParseDeclarationsBlockInto(
             }
             const h_toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, h_part);
             const hx_opt = wcrExpandFourSides(h_toks.items);
-            const hy_opt = if (v_part.len > 0) wcrExpandFourSides(wcrSplitCssTopLevelWhitespace(wctx.alloc, v_part).items) else null;
+            let hy_opt: ([4][]const u8)? = null;
+            if (v_part.len > 0) {
+                const v_toks = wcrSplitCssTopLevelWhitespace(wctx.alloc, v_part);
+                hy_opt = wcrExpandFourSides(v_toks.items);
+            }
             if (hx := hx_opt) {
                 const corners: [4][]const u8 = [
                     "border-top-left-radius",
@@ -2707,8 +2712,8 @@ fn wcrGetWmAndDir(wctx: WcrCtx, el: JSValue): struct { wm: []const u8, dir: []co
     if (!wcrIsValidObj(el)) return .{ wm: wm, dir: dir };
 
     const nid = wcrGetIntProp(wctx.ctx, el, "_nid", 0);
-    let wm_buf: std.ArrayListUnmanaged(u8) = .empty;
-    let dir_buf: std.ArrayListUnmanaged(u8) = .empty;
+    let wm_buf = OwnedBytes.init(wctx.alloc);
+    let dir_buf = OwnedBytes.init(wctx.alloc);
 
     if (nid > 0 && wcrHasGlobalFn(wctx, "__capsurf_get_computed_prop")) {
         const j_wm = jsNewString(wctx.ctx, "writing-mode");
@@ -2719,7 +2724,7 @@ fn wcrGetWmAndDir(wctx: WcrCtx, el: JSValue): struct { wm: []const u8, dir: []co
             const w_t = wcrToLowerAlloc(wctx.alloc, wcrTrim(ws));
             if (w_t.len > 0) {
                 wm_buf.clearRetainingCapacity();
-                wm_buf.appendSlice(wctx.alloc, w_t) catch {};
+                wm_buf.appendSlice(w_t) catch {};
             }
         }
         const j_dir = jsNewString(wctx.ctx, "direction");
@@ -2730,7 +2735,7 @@ fn wcrGetWmAndDir(wctx: WcrCtx, el: JSValue): struct { wm: []const u8, dir: []co
             const d_t = wcrToLowerAlloc(wctx.alloc, wcrTrim(ds));
             if (d_t.len > 0) {
                 dir_buf.clearRetainingCapacity();
-                dir_buf.appendSlice(wctx.alloc, d_t) catch {};
+                dir_buf.appendSlice(d_t) catch {};
             }
         }
     }
@@ -2748,11 +2753,11 @@ fn wcrGetWmAndDir(wctx: WcrCtx, el: JSValue): struct { wm: []const u8, dir: []co
                 const dv = wcrTrim(td[cidx + 1 ..]);
                 if (wcrEql(dk, "writing-mode") && dv.len > 0) {
                     wm_buf.clearRetainingCapacity();
-                    wm_buf.appendSlice(wctx.alloc, dv) catch {};
+                    wm_buf.appendSlice(dv) catch {};
                 }
                 if (wcrEql(dk, "direction") && (wcrEql(dv, "ltr") || wcrEql(dv, "rtl"))) {
                     dir_buf.clearRetainingCapacity();
-                    dir_buf.appendSlice(wctx.alloc, dv) catch {};
+                    dir_buf.appendSlice(dv) catch {};
                 }
             }
         }
@@ -2764,7 +2769,7 @@ fn wcrGetWmAndDir(wctx: WcrCtx, el: JSValue): struct { wm: []const u8, dir: []co
     const da = wcrToLowerAlloc(wctx.alloc, wcrJsToStr(wctx.ctx, wctx.alloc, da_v));
     if (wcrEql(da, "ltr") || wcrEql(da, "rtl")) {
         dir_buf.clearRetainingCapacity();
-        dir_buf.appendSlice(wctx.alloc, da) catch {};
+        dir_buf.appendSlice(da) catch {};
     }
     if (wm_buf.items.len > 0) wm = wm_buf.items;
     if (dir_buf.items.len > 0) dir = dir_buf.items;
@@ -2815,19 +2820,19 @@ fn wcrResolveScrollButtonDir(wctx: WcrCtx, p_str: []const u8, el: JSValue): ([]c
     return if (is_rtl) "left" else "right";
 }
 
-fn wcrSplitTopLevelComma(alloc: std.mem.Allocator, sel_str: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+fn wcrSplitTopLevelComma(alloc: std.mem.Allocator, sel_str: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
+    let cur = OwnedBytes.init(alloc);
     let sd: i32 = 0;
     let sq: u8 = 0;
     let si: usize = 0;
     while (si < sel_str.len) : (si += 1) {
         const ch = sel_str[si];
         if (sq != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == '\\' && si + 1 < sel_str.len) {
                 si += 1;
-                cur.append(alloc, sel_str[si]) catch {};
+                cur.appendByte(sel_str[si]) catch {};
             } else if (ch == sq) {
                 sq = 0;
             }
@@ -2835,21 +2840,21 @@ fn wcrSplitTopLevelComma(alloc: std.mem.Allocator, sel_str: []const u8): std.Arr
         }
         if (ch == '"' || ch == '\'') {
             sq = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if (ch == '(' || ch == '[') {
             sd += 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if ((ch == ')' || ch == ']') && sd > 0) {
             sd -= 1;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         } else if (ch == ',' && sd == 0) {
-            out.append(alloc, cur.items) catch {};
-            cur = .empty;
+            out.push(cur.toOwnedSlice() catch "") catch {};
+            cur = OwnedBytes.init(alloc);
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
-    if (cur.items.len > 0) out.append(alloc, cur.items) catch {};
+    if (cur.items.len > 0) out.push(cur.toOwnedSlice() catch "") catch {};
     return out;
 }
 
@@ -2893,17 +2898,17 @@ fn wcrIsMatchedPseudoElementName(p: []const u8): bool {
 }
 
 fn wcrUnescapeCssPart(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '\\' && i + 1 < s.len) {
             i += 1;
-            out.append(alloc, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
         } else {
-            out.append(alloc, s[i]) catch {};
+            out.appendByte(s[i]) catch {};
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wcrFindPartHostForSingle(wctx: WcrCtx, element: JSValue, base_sel: []const u8): JSValue {
@@ -2988,7 +2993,7 @@ fn wcrFindPartHostForSingle(wctx: WcrCtx, element: JSValue, base_sel: []const u8
             JS_FreeValue(wctx.ctx, host);
             break;
         }
-        let next_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        let next_parts = ManagedVec<[]const u8>.init(wctx.alloc);
         let ei: usize = 0;
         while (ei < raw_ep.len) {
             const c_opt = wcrIndexOfByte(raw_ep[ei..], ',');
@@ -3007,7 +3012,7 @@ fn wcrFindPartHostForSingle(wctx: WcrCtx, element: JSValue, base_sel: []const u8
                 }
                 for (pt of cur_parts.items) {
                     if (wcrEql(pt, inner_nm)) {
-                        next_parts.append(wctx.alloc, outer_nm) catch {};
+                        next_parts.push(outer_nm) catch {};
                         break;
                     }
                 }
@@ -3034,7 +3039,7 @@ fn wcrMatchPartSelector(wctx: WcrCtx, element: JSValue, base_sel: []const u8): b
 
 fn wcrReplacePartSiblingCalls(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     if (wcrIndexOfIgnoreCase(s, "sibling-index") == null && wcrIndexOfIgnoreCase(s, "sibling-count") == null) return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (wcrStartsWithIgnoreCase(s[i..], "sibling-index") || wcrStartsWithIgnoreCase(s[i..], "sibling-count")) {
@@ -3044,16 +3049,16 @@ fn wcrReplacePartSiblingCalls(alloc: std.mem.Allocator, s: []const u8): []const 
                 j += 1;
                 while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
-                    out.append(alloc, '1') catch return s;
+                    out.appendByte('1') catch return s;
                     i = j + 1;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wcrRewritePartDecl(wctx: WcrCtx, element: JSValue, sel_str: []const u8, decl_block: []const u8): []const u8 {
@@ -3074,7 +3079,7 @@ fn wcrRewritePartDecl(wctx: WcrCtx, element: JSValue, sel_str: []const u8, decl_
         }
     }
     if (!wcrIsValidObj(matched_host)) return decl_block;
-    let res_buf: std.ArrayListUnmanaged(u8) = .empty;
+    let res_buf = OwnedBytes.init(wctx.alloc);
     {
         defer JS_FreeValue(wctx.ctx, matched_host);
         let tmp = decl_block;
@@ -3082,9 +3087,9 @@ fn wcrRewritePartDecl(wctx: WcrCtx, element: JSValue, sel_str: []const u8, decl_
             tmp = wcrResolveAttrExpressions(wctx, matched_host, tmp);
         }
         tmp = wcrReplacePartSiblingCalls(wctx.alloc, tmp);
-        res_buf.appendSlice(wctx.alloc, tmp) catch return decl_block;
+        res_buf.appendSlice(tmp) catch return decl_block;
     }
-    return res_buf.items;
+    return res_buf.toOwnedSlice() catch "";
 }
 
 fn wcrSplitMatchedPseudoEl(alloc: std.mem.Allocator, raw: []const u8): struct { pseudo: []const u8, base: []const u8 } {
@@ -3330,7 +3335,7 @@ const WcrMatchedRule = struct {
 };
 
 const WcrLayerState = struct {
-    order_map: std.StringHashMapUnmanaged(i32),
+    order_map: ManagedStringMap<i32>,
     layer_seq: i32,
     anon_seq: i32,
 };
@@ -3347,7 +3352,7 @@ fn wcrRegisterLayerPath(alloc: std.mem.Allocator, ls: *WcrLayerState, full_path:
         if (seg.len > 0) {
             acc = if (acc.len > 0) wcrJoin3(alloc, acc, ".", seg) else seg;
             if (!ls.order_map.contains(acc)) {
-                ls.order_map.put(alloc, acc, ls.layer_seq) catch {};
+                ls.order_map.put(acc, ls.layer_seq) catch {};
                 ls.layer_seq += 1;
             }
         }
@@ -3358,18 +3363,18 @@ fn wcrRegisterLayerPath(alloc: std.mem.Allocator, ls: *WcrLayerState, full_path:
 
 fn wcrPushLayer(alloc: std.mem.Allocator, ls: *WcrLayerState, layer_prefix: []const u8, raw_name: []const u8): []const u8 {
     const nm = wcrTrim(raw_name);
-    let full_buf: std.ArrayListUnmanaged(u8) = .empty;
+    let full_buf = OwnedBytes.init(alloc);
     if (nm.len > 0) {
         const fp = if (layer_prefix.len > 0) wcrJoin3(alloc, layer_prefix, ".", nm) else nm;
-        full_buf.appendSlice(alloc, wcrRegisterLayerPath(alloc, ls, fp)) catch {};
+        full_buf.appendSlice(wcrRegisterLayerPath(alloc, ls, fp)) catch {};
     } else {
         const anon_num = std.fmt.allocPrint(alloc, "{d}", .{ls.anon_seq}) catch "0";
         ls.anon_seq += 1;
         const anon_name = wcrJoin2(alloc, "__anon_", anon_num);
         const fp = if (layer_prefix.len > 0) wcrJoin3(alloc, layer_prefix, ".", anon_name) else anon_name;
-        full_buf.appendSlice(alloc, wcrRegisterLayerPath(alloc, ls, fp)) catch {};
+        full_buf.appendSlice(wcrRegisterLayerPath(alloc, ls, fp)) catch {};
     }
-    return full_buf.items;
+    return full_buf.toOwnedSlice() catch "";
 }
 
 fn wcrCmpLayer(alloc: std.mem.Allocator, ls: *WcrLayerState, a: []const u8, b: []const u8): i32 {
@@ -3410,16 +3415,16 @@ fn wcrIsCommentSepChar(c: u8): bool {
 
 fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
     if (wcrIndexOf(txt, "/*") == null) return txt;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let in_quote: u8 = 0;
     while (i < txt.len) {
         const ch = txt[i];
         if (in_quote != 0) {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < txt.len) {
                 i += 1;
-                out.append(alloc, txt[i]) catch {};
+                out.appendByte(txt[i]) catch {};
             } else if (ch == in_quote) {
                 in_quote = 0;
             }
@@ -3428,7 +3433,7 @@ fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
         }
         if (ch == '"' || ch == '\'') {
             in_quote = ch;
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             i += 1;
             continue;
         }
@@ -3439,14 +3444,14 @@ fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
             if (out.items.len > 0 && i < txt.len &&
                 wcrIsCommentSepChar(out.items[out.items.len - 1]) && wcrIsCommentSepChar(txt[i]))
             {
-                out.append(alloc, ' ') catch {};
+                out.appendByte(' ') catch {};
             }
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             i += 1;
         }
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wcrResolveVpUnitPx(num: f64, unit_raw: []const u8, vw: f64, vh: f64): f64? {
@@ -3537,7 +3542,7 @@ fn wcrEvalMediaCalc(expr_raw: []const u8, vw: f64, vh: f64): f64? {
 }
 
 fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, vh: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let i: usize = 0;
     while (i < query.len) {
@@ -3552,7 +3557,7 @@ fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, 
                 if (px := wcrEvalMediaCalc(query[i + 5 .. j - 1], vw, vh)) {
                     const fs = std.fmt.allocPrint(alloc, "{d:.4}px", .{px}) catch "";
                     if (fs.len > 0) {
-                        out.appendSlice(alloc, fs) catch return query;
+                        out.appendSlice(fs) catch return query;
                         changed = true;
                         i = j;
                         continue;
@@ -3572,7 +3577,7 @@ fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, 
                         if (px := wcrResolveVpUnitPx(num, query[u_start..j], vw, vh)) {
                             const fs = std.fmt.allocPrint(alloc, "{d:.4}px", .{px}) catch "";
                             if (fs.len > 0) {
-                                out.appendSlice(alloc, fs) catch return query;
+                                out.appendSlice(fs) catch return query;
                                 changed = true;
                                 i = j;
                                 continue;
@@ -3582,7 +3587,7 @@ fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, 
                 }
             }
         }
-        out.append(alloc, query[i]) catch return query;
+        out.appendByte(query[i]) catch return query;
         i += 1;
     }
     return if (changed) out.items else query;
@@ -3677,7 +3682,7 @@ fn wcrNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): 
     if (wcrIndexOfIgnoreCase(query, "color") == null && wcrIndexOfIgnoreCase(query, "monochrome") == null) {
         return query;
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let i: usize = 0;
     while (i < query.len) {
@@ -3700,14 +3705,14 @@ fn wcrNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): 
                 if (wcrIndexOfByte(inner, '(') == null) {
                     if (res := wcrEvalColorMediaFeature(inner)) {
                         changed = true;
-                        out.appendSlice(alloc, if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
+                        out.appendSlice(if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
                         i = close_idx + 1;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, query[i]) catch return query;
+        out.appendByte(query[i]) catch return query;
         i += 1;
     }
     return if (changed) out.items else query;
@@ -3886,7 +3891,7 @@ fn wcrCollectNestedRules(
     element: JSValue,
     parse_fn: JSValue,
     ls: *WcrLayerState,
-    matched: *std.ArrayListUnmanaged(WcrMatchedRule),
+    matched: *ManagedVec<WcrMatchedRule>,
     seq: *i32,
     layer_prefix: []const u8,
     cur_prox: i32,
@@ -3909,7 +3914,7 @@ fn wcrCollectNestedRules(
         if (fast_el && !wcrIsValidObj(scope_root)) {
             if (wcrIsSimpleClassOrId(cur_sel, '.')) {
                 if (wcrHasElementClass(fast_classes, cur_sel[1..])) {
-                    matched.append(wctx.alloc, WcrMatchedRule{
+                    matched.push(WcrMatchedRule{
                         decl: d_text,
                         layer: layer_prefix,
                         spec: wcrCalcSingleSelectorSpecificity(wctx.alloc, spec_sel),
@@ -3922,7 +3927,7 @@ fn wcrCollectNestedRules(
             }
             if (wcrIsSimpleClassOrId(cur_sel, '#')) {
                 if (wcrEql(fast_id, cur_sel[1..])) {
-                    matched.append(wctx.alloc, WcrMatchedRule{
+                    matched.push(WcrMatchedRule{
                         decl: d_text,
                         layer: layer_prefix,
                         spec: wcrCalcSingleSelectorSpecificity(wctx.alloc, spec_sel),
@@ -3935,7 +3940,7 @@ fn wcrCollectNestedRules(
             }
         }
         if (wcrMatchesSelector(wctx, element, cur_sel, normalized_pseudo, scope_root, ns_map)) {
-            matched.append(wctx.alloc, WcrMatchedRule{
+            matched.push(WcrMatchedRule{
                 decl: wcrRewritePartDecl(wctx, element, cur_sel, d_text),
                 layer: layer_prefix,
                 spec: wcrCalcMatchedSelectorSpecificity(wctx, element, spec_sel, normalized_pseudo),
@@ -3950,7 +3955,7 @@ fn wcrCollectNestedRules(
     const sub_rules = wcrGetParsedRulesJs(wctx, parse_fn, d_text);
     defer JS_FreeValue(wctx.ctx, sub_rules);
     const slen = wcrGetArrayLen(wctx.ctx, sub_rules);
-    let own_decls: std.ArrayListUnmanaged(u8) = .empty;
+    let own_decls = OwnedBytes.init(wctx.alloc);
     let si: u32 = 0;
     while (si < slen) : (si += 1) {
         const sr = JS_GetPropertyUint32(wctx.ctx, sub_rules, si);
@@ -3970,8 +3975,8 @@ fn wcrCollectNestedRules(
             }
         } else if (wcrStartsWithIgnoreCase(s_sel, "@layer") && (s_sel.len == 6 || wcrIsWs(s_sel[6]))) {
             if (s_decl.len < d_text.len) {
-                let next_buf: std.ArrayListUnmanaged(u8) = .empty;
-                next_buf.appendSlice(wctx.alloc, wcrPushLayer(wctx.alloc, ls, layer_prefix, wcrTrim(s_sel[6..]))) catch {};
+                let next_buf = OwnedBytes.init(wctx.alloc);
+                next_buf.appendSlice(wcrPushLayer(wctx.alloc, ls, layer_prefix, wcrTrim(s_sel[6..]))) catch {};
                 wcrCollectNestedRules(wctx, element, parse_fn, ls, matched, seq, next_buf.items, cur_prox, normalized_pseudo, scope_root, ns_map, fast_el, fast_classes, fast_id, cur_sel, s_decl, nest_depth + 1);
             }
         } else if (wcrStartsWith(s_sel, "@")) {
@@ -3979,15 +3984,15 @@ fn wcrCollectNestedRules(
         } else if (s_sel.len > 0) {
             const needs_is = wcrIndexOfByte(cur_sel, ',') != null || wcrIndexOfByte(cur_sel, ' ') != null || wcrIndexOfByte(cur_sel, '>') != null || wcrIndexOfByte(cur_sel, '+') != null || wcrIndexOfByte(cur_sel, '~') != null;
             const parent_ref = if (needs_is) wcrJoin3(wctx.alloc, ":is(", cur_sel, ")") else cur_sel;
-            let fb: std.ArrayListUnmanaged(u8) = .empty;
+            let fb = OwnedBytes.init(wctx.alloc);
             if (wcrIndexOfByte(s_sel, '&') != null) {
                 for (ch of s_sel) {
-                    if (ch == '&') fb.appendSlice(wctx.alloc, parent_ref) catch {} else fb.append(wctx.alloc, ch) catch {};
+                    if (ch == '&') fb.appendSlice(parent_ref) catch {} else fb.appendByte(ch) catch {};
                 }
             } else {
-                fb.appendSlice(wctx.alloc, parent_ref) catch {};
-                fb.append(wctx.alloc, ' ') catch {};
-                fb.appendSlice(wctx.alloc, s_sel) catch {};
+                fb.appendSlice(parent_ref) catch {};
+                fb.appendByte(' ') catch {};
+                fb.appendSlice(s_sel) catch {};
             }
             const full_sel = fb.items;
             if (s_decl.len < d_text.len) {
@@ -3996,14 +4001,14 @@ fn wcrCollectNestedRules(
         } else {
             if (css_txt := wcrGetStrProp(wctx.ctx, wctx.alloc, sr, "cssText")) {
                 if (css_txt.len > 0) {
-                    if (own_decls.items.len > 0) own_decls.append(wctx.alloc, ';') catch {};
-                    own_decls.appendSlice(wctx.alloc, css_txt) catch {};
+                    if (own_decls.items.len > 0) own_decls.appendByte(';') catch {};
+                    own_decls.appendSlice(css_txt) catch {};
                 }
             }
         }
     }
     if (own_decls.items.len > 0 && wcrMatchesSelector(wctx, element, cur_sel, normalized_pseudo, scope_root, ns_map)) {
-        matched.append(wctx.alloc, WcrMatchedRule{
+        matched.push(WcrMatchedRule{
             decl: wcrRewritePartDecl(wctx, element, cur_sel, own_decls.items),
             layer: layer_prefix,
             spec: wcrCalcMatchedSelectorSpecificity(wctx, element, spec_sel, normalized_pseudo),
@@ -4099,7 +4104,7 @@ fn wcrExpandSiblingCalls(wctx: WcrCtx, el: JSValue, s: []const u8): []const u8 {
     const sc = wcrGetSiblingIndexCount(wctx, el);
     const idx_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{sc.idx}) catch return s;
     const cnt_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{sc.cnt}) catch return s;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < s.len) {
         let is_idx = false;
@@ -4116,16 +4121,16 @@ fn wcrExpandSiblingCalls(wctx: WcrCtx, el: JSValue, s: []const u8): []const u8 {
                 j += 1;
                 while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
-                    out.appendSlice(wctx.alloc, if (is_idx) idx_s else cnt_s) catch return s;
+                    out.appendSlice(if (is_idx) idx_s else cnt_s) catch return s;
                     i = j + 1;
                     continue;
                 }
             }
         }
-        out.append(wctx.alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wcrStripOuterParens(s_raw: []const u8): []const u8 {
@@ -4276,8 +4281,8 @@ fn wcrEvalSingleContainerSizeFeat(wctx: WcrCtx, container_el: JSValue, cs: JSVal
 fn wcrEvalContainerSizeCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, cond_raw: []const u8): bool {
     const cond = wcrStripOuterParens(cond_raw);
     if (cond.len == 0) return false;
-    let or_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-    let and_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let or_parts = ManagedVec<[]const u8>.init(wctx.alloc);
+    let and_parts = ManagedVec<[]const u8>.init(wctx.alloc);
     {
         let start: usize = 0;
         let d: i32 = 0;
@@ -4294,20 +4299,20 @@ fn wcrEvalContainerSizeCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, co
             if (ch == ')') { if (d > 0) d -= 1; continue; }
             if (d == 0) {
                 if (i + 4 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 3], "or") && wcrIsWs(cond[i + 3])) {
-                    or_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    or_parts.push(wcrTrim(cond[start..i])) catch {};
                     start = i + 4;
                     i += 3;
                 } else if (i + 5 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 4], "and") && wcrIsWs(cond[i + 4])) {
-                    and_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    and_parts.push(wcrTrim(cond[start..i])) catch {};
                     start = i + 5;
                     i += 4;
                 }
             }
         }
         if (or_parts.items.len > 0) {
-            or_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+            or_parts.push(wcrTrim(cond[start..])) catch {};
         } else if (and_parts.items.len > 0) {
-            and_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+            and_parts.push(wcrTrim(cond[start..])) catch {};
         }
     }
     if (or_parts.items.len > 1) {
@@ -4402,8 +4407,8 @@ fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, c
         if (!wraps_all) break;
         cond = wcrTrim(cond[1 .. cond.len - 1]);
     }
-    let or_parts: std.ArrayListUnmanaged([]const u8) = .empty;
-    let and_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let or_parts = ManagedVec<[]const u8>.init(wctx.alloc);
+    let and_parts = ManagedVec<[]const u8>.init(wctx.alloc);
     {
         let start: usize = 0;
         let d: i32 = 0;
@@ -4420,20 +4425,20 @@ fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, c
             if (ch == ')') { if (d > 0) d -= 1; continue; }
             if (d == 0) {
                 if (i + 4 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 3], "or") && wcrIsWs(cond[i + 3])) {
-                    or_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    or_parts.push(wcrTrim(cond[start..i])) catch {};
                     start = i + 4;
                     i += 3;
                 } else if (i + 5 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 4], "and") && wcrIsWs(cond[i + 4])) {
-                    and_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    and_parts.push(wcrTrim(cond[start..i])) catch {};
                     start = i + 5;
                     i += 4;
                 }
             }
         }
         if (or_parts.items.len > 0) {
-            or_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+            or_parts.push(wcrTrim(cond[start..])) catch {};
         } else if (and_parts.items.len > 0) {
-            and_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+            and_parts.push(wcrTrim(cond[start..])) catch {};
         }
     }
     if (or_parts.items.len > 1) {
@@ -5016,7 +5021,7 @@ fn wcrCollectFromText(
     element: JSValue,
     parse_fn: JSValue,
     ls: *WcrLayerState,
-    matched: *std.ArrayListUnmanaged(WcrMatchedRule),
+    matched: *ManagedVec<WcrMatchedRule>,
     seq: *i32,
     normalized_pseudo: []const u8,
     fast_el: bool,
@@ -5049,7 +5054,7 @@ fn wcrCollectFromText(
             }
             if (sel.len == 0 && raw_css.len > 0 && wcrIsValidObj(scope_root) && wcrIndexOfByte(raw_css, ':') != null && wcrIndexOfByte(raw_css, '{') == null && !wcrStartsWith(raw_css, "@")) {
                 if (wcrSameNode(wctx.ctx, element, scope_root) && normalized_pseudo.len == 0) {
-                    matched.append(wctx.alloc, WcrMatchedRule{
+                    matched.push(WcrMatchedRule{
                         decl: raw_css,
                         layer: layer_prefix,
                         spec: 0,
@@ -5080,8 +5085,8 @@ fn wcrCollectFromText(
                 continue;
             }
             if (wcrStartsWithIgnoreCase(sel, "@layer") && (sel.len == 6 || wcrIsWs(sel[6]))) {
-                let next_buf: std.ArrayListUnmanaged(u8) = .empty;
-                next_buf.appendSlice(wctx.alloc, wcrPushLayer(wctx.alloc, ls, layer_prefix, sel[6..])) catch {};
+                let next_buf = OwnedBytes.init(wctx.alloc);
+                next_buf.appendSlice(wcrPushLayer(wctx.alloc, ls, layer_prefix, sel[6..])) catch {};
                 wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, next_buf.items, scope_root, scope_prox, depth + 1, ns_map);
             } else if (wcrStartsWithIgnoreCase(sel, "@media") && (sel.len == 6 || wcrIsWs(sel[6]))) {
                 const query = wcrTrim(sel[6..]);
@@ -5117,16 +5122,16 @@ fn wcrCollectFromText(
                 const start_opt = wcrJsToOptStr(wctx.ctx, wctx.alloc, start_v);
                 const end_opt = wcrJsToOptStr(wctx.ctx, wctx.alloc, end_v);
 
-                let cand_roots: std.ArrayListUnmanaged(JSValue) = .empty;
-                let cand_proxs: std.ArrayListUnmanaged(i32) = .empty;
+                let cand_roots = ManagedVec<JSValue>.init(wctx.alloc);
+                let cand_proxs = ManagedVec<i32>.init(wctx.alloc);
 
                 if (st_sel := start_opt) {
                     let cur = JS_DupValue(wctx.ctx, element);
                     let dist: i32 = 0;
                     while (wcrIsValidObj(cur) && wcrGetIntProp(wctx.ctx, cur, "nodeType", 0) == 1) {
                         if (wcrMatchesSingleSelector(wctx, cur, st_sel, scope_root, jsUndefined())) {
-                            cand_roots.append(wctx.alloc, JS_DupValue(wctx.ctx, cur)) catch {};
-                            cand_proxs.append(wctx.alloc, dist) catch {};
+                            cand_roots.push(JS_DupValue(wctx.ctx, cur)) catch {};
+                            cand_proxs.push(dist) catch {};
                         }
                         const pe = JS_GetPropertyStr(wctx.ctx, cur, "parentElement");
                         JS_FreeValue(wctx.ctx, cur);
@@ -5152,8 +5157,8 @@ fn wcrCollectFromText(
                             }
                         }
                         if (has_style) {
-                            cand_roots.append(wctx.alloc, JS_DupValue(wctx.ctx, cur)) catch {};
-                            cand_proxs.append(wctx.alloc, dist) catch {};
+                            cand_roots.push(JS_DupValue(wctx.ctx, cur)) catch {};
+                            cand_proxs.push(dist) catch {};
                             JS_FreeValue(wctx.ctx, cur);
                             break;
                         }
@@ -5210,7 +5215,7 @@ fn wcrCollectFromText(
         const decl_block = text[ob + 1 .. cb];
         if (sel_str.len > 0 && wcrIndexOfByte(sel_str, '}') == null && wcrIndexOfByte(decl_block, '{') == null) {
             if (wcrMatchesSelector(wctx, element, sel_str, normalized_pseudo, jsUndefined(), ns_map)) {
-                matched.append(wctx.alloc, WcrMatchedRule{
+                matched.push(WcrMatchedRule{
                     decl: wcrRewritePartDecl(wctx, element, sel_str, decl_block),
                     layer: layer_prefix,
                     spec: wcrCalcMatchedSelectorSpecificity(wctx, element, sel_str, normalized_pseudo),
@@ -5257,8 +5262,8 @@ fn wcrParseCssRulesInto(
     normalized_pseudo: []const u8,
     mode: []const u8,
 ) {
-    let sheet_list: std.ArrayListUnmanaged([]const u8) = .empty;
-    let raw_buf: std.ArrayListUnmanaged(u8) = .empty;
+    let sheet_list = ManagedVec<[]const u8>.init(wctx.alloc);
+    let raw_buf = OwnedBytes.init(wctx.alloc);
     if (JS_IsArray(css_text_or_list)) {
         const len = wcrGetArrayLen(wctx.ctx, css_text_or_list);
         let i: u32 = 0;
@@ -5266,14 +5271,14 @@ fn wcrParseCssRulesInto(
             const item = JS_GetPropertyUint32(wctx.ctx, css_text_or_list, i);
             defer JS_FreeValue(wctx.ctx, item);
             const s = wcrJsToStr(wctx.ctx, wctx.alloc, item);
-            sheet_list.append(wctx.alloc, s) catch {};
-            if (i > 0) raw_buf.append(wctx.alloc, '\n') catch {};
-            raw_buf.appendSlice(wctx.alloc, s) catch {};
+            sheet_list.push(s) catch {};
+            if (i > 0) raw_buf.appendByte('\n') catch {};
+            raw_buf.appendSlice(s) catch {};
         }
     } else {
         const s = wcrJsToStr(wctx.ctx, wctx.alloc, css_text_or_list);
-        sheet_list.append(wctx.alloc, s) catch {};
-        raw_buf.appendSlice(wctx.alloc, s) catch {};
+        sheet_list.push(s) catch {};
+        raw_buf.appendSlice(s) catch {};
     }
     const clean_css = raw_buf.items;
 
@@ -5281,15 +5286,15 @@ fn wcrParseCssRulesInto(
     defer JS_FreeValue(wctx.ctx, parse_fn);
 
     let ls = WcrLayerState{
-        order_map: .empty,
+        order_map: ManagedStringMap<i32>.init(wctx.alloc),
         layer_seq: 0,
         anon_seq: 0,
     };
-    let matched: std.ArrayListUnmanaged(WcrMatchedRule) = .empty;
+    let matched = ManagedVec<WcrMatchedRule>.init(wctx.alloc);
     let seq: i32 = 0;
 
     const fast_el = normalized_pseudo.len == 0 && wcrIsValidObj(element) && wcrGetIntProp(wctx.ctx, element, "nodeType", 0) == 1;
-    let fast_classes: std.ArrayListUnmanaged([]const u8) = .empty;
+    let fast_classes = ManagedVec<[]const u8>.init(wctx.alloc);
     let fast_id: []const u8 = "";
     if (fast_el) {
         const cn = JS_GetPropertyStr(wctx.ctx, element, "className");
@@ -5334,7 +5339,7 @@ fn wcrParseCssRulesInto(
     const has_revert_rule = wcrIndexOfIgnoreCase(clean_css, "revert-rule") != null || wcrHasVarOrEnvCall(clean_css);
 
     if (!wcrEql(mode, "important")) {
-        const normal_sorted = wctx.alloc.dupe(WcrMatchedRule, matched.items) catch return;
+        const normal_sorted = unsafe { wctx.alloc.dupe(WcrMatchedRule, matched.items) } catch return;
         wcrSortMatchedRules(wctx.alloc, &ls, normal_sorted, false);
         let cur_layer = normal_sorted[0].layer;
         let prev_layer_snap = if (has_revert_layer) wcrCloneMap(wctx, computed_map) else jsNull();
@@ -5361,7 +5366,7 @@ fn wcrParseCssRulesInto(
         }
     }
     if (has_any_imp) {
-        const imp_sorted = wctx.alloc.dupe(WcrMatchedRule, matched.items) catch return;
+        const imp_sorted = unsafe { wctx.alloc.dupe(WcrMatchedRule, matched.items) } catch return;
         wcrSortMatchedRules(wctx.alloc, &ls, imp_sorted, true);
         let cur_imp_layer = imp_sorted[0].layer;
         let prev_imp_snap = if (has_revert_layer) wcrCloneMap(wctx, computed_map) else jsNull();

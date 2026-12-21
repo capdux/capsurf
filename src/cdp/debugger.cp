@@ -1,6 +1,7 @@
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/debugger.ts
 // Chrome DevTools Protocol (CDP) Debugger Domain for CapSurf
 
+import { OwnedBytes } from "cap:col";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 
@@ -47,10 +48,14 @@ pub struct DebuggerState {
         if (_.script_count >= _.scripts.len) return false;
         const idx = _.script_count;
         _.scripts[idx] = meta;
-        _.scripts[idx].scriptId = std.heap.c_allocator.dupe(u8, meta.scriptId) catch return false;
-        _.scripts[idx].url = std.heap.c_allocator.dupe(u8, meta.url) catch return false;
-        _.scripts[idx].source = std.heap.c_allocator.dupe(u8, meta.source) catch return false;
-        _.scripts[idx].hash = std.heap.c_allocator.dupe(u8, meta.hash) catch return false;
+        let id_buf = OwnedBytes.fromSlice(std.heap.c_allocator, meta.scriptId) catch return false;
+        _.scripts[idx].scriptId = id_buf.toOwnedSlice() catch return false;
+        let url_buf = OwnedBytes.fromSlice(std.heap.c_allocator, meta.url) catch return false;
+        _.scripts[idx].url = url_buf.toOwnedSlice() catch return false;
+        let src_buf = OwnedBytes.fromSlice(std.heap.c_allocator, meta.source) catch return false;
+        _.scripts[idx].source = src_buf.toOwnedSlice() catch return false;
+        let hash_buf = OwnedBytes.fromSlice(std.heap.c_allocator, meta.hash) catch return false;
+        _.scripts[idx].hash = hash_buf.toOwnedSlice() catch return false;
         _.script_count += 1;
         return true;
     }

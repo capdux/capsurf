@@ -27,6 +27,7 @@ import { Rect, LayoutBox, LayoutTree } from "../layout/layout.cp";
 import { LayoutRect } from "../layout/layout_model.cp";
 import { StickyConstraints, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
 import { CssColor, CssProperty } from "cap:css";
+import { ManagedVec } from "cap:col";
 import { PngCodec } from "./png.cp";
 import { Png } from "cap:image";
 import { getHostNowMs } from "../eval/host_clock.cp";
@@ -796,7 +797,7 @@ pub struct Canvas {
 
     static fn init(allocator: std.mem.Allocator, width: u32, height: u32, bg: CssColor): Canvas! {
         const byte_len = @as(usize, width) * @as(usize, height) * 4;
-        let pixels = allocator.alloc(u8, byte_len)?;
+        let pixels = unsafe { allocator.alloc(u8, byte_len) }?;
         let idx: usize = 0;
         while (idx < byte_len) : (idx += 4) {
             pixels[idx] = bg.r;
@@ -813,7 +814,7 @@ pub struct Canvas {
     }
 
     fn deinit(*_) {
-        _.allocator.free(_.pixels);
+        unsafe { _.allocator.free(_.pixels); }
     }
 
     fn getPixel(x: i32, y: i32): CssColor {
@@ -4373,7 +4374,7 @@ pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
         }
         const png_raw = PngCodec.encodeRgbaWithLevel(rgba[0..], side, side, 6);
         if (png_raw.len > 0) {
-            defer std.heap.page_allocator.free(png_raw);
+            defer unsafe { std.heap.page_allocator.free(png_raw); }
             if (png_raw.len <= out_buf.len) {
                 @memcpy(out_buf[0..png_raw.len], png_raw);
                 return out_buf[0..png_raw.len];
@@ -4452,7 +4453,7 @@ fn decodePngAnyToRgba(allocator: std.mem.Allocator, bytes: []const u8, out_w: *u
             b = bytes[15];
         }
         const total = @as(usize, gw) * @as(usize, gh) * 4;
-        let out_rgba = allocator.alloc(u8, total) catch return null;
+        let out_rgba = unsafe { allocator.alloc(u8, total) } catch return null;
         let pi: usize = 0;
         while (pi < total) : (pi += 4) {
             out_rgba[pi] = r;
@@ -4466,7 +4467,7 @@ fn decodePngAnyToRgba(allocator: std.mem.Allocator, bytes: []const u8, out_w: *u
     }
     if (img := Png.decode(bytes)) {
         if (img.width == 0 || img.height == 0 || img.rgba.len == 0) return null;
-        const out_rgba = allocator.dupe(u8, img.rgba) catch return null;
+        const out_rgba = unsafe { allocator.dupe(u8, img.rgba) } catch return null;
         out_w.* = img.width;
         out_h.* = img.height;
         return out_rgba;
@@ -4698,8 +4699,8 @@ fn paintBorderImage(
         const req_h = @as(u32, @intFromFloat(@max(1.0, @round(box_rect.height))));
         rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, req_w, req_h, &img_w, &img_h);
     } else {
-        const file_buf = allocator.alloc(u8, 512 * 1024) catch return false;
-        defer allocator.free(file_buf);
+        const file_buf = unsafe { allocator.alloc(u8, 512 * 1024) } catch return false;
+        defer unsafe { allocator.free(file_buf); }
         if (png_bytes := loadBgPngBytesWithDoc(src, doc_url, file_buf)) {
             if (png_bytes.len >= 8) {
                 rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
@@ -4708,7 +4709,7 @@ fn paintBorderImage(
     }
     if (rgba_opt == null) return false;
     let rgba = rgba_opt.?;
-    defer allocator.free(rgba);
+    defer unsafe { allocator.free(rgba); }
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return false;
 
     const out_t = resolveBorderImageOutset(style.border_image_outset[0], style.border_image_outset_is_px[0], paint_style.border_top_width);
@@ -4806,14 +4807,14 @@ fn paintPngBg(
     filter_chain: FilterChain,
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
-    const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
-    defer allocator.free(file_buf);
+    const file_buf = unsafe { allocator.alloc(u8, 512 * 1024) } catch return;
+    defer unsafe { allocator.free(file_buf); }
     const png_bytes = loadBgPngBytesWithDoc(src, doc_url, file_buf) ?? return;
     if (png_bytes.len < 8) return;
     let img_w: u32 = 0;
     let img_h: u32 = 0;
     let rgba = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h) ?? return;
-    defer allocator.free(rgba);
+    defer unsafe { allocator.free(rgba); }
     if (img_w == 0 || img_h == 0 || rgba.len == 0) return;
     if (filter_chain.count == 0 && img_w == 1 && img_h == 1 && repeat_x == .Repeat && repeat_y == .Repeat && w_kind == 0 && h_kind == 0 && fit == .Fill) {
         const clip_box_1x1 = intersectBoxClip(box_rect, parent_clip);
@@ -4833,7 +4834,7 @@ fn paintPngBg(
     let src_w = img_w;
     let src_h = img_h;
     let scaled_opt: ([]u8)? = null;
-    defer if (s := scaled_opt) allocator.free(s);
+    defer if (s := scaled_opt) unsafe { allocator.free(s); }
     if (filter_chain.count > 0) {
         if ((dst_w != img_w || dst_h != img_h) && dst_w <= 4096 && dst_h <= 4096) {
             if (scaled := (scaleRgbaBuffer(allocator, rgba, img_w, img_h, dst_w, dst_h) catch null)) {
@@ -4876,8 +4877,8 @@ fn paintBackgroundImage(
         paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, box_rect, parent_clip, fit, pos, 0, 0.0, 0.0, 0, 0.0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
         return;
     }
-    const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
-    defer allocator.free(file_buf);
+    const file_buf = unsafe { allocator.alloc(u8, 512 * 1024) } catch return;
+    defer unsafe { allocator.free(file_buf); }
     const png_bytes_opt = loadBgPngBytesWithDoc(src, doc_url, file_buf);
     if (png_bytes_opt == null) return;
     const png_bytes = png_bytes_opt.?;
@@ -4887,7 +4888,7 @@ fn paintBackgroundImage(
     const rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
     if (rgba_opt == null) return;
     const rgba = rgba_opt.?;
-    defer allocator.free(rgba);
+    defer unsafe { allocator.free(rgba); }
     if (img_w == 0 || img_h == 0 || rgba.len == 0) return;
     const vb = ovb.computeRect(@as(f32, @floatFromInt(img_w)), @as(f32, @floatFromInt(img_h)));
     if (vb.width <= 0.0 || vb.height <= 0.0) return;
@@ -5096,10 +5097,10 @@ fn applyBlurToBuffer(allocator: std.mem.Allocator, buf: []u8, buf_w: u32, buf_h:
     const rad = @as(i32, @intCast(@max(@as(u32, 1), d_raw / 2)));
 
     const total = rw * rh * 4;
-    let work = allocator.alloc(f32, total) catch return;
-    defer allocator.free(work);
-    const tmp = allocator.alloc(f32, total) catch return;
-    defer allocator.free(tmp);
+    let work = unsafe { allocator.alloc(f32, total) } catch return;
+    defer unsafe { allocator.free(work); }
+    const tmp = unsafe { allocator.alloc(f32, total) } catch return;
+    defer unsafe { allocator.free(tmp); }
 
     const bw = @as(usize, buf_w);
     let ry: usize = 0;
@@ -5166,8 +5167,8 @@ fn applyDropShadowToBuffer(
     const rw = @as(usize, x1 - x0);
     const rh = @as(usize, y1 - y0);
     const total = rw * rh * 4;
-    let shadow_buf = allocator.alloc(u8, total) catch return;
-    defer allocator.free(shadow_buf);
+    let shadow_buf = unsafe { allocator.alloc(u8, total) } catch return;
+    defer unsafe { allocator.free(shadow_buf); }
     @memset(shadow_buf, 0);
 
     const dx = @as(i32, @intFromFloat(@round(op.offset_x)));
@@ -5497,8 +5498,8 @@ fn paintBackdropFilterToCanvas(
     const bw = @as(u32, @intCast(bx1 - bx0));
     const bh = @as(u32, @intCast(by1 - by0));
     const byte_len = @as(usize, bw) * @as(usize, bh) * 4;
-    let bf_buf = dst_canvas.allocator.alloc(u8, byte_len) catch return;
-    defer dst_canvas.allocator.free(bf_buf);
+    let bf_buf = unsafe { dst_canvas.allocator.alloc(u8, byte_len) } catch return;
+    defer unsafe { dst_canvas.allocator.free(bf_buf); }
 
     const sw = @as(usize, src_canvas.width);
     const sx0 = @as(usize, @intCast(bx0 - src_canvas.origin_x));
@@ -5603,7 +5604,7 @@ fn buildSvgMaskAlpha(allocator: std.mem.Allocator, doc: *const Document, target_
     const mask_id = findMaskNodeById(doc, target_id);
     if (mask_id == NULL_NODE) return null;
     const total = @as(usize, box_w) * @as(usize, box_h);
-    let alpha = allocator.alloc(u8, total) catch return null;
+    let alpha = unsafe { allocator.alloc(u8, total) } catch return null;
     @memset(alpha, 0);
 
     let ch = doc.nodes.items[@as(usize, mask_id)].first_child;
@@ -5683,8 +5684,8 @@ fn renderExternalSvgToRgba(
     out_w: *u32,
     out_h: *u32,
 ): ([]u8)? {
-    const file_buf = allocator.alloc(u8, 512 * 1024) catch return null;
-    defer allocator.free(file_buf);
+    const file_buf = unsafe { allocator.alloc(u8, 512 * 1024) } catch return null;
+    defer unsafe { allocator.free(file_buf); }
     const svg_bytes_opt = loadSvgAssetForImg(src, doc_url, file_buf);
     if (svg_bytes_opt == null) return null;
     const svg_bytes = svg_bytes_opt.?;
@@ -5755,8 +5756,8 @@ fn buildUrlMaskAlphaLayer(
     if (is_svg) {
         rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, box_w, box_h, &img_w, &img_h);
     } else {
-        const file_buf = allocator.alloc(u8, 512 * 1024) catch return null;
-        defer allocator.free(file_buf);
+        const file_buf = unsafe { allocator.alloc(u8, 512 * 1024) } catch return null;
+        defer unsafe { allocator.free(file_buf); }
         if (png_bytes := loadBgPngBytesWithDoc(src, doc_url, file_buf)) {
             if (png_bytes.len >= 8) {
                 rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
@@ -5768,7 +5769,7 @@ fn buildUrlMaskAlphaLayer(
     }
     if (rgba_opt == null) return null;
     let rgba = rgba_opt.?;
-    defer allocator.free(rgba);
+    defer unsafe { allocator.free(rgba); }
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return null;
 
     const box_wf = @as(f32, @floatFromInt(box_w));
@@ -5820,7 +5821,7 @@ fn buildUrlMaskAlphaLayer(
     let sample_w: u32 = img_w;
     let sample_h: u32 = img_h;
     let scaled_mask_opt: ([]u8)? = null;
-    defer if (sm := scaled_mask_opt) allocator.free(sm);
+    defer if (sm := scaled_mask_opt) unsafe { allocator.free(sm); }
     if (filter_chain.count > 0) {
         const tw_u32 = @as(u32, @intFromFloat(@max(1.0, @round(tile_w))));
         const th_u32 = @as(u32, @intFromFloat(@max(1.0, @round(tile_h))));
@@ -5860,7 +5861,7 @@ fn buildUrlMaskAlphaLayer(
     const cy1 = box_hf - (if (clip_pad) bb else 0.0) - (if (clip_content) pb else 0.0);
 
     const total = @as(usize, box_w) * @as(usize, box_h);
-    let alpha = allocator.alloc(u8, total) catch return null;
+    let alpha = unsafe { allocator.alloc(u8, total) } catch return null;
     let py: u32 = 0;
     while (py < box_h) : (py += 1) {
         const py_f = @as(f32, @floatFromInt(py)) + 0.5;
@@ -5947,7 +5948,7 @@ fn buildGradientMaskAlphaLayer(
     const cy1 = box_hf - (if (clip_pad) bb else 0.0) - (if (clip_content) pb else 0.0);
 
     const total = @as(usize, box_w) * @as(usize, box_h);
-    let alpha = allocator.alloc(u8, total) catch return null;
+    let alpha = unsafe { allocator.alloc(u8, total) } catch return null;
     let py: u32 = 0;
     while (py < box_h) : (py += 1) {
         const py_f = @as(f32, @floatFromInt(py)) + 0.5;
@@ -6040,7 +6041,7 @@ fn buildComposedMaskAlpha(
                 else
                     CssMaskComposite.Add;
                 compositeMaskAlpha(acc, layer_alpha, op);
-                allocator.free(layer_alpha);
+                unsafe { allocator.free(layer_alpha); }
             } else {
                 acc_opt = layer_alpha;
             }
@@ -6110,7 +6111,7 @@ fn tryPaintWrappedInlineMaskedText(
     const ma_opt = buildComposedMaskAlpha(canvas.allocator, doc, doc_url, mw, mh, style);
     if (ma_opt == null) return false;
     const ma = ma_opt.?;
-    defer canvas.allocator.free(ma);
+    defer unsafe { canvas.allocator.free(ma); }
 
     const base_fill = if (style.has_text_fill_color) style.text_fill_color else style.color;
     const txt_color = if (eff_op < 1.0) scaleColorAlpha(base_fill, eff_op) else base_fill;
@@ -7373,7 +7374,7 @@ fn paintBlockBidiParagraphs(
     }
     const draw_y = if (block_is_ahem || fsz >= 14.0) (start_y + @max(0.0, (text_h - scaled_h) * 0.5)) else (start_y + 2.0);
     const draw_x = if (block_is_ahem || fsz >= 14.0) start_x else (start_x + 1.0);
-    if (has_inside_marker_iso && st.direction.isRtl() && eff_align_right && content_w < line_w) {
+    if (has_inside_marker_iso && st.direction.isRtl() && eff_align_right && (content_w < line_w || st.unicode_bidi == UnicodeBidi.Plaintext)) {
         let pdi_idx: usize = 0;
         let found_pdi = false;
         while (pdi_idx < col_n) : (pdi_idx += 1) {
@@ -7389,12 +7390,17 @@ fn paintBlockBidiParagraphs(
             }
             const marker_seg = collapsed[1..marker_vis_end];
             const marker_vis_w = measureBidiLineWidth(marker_seg, fsz);
+            const marker_slot_w = measureBidiLineWidth(collapsed[1..pdi_idx], fsz);
             const marker_x = content_x + content_w - marker_vis_w;
             const marker_draw_x = if (block_is_ahem || fsz >= 14.0) marker_x else (marker_x + 1.0);
             drawBidiParagraphLine(canvas, marker_seg, true, marker_draw_x, draw_y, fsz, clip);
             const body_seg = collapsed[pdi_idx + 1 .. col_n];
             if (body_seg.len > 0) {
-                drawBidiParagraphLine(canvas, body_seg, base_rtl, draw_x, draw_y, fsz, clip);
+                const body_draw_x = if (content_w < line_w)
+                    draw_x
+                else
+                    (content_x + content_w - marker_slot_w - measureBidiLineWidth(body_seg, fsz) + (if (block_is_ahem || fsz >= 14.0) 0.0 else 1.0));
+                drawBidiParagraphLine(canvas, body_seg, base_rtl, body_draw_x, draw_y, fsz, clip);
             }
             return;
         }
@@ -7870,7 +7876,7 @@ fn collectNegZInStackingContext(
     group_opacity: f32,
     skip_inline_text: bool,
     skip_bg_node_id: NodeId,
-    out_neg: *std.ArrayListUnmanaged(DeferredPaintItem),
+    out_neg: *ManagedVec<DeferredPaintItem>,
     depth: u32,
 ) {
     if (depth > 64 || parent_id == NULL_NODE || @as(usize, parent_id) >= doc.nodes.items.len) return;
@@ -7891,7 +7897,7 @@ fn collectNegZInStackingContext(
                 const is_pos = cst.position != CssPosition.Static;
                 const participates_z = cst.has_z_index && (is_pos || p_is_fg);
                 if (participates_z && cst.z_index < 0) {
-                    out_neg.append(allocator, DeferredPaintItem {
+                    out_neg.push(DeferredPaintItem {
                         node_id: scan,
                         z_index: cst.z_index,
                         clip: clip,
@@ -9413,8 +9419,8 @@ fn paintNodeRecursive(
     skip_inline_text: bool,
     skip_bg_node_id: NodeId,
     is_sc_root: bool,
-    sc_auto: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
-    sc_pos: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
+    sc_auto: (*ManagedVec<DeferredPaintItem>)?,
+    sc_pos: (*ManagedVec<DeferredPaintItem>)?,
     sc_neg_painted: bool,
 ) {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
@@ -9750,8 +9756,8 @@ fn paintNodeCore(
     skip_inline_text: bool,
     skip_bg_node_id: NodeId,
     is_sc_root: bool,
-    sc_auto: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
-    sc_pos: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
+    sc_auto: (*ManagedVec<DeferredPaintItem>)?,
+    sc_pos: (*ManagedVec<DeferredPaintItem>)?,
     sc_neg_painted: bool,
     backdrop_src: (*const Canvas)?,
 ) {
@@ -9866,7 +9872,7 @@ fn paintNodeCore(
     let owned_mask_alpha: ([]u8)? = null;
     defer {
         if (pushed_mask_layer) canvas.popMaskLayer();
-        if (ma := owned_mask_alpha) canvas.allocator.free(ma);
+        if (ma := owned_mask_alpha) unsafe { canvas.allocator.free(ma); }
     }
     if (node.node_type == NodeType.Element && style.mask_image_kind != MaskImageKind.None) {
         if (tryPaintWrappedInlineMaskedText(canvas, doc, styles, rects, node_id, r, style, opts.doc_url, clip, eff_op)) {
@@ -11724,11 +11730,10 @@ fn paintNodeCore(
         && !style.display.is_keyword
         && (style.display.pair.inside == .Flex || style.display.pair.inside == .Grid);
 
-    let ordered_children = std.ArrayListUnmanaged(NodeId).empty;
-    defer ordered_children.deinit(canvas.allocator);
+    let ordered_children = ManagedVec<NodeId>.init(canvas.allocator);
     let scan = node.first_child;
     while (scan != NULL_NODE) {
-        ordered_children.append(canvas.allocator, scan) catch break;
+        ordered_children.push(scan) catch break;
         scan = doc.nodes.items[@as(usize, scan)].next_sibling;
     }
 
@@ -11759,8 +11764,7 @@ fn paintNodeCore(
 
     // Layer 2: negative z-index child stacking contexts within this stacking context.
     if (owns_sc && scSubtreeHasNegZ(doc, styles, node_id, 0)) {
-        let neg_items = std.ArrayListUnmanaged(DeferredPaintItem).empty;
-        defer neg_items.deinit(canvas.allocator);
+        let neg_items = ManagedVec<DeferredPaintItem>.init(canvas.allocator);
         collectNegZInStackingContext(
             canvas.allocator,
             doc,
@@ -11786,19 +11790,8 @@ fn paintNodeCore(
         }
     }
 
-    let local_auto = std.ArrayListUnmanaged(DeferredPaintItem).empty;
-    defer local_auto.deinit(canvas.allocator);
-    let local_pos = std.ArrayListUnmanaged(DeferredPaintItem).empty;
-    defer local_pos.deinit(canvas.allocator);
-
-    let active_auto: *std.ArrayListUnmanaged(DeferredPaintItem) = &local_auto;
-    if (sa := sc_auto) {
-        active_auto = sa;
-    }
-    let active_pos: *std.ArrayListUnmanaged(DeferredPaintItem) = &local_pos;
-    if (sp := sc_pos) {
-        active_pos = sp;
-    }
+    let local_auto = ManagedVec<DeferredPaintItem>.init(canvas.allocator);
+    let local_pos = ManagedVec<DeferredPaintItem>.init(canvas.allocator);
     const active_neg_painted: bool = owns_sc || sc_neg_painted;
     const defer_rc: ResolvedClipShape? = if (!owns_auto_layer) overflow_round_clip else null;
 
@@ -11934,7 +11927,7 @@ fn paintNodeCore(
                 paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, true, null, null, false);
             }
         } else if (participates_z && child_z > 0) {
-            active_pos.append(canvas.allocator, DeferredPaintItem {
+            const p_item = DeferredPaintItem {
                 node_id: child,
                 z_index: child_z,
                 clip: child_clip,
@@ -11948,7 +11941,12 @@ fn paintNodeCore(
                 skip_bg_node_id: skip_bg_node_id,
                 parent_is_flex_or_grid: is_flex_or_grid_parent,
                 round_clip: defer_rc,
-            }) catch {};
+            };
+            if (sp_m := sc_pos) {
+                sp_m.push(p_item) catch {};
+            } else {
+                local_pos.push(p_item) catch {};
+            }
         } else if (is_pos || participates_z) {
             let deferred_mc_slices = false;
             const child_is_inline_flow: bool = @as(usize, child) < styles.len
@@ -12012,7 +12010,7 @@ fn paintNodeCore(
                             if (mc_is_vrl) (eff_start_pos + consumed) else -(eff_start_pos + consumed)
                         ) else (s_f * mc_col_stride);
                         const ty: f32 = if (s_idx == 0) 0.0 else if (mc_is_vert) (s_f * mc_col_stride) else -(eff_start_pos + consumed);
-                        active_auto.append(canvas.allocator, DeferredPaintItem {
+                        const a_item = DeferredPaintItem {
                             node_id: child,
                             z_index: child_z,
                             clip: slice_clip,
@@ -12026,7 +12024,12 @@ fn paintNodeCore(
                             skip_bg_node_id: skip_bg_node_id,
                             parent_is_flex_or_grid: is_flex_or_grid_parent,
                             round_clip: defer_rc,
-                        }) catch {};
+                        };
+                        if (sa_m := sc_auto) {
+                            sa_m.push(a_item) catch {};
+                        } else {
+                            local_auto.push(a_item) catch {};
+                        }
                         consumed += slice_len;
                     }
                     deferred_mc_slices = true;
@@ -12085,7 +12088,7 @@ fn paintNodeCore(
                             if (abs_mc_is_vrl) (cur_col_f * abs_mc_col_block) else -(cur_col_f * abs_mc_col_block)
                         ) else (cur_col_f * abs_mc_col_stride);
                         const ty: f32 = if (abs_mc_is_vert) (cur_col_f * abs_mc_col_stride) else -(cur_col_f * abs_mc_col_block);
-                        active_auto.append(canvas.allocator, DeferredPaintItem {
+                        const a_item2 = DeferredPaintItem {
                             node_id: child,
                             z_index: child_z,
                             clip: slice_clip,
@@ -12099,14 +12102,19 @@ fn paintNodeCore(
                             skip_bg_node_id: skip_bg_node_id,
                             parent_is_flex_or_grid: is_flex_or_grid_parent,
                             round_clip: defer_rc,
-                        }) catch {};
+                        };
+                        if (sa_m2 := sc_auto) {
+                            sa_m2.push(a_item2) catch {};
+                        } else {
+                            local_auto.push(a_item2) catch {};
+                        }
                         consumed += slice_len;
                     }
                     deferred_mc_slices = true;
                 }
             }
             if (!deferred_mc_slices) {
-                active_auto.append(canvas.allocator, DeferredPaintItem {
+                const a_item3 = DeferredPaintItem {
                     node_id: child,
                     z_index: child_z,
                     clip: child_clip,
@@ -12120,7 +12128,12 @@ fn paintNodeCore(
                     skip_bg_node_id: skip_bg_node_id,
                     parent_is_flex_or_grid: is_flex_or_grid_parent,
                     round_clip: defer_rc,
-                }) catch {};
+                };
+                if (sa_m3 := sc_auto) {
+                    sa_m3.push(a_item3) catch {};
+                } else {
+                    local_auto.push(a_item3) catch {};
+                }
             }
         } else if (child_is_sc) {
             paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, true, null, null, false);
@@ -12193,8 +12206,8 @@ fn paintNodeCore(
                             child_skip_inline,
                             skip_bg_node_id,
                             false,
-                            active_auto,
-                            active_pos,
+                            if (sc_auto != null) sc_auto.? else &local_auto,
+                            if (sc_pos != null) sc_pos.? else &local_pos,
                             active_neg_painted,
                         );
                         consumed += slice_len;
@@ -12203,12 +12216,12 @@ fn paintNodeCore(
                 }
             }
             if (!painted_mc_slices) {
-                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, active_auto, active_pos, active_neg_painted);
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, if (sc_auto != null) sc_auto.? else &local_auto, if (sc_pos != null) sc_pos.? else &local_pos, active_neg_painted);
             }
         }
     }
     if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
-        paintNodeRecursive(canvas, doc, styles, rects, node.shadow_root, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, active_auto, active_pos, active_neg_painted);
+        paintNodeRecursive(canvas, doc, styles, rects, node.shadow_root, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, false, if (sc_auto != null) sc_auto.? else &local_auto, if (sc_pos != null) sc_pos.? else &local_pos, active_neg_painted);
     }
 
     // Layer 6: positioned descendants with z-index: auto/0 (and flex/grid items with z-index: 0) in tree order.
@@ -12226,7 +12239,7 @@ fn paintNodeCore(
             if (item_is_sc) {
                 paintNodeRecursive(canvas, doc, styles, rects, item.node_id, vw, vh, opts, item.clip, item.abs_clip, item.scroll_dx, item.scroll_dy, item.abs_scroll_dx, item.abs_scroll_dy, item.group_opacity, item.skip_inline_text, item.skip_bg_node_id, true, null, null, false);
             } else {
-                paintNodeRecursive(canvas, doc, styles, rects, item.node_id, vw, vh, opts, item.clip, item.abs_clip, item.scroll_dx, item.scroll_dy, item.abs_scroll_dx, item.abs_scroll_dy, item.group_opacity, item.skip_inline_text, item.skip_bg_node_id, false, null, active_pos, true);
+                paintNodeRecursive(canvas, doc, styles, rects, item.node_id, vw, vh, opts, item.clip, item.abs_clip, item.scroll_dx, item.scroll_dy, item.abs_scroll_dx, item.abs_scroll_dy, item.group_opacity, item.skip_inline_text, item.skip_bg_node_id, false, null, if (sc_pos != null) sc_pos.? else &local_pos, true);
             }
             if (pushed_irc) {
                 canvas.popClipShape();
@@ -12960,8 +12973,8 @@ fn renderDocumentToCanvas(
             if (has_any_sticky && has_any_rtl_block) break;
         }
         if ((has_any_sticky || has_any_rtl_block) && rects.len > 0) {
-            let adj_rects = allocator.alloc(Rect, rects.len)?;
-            defer allocator.free(adj_rects);
+            let adj_rects = unsafe { allocator.alloc(Rect, rects.len) }?;
+            defer unsafe { allocator.free(adj_rects); }
             @memcpy(adj_rects, rects);
             if (has_any_sticky) {
                 let anc_ids: [128]NodeId = [NULL_NODE; 128];
@@ -13092,7 +13105,7 @@ pub fn encodeRgbaRectToPng(
     if (is_full) {
         const raw = PngCodec.encodeRgbaWithLevel(rgba, full_w, full_h, compress_level);
         if (raw.len == 0) return error.EncodeFailed;
-        let res = allocator.alloc(u8, raw.len)?;
+        let res = unsafe { allocator.alloc(u8, raw.len) }?;
         @memcpy(res, raw);
         return res;
     }
@@ -13126,7 +13139,7 @@ pub fn encodeCanvasToPngWithLevel(
 ): ([]u8)! {
     const raw = PngCodec.encodeRgbaWithLevel(canvas.pixels, canvas.width, canvas.height, compress_level);
     if (raw.len == 0) return error.EncodeFailed;
-    let res = allocator.alloc(u8, raw.len)?;
+    let res = unsafe { allocator.alloc(u8, raw.len) }?;
     @memcpy(res, raw);
     return res;
 }
@@ -13145,7 +13158,7 @@ pub fn scaleRgbaBuffer(
     if (src.len < expected_len) return error.InvalidSize;
 
     const out_len = @as(usize, dst_w) * @as(usize, dst_h) * 4;
-    let dst = allocator.alloc(u8, out_len)?;
+    let dst = unsafe { allocator.alloc(u8, out_len) }?;
     let dy: u32 = 0;
     while (dy < dst_h) : (dy += 1) {
         const sy = @min(src_h - 1, @as(u32, @intCast((@as(u64, dy) * @as(u64, src_h)) / @as(u64, dst_h))));

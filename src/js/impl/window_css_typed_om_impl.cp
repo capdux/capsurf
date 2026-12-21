@@ -4,6 +4,7 @@
 //   getTypedComputedStyle, Element.prototype.attributeStyleMap & computedStyleMap,
 //   CSSStyleDeclaration & getComputedStyle global bindings)
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -93,22 +94,23 @@ fn wctSameObj(a: JSValue, b: JSValue): bool {
     return unsafe { a.u.uint64 == b.u.uint64 };
 }
 
-fn wctToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
+fn wctToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): OwnedBytes {
+    let out = OwnedBytes.init(alloc);
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
-    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    if (ptr == null) return out;
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
-    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
+    if (len > 0) unsafe { out.appendSlice(ptr.?[0..len]) catch {}; }
     return out;
 }
 
-fn wctToLowerDup(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return alloc.dupe(u8, "") catch unreachable;
+fn wctToLowerDup(alloc: std.mem.Allocator, s: []const u8): OwnedBytes {
+    let out = OwnedBytes.init(alloc);
+    out.reserve(s.len) catch return out;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
-        out[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+        out.appendByte(if (ch >= 'A' && ch <= 'Z') ch + 32 else ch) catch return out;
     }
     return out;
 }
@@ -120,6 +122,32 @@ fn wctTrim(s: []const u8): []const u8 {
 fn wctStartsWithCaseInsensitive(s: []const u8, prefix: []const u8): bool {
     if (s.len < prefix.len) return false;
     return std.ascii.eqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn wctContainsCaseInsensitive(s: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (s.len < needle.len) return false;
+    const limit = s.len - needle.len;
+    let i: usize = 0;
+    while (i <= limit) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(s[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn wctIsSizingCalcSizeProp(p: []const u8): bool {
+    return std.mem.eql(u8, p, "width") ||
+        std.mem.eql(u8, p, "height") ||
+        std.mem.eql(u8, p, "min-width") ||
+        std.mem.eql(u8, p, "min-height") ||
+        std.mem.eql(u8, p, "max-width") ||
+        std.mem.eql(u8, p, "max-height") ||
+        std.mem.eql(u8, p, "inline-size") ||
+        std.mem.eql(u8, p, "block-size") ||
+        std.mem.eql(u8, p, "min-inline-size") ||
+        std.mem.eql(u8, p, "min-block-size") ||
+        std.mem.eql(u8, p, "max-inline-size") ||
+        std.mem.eql(u8, p, "max-block-size");
 }
 
 fn wctNewCStringVal(ctx: *JSContext, s: []const u8): JSValue {
@@ -579,12 +607,12 @@ fn wctMakeEmptyStyleObj(ctx: *JSContext): JSValue {
 
     const alloc = std.heap.c_allocator;
     const prop_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const s = wctToSlice(ctx, alloc, prop_arg);
-    defer alloc.free(s);
+    const s_ob = wctToSlice(ctx, alloc, prop_arg);
+    const s = s_ob.asSlice();
 
     const is_custom = std.mem.startsWith(u8, s, "--");
-    const prop_slice = if (is_custom) alloc.dupe(u8, s) catch unreachable else wctToLowerDup(alloc, s);
-    defer alloc.free(prop_slice);
+    const prop_ob = if (is_custom) (OwnedBytes.fromSlice(alloc, s) catch OwnedBytes.init(alloc)) else wctToLowerDup(alloc, s);
+    const prop_slice = prop_ob.asSlice();
 
     if (is_custom && wctIsObj(el)) {
         const is_conn = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
@@ -637,12 +665,11 @@ fn wctMakeEmptyStyleObj(ctx: *JSContext): JSValue {
             if (wctIsObj(reg)) {
                 const syn_val = unsafe { JS_GetPropertyStr(ctx, reg, "syntax") };
                 if (jsToBool(ctx, syn_val)) {
-                    const syn_s = wctToSlice(ctx, alloc, syn_val);
-                    const syn_trim = wctTrim(syn_s);
+                    const syn_ob = wctToSlice(ctx, alloc, syn_val);
+                    const syn_trim = wctTrim(syn_ob.asSlice());
                     if (!std.mem.eql(u8, syn_trim, "*")) {
                         is_typed_syntax = true;
                     }
-                    alloc.free(syn_s);
                 }
                 JS_FreeValue(ctx, syn_val);
             }
@@ -657,8 +684,8 @@ fn wctMakeEmptyStyleObj(ctx: *JSContext): JSValue {
                         const pvals: [1]JSValue = [ prop_js ];
                         const raw_v = unsafe { JS_Call(ctx, gp_fn, cs, 1, @ptrCast(&pvals[0])) };
                         if (!jsIsException(raw_v)) {
-                            const raw_s = wctToSlice(ctx, alloc, raw_v);
-                            const raw_trim = wctTrim(raw_s);
+                            const raw_ob = wctToSlice(ctx, alloc, raw_v);
+                            const raw_trim = wctTrim(raw_ob.asSlice());
                             if (raw_trim.len > 0) {
                                 const raw_js = wctNewCStringVal(ctx, raw_trim);
                                 const sv_ctor = unsafe { JS_GetPropertyStr(ctx, g, "CSSStyleValue") };
@@ -685,7 +712,6 @@ fn wctMakeEmptyStyleObj(ctx: *JSContext): JSValue {
                                     JS_FreeValue(ctx, uv_ctor);
                                 }
                                 JS_FreeValue(ctx, raw_js);
-                                alloc.free(raw_s);
                                 JS_FreeValue(ctx, raw_v);
                                 JS_FreeValue(ctx, gp_fn);
                                 JS_FreeValue(ctx, cs);
@@ -696,7 +722,6 @@ fn wctMakeEmptyStyleObj(ctx: *JSContext): JSValue {
                                 * = JS_SetPropertyUint32(ctx, out_arr, 0, parsed_item);
                                 return out_arr;
                             }
-                            alloc.free(raw_s);
                         }
                         JS_FreeValue(ctx, raw_v);
                     }
@@ -1023,6 +1048,13 @@ fn wctEnsureRawMap(ctx: *JSContext, global: JSValue, el: JSValue, holder: JSValu
             raw_map = jsUndefined();
         }
     }
+    if (jsIsUndefined(raw_map)) {
+        raw_map = wctCallGlobalFn2(ctx, global, "__capsurf_win_collectRawComputedMapReadonly", el, empty_str);
+        if (jsIsException(raw_map)) {
+            wctClearExc(ctx);
+            raw_map = jsUndefined();
+        }
+    }
     unsafe { * = JS_SetPropertyStr(ctx, holder, "rawMap", JS_DupValue(ctx, raw_map)); }
     return raw_map;
 }
@@ -1032,13 +1064,12 @@ fn wctFormatNumWithSuffix(ctx: *JSContext, num: f64, suffix: []const u8): JSValu
     defer JS_FreeValue(ctx, num_js);
     if (suffix.len == 0) return JS_DupValue(ctx, num_js);
     const alloc = std.heap.c_allocator;
-    const ns = wctToSlice(ctx, alloc, num_js);
-    defer alloc.free(ns);
-    const out = alloc.alloc(u8, ns.len + suffix.len) catch return jsNewString(ctx, "0%");
-    defer alloc.free(out);
-    if (ns.len > 0) unsafe { @memcpy(out[0..ns.len], ns); }
-    unsafe { @memcpy(out[ns.len..], suffix); }
-    return jsNewString(ctx, out);
+    const ns_ob = wctToSlice(ctx, alloc, num_js);
+    const ns = ns_ob.asSlice();
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(ns) catch return jsNewString(ctx, "0%");
+    out.appendSlice(suffix) catch return jsNewString(ctx, "0%");
+    return jsNewString(ctx, out.asSlice());
 }
 
 fn wctStripBgSizeSingleAuto(s: []const u8): []const u8 {
@@ -1111,30 +1142,38 @@ fn wctGetFontSizePx(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue): f64
     const fs_val = unsafe { JS_Call(ctx, cs_gp, cs, 1, @ptrCast(&args[0])) };
     defer JS_FreeValue(ctx, fs_val);
     if (jsIsException(fs_val) || jsIsUndefined(fs_val) || jsIsNull(fs_val)) return 16.0;
-    const fs_s = wctToSlice(ctx, alloc, fs_val);
-    defer alloc.free(fs_s);
-    if (n := wctParseFloatPrefix(wctTrim(fs_s))) {
+    const fs_ob = wctToSlice(ctx, alloc, fs_val);
+    if (n := wctParseFloatPrefix(wctTrim(fs_ob.asSlice()))) {
         if (n > 0.0 && std.math.isFinite(n)) return n;
     }
     return 16.0;
 }
 
-fn wctFormatCalcSizePx(alloc: std.mem.Allocator, val: f64): []u8 {
+fn wctFormatCalcSizePx(alloc: std.mem.Allocator, val: f64): OwnedBytes {
     let v = val;
     if (v == 0.0) v = 0.0;
+    let out = OwnedBytes.init(alloc);
     const rounded = @round(v);
     if (@abs(v - rounded) < 1.0e-6 && @abs(rounded) < 1.0e15) {
-        const out_int = std.fmt.allocPrint(alloc, "{d:.0}px", .{ rounded }) catch alloc.dupe(u8, "0px") catch unreachable;
-        return out_int;
+        out.appendFmt("{d:.0}px", .{ rounded }) catch {
+            out.appendSlice("0px") catch {};
+        };
+        return out;
     }
-    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{ v }) catch alloc.dupe(u8, "0") catch unreachable;
-    defer alloc.free(raw);
+    let raw_ob = OwnedBytes.init(alloc);
+    raw_ob.appendFmt("{d:.6}", .{ v }) catch {
+        out.appendSlice("0px") catch {};
+        return out;
+    };
+    const raw = raw_ob.asSlice();
     let end = raw.len;
     if (std.mem.indexOfScalar(u8, raw, '.') != null) {
         while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
         if (end > 0 && raw[end - 1] == '.') end -= 1;
     }
-    return std.fmt.allocPrint(alloc, "{s}px", .{ raw[0..end] }) catch alloc.dupe(u8, "0px") catch unreachable;
+    out.appendSlice(raw[0..end]) catch {};
+    out.appendSlice("px") catch {};
+    return out;
 }
 
 fn wctHasTopLevelAddSub(s: []const u8): bool {
@@ -1205,10 +1244,10 @@ fn wctIsFracTimesSize(s: []const u8): bool {
     return std.math.isFinite(n) && @abs(n - @round(n)) > 1.0e-9;
 }
 
-fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, font_size_px: f64): []u8 {
+fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, font_size_px: f64): OwnedBytes {
     const s = wctTrim(raw);
     if (!wctStartsWithCaseInsensitive(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') {
-        return alloc.dupe(u8, s) catch unreachable;
+        return OwnedBytes.fromSlice(alloc, s) catch OwnedBytes.init(alloc);
     }
     const inner = wctTrim(s[10 .. s.len - 1]);
     let pd: i32 = 0;
@@ -1222,11 +1261,11 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
             break;
         }
     }
-    const ci = comma_idx ?? return alloc.dupe(u8, s) catch unreachable;
+    const ci = comma_idx ?? return OwnedBytes.fromSlice(alloc, s) catch OwnedBytes.init(alloc);
     const raw_basis = wctTrim(inner[0..ci]);
     const raw_expr = wctTrim(inner[(ci + 1)..]);
 
-    let norm_basis: []u8 = undefined;
+    let norm_basis: OwnedBytes = OwnedBytes.init(alloc);
     if (wctStartsWithCaseInsensitive(raw_basis, "calc-size(")) {
         norm_basis = wctNormalizeCalcSizeForTypedOm(alloc, raw_basis, font_size_px);
     } else if (px := wctResolveSimpleLenPx(raw_basis, font_size_px)) {
@@ -1234,21 +1273,25 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     } else {
         norm_basis = wctToLowerDup(alloc, raw_basis);
     }
-    defer alloc.free(norm_basis);
 
-    let norm_expr: []u8 = undefined;
+    let norm_expr: OwnedBytes = OwnedBytes.init(alloc);
     if (px := wctResolveSimpleLenPx(raw_expr, font_size_px)) {
         norm_expr = wctFormatCalcSizePx(alloc, px);
     } else if (mm := wctEvalSimpleMinMaxPx(raw_expr, font_size_px)) {
         norm_expr = wctFormatCalcSizePx(alloc, mm);
     } else if (raw_expr.len >= 3 && raw_expr[0] != '(' && !wctHasTopLevelAddSub(raw_expr) && wctIsFracTimesSize(raw_expr)) {
-        norm_expr = std.fmt.allocPrint(alloc, "({s})", .{ raw_expr }) catch alloc.dupe(u8, raw_expr) catch unreachable;
+        norm_expr.appendFmt("({s})", .{ raw_expr }) catch {
+            norm_expr.appendSlice(raw_expr) catch {};
+        };
     } else {
-        norm_expr = alloc.dupe(u8, raw_expr) catch unreachable;
+        norm_expr.appendSlice(raw_expr) catch {};
     }
-    defer alloc.free(norm_expr);
 
-    return std.fmt.allocPrint(alloc, "calc-size({s}, {s})", .{ norm_basis, norm_expr }) catch alloc.dupe(u8, s) catch unreachable;
+    let res = OwnedBytes.init(alloc);
+    res.appendFmt("calc-size({s}, {s})", .{ norm_basis.asSlice(), norm_expr.asSlice() }) catch {
+        res.appendSlice(s) catch {};
+    };
+    return res;
 }
 
 @c fn qjs_wct_typed_cs_get_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -1263,10 +1306,9 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     const alloc = std.heap.c_allocator;
 
     const prop_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    let p_raw = if (jsIsUndefined(prop_arg) || jsIsNull(prop_arg)) alloc.dupe(u8, "") catch unreachable else wctToSlice(ctx, alloc, prop_arg);
-    const p = wctToLowerDup(alloc, p_raw);
-    alloc.free(p_raw);
-    defer alloc.free(p);
+    const p_raw_ob = if (jsIsUndefined(prop_arg) || jsIsNull(prop_arg)) OwnedBytes.init(alloc) else wctToSlice(ctx, alloc, prop_arg);
+    const p_ob = wctToLowerDup(alloc, p_raw_ob.asSlice());
+    const p = p_ob.asSlice();
 
     const p_js = jsNewString(ctx, p);
     defer JS_FreeValue(ctx, p_js);
@@ -1282,9 +1324,8 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
                 const raw_val_js = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
                 defer JS_FreeValue(ctx, raw_val_js);
                 if (!jsIsUndefined(raw_val_js) && !jsIsNull(raw_val_js)) {
-                    const raw_s = wctToSlice(ctx, alloc, raw_val_js);
-                    defer alloc.free(raw_s);
-                    const raw_trim = wctTrim(raw_s);
+                    const raw_ob = wctToSlice(ctx, alloc, raw_val_js);
+                    const raw_trim = wctTrim(raw_ob.asSlice());
                     if (raw_trim.len > 0 && std.mem.indexOf(u8, raw_trim, "var(") == null) {
                         return jsNewString(ctx, raw_trim);
                     }
@@ -1317,14 +1358,13 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
                 JS_FreeValue(ctx, get_fn);
                 defer JS_FreeValue(ctx, raw_val_js);
 
-                let raw_s = if (jsIsUndefined(raw_val_js) || jsIsNull(raw_val_js)) alloc.dupe(u8, "") catch unreachable else wctToSlice(ctx, alloc, raw_val_js);
-                defer alloc.free(raw_s);
-                let raw_trim = wctTrim(raw_s);
+                const raw_ob = if (jsIsUndefined(raw_val_js) || jsIsNull(raw_val_js)) OwnedBytes.init(alloc) else wctToSlice(ctx, alloc, raw_val_js);
+                let raw_trim = wctTrim(raw_ob.asSlice());
                 if (std.mem.eql(u8, p, "background-size")) {
                     raw_trim = wctStripBgSizeSingleAuto(raw_trim);
                 }
-                const raw_low = wctToLowerDup(alloc, raw_trim);
-                defer alloc.free(raw_low);
+                const raw_low_ob = wctToLowerDup(alloc, raw_trim);
+                const raw_low = raw_low_ob.asSlice();
 
                 if (std.mem.eql(u8, raw_low, "auto") ||
                     std.mem.eql(u8, raw_low, "none") ||
@@ -1343,7 +1383,8 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
 
                 if (wctStartsWithCaseInsensitive(raw_trim, "calc(") &&
                     std.mem.indexOfScalar(u8, raw_trim, '%') != null &&
-                    !wctHasAbsoluteUnitInCalc(raw_trim)) {
+                    !wctHasAbsoluteUnitInCalc(raw_trim) &&
+                    !wctContainsCaseInsensitive(raw_trim, "calc-size(")) {
                     const rt_js = jsNewString(ctx, raw_trim);
                     defer JS_FreeValue(ctx, rt_js);
                     if (calc_num := wctParseTypedCalcToUnit(ctx, g, p_js, rt_js, "percent")) {
@@ -1363,19 +1404,20 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
                         if (jsIsException(live_js)) return live_js;
                         defer JS_FreeValue(ctx, live_js);
                         if (!jsIsUndefined(live_js) && !jsIsNull(live_js)) {
-                            const live_s = wctToSlice(ctx, alloc, live_js);
-                            defer alloc.free(live_s);
-                            const live_trim = wctTrim(live_s);
+                            const live_ob = wctToSlice(ctx, alloc, live_js);
+                            const live_trim = wctTrim(live_ob.asSlice());
                             if (wctStartsWithCaseInsensitive(live_trim, "calc-size(") && !std.mem.eql(u8, live_trim, raw_trim)) {
                                 const norm_live = wctNormalizeCalcSizeForTypedOm(alloc, live_trim, fs_px);
-                                defer alloc.free(norm_live);
-                                return jsNewString(ctx, norm_live);
+                                return jsNewString(ctx, norm_live.asSlice());
                             }
                         }
                     }
                     const norm_cs = wctNormalizeCalcSizeForTypedOm(alloc, raw_trim, fs_px);
-                    defer alloc.free(norm_cs);
-                    return jsNewString(ctx, norm_cs);
+                    return jsNewString(ctx, norm_cs.asSlice());
+                }
+
+                if (wctIsSizingCalcSizeProp(p) && wctContainsCaseInsensitive(raw_trim, "calc-size(")) {
+                    return jsNewString(ctx, raw_trim);
                 }
             }
         }
@@ -1409,10 +1451,9 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
                 const raw_val_js = unsafe { JS_Call(ctx, get_fn, raw_map, 1, @ptrCast(&gargs[0])) };
                 defer JS_FreeValue(ctx, raw_val_js);
                 if (!jsIsUndefined(raw_val_js) && !jsIsNull(raw_val_js)) {
-                    const raw_s = wctToSlice(ctx, alloc, raw_val_js);
-                    defer alloc.free(raw_s);
-                    const raw_low = wctToLowerDup(alloc, wctTrim(raw_s));
-                    defer alloc.free(raw_low);
+                    const raw_ob = wctToSlice(ctx, alloc, raw_val_js);
+                    const raw_low_ob = wctToLowerDup(alloc, wctTrim(raw_ob.asSlice()));
+                    const raw_low = raw_low_ob.asSlice();
                     if (std.mem.eql(u8, raw_low, "currentcolor") || std.mem.eql(u8, raw_low, "auto")) {
                         return jsNewString(ctx, raw_low);
                     }
@@ -1431,9 +1472,8 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     if (jsIsException(raw)) return raw;
 
     if ((std.mem.eql(u8, p, "opacity") || std.mem.eql(u8, p, "fill-opacity") || std.mem.eql(u8, p, "stroke-opacity")) && jsToBool(ctx, raw)) {
-        const raw_s = wctToSlice(ctx, alloc, raw);
-        defer alloc.free(raw_s);
-        const trimmed = wctTrim(raw_s);
+        const raw_ob = wctToSlice(ctx, alloc, raw);
+        const trimmed = wctTrim(raw_ob.asSlice());
         if (std.mem.endsWith(u8, trimmed, "%")) {
             if (n := wctParseFloatPrefix(trimmed)) {
                 let clamped = n / 100.0;
@@ -1470,9 +1510,8 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     }
 
     if (std.mem.eql(u8, p, "stroke-miterlimit") && jsToBool(ctx, raw)) {
-        const raw_s = wctToSlice(ctx, alloc, raw);
-        defer alloc.free(raw_s);
-        const trimmed = wctTrim(raw_s);
+        const raw_ob = wctToSlice(ctx, alloc, raw);
+        const trimmed = wctTrim(raw_ob.asSlice());
         if (wctStartsWithCaseInsensitive(trimmed, "calc(")) {
             const tr_js = jsNewString(ctx, trimmed);
             defer JS_FreeValue(ctx, tr_js);
@@ -1490,9 +1529,8 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     }
 
     if (std.mem.eql(u8, p, "background-size") && jsToBool(ctx, raw)) {
-        const raw_s = wctToSlice(ctx, alloc, raw);
-        defer alloc.free(raw_s);
-        const trimmed = wctTrim(raw_s);
+        const raw_ob = wctToSlice(ctx, alloc, raw);
+        const trimmed = wctTrim(raw_ob.asSlice());
         const stripped = wctStripBgSizeSingleAuto(trimmed);
         if (stripped.len != trimmed.len) {
             JS_FreeValue(ctx, raw);

@@ -7,6 +7,7 @@ import { CdpBoxModel, CdpTarget, CdpRequest, CdpResponse, CdpEvent, extractJsonS
 import { CdpPageSession, escapeJsonString, DEFAULT_HTTP_USER_AGENT, noteIsolateKilled } from "./session.cp";
 import { CdpDispatcher } from "./dispatch.cp";
 import { drainDomMutationEvents, ByteSlice } from "./dom.cp";
+import { ManagedVec } from "cap:col";
 import { performPendingNavigation, markFetchNavPreAnnounced, emitNewChildFrameEvents, canUseAsyncHttpNav, buildAsyncNavHttpRequest, parseRawHttpToLoaderResult, takePendingJsNavUrl, completePageNavigationFromResult, completePendingNavigationFromResult, consumeFetchNavPreAnnounced, syncIframeTargets } from "./page.cp";
 import { FetchHandler, InterceptVerdict } from "./fetch.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
@@ -151,7 +152,7 @@ pub struct AsyncNavSlot {
     fn reset(*_) {
         _.closeFd();
         if (rb := _.recv_buf) {
-            std.heap.c_allocator.free(rb);
+            unsafe { std.heap.c_allocator.free(rb); }
             _.recv_buf = null;
         }
         _.active = false;
@@ -537,8 +538,8 @@ fn serverDialogHook(
         }
     }
 
-    let open_params_buf = std.heap.c_allocator.alloc(u8, 8192) catch return false;
-    defer std.heap.c_allocator.free(open_params_buf);
+    let open_params_buf = unsafe { std.heap.c_allocator.alloc(u8, 8192) } catch return false;
+    defer unsafe { std.heap.c_allocator.free(open_params_buf); }
     let pos: usize = 0;
     open_params_buf[pos] = '{';
     pos += 1;
@@ -573,8 +574,8 @@ fn serverDialogHook(
     };
     if (!srv.broadcastCdpEvents(&open_evts, 1)) return false;
 
-    const frame_payload = std.heap.c_allocator.alloc(u8, 65536) catch return false;
-    defer std.heap.c_allocator.free(frame_payload);
+    const frame_payload = unsafe { std.heap.c_allocator.alloc(u8, 65536) } catch return false;
+    defer unsafe { std.heap.c_allocator.free(frame_payload); }
 
     while (srv.running) {
         let pfds: [MAX_WS_CLIENTS]PollFd = [PollFd{ fd: -1, events: 0, revents: 0 }; MAX_WS_CLIENTS];
@@ -642,8 +643,8 @@ fn serverDialogHook(
                 accepted_out.* = dlg_accept;
                 prompt_len_out.* = final_len;
 
-                let close_params_buf = std.heap.c_allocator.alloc(u8, 8192) catch return true;
-                defer std.heap.c_allocator.free(close_params_buf);
+                let close_params_buf = unsafe { std.heap.c_allocator.alloc(u8, 8192) } catch return true;
+                defer unsafe { std.heap.c_allocator.free(close_params_buf); }
                 let cpos: usize = 0;
                 const c_prefix = if (dlg_accept) "{\"result\":true,\"" else "{\"result\":false,\"";
                 let ci: usize = 0;
@@ -814,8 +815,8 @@ pub fn serverSyncFetchHook(
         CdpServer.emitCdpEventsToFd(client_fd, &evts, evt_count) catch return false;
     }
 
-    const frame_payload = std.heap.c_allocator.alloc(u8, 1024 * 1024) catch return false;
-    defer std.heap.c_allocator.free(frame_payload);
+    const frame_payload = unsafe { std.heap.c_allocator.alloc(u8, 1024 * 1024) } catch return false;
+    defer unsafe { std.heap.c_allocator.free(frame_payload); }
 
     while (srv.running) {
         let pfd = PollFd{ fd: client_fd, events: POLLIN, revents: 0 };
@@ -1036,7 +1037,7 @@ pub struct CdpServer {
 
     pub static fn init(allocator: std.mem.Allocator, port: u16): (*CdpServer)! {
         const page_session = CdpPageSession.init(allocator) catch return error.SessionInitFailed;
-        let ptr = std.heap.c_allocator.create(CdpServer) catch return error.AllocFailed;
+        let ptr = unsafe { std.heap.c_allocator.create(CdpServer) } catch return error.AllocFailed;
         ptr.* = CdpServer {
             allocator: allocator,
             port: port,
@@ -1052,7 +1053,7 @@ pub struct CdpServer {
     fn ensureWdActor(*_): (*PageActor)! {
         if (_.wd_actor == null) {
             let actor_val = PageActor.init(_.allocator, 1280.0, 720.0)?;
-            let a = std.heap.c_allocator.create(PageActor) catch {
+            let a = unsafe { std.heap.c_allocator.create(PageActor) } catch {
                 actor_val.deinit();
                 return error.AllocFailed;
             };
@@ -1068,12 +1069,12 @@ pub struct CdpServer {
         _.net_idle_tracker.resetForNavigation();
         if (_.wd_actor != null) {
             _.wd_actor.?.deinit();
-            std.heap.c_allocator.destroy(_.wd_actor.?);
+            unsafe { std.heap.c_allocator.destroy(_.wd_actor.?); }
             _.wd_actor = null;
         }
         _.deinitTabSessions();
         _.session.deinit();
-        std.heap.c_allocator.destroy(_);
+        unsafe { std.heap.c_allocator.destroy(_); }
     }
 
     fn deinitTabSessions(*_) {
@@ -1692,7 +1693,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 )?;
                 return;
             };
-            defer _.allocator.free(wd_json);
+            defer unsafe { _.allocator.free(wd_json); }
             sendHttpResponse(client_fd, "200 OK", "application/json; charset=utf-8", wd_json)?;
             return;
         }
@@ -1720,8 +1721,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 let fpath_buf: [512]u8 = [0; 512];
                 const fpath = std.fmt.bufPrint(&fpath_buf, "vendor/kitesurf/packages/engine/public/fonts/{s}", .{fname}) catch "";
                 if (fpath.len > 0) {
-                    if (tmp_buf := std.heap.c_allocator.alloc(u8, 4 * 1024 * 1024) catch null) {
-                        defer std.heap.c_allocator.free(tmp_buf);
+                    if (tmp_buf := unsafe { std.heap.c_allocator.alloc(u8, 4 * 1024 * 1024) } catch null) {
+                        defer unsafe { std.heap.c_allocator.free(tmp_buf); }
                         if (f_bytes := MockFixtures.readFileContent(fpath, tmp_buf)) {
                             let h: u64 = 14695981039346656037;
                             let hi: usize = 0;
@@ -1897,11 +1898,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 sendHttpResponse(client_fd, "404 Not Found", "text/plain", "not found")?;
                 return;
             }
-            const fix_buf = std.heap.c_allocator.alloc(u8, 65536) catch {
+            const fix_buf = unsafe { std.heap.c_allocator.alloc(u8, 65536) } catch {
                 sendHttpResponse(client_fd, "500 Internal Server Error", "text/plain", "oom")?;
                 return;
             };
-            defer std.heap.c_allocator.free(fix_buf);
+            defer unsafe { std.heap.c_allocator.free(fix_buf); }
             let hdr_json_buf: [8192]u8 = undefined;
             const extra_json = CdpServer.buildExtraHeadersJson(req, &hdr_json_buf);
             if (body := MockFixtures.handleFixtureRequest(target, "", _.session.user_agent, fix_buf, null, extra_json)) {
@@ -2146,13 +2147,13 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
 
     static fn flushDomEventsForSession(client_fd: i32, sess: *CdpPageSession)! {
         if (!sess.dom_document_sent) return;
-        let msgs = std.ArrayListUnmanaged(ByteSlice).empty;
+        let msgs = ManagedVec<ByteSlice>.init(std.heap.c_allocator);
         defer {
             let mi: usize = 0;
             while (mi < msgs.items.len) : (mi += 1) {
-                std.heap.c_allocator.free(msgs.items[mi]);
+                unsafe { std.heap.c_allocator.free(msgs.items[mi]); }
             }
-            msgs.deinit(std.heap.c_allocator);
+            msgs.deinit();
         }
         drainDomMutationEvents(sess, &msgs);
         let mi: usize = 0;
@@ -2182,8 +2183,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     ) catch continue);
                 writeWsTextFrame(client_fd, evt_msg)?;
             } else {
-                const dyn_evt_buf = std.heap.c_allocator.alloc(u8, evt_needed) catch continue;
-                defer std.heap.c_allocator.free(dyn_evt_buf);
+                const dyn_evt_buf = unsafe { std.heap.c_allocator.alloc(u8, evt_needed) } catch continue;
+                defer unsafe { std.heap.c_allocator.free(dyn_evt_buf); }
                 const evt_msg = if (has_sid)
                     (std.fmt.bufPrint(
                         dyn_evt_buf,
@@ -2354,7 +2355,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
         }
 
-        const rbuf = std.heap.c_allocator.alloc(u8, 262144) catch {
+        const rbuf = unsafe { std.heap.c_allocator.alloc(u8, 262144) } catch {
             * = std.c.close(fd);
             return false;
         };
@@ -2488,11 +2489,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         if (net_ok) {
             if (rb := slot.recv_buf) {
                 if (fetch_res := parseRawHttpToLoaderResult(rb[0..slot.recv_len], nav_url, slot.send_buf[0..slot.send_len])) {
-                    const out_buf = std.heap.c_allocator.alloc(u8, 65536) catch {
+                    const out_buf = unsafe { std.heap.c_allocator.alloc(u8, 65536) } catch {
                         slot.reset();
                         return;
                     };
-                    defer std.heap.c_allocator.free(out_buf);
+                    defer unsafe { std.heap.c_allocator.free(out_buf); }
                     let events: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                     let event_count: usize = 0;
                     const resp = completePageNavigationFromResult(
@@ -2742,7 +2743,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         const vh: u32 = if (sess.viewport_height > 0.0) @as(u32, @intFromFloat(sess.viewport_height)) else 720;
 
         const png_bytes = sess.captureScreencastFrame(st.max_width, st.max_height) catch return false;
-        defer sess.allocator.free(png_bytes);
+        defer unsafe { sess.allocator.free(png_bytes); }
 
         const sx_i: i64 = @as(i64, @intFromFloat(sx));
         const sy_i: i64 = @as(i64, @intFromFloat(sy));
@@ -2753,12 +2754,12 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         }
 
         const b64_str = Base64.encodeAlloc(sess.allocator, png_bytes) catch return false;
-        defer sess.allocator.free(b64_str);
+        defer unsafe { sess.allocator.free(b64_str); }
 
         const seq = sess.screencast_handler.nextFrameSeq();
         const ts_sec = @as(f64, @floatFromInt(now_ms)) / 1000.0;
-        const params_buf = std.heap.c_allocator.alloc(u8, b64_str.len + 512) catch return false;
-        defer std.heap.c_allocator.free(params_buf);
+        const params_buf = unsafe { std.heap.c_allocator.alloc(u8, b64_str.len + 512) } catch return false;
+        defer unsafe { std.heap.c_allocator.free(params_buf); }
 
         if (params_json := formatScreencastFrameParams(seq, b64_str, st.max_width, st.max_height, sx, sy, ts_sec, params_buf)) {
             let evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
@@ -2833,7 +2834,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             let rects_hash: u64 = 0;
             const cur_rgba = sess.captureSceneRgbaAndRectsHash(stream.config.width, stream.config.height, &img_w, &img_h, &rects_hash) catch "";
             if (cur_rgba.len > 0 && img_w > 0 && img_h > 0) {
-                defer sess.allocator.free(cur_rgba);
+                defer unsafe { sess.allocator.free(cur_rgba); }
                 const sx_i: i64 = @as(i64, @intFromFloat(sx));
                 const sy_i: i64 = @as(i64, @intFromFloat(sy));
                 const frame_hash = ScreencastHandler.computeFrameHash(cur_rgba);
@@ -2902,21 +2903,21 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         (encodeRgbaRectToPng(sess.allocator, cur_rgba, img_w, img_h, 0, 0, img_w, img_h, 1) catch "");
 
                     if (png_bytes.len > 0) {
-                        defer sess.allocator.free(png_bytes);
+                        defer unsafe { sess.allocator.free(png_bytes); }
                         const seq = sess.facade.stream_mgr.nextFrameSeq(sess.target_id);
                         const base_seq = stream.last_sent_seq;
                         const hdr_bytes = if (use_partial) SCENE_PARTIAL_HEADER_BYTES else SCENE_ENVELOPE_HEADER_BYTES;
-                        const env_buf = std.heap.c_allocator.alloc(u8, hdr_bytes + png_bytes.len) catch return false;
-                        defer std.heap.c_allocator.free(env_buf);
+                        const env_buf = unsafe { std.heap.c_allocator.alloc(u8, hdr_bytes + png_bytes.len) } catch return false;
+                        defer unsafe { std.heap.c_allocator.free(env_buf); }
                         const env_opt = if (use_partial)
                             SceneStreamManager.buildPartialEnvelope(seq, base_seq, clip_x, clip_y, clip_w, clip_h, png_bytes, env_buf)
                         else
                             SceneStreamManager.buildSceneEnvelope(MSG_SCENE, seq, img_w, img_h, png_bytes, env_buf);
                         if (env_bytes := env_opt) {
                             const b64_str = Base64.encodeAlloc(sess.allocator, env_bytes) catch return false;
-                            defer sess.allocator.free(b64_str);
-                            const params_buf = std.heap.c_allocator.alloc(u8, b64_str.len + 64) catch return false;
-                            defer std.heap.c_allocator.free(params_buf);
+                            defer unsafe { sess.allocator.free(b64_str); }
+                            const params_buf = unsafe { std.heap.c_allocator.alloc(u8, b64_str.len + 64) } catch return false;
+                            defer unsafe { std.heap.c_allocator.free(params_buf); }
                             if (params_json := std.fmt.bufPrint(params_buf, "{{\"data\":\"{s}\"}}", .{b64_str}) catch null) {
                                 let evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                                 evts[0] = CdpEvent.create("Kitesurf.sceneFrame", params_json);
@@ -2944,7 +2945,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             let hb_env_buf: [64]u8 = [0; 64];
             if (env_bytes := SceneStreamManager.buildInfoEnvelope(hb_json, &hb_env_buf)) {
                 const b64_str = Base64.encodeAlloc(sess.allocator, env_bytes) catch return false;
-                defer sess.allocator.free(b64_str);
+                defer unsafe { sess.allocator.free(b64_str); }
                 let params_buf: [256]u8 = [0; 256];
                 if (params_json := std.fmt.bufPrint(&params_buf, "{{\"data\":\"{s}\"}}", .{b64_str}) catch null) {
                     let evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
@@ -2999,8 +3000,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         registerDialogHook(unsafe { @ptrCast(_) }, &serverDialogHook);
         registerWorkerContextHook(unsafe { @ptrCast(_) }, &serverWorkerContextHook);
         let pending_initial_url = initial_url;
-        let frame_payload = std.heap.c_allocator.alloc(u8, 8 * 1024 * 1024) catch return;
-        defer std.heap.c_allocator.free(frame_payload);
+        let frame_payload = unsafe { std.heap.c_allocator.alloc(u8, 8 * 1024 * 1024) } catch return;
+        defer unsafe { std.heap.c_allocator.free(frame_payload); }
         @memset(frame_payload, 0);
 
         const session_start_ms = serverNowMs();
@@ -3008,17 +3009,17 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         let last_idle_tick_ms: i64 = serverNowMs();
 
         // Pending slow-navigation state for non-blocking navigate window
-        let nav_state = std.heap.c_allocator.create(PendingNavState) catch return;
+        let nav_state = unsafe { std.heap.c_allocator.create(PendingNavState) } catch return;
         defer {
             let ani_d: usize = 0;
             while (ani_d < MAX_ASYNC_NAVS) : (ani_d += 1) {
                 nav_state.async_navs[ani_d].reset();
             }
-            std.heap.c_allocator.destroy(nav_state);
+            unsafe { std.heap.c_allocator.destroy(nav_state); }
         }
         nav_state.initInPlace();
         defer markFetchNavPreAnnounced("");
-        let pending_promises = std.heap.c_allocator.alloc(PendingPromise, 16) catch return;
+        let pending_promises = unsafe { std.heap.c_allocator.alloc(PendingPromise, 16) } catch return;
         defer {
             let ppi_d: usize = 0;
             while (ppi_d < pending_promises.len) : (ppi_d += 1) {
@@ -3028,14 +3029,14 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     }
                 }
             }
-            std.heap.c_allocator.free(pending_promises);
+            unsafe { std.heap.c_allocator.free(pending_promises); }
         }
         let ppi_i: usize = 0;
         while (ppi_i < pending_promises.len) : (ppi_i += 1) {
             pending_promises[ppi_i] = PendingPromise{};
         }
-        let pending_wheel = std.heap.c_allocator.create(PendingWheelBatch) catch return;
-        defer std.heap.c_allocator.destroy(pending_wheel);
+        let pending_wheel = unsafe { std.heap.c_allocator.create(PendingWheelBatch) } catch return;
+        defer unsafe { std.heap.c_allocator.destroy(pending_wheel); }
         pending_wheel.reset();
 
         while (_.running) {
@@ -3115,9 +3116,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 pending_initial_url = "";
                 let nav_params_buf: [2304]u8 = [0; 2304];
                 if (nav_params := std.fmt.bufPrint(&nav_params_buf, "{{\"url\":\"{s}\"}}", .{init_u}) catch null) {
-                    const init_res_buf = std.heap.c_allocator.alloc(u8, 65536) catch null;
+                    const init_res_buf = unsafe { std.heap.c_allocator.alloc(u8, 65536) } catch null;
                     if (init_res_buf != null) {
-                        defer std.heap.c_allocator.free(init_res_buf.?);
+                        defer unsafe { std.heap.c_allocator.free(init_res_buf.?); }
                         let init_events: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                         let init_event_count: usize = 0;
                         const init_req = CdpRequest{
@@ -3632,7 +3633,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         writeWsTextFrame(client_fd, "{\"type\":\"error\",\"error\":\"unknown error\",\"message\":\"BiDi dispatch failed\",\"stacktrace\":\"\"}") catch {};
                         return true;
                     };
-                    defer _.allocator.free(bidi_resp);
+                    defer unsafe { _.allocator.free(bidi_resp); }
                     writeWsTextFrame(client_fd, bidi_resp)?;
                     return true;
                 }
@@ -3780,7 +3781,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             if (!has_cookie_hdr) {
                                 const cookie_hdr = nav_sess.getActiveCookieJar().cookieHeaderForUrl(nav_url, null, nav_sess.allocator);
                                 if (cookie_hdr != null) {
-                                    defer nav_sess.allocator.free(cookie_hdr.?);
+                                    defer unsafe { nav_sess.allocator.free(cookie_hdr.?); }
                                     if (cookie_hdr.?.len > 0) {
                                         let cookie_esc_buf: [2048]u8 = [0; 2048];
                                         const esc_cookie = escapeJsonString(cookie_hdr.?, &cookie_esc_buf);
@@ -3962,8 +3963,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             },
         ) catch "{}";
         const sid = batch.session_id_buf[0..batch.session_id_len];
-        const res_buf = std.heap.c_allocator.alloc(u8, 4096) catch return;
-        defer std.heap.c_allocator.free(res_buf);
+        const res_buf = unsafe { std.heap.c_allocator.alloc(u8, 4096) } catch return;
+        defer unsafe { std.heap.c_allocator.free(res_buf); }
         let events: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
         let event_count: usize = 0;
         const synth_req = CdpRequest{
@@ -3998,8 +3999,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
     }
 
     static fn pumpPendingPromises(client_fd: i32, pending_promises: *[]PendingPromise)! {
-        const res_buf = std.heap.c_allocator.alloc(u8, 262144) catch return;
-        defer std.heap.c_allocator.free(res_buf);
+        const res_buf = unsafe { std.heap.c_allocator.alloc(u8, 262144) } catch return;
+        defer unsafe { std.heap.c_allocator.free(res_buf); }
         let ppi: usize = 0;
         while (ppi < pending_promises.len) : (ppi += 1) {
             if (!pending_promises[ppi].active) continue;
@@ -4064,16 +4065,16 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 continue;
             }
             const res_json = res_buf[0..res_len];
-            const dyn_buf = std.heap.c_allocator.alloc(u8, res_json.len + rid.len + sid.len + 64) catch continue;
-            defer std.heap.c_allocator.free(dyn_buf);
+            const dyn_buf = unsafe { std.heap.c_allocator.alloc(u8, res_json.len + rid.len + sid.len + 64) } catch continue;
+            defer unsafe { std.heap.c_allocator.free(dyn_buf); }
             const msg_slice = if (rid.len > 0) (if (has_sid) std.fmt.bufPrint(dyn_buf, "{{\"id\":\"{s}\",\"result\":{s},\"sessionId\":\"{s}\"}}", .{ rid, res_json, sid }) catch "" else std.fmt.bufPrint(dyn_buf, "{{\"id\":\"{s}\",\"result\":{s}}}", .{ rid, res_json }) catch "") else (if (has_sid) std.fmt.bufPrint(dyn_buf, "{{\"id\":{d},\"result\":{s},\"sessionId\":\"{s}\"}}", .{ pp.req_id, res_json, sid }) catch "" else std.fmt.bufPrint(dyn_buf, "{{\"id\":{d},\"result\":{s}}}", .{ pp.req_id, res_json }) catch "");
             if (msg_slice.len > 0) writeWsTextFrame(target_fd, msg_slice)?;
         }
     }
 
     fn dispatchCdpCommand(*_, client_fd: i32, req: CdpRequest, pending_promises: *[]PendingPromise, nav_state: *PendingNavState)! {
-        const res_buf = std.heap.c_allocator.alloc(u8, 262144) catch return;
-        defer std.heap.c_allocator.free(res_buf);
+        const res_buf = unsafe { std.heap.c_allocator.alloc(u8, 262144) } catch return;
+        defer unsafe { std.heap.c_allocator.free(res_buf); }
         let events: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
         let event_count: usize = 0;
 
@@ -4423,8 +4424,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 }
                 writeWsTextFrame(client_fd, msg_slice)? ;
             } else {
-                const dyn_buf = std.heap.c_allocator.alloc(u8, needed_len) catch return;
-                defer std.heap.c_allocator.free(dyn_buf);
+                const dyn_buf = unsafe { std.heap.c_allocator.alloc(u8, needed_len) } catch return;
+                defer unsafe { std.heap.c_allocator.free(dyn_buf); }
                 let msg_slice: []const u8 = "";
                 if (resp.raw_id.len > 0) {
                     if (has_sid) {

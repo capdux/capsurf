@@ -5,6 +5,7 @@
 // PerformanceObserver using cap:perf monotonic clock & QuickJS GC marking.
 
 import { osMonotonicNs } from "cap:perf";
+import { ManagedVec } from "cap:col";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import {
     JSRuntime,
@@ -231,12 +232,17 @@ fn emptyJsSlice(): []JSValue {
 
 fn dupeBytesC(s: []const u8): []u8 {
     if (s.len == 0) return emptyU8Slice();
-    return std.heap.c_allocator.dupe(u8, s) catch { return emptyU8Slice(); };
+    // Heap slice owned by QuickJS GC opaque performance entry structs.
+    unsafe {
+        return std.heap.c_allocator.dupe(u8, s) catch { return emptyU8Slice(); };
+    }
 }
 
 fn freeBytesC(s: []u8) {
     if (s.len > 0) {
-        std.heap.c_allocator.free(s);
+        unsafe {
+            std.heap.c_allocator.free(s);
+        }
     }
 }
 
@@ -247,7 +253,9 @@ fn jsValToCAllocString(ctx: *JSContext, val: JSValue): []u8 {
     defer JS_FreeCString(ctx, ptr);
     if (len == 0) return emptyU8Slice();
     const slice = unsafe { ptr.?[0..len] };
-    return std.heap.c_allocator.dupe(u8, slice) catch { return emptyU8Slice(); };
+    unsafe {
+        return std.heap.c_allocator.dupe(u8, slice) catch { return emptyU8Slice(); };
+    }
 }
 
 fn pushJsValList(old: []JSValue, cap: *usize, item: JSValue): []JSValue {
@@ -259,13 +267,19 @@ fn pushJsValList(old: []JSValue, cap: *usize, item: JSValue): []JSValue {
         return new_slice;
     }
     const new_cap: usize = if (old_cap == 0) 8 else old_cap * 2;
-    let buf = std.heap.c_allocator.alloc(JSValue, new_cap) catch return old;
+    // Growable JSValue array owned by QuickJS GC opaque state and freed in GC finalizer.
+    let buf: []JSValue = undefined;
+    unsafe {
+        buf = std.heap.c_allocator.alloc(JSValue, new_cap) catch return old;
+    }
     if (old_len > 0) {
         @memcpy(buf[0..old_len], old);
     }
     if (old_cap > 0) {
-        const old_full = unsafe { old.ptr[0..old_cap] };
-        std.heap.c_allocator.free(old_full);
+        unsafe {
+            const old_full = old.ptr[0..old_cap];
+            std.heap.c_allocator.free(old_full);
+        }
     }
     buf[old_len] = item;
     cap.* = new_cap;
@@ -277,8 +291,10 @@ fn freeJsValListRT(rt: *JSRuntime, list: []JSValue, cap: usize) {
         JS_FreeValueRT(rt, it);
     }
     if (cap > 0) {
-        const full = unsafe { list.ptr[0..cap] };
-        std.heap.c_allocator.free(full);
+        unsafe {
+            const full = list.ptr[0..cap];
+            std.heap.c_allocator.free(full);
+        }
     }
 }
 
@@ -334,7 +350,11 @@ fn getGlobalPerfData(ctx: *JSContext): (*PerfData)? {
 // ---------------------------------------------------------------------------
 
 fn allocPerfEntryData(): (*PerfEntryData)? {
-    let data = std.heap.c_allocator.create(PerfEntryData) catch return null;
+    // Opaque state transferred to QuickJS GC finalizer.
+    let data: *PerfEntryData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfEntryData) catch return null;
+    }
     data.* = PerfEntryData{
         name: emptyU8Slice(),
         entry_type: emptyU8Slice(),
@@ -393,7 +413,7 @@ fn getEntryOpaqueAny(val: JSValue): *!? {
         if (!jsIsUndefined(data.detail)) {
             JS_FreeValueRT(rt, data.detail);
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -555,7 +575,7 @@ fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detai
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_mark_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     data.name = dupeBytesC(name);
@@ -648,7 +668,7 @@ fn makePerformanceMeasure(ctx: *JSContext, name: []const u8, start_time: f64, du
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_measure_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     data.name = dupeBytesC(name);
@@ -715,7 +735,7 @@ fn initResourceDataFromOpts(ctx: *JSContext, data: *PerfEntryData, name_val: JSV
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     const name_val = getArg(argc, argv, 0);
@@ -734,7 +754,7 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
         freeBytesC(data.name);
         freeBytesC(data.entry_type);
         freeBytesC(data.initiator_type);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return;
     }
     const now_ms = monotonicNowMs(pdata.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
@@ -881,7 +901,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_nav_timing_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     data.name = dupeBytesC(name);
@@ -896,7 +916,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
     const obj = JS_NewObjectClass(ctx, g_perf_nav_timing_class_id);
     if (jsIsException(obj)) {
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     const name_val = getArg(argc, argv, 0);
@@ -1022,7 +1042,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
 @c fn qjs_perf_timing_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_perf_timing_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*PerfTimingData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*PerfTimingData, @ptrCast(ptr))); }
     }
 }
 
@@ -1036,10 +1056,13 @@ fn getTimingPtr(ctx: *JSContext, val: JSValue): (*PerfTimingData)? {
 fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
     const obj = JS_NewObjectClass(ctx, g_perf_timing_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfTimingData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let data: *PerfTimingData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfTimingData) catch {
+            JS_FreeValue(ctx, obj);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = PerfTimingData{
         navigation_start: base,
         unload_event_start: 0.0,
@@ -1252,7 +1275,7 @@ fn isPerfDocLoading(ctx: *JSContext): bool {
 @c fn qjs_perf_nav_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_perf_nav_class_id)) {
-        std.heap.c_allocator.destroy(unsafe { @as(*PerfNavData, @ptrCast(ptr)) });
+        unsafe { std.heap.c_allocator.destroy(@as(*PerfNavData, @ptrCast(ptr))); }
     }
 }
 
@@ -1266,10 +1289,13 @@ fn getNavPtr(ctx: *JSContext, val: JSValue): (*PerfNavData)? {
 fn makePerfNavInstance(ctx: *JSContext): JSValue {
     const obj = JS_NewObjectClass(ctx, g_perf_nav_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfNavData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let data: *PerfNavData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfNavData) catch {
+            JS_FreeValue(ctx, obj);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = PerfNavData{
         nav_type: 0,
         redirect_count: 0,
@@ -1322,10 +1348,12 @@ fn makePerfNavInstance(ctx: *JSContext): JSValue {
         for (it of data.entries) {
             JS_FreeValueRT(rt, it);
         }
-        if (data.entries.len > 0) {
-            std.heap.c_allocator.free(data.entries);
+        unsafe {
+            if (data.entries.len > 0) {
+                std.heap.c_allocator.free(data.entries);
+            }
+            std.heap.c_allocator.destroy(data);
         }
-        std.heap.c_allocator.destroy(data);
     }
 }
 
@@ -1348,18 +1376,25 @@ fn getObsListPtr(ctx: *JSContext, val: JSValue): (*PerfObsEntryListData)? {
 fn makeObsEntryListFromSlice(ctx: *JSContext, items: []JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_perf_obs_entry_list_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfObsEntryListData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
-    if (items.len == 0) {
-        data.* = PerfObsEntryListData{ entries: emptyJsSlice() };
-    } else {
-        let buf = std.heap.c_allocator.alloc(JSValue, items.len) catch {
-            std.heap.c_allocator.destroy(data);
+    // Opaque state transferred to QuickJS GC finalizer.
+    let data: *PerfObsEntryListData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfObsEntryListData) catch {
             JS_FreeValue(ctx, obj);
             return webidlThrowTypeError(ctx, "Out of memory");
         };
+    }
+    if (items.len == 0) {
+        data.* = PerfObsEntryListData{ entries: emptyJsSlice() };
+    } else {
+        let buf: []JSValue = undefined;
+        unsafe {
+            buf = std.heap.c_allocator.alloc(JSValue, items.len) catch {
+                std.heap.c_allocator.destroy(data);
+                JS_FreeValue(ctx, obj);
+                return webidlThrowTypeError(ctx, "Out of memory");
+            };
+        }
         let i: usize = 0;
         while (i < items.len) : (i += 1) {
             buf[i] = JS_DupValue(ctx, items[i]);
@@ -1387,7 +1422,8 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
     if (jsIsException(arr)) return arr;
     if (items.len == 0) return arr;
 
-    let sorted = std.heap.c_allocator.alloc(SortedPerfEntry, items.len) catch {
+    let sorted_vec = ManagedVec<SortedPerfEntry>.init(std.heap.c_allocator);
+    sorted_vec.reserve(items.len) catch {
         let out_idx_fb: u32 = 0;
         for (item of items) {
             let matched = true;
@@ -1414,9 +1450,7 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
         }
         return arr;
     };
-    defer std.heap.c_allocator.free(sorted);
 
-    let count: usize = 0;
     for (item of items) {
         let matched = true;
         if (nf := name_filter) {
@@ -1439,10 +1473,12 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
             const st_val = unsafe { JS_GetPropertyStr(ctx, item, "startTime") };
             const st = toNumberOrDefault(ctx, st_val, 0.0);
             JS_FreeValue(ctx, st_val);
-            sorted[count] = SortedPerfEntry{ start_time: st, item: item };
-            count += 1;
+            sorted_vec.appendAssumeCapacity(SortedPerfEntry{ start_time: st, item: item });
         }
     }
+
+    let sorted = sorted_vec.asMutSlice();
+    const count = sorted.len;
 
     // Stable insertion sort by startTime ascending
     let i: usize = 1;
@@ -1507,7 +1543,7 @@ fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]con
         const data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.callback);
         freeJsValListRT(rt, data.records, data.records_cap);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1626,10 +1662,13 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
     }
     const obj = JS_NewObjectClass(ctx, g_perf_obs_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfObsData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let data: *PerfObsData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfObsData) catch {
+            JS_FreeValue(ctx, obj);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = PerfObsData{
         callback: JS_DupValue(ctx, a0),
         records: emptyJsSlice(),
@@ -1791,7 +1830,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         JS_FreeValueRT(rt, data.timing);
         JS_FreeValueRT(rt, data.navigation);
         JS_FreeValueRT(rt, data.cached_supported_types);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -1869,10 +1908,13 @@ fn getPerfPtr(ctx: *JSContext, val: JSValue): (*PerfData)? {
 fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64): JSValue {
     const obj = JS_NewObjectClass(ctx, g_perf_class_id);
     if (jsIsException(obj)) return obj;
-    let data = std.heap.c_allocator.create(PerfData) catch {
-        JS_FreeValue(ctx, obj);
-        return webidlThrowTypeError(ctx, "Out of memory");
-    };
+    let data: *PerfData = undefined;
+    unsafe {
+        data = std.heap.c_allocator.create(PerfData) catch {
+            JS_FreeValue(ctx, obj);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+    }
     data.* = PerfData{
         time_origin: origin_epoch,
         origin_mono_ns: origin_mono,

@@ -4,6 +4,7 @@
 // directly onto the native Beam PageActor kernel (src/actor/protocol.cp + page_actor.cp).
 
 import { NodeType } from "../dom/dom.cp";
+import { OwnedBytes } from "cap:col";
 import { PageActor } from "../actor/page_actor.cp";
 import {
     DumpFormat,
@@ -15,100 +16,95 @@ import {
 
 // --- JSON serialization helpers (prefixed with wd to prevent module-flattening collisions) ---
 
-fn wdAppendJsonEscaped(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8)! {
+fn wdAppendJsonEscaped(out: *OwnedBytes, s: []const u8)! {
     const hex = "0123456789abcdef";
-    out.append(allocator, '"')?;
+    out.appendByte('"')?;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const c = s[i];
         if (c == '"') {
-            out.appendSlice(allocator, "\\\"")?;
+            out.appendSlice("\\\"")?;
         } else if (c == '\\') {
-            out.appendSlice(allocator, "\\\\")?;
+            out.appendSlice("\\\\")?;
         } else if (c == '\n') {
-            out.appendSlice(allocator, "\\n")?;
+            out.appendSlice("\\n")?;
         } else if (c == '\r') {
-            out.appendSlice(allocator, "\\r")?;
+            out.appendSlice("\\r")?;
         } else if (c == '\t') {
-            out.appendSlice(allocator, "\\t")?;
+            out.appendSlice("\\t")?;
         } else if (c == 0x08) {
-            out.appendSlice(allocator, "\\b")?;
+            out.appendSlice("\\b")?;
         } else if (c == 0x0c) {
-            out.appendSlice(allocator, "\\f")?;
+            out.appendSlice("\\f")?;
         } else if (c < 0x20) {
-            out.appendSlice(allocator, "\\u00")?;
-            out.append(allocator, hex[(c >> 4) & 0x0f])?;
-            out.append(allocator, hex[c & 0x0f])?;
+            out.appendSlice("\\u00")?;
+            out.appendByte(hex[(c >> 4) & 0x0f])?;
+            out.appendByte(hex[c & 0x0f])?;
         } else {
-            out.append(allocator, c)?;
+            out.appendByte(c)?;
         }
     }
-    out.append(allocator, '"')?;
+    out.appendByte('"')?;
 }
 
-fn wdAppendU64(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), val: u64)! {
+fn wdAppendU64(out: *OwnedBytes, val: u64)! {
     let buf: [32]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, "{d}", .{val}) catch "0";
-    out.appendSlice(allocator, s)?;
+    out.appendSlice(s)?;
 }
 
 fn wdBidiSuccess(allocator: std.mem.Allocator, id: u64?, result_json: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, "{\"type\":\"success\"")?;
+    let out = OwnedBytes.init(allocator);
+    out.appendSlice("{\"type\":\"success\"")?;
     if (req_id := id) {
-        out.appendSlice(allocator, ",\"id\":")?;
-        wdAppendU64(allocator, &out, req_id)?;
+        out.appendSlice(",\"id\":")?;
+        wdAppendU64(&out, req_id)?;
     }
-    out.appendSlice(allocator, ",\"result\":")?;
-    out.appendSlice(allocator, result_json)?;
-    out.append(allocator, '}')?;
-    return out.toOwnedSlice(allocator);
+    out.appendSlice(",\"result\":")?;
+    out.appendSlice(result_json)?;
+    out.appendByte('}')?;
+    return out.toOwnedSlice();
 }
 
 fn wdBidiError(allocator: std.mem.Allocator, id: u64?, code: []const u8, message: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, "{\"type\":\"error\"")?;
+    let out = OwnedBytes.init(allocator);
+    out.appendSlice("{\"type\":\"error\"")?;
     if (req_id := id) {
-        out.appendSlice(allocator, ",\"id\":")?;
-        wdAppendU64(allocator, &out, req_id)?;
+        out.appendSlice(",\"id\":")?;
+        wdAppendU64(&out, req_id)?;
     }
-    out.appendSlice(allocator, ",\"error\":")?;
-    wdAppendJsonEscaped(allocator, &out, code)?;
-    out.appendSlice(allocator, ",\"message\":")?;
-    wdAppendJsonEscaped(allocator, &out, message)?;
-    out.appendSlice(allocator, ",\"stacktrace\":\"\"}")?;
-    return out.toOwnedSlice(allocator);
+    out.appendSlice(",\"error\":")?;
+    wdAppendJsonEscaped(&out, code)?;
+    out.appendSlice(",\"message\":")?;
+    wdAppendJsonEscaped(&out, message)?;
+    out.appendSlice(",\"stacktrace\":\"\"}")?;
+    return out.toOwnedSlice();
 }
 
 fn wdClassicSuccessRaw(allocator: std.mem.Allocator, value_json: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, "{\"value\":")?;
-    out.appendSlice(allocator, value_json)?;
-    out.append(allocator, '}')?;
-    return out.toOwnedSlice(allocator);
+    let out = OwnedBytes.init(allocator);
+    out.appendSlice("{\"value\":")?;
+    out.appendSlice(value_json)?;
+    out.appendByte('}')?;
+    return out.toOwnedSlice();
 }
 
 fn wdClassicSuccessString(allocator: std.mem.Allocator, val: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, "{\"value\":")?;
-    wdAppendJsonEscaped(allocator, &out, val)?;
-    out.append(allocator, '}')?;
-    return out.toOwnedSlice(allocator);
+    let out = OwnedBytes.init(allocator);
+    out.appendSlice("{\"value\":")?;
+    wdAppendJsonEscaped(&out, val)?;
+    out.appendByte('}')?;
+    return out.toOwnedSlice();
 }
 
 fn wdClassicError(allocator: std.mem.Allocator, code: []const u8, message: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
-    out.appendSlice(allocator, "{\"value\":{\"error\":")?;
-    wdAppendJsonEscaped(allocator, &out, code)?;
-    out.appendSlice(allocator, ",\"message\":")?;
-    wdAppendJsonEscaped(allocator, &out, message)?;
-    out.appendSlice(allocator, ",\"stacktrace\":\"\"}}")?;
-    return out.toOwnedSlice(allocator);
+    let out = OwnedBytes.init(allocator);
+    out.appendSlice("{\"value\":{\"error\":")?;
+    wdAppendJsonEscaped(&out, code)?;
+    out.appendSlice(",\"message\":")?;
+    wdAppendJsonEscaped(&out, message)?;
+    out.appendSlice(",\"stacktrace\":\"\"}}")?;
+    return out.toOwnedSlice();
 }
 
 fn wdDumpFormatName(fmt: DumpFormat): []const u8 {
@@ -139,8 +135,7 @@ fn wdDecodeDataHtml(allocator: std.mem.Allocator, url: []const u8): (([]u8)?)! {
     if (comma_idx == null) return null;
     const raw = rest[comma_idx.? + 1 ..];
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
     let i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '%' && i + 2 < raw.len) {
@@ -148,22 +143,21 @@ fn wdDecodeDataHtml(allocator: std.mem.Allocator, url: []const u8): (([]u8)?)! {
             const lo = wdHexVal(raw[i + 2]);
             if (hi != null && lo != null) {
                 const byte: u8 = (hi.? << 4) | lo.?;
-                out.append(allocator, byte)?;
+                out.appendByte(byte)?;
                 i += 3;
                 continue;
             }
         }
-        out.append(allocator, raw[i])?;
+        out.appendByte(raw[i])?;
         i += 1;
     }
-    const owned = out.toOwnedSlice(allocator)?;
+    const owned = out.toOwnedSlice();
     return owned;
 }
 
 /// Read the text content of the first `<title>` element in the actor's DOM.
 fn wdExtractDocumentTitle(allocator: std.mem.Allocator, actor: *PageActor): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
     const nodes = actor.doc.nodes.items;
     let i: usize = 1;
     while (i < nodes.len) : (i += 1) {
@@ -173,14 +167,14 @@ fn wdExtractDocumentTitle(allocator: std.mem.Allocator, actor: *PageActor): ([]u
             while (child != 0 && @as(usize, child) < nodes.len) {
                 const cn = nodes[@as(usize, child)];
                 if (cn.node_type == NodeType.Text) {
-                    out.appendSlice(allocator, cn.text_content)?;
+                    out.appendSlice(cn.text_content)?;
                 }
                 child = cn.next_sibling;
             }
             break;
         }
     }
-    return out.toOwnedSlice(allocator);
+    return out.toOwnedSlice();
 }
 
 fn wdGetObjString(obj: std.json.ObjectMap, key: []const u8): ([]const u8)? {
@@ -307,12 +301,11 @@ pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_js
         if (actor.closed) {
             return wdBidiError(allocator, req_id, "invalid session id", "PageActor is closed");
         }
-        let res = std.ArrayListUnmanaged(u8).empty;
-        defer res.deinit(allocator);
-        res.appendSlice(allocator, "{\"contexts\":[{\"context\":\"ctx-1\",\"url\":")?;
-        wdAppendJsonEscaped(allocator, &res, actor.url)?;
-        res.appendSlice(allocator, ",\"children\":[]}]}")?;
-        return wdBidiSuccess(allocator, req_id, res.items);
+        let res = OwnedBytes.init(allocator);
+        res.appendSlice("{\"contexts\":[{\"context\":\"ctx-1\",\"url\":")?;
+        wdAppendJsonEscaped(&res, actor.url)?;
+        res.appendSlice(",\"children\":[]}]}")?;
+        return wdBidiSuccess(allocator, req_id, res.asSlice());
     }
 
     // 5. browsingContext.navigate
@@ -334,20 +327,20 @@ pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_js
             const rep = actor.handleCommand(allocator, PageCommand{ set_content: html });
             switch (rep) {
                 .ok => {
-                    actor.url = actor.allocator.dupe(u8, url) catch actor.url;
-                    let res = std.ArrayListUnmanaged(u8).empty;
-                    defer res.deinit(allocator);
-                    res.appendSlice(allocator, "{\"navigation\":\"nav-1\",\"url\":")?;
-                    wdAppendJsonEscaped(allocator, &res, url)?;
-                    res.append(allocator, '}')?;
-                    return wdBidiSuccess(allocator, req_id, res.items);
+                    // PageActor.url holds an owned slice allocated with actor.allocator.
+                    unsafe { actor.url = actor.allocator.dupe(u8, url) catch actor.url; }
+                    let res = OwnedBytes.init(allocator);
+                    res.appendSlice("{\"navigation\":\"nav-1\",\"url\":")?;
+                    wdAppendJsonEscaped(&res, url)?;
+                    res.appendByte('}')?;
+                    return wdBidiSuccess(allocator, req_id, res.asSlice());
                 },
                 .failure => |f| {
-                    actor.allocator.free(html);
+                    unsafe { actor.allocator.free(html); }
                     return wdBidiError(allocator, req_id, "unknown error", f.message);
                 },
                 else => {
-                    actor.allocator.free(html);
+                    unsafe { actor.allocator.free(html); }
                     return wdBidiError(allocator, req_id, "unknown error", "Unexpected reply from PageActor");
                 },
             }
@@ -358,13 +351,12 @@ pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_js
         });
         switch (rep) {
             .ok => {
-                actor.url = actor.allocator.dupe(u8, url) catch actor.url;
-                let res = std.ArrayListUnmanaged(u8).empty;
-                defer res.deinit(allocator);
-                res.appendSlice(allocator, "{\"navigation\":\"nav-1\",\"url\":")?;
-                wdAppendJsonEscaped(allocator, &res, url)?;
-                res.append(allocator, '}')?;
-                return wdBidiSuccess(allocator, req_id, res.items);
+                unsafe { actor.url = actor.allocator.dupe(u8, url) catch actor.url; }
+                let res = OwnedBytes.init(allocator);
+                res.appendSlice("{\"navigation\":\"nav-1\",\"url\":")?;
+                wdAppendJsonEscaped(&res, url)?;
+                res.appendByte('}')?;
+                return wdBidiSuccess(allocator, req_id, res.asSlice());
             },
             .failure => |f| {
                 return wdBidiError(allocator, req_id, "unsupported operation", f.message);
@@ -397,19 +389,18 @@ pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_js
         });
         switch (rep) {
             .text => |t| {
-                defer allocator.free(t.content);
-                let res = std.ArrayListUnmanaged(u8).empty;
-                defer res.deinit(allocator);
-                res.appendSlice(allocator, "{\"format\":")?;
-                wdAppendJsonEscaped(allocator, &res, wdDumpFormatName(fmt))?;
-                res.appendSlice(allocator, ",\"content\":")?;
-                wdAppendJsonEscaped(allocator, &res, t.content)?;
-                res.appendSlice(allocator, ",\"documentGen\":")?;
-                wdAppendU64(allocator, &res, t.fence.document_gen)?;
-                res.appendSlice(allocator, ",\"layoutGen\":")?;
-                wdAppendU64(allocator, &res, t.fence.layout_gen)?;
-                res.append(allocator, '}')?;
-                return wdBidiSuccess(allocator, req_id, res.items);
+                defer unsafe { allocator.free(t.content); }
+                let res = OwnedBytes.init(allocator);
+                res.appendSlice("{\"format\":")?;
+                wdAppendJsonEscaped(&res, wdDumpFormatName(fmt))?;
+                res.appendSlice(",\"content\":")?;
+                wdAppendJsonEscaped(&res, t.content)?;
+                res.appendSlice(",\"documentGen\":")?;
+                wdAppendU64(&res, t.fence.document_gen)?;
+                res.appendSlice(",\"layoutGen\":")?;
+                wdAppendU64(&res, t.fence.layout_gen)?;
+                res.appendByte('}')?;
+                return wdBidiSuccess(allocator, req_id, res.asSlice());
             },
             .failure => |f| {
                 return wdBidiError(allocator, req_id, "unknown error", f.message);
@@ -421,11 +412,10 @@ pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_js
     }
 
     // 7. Unsupported command -> W3C BiDi "unknown command" error envelope
-    let msg_buf = std.ArrayListUnmanaged(u8).empty;
-    defer msg_buf.deinit(allocator);
-    msg_buf.appendSlice(allocator, "Unknown command: ")?;
-    msg_buf.appendSlice(allocator, method_str)?;
-    return wdBidiError(allocator, req_id, "unknown command", msg_buf.items);
+    let msg_buf = OwnedBytes.init(allocator);
+    msg_buf.appendSlice("Unknown command: ")?;
+    msg_buf.appendSlice(method_str)?;
+    return wdBidiError(allocator, req_id, "unknown command", msg_buf.asSlice());
 }
 
 struct ClassicSessionRoute {
@@ -499,7 +489,7 @@ pub fn handleClassicRequest(
         // GET /session/{id}/title
         if (std.mem.eql(u8, method, "GET") && std.mem.eql(u8, route.subpath, "/title")) {
             const title = wdExtractDocumentTitle(allocator, actor)?;
-            defer allocator.free(title);
+            defer unsafe { allocator.free(title); }
             return wdClassicSuccessString(allocator, title);
         }
 
@@ -510,7 +500,7 @@ pub fn handleClassicRequest(
             });
             switch (rep) {
                 .text => |t| {
-                    defer allocator.free(t.content);
+                    defer unsafe { allocator.free(t.content); }
                     return wdClassicSuccessString(allocator, t.content);
                 },
                 .failure => |f| return wdClassicError(allocator, "unknown error", f.message),
@@ -542,15 +532,15 @@ pub fn handleClassicRequest(
                 const rep = actor.handleCommand(allocator, PageCommand{ set_content: html });
                 switch (rep) {
                     .ok => {
-                        actor.url = actor.allocator.dupe(u8, url) catch actor.url;
+                        unsafe { actor.url = actor.allocator.dupe(u8, url) catch actor.url; }
                         return wdClassicSuccessRaw(allocator, "null");
                     },
                     .failure => |f| {
-                        actor.allocator.free(html);
+                        unsafe { actor.allocator.free(html); }
                         return wdClassicError(allocator, "unknown error", f.message);
                     },
                     else => {
-                        actor.allocator.free(html);
+                        unsafe { actor.allocator.free(html); }
                         return wdClassicError(allocator, "unknown error", "Unexpected reply");
                     },
                 }

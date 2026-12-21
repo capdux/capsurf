@@ -1,6 +1,8 @@
 // src/js/impl/url_impl.cp
 // Native CP implementation for WHATWG URL & URLSearchParams
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSRuntime,
     JSContext,
@@ -90,8 +92,11 @@ struct ParsedURL {
     opaque_path: bool = false,
 }
 
+// Low-level owned byte helpers for QuickJS GC-managed URLData/URLSearchParamsData fields.
 fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
-    if (s.len > 0) alloc.free(s);
+    if (s.len > 0) {
+        unsafe { alloc.free(s); }
+    }
 }
 
 fn dupSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
@@ -99,7 +104,7 @@ fn dupSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    const buf = alloc.alloc(u8, s.len) catch {
+    const buf = unsafe { alloc.alloc(u8, s.len) } catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -107,8 +112,8 @@ fn dupSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
     return buf;
 }
 
-fn listToOwned(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8)): []u8 {
-    return list.toOwnedSlice(alloc) catch {
+fn ownedToSlice(ob: *OwnedBytes): []u8 {
+    return ob.toOwnedSlice() catch {
         let empty: [0]u8 = [];
         return empty[0..0];
     };
@@ -139,7 +144,7 @@ struct SearchParamEntry {
 }
 
 struct URLSearchParamsData {
-    entries: std.ArrayListUnmanaged(SearchParamEntry) = .empty,
+    entries: ManagedVec<SearchParamEntry>,
     url_obj: JSValue,
 }
 
@@ -179,53 +184,54 @@ fn parseHexDigit(ch: u8): i32 {
     return -1;
 }
 
-fn appendPercentEncodedByte(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), b: u8) {
-    out.append(alloc, '%') catch {};
-    out.append(alloc, hexUpperChar((b >> 4) & 0x0F)) catch {};
-    out.append(alloc, hexUpperChar(b & 0x0F)) catch {};
+fn appendPercentEncodedByte(alloc: std.mem.Allocator, out: *OwnedBytes, b: u8) {
+    * = alloc;
+    out.appendByte('%') catch {};
+    out.appendByte(hexUpperChar((b >> 4) & 0x0F)) catch {};
+    out.appendByte(hexUpperChar(b & 0x0F)) catch {};
 }
 
 fn sanitizeUsvBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < input.len) {
         const b0 = input[i];
         if (b0 < 0x80) {
-            out.append(alloc, b0) catch {};
+            out.appendByte(b0) catch {};
             i += 1;
             continue;
         }
         // Check CESU-8 lone surrogate: ED [A0..BF] [80..BF]
         if (b0 == 0xED && i + 2 < input.len && input[i + 1] >= 0xA0 && input[i + 1] <= 0xBF && input[i + 2] >= 0x80 && input[i + 2] <= 0xBF) {
             // U+FFFD in UTF-8: EF BF BD
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 3;
             continue;
         }
         const seq_len = std.unicode.utf8ByteSequenceLength(b0) catch {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         };
         if (i + seq_len > input.len) {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         }
         const cp = std.unicode.utf8Decode(input[i .. i + seq_len]) catch {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         };
         if (cp >= 0xD800 && cp <= 0xDFFF) {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
         } else {
-            out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            out.appendSlice(input[i .. i + seq_len]) catch {};
         }
         i += seq_len;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
@@ -361,12 +367,12 @@ fn isWindowsDriveLetter(s: []const u8): bool {
 }
 
 fn stripAsciiTabsAndNewlines(alloc: std.mem.Allocator, raw: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     for (ch of raw) {
         if (ch == '\t' || ch == '\n' || ch == '\r') continue;
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
     }
-    return listToOwned(alloc, &out);
+    return ownedToSlice(&out);
 }
 
 fn isSingleDotSeg(seg: []const u8): bool {
@@ -401,8 +407,8 @@ fn resolveRelativePath(alloc: std.mem.Allocator, p: []const u8): []u8 {
 }
 
 fn resolveRelativePathMode(alloc: std.mem.Allocator, p: []const u8, is_file: bool): []u8 {
-    let segs = std.ArrayListUnmanaged([]const u8).empty;
-    defer segs.deinit(alloc);
+    let segs = ManagedVec<[]const u8>.init(alloc);
+    defer segs.deinit();
 
     let start: usize = 0;
     let i: usize = 0;
@@ -411,36 +417,39 @@ fn resolveRelativePathMode(alloc: std.mem.Allocator, p: []const u8, is_file: boo
             const seg = p[start..i];
             const is_last = (i == p.len);
             if (isSingleDotSeg(seg)) {
-                if (is_last) segs.append(alloc, "") catch {};
+                if (is_last) segs.push("") catch {};
             } else if (isDoubleDotSeg(seg)) {
                 if (segs.items.len > 1 && !(is_file && segs.items.len == 2 && isWindowsDriveLetter(segs.items[1]))) {
                     * = segs.pop();
                 }
-                if (is_last) segs.append(alloc, "") catch {};
+                if (is_last) segs.push("") catch {};
             } else {
-                segs.append(alloc, seg) catch {};
+                segs.push(seg) catch {};
             }
             start = i + 1;
         }
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let seg_idx: usize = 0;
     for (seg of segs.items) {
-        if (seg_idx > 0) out.append(alloc, '/') catch {};
+        if (seg_idx > 0) out.appendByte('/') catch {};
         if (is_file && seg_idx == 1 && isWindowsDriveLetter(seg) && seg[1] == '|') {
-            out.append(alloc, seg[0]) catch {};
-            out.append(alloc, ':') catch {};
+            out.appendByte(seg[0]) catch {};
+            out.appendByte(':') catch {};
         } else {
-            out.appendSlice(alloc, seg) catch {};
+            out.appendSlice(seg) catch {};
         }
         seg_idx += 1;
     }
     if (out.items.len == 0 || out.items[0] != '/') {
-        out.insert(alloc, 0, '/') catch {};
+        let prefixed = OwnedBytes.init(alloc);
+        prefixed.appendByte('/') catch {};
+        prefixed.appendSlice(out.items) catch {};
+        return prefixed.toOwnedSlice() catch dupSlice(alloc, "/");
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "/");
     };
 }
@@ -473,38 +482,38 @@ fn punycodeEncodeLabel(alloc: std.mem.Allocator, input: []const u8): []u8 {
     const initial_bias: u32 = 72;
     const initial_n: u32 = 128;
 
-    let cps = std.ArrayListUnmanaged(u32).empty;
-    defer cps.deinit(alloc);
+    let cps = ManagedVec<u32>.init(alloc);
+    defer cps.deinit();
 
     let i: usize = 0;
     while (i < input.len) {
         const sl = std.unicode.utf8ByteSequenceLength(input[i]) catch 1;
         if (i + sl <= input.len) {
             const cp = std.unicode.utf8Decode(input[i .. i + sl]) catch 0xFFFD;
-            cps.append(alloc, cp as u32) catch {};
+            cps.push(cp as u32) catch {};
             i += sl;
         } else {
-            cps.append(alloc, input[i] as u32) catch {};
+            cps.push(input[i] as u32) catch {};
             i += 1;
         }
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    out.appendSlice(alloc, "xn--") catch {};
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice("xn--") catch {};
 
     let basic_count: u32 = 0;
     for (cp of cps.items) {
         if (cp < 0x80) {
-            out.append(alloc, cp as u8) catch {};
+            out.appendByte(cp as u8) catch {};
             basic_count += 1;
         }
     }
     if (basic_count == cps.items.len as u32) {
-        out.deinit(alloc);
+        out.deinit();
         return dupSlice(alloc, input);
     }
     if (basic_count > 0) {
-        out.append(alloc, '-') catch {};
+        out.appendByte('-') catch {};
     }
 
     let n: u32 = initial_n;
@@ -527,10 +536,10 @@ fn punycodeEncodeLabel(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 while (true) : (k += base) {
                     const t: u32 = if (k <= bias) t_min else if (k >= bias + t_max) t_max else k - bias;
                     if (q < t) break;
-                    out.append(alloc, punycodeEncodeDigit(t + ((q - t) % (base - t)))) catch {};
+                    out.appendByte(punycodeEncodeDigit(t + ((q - t) % (base - t)))) catch {};
                     q = (q - t) / (base - t);
                 }
-                out.append(alloc, punycodeEncodeDigit(q)) catch {};
+                out.appendByte(punycodeEncodeDigit(q)) catch {};
                 bias = punycodeAdapt(delta, handled + 1, handled == basic_count);
                 delta = 0;
                 handled += 1;
@@ -540,14 +549,14 @@ fn punycodeEncodeLabel(alloc: std.mem.Allocator, input: []const u8): []u8 {
         n += 1;
     }
 
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, input);
     };
 }
 
 fn toAsciiLowercase(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = alloc.alloc(u8, s.len) catch return dupSlice(alloc, s);
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return dupSlice(alloc, s);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = std.ascii.toLower(s[i]);
@@ -556,7 +565,7 @@ fn toAsciiLowercase(alloc: std.mem.Allocator, s: []const u8): []u8 {
 }
 
 fn percentDecodeBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < input.len) {
         if (input[i] == '%' && i + 2 < input.len) {
@@ -564,15 +573,15 @@ fn percentDecodeBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
             const lo = parseHexDigit(input[i + 2]);
             if (hi >= 0 && lo >= 0) {
                 const byte = @as(u8, @intCast((hi << 4) | lo));
-                out.append(alloc, byte) catch {};
+                out.appendByte(byte) catch {};
                 i += 3;
                 continue;
             }
         }
-        out.append(alloc, input[i]) catch {};
+        out.appendByte(input[i]) catch {};
         i += 1;
     }
-    return listToOwned(alloc, &out);
+    return ownedToSlice(&out);
 }
 
 fn isMathAlphaCn(cp: u32): bool {
@@ -632,27 +641,27 @@ fn uts46MapCodePoint(cp: u32): u32 {
 }
 
 fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < input.len) {
         const b = input[i];
         if (b < 0x80) {
-            out.append(alloc, std.ascii.toLower(b)) catch {};
+            out.appendByte(std.ascii.toLower(b)) catch {};
             i += 1;
             continue;
         }
         const seq_len = std.unicode.utf8ByteSequenceLength(b) catch {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         };
         if (i + seq_len > input.len) {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         }
         const cp = std.unicode.utf8Decode(input[i .. i + seq_len]) catch {
-            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            out.appendSlice("\xEF\xBF\xBD") catch {};
             i += 1;
             continue;
         };
@@ -663,36 +672,36 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             (cp >= 0x1D173 && cp <= 0x1D17A) || (cp >= 0xE0100 && cp <= 0xE01EF)) {
             // UTS46 ignored code points
         } else if (cp == 0x3002 || cp == 0xFF0E || cp == 0xFF61) {
-            out.append(alloc, '.') catch {};
+            out.appendByte('.') catch {};
         } else if (cp == 0x0130) {
-            out.appendSlice(alloc, "i\xCC\x87") catch {};
+            out.appendSlice("i\xCC\x87") catch {};
         } else if (cp == 0x09DC) {
-            out.appendSlice(alloc, "\xE0\xA6\xA1\xE0\xA6\xBC") catch {};
+            out.appendSlice("\xE0\xA6\xA1\xE0\xA6\xBC") catch {};
         } else if (cp >= 0xFF01 && cp <= 0xFF5E) {
             const ascii_ch = @as(u8, @intCast(cp - 0xFEE0));
-            out.append(alloc, std.ascii.toLower(ascii_ch)) catch {};
+            out.appendByte(std.ascii.toLower(ascii_ch)) catch {};
         } else if (cp >= 0x2474 && cp <= 0x2487) {
             const num = cp - 0x2473;
-            out.append(alloc, '(') catch {};
+            out.appendByte('(') catch {};
             if (num >= 10) {
-                out.append(alloc, @as(u8, @intCast('0' + (num / 10)))) catch {};
+                out.appendByte(@as(u8, @intCast('0' + (num / 10)))) catch {};
             }
-            out.append(alloc, @as(u8, @intCast('0' + (num % 10)))) catch {};
-            out.append(alloc, ')') catch {};
+            out.appendByte(@as(u8, @intCast('0' + (num % 10)))) catch {};
+            out.appendByte(')') catch {};
         } else if (cp == 0x332A) {
-            out.appendSlice(alloc, "ハイツ") catch {};
+            out.appendSlice("ハイツ") catch {};
         } else if (cp == 0xFB00) {
-            out.appendSlice(alloc, "ff") catch {};
+            out.appendSlice("ff") catch {};
         } else if (cp == 0xFB01) {
-            out.appendSlice(alloc, "fi") catch {};
+            out.appendSlice("fi") catch {};
         } else if (cp == 0xFB02) {
-            out.appendSlice(alloc, "fl") catch {};
+            out.appendSlice("fl") catch {};
         } else if (cp == 0xFB03) {
-            out.appendSlice(alloc, "ffi") catch {};
+            out.appendSlice("ffi") catch {};
         } else if (cp == 0xFB04) {
-            out.appendSlice(alloc, "ffl") catch {};
+            out.appendSlice("ffl") catch {};
         } else if (cp == 0xFB05 || cp == 0xFB06) {
-            out.appendSlice(alloc, "st") catch {};
+            out.appendSlice("st") catch {};
         } else if (cp >= 0x1161 && cp <= 0x1175 && out.items.len >= 3) {
             const b0 = out.items[out.items.len - 3];
             const b1 = out.items[out.items.len - 2];
@@ -700,17 +709,17 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             let pb1: [3]u8 = [b0, b1, b2];
             const prev_cp = std.unicode.utf8Decode(pb1[0..]) catch 0;
             if (prev_cp >= 0x1100 && prev_cp <= 0x1112) {
-                * = out.pop();
-                * = out.pop();
-                * = out.pop();
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
                 const l_idx = @as(u32, prev_cp) - 0x1100;
                 const v_idx = @as(u32, cp) - 0x1161;
                 const s_cp = 0xAC00 + (l_idx * 21 + v_idx) * 28;
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(s_cp)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else if (cp >= 0x11A8 && cp <= 0x11C2 && out.items.len >= 3) {
             const b0 = out.items[out.items.len - 3];
@@ -719,16 +728,16 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             let pb1: [3]u8 = [b0, b1, b2];
             const prev_cp = std.unicode.utf8Decode(pb1[0..]) catch 0;
             if (prev_cp >= 0xAC00 && prev_cp <= 0xD7A3 && ((@as(u32, prev_cp) - 0xAC00) % 28) == 0) {
-                * = out.pop();
-                * = out.pop();
-                * = out.pop();
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
                 const t_idx = (@as(u32, cp) - 0x11A8) + 1;
                 const s_cp = @as(u32, prev_cp) + t_idx;
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(s_cp)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else if ((cp == 0x0654 || cp == 0x0655) && out.items.len >= 2) {
             const b0 = out.items[out.items.len - 2];
@@ -744,13 +753,13 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 composed = 0x0625;
             }
             if (composed != 0) {
-                * = out.pop();
-                * = out.pop();
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else if (cp == 0x0338 && out.items.len > 0) {
             const prev = out.items[out.items.len - 1];
@@ -759,12 +768,12 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             else if (prev == '<') composed = 0x226E
             else if (prev == '>') composed = 0x226F;
             if (composed != 0) {
-                * = out.pop();
+                out.truncate(out.len - 1);
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else if (cp == 0x0301 && out.items.len >= 2 && (out.items[out.items.len - 2] == 0xCE || out.items[out.items.len - 2] == 0xCF)) {
             const b0 = out.items[out.items.len - 2];
@@ -781,13 +790,13 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 else if (b1 == 0x89) composed = 0x03CE;
             }
             if (composed != 0) {
-                * = out.pop();
-                * = out.pop();
+                out.truncate(out.len - 1);
+                out.truncate(out.len - 1);
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else if (((cp >= 0x0300 && cp <= 0x0327) || cp == 0x0341) && out.items.len > 0) {
             const eff_cp: u32 = if (cp == 0x0341) 0x0301 else cp as u32;
@@ -838,26 +847,26 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 else if (eff_cp == 0x0308) composed = 0x00FF;
             }
             if (composed != 0) {
-                * = out.pop();
+                out.truncate(out.len - 1);
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         } else {
             const mapped_cp = uts46MapCodePoint(cp as u32);
             if (mapped_cp != 0) {
                 let ubuf: [4]u8 = [0, 0, 0, 0];
                 const ulen = std.unicode.utf8Encode(@as(u21, @intCast(mapped_cp)), &ubuf) catch 0;
-                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+                if (ulen > 0) out.appendSlice(ubuf[0..ulen]) catch {};
             } else {
-                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+                out.appendSlice(input[i .. i + seq_len]) catch {};
             }
         }
         i += seq_len;
     }
-    return listToOwned(alloc, &out);
+    return ownedToSlice(&out);
 }
 
 fn punycodeDecodeDigit(ch: u8): i32 {
@@ -916,15 +925,15 @@ fn punycodeValidateAsciiLabel(alloc: std.mem.Allocator, label: []const u8): bool
         }
     }
 
-    let out = std.ArrayListUnmanaged(u32).empty;
-    defer out.deinit(alloc);
+    let out = ManagedVec<u32>.init(alloc);
+    defer out.deinit();
 
     if (has_delim) {
         let j: usize = 0;
         while (j < basic_end) : (j += 1) {
             const ch = payload[j];
             if (ch >= 0x80) return false;
-            out.append(alloc, ch as u32) catch return false;
+            out.push(ch as u32) catch return false;
         }
     }
 
@@ -963,7 +972,7 @@ fn punycodeValidateAsciiLabel(alloc: std.mem.Allocator, label: []const u8): bool
         i_pos = i_pos % out_len_plus_1;
         if (isDisallowedIdnaCp(n)) return false;
         if (n >= 0x80) has_non_ascii = true;
-        out.insert(alloc, @as(usize, @intCast(i_pos)), n) catch return false;
+        out.insert(@as(usize, @intCast(i_pos)), n) catch return false;
         i_pos += 1;
     }
 
@@ -1143,69 +1152,69 @@ fn checkIdnaBidiLabel(cps: []const u32): bool {
 
 fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
     const mapped = uts46MapDomain(alloc, domain);
-    defer alloc.free(mapped);
+    defer freeSlice(alloc, mapped);
     const domain_has_non_ascii = hasNonAscii(domain) || hasNonAscii(mapped);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let start: usize = 0;
     let i: usize = 0;
     let first = true;
     while (i <= mapped.len) : (i += 1) {
         if (i == mapped.len || mapped[i] == '.') {
-            if (!first) out.append(alloc, '.') catch {};
+            if (!first) out.appendByte('.') catch {};
             first = false;
             const label = mapped[start..i];
             if (label.len > 0 && hasNonAscii(label)) {
                 if (label.len >= 4 && std.mem.eql(u8, label[0..4], "xn--")) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
-                let cps = std.ArrayListUnmanaged(u32).empty;
-                defer cps.deinit(alloc);
+                let cps = ManagedVec<u32>.init(alloc);
+                defer cps.deinit();
                 let li: usize = 0;
                 while (li < label.len) {
                     const sl = std.unicode.utf8ByteSequenceLength(label[li]) catch {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     };
                     if (li + sl <= label.len) {
                         const cp = std.unicode.utf8Decode(label[li .. li + sl]) catch 0xFFFD;
                         if (isDisallowedIdnaCp(cp as u32)) {
-                            out.deinit(alloc);
+                            out.deinit();
                             return null;
                         }
-                        cps.append(alloc, cp as u32) catch {
-                            out.deinit(alloc);
+                        cps.push(cp as u32) catch {
+                            out.deinit();
                             return null;
                         };
                         li += sl;
                     } else {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
                 }
                 if ((cps.items.len > 0 && isCombiningMarkCp(cps.items[0])) ||
                     !checkIdnaContextJ(cps.items) || !checkIdnaBidiLabel(cps.items)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 const enc = punycodeEncodeLabel(alloc, label);
-                out.appendSlice(alloc, enc) catch {};
-                alloc.free(enc);
+                out.appendSlice(enc) catch {};
+                freeSlice(alloc, enc);
             } else {
                 if (domain_has_non_ascii && label.len >= 4 && std.mem.eql(u8, label[0..4], "xn--")) {
                     if (!punycodeValidateAsciiLabel(alloc, label)) {
-                        out.deinit(alloc);
+                        out.deinit();
                         return null;
                     }
                 }
-                out.appendSlice(alloc, label) catch {};
+                out.appendSlice(label) catch {};
             }
             start = i + 1;
         }
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -1270,14 +1279,14 @@ fn endsInANumber(input: []const u8): bool {
 }
 
 fn parseIPv4(alloc: std.mem.Allocator, input: []const u8): ([]u8)? {
-    let parts = std.ArrayListUnmanaged([]const u8).empty;
-    defer parts.deinit(alloc);
+    let parts = ManagedVec<[]const u8>.init(alloc);
+    defer parts.deinit();
 
     let start: usize = 0;
     let i: usize = 0;
     while (i <= input.len) : (i += 1) {
         if (i == input.len || input[i] == '.') {
-            parts.append(alloc, input[start..i]) catch {};
+            parts.push(input[start..i]) catch {};
             start = i + 1;
         }
     }
@@ -1494,26 +1503,26 @@ fn parseAndNormalizeIPv6(alloc: std.mem.Allocator, ipv6_inner: []const u8): ([]u
         }
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    out.append(alloc, '[') catch {};
+    let out = OwnedBytes.init(alloc);
+    out.appendByte('[') catch {};
     let idx: usize = 0;
     while (idx < 8) {
         if (best_len > 1 && idx == (best_start as usize)) {
-            out.appendSlice(alloc, "::") catch {};
+            out.appendSlice("::") catch {};
             idx += best_len;
         } else {
             if (idx > 0 && !(best_len > 1 && idx == (best_start as usize) + best_len)) {
-                out.append(alloc, ':') catch {};
+                out.appendByte(':') catch {};
             }
             let hex_buf: [8]u8 = [0; 8];
             const hs = std.fmt.bufPrint(&hex_buf, "{x}", .{address[idx]}) catch "";
-            out.appendSlice(alloc, hs) catch {};
+            out.appendSlice(hs) catch {};
             idx += 1;
         }
     }
-    out.append(alloc, ']') catch {};
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    out.appendByte(']') catch {};
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -1593,7 +1602,7 @@ fn parseHostPortMode(alloc: std.mem.Allocator, auth_host: []const u8, is_special
         }
         if (is_special) {
             const dec_host = percentDecodeBytes(alloc, raw_host);
-            defer alloc.free(dec_host);
+            defer freeSlice(alloc, dec_host);
             freeSlice(alloc, hostname);
             const ascii_opt = domainToAscii(alloc, dec_host);
             if (ascii_opt == null) {
@@ -1627,14 +1636,14 @@ fn parseHostPortMode(alloc: std.mem.Allocator, auth_host: []const u8, is_special
         }
     }
 
-    let host_out = std.ArrayListUnmanaged(u8).empty;
-    host_out.appendSlice(alloc, hostname) catch {};
+    let host_out = OwnedBytes.init(alloc);
+    host_out.appendSlice(hostname) catch {};
     if (port.len > 0) {
-        host_out.append(alloc, ':') catch {};
-        host_out.appendSlice(alloc, port) catch {};
+        host_out.appendByte(':') catch {};
+        host_out.appendSlice(port) catch {};
     }
-    const host = host_out.toOwnedSlice(alloc) catch {
-        host_out.deinit(alloc);
+    const host = host_out.toOwnedSlice() catch {
+        host_out.deinit();
         freeSlice(alloc, hostname);
         freeSlice(alloc, port);
         return null;
@@ -1718,14 +1727,14 @@ fn parseAuthority(alloc: std.mem.Allocator, auth_host_in: []const u8, protocol: 
         }
     }
     freeSlice(alloc, hp.host);
-    let host_out = std.ArrayListUnmanaged(u8).empty;
-    host_out.appendSlice(alloc, hostname) catch {};
+    let host_out = OwnedBytes.init(alloc);
+    host_out.appendSlice(hostname) catch {};
     if (port.len > 0) {
-        host_out.append(alloc, ':') catch {};
-        host_out.appendSlice(alloc, port) catch {};
+        host_out.appendByte(':') catch {};
+        host_out.appendSlice(port) catch {};
     }
-    const host = host_out.toOwnedSlice(alloc) catch {
-        host_out.deinit(alloc);
+    const host = host_out.toOwnedSlice() catch {
+        host_out.deinit();
         freeSlice(alloc, username);
         freeSlice(alloc, password);
         freeSlice(alloc, hostname);
@@ -1754,7 +1763,7 @@ fn encodeComponentBytes(alloc: std.mem.Allocator, input: []const u8, mode: u8): 
     // 4 = hash (after '#')
     // 5 = username / password
     // 6 = pathname setter (includes '#')
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     for (ch of input) {
         let should_encode = false;
         if (mode == 0) {
@@ -1777,38 +1786,38 @@ fn encodeComponentBytes(alloc: std.mem.Allocator, input: []const u8, mode: u8): 
         if (should_encode) {
             appendPercentEncodedByte(alloc, &out, ch);
         } else {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         }
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
 
 fn rebuildUrlHref(alloc: std.mem.Allocator, p: *const ParsedURL): []u8 {
     const is_special = isSpecialProtocol(p.protocol);
-    let out = std.ArrayListUnmanaged(u8).empty;
-    out.appendSlice(alloc, p.protocol) catch {};
+    let out = OwnedBytes.init(alloc);
+    out.appendSlice(p.protocol) catch {};
     if (p.has_host || p.host.len > 0 || is_special) {
-        out.appendSlice(alloc, "//") catch {};
+        out.appendSlice("//") catch {};
         if (p.username.len > 0 || p.password.len > 0) {
-            out.appendSlice(alloc, p.username) catch {};
+            out.appendSlice(p.username) catch {};
             if (p.password.len > 0) {
-                out.append(alloc, ':') catch {};
-                out.appendSlice(alloc, p.password) catch {};
+                out.appendByte(':') catch {};
+                out.appendSlice(p.password) catch {};
             }
-            out.append(alloc, '@') catch {};
+            out.appendByte('@') catch {};
         }
-        out.appendSlice(alloc, p.host) catch {};
+        out.appendSlice(p.host) catch {};
     } else if (!p.opaque_path && std.mem.startsWith(u8, p.pathname, "//")) {
-        out.appendSlice(alloc, "/.") catch {};
+        out.appendSlice("/.") catch {};
     }
-    out.appendSlice(alloc, p.pathname) catch {};
-    out.appendSlice(alloc, p.search) catch {};
-    out.appendSlice(alloc, p.hash) catch {};
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    out.appendSlice(p.pathname) catch {};
+    out.appendSlice(p.search) catch {};
+    out.appendSlice(p.hash) catch {};
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
@@ -1816,11 +1825,11 @@ fn rebuildUrlHref(alloc: std.mem.Allocator, p: *const ParsedURL): []u8 {
 fn rebuildUrlOrigin(alloc: std.mem.Allocator, p: *const ParsedURL): []u8 {
     const is_special = isSpecialProtocol(p.protocol);
     if (is_special && !std.mem.eql(u8, p.protocol, "file:") && p.host.len > 0) {
-        let o_out = std.ArrayListUnmanaged(u8).empty;
-        o_out.appendSlice(alloc, p.protocol) catch {};
-        o_out.appendSlice(alloc, "//") catch {};
-        o_out.appendSlice(alloc, p.host) catch {};
-        return listToOwned(alloc, &o_out);
+        let o_out = OwnedBytes.init(alloc);
+        o_out.appendSlice(p.protocol) catch {};
+        o_out.appendSlice("//") catch {};
+        o_out.appendSlice(p.host) catch {};
+        return ownedToSlice(&o_out);
     } else if (std.mem.eql(u8, p.protocol, "blob:")) {
         if (inner_opt := parseUrlString(alloc, p.pathname, null)) {
             let inner = inner_opt;
@@ -1854,22 +1863,22 @@ fn trimAndStripUrlInput(alloc: std.mem.Allocator, raw: []const u8): []u8 {
     let end: usize = raw.len;
     while (start < end && raw[start] <= 0x20) : (start += 1) {}
     while (end > start && raw[end - 1] <= 0x20) : (end -= 1) {}
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = start;
     while (i < end) : (i += 1) {
         const ch = raw[i];
         if (ch == '\t' || ch == '\n' || ch == '\r') continue;
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
 
 fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*const ParsedURL)?): (ParsedURL)? {
     const in_str = trimAndStripUrlInput(alloc, input_raw);
-    defer alloc.free(in_str);
+    defer freeSlice(alloc, in_str);
 
     let protocol: []u8 = dupSlice(alloc, "");
     let rest: []const u8 = in_str;
@@ -1878,13 +1887,13 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
     if (colon_idx := parseSchemeEnd(in_str)) {
         has_scheme = true;
         const lower_scheme = toAsciiLowercase(alloc, in_str[0..colon_idx]);
-        let p_out = std.ArrayListUnmanaged(u8).empty;
-        p_out.appendSlice(alloc, lower_scheme) catch {};
-        p_out.append(alloc, ':') catch {};
-        alloc.free(lower_scheme);
+        let p_out = OwnedBytes.init(alloc);
+        p_out.appendSlice(lower_scheme) catch {};
+        p_out.appendByte(':') catch {};
+        freeSlice(alloc, lower_scheme);
         freeSlice(alloc, protocol);
-        protocol = p_out.toOwnedSlice(alloc) catch {
-            p_out.deinit(alloc);
+        protocol = p_out.toOwnedSlice() catch {
+            p_out.deinit();
             return null;
         };
         rest = in_str[colon_idx + 1 ..];
@@ -1925,7 +1934,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
         has_host = true;
         opaque_path = false;
         // Replace '\' with '/'
-        let rest_norm = alloc.alloc(u8, rest.len) catch {
+        let rest_norm = unsafe { alloc.alloc(u8, rest.len) } catch {
             freeSlice(alloc, protocol);
             freeSlice(alloc, username);
             freeSlice(alloc, password);
@@ -1937,7 +1946,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
             freeSlice(alloc, hash);
             return null;
         };
-        defer alloc.free(rest_norm);
+        defer freeSlice(alloc, rest_norm);
         let ri: usize = 0;
         while (ri < rest.len) : (ri += 1) {
             rest_norm[ri] = if (rest[ri] == '\\') '/' else rest[ri];
@@ -1963,16 +1972,16 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 raw_path = after_sl[sl_idx..];
             }
             if (is_file && isWindowsDriveLetter(auth_host)) {
-                let tmp = std.ArrayListUnmanaged(u8).empty;
-                tmp.append(alloc, '/') catch {};
-                tmp.appendSlice(alloc, auth_host) catch {};
+                let tmp = OwnedBytes.init(alloc);
+                tmp.appendByte('/') catch {};
+                tmp.appendSlice(auth_host) catch {};
                 if (raw_path.len > 1 || (raw_path.len == 1 && after_sl.len > auth_host.len)) {
-                    tmp.appendSlice(alloc, raw_path) catch {};
+                    tmp.appendSlice(raw_path) catch {};
                 }
-                const tmp_s = listToOwned(alloc, &tmp);
+                const tmp_s = ownedToSlice(&tmp);
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePathMode(alloc, tmp_s, true);
-                alloc.free(tmp_s);
+                freeSlice(alloc, tmp_s);
             } else {
                 const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
                 if (auth_opt == null) {
@@ -2034,16 +2043,16 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     freeSlice(alloc, hostname); hostname = dupSlice(alloc, "");
                     freeSlice(alloc, port); port = dupSlice(alloc, "");
                     freeSlice(alloc, host); host = dupSlice(alloc, "");
-                    let tmp = std.ArrayListUnmanaged(u8).empty;
-                    tmp.append(alloc, '/') catch {};
-                    tmp.appendSlice(alloc, auth_host) catch {};
+                    let tmp = OwnedBytes.init(alloc);
+                    tmp.appendByte('/') catch {};
+                    tmp.appendSlice(auth_host) catch {};
                     if (raw_path.len > 1 || (raw_path.len == 1 && after_sl.len > auth_host.len)) {
-                        tmp.appendSlice(alloc, raw_path) catch {};
+                        tmp.appendSlice(raw_path) catch {};
                     }
-                    const tmp_s = listToOwned(alloc, &tmp);
+                    const tmp_s = ownedToSlice(&tmp);
                     freeSlice(alloc, pathname);
                     pathname = resolveRelativePathMode(alloc, tmp_s, true);
-                    alloc.free(tmp_s);
+                    freeSlice(alloc, tmp_s);
                 } else {
                     const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
                     if (auth_opt == null) {
@@ -2083,13 +2092,13 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 const r_starts_drive = is_file && rslice.len >= 3 && isWindowsDriveLetter(rslice[1..3]) && (rslice.len == 3 || rslice[3] == '/');
                 const bp_starts_drive = is_file && bp.pathname.len >= 3 && bp.pathname[0] == '/' && isWindowsDriveLetter(bp.pathname[1..3]) && (bp.pathname.len == 3 || bp.pathname[3] == '/');
                 if (is_file && !r_starts_drive && bp_starts_drive) {
-                    let combined = std.ArrayListUnmanaged(u8).empty;
-                    combined.appendSlice(alloc, bp.pathname[0..3]) catch {};
-                    combined.appendSlice(alloc, rslice) catch {};
-                    const comb_slice = listToOwned(alloc, &combined);
+                    let combined = OwnedBytes.init(alloc);
+                    combined.appendSlice(bp.pathname[0..3]) catch {};
+                    combined.appendSlice(rslice) catch {};
+                    const comb_slice = ownedToSlice(&combined);
                     freeSlice(alloc, pathname);
                     pathname = resolveRelativePathMode(alloc, comb_slice, true);
-                    alloc.free(comb_slice);
+                    freeSlice(alloc, comb_slice);
                 } else {
                     freeSlice(alloc, pathname);
                     pathname = resolveRelativePathMode(alloc, rslice, is_file);
@@ -2103,29 +2112,29 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 freeSlice(alloc, pathname);
                 pathname = dupSlice(alloc, bp.pathname);
             } else if (is_file && rslice.len >= 2 && isWindowsDriveLetter(rslice[0..2]) && (rslice.len == 2 || rslice[2] == '/')) {
-                let combined = std.ArrayListUnmanaged(u8).empty;
-                combined.append(alloc, '/') catch {};
-                combined.appendSlice(alloc, rslice) catch {};
-                const comb_slice = listToOwned(alloc, &combined);
+                let combined = OwnedBytes.init(alloc);
+                combined.appendByte('/') catch {};
+                combined.appendSlice(rslice) catch {};
+                const comb_slice = ownedToSlice(&combined);
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePathMode(alloc, comb_slice, true);
-                alloc.free(comb_slice);
+                freeSlice(alloc, comb_slice);
             } else {
                 const base_path = if (bp.pathname.len > 0) bp.pathname else "/";
                 let dir: []const u8 = "/";
                 if (last_sl := std.mem.lastIndexOfScalar(u8, base_path, '/')) {
                     dir = base_path[0 .. last_sl + 1];
                 }
-                let combined = std.ArrayListUnmanaged(u8).empty;
-                combined.appendSlice(alloc, dir) catch {};
-                combined.appendSlice(alloc, rslice) catch {};
-                const comb_slice = combined.toOwnedSlice(alloc) catch {
-                    combined.deinit(alloc);
+                let combined = OwnedBytes.init(alloc);
+                combined.appendSlice(dir) catch {};
+                combined.appendSlice(rslice) catch {};
+                const comb_slice = combined.toOwnedSlice() catch {
+                    combined.deinit();
                     return null;
                 };
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePathMode(alloc, comb_slice, is_file);
-                alloc.free(comb_slice);
+                freeSlice(alloc, comb_slice);
             }
         } else {
             if (rslice.len == 0) {
@@ -2135,16 +2144,16 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePathMode(alloc, rslice, is_file);
             } else {
-                let tmp = std.ArrayListUnmanaged(u8).empty;
-                tmp.append(alloc, '/') catch {};
-                tmp.appendSlice(alloc, rslice) catch {};
-                const tmp_s = tmp.toOwnedSlice(alloc) catch {
-                    tmp.deinit(alloc);
+                let tmp = OwnedBytes.init(alloc);
+                tmp.appendByte('/') catch {};
+                tmp.appendSlice(rslice) catch {};
+                const tmp_s = tmp.toOwnedSlice() catch {
+                    tmp.deinit();
                     return null;
                 };
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePathMode(alloc, tmp_s, is_file);
-                alloc.free(tmp_s);
+                freeSlice(alloc, tmp_s);
             }
         }
     } else {
@@ -2227,16 +2236,16 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 if (last_sl := std.mem.lastIndexOfScalar(u8, base_p.pathname, '/')) {
                     dir = base_p.pathname[0 .. last_sl + 1];
                 }
-                let combined = std.ArrayListUnmanaged(u8).empty;
-                combined.appendSlice(alloc, dir) catch {};
-                combined.appendSlice(alloc, rest) catch {};
-                const comb_slice = combined.toOwnedSlice(alloc) catch {
-                    combined.deinit(alloc);
+                let combined = OwnedBytes.init(alloc);
+                combined.appendSlice(dir) catch {};
+                combined.appendSlice(rest) catch {};
+                const comb_slice = combined.toOwnedSlice() catch {
+                    combined.deinit();
                     return null;
                 };
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePath(alloc, comb_slice);
-                alloc.free(comb_slice);
+                freeSlice(alloc, comb_slice);
             } else {
                 if (!base_p.has_host && base_p.host.len == 0) {
                     freeSlice(alloc, protocol);
@@ -2250,13 +2259,13 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                     freeSlice(alloc, hash);
                     return null;
                 }
-                let combined = std.ArrayListUnmanaged(u8).empty;
-                combined.append(alloc, '/') catch {};
-                combined.appendSlice(alloc, rest) catch {};
-                const comb_slice = listToOwned(alloc, &combined);
+                let combined = OwnedBytes.init(alloc);
+                combined.appendByte('/') catch {};
+                combined.appendSlice(rest) catch {};
+                const comb_slice = ownedToSlice(&combined);
                 freeSlice(alloc, pathname);
                 pathname = resolveRelativePath(alloc, comb_slice);
-                alloc.free(comb_slice);
+                freeSlice(alloc, comb_slice);
             }
         } else {
             has_host = false;
@@ -2270,20 +2279,20 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
     if (is_special) {
         const p_usv = sanitizeUsvBytes(alloc, if (pathname.len > 0) pathname else "/");
         const p_enc = encodeComponentBytes(alloc, p_usv, 0);
-        alloc.free(p_usv);
+        freeSlice(alloc, p_usv);
         freeSlice(alloc, pathname);
         pathname = p_enc;
         if (search.len > 0) {
             const s_usv = sanitizeUsvBytes(alloc, search[1..]);
             const s_enc = encodeComponentBytes(alloc, s_usv, 2);
-            alloc.free(s_usv);
-            let s_out = std.ArrayListUnmanaged(u8).empty;
-            s_out.append(alloc, '?') catch {};
-            s_out.appendSlice(alloc, s_enc) catch {};
-            alloc.free(s_enc);
+            freeSlice(alloc, s_usv);
+            let s_out = OwnedBytes.init(alloc);
+            s_out.appendByte('?') catch {};
+            s_out.appendSlice(s_enc) catch {};
+            freeSlice(alloc, s_enc);
             freeSlice(alloc, search);
-            search = s_out.toOwnedSlice(alloc) catch {
-                s_out.deinit(alloc);
+            search = s_out.toOwnedSlice() catch {
+                s_out.deinit();
                 return null;
             };
         }
@@ -2291,27 +2300,27 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
         const p_mode: u8 = if (!opaque_path) 0 else 1;
         const p_usv = sanitizeUsvBytes(alloc, pathname);
         const p_enc = encodeComponentBytes(alloc, p_usv, p_mode);
-        alloc.free(p_usv);
+        freeSlice(alloc, p_usv);
         freeSlice(alloc, pathname);
         pathname = p_enc;
         if (opaque_path && (search.len > 0 || hash.len > 0) && pathname.len > 0 && pathname[pathname.len - 1] == ' ') {
-            let p_out = std.ArrayListUnmanaged(u8).empty;
-            p_out.appendSlice(alloc, pathname[0 .. pathname.len - 1]) catch {};
-            p_out.appendSlice(alloc, "%20") catch {};
+            let p_out = OwnedBytes.init(alloc);
+            p_out.appendSlice(pathname[0 .. pathname.len - 1]) catch {};
+            p_out.appendSlice("%20") catch {};
             freeSlice(alloc, pathname);
-            pathname = listToOwned(alloc, &p_out);
+            pathname = ownedToSlice(&p_out);
         }
         if (search.len > 0) {
             const s_usv = sanitizeUsvBytes(alloc, search[1..]);
             const s_enc = encodeComponentBytes(alloc, s_usv, 3);
-            alloc.free(s_usv);
-            let s_out = std.ArrayListUnmanaged(u8).empty;
-            s_out.append(alloc, '?') catch {};
-            s_out.appendSlice(alloc, s_enc) catch {};
-            alloc.free(s_enc);
+            freeSlice(alloc, s_usv);
+            let s_out = OwnedBytes.init(alloc);
+            s_out.appendByte('?') catch {};
+            s_out.appendSlice(s_enc) catch {};
+            freeSlice(alloc, s_enc);
             freeSlice(alloc, search);
-            search = s_out.toOwnedSlice(alloc) catch {
-                s_out.deinit(alloc);
+            search = s_out.toOwnedSlice() catch {
+                s_out.deinit();
                 return null;
             };
         }
@@ -2320,27 +2329,27 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
     if (hash.len > 0) {
         const h_usv = sanitizeUsvBytes(alloc, hash[1..]);
         const h_enc = encodeComponentBytes(alloc, h_usv, 4);
-        alloc.free(h_usv);
-        let h_out = std.ArrayListUnmanaged(u8).empty;
-        h_out.append(alloc, '#') catch {};
-        h_out.appendSlice(alloc, h_enc) catch {};
-        alloc.free(h_enc);
+        freeSlice(alloc, h_usv);
+        let h_out = OwnedBytes.init(alloc);
+        h_out.appendByte('#') catch {};
+        h_out.appendSlice(h_enc) catch {};
+        freeSlice(alloc, h_enc);
         freeSlice(alloc, hash);
-        hash = h_out.toOwnedSlice(alloc) catch {
-            h_out.deinit(alloc);
+        hash = h_out.toOwnedSlice() catch {
+            h_out.deinit();
             return null;
         };
     }
 
     let origin: []u8 = dupSlice(alloc, "null");
     if (is_special && !std.mem.eql(u8, protocol, "file:") && host.len > 0) {
-        let o_out = std.ArrayListUnmanaged(u8).empty;
-        o_out.appendSlice(alloc, protocol) catch {};
-        o_out.appendSlice(alloc, "//") catch {};
-        o_out.appendSlice(alloc, host) catch {};
+        let o_out = OwnedBytes.init(alloc);
+        o_out.appendSlice(protocol) catch {};
+        o_out.appendSlice("//") catch {};
+        o_out.appendSlice(host) catch {};
         freeSlice(alloc, origin);
-        origin = o_out.toOwnedSlice(alloc) catch {
-            o_out.deinit(alloc);
+        origin = o_out.toOwnedSlice() catch {
+            o_out.deinit();
             return null;
         };
     } else if (std.mem.eql(u8, protocol, "blob:")) {
@@ -2384,50 +2393,50 @@ fn isFormUnencoded(ch: u8): bool {
 }
 
 fn encodeFormComponent(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     for (ch of s) {
         if (ch == ' ') {
-            out.append(alloc, '+') catch {};
+            out.appendByte('+') catch {};
         } else if (isFormUnencoded(ch)) {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
         } else {
             appendPercentEncodedByte(alloc, &out, ch);
         }
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
 
 fn decodeFormComponent(alloc: std.mem.Allocator, s: []const u8): []u8 {
-    let raw = std.ArrayListUnmanaged(u8).empty;
-    defer raw.deinit(alloc);
+    let raw = OwnedBytes.init(alloc);
+    defer raw.deinit();
     let i: usize = 0;
     while (i < s.len) {
         const ch = s[i];
         if (ch == '+') {
-            raw.append(alloc, ' ') catch {};
+            raw.appendByte(' ') catch {};
             i += 1;
         } else if (ch == '%' && i + 2 < s.len) {
             const hi = parseHexDigit(s[i + 1]);
             const lo = parseHexDigit(s[i + 2]);
             if (hi >= 0 && lo >= 0) {
-                raw.append(alloc, ((hi << 4) | lo) as u8) catch {};
+                raw.appendByte(((hi << 4) | lo) as u8) catch {};
                 i += 3;
             } else {
-                raw.append(alloc, ch) catch {};
+                raw.appendByte(ch) catch {};
                 i += 1;
             }
         } else {
-            raw.append(alloc, ch) catch {};
+            raw.appendByte(ch) catch {};
             i += 1;
         }
     }
     return sanitizeUsvBytes(alloc, raw.items);
 }
 
-fn clearSearchParamsEntries(alloc: std.mem.Allocator, entries: *std.ArrayListUnmanaged(SearchParamEntry)) {
+fn clearSearchParamsEntries(alloc: std.mem.Allocator, entries: *ManagedVec<SearchParamEntry>) {
     for (entry of entries.items) {
         freeSlice(alloc, entry.name);
         freeSlice(alloc, entry.value);
@@ -2435,7 +2444,7 @@ fn clearSearchParamsEntries(alloc: std.mem.Allocator, entries: *std.ArrayListUnm
     entries.clearRetainingCapacity();
 }
 
-fn parseSearchParamsString(alloc: std.mem.Allocator, init_str: []const u8, entries: *std.ArrayListUnmanaged(SearchParamEntry)) {
+fn parseSearchParamsString(alloc: std.mem.Allocator, init_str: []const u8, entries: *ManagedVec<SearchParamEntry>) {
     clearSearchParamsEntries(alloc, entries);
     const s = if (std.mem.startsWith(u8, init_str, "?")) init_str[1..] else init_str;
     if (s.len == 0) return;
@@ -2449,11 +2458,11 @@ fn parseSearchParamsString(alloc: std.mem.Allocator, init_str: []const u8, entri
                 if (eq_idx := std.mem.indexOfScalar(u8, part, '=')) {
                     const k = decodeFormComponent(alloc, part[0..eq_idx]);
                     const v = decodeFormComponent(alloc, part[eq_idx + 1 ..]);
-                    entries.append(alloc, SearchParamEntry{ name: k, value: v }) catch {};
+                    entries.push(SearchParamEntry{ name: k, value: v }) catch {};
                 } else {
                     const k = decodeFormComponent(alloc, part);
                     const v = dupSlice(alloc, "");
-                    entries.append(alloc, SearchParamEntry{ name: k, value: v }) catch {};
+                    entries.push(SearchParamEntry{ name: k, value: v }) catch {};
                 }
             }
             start = i + 1;
@@ -2462,21 +2471,21 @@ fn parseSearchParamsString(alloc: std.mem.Allocator, init_str: []const u8, entri
 }
 
 fn serializeSearchParams(alloc: std.mem.Allocator, entries: []const SearchParamEntry): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let idx: usize = 0;
     for (entry of entries) {
-        if (idx > 0) out.append(alloc, '&') catch {};
+        if (idx > 0) out.appendByte('&') catch {};
         const ek = encodeFormComponent(alloc, entry.name);
         const ev = encodeFormComponent(alloc, entry.value);
-        out.appendSlice(alloc, ek) catch {};
-        out.append(alloc, '=') catch {};
-        out.appendSlice(alloc, ev) catch {};
-        alloc.free(ek);
-        alloc.free(ev);
+        out.appendSlice(ek) catch {};
+        out.appendByte('=') catch {};
+        out.appendSlice(ev) catch {};
+        freeSlice(alloc, ek);
+        freeSlice(alloc, ev);
         idx += 1;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
@@ -2495,22 +2504,22 @@ fn spSyncToUrl(sp_data: *URLSearchParamsData) {
         const url_data = unsafe { @as(*URLData, @ptrCast(url_ptr)) };
         const alloc = std.heap.c_allocator;
         const ser = serializeSearchParams(alloc, sp_data.entries.items);
-        defer alloc.free(ser);
+        defer freeSlice(alloc, ser);
         freeSlice(alloc, url_data.parsed.search);
         if (ser.len > 0) {
-            let s_out = std.ArrayListUnmanaged(u8).empty;
-            s_out.append(alloc, '?') catch {};
-            s_out.appendSlice(alloc, ser) catch {};
-            url_data.parsed.search = listToOwned(alloc, &s_out);
+            let s_out = OwnedBytes.init(alloc);
+            s_out.appendByte('?') catch {};
+            s_out.appendSlice(ser) catch {};
+            url_data.parsed.search = ownedToSlice(&s_out);
         } else {
             url_data.parsed.search = dupSlice(alloc, "");
             if (!isSpecialProtocol(url_data.parsed.protocol) && url_data.parsed.host.len == 0 &&
                 url_data.parsed.pathname.len > 0 && url_data.parsed.pathname[url_data.parsed.pathname.len - 1] == ' ') {
-                let p_out = std.ArrayListUnmanaged(u8).empty;
-                p_out.appendSlice(alloc, url_data.parsed.pathname[0 .. url_data.parsed.pathname.len - 1]) catch {};
-                p_out.appendSlice(alloc, "%20") catch {};
+                let p_out = OwnedBytes.init(alloc);
+                p_out.appendSlice(url_data.parsed.pathname[0 .. url_data.parsed.pathname.len - 1]) catch {};
+                p_out.appendSlice("%20") catch {};
                 freeSlice(alloc, url_data.parsed.pathname);
-                url_data.parsed.pathname = listToOwned(alloc, &p_out);
+                url_data.parsed.pathname = ownedToSlice(&p_out);
             }
         }
         freeSlice(alloc, url_data.parsed.href);
@@ -2530,7 +2539,7 @@ fn spSyncToUrl(sp_data: *URLSearchParamsData) {
         }
         const alloc = std.heap.c_allocator;
         freeParsedURL(alloc, &data.parsed);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -2546,7 +2555,7 @@ fn spSyncToUrl(sp_data: *URLSearchParamsData) {
 fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (ParsedURL)? {
     const alloc = std.heap.c_allocator;
     const url_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return null;
-    defer alloc.free(url_s);
+    defer freeSlice(alloc, url_s);
 
     let has_base_parsed = false;
     let base_parsed_owned = ParsedURL{
@@ -2569,7 +2578,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
         const arg1 = unsafe { argv[1] };
         if (!jsIsUndefined(arg1)) {
             const base_s = jsValToUsvSlice(ctx, alloc, arg1) ?? return null;
-            defer alloc.free(base_s);
+            defer freeSlice(alloc, base_s);
             const bp_opt = parseUrlString(alloc, base_s, null);
             if (bp_opt == null) {
                 * = webidlThrowTypeError(ctx, "Invalid base URL");
@@ -2601,7 +2610,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const parsed = parseUrlFromArgs(ctx, argc, argv) ?? return jsException();
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(URLData) catch {
+    let data = unsafe { alloc.create(URLData) } catch {
         let p_mut = parsed;
         freeParsedURL(alloc, &p_mut);
         return jsException();
@@ -2614,7 +2623,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const obj = JS_NewObjectClass(ctx, g_url_class_id);
     if (jsIsException(obj)) {
         freeParsedURL(alloc, &data.parsed);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -2655,7 +2664,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     }
     const parsed = parsed_opt.?;
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(URLData) catch {
+    let data = unsafe { alloc.create(URLData) } catch {
         let p_mut = parsed;
         freeParsedURL(alloc, &p_mut);
         return jsNull();
@@ -2667,7 +2676,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const obj = JS_NewObjectClass(ctx, g_url_class_id);
     if (jsIsException(obj)) {
         freeParsedURL(alloc, &data.parsed);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return jsNull();
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
@@ -2687,7 +2696,7 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     const next = parseUrlString(alloc, val_s, null) ?? return webidlThrowTypeError(ctx, "Invalid URL");
     freeParsedURL(alloc, &data.parsed);
     data.parsed = next;
@@ -2715,20 +2724,20 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
 
     const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
-    defer alloc.free(stripped);
+    defer freeSlice(alloc, stripped);
 
     let scheme_raw: []const u8 = stripped;
     if (c_idx := std.mem.indexOfScalar(u8, stripped, ':')) {
         scheme_raw = stripped[0..c_idx];
     }
     if (scheme_raw.len == 0) return jsUndefined();
-    let proto_buf = std.ArrayListUnmanaged(u8).empty;
-    defer proto_buf.deinit(alloc);
-    proto_buf.appendSlice(alloc, scheme_raw) catch {};
-    proto_buf.append(alloc, ':') catch {};
+    let proto_buf = OwnedBytes.init(alloc);
+    defer proto_buf.deinit();
+    proto_buf.appendSlice(scheme_raw) catch {};
+    proto_buf.appendByte(':') catch {};
     const end_opt = parseSchemeEnd(proto_buf.items);
     if (end_opt == null || end_opt.? != scheme_raw.len) return jsUndefined();
 
@@ -2736,17 +2745,17 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
     const cur_special = isSpecialProtocol(data.parsed.protocol);
     const next_special = isSpecialProtocol(next_proto);
     if (cur_special != next_special) {
-        alloc.free(next_proto);
+        freeSlice(alloc, next_proto);
         return jsUndefined();
     }
     const cur_is_file = std.mem.eql(u8, data.parsed.protocol, "file:");
     const next_is_file = std.mem.eql(u8, next_proto, "file:");
     if (next_is_file && (data.parsed.username.len > 0 || data.parsed.password.len > 0 || data.parsed.port.len > 0)) {
-        alloc.free(next_proto);
+        freeSlice(alloc, next_proto);
         return jsUndefined();
     }
     if (cur_is_file && !next_is_file && data.parsed.hostname.len == 0) {
-        alloc.free(next_proto);
+        freeSlice(alloc, next_proto);
         return jsUndefined();
     }
 
@@ -2770,31 +2779,31 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
 }
 
 fn buildAuthPrefix(alloc: std.mem.Allocator, username: []const u8, password: []const u8): []u8 {
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     if (username.len > 0 || password.len > 0) {
-        out.appendSlice(alloc, username) catch {};
+        out.appendSlice(username) catch {};
         if (password.len > 0) {
-            out.append(alloc, ':') catch {};
-            out.appendSlice(alloc, password) catch {};
+            out.appendByte(':') catch {};
+            out.appendSlice(password) catch {};
         }
-        out.append(alloc, '@') catch {};
+        out.appendByte('@') catch {};
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return dupSlice(alloc, "");
     };
 }
 
 fn reparseWithAuthorityAndHost(alloc: std.mem.Allocator, data: *URLData, auth: []const u8, new_host: []const u8) {
-    let full = std.ArrayListUnmanaged(u8).empty;
-    defer full.deinit(alloc);
-    full.appendSlice(alloc, data.parsed.protocol) catch {};
-    full.appendSlice(alloc, "//") catch {};
-    full.appendSlice(alloc, auth) catch {};
-    full.appendSlice(alloc, new_host) catch {};
-    full.appendSlice(alloc, data.parsed.pathname) catch {};
-    full.appendSlice(alloc, data.parsed.search) catch {};
-    full.appendSlice(alloc, data.parsed.hash) catch {};
+    let full = OwnedBytes.init(alloc);
+    defer full.deinit();
+    full.appendSlice(data.parsed.protocol) catch {};
+    full.appendSlice("//") catch {};
+    full.appendSlice(auth) catch {};
+    full.appendSlice(new_host) catch {};
+    full.appendSlice(data.parsed.pathname) catch {};
+    full.appendSlice(data.parsed.search) catch {};
+    full.appendSlice(data.parsed.hash) catch {};
     if (next_opt := parseUrlString(alloc, full.items, null)) {
         freeParsedURL(alloc, &data.parsed);
         data.parsed = next_opt;
@@ -2815,7 +2824,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     const is_file = std.mem.eql(u8, data.parsed.protocol, "file:");
 
     const stripped = stripAsciiTabsAndNewlines(alloc, raw_val);
-    defer alloc.free(stripped);
+    defer freeSlice(alloc, stripped);
 
     // Truncate at first '/', '?', '#', or (if special) '\'
     let end_idx: usize = 0;
@@ -2913,13 +2922,13 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
         return;
     }
 
-    let host_out = std.ArrayListUnmanaged(u8).empty;
-    host_out.appendSlice(alloc, next_hostname) catch {};
+    let host_out = OwnedBytes.init(alloc);
+    host_out.appendSlice(next_hostname) catch {};
     if (next_port.len > 0) {
-        host_out.append(alloc, ':') catch {};
-        host_out.appendSlice(alloc, next_port) catch {};
+        host_out.appendByte(':') catch {};
+        host_out.appendSlice(next_port) catch {};
     }
-    const next_host = listToOwned(alloc, &host_out);
+    const next_host = ownedToSlice(&host_out);
 
     data.parsed.has_host = true;
     freeSlice(alloc, data.parsed.hostname); data.parsed.hostname = next_hostname;
@@ -2935,7 +2944,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     urlSetHostOrHostname(alloc, data, val_s, true);
     return jsUndefined();
 }
@@ -2953,7 +2962,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     urlSetHostOrHostname(alloc, data, val_s, false);
     return jsUndefined();
 }
@@ -2973,13 +2982,13 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
 
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
 
     let new_port_buf: [16]u8 = [0; 16];
     let new_port: []const u8 = "";
     if (val_s.len > 0) {
         const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
-        defer alloc.free(stripped);
+        defer freeSlice(alloc, stripped);
         if (stripped.len == 0) return jsUndefined();
         let end_digits: usize = 0;
         while (end_digits < stripped.len && stripped[end_digits] >= '0' && stripped[end_digits] <= '9') : (end_digits += 1) {}
@@ -2995,14 +3004,14 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
 
     freeSlice(alloc, data.parsed.port);
     data.parsed.port = dupSlice(alloc, new_port);
-    let host_out = std.ArrayListUnmanaged(u8).empty;
-    host_out.appendSlice(alloc, data.parsed.hostname) catch {};
+    let host_out = OwnedBytes.init(alloc);
+    host_out.appendSlice(data.parsed.hostname) catch {};
     if (data.parsed.port.len > 0) {
-        host_out.append(alloc, ':') catch {};
-        host_out.appendSlice(alloc, data.parsed.port) catch {};
+        host_out.appendByte(':') catch {};
+        host_out.appendSlice(data.parsed.port) catch {};
     }
     freeSlice(alloc, data.parsed.host);
-    data.parsed.host = listToOwned(alloc, &host_out);
+    data.parsed.host = ownedToSlice(&host_out);
     freeSlice(alloc, data.parsed.origin);
     data.parsed.origin = rebuildUrlOrigin(alloc, &data.parsed);
     freeSlice(alloc, data.parsed.href);
@@ -3025,7 +3034,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
 
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     const enc = encodeComponentBytes(alloc, val_s, 5);
     freeSlice(alloc, data.parsed.username);
     data.parsed.username = enc;
@@ -3049,7 +3058,7 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
 
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     const enc = encodeComponentBytes(alloc, val_s, 5);
     freeSlice(alloc, data.parsed.password);
     data.parsed.password = enc;
@@ -3074,37 +3083,37 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
 
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
     const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
-    defer alloc.free(stripped);
+    defer freeSlice(alloc, stripped);
 
     let normalized: []u8 = dupSlice(alloc, "");
     if (is_special) {
-        let tmp = std.ArrayListUnmanaged(u8).empty;
+        let tmp = OwnedBytes.init(alloc);
         if (stripped.len == 0 || (stripped[0] != '/' && stripped[0] != '\\')) {
-            tmp.append(alloc, '/') catch {};
+            tmp.appendByte('/') catch {};
         }
         for (ch of stripped) {
-            tmp.append(alloc, if (ch == '\\') '/' else ch) catch {};
+            tmp.appendByte(if (ch == '\\') '/' else ch) catch {};
         }
-        const tmp_s = tmp.toOwnedSlice(alloc) catch dupSlice(alloc, "/");
+        const tmp_s = tmp.toOwnedSlice() catch dupSlice(alloc, "/");
         freeSlice(alloc, normalized);
         normalized = resolveRelativePath(alloc, tmp_s);
-        alloc.free(tmp_s);
+        freeSlice(alloc, tmp_s);
     } else if (data.parsed.has_host && stripped.len == 0) {
         // Non-special URLs with a host can have their path erased to ""
     } else {
-        let tmp = std.ArrayListUnmanaged(u8).empty;
+        let tmp = OwnedBytes.init(alloc);
         if (stripped.len == 0 || stripped[0] != '/') {
-            tmp.append(alloc, '/') catch {};
+            tmp.appendByte('/') catch {};
         }
-        tmp.appendSlice(alloc, stripped) catch {};
-        const tmp_s = listToOwned(alloc, &tmp);
+        tmp.appendSlice(stripped) catch {};
+        const tmp_s = ownedToSlice(&tmp);
         freeSlice(alloc, normalized);
         normalized = resolveRelativePath(alloc, tmp_s);
-        alloc.free(tmp_s);
+        freeSlice(alloc, tmp_s);
     }
-    defer alloc.free(normalized);
+    defer freeSlice(alloc, normalized);
 
     const enc = encodeComponentBytes(alloc, normalized, 6);
     freeSlice(alloc, data.parsed.pathname);
@@ -3128,29 +3137,29 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
 
     freeSlice(alloc, data.parsed.search);
     if (val_s.len == 0) {
         data.parsed.search = dupSlice(alloc, "");
         if (data.parsed.opaque_path && data.parsed.pathname.len > 0 && data.parsed.pathname[data.parsed.pathname.len - 1] == ' ') {
-            let p_out = std.ArrayListUnmanaged(u8).empty;
-            p_out.appendSlice(alloc, data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
-            p_out.appendSlice(alloc, "%20") catch {};
+            let p_out = OwnedBytes.init(alloc);
+            p_out.appendSlice(data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
+            p_out.appendSlice("%20") catch {};
             freeSlice(alloc, data.parsed.pathname);
-            data.parsed.pathname = listToOwned(alloc, &p_out);
+            data.parsed.pathname = ownedToSlice(&p_out);
         }
     } else {
         const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
-        defer alloc.free(stripped);
+        defer freeSlice(alloc, stripped);
         const body = if (stripped.len > 0 && stripped[0] == '?') stripped[1..] else stripped;
         const mode: u8 = if (isSpecialProtocol(data.parsed.protocol)) 2 else 3;
         const enc = encodeComponentBytes(alloc, body, mode);
-        defer alloc.free(enc);
-        let s_out = std.ArrayListUnmanaged(u8).empty;
-        s_out.append(alloc, '?') catch {};
-        s_out.appendSlice(alloc, enc) catch {};
-        data.parsed.search = listToOwned(alloc, &s_out);
+        defer freeSlice(alloc, enc);
+        let s_out = OwnedBytes.init(alloc);
+        s_out.appendByte('?') catch {};
+        s_out.appendSlice(enc) catch {};
+        data.parsed.search = ownedToSlice(&s_out);
     }
     freeSlice(alloc, data.parsed.href);
     data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
@@ -3172,28 +3181,28 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(val_s);
+    defer freeSlice(alloc, val_s);
 
     freeSlice(alloc, data.parsed.hash);
     if (val_s.len == 0) {
         data.parsed.hash = dupSlice(alloc, "");
         if (data.parsed.opaque_path && data.parsed.pathname.len > 0 && data.parsed.pathname[data.parsed.pathname.len - 1] == ' ') {
-            let p_out = std.ArrayListUnmanaged(u8).empty;
-            p_out.appendSlice(alloc, data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
-            p_out.appendSlice(alloc, "%20") catch {};
+            let p_out = OwnedBytes.init(alloc);
+            p_out.appendSlice(data.parsed.pathname[0 .. data.parsed.pathname.len - 1]) catch {};
+            p_out.appendSlice("%20") catch {};
             freeSlice(alloc, data.parsed.pathname);
-            data.parsed.pathname = listToOwned(alloc, &p_out);
+            data.parsed.pathname = ownedToSlice(&p_out);
         }
     } else {
         const stripped = stripAsciiTabsAndNewlines(alloc, val_s);
-        defer alloc.free(stripped);
+        defer freeSlice(alloc, stripped);
         const body = if (stripped.len > 0 && stripped[0] == '#') stripped[1..] else stripped;
         const enc = encodeComponentBytes(alloc, body, 4);
-        defer alloc.free(enc);
-        let h_out = std.ArrayListUnmanaged(u8).empty;
-        h_out.append(alloc, '#') catch {};
-        h_out.appendSlice(alloc, enc) catch {};
-        data.parsed.hash = listToOwned(alloc, &h_out);
+        defer freeSlice(alloc, enc);
+        let h_out = OwnedBytes.init(alloc);
+        h_out.appendByte('#') catch {};
+        h_out.appendSlice(enc) catch {};
+        data.parsed.hash = ownedToSlice(&h_out);
     }
     freeSlice(alloc, data.parsed.href);
     data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
@@ -3216,9 +3225,9 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     }
 
     const alloc = std.heap.c_allocator;
-    let sp_data = alloc.create(URLSearchParamsData) catch return jsException();
+    let sp_data = unsafe { alloc.create(URLSearchParamsData) } catch return jsException();
     sp_data.* = URLSearchParamsData{
-        entries: .empty,
+        entries: ManagedVec<SearchParamEntry>.init(alloc),
         url_obj: JS_DupValue(ctx, this_val),
     };
     parseSearchParamsString(alloc, data.parsed.search, &sp_data.entries);
@@ -3227,8 +3236,8 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
     if (jsIsException(sp_obj)) {
         JS_FreeValue(ctx, sp_data.url_obj);
         clearSearchParamsEntries(alloc, &sp_data.entries);
-        sp_data.entries.deinit(alloc);
-        alloc.destroy(sp_data);
+        sp_data.entries.deinit();
+        unsafe { alloc.destroy(sp_data); }
         return sp_obj;
     }
     * = JS_SetOpaque(sp_obj, unsafe { @ptrCast(sp_data) });
@@ -3248,8 +3257,8 @@ fn urlSetHostOrHostname(alloc: std.mem.Allocator, data: *URLData, raw_val: []con
         }
         const alloc = std.heap.c_allocator;
         clearSearchParamsEntries(alloc, &data.entries);
-        data.entries.deinit(alloc);
-        alloc.destroy(data);
+        data.entries.deinit();
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -3279,9 +3288,9 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
         return webidlThrowTypeError(ctx, "Constructor URLSearchParams requires 'new'");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(URLSearchParamsData) catch return jsException();
+    let data = unsafe { alloc.create(URLSearchParamsData) } catch return jsException();
     data.* = URLSearchParamsData{
-        entries: .empty,
+        entries: ManagedVec<SearchParamEntry>.init(alloc),
         url_obj: jsUndefined(),
     };
 
@@ -3292,7 +3301,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
             if (init_val.tag == JS_TAG_STRING) {
                 if (s := jsValToUsvSlice(ctx, alloc, init_val)) {
                     parseSearchParamsString(alloc, s, &data.entries);
-                    alloc.free(s);
+                    freeSlice(alloc, s);
                 } else {
                     init_ok = false;
                 }
@@ -3332,12 +3341,12 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
                     JS_FreeValue(ctx, k_v);
                     JS_FreeValue(ctx, v_v);
                     if (ks == null || vs == null) {
-                        if (ks != null) alloc.free(ks.?);
-                        if (vs != null) alloc.free(vs.?);
+                        if (ks != null) freeSlice(alloc, ks.?);
+                        if (vs != null) freeSlice(alloc, vs.?);
                         init_ok = false;
                         break;
                     }
-                    data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                    data.entries.push(SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
                 }
             } else if (!jsIsNull(init_val) && init_val.tag == JS_TAG_OBJECT) {
                 const global = JS_GetGlobalObject(ctx);
@@ -3429,12 +3438,12 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
                                 JS_FreeValue(ctx, k_v);
                                 JS_FreeValue(ctx, v_v);
                                 if (ks == null || vs == null) {
-                                    if (ks != null) alloc.free(ks.?);
-                                    if (vs != null) alloc.free(vs.?);
+                                    if (ks != null) freeSlice(alloc, ks.?);
+                                    if (vs != null) freeSlice(alloc, vs.?);
                                     init_ok = false;
                                     break;
                                 }
-                                data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                                data.entries.push(SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
                             }
                             JS_FreeValue(ctx, next_fn);
                         }
@@ -3487,8 +3496,8 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
                             JS_FreeValue(ctx, key_v);
                             JS_FreeValue(ctx, val_v);
                             if (ks == null || vs == null) {
-                                if (ks != null) alloc.free(ks.?);
-                                if (vs != null) alloc.free(vs.?);
+                                if (ks != null) freeSlice(alloc, ks.?);
+                                if (vs != null) freeSlice(alloc, vs.?);
                                 init_ok = false;
                                 break;
                             }
@@ -3497,13 +3506,13 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
                                 if (std.mem.eql(u8, entry.name, ks.?)) {
                                     freeSlice(alloc, entry.value);
                                     entry.value = vs.?;
-                                    alloc.free(ks.?);
+                                    freeSlice(alloc, ks.?);
                                     replaced = true;
                                     break;
                                 }
                             }
                             if (!replaced) {
-                                data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                                data.entries.push(SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
                             }
                         }
                         JS_FreeValue(ctx, keys_arr);
@@ -3512,7 +3521,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
             } else {
                 if (s := jsValToUsvSlice(ctx, alloc, init_val)) {
                     parseSearchParamsString(alloc, s, &data.entries);
-                    alloc.free(s);
+                    freeSlice(alloc, s);
                 } else {
                     init_ok = false;
                 }
@@ -3522,16 +3531,16 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
 
     if (!init_ok) {
         clearSearchParamsEntries(alloc, &data.entries);
-        data.entries.deinit(alloc);
-        alloc.destroy(data);
+        data.entries.deinit();
+        unsafe { alloc.destroy(data); }
         return jsException();
     }
 
     const obj = JS_NewObjectClass(ctx, g_url_search_params_class_id);
     if (jsIsException(obj)) {
         clearSearchParamsEntries(alloc, &data.entries);
-        data.entries.deinit(alloc);
-        alloc.destroy(data);
+        data.entries.deinit();
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -3551,11 +3560,11 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
     const vs_opt = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] });
     if (vs_opt == null) {
-        alloc.free(ks);
+        freeSlice(alloc, ks);
         return jsException();
     }
     const vs = vs_opt.?;
-    data.entries.append(alloc, SearchParamEntry{ name: ks, value: vs }) catch {};
+    data.entries.push(SearchParamEntry{ name: ks, value: vs }) catch {};
     spSyncToUrl(data);
     return jsUndefined();
 }
@@ -3566,7 +3575,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(ks);
+    defer freeSlice(alloc, ks);
 
     let has_val = false;
     let vs: []u8 = dupSlice(alloc, "");
@@ -3591,7 +3600,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
             write_idx += 1;
         }
     }
-    data.entries.items.len = write_idx;
+    data.entries.truncate(write_idx);
     spSyncToUrl(data);
     return jsUndefined();
 }
@@ -3602,7 +3611,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(ks);
+    defer freeSlice(alloc, ks);
 
     for (entry of data.entries.items) {
         if (std.mem.eql(u8, entry.name, ks)) {
@@ -3618,7 +3627,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(ks);
+    defer freeSlice(alloc, ks);
 
     const arr = JS_NewArray(ctx);
     let out_idx: u32 = 0;
@@ -3637,7 +3646,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
-    defer alloc.free(ks);
+    defer freeSlice(alloc, ks);
 
     let has_val = false;
     let vs: []u8 = dupSlice(alloc, "");
@@ -3664,7 +3673,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
     const vs_opt = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] });
     if (vs_opt == null) {
-        alloc.free(ks);
+        freeSlice(alloc, ks);
         return jsException();
     }
     const vs = vs_opt.?;
@@ -3690,11 +3699,11 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
             write_idx += 1;
         }
     }
-    data.entries.items.len = write_idx;
+    data.entries.truncate(write_idx);
     if (!found) {
-        data.entries.append(alloc, SearchParamEntry{ name: ks, value: vs }) catch {};
+        data.entries.push(SearchParamEntry{ name: ks, value: vs }) catch {};
     } else {
-        alloc.free(ks);
+        freeSlice(alloc, ks);
     }
     spSyncToUrl(data);
     return jsUndefined();
@@ -3725,7 +3734,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
     const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
     const alloc = std.heap.c_allocator;
     const ser = serializeSearchParams(alloc, data.entries.items);
-    defer alloc.free(ser);
+    defer freeSlice(alloc, ser);
     return jsNewString(ctx, ser);
 }
 
@@ -3767,7 +3776,8 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
         if (!jsIsUndefined(data.sp_obj)) {
             JS_FreeValueRT(rt, data.sp_obj);
         }
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque iterator state freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -3823,7 +3833,7 @@ fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
 fn makeSpIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     * = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
     const alloc = std.heap.c_allocator;
-    let iter_data = alloc.create(SearchParamsIterData) catch return jsException();
+    let iter_data = unsafe { alloc.create(SearchParamsIterData) } catch return jsException();
     iter_data.* = SearchParamsIterData{
         kind: kind,
         idx: 0,
@@ -3832,7 +3842,7 @@ fn makeSpIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
     const obj = JS_NewObjectClass(ctx, g_url_sp_iter_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, iter_data.sp_obj);
-        alloc.destroy(iter_data);
+        unsafe { alloc.destroy(iter_data); }
         return obj;
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(iter_data) });
@@ -3980,12 +3990,12 @@ pub fn urlExtractParts(
     alloc: std.mem.Allocator,
     input: []const u8,
     base: ([]const u8)?,
-    out_href: (*std.ArrayListUnmanaged(u8))?,
-    out_origin: (*std.ArrayListUnmanaged(u8))?,
-    out_proto: (*std.ArrayListUnmanaged(u8))?,
-    out_path: (*std.ArrayListUnmanaged(u8))?,
-    out_search: (*std.ArrayListUnmanaged(u8))?,
-    out_hash: (*std.ArrayListUnmanaged(u8))?,
+    out_href: (*OwnedBytes)?,
+    out_origin: (*OwnedBytes)?,
+    out_proto: (*OwnedBytes)?,
+    out_path: (*OwnedBytes)?,
+    out_search: (*OwnedBytes)?,
+    out_hash: (*OwnedBytes)?,
 ): bool {
     let base_parsed_owned = ParsedURL{
         protocol: dupSlice(alloc, ""),
@@ -4020,30 +4030,30 @@ pub fn urlExtractParts(
 
     if (oh := out_href) {
         oh.clearRetainingCapacity();
-        oh.appendSlice(alloc, parsed.href) catch return false;
+        oh.appendSlice(parsed.href) catch return false;
     }
     if (oo := out_origin) {
         oo.clearRetainingCapacity();
-        oo.appendSlice(alloc, parsed.origin) catch return false;
+        oo.appendSlice(parsed.origin) catch return false;
     }
     if (op := out_proto) {
         op.clearRetainingCapacity();
-        op.appendSlice(alloc, parsed.protocol) catch return false;
+        op.appendSlice(parsed.protocol) catch return false;
     }
     if (opa := out_path) {
         opa.clearRetainingCapacity();
-        opa.appendSlice(alloc, parsed.pathname) catch return false;
+        opa.appendSlice(parsed.pathname) catch return false;
     }
     if (os := out_search) {
         os.clearRetainingCapacity();
         if (parsed.search.len > 1) {
-            os.appendSlice(alloc, parsed.search) catch return false;
+            os.appendSlice(parsed.search) catch return false;
         }
     }
     if (oha := out_hash) {
         oha.clearRetainingCapacity();
         if (parsed.hash.len > 1) {
-            oha.appendSlice(alloc, parsed.hash) catch return false;
+            oha.appendSlice(parsed.hash) catch return false;
         }
     }
     return true;

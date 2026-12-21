@@ -1,6 +1,7 @@
 // src/js/impl/selection_impl.cp
 // Native CP implementation for DOM Selection API
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -86,7 +87,7 @@ struct SelectionData {
     ctx_ptr: usize = 0,
 }
 
-@tls let g_live_selections: std.ArrayListUnmanaged(*SelectionData) = .empty;
+@tls let g_live_selections: ManagedVec<*SelectionData> = ManagedVec<*SelectionData>.init(std.heap.c_allocator);
 
 // ---- Small JS Helpers ----
 
@@ -179,14 +180,14 @@ fn jsStringSlice(ctx: *JSContext, s_val: JSValue, start: u32, end_opt: u32?): JS
     return jsClearException(ctx, JS_Call(ctx, slice_fn, s_val, 1, unsafe { @ptrCast(&args[0]) }));
 }
 
-fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSValue) {
+fn appendJsString(ctx: *JSContext, buf: *OwnedBytes, s_val: JSValue) {
     if (s_val.tag != JS_TAG_STRING) return;
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, s_val, 0);
     if (ptr == null) return;
     defer JS_FreeCString(ctx, ptr);
     if (len > 0) {
-        * = buf.appendSlice(std.heap.c_allocator, unsafe { ptr.?[0..len] }) catch {};
+        * = buf.appendSlice(unsafe { ptr.?[0..len] }) catch {};
     }
 }
 
@@ -427,18 +428,17 @@ fn compareBoundaryPointsInternal(ctx: *JSContext, nodeA: JSValue, offsetA: u32, 
         }
     }
 
-    let ancestorsA: std.ArrayListUnmanaged(JSValue) = .empty;
+    let ancestorsA = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (anc of ancestorsA.items) {
             JS_FreeValue(ctx, anc);
         }
-        ancestorsA.deinit(std.heap.c_allocator);
     }
 
     let cur = JS_DupValue(ctx, nodeA);
     let guardA: usize = 0;
     while (jsIsObj(cur) && guardA < 4096) : (guardA += 1) {
-        * = ancestorsA.append(std.heap.c_allocator, cur) catch {
+        * = ancestorsA.push(cur) catch {
             JS_FreeValue(ctx, cur);
             break;
         };
@@ -546,19 +546,17 @@ fn compareShadowIncludingBoundaryPoints(ctx: *JSContext, nodeA: JSValue, offsetA
         return if (offsetA < offsetB) -1 else 1;
     }
 
-    let ancA: std.ArrayListUnmanaged(JSValue) = .empty;
-    let ancB: std.ArrayListUnmanaged(JSValue) = .empty;
+    let ancA = ManagedVec<JSValue>.init(std.heap.c_allocator);
+    let ancB = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (x of ancA.items) JS_FreeValue(ctx, x);
-        ancA.deinit(std.heap.c_allocator);
         for (x of ancB.items) JS_FreeValue(ctx, x);
-        ancB.deinit(std.heap.c_allocator);
     }
 
     let ca = JS_DupValue(ctx, nodeA);
     let ga: usize = 0;
     while (jsIsObj(ca) && ga < 4096) : (ga += 1) {
-        * = ancA.append(std.heap.c_allocator, ca) catch {
+        * = ancA.push(ca) catch {
             JS_FreeValue(ctx, ca);
             break;
         };
@@ -569,7 +567,7 @@ fn compareShadowIncludingBoundaryPoints(ctx: *JSContext, nodeA: JSValue, offsetA
     let cb = JS_DupValue(ctx, nodeB);
     let gb: usize = 0;
     while (jsIsObj(cb) && gb < 4096) : (gb += 1) {
-        * = ancB.append(std.heap.c_allocator, cb) catch {
+        * = ancB.push(cb) catch {
             JS_FreeValue(ctx, cb);
             break;
         };
@@ -742,7 +740,8 @@ fn selScheduleChange(ctx: *JSContext, data: *const SelectionData) {
         JS_FreeValueRT(rt, data.range);
         JS_FreeValueRT(rt, data.composed_start_node);
         JS_FreeValueRT(rt, data.composed_end_node);
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque object freed in GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -794,7 +793,8 @@ fn selEnsureComposedLive(ctx: *JSContext, data: *SelectionData): bool {
 // ---- Internal Selection State Helpers ----
 
 fn createSelectionObject(ctx: *JSContext, proto_override: JSValue?, doc: JSValue): JSValue {
-    let data = std.heap.c_allocator.create(SelectionData) catch return webidlThrowDOMException(ctx, "Out of memory", "UnknownError");
+    // QuickJS opaque object freed in qjs_selection_finalizer.
+    let data = unsafe { std.heap.c_allocator.create(SelectionData) } catch return webidlThrowDOMException(ctx, "Out of memory", "UnknownError");
     if (jsIsObj(doc)) {
         data.doc = JS_DupValue(ctx, doc);
     } else {
@@ -816,12 +816,12 @@ fn createSelectionObject(ctx: *JSContext, proto_override: JSValue?, doc: JSValue
     data.composed_end_offset = 0;
     data.has_composed = false;
     data.ctx_ptr = unsafe { @intFromPtr(ctx) };
-    * = g_live_selections.append(std.heap.c_allocator, data) catch {};
+    * = g_live_selections.push(data) catch {};
 
     const obj = JS_NewObjectClass(ctx, g_selection_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, data.doc);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
         return obj;
     }
     if (po := proto_override) {
@@ -1625,11 +1625,11 @@ fn selFindEditingHost(ctx: *JSContext, node: JSValue): JSValue {
     return cur;
 }
 
-fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *std.ArrayListUnmanaged(JSValue), depth: usize, skip_non_editable: bool) {
+fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *ManagedVec<JSValue>, depth: usize, skip_non_editable: bool) {
     if (!jsIsObj(n) || depth > 512) return;
     const nt = getNodeType(ctx, n);
     if (nt == 3) {
-        * = list.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+        * = list.push(JS_DupValue(ctx, n)) catch {};
         return;
     }
     if (skip_non_editable && depth > 0 && nt == 1 && !selIsElementEditable(ctx, n)) {
@@ -1894,15 +1894,13 @@ fn selWordStepFwd(bytes: []const u8, start_u16: u32): u32 {
 fn selWordStepBwd(bytes: []const u8, start_u16: u32): u32 {
     let cur_u16: u32 = 0;
     let bidx: usize = 0;
-    let starts: std.ArrayListUnmanaged(u32) = .empty;
-    defer starts.deinit(std.heap.c_allocator);
-    let classes: std.ArrayListUnmanaged(u8) = .empty;
-    defer classes.deinit(std.heap.c_allocator);
+    let starts = ManagedVec<u32>.init(std.heap.c_allocator);
+    let classes = OwnedBytes.init(std.heap.c_allocator);
     while (bidx < bytes.len && cur_u16 < start_u16) {
         const d = selDecodeUtf8At(bytes, bidx);
         if (d.byte_len == 0) break;
-        * = starts.append(std.heap.c_allocator, cur_u16) catch {};
-        * = classes.append(std.heap.c_allocator, selWordCharClass(d.cp)) catch {};
+        * = starts.push(cur_u16) catch {};
+        * = classes.appendByte(selWordCharClass(d.cp)) catch {};
         bidx += d.byte_len;
         cur_u16 += d.u16_len;
     }
@@ -2000,12 +1998,11 @@ fn selTextIsAsciiSpaceAtU16(ctx: *JSContext, tn: JSValue, u16_off: u32): bool {
     }
     defer JS_FreeValue(ctx, root);
 
-    let text_nodes: std.ArrayListUnmanaged(JSValue) = .empty;
+    let text_nodes = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (tn of text_nodes.items) {
             JS_FreeValue(ctx, tn);
         }
-        text_nodes.deinit(std.heap.c_allocator);
     }
     collectTextNodesWalk(ctx, root, &text_nodes, 0, has_editing_host);
 
@@ -2581,13 +2578,13 @@ fn selStrIsAllAsciiSpace(ctx: *JSContext, s: JSValue): bool {
     return true;
 }
 
-fn selTrimTrailingSpaces(buf: *std.ArrayListUnmanaged(u8)) {
-    while (buf.items.len > 0 && buf.items[buf.items.len - 1] == ' ') {
-        * = buf.pop();
+fn selTrimTrailingSpaces(buf: *OwnedBytes) {
+    while (buf.len > 0 && buf.items[buf.len - 1] == ' ') {
+        buf.truncate(buf.len - 1);
     }
 }
 
-fn selAppendCollapsedWs(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSValue, trim_leading: bool): bool {
+fn selAppendCollapsedWs(ctx: *JSContext, buf: *OwnedBytes, s_val: JSValue, trim_leading: bool): bool {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, s_val, 0);
     if (ptr == null) return false;
@@ -2604,26 +2601,26 @@ fn selAppendCollapsedWs(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val
             }
         } else {
             if (pending_sp) {
-                * = buf.append(std.heap.c_allocator, ' ') catch {};
+                * = buf.appendByte(' ') catch {};
                 pending_sp = false;
                 emitted = true;
             }
-            * = buf.append(std.heap.c_allocator, ch) catch {};
+            * = buf.appendByte(ch) catch {};
             emitted = true;
         }
     }
     if (pending_sp) {
-        * = buf.append(std.heap.c_allocator, ' ') catch {};
+        * = buf.appendByte(' ') catch {};
         emitted = true;
     }
     return emitted;
 }
 
-fn selFlushPendingNl(buf: *std.ArrayListUnmanaged(u8), pending_nl: *u8) {
+fn selFlushPendingNl(buf: *OwnedBytes, pending_nl: *u8) {
     if (pending_nl.* > 0) {
         let k: u8 = 0;
         while (k < pending_nl.*) : (k += 1) {
-            * = buf.append(std.heap.c_allocator, '\n') catch {};
+            * = buf.appendByte('\n') catch {};
         }
         pending_nl.* = 0;
     }
@@ -2636,7 +2633,7 @@ fn walkNonInert(
     so: u32,
     ec: JSValue,
     eo: u32,
-    buf: *std.ArrayListUnmanaged(u8),
+    buf: *OwnedBytes,
     has_emitted: *bool,
     pending_nl: *u8,
     at_block_start: *bool,
@@ -2680,7 +2677,7 @@ fn walkNonInert(
                 compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0)
             {
                 selFlushPendingNl(buf, pending_nl);
-                * = buf.append(std.heap.c_allocator, '\n') catch {};
+                * = buf.appendByte('\n') catch {};
                 has_emitted.* = true;
                 at_block_start.* = true;
             }
@@ -2801,8 +2798,7 @@ fn walkNonInert(
                     }
                 }
 
-                let buf: std.ArrayListUnmanaged(u8) = .empty;
-                defer buf.deinit(std.heap.c_allocator);
+                let buf = OwnedBytes.init(std.heap.c_allocator);
                 let has_emitted = false;
                 let pending_nl: u8 = 0;
                 let at_block_start = getNodeType(ctx, sc) == 1;
@@ -2903,10 +2899,9 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
     if (ptr == null) return jsException();
     const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
 
-    let allowed_roots: std.ArrayListUnmanaged(JSValue) = .empty;
+    let allowed_roots = ManagedVec<JSValue>.init(std.heap.c_allocator);
     defer {
         for (sr of allowed_roots.items) JS_FreeValue(ctx, sr);
-        allowed_roots.deinit(std.heap.c_allocator);
     }
 
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) {
@@ -2930,7 +2925,7 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
                     JS_FreeValue(ctx, item);
                     return webidlThrowTypeError(ctx, "Failed to execute 'getComposedRanges' on 'Selection': Failed to convert value to 'ShadowRoot'.");
                 }
-                * = allowed_roots.append(std.heap.c_allocator, item) catch {
+                * = allowed_roots.push(item) catch {
                     JS_FreeValue(ctx, item);
                 };
             }

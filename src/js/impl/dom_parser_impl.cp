@@ -51,6 +51,7 @@ import {
     jsNewString,
     jsToBool,
 } from "../qjs_engine.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
@@ -85,7 +86,7 @@ struct NsEntry {
 }
 
 struct NsScope {
-    entries: std.ArrayListUnmanaged(NsEntry),
+    entries: ManagedVec<NsEntry>,
 }
 
 struct ParsedAttr {
@@ -158,9 +159,14 @@ fn nsScopeFindPrefixForUri(scope: *const NsScope, uri: []const u8): ([]const u8)
 }
 
 fn nsScopeAddPrefixMapping(alloc: std.mem.Allocator, scope: *NsScope, prefix: []const u8, uri: []const u8): !void {
-    try scope.entries.append(alloc, NsEntry {
-        prefix: try alloc.dupe(u8, prefix),
-        uri: try alloc.dupe(u8, uri),
+    // ManagedVec does not invoke element destructors; element buffers are freed in nsScopeDeinit.
+    const p_copy = unsafe { alloc.dupe(u8, prefix) }?;
+    errdefer unsafe { alloc.free(p_copy); }
+    const u_copy = unsafe { alloc.dupe(u8, uri) }?;
+    errdefer unsafe { alloc.free(u_copy); }
+    try scope.entries.push(NsEntry {
+        prefix: p_copy,
+        uri: u_copy,
         is_null: false,
     });
 }
@@ -251,24 +257,23 @@ fn eqlIgnoreCase(a: []const u8, b: []const u8): bool {
     return true;
 }
 
-fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): ![]u8 {
-    let out = try alloc.alloc(u8, s.len);
+fn toLowerOwned(alloc: std.mem.Allocator, s: []const u8): !OwnedBytes {
+    let out = OwnedBytes.init(alloc);
+    try out.reserve(s.len);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        out[i] = asciiToLower(s[i]);
+        try out.appendByte(asciiToLower(s[i]));
     }
     return out;
 }
 
-fn jsValToOwnedSlice(ctx: *const JSContext, alloc: std.mem.Allocator, val: JSValue): ![]u8 {
+fn jsValToOwnedBytes(ctx: *const JSContext, alloc: std.mem.Allocator, val: JSValue): !OwnedBytes {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return error.JsStringError;
     defer JS_FreeCString(ctx, ptr);
     const src = unsafe { ptr.?[0..len] };
-    const copy = try alloc.alloc(u8, src.len);
-    std.mem.copyForwards(u8, copy, src);
-    return copy;
+    return OwnedBytes.fromSlice(alloc, src);
 }
 
 fn getPropInt(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: i32): i32 {
@@ -280,11 +285,11 @@ fn getPropInt(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: i32)
     return fallback;
 }
 
-fn getPropOwnedStr(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, name: [*:0]const u8): ([]u8)? {
+fn getPropOwnedBytes(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, name: [*:0]const u8): OwnedBytes? {
     const v = JS_GetPropertyStr(ctx, obj, name);
     defer JS_FreeValue(ctx, v);
     if (jsIsUndefined(v) || jsIsNull(v)) return null;
-    return jsValToOwnedSlice(ctx, alloc, v) catch return null;
+    return jsValToOwnedBytes(ctx, alloc, v) catch return null;
 }
 
 fn hasOwnProp(ctx: *JSContext, obj: JSValue, prop_name: []const u8): bool {
@@ -305,28 +310,27 @@ fn hasOwnProp(ctx: *JSContext, obj: JSValue, prop_name: []const u8): bool {
     return jsToBool(ctx, res);
 }
 
-fn appendUtf8FromCodeUnit(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, code_u16: u16): !void {
+fn appendUtf8FromCodeUnit(out: *OwnedBytes, code_u16: u16): !void {
     const cp: u32 = @as(u32, code_u16);
     if (cp <= 0x7F) {
-        try out.append(alloc, @as(u8, @truncate(cp)));
+        try out.appendByte(@as(u8, @truncate(cp)));
     } else if (cp <= 0x7FF) {
-        try out.append(alloc, @as(u8, @truncate(0xC0 | (cp >> 6))));
-        try out.append(alloc, @as(u8, @truncate(0x80 | (cp & 0x3F))));
+        try out.appendByte(@as(u8, @truncate(0xC0 | (cp >> 6))));
+        try out.appendByte(@as(u8, @truncate(0x80 | (cp & 0x3F))));
     } else {
-        try out.append(alloc, @as(u8, @truncate(0xE0 | (cp >> 12))));
-        try out.append(alloc, @as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))));
-        try out.append(alloc, @as(u8, @truncate(0x80 | (cp & 0x3F))));
+        try out.appendByte(@as(u8, @truncate(0xE0 | (cp >> 12))));
+        try out.appendByte(@as(u8, @truncate(0x80 | ((cp >> 6) & 0x3F))));
+        try out.appendByte(@as(u8, @truncate(0x80 | (cp & 0x3F))));
     }
 }
 
-fn unescapeEntitiesAlloc(alloc: std.mem.Allocator, input: []const u8): ![]u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+fn unescapeEntitiesOwned(alloc: std.mem.Allocator, input: []const u8): !OwnedBytes {
+    let out = OwnedBytes.init(alloc);
 
     let i: usize = 0;
     while (i < input.len) {
         if (input[i] != '&') {
-            try out.append(alloc, input[i]);
+            try out.appendByte(input[i]);
             i += 1;
             continue;
         }
@@ -362,22 +366,22 @@ fn unescapeEntitiesAlloc(alloc: std.mem.Allocator, input: []const u8): ![]u8 {
         }
 
         if (!matched) {
-            try out.append(alloc, '&');
+            try out.appendByte('&');
             i += 1;
             continue;
         }
 
         const ent = input[i + 1 .. semi];
         if (std.mem.eql(u8, ent, "amp")) {
-            try out.append(alloc, '&');
+            try out.appendByte('&');
         } else if (std.mem.eql(u8, ent, "lt")) {
-            try out.append(alloc, '<');
+            try out.appendByte('<');
         } else if (std.mem.eql(u8, ent, "gt")) {
-            try out.append(alloc, '>');
+            try out.appendByte('>');
         } else if (std.mem.eql(u8, ent, "quot")) {
-            try out.append(alloc, '"');
+            try out.appendByte('"');
         } else if (std.mem.eql(u8, ent, "apos")) {
-            try out.append(alloc, '\'');
+            try out.appendByte('\'');
         } else if (ent.len >= 3 && ent[0] == '#' && (ent[1] == 'x' || ent[1] == 'X')) {
             let val: u32 = 0;
             let k: usize = 2;
@@ -391,143 +395,142 @@ fn unescapeEntitiesAlloc(alloc: std.mem.Allocator, input: []const u8): ![]u8 {
                     @as(u32, ch - 'A' + 10);
                 val = (val *% 16) +% d;
             }
-            try appendUtf8FromCodeUnit(&out, alloc, @as(u16, @truncate(val)));
+            try appendUtf8FromCodeUnit(&out, @as(u16, @truncate(val)));
         } else if (ent.len >= 2 && ent[0] == '#') {
             let val: u32 = 0;
             let k: usize = 1;
             while (k < ent.len) : (k += 1) {
                 val = (val *% 10) +% @as(u32, ent[k] - '0');
             }
-            try appendUtf8FromCodeUnit(&out, alloc, @as(u16, @truncate(val)));
+            try appendUtf8FromCodeUnit(&out, @as(u16, @truncate(val)));
         } else {
-            try out.appendSlice(alloc, input[i .. semi + 1]);
+            try out.appendSlice(input[i .. semi + 1]);
         }
         i = semi + 1;
     }
 
-    return out.toOwnedSlice(alloc);
+    return out;
 }
 
-fn appendEscapedHtmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8): !void {
+fn appendEscapedHtmlText(out: *OwnedBytes, s: []const u8): !void {
     let i: usize = 0;
     while (i < s.len) {
         const b = s[i];
         if (b == '&') {
-            try out.appendSlice(alloc, "&amp;");
+            try out.appendSlice("&amp;");
             i += 1;
         } else if (b == '<') {
-            try out.appendSlice(alloc, "&lt;");
+            try out.appendSlice("&lt;");
             i += 1;
         } else if (b == '>') {
-            try out.appendSlice(alloc, "&gt;");
+            try out.appendSlice("&gt;");
             i += 1;
         } else if (b == 0xC2 && i + 1 < s.len && s[i + 1] == 0xA0) {
-            try out.appendSlice(alloc, "&nbsp;");
+            try out.appendSlice("&nbsp;");
             i += 2;
         } else {
-            try out.append(alloc, b);
+            try out.appendByte(b);
             i += 1;
         }
     }
 }
 
-fn appendEscapedHtmlAttr(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8): !void {
+fn appendEscapedHtmlAttr(out: *OwnedBytes, s: []const u8): !void {
     let i: usize = 0;
     while (i < s.len) {
         const b = s[i];
         if (b == '&') {
-            try out.appendSlice(alloc, "&amp;");
+            try out.appendSlice("&amp;");
             i += 1;
         } else if (b == '"') {
-            try out.appendSlice(alloc, "&quot;");
+            try out.appendSlice("&quot;");
             i += 1;
         } else if (b == 0xC2 && i + 1 < s.len && s[i + 1] == 0xA0) {
-            try out.appendSlice(alloc, "&nbsp;");
+            try out.appendSlice("&nbsp;");
             i += 2;
         } else {
-            try out.append(alloc, b);
+            try out.appendByte(b);
             i += 1;
         }
     }
 }
 
-fn appendEscapedXmlText(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8): !void {
+fn appendEscapedXmlText(out: *OwnedBytes, s: []const u8): !void {
     for (b of s) {
         if (b == '&') {
-            try out.appendSlice(alloc, "&amp;");
+            try out.appendSlice("&amp;");
         } else if (b == '<') {
-            try out.appendSlice(alloc, "&lt;");
+            try out.appendSlice("&lt;");
         } else if (b == '>') {
-            try out.appendSlice(alloc, "&gt;");
+            try out.appendSlice("&gt;");
         } else {
-            try out.append(alloc, b);
+            try out.appendByte(b);
         }
     }
 }
 
-fn appendEscapedXmlAttr(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8): !void {
+fn appendEscapedXmlAttr(out: *OwnedBytes, s: []const u8): !void {
     for (b of s) {
         if (b == '&') {
-            try out.appendSlice(alloc, "&amp;");
+            try out.appendSlice("&amp;");
         } else if (b == '"') {
-            try out.appendSlice(alloc, "&quot;");
+            try out.appendSlice("&quot;");
         } else if (b == '<') {
-            try out.appendSlice(alloc, "&lt;");
+            try out.appendSlice("&lt;");
         } else if (b == '>') {
-            try out.appendSlice(alloc, "&gt;");
+            try out.appendSlice("&gt;");
         } else if (b == '\t') {
-            try out.appendSlice(alloc, "&#9;");
+            try out.appendSlice("&#9;");
         } else if (b == '\n') {
-            try out.appendSlice(alloc, "&#10;");
+            try out.appendSlice("&#10;");
         } else if (b == '\r') {
-            try out.appendSlice(alloc, "&#13;");
+            try out.appendSlice("&#13;");
         } else {
-            try out.append(alloc, b);
+            try out.appendByte(b);
         }
     }
 }
 
-fn appendEscapedXmlNs(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, s: []const u8): !void {
+fn appendEscapedXmlNs(out: *OwnedBytes, s: []const u8): !void {
     for (b of s) {
         if (b == '&') {
-            try out.appendSlice(alloc, "&amp;");
+            try out.appendSlice("&amp;");
         } else if (b == '"') {
-            try out.appendSlice(alloc, "&quot;");
+            try out.appendSlice("&quot;");
         } else if (b == '<') {
-            try out.appendSlice(alloc, "&lt;");
+            try out.appendSlice("&lt;");
         } else if (b == '>') {
-            try out.appendSlice(alloc, "&gt;");
+            try out.appendSlice("&gt;");
         } else {
-            try out.append(alloc, b);
+            try out.appendByte(b);
         }
     }
 }
 
-fn getNodeDataOrTextContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue): ![]u8 {
+fn getNodeDataOrTextContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue): !OwnedBytes {
     const data_val = JS_GetPropertyStr(ctx, node, "data");
     defer JS_FreeValue(ctx, data_val);
     if (!jsIsUndefined(data_val)) {
-        return jsValToOwnedSlice(ctx, alloc, data_val);
+        return jsValToOwnedBytes(ctx, alloc, data_val);
     }
     const tc_val = JS_GetPropertyStr(ctx, node, "textContent");
     defer JS_FreeValue(ctx, tc_val);
     if (!jsIsUndefined(tc_val) && !jsIsNull(tc_val)) {
-        return jsValToOwnedSlice(ctx, alloc, tc_val);
+        return jsValToOwnedBytes(ctx, alloc, tc_val);
     }
-    return alloc.alloc(u8, 0);
+    return OwnedBytes.init(alloc);
 }
 
-fn serializeXmlDoctypeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, dt: JSValue, out: *std.ArrayListUnmanaged(u8)): !void {
+fn serializeXmlDoctypeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, dt: JSValue, out: *OwnedBytes): !void {
     if (!jsIsObject(dt)) return;
     const name_val = JS_GetPropertyStr(ctx, dt, "name");
     defer JS_FreeValue(ctx, name_val);
     if (jsIsUndefined(name_val) || jsIsNull(name_val)) return;
-    const name_s = jsValToOwnedSlice(ctx, alloc, name_val) catch return;
-    defer alloc.free(name_s);
-    if (name_s.len == 0) return;
+    const name_s = jsValToOwnedBytes(ctx, alloc, name_val) catch return;
+    if (name_s.isEmpty()) return;
 
-    try out.appendSlice(alloc, "<!DOCTYPE ");
-    try out.appendSlice(alloc, name_s);
+    try out.appendSlice("<!DOCTYPE ");
+    try out.appendSlice(name_s.asSlice());
 
     const pub_val = JS_GetPropertyStr(ctx, dt, "publicId");
     defer JS_FreeValue(ctx, pub_val);
@@ -536,26 +539,23 @@ fn serializeXmlDoctypeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, dt: JSVal
     defer JS_FreeValue(ctx, sys_val);
 
     if (pub_truthy) {
-        const pub_s = jsValToOwnedSlice(ctx, alloc, pub_val) catch return;
-        defer alloc.free(pub_s);
-        try out.appendSlice(alloc, " PUBLIC \"");
-        try out.appendSlice(alloc, pub_s);
-        try out.append(alloc, '"');
+        const pub_s = jsValToOwnedBytes(ctx, alloc, pub_val) catch return;
+        try out.appendSlice(" PUBLIC \"");
+        try out.appendSlice(pub_s.asSlice());
+        try out.appendByte('"');
         if (!jsIsUndefined(sys_val) && !jsIsNull(sys_val) && jsToBool(ctx, sys_val)) {
-            const sys_s = jsValToOwnedSlice(ctx, alloc, sys_val) catch return;
-            defer alloc.free(sys_s);
-            try out.appendSlice(alloc, " \"");
-            try out.appendSlice(alloc, sys_s);
-            try out.append(alloc, '"');
+            const sys_s = jsValToOwnedBytes(ctx, alloc, sys_val) catch return;
+            try out.appendSlice(" \"");
+            try out.appendSlice(sys_s.asSlice());
+            try out.appendByte('"');
         }
     } else if (!jsIsUndefined(sys_val) && !jsIsNull(sys_val) && jsToBool(ctx, sys_val)) {
-        const sys_s = jsValToOwnedSlice(ctx, alloc, sys_val) catch return;
-        defer alloc.free(sys_s);
-        try out.appendSlice(alloc, " SYSTEM \"");
-        try out.appendSlice(alloc, sys_s);
-        try out.append(alloc, '"');
+        const sys_s = jsValToOwnedBytes(ctx, alloc, sys_val) catch return;
+        try out.appendSlice(" SYSTEM \"");
+        try out.appendSlice(sys_s.asSlice());
+        try out.appendByte('"');
     }
-    try out.append(alloc, '>');
+    try out.appendByte('>');
 }
 
 fn getChildListForNode(ctx: *JSContext, node: JSValue, check_underscore: bool): JSValue {
@@ -581,7 +581,7 @@ fn getArrayLength(ctx: *JSContext, arr: JSValue): u32 {
     return 0;
 }
 
-fn serializeHtmlAttrs(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out: *std.ArrayListUnmanaged(u8)): !void {
+fn serializeHtmlAttrs(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out: *OwnedBytes): !void {
     const attrs_map = JS_GetPropertyStr(ctx, node, "_attrs");
     defer JS_FreeValue(ctx, attrs_map);
     if (jsIsObject(attrs_map)) {
@@ -624,16 +624,14 @@ fn serializeHtmlAttrs(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, 
                     defer JS_FreeValue(ctx, orig_name_val);
 
                     const name_src = if (!jsIsUndefined(orig_name_val) && !jsIsNull(orig_name_val) && jsToBool(ctx, orig_name_val)) orig_name_val else key_val;
-                    const name_s = jsValToOwnedSlice(ctx, alloc, name_src) catch continue;
-                    defer alloc.free(name_s);
-                    const val_s = jsValToOwnedSlice(ctx, alloc, val_val) catch continue;
-                    defer alloc.free(val_s);
+                    const name_s = jsValToOwnedBytes(ctx, alloc, name_src) catch continue;
+                    const val_s = jsValToOwnedBytes(ctx, alloc, val_val) catch continue;
 
-                    try out.append(alloc, ' ');
-                    try out.appendSlice(alloc, name_s);
-                    try out.appendSlice(alloc, "=\"");
-                    try appendEscapedHtmlAttr(out, alloc, val_s);
-                    try out.append(alloc, '"');
+                    try out.appendByte(' ');
+                    try out.appendSlice(name_s.asSlice());
+                    try out.appendSlice("=\"");
+                    try appendEscapedHtmlAttr(out, val_s.asSlice());
+                    try out.appendByte('"');
                 }
                 return;
             }
@@ -649,39 +647,35 @@ fn serializeHtmlAttrs(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, 
         const a = JS_GetPropertyUint32(ctx, attrs, i);
         defer JS_FreeValue(ctx, a);
         if (!jsIsObject(a)) continue;
-        const aname = getPropOwnedStr(ctx, alloc, a, "name") ?? continue;
-        defer alloc.free(aname);
+        const aname = getPropOwnedBytes(ctx, alloc, a, "name") ?? continue;
         const aval_js = JS_GetPropertyStr(ctx, a, "value");
         defer JS_FreeValue(ctx, aval_js);
         const aval = if (!jsIsUndefined(aval_js) && !jsIsNull(aval_js))
-            (jsValToOwnedSlice(ctx, alloc, aval_js) catch try alloc.alloc(u8, 0))
+            (jsValToOwnedBytes(ctx, alloc, aval_js) catch OwnedBytes.init(alloc))
         else
-            try alloc.alloc(u8, 0);
-        defer alloc.free(aval);
+            OwnedBytes.init(alloc);
 
-        try out.append(alloc, ' ');
-        try out.appendSlice(alloc, aname);
-        try out.appendSlice(alloc, "=\"");
-        try appendEscapedHtmlAttr(out, alloc, aval);
-        try out.append(alloc, '"');
+        try out.appendByte(' ');
+        try out.appendSlice(aname.asSlice());
+        try out.appendSlice("=\"");
+        try appendEscapedHtmlAttr(out, aval.asSlice());
+        try out.appendByte('"');
     }
 }
 
-fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out: *std.ArrayListUnmanaged(u8)): !void {
+fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out: *OwnedBytes): !void {
     if (!jsIsObject(node)) return;
     const nt = getPropInt(ctx, node, "nodeType", 0);
     if (nt == 3 || nt == 4) {
         const txt = try getNodeDataOrTextContent(ctx, alloc, node);
-        defer alloc.free(txt);
-        try appendEscapedHtmlText(out, alloc, txt);
+        try appendEscapedHtmlText(out, txt.asSlice());
         return;
     }
     if (nt == 8) {
         const txt = try getNodeDataOrTextContent(ctx, alloc, node);
-        defer alloc.free(txt);
-        try out.appendSlice(alloc, "<!--");
-        try out.appendSlice(alloc, txt);
-        try out.appendSlice(alloc, "-->");
+        try out.appendSlice("<!--");
+        try out.appendSlice(txt.asSlice());
+        try out.appendSlice("-->");
         return;
     }
     if (nt == 10) {
@@ -701,26 +695,24 @@ fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
         return;
     }
     if (nt == 1) {
-        let raw_tag = getPropOwnedStr(ctx, alloc, node, "localName");
-        if (raw_tag == null) raw_tag = getPropOwnedStr(ctx, alloc, node, "tagName");
-        let tag_s: []u8 = undefined;
+        let raw_tag = getPropOwnedBytes(ctx, alloc, node, "localName");
+        if (raw_tag == null) raw_tag = getPropOwnedBytes(ctx, alloc, node, "tagName");
+        let tag_s = OwnedBytes.init(alloc);
         if (rt := raw_tag) {
-            defer alloc.free(rt);
-            tag_s = try toLowerAlloc(alloc, rt);
+            tag_s = try toLowerOwned(alloc, rt.asSlice());
         } else {
-            tag_s = try alloc.dupe(u8, "div");
+            try tag_s.appendSlice("div");
         }
-        defer alloc.free(tag_s);
 
-        try out.append(alloc, '<');
-        try out.appendSlice(alloc, tag_s);
+        try out.appendByte('<');
+        try out.appendSlice(tag_s.asSlice());
         try serializeHtmlAttrs(ctx, alloc, node, out);
-        try out.append(alloc, '>');
+        try out.appendByte('>');
 
-        if (isHtmlVoidTag(tag_s)) return;
+        if (isHtmlVoidTag(tag_s.asSlice())) return;
 
-        let raw_text = isHtmlRawTextTag(tag_s);
-        if (raw_text && std.mem.eql(u8, tag_s, "noscript")) {
+        let raw_text = isHtmlRawTextTag(tag_s.asSlice());
+        if (raw_text && std.mem.eql(u8, tag_s.asSlice(), "noscript")) {
             const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
             defer JS_FreeValue(ctx, od);
             if (!jsIsObject(od)) {
@@ -741,7 +733,7 @@ fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
             }
         }
         let cs = jsUndefined();
-        if (std.mem.eql(u8, tag_s, "template")) {
+        if (std.mem.eql(u8, tag_s.asSlice(), "template")) {
             const content_val = JS_GetPropertyStr(ctx, node, "content");
             defer JS_FreeValue(ctx, content_val);
             const node_ch = JS_GetPropertyStr(ctx, node, "_children");
@@ -762,15 +754,14 @@ fn serializeHtmlNodeToBuf(ctx: *JSContext, alloc: std.mem.Allocator, node: JSVal
             defer JS_FreeValue(ctx, c);
             if (raw_text && jsIsObject(c) && getPropInt(ctx, c, "nodeType", 0) == 3) {
                 const txt = try getNodeDataOrTextContent(ctx, alloc, c);
-                defer alloc.free(txt);
-                try out.appendSlice(alloc, txt);
+                try out.appendSlice(txt.asSlice());
             } else {
                 try serializeHtmlNodeToBuf(ctx, alloc, c, out);
             }
         }
-        try out.appendSlice(alloc, "</");
-        try out.appendSlice(alloc, tag_s);
-        try out.append(alloc, '>');
+        try out.appendSlice("</");
+        try out.appendSlice(tag_s.asSlice());
+        try out.appendByte('>');
     }
 }
 
@@ -781,7 +772,7 @@ fn serializeXmlAttrsEx(
     parent_ns: ([]const u8)?,
     scope: *NsScope,
     gen_idx: *u32,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 ): !void {
     const attrs = JS_GetPropertyStr(ctx, node, "attributes");
     defer JS_FreeValue(ctx, attrs);
@@ -795,18 +786,17 @@ fn serializeXmlAttrsEx(
         const a = JS_GetPropertyUint32(ctx, attrs, i);
         defer JS_FreeValue(ctx, a);
         if (!jsIsObject(a)) continue;
-        const aname = getPropOwnedStr(ctx, alloc, a, "name") ?? continue;
-        defer alloc.free(aname);
-        if (aname.len > 6 && std.mem.eql(u8, aname[0..6], "xmlns:")) {
+        const aname = getPropOwnedBytes(ctx, alloc, a, "name") ?? continue;
+        const aname_s = aname.asSlice();
+        if (aname_s.len > 6 && std.mem.eql(u8, aname_s[0..6], "xmlns:")) {
             const aval_js = JS_GetPropertyStr(ctx, a, "value");
             defer JS_FreeValue(ctx, aval_js);
             const aval = if (!jsIsUndefined(aval_js) && !jsIsNull(aval_js))
-                (jsValToOwnedSlice(ctx, alloc, aval_js) catch try alloc.alloc(u8, 0))
+                (jsValToOwnedBytes(ctx, alloc, aval_js) catch OwnedBytes.init(alloc))
             else
-                try alloc.alloc(u8, 0);
-            defer alloc.free(aval);
-            if (aval.len == 0) has_empty_prefix_ns = true;
-            try nsScopeAddPrefixMapping(alloc, scope, aname[6..], aval);
+                OwnedBytes.init(alloc);
+            if (aval.isEmpty()) has_empty_prefix_ns = true;
+            try nsScopeAddPrefixMapping(alloc, scope, aname_s[6..], aval.asSlice());
         }
     }
 
@@ -816,23 +806,22 @@ fn serializeXmlAttrsEx(
         const a = JS_GetPropertyUint32(ctx, attrs, i);
         defer JS_FreeValue(ctx, a);
         if (!jsIsObject(a)) continue;
-        const aname = getPropOwnedStr(ctx, alloc, a, "name") ?? continue;
-        defer alloc.free(aname);
+        const aname = getPropOwnedBytes(ctx, alloc, a, "name") ?? continue;
+        const aname_s = aname.asSlice();
 
         // Drop raw xmlns="..." attributes: default namespace is handled authoritatively
         // from element's own namespaceURI vs inherited default namespace, except when an
         // element with no inherited default namespace explicitly binds a prefix to "".
-        if (std.mem.eql(u8, aname, "xmlns")) {
+        if (std.mem.eql(u8, aname_s, "xmlns")) {
             if (has_empty_prefix_ns && parent_ns == null) {
                 const aval_ns_js = JS_GetPropertyStr(ctx, a, "value");
                 defer JS_FreeValue(ctx, aval_ns_js);
                 const aval_ns = if (!jsIsUndefined(aval_ns_js) && !jsIsNull(aval_ns_js))
-                    (jsValToOwnedSlice(ctx, alloc, aval_ns_js) catch try alloc.alloc(u8, 0))
+                    (jsValToOwnedBytes(ctx, alloc, aval_ns_js) catch OwnedBytes.init(alloc))
                 else
-                    try alloc.alloc(u8, 0);
-                defer alloc.free(aval_ns);
-                if (aval_ns.len == 0) {
-                    try out.appendSlice(alloc, " xmlns=\"\"");
+                    OwnedBytes.init(alloc);
+                if (aval_ns.isEmpty()) {
+                    try out.appendSlice(" xmlns=\"\"");
                 }
             }
             continue;
@@ -841,62 +830,58 @@ fn serializeXmlAttrsEx(
         const aval_js = JS_GetPropertyStr(ctx, a, "value");
         defer JS_FreeValue(ctx, aval_js);
         const aval = if (!jsIsUndefined(aval_js) && !jsIsNull(aval_js))
-            (jsValToOwnedSlice(ctx, alloc, aval_js) catch try alloc.alloc(u8, 0))
+            (jsValToOwnedBytes(ctx, alloc, aval_js) catch OwnedBytes.init(alloc))
         else
-            try alloc.alloc(u8, 0);
-        defer alloc.free(aval);
+            OwnedBytes.init(alloc);
 
         const ans_val = JS_GetPropertyStr(ctx, a, "namespaceURI");
         defer JS_FreeValue(ctx, ans_val);
-        let ans_owned: ([]u8)? = null;
-        defer if (ao := ans_owned) alloc.free(ao);
+        let ans_owned = OwnedBytes.init(alloc);
         if (!jsIsUndefined(ans_val) && !jsIsNull(ans_val)) {
-            const s = jsValToOwnedSlice(ctx, alloc, ans_val) catch try alloc.alloc(u8, 0);
-            if (s.len > 0) {
-                ans_owned = s;
-            } else {
-                alloc.free(s);
+            const s = jsValToOwnedBytes(ctx, alloc, ans_val) catch OwnedBytes.init(alloc);
+            if (!s.isEmpty()) {
+                try ans_owned.appendSlice(s.asSlice());
             }
         }
 
-        if (ans := ans_owned) {
+        if (!ans_owned.isEmpty()) {
+            const ans = ans_owned.asSlice();
             if (std.mem.eql(u8, ans, "http://www.w3.org/2000/xmlns/")) {
-                try out.append(alloc, ' ');
-                try out.appendSlice(alloc, aname);
-                try out.appendSlice(alloc, "=\"");
-                try appendEscapedXmlAttr(out, alloc, aval);
-                try out.append(alloc, '"');
+                try out.appendByte(' ');
+                try out.appendSlice(aname_s);
+                try out.appendSlice("=\"");
+                try appendEscapedXmlAttr(out, aval.asSlice());
+                try out.appendByte('"');
                 continue;
             }
-            const alocal_opt = getPropOwnedStr(ctx, alloc, a, "localName");
-            defer if (al := alocal_opt) alloc.free(al);
-            let alocal: []const u8 = aname;
+            const alocal_opt = getPropOwnedBytes(ctx, alloc, a, "localName");
+            let alocal: []const u8 = aname_s;
             if (al := alocal_opt) {
-                alocal = al;
-            } else if (ci := std.mem.indexOfScalar(u8, aname, ':')) {
-                alocal = aname[ci + 1 ..];
+                alocal = al.asSlice();
+            } else if (ci := std.mem.indexOfScalar(u8, aname_s, ':')) {
+                alocal = aname_s[ci + 1 ..];
             }
 
             if (cand := nsScopeFindPrefixForUri(scope, ans)) {
-                try out.append(alloc, ' ');
-                try out.appendSlice(alloc, cand);
-                try out.append(alloc, ':');
-                try out.appendSlice(alloc, alocal);
-                try out.appendSlice(alloc, "=\"");
-                try appendEscapedXmlAttr(out, alloc, aval);
-                try out.append(alloc, '"');
+                try out.appendByte(' ');
+                try out.appendSlice(cand);
+                try out.appendByte(':');
+                try out.appendSlice(alocal);
+                try out.appendSlice("=\"");
+                try appendEscapedXmlAttr(out, aval.asSlice());
+                try out.appendByte('"');
             } else {
                 let chosen_p: ([]const u8)? = null;
-                let aprefix_owned: ([]u8)? = null;
-                defer if (ap := aprefix_owned) alloc.free(ap);
+                let aprefix_owned: OwnedBytes? = null;
                 if (std.mem.eql(u8, ans, "http://www.w3.org/1999/xlink")) {
-                    aprefix_owned = getPropOwnedStr(ctx, alloc, a, "prefix");
+                    aprefix_owned = getPropOwnedBytes(ctx, alloc, a, "prefix");
                     if (ap := aprefix_owned) {
-                        if (ap.len > 0 && nsScopeLookup(scope, ap) == null) {
-                            chosen_p = ap;
+                        const ap_s = ap.asSlice();
+                        if (ap_s.len > 0 && nsScopeLookup(scope, ap_s) == null) {
+                            chosen_p = ap_s;
                         }
-                    } else if (ci := std.mem.indexOfScalar(u8, aname, ':')) {
-                        const ap = aname[0..ci];
+                    } else if (ci := std.mem.indexOfScalar(u8, aname_s, ':')) {
+                        const ap = aname_s[0..ci];
                         if (ap.len > 0 && nsScopeLookup(scope, ap) == null) {
                             chosen_p = ap;
                         }
@@ -904,46 +889,47 @@ fn serializeXmlAttrsEx(
                 }
                 if (cp := chosen_p) {
                     try nsScopeAddPrefixMapping(alloc, scope, cp, ans);
-                    try out.appendSlice(alloc, " xmlns:");
-                    try out.appendSlice(alloc, cp);
-                    try out.appendSlice(alloc, "=\"");
-                    try appendEscapedXmlNs(out, alloc, ans);
-                    try out.append(alloc, '"');
-                    try out.append(alloc, ' ');
-                    try out.appendSlice(alloc, cp);
-                    try out.append(alloc, ':');
-                    try out.appendSlice(alloc, alocal);
-                    try out.appendSlice(alloc, "=\"");
-                    try appendEscapedXmlAttr(out, alloc, aval);
-                    try out.append(alloc, '"');
+                    try out.appendSlice(" xmlns:");
+                    try out.appendSlice(cp);
+                    try out.appendSlice("=\"");
+                    try appendEscapedXmlNs(out, ans);
+                    try out.appendByte('"');
+                    try out.appendByte(' ');
+                    try out.appendSlice(cp);
+                    try out.appendByte(':');
+                    try out.appendSlice(alocal);
+                    try out.appendSlice("=\"");
+                    try appendEscapedXmlAttr(out, aval.asSlice());
+                    try out.appendByte('"');
                 } else {
                     const idx_num = gen_idx.*;
                     gen_idx.* = idx_num + 1;
-                    const gen_p = try std.fmt.allocPrint(alloc, "ns{d}", .{ idx_num });
-                    defer alloc.free(gen_p);
+                    let gen_p_buf = OwnedBytes.init(alloc);
+                    try gen_p_buf.appendFmt("ns{d}", .{ idx_num });
+                    const gen_p = gen_p_buf.asSlice();
                     try nsScopeAddPrefixMapping(alloc, scope, gen_p, ans);
-                    try out.appendSlice(alloc, " xmlns:");
-                    try out.appendSlice(alloc, gen_p);
-                    try out.appendSlice(alloc, "=\"");
-                    try appendEscapedXmlNs(out, alloc, ans);
-                    try out.append(alloc, '"');
-                    try out.append(alloc, ' ');
-                    try out.appendSlice(alloc, gen_p);
-                    try out.append(alloc, ':');
-                    try out.appendSlice(alloc, alocal);
-                    try out.appendSlice(alloc, "=\"");
-                    try appendEscapedXmlAttr(out, alloc, aval);
-                    try out.append(alloc, '"');
+                    try out.appendSlice(" xmlns:");
+                    try out.appendSlice(gen_p);
+                    try out.appendSlice("=\"");
+                    try appendEscapedXmlNs(out, ans);
+                    try out.appendByte('"');
+                    try out.appendByte(' ');
+                    try out.appendSlice(gen_p);
+                    try out.appendByte(':');
+                    try out.appendSlice(alocal);
+                    try out.appendSlice("=\"");
+                    try appendEscapedXmlAttr(out, aval.asSlice());
+                    try out.appendByte('"');
                 }
             }
             continue;
         }
 
-        try out.append(alloc, ' ');
-        try out.appendSlice(alloc, aname);
-        try out.appendSlice(alloc, "=\"");
-        try appendEscapedXmlAttr(out, alloc, aval);
-        try out.append(alloc, '"');
+        try out.appendByte(' ');
+        try out.appendSlice(aname_s);
+        try out.appendSlice("=\"");
+        try appendEscapedXmlAttr(out, aval.asSlice());
+        try out.appendByte('"');
     }
 }
 
@@ -962,7 +948,7 @@ fn serializeXmlNodeToBuf(
     alloc: std.mem.Allocator,
     node: JSValue,
     parent_ns: ([]const u8)?,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 ): !bool {
     let init_scope = try nsScopeInitDefault(alloc);
     defer nsScopeDeinit(alloc, &init_scope);
@@ -978,7 +964,7 @@ fn serializeXmlNodeToBufEx(
     prefix_scope: *const NsScope,
     gen_idx: *u32,
     require_well_formed: bool,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *OwnedBytes,
 ): !bool {
     if (!jsIsObject(node)) {
         * = webidlThrowTypeError(ctx, "Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
@@ -989,8 +975,7 @@ fn serializeXmlNodeToBufEx(
         const cs = getChildListForNode(ctx, node, false);
         defer JS_FreeValue(ctx, cs);
         const has_override_dt = hasOwnProp(ctx, node, "_reopenDoctype");
-        let body: std.ArrayListUnmanaged(u8) = .empty;
-        defer body.deinit(alloc);
+        let body = OwnedBytes.init(alloc);
         let saw_doctype = false;
         const len = getArrayLength(ctx, cs);
         let i: u32 = 0;
@@ -1017,8 +1002,8 @@ fn serializeXmlNodeToBufEx(
                 try serializeXmlDoctypeToBuf(ctx, alloc, dt, out);
             }
         }
-        try out.appendSlice(alloc, body.items);
-        if (body.items.len == 0 && out.items.len == 0) {
+        try out.appendSlice(body.asSlice());
+        if (body.isEmpty() && out.isEmpty()) {
             const doc_el = JS_GetPropertyStr(ctx, node, "documentElement");
             defer JS_FreeValue(ctx, doc_el);
             if (jsIsObject(doc_el)) {
@@ -1063,127 +1048,116 @@ fn serializeXmlNodeToBufEx(
     }
     if (nt == 3) {
         const txt = try getNodeDataOrTextContent(ctx, alloc, node);
-        defer alloc.free(txt);
-        if (require_well_formed && !isValidXmlCharBytes(txt)) {
+        const txt_s = txt.asSlice();
+        if (require_well_formed && !isValidXmlCharBytes(txt_s)) {
             * = webidlThrowDOMException(ctx, "The text node contains invalid XML characters.", "InvalidStateError");
             return false;
         }
-        try appendEscapedXmlText(out, alloc, txt);
+        try appendEscapedXmlText(out, txt_s);
         return true;
     }
     if (nt == 4) {
         const txt = try getNodeDataOrTextContent(ctx, alloc, node);
-        defer alloc.free(txt);
-        if (require_well_formed && (!isValidXmlCharBytes(txt) || std.mem.indexOf(u8, txt, "]]>") != null)) {
+        const txt_s = txt.asSlice();
+        if (require_well_formed && (!isValidXmlCharBytes(txt_s) || std.mem.indexOf(u8, txt_s, "]]>") != null)) {
             * = webidlThrowDOMException(ctx, "The CDATASection node contains invalid XML characters.", "InvalidStateError");
             return false;
         }
-        try out.appendSlice(alloc, "<![CDATA[");
-        try out.appendSlice(alloc, txt);
-        try out.appendSlice(alloc, "]]>");
+        try out.appendSlice("<![CDATA[");
+        try out.appendSlice(txt_s);
+        try out.appendSlice("]]>");
         return true;
     }
     if (nt == 8) {
         const txt = try getNodeDataOrTextContent(ctx, alloc, node);
-        defer alloc.free(txt);
-        if (require_well_formed && (!isValidXmlCharBytes(txt) || std.mem.indexOf(u8, txt, "--") != null || (txt.len > 0 && txt[txt.len - 1] == '-'))) {
+        const txt_s = txt.asSlice();
+        if (require_well_formed && (!isValidXmlCharBytes(txt_s) || std.mem.indexOf(u8, txt_s, "--") != null || (txt_s.len > 0 && txt_s[txt_s.len - 1] == '-'))) {
             * = webidlThrowDOMException(ctx, "The comment node is not well-formed XML.", "InvalidStateError");
             return false;
         }
-        try out.appendSlice(alloc, "<!--");
-        try out.appendSlice(alloc, txt);
-        try out.appendSlice(alloc, "-->");
+        try out.appendSlice("<!--");
+        try out.appendSlice(txt_s);
+        try out.appendSlice("-->");
         return true;
     }
     if (nt == 7) {
-        const tgt = getPropOwnedStr(ctx, alloc, node, "target") ?? try alloc.alloc(u8, 0);
-        defer alloc.free(tgt);
-        const dat = getPropOwnedStr(ctx, alloc, node, "data") ?? try alloc.alloc(u8, 0);
-        defer alloc.free(dat);
-        try out.appendSlice(alloc, "<?");
-        try out.appendSlice(alloc, tgt);
-        try out.append(alloc, ' ');
-        try out.appendSlice(alloc, dat);
-        try out.appendSlice(alloc, "?>");
+        const tgt = getPropOwnedBytes(ctx, alloc, node, "target") ?? OwnedBytes.init(alloc);
+        const dat = getPropOwnedBytes(ctx, alloc, node, "data") ?? OwnedBytes.init(alloc);
+        try out.appendSlice("<?");
+        try out.appendSlice(tgt.asSlice());
+        try out.appendByte(' ');
+        try out.appendSlice(dat.asSlice());
+        try out.appendSlice("?>");
         return true;
     }
     if (nt == 1) {
-        let ns_owned: ([]u8)? = null;
-        defer if (ns_o := ns_owned) alloc.free(ns_o);
+        let ns_owned = OwnedBytes.init(alloc);
 
         const ns_val = JS_GetPropertyStr(ctx, node, "namespaceURI");
         defer JS_FreeValue(ctx, ns_val);
         const owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
         defer JS_FreeValue(ctx, owner_doc);
-        let owner_ct: ([]u8)? = null;
-        defer if (oct := owner_ct) alloc.free(oct);
+        let owner_ct: OwnedBytes? = null;
         if (jsIsObject(owner_doc)) {
-            owner_ct = getPropOwnedStr(ctx, alloc, owner_doc, "contentType");
+            owner_ct = getPropOwnedBytes(ctx, alloc, owner_doc, "contentType");
         }
 
         if (!jsIsUndefined(ns_val)) {
             if (!jsIsNull(ns_val)) {
-                const s = jsValToOwnedSlice(ctx, alloc, ns_val) catch try alloc.alloc(u8, 0);
-                if (s.len > 0) {
-                    ns_owned = s;
-                } else {
-                    alloc.free(s);
+                const s = jsValToOwnedBytes(ctx, alloc, ns_val) catch OwnedBytes.init(alloc);
+                if (!s.isEmpty()) {
+                    try ns_owned.appendSlice(s.asSlice());
                 }
             }
         } else if (jsIsObject(owner_doc)) {
-            const is_html_doc = if (oct := owner_ct) (oct.len == 0 || std.mem.eql(u8, oct, "text/html")) else true;
+            const is_html_doc = if (oct := owner_ct) (oct.isEmpty() || std.mem.eql(u8, oct.asSlice(), "text/html")) else true;
             if (is_html_doc) {
-                ns_owned = try alloc.dupe(u8, "http://www.w3.org/1999/xhtml");
+                try ns_owned.appendSlice("http://www.w3.org/1999/xhtml");
             }
         }
         let ns_slice: ([]const u8)? = null;
-        if (ns_o := ns_owned) {
-            ns_slice = ns_o;
+        if (!ns_owned.isEmpty()) {
+            ns_slice = ns_owned.asSlice();
         }
 
-        let raw_local = getPropOwnedStr(ctx, alloc, node, "localName");
-        if (raw_local == null) raw_local = getPropOwnedStr(ctx, alloc, node, "tagName");
-        if (raw_local == null) raw_local = try alloc.dupe(u8, "div");
+        let raw_local = getPropOwnedBytes(ctx, alloc, node, "localName");
+        if (raw_local == null) raw_local = getPropOwnedBytes(ctx, alloc, node, "tagName");
+        if (raw_local == null) raw_local = try OwnedBytes.fromSlice(alloc, "div");
         const rl = raw_local.?;
-        defer alloc.free(rl);
 
         const is_xhtml_ns = if (ns_s := ns_slice) std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml") else false;
-        const local_s = if (is_xhtml_ns) try toLowerAlloc(alloc, rl) else try alloc.dupe(u8, rl);
-        defer alloc.free(local_s);
+        const local_owned = if (is_xhtml_ns) try toLowerOwned(alloc, rl.asSlice()) else try OwnedBytes.fromSlice(alloc, rl.asSlice());
+        const local_s = local_owned.asSlice();
 
         if (require_well_formed && std.mem.indexOfScalar(u8, local_s, ':') != null) {
             * = webidlThrowDOMException(ctx, "The element local name contains ':'.", "InvalidStateError");
             return false;
         }
 
-        let prefix_owned: ([]u8)? = getPropOwnedStr(ctx, alloc, node, "prefix");
-        if (po := prefix_owned) {
-            if (po.len == 0) {
-                alloc.free(po);
-                prefix_owned = null;
+        let prefix_owned = OwnedBytes.init(alloc);
+        if (po_opt := getPropOwnedBytes(ctx, alloc, node, "prefix")) {
+            if (!po_opt.isEmpty()) {
+                try prefix_owned.appendSlice(po_opt.asSlice());
             }
         }
-        defer if (po := prefix_owned) alloc.free(po);
 
         let local_scope = try nsScopeClone(alloc, prefix_scope);
         defer nsScopeDeinit(alloc, &local_scope);
         const scope_before_attrs = local_scope.entries.items.len;
 
-        let attrs_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer attrs_buf.deinit(alloc);
+        let attrs_buf = OwnedBytes.init(alloc);
         try serializeXmlAttrsEx(ctx, alloc, node, parent_ns, &local_scope, gen_idx, &attrs_buf);
 
-        let tag_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer tag_buf.deinit(alloc);
-        let ns_prefix_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer ns_prefix_buf.deinit(alloc);
+        let tag_buf = OwnedBytes.init(alloc);
+        let ns_prefix_buf = OwnedBytes.init(alloc);
         let child_default_ns = parent_ns;
 
-        if (po := prefix_owned) {
+        if (!prefix_owned.isEmpty()) {
+            const po = prefix_owned.asSlice();
             if (ns_s := ns_slice) {
                 if (optStrEql(ns_slice, parent_ns)) {
                     // Inherited default namespace matches element's namespace: drop prefix.
-                    try tag_buf.appendSlice(alloc, local_s);
+                    try tag_buf.appendSlice(local_s);
                 } else {
                     // Check if this element itself declared xmlns:<po> with a different namespace URI.
                     let local_conflict = false;
@@ -1198,49 +1172,50 @@ fn serializeXmlNodeToBufEx(
                     if (local_conflict) {
                         const idx_num = gen_idx.*;
                         gen_idx.* = idx_num + 1;
-                        const gen_p = try std.fmt.allocPrint(alloc, "ns{d}", .{ idx_num });
-                        defer alloc.free(gen_p);
-                        try tag_buf.appendSlice(alloc, gen_p);
-                        try tag_buf.append(alloc, ':');
-                        try tag_buf.appendSlice(alloc, local_s);
-                        try ns_prefix_buf.appendSlice(alloc, " xmlns:");
-                        try ns_prefix_buf.appendSlice(alloc, gen_p);
-                        try ns_prefix_buf.appendSlice(alloc, "=\"");
-                        try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
-                        try ns_prefix_buf.append(alloc, '"');
+                        let gen_p_buf = OwnedBytes.init(alloc);
+                        try gen_p_buf.appendFmt("ns{d}", .{ idx_num });
+                        const gen_p = gen_p_buf.asSlice();
+                        try tag_buf.appendSlice(gen_p);
+                        try tag_buf.appendByte(':');
+                        try tag_buf.appendSlice(local_s);
+                        try ns_prefix_buf.appendSlice(" xmlns:");
+                        try ns_prefix_buf.appendSlice(gen_p);
+                        try ns_prefix_buf.appendSlice("=\"");
+                        try appendEscapedXmlNs(&ns_prefix_buf, ns_s);
+                        try ns_prefix_buf.appendByte('"');
                         try nsScopeAddPrefixMapping(alloc, &local_scope, gen_p, ns_s);
                     } else {
-                        try tag_buf.appendSlice(alloc, po);
-                        try tag_buf.append(alloc, ':');
-                        try tag_buf.appendSlice(alloc, local_s);
+                        try tag_buf.appendSlice(po);
+                        try tag_buf.appendByte(':');
+                        try tag_buf.appendSlice(local_s);
                         const already_mapped = if (ex := nsScopeLookup(&local_scope, po)) std.mem.eql(u8, ex, ns_s) else false;
                         if (!already_mapped) {
-                            try ns_prefix_buf.appendSlice(alloc, " xmlns:");
-                            try ns_prefix_buf.appendSlice(alloc, po);
-                            try ns_prefix_buf.appendSlice(alloc, "=\"");
-                            try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
-                            try ns_prefix_buf.append(alloc, '"');
+                            try ns_prefix_buf.appendSlice(" xmlns:");
+                            try ns_prefix_buf.appendSlice(po);
+                            try ns_prefix_buf.appendSlice("=\"");
+                            try appendEscapedXmlNs(&ns_prefix_buf, ns_s);
+                            try ns_prefix_buf.appendByte('"');
                             try nsScopeAddPrefixMapping(alloc, &local_scope, po, ns_s);
                         }
                     }
                 }
             } else {
-                try tag_buf.appendSlice(alloc, po);
-                try tag_buf.append(alloc, ':');
-                try tag_buf.appendSlice(alloc, local_s);
+                try tag_buf.appendSlice(po);
+                try tag_buf.appendByte(':');
+                try tag_buf.appendSlice(local_s);
             }
         } else {
             if (ns_s := ns_slice) {
                 if (std.mem.eql(u8, ns_s, "http://www.w3.org/XML/1998/namespace")) {
-                    try tag_buf.appendSlice(alloc, "xml:");
-                    try tag_buf.appendSlice(alloc, local_s);
+                    try tag_buf.appendSlice("xml:");
+                    try tag_buf.appendSlice(local_s);
                 } else if (optStrEql(ns_slice, parent_ns)) {
-                    try tag_buf.appendSlice(alloc, local_s);
+                    try tag_buf.appendSlice(local_s);
                     child_default_ns = ns_slice;
                 } else if (cand := nsScopeFindPrefixForUri(&local_scope, ns_s)) {
-                    try tag_buf.appendSlice(alloc, cand);
-                    try tag_buf.append(alloc, ':');
-                    try tag_buf.appendSlice(alloc, local_s);
+                    try tag_buf.appendSlice(cand);
+                    try tag_buf.appendByte(':');
+                    try tag_buf.appendSlice(local_s);
                     // Preserve explicit xmlns="..." attribute if it declares this element's own namespace
                     // and differs from the inherited default namespace (W3C DOM-Parsing issue #52).
                     const attrs_chk = JS_GetPropertyStr(ctx, node, "attributes");
@@ -1252,36 +1227,34 @@ fn serializeXmlNodeToBufEx(
                             const attr_chk = JS_GetPropertyUint32(ctx, attrs_chk, ai_chk);
                             defer JS_FreeValue(ctx, attr_chk);
                             if (!jsIsObject(attr_chk)) continue;
-                            const an_chk = getPropOwnedStr(ctx, alloc, attr_chk, "name") ?? continue;
-                            defer alloc.free(an_chk);
-                            if (std.mem.eql(u8, an_chk, "xmlns")) {
-                                const av_chk = getPropOwnedStr(ctx, alloc, attr_chk, "value") ?? continue;
-                                defer alloc.free(av_chk);
-                                if (std.mem.eql(u8, av_chk, ns_s)) {
-                                    try ns_prefix_buf.appendSlice(alloc, " xmlns=\"");
-                                    try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
-                                    try ns_prefix_buf.append(alloc, '"');
+                            const an_chk = getPropOwnedBytes(ctx, alloc, attr_chk, "name") ?? continue;
+                            if (std.mem.eql(u8, an_chk.asSlice(), "xmlns")) {
+                                const av_chk = getPropOwnedBytes(ctx, alloc, attr_chk, "value") ?? continue;
+                                if (std.mem.eql(u8, av_chk.asSlice(), ns_s)) {
+                                    try ns_prefix_buf.appendSlice(" xmlns=\"");
+                                    try appendEscapedXmlNs(&ns_prefix_buf, ns_s);
+                                    try ns_prefix_buf.appendByte('"');
                                 }
                                 break;
                             }
                         }
                     }
                 } else {
-                    try tag_buf.appendSlice(alloc, local_s);
-                    try ns_prefix_buf.appendSlice(alloc, " xmlns=\"");
-                    try appendEscapedXmlNs(&ns_prefix_buf, alloc, ns_s);
-                    try ns_prefix_buf.append(alloc, '"');
+                    try tag_buf.appendSlice(local_s);
+                    try ns_prefix_buf.appendSlice(" xmlns=\"");
+                    try appendEscapedXmlNs(&ns_prefix_buf, ns_s);
+                    try ns_prefix_buf.appendByte('"');
                     child_default_ns = ns_slice;
                 }
             } else {
-                try tag_buf.appendSlice(alloc, local_s);
+                try tag_buf.appendSlice(local_s);
                 if (parent_ns != null) {
-                    try ns_prefix_buf.appendSlice(alloc, " xmlns=\"\"");
+                    try ns_prefix_buf.appendSlice(" xmlns=\"\"");
                 }
                 child_default_ns = null;
             }
         }
-        const tag_s = tag_buf.items;
+        const tag_s = tag_buf.asSlice();
 
         let cs = jsUndefined();
         if (std.mem.eql(u8, tag_s, "template")) {
@@ -1298,8 +1271,7 @@ fn serializeXmlNodeToBufEx(
         }
         defer JS_FreeValue(ctx, cs);
 
-        let inner: std.ArrayListUnmanaged(u8) = .empty;
-        defer inner.deinit(alloc);
+        let inner = OwnedBytes.init(alloc);
         const len = getArrayLength(ctx, cs);
         let i: u32 = 0;
         while (i < len) : (i += 1) {
@@ -1309,34 +1281,33 @@ fn serializeXmlNodeToBufEx(
             if (!ok) return false;
         }
 
-        try out.append(alloc, '<');
-        try out.appendSlice(alloc, tag_s);
-        try out.appendSlice(alloc, ns_prefix_buf.items);
-        try out.appendSlice(alloc, attrs_buf.items);
+        try out.appendByte('<');
+        try out.appendSlice(tag_s);
+        try out.appendSlice(ns_prefix_buf.asSlice());
+        try out.appendSlice(attrs_buf.asSlice());
 
-        if (inner.items.len == 0 && (!is_xhtml_ns || isHtmlVoidTag(local_s))) {
+        if (inner.isEmpty() && (!is_xhtml_ns || isHtmlVoidTag(local_s))) {
             if (is_xhtml_ns && isHtmlVoidTag(local_s)) {
-                try out.appendSlice(alloc, " />");
+                try out.appendSlice(" />");
             } else {
-                try out.appendSlice(alloc, "/>");
+                try out.appendSlice("/>");
             }
             return true;
         }
 
-        try out.append(alloc, '>');
-        try out.appendSlice(alloc, inner.items);
-        try out.appendSlice(alloc, "</");
-        try out.appendSlice(alloc, tag_s);
-        try out.append(alloc, '>');
+        try out.appendByte('>');
+        try out.appendSlice(inner.asSlice());
+        try out.appendSlice("</");
+        try out.appendSlice(tag_s);
+        try out.appendByte('>');
         return true;
     }
 
     const outer = JS_GetPropertyStr(ctx, node, "outerHTML");
     defer JS_FreeValue(ctx, outer);
     if (jsIsString(outer)) {
-        const s = jsValToOwnedSlice(ctx, alloc, outer) catch return true;
-        defer alloc.free(s);
-        try out.appendSlice(alloc, s);
+        const s = jsValToOwnedBytes(ctx, alloc, outer) catch return true;
+        try out.appendSlice(s.asSlice());
     }
     return true;
 }
@@ -1395,7 +1366,7 @@ fn isXmlDoctypeWellFormed(dt_body: []const u8): bool {
     return true;
 }
 
-fn extractInternalSubsetEntities(alloc: std.mem.Allocator, dt_body: []const u8, entities: *std.ArrayListUnmanaged(XmlEntityDef)): !void {
+fn extractInternalSubsetEntities(alloc: std.mem.Allocator, dt_body: []const u8, entities: *ManagedVec<XmlEntityDef>): !void {
     const lb_opt = std.mem.indexOfScalar(u8, dt_body, '[');
     if (lb_opt == null) return;
     const rb_opt = std.mem.lastIndexOfScalar(u8, dt_body, ']');
@@ -1423,9 +1394,14 @@ fn extractInternalSubsetEntities(alloc: std.mem.Allocator, dt_body: []const u8, 
             if (p < subset.len && subset[p] == q) {
                 const eval = subset[vstart..p];
                 p += 1;
-                try entities.append(alloc, XmlEntityDef {
-                    name: try alloc.dupe(u8, ename),
-                    val: try alloc.dupe(u8, eval),
+                // ManagedVec does not invoke element destructors; element buffers are freed on cleanup.
+                const n_copy = unsafe { alloc.dupe(u8, ename) }?;
+                errdefer unsafe { alloc.free(n_copy); }
+                const v_copy = unsafe { alloc.dupe(u8, eval) }?;
+                errdefer unsafe { alloc.free(v_copy); }
+                try entities.push(XmlEntityDef {
+                    name: n_copy,
+                    val: v_copy,
                 });
             }
         }
@@ -1433,16 +1409,15 @@ fn extractInternalSubsetEntities(alloc: std.mem.Allocator, dt_body: []const u8, 
     }
 }
 
-fn unescapeXmlEntitiesWithCustomAlloc(
+fn unescapeXmlEntitiesWithCustomOwned(
     alloc: std.mem.Allocator,
     input: []const u8,
     custom_entities: []const XmlEntityDef,
-): ![]u8 {
+): !OwnedBytes {
     if (custom_entities.len == 0 || std.mem.indexOfScalar(u8, input, '&') == null) {
-        return unescapeEntitiesAlloc(alloc, input);
+        return unescapeEntitiesOwned(alloc, input);
     }
-    let expanded: std.ArrayListUnmanaged(u8) = .empty;
-    defer expanded.deinit(alloc);
+    let expanded = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < input.len) {
         if (input[i] == '&') {
@@ -1451,7 +1426,7 @@ fn unescapeXmlEntitiesWithCustomAlloc(
                 let matched = false;
                 for (ce of custom_entities) {
                     if (std.mem.eql(u8, ce.name, ename)) {
-                        try expanded.appendSlice(alloc, ce.val);
+                        try expanded.appendSlice(ce.val);
                         i = semi + 1;
                         matched = true;
                         break;
@@ -1460,10 +1435,10 @@ fn unescapeXmlEntitiesWithCustomAlloc(
                 if (matched) continue;
             }
         }
-        try expanded.append(alloc, input[i]);
+        try expanded.appendByte(input[i]);
         i += 1;
     }
-    return unescapeEntitiesAlloc(alloc, expanded.items);
+    return unescapeEntitiesOwned(alloc, expanded.asSlice());
 }
 
 fn parseLeadingDoctype(alloc: std.mem.Allocator, source: []const u8, is_html: bool): !DoctypeInfo? {
@@ -1486,10 +1461,8 @@ fn parseLeadingDoctype(alloc: std.mem.Allocator, source: []const u8, is_html: bo
     let rpos: usize = 0;
     while (rpos < rest.len && isAsciiWs(rest[rpos])) : (rpos += 1) {}
 
-    let pub_id: []u8 = try alloc.alloc(u8, 0);
-    errdefer alloc.free(pub_id);
-    let sys_id: []u8 = try alloc.alloc(u8, 0);
-    errdefer alloc.free(sys_id);
+    let pub_buf = OwnedBytes.init(alloc);
+    let sys_buf = OwnedBytes.init(alloc);
 
     let is_pub = false;
     let is_kw = false;
@@ -1514,8 +1487,8 @@ fn parseLeadingDoctype(alloc: std.mem.Allocator, source: []const u8, is_html: bo
                 const first_val = rest[qstart..rpos];
                 rpos += 1;
                 if (is_pub) {
-                    alloc.free(pub_id);
-                    pub_id = try alloc.dupe(u8, first_val);
+                    pub_buf.clear();
+                    try pub_buf.appendSlice(first_val);
                     while (rpos < rest.len && isAsciiWs(rest[rpos])) : (rpos += 1) {}
                     if (rpos < rest.len && (rest[rpos] == '"' || rest[rpos] == '\'')) {
                         const q2 = rest[rpos];
@@ -1523,19 +1496,24 @@ fn parseLeadingDoctype(alloc: std.mem.Allocator, source: []const u8, is_html: bo
                         const q2start = rpos;
                         while (rpos < rest.len && rest[rpos] != q2) : (rpos += 1) {}
                         if (rpos < rest.len && rest[rpos] == q2) {
-                            alloc.free(sys_id);
-                            sys_id = try alloc.dupe(u8, rest[q2start..rpos]);
+                            sys_buf.clear();
+                            try sys_buf.appendSlice(rest[q2start..rpos]);
                         }
                     }
                 } else {
-                    alloc.free(sys_id);
-                    sys_id = try alloc.dupe(u8, first_val);
+                    sys_buf.clear();
+                    try sys_buf.appendSlice(first_val);
                 }
             }
         }
     }
 
-    const final_name = if (is_html) try toLowerAlloc(alloc, name_slice) else try alloc.dupe(u8, name_slice);
+    let name_buf = if (is_html) try toLowerOwned(alloc, name_slice) else try OwnedBytes.fromSlice(alloc, name_slice);
+    const final_name = try name_buf.toOwnedSlice();
+    errdefer unsafe { alloc.free(final_name); }
+    const pub_id = try pub_buf.toOwnedSlice();
+    errdefer unsafe { alloc.free(pub_id); }
+    const sys_id = try sys_buf.toOwnedSlice();
     return DoctypeInfo {
         name: final_name,
         public_id: pub_id,
@@ -1597,31 +1575,44 @@ fn isDoctypeHtmlStrict(trimmed: []const u8): bool {
 }
 
 fn nsScopeInitDefault(alloc: std.mem.Allocator): !NsScope {
-    let scope = NsScope { entries: .empty };
-    try scope.entries.append(alloc, NsEntry {
-        prefix: try alloc.alloc(u8, 0),
-        uri: try alloc.alloc(u8, 0),
+    let scope = NsScope { entries: ManagedVec<NsEntry>.init(alloc) };
+    // ManagedVec does not invoke element destructors; element buffers are freed in nsScopeDeinit.
+    try scope.entries.push(NsEntry {
+        prefix: unsafe { alloc.alloc(u8, 0) }?,
+        uri: unsafe { alloc.alloc(u8, 0) }?,
         is_null: true,
     });
-    try scope.entries.append(alloc, NsEntry {
-        prefix: try alloc.dupe(u8, "xml"),
-        uri: try alloc.dupe(u8, "http://www.w3.org/XML/1998/namespace"),
+    const xml_p = unsafe { alloc.dupe(u8, "xml") }?;
+    errdefer unsafe { alloc.free(xml_p); }
+    const xml_u = unsafe { alloc.dupe(u8, "http://www.w3.org/XML/1998/namespace") }?;
+    errdefer unsafe { alloc.free(xml_u); }
+    try scope.entries.push(NsEntry {
+        prefix: xml_p,
+        uri: xml_u,
         is_null: false,
     });
-    try scope.entries.append(alloc, NsEntry {
-        prefix: try alloc.dupe(u8, "xmlns"),
-        uri: try alloc.dupe(u8, "http://www.w3.org/2000/xmlns/"),
+    const xmlns_p = unsafe { alloc.dupe(u8, "xmlns") }?;
+    errdefer unsafe { alloc.free(xmlns_p); }
+    const xmlns_u = unsafe { alloc.dupe(u8, "http://www.w3.org/2000/xmlns/") }?;
+    errdefer unsafe { alloc.free(xmlns_u); }
+    try scope.entries.push(NsEntry {
+        prefix: xmlns_p,
+        uri: xmlns_u,
         is_null: false,
     });
     return scope;
 }
 
 fn nsScopeClone(alloc: std.mem.Allocator, src: *const NsScope): !NsScope {
-    let scope = NsScope { entries: .empty };
+    let scope = NsScope { entries: ManagedVec<NsEntry>.init(alloc) };
     for (e of src.entries.items) {
-        try scope.entries.append(alloc, NsEntry {
-            prefix: try alloc.dupe(u8, e.prefix),
-            uri: try alloc.dupe(u8, e.uri),
+        const p_copy = unsafe { alloc.dupe(u8, e.prefix) }?;
+        errdefer unsafe { alloc.free(p_copy); }
+        const u_copy = unsafe { alloc.dupe(u8, e.uri) }?;
+        errdefer unsafe { alloc.free(u_copy); }
+        try scope.entries.push(NsEntry {
+            prefix: p_copy,
+            uri: u_copy,
             is_null: e.is_null,
         });
     }
@@ -1630,24 +1621,31 @@ fn nsScopeClone(alloc: std.mem.Allocator, src: *const NsScope): !NsScope {
 
 fn nsScopeDeinit(alloc: std.mem.Allocator, scope: *NsScope) {
     for (e of scope.entries.items) {
-        alloc.free(e.prefix);
-        alloc.free(e.uri);
+        unsafe {
+            alloc.free(e.prefix);
+            alloc.free(e.uri);
+        }
     }
-    scope.entries.deinit(alloc);
+    scope.entries.deinit();
 }
 
 fn nsScopeSet(alloc: std.mem.Allocator, scope: *NsScope, prefix: []const u8, uri: []const u8, is_null: bool): !void {
     for (*e of scope.entries.items) {
         if (std.mem.eql(u8, e.prefix, prefix)) {
-            alloc.free(e.uri);
-            e.uri = if (is_null) try alloc.alloc(u8, 0) else try alloc.dupe(u8, uri);
+            const new_uri = if (is_null) unsafe { alloc.alloc(u8, 0) }? else unsafe { alloc.dupe(u8, uri) }?;
+            unsafe { alloc.free(e.uri); }
+            e.uri = new_uri;
             e.is_null = is_null;
             return;
         }
     }
-    try scope.entries.append(alloc, NsEntry {
-        prefix: try alloc.dupe(u8, prefix),
-        uri: if (is_null) try alloc.alloc(u8, 0) else try alloc.dupe(u8, uri),
+    const p_copy = unsafe { alloc.dupe(u8, prefix) }?;
+    errdefer unsafe { alloc.free(p_copy); }
+    const u_copy = if (is_null) unsafe { alloc.alloc(u8, 0) }? else unsafe { alloc.dupe(u8, uri) }?;
+    errdefer unsafe { alloc.free(u_copy); }
+    try scope.entries.push(NsEntry {
+        prefix: p_copy,
+        uri: u_copy,
         is_null: is_null,
     });
 }
@@ -1662,7 +1660,7 @@ fn nsScopeLookup(scope: *const NsScope, prefix: []const u8): ([]const u8)? {
     return null;
 }
 
-fn appendXmlChild(ctx: *JSContext, doc: JSValue, stack: *std.ArrayListUnmanaged(JSValue), child: JSValue) {
+fn appendXmlChild(ctx: *JSContext, doc: JSValue, stack: *ManagedVec<JSValue>, child: JSValue) {
     if (stack.items.len == 1) {
         * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, doc));
         const ch = JS_GetPropertyStr(ctx, doc, "_children");
@@ -1710,8 +1708,8 @@ fn parseAttrsIntoListsStrict(
     strict_xml: bool,
     custom_entities: []const XmlEntityDef,
     scope: *NsScope,
-    ns_decls: *std.ArrayListUnmanaged(ParsedAttr),
-    other_attrs: *std.ArrayListUnmanaged(ParsedAttr),
+    ns_decls: *ManagedVec<ParsedAttr>,
+    other_attrs: *ManagedVec<ParsedAttr>,
 ): !bool {
     let i: usize = 0;
     while (i < attr_str.len) {
@@ -1752,34 +1750,36 @@ fn parseAttrsIntoListsStrict(
             if (strict_xml) return false;
         }
 
-        const unescaped = try unescapeXmlEntitiesWithCustomAlloc(alloc, raw_val, custom_entities);
+        let unescaped_ob = try unescapeXmlEntitiesWithCustomOwned(alloc, raw_val, custom_entities);
+        const unescaped_s = unescaped_ob.asSlice();
         if (std.mem.eql(u8, name, "xmlns")) {
-            try nsScopeSet(alloc, scope, "", unescaped, unescaped.len == 0);
-            try ns_decls.append(alloc, ParsedAttr { name: name, val: unescaped });
+            try nsScopeSet(alloc, scope, "", unescaped_s, unescaped_s.len == 0);
+            const val_owned = try unescaped_ob.toOwnedSlice();
+            try ns_decls.push(ParsedAttr { name: name, val: val_owned });
         } else if (name.len >= 6 && std.mem.eql(u8, name[0..6], "xmlns:")) {
             const pfx = name[6..];
             if (strict_xml) {
                 if (pfx.len == 0 || std.mem.eql(u8, pfx, "xmlns") || std.mem.eql(u8, pfx, "xml")) {
-                    alloc.free(unescaped);
                     return false;
                 }
             }
-            try nsScopeSet(alloc, scope, pfx, unescaped, unescaped.len == 0);
-            try ns_decls.append(alloc, ParsedAttr { name: name, val: unescaped });
+            try nsScopeSet(alloc, scope, pfx, unescaped_s, unescaped_s.len == 0);
+            const val_owned = try unescaped_ob.toOwnedSlice();
+            try ns_decls.push(ParsedAttr { name: name, val: val_owned });
         } else {
-            try other_attrs.append(alloc, ParsedAttr { name: name, val: unescaped });
+            const val_owned = try unescaped_ob.toOwnedSlice();
+            try other_attrs.push(ParsedAttr { name: name, val: val_owned });
         }
     }
     return true;
 }
 
-fn normalizeCrLfAlloc(alloc: std.mem.Allocator, s: []const u8): ![]u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
+fn normalizeCrLfOwned(alloc: std.mem.Allocator, s: []const u8): !OwnedBytes {
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (s[i] == '\r') {
-            try out.append(alloc, '\n');
+            try out.appendByte('\n');
             if (i + 1 < s.len && s[i + 1] == '\n') {
                 i += 2;
             } else {
@@ -1788,27 +1788,25 @@ fn normalizeCrLfAlloc(alloc: std.mem.Allocator, s: []const u8): ![]u8 {
         } else if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
             // CESU-8 lone surrogate (QuickJS encodes lone UTF-16 surrogates as 3-byte ED A0..BF 80..BF).
             // Replace with UTF-8 U+FFFD (EF BF BD).
-            try out.appendSlice(alloc, "\xEF\xBF\xBD");
+            try out.appendSlice("\xEF\xBF\xBD");
             i += 3;
         } else {
-            try out.append(alloc, s[i]);
+            try out.appendByte(s[i]);
             i += 1;
         }
     }
-    return out.toOwnedSlice(alloc);
+    return out;
 }
 
 fn validateXmlFragmentWellFormed(alloc: std.mem.Allocator, input: []const u8): !bool {
-    let tag_stack: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer tag_stack.deinit(alloc);
-    let ns_stack: std.ArrayListUnmanaged(NsScope) = .empty;
+    let tag_stack = ManagedVec<[]const u8>.init(alloc);
+    let ns_stack = ManagedVec<NsScope>.init(alloc);
     defer {
         let nsi: usize = 0;
         while (nsi < ns_stack.items.len) : (nsi += 1) nsScopeDeinit(alloc, &ns_stack.items[nsi]);
-        ns_stack.deinit(alloc);
     }
     const init_ns = try nsScopeInitDefault(alloc);
-    try ns_stack.append(alloc, init_ns);
+    try ns_stack.push(init_ns);
     const empty_ents: [0]XmlEntityDef = [];
 
     let pos: usize = 0;
@@ -1839,9 +1837,9 @@ fn validateXmlFragmentWellFormed(alloc: std.mem.Allocator, input: []const u8): !
             if (tag_stack.items.len == 0) return false;
             const top = tag_stack.items[tag_stack.items.len - 1];
             if (!std.mem.eql(u8, top, end_tag)) return false;
-            tag_stack.items.len -= 1;
+            tag_stack.truncate(tag_stack.items.len - 1);
             nsScopeDeinit(alloc, &ns_stack.items[ns_stack.items.len - 1]);
-            ns_stack.items.len -= 1;
+            ns_stack.truncate(ns_stack.items.len - 1);
             pos = q + 1;
         } else if (lt + 1 < input.len && isXmlNameStart(input[lt + 1])) {
             let p = lt + 1;
@@ -1878,13 +1876,13 @@ fn validateXmlFragmentWellFormed(alloc: std.mem.Allocator, input: []const u8): !
                 attr_end = q - 1;
             }
             let scope = try nsScopeClone(alloc, &ns_stack.items[ns_stack.items.len - 1]);
-            let ns_decls: std.ArrayListUnmanaged(ParsedAttr) = .empty;
-            let other_attrs: std.ArrayListUnmanaged(ParsedAttr) = .empty;
+            let ns_decls = ManagedVec<ParsedAttr>.init(alloc);
+            let other_attrs = ManagedVec<ParsedAttr>.init(alloc);
             defer {
-                for (a of ns_decls.items) alloc.free(a.val);
-                ns_decls.deinit(alloc);
-                for (a of other_attrs.items) alloc.free(a.val);
-                other_attrs.deinit(alloc);
+                unsafe {
+                    for (a of ns_decls.items) alloc.free(a.val);
+                    for (a of other_attrs.items) alloc.free(a.val);
+                }
             }
             const attrs_ok = try parseAttrsIntoListsStrict(alloc, input[p..attr_end], true, empty_ents[0..0], &scope, &ns_decls, &other_attrs);
             if (!attrs_ok) {
@@ -1892,8 +1890,8 @@ fn validateXmlFragmentWellFormed(alloc: std.mem.Allocator, input: []const u8): !
                 return false;
             }
             if (!self_closing) {
-                try tag_stack.append(alloc, tag_name);
-                try ns_stack.append(alloc, scope);
+                try tag_stack.push(tag_name);
+                try ns_stack.push(scope);
             } else {
                 nsScopeDeinit(alloc, &scope);
             }
@@ -1908,31 +1906,27 @@ fn validateXmlFragmentWellFormed(alloc: std.mem.Allocator, input: []const u8): !
 fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
 
-    const mime_raw = jsValToOwnedSlice(ctx, alloc, mime_val) catch return jsException();
-    defer alloc.free(mime_raw);
-    const mime_lower = toLowerAlloc(alloc, mime_raw) catch return jsException();
-    defer alloc.free(mime_lower);
+    const mime_raw_ob = jsValToOwnedBytes(ctx, alloc, mime_val) catch return jsException();
+    const mime_raw = mime_raw_ob.asSlice();
+    const mime_lower_ob = toLowerOwned(alloc, mime_raw) catch return jsException();
+    const mime_lower = mime_lower_ob.asSlice();
 
     if (!isSupportedMimeType(mime_lower)) {
-        const msg = std.fmt.allocPrint(
-            alloc,
+        let msg_ob = OwnedBytes.init(alloc);
+        msg_ob.appendFmt(
             "Failed to execute 'parseFromString' on 'DOMParser': The provided value '{s}' is not a valid enum value of type SupportedType.",
             .{ mime_raw },
         ) catch return webidlThrowTypeError(ctx, "Invalid SupportedType.");
-        defer alloc.free(msg);
-        return webidlThrowTypeError(ctx, msg);
+        return webidlThrowTypeError(ctx, msg_ob.asSlice());
     }
 
-    let raw_input: []u8 = undefined;
-    if (jsIsNull(str_val) || jsIsUndefined(str_val)) {
-        raw_input = alloc.alloc(u8, 0) catch return jsException();
-    } else {
-        raw_input = jsValToOwnedSlice(ctx, alloc, str_val) catch return jsException();
+    let raw_input_ob = OwnedBytes.init(alloc);
+    if (!jsIsNull(str_val) && !jsIsUndefined(str_val)) {
+        raw_input_ob = jsValToOwnedBytes(ctx, alloc, str_val) catch return jsException();
     }
-    defer alloc.free(raw_input);
 
-    const input = normalizeCrLfAlloc(alloc, raw_input) catch return jsException();
-    defer alloc.free(input);
+    const input_ob = normalizeCrLfOwned(alloc, raw_input_ob.asSlice()) catch return jsException();
+    const input = input_ob.asSlice();
 
     const is_html = std.mem.eql(u8, mime_lower, "text/html");
     const global = JS_GetGlobalObject(ctx);
@@ -1996,36 +1990,37 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         * = JS_SetPropertyStr(ctx, dt_obj, "publicId", jsNewString(ctx, dt.public_id));
         * = JS_SetPropertyStr(ctx, dt_obj, "systemId", jsNewString(ctx, dt.system_id));
         * = JS_SetPropertyStr(ctx, doc, "_doctypeInfo", dt_obj);
-        alloc.free(dt.name);
-        alloc.free(dt.public_id);
-        alloc.free(dt.system_id);
+        unsafe {
+            alloc.free(dt.name);
+            alloc.free(dt.public_id);
+            alloc.free(dt.system_id);
+        }
     } else {
         * = JS_SetPropertyStr(ctx, doc, "_doctypeInfo", jsNull());
     }
 
-    let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+    let stack = ManagedVec<JSValue>.init(alloc);
     defer {
         for (sv of stack.items) JS_FreeValue(ctx, sv);
-        stack.deinit(alloc);
     }
-    let ns_stack: std.ArrayListUnmanaged(NsScope) = .empty;
+    let ns_stack = ManagedVec<NsScope>.init(alloc);
     defer {
         let nsi: usize = 0;
         while (nsi < ns_stack.items.len) : (nsi += 1) nsScopeDeinit(alloc, &ns_stack.items[nsi]);
-        ns_stack.deinit(alloc);
     }
 
-    stack.append(alloc, JS_DupValue(ctx, doc)) catch return doc;
+    stack.push(JS_DupValue(ctx, doc)) catch return doc;
     const init_ns = nsScopeInitDefault(alloc) catch return doc;
-    ns_stack.append(alloc, init_ns) catch return doc;
+    ns_stack.push(init_ns) catch return doc;
 
-    let custom_entities: std.ArrayListUnmanaged(XmlEntityDef) = .empty;
+    let custom_entities = ManagedVec<XmlEntityDef>.init(alloc);
     defer {
-        for (ce of custom_entities.items) {
-            alloc.free(ce.name);
-            alloc.free(ce.val);
+        unsafe {
+            for (ce of custom_entities.items) {
+                alloc.free(ce.name);
+                alloc.free(ce.val);
+            }
         }
-        custom_entities.deinit(alloc);
     }
 
     let xml_error = false;
@@ -2145,10 +2140,9 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         }
 
         if (lt > last_index && stack.items.len > 1) {
-            const text = unescapeXmlEntitiesWithCustomAlloc(alloc, input[last_index..lt], custom_entities.items) catch "";
-            defer if (text.len > 0) alloc.free(text);
-            if (text.len > 0) {
-                const t_js = jsNewString(ctx, text);
+            const text_ob = unescapeXmlEntitiesWithCustomOwned(alloc, input[last_index..lt], custom_entities.items) catch OwnedBytes.init(alloc);
+            if (!text_ob.isEmpty()) {
+                const t_js = jsNewString(ctx, text_ob.asSlice());
                 defer JS_FreeValue(ctx, t_js);
                 const t_node = callDocMethod1(ctx, doc, "createTextNode", t_js);
                 appendXmlChild(ctx, doc, &stack, t_node);
@@ -2229,9 +2223,8 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
                     break;
                 }
                 const top_el = stack.items[stack.items.len - 1];
-                const t_s = getPropOwnedStr(ctx, alloc, top_el, "tagName");
-                defer if (ts := t_s) alloc.free(ts);
-                const exact_match = if (ts := t_s) std.mem.eql(u8, ts, end_tag) else false;
+                const t_s = getPropOwnedBytes(ctx, alloc, top_el, "tagName");
+                const exact_match = if (ts := t_s) std.mem.eql(u8, ts.asSlice(), end_tag) else false;
                 if (!exact_match) {
                     xml_error = true;
                     break;
@@ -2239,26 +2232,24 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
                 const pop_i = stack.items.len - 1;
                 JS_FreeValue(ctx, stack.items[pop_i]);
                 nsScopeDeinit(alloc, &ns_stack.items[pop_i]);
-                stack.shrinkRetainingCapacity(pop_i);
-                ns_stack.shrinkRetainingCapacity(pop_i);
+                stack.truncate(pop_i);
+                ns_stack.truncate(pop_i);
             } else {
                 let idx = stack.items.len - 1;
                 while (idx > 0) : (idx -= 1) {
                     const s_el = stack.items[idx];
-                    const t_s = getPropOwnedStr(ctx, alloc, s_el, "tagName");
-                    defer if (ts := t_s) alloc.free(ts);
-                    const l_s = getPropOwnedStr(ctx, alloc, s_el, "localName");
-                    defer if (ls := l_s) alloc.free(ls);
-                    const match_tag = if (ts := t_s) std.mem.eql(u8, ts, end_tag) else false;
-                    const match_loc = if (ls := l_s) eqlIgnoreCase(ls, end_tag) else false;
+                    const t_s = getPropOwnedBytes(ctx, alloc, s_el, "tagName");
+                    const l_s = getPropOwnedBytes(ctx, alloc, s_el, "localName");
+                    const match_tag = if (ts := t_s) std.mem.eql(u8, ts.asSlice(), end_tag) else false;
+                    const match_loc = if (ls := l_s) eqlIgnoreCase(ls.asSlice(), end_tag) else false;
                     if (match_tag || match_loc) {
                         let pop_i = stack.items.len - 1;
                         while (pop_i >= idx) : (pop_i -= 1) {
                             JS_FreeValue(ctx, stack.items[pop_i]);
                             nsScopeDeinit(alloc, &ns_stack.items[pop_i]);
                         }
-                        stack.shrinkRetainingCapacity(idx);
-                        ns_stack.shrinkRetainingCapacity(idx);
+                        stack.truncate(idx);
+                        ns_stack.truncate(idx);
                         break;
                     }
                 }
@@ -2271,13 +2262,13 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
                 break;
             }
             let scope = nsScopeClone(alloc, &ns_stack.items[ns_stack.items.len - 1]) catch break;
-            let ns_decls: std.ArrayListUnmanaged(ParsedAttr) = .empty;
-            let other_attrs: std.ArrayListUnmanaged(ParsedAttr) = .empty;
+            let ns_decls = ManagedVec<ParsedAttr>.init(alloc);
+            let other_attrs = ManagedVec<ParsedAttr>.init(alloc);
             defer {
-                for (a of ns_decls.items) alloc.free(a.val);
-                ns_decls.deinit(alloc);
-                for (a of other_attrs.items) alloc.free(a.val);
-                other_attrs.deinit(alloc);
+                unsafe {
+                    for (a of ns_decls.items) alloc.free(a.val);
+                    for (a of other_attrs.items) alloc.free(a.val);
+                }
             }
             const attrs_ok = parseAttrsIntoListsStrict(alloc, attr_str, !is_html, custom_entities.items, &scope, &ns_decls, &other_attrs) catch false;
             if (!attrs_ok) {
@@ -2370,8 +2361,8 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
             }
 
             if (!self_closing) {
-                stack.append(alloc, el) catch JS_FreeValue(ctx, el);
-                ns_stack.append(alloc, scope) catch nsScopeDeinit(alloc, &scope);
+                stack.push(el) catch JS_FreeValue(ctx, el);
+                ns_stack.push(scope) catch nsScopeDeinit(alloc, &scope);
             } else {
                 JS_FreeValue(ctx, el);
                 nsScopeDeinit(alloc, &scope);
@@ -2380,10 +2371,9 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
     }
 
     if (last_index < input.len && stack.items.len > 1) {
-        const text = unescapeEntitiesAlloc(alloc, input[last_index..]) catch "";
-        defer if (text.len > 0) alloc.free(text);
-        if (text.len > 0) {
-            const t_js = jsNewString(ctx, text);
+        const text_ob = unescapeEntitiesOwned(alloc, input[last_index..]) catch OwnedBytes.init(alloc);
+        if (!text_ob.isEmpty()) {
+            const t_js = jsNewString(ctx, text_ob.asSlice());
             defer JS_FreeValue(ctx, t_js);
             const t_node = callDocMethod1(ctx, doc, "createTextNode", t_js);
             appendXmlChild(ctx, doc, &stack, t_node);
@@ -2441,16 +2431,22 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
 @c fn qjs_domparser_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_domparser_class_id)) {
-        const data = unsafe { @as(*DomParserData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object owned by JS GC finalizer.
+        unsafe {
+            const data = @as(*DomParserData, @ptrCast(ptr));
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
 @c fn qjs_xmlserializer_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_xmlserializer_class_id)) {
-        const data = unsafe { @as(*XmlSerializerData, @ptrCast(ptr)) };
-        std.heap.c_allocator.destroy(data);
+        // QuickJS opaque state object owned by JS GC finalizer.
+        unsafe {
+            const data = @as(*XmlSerializerData, @ptrCast(ptr));
+            std.heap.c_allocator.destroy(data);
+        }
     }
 }
 
@@ -2461,11 +2457,12 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         return webidlThrowTypeError(ctx, "Failed to construct 'DOMParser': Please use the 'new' operator.");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(DomParserData) catch return jsException();
+    // QuickJS opaque state object freed by qjs_domparser_finalizer.
+    let data = unsafe { alloc.create(DomParserData) } catch return jsException();
     data.* = DomParserData { dummy: 0 };
     const obj = JS_NewObjectClass(ctx, g_domparser_class_id);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
@@ -2479,26 +2476,26 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         return webidlThrowTypeError(ctx, "Failed to construct 'XMLSerializer': Please use the 'new' operator.");
     }
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(XmlSerializerData) catch return jsException();
+    // QuickJS opaque state object freed by qjs_xmlserializer_finalizer.
+    let data = unsafe { alloc.create(XmlSerializerData) } catch return jsException();
     data.* = XmlSerializerData { dummy: 0 };
     const obj = JS_NewObjectClass(ctx, g_xmlserializer_class_id);
     if (jsIsException(obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
 }
 
-fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): ([]u8)? {
+fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): OwnedBytes? {
     if (!jsIsObject(obj)) return null;
     const val = JS_GetPropertyStr(ctx, obj, prop);
     defer JS_FreeValue(ctx, val);
     if (jsIsUndefined(val) || jsIsNull(val) || !jsToBool(ctx, val)) return null;
     const alloc = std.heap.c_allocator;
-    const s = jsValToOwnedSlice(ctx, alloc, val) catch return null;
-    if (std.mem.eql(u8, s, "about:blank")) {
-        alloc.free(s);
+    const s = jsValToOwnedBytes(ctx, alloc, val) catch return null;
+    if (std.mem.eql(u8, s.asSlice(), "about:blank")) {
         return null;
     }
     return s;
@@ -2511,9 +2508,7 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
     const doc = parseDocumentNative(ctx, unsafe { argv[0] }, unsafe { argv[1] });
     if (jsIsException(doc)) return doc;
 
-    const alloc = std.heap.c_allocator;
-    let realm_url: ([]u8)? = null;
-    defer if (ru := realm_url) alloc.free(ru);
+    let realm_url: OwnedBytes? = null;
 
     const realm_doc = JS_GetPropertyStr(ctx, this_val, "_realmDocument");
     defer JS_FreeValue(ctx, realm_doc);
@@ -2547,9 +2542,10 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
 
     if (ru := realm_url) {
         if (jsIsObject(doc)) {
-            * = JS_SetPropertyStr(ctx, doc, "URL", jsNewString(ctx, ru));
-            * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, ru));
-            * = JS_SetPropertyStr(ctx, doc, "baseURI", jsNewString(ctx, ru));
+            const ru_s = ru.asSlice();
+            * = JS_SetPropertyStr(ctx, doc, "URL", jsNewString(ctx, ru_s));
+            * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, ru_s));
+            * = JS_SetPropertyStr(ctx, doc, "baseURI", jsNewString(ctx, ru_s));
         }
     }
 
@@ -2572,60 +2568,55 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
     if (webidlCheckBrand(ctx, this_val, g_xmlserializer_class_id) == null) return jsException();
     const root = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     const ok = serializeXmlNodeToBuf(ctx, alloc, root, null, &out) catch return jsException();
     if (!ok) return jsException();
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_capsurf_serialize_html_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     serializeHtmlNodeToBuf(ctx, alloc, unsafe { argv[0] }, &out) catch return jsException();
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_capsurf_serialize_xml_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
-    let parent_ns: ([]u8)? = null;
-    defer if (pns := parent_ns) alloc.free(pns);
+    let parent_ns: OwnedBytes? = null;
     if (argc >= 2) {
         const pns_val = unsafe { argv[1] };
         if (!jsIsUndefined(pns_val) && !jsIsNull(pns_val)) {
-            parent_ns = jsValToOwnedSlice(ctx, alloc, pns_val) catch null;
+            parent_ns = jsValToOwnedBytes(ctx, alloc, pns_val) catch null;
         }
     }
     let pns_slice: ([]const u8)? = null;
     if (pns := parent_ns) {
-        pns_slice = pns;
+        pns_slice = pns.asSlice();
     }
     let require_wf = false;
     if (argc >= 3) {
         require_wf = jsToBool(ctx, unsafe { argv[2] });
     }
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
     let init_scope = nsScopeInitDefault(alloc) catch return jsException();
     defer nsScopeDeinit(alloc, &init_scope);
     let gen_idx: u32 = 1;
     const ok = serializeXmlNodeToBufEx(ctx, alloc, unsafe { argv[0] }, pns_slice, &init_scope, &gen_idx, require_wf, &out) catch return jsException();
     if (!ok) return jsException();
-    return jsNewString(ctx, out.items);
+    return jsNewString(ctx, out.asSlice());
 }
 
 @c fn qjs_capsurf_validate_xml_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsBool(true);
     const alloc = std.heap.c_allocator;
-    const raw = jsValToOwnedSlice(ctx, alloc, unsafe { argv[0] }) catch return jsBool(false);
-    defer alloc.free(raw);
-    const ok = validateXmlFragmentWellFormed(alloc, raw) catch false;
+    const raw = jsValToOwnedBytes(ctx, alloc, unsafe { argv[0] }) catch return jsBool(false);
+    const ok = validateXmlFragmentWellFormed(alloc, raw.asSlice()) catch false;
     return jsBool(ok);
 }
 
@@ -2633,11 +2624,9 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): (
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "");
     const alloc = std.heap.c_allocator;
-    const s = jsValToOwnedSlice(ctx, alloc, unsafe { argv[0] }) catch return jsException();
-    defer alloc.free(s);
-    const out = unescapeEntitiesAlloc(alloc, s) catch return jsException();
-    defer alloc.free(out);
-    return jsNewString(ctx, out);
+    const s = jsValToOwnedBytes(ctx, alloc, unsafe { argv[0] }) catch return jsException();
+    const out = unescapeEntitiesOwned(alloc, s.asSlice()) catch return jsException();
+    return jsNewString(ctx, out.asSlice());
 }
 
 pub fn registerDomParserAndSerializer(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {

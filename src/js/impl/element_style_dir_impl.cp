@@ -104,7 +104,7 @@ struct ElementStyleDirState {
         JS_FreeValueRT(rt, s.symbol_iterator);
         JS_FreeValueRT(rt, s.iter_helper_fn);
         JS_FreeValueRT(rt, s.array_from);
-        std.heap.c_allocator.destroy(s);
+        unsafe { std.heap.c_allocator.destroy(s); } // Managed by QuickJS opaque class finalizer
     }
 }
 
@@ -2305,7 +2305,7 @@ pub fn registerElementStyleDirHelpers(ctx: *JSContext, global: JSValue) {
 
     let dummy: [1]JSValue = [jsUndefined()];
     const alloc = std.heap.c_allocator;
-    if (st := alloc.create(ElementStyleDirState) catch null) {
+    if (st := unsafe { alloc.create(ElementStyleDirState) } catch null) { // Lifetime owned by QuickJS opaque class finalizer
         st.* = ElementStyleDirState{
             style_target_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             wm_get: JS_GetPropertyStr(ctx, wm_proto, "get"),

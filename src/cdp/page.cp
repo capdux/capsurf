@@ -14,6 +14,7 @@ import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { PdfOptions, computePdfPagination, renderPdfAlloc, renderPdfWithDocAlloc } from "../render/pdf.cp";
 import { encodeRgbaRectToPng, scaleRgbaBuffer, setCaptureBeyondViewport } from "../render/painter.cp";
 import { Base64 } from "cap:encoding";
+import { OwnedBytes, ManagedVec } from "cap:col";
 import { jpegEncode, webpEncode, webpEncodeLossless } from "cap:image";
 import {
     DocumentKind,
@@ -67,9 +68,11 @@ fn emitChildFrameNetworkEvents(
 
     const is_http_url = std.mem.startsWith(u8, cf.url, "http://") || std.mem.startsWith(u8, cf.url, "https://");
     if (is_http_url && !MockFixtures.isFixtureUrl(cf.url) && (session.fetch_enabled || session.fetch_state.enabled)) {
-        const http_buf = std.heap.c_allocator.alloc(u8, 262144) catch null;
-        if (buf := http_buf) {
-            defer std.heap.c_allocator.free(buf);
+        let http_buf_own = OwnedBytes.init(std.heap.c_allocator);
+        let http_buf_ok = true;
+        http_buf_own.reserve(262144) catch { http_buf_ok = false; };
+        if (http_buf_ok) {
+            const buf = http_buf_own.buf[0..262144];
             const was_hooked = session.fetch_state.shouldIntercept(cf.url, "Document") &&
                 session.sync_fetch_hook != null &&
                 session.sync_fetch_server_ptr != null;
@@ -385,8 +388,8 @@ fn addIframeState(
         std.mem.startsWith(u8, child_url, "data:");
     const is_xo = !is_blank_or_local && !HttpLoader.isSameOrigin(base_url, child_url);
 
-    let name_buf = session.allocator.dupe(u8, frame_name) catch "";
-    let owner_buf = session.allocator.dupe(u8, owner_id) catch "";
+    let name_buf = unsafe { session.allocator.dupe(u8, frame_name) } catch "";
+    let owner_buf = unsafe { session.allocator.dupe(u8, owner_id) } catch "";
     let sb_val: (SandboxRestrictions)? = null;
     if (sb_str := sandbox_opt) {
         sb_val = parseSandboxAttr(sb_str);
@@ -405,8 +408,9 @@ fn addIframeState(
 
     // Depth-2 iframe discovery for fixture documents
     if (allow_fixture_depth2 && count.* < out_frames.len && MockFixtures.isFixtureUrl(child_url) && std.mem.indexOf(u8, child_url, "/frame-policy-child.html") == null && std.mem.indexOf(u8, child_url, "/oopif-kind-child.html") == null) {
-        const child_html_buf = session.allocator.alloc(u8, 16384) catch return;
-        defer session.allocator.free(child_html_buf);
+        let child_html_own = OwnedBytes.init(session.allocator);
+        child_html_own.reserve(16384) catch return;
+        const child_html_buf = child_html_own.buf[0..16384];
         if (child_html := MockFixtures.handleFixtureRequest(child_url, "", session.user_agent, child_html_buf, null, "")) {
             if (nested_src := findNestedIframeSrc(child_html)) {
                 const gc_idx = count.*;
@@ -687,12 +691,15 @@ pub fn syncIframeTargets(session: *CdpPageSession, clear_existing: bool) {
     if (clear_existing) {
         reg.clearIframeTargets();
     }
-    const f_arr = session.allocator.alloc(FrameState, 48) catch return;
-    defer session.allocator.free(f_arr);
-    const url_storage = session.allocator.alloc(u8, 48 * 512) catch return;
-    defer session.allocator.free(url_storage);
-    const id_storage = session.allocator.alloc(u8, 48 * 32) catch return;
-    defer session.allocator.free(id_storage);
+    let f_arr_vec = ManagedVec<FrameState>.init(session.allocator);
+    f_arr_vec.reserve(48) catch return;
+    const f_arr = f_arr_vec.buf[0..48];
+    let url_storage_own = OwnedBytes.init(session.allocator);
+    url_storage_own.reserve(48 * 512) catch return;
+    const url_storage = url_storage_own.buf[0 .. 48 * 512];
+    let id_storage_own = OwnedBytes.init(session.allocator);
+    id_storage_own.reserve(48 * 32) catch return;
+    const id_storage = id_storage_own.buf[0 .. 48 * 32];
 
     const f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
     const bctx = session.currentBrowserContextId();
@@ -822,19 +829,15 @@ pub fn emitNewChildFrameEvents(
     event_count: *usize,
 ) {
     if (!session.has_document && !std.mem.eql(u8, session.url, "about:blank")) return;
-    const nav_frames = session.allocator.alloc(FrameState, 48) catch return;
-    const nav_urls = session.allocator.alloc(u8, 48 * 512) catch {
-        session.allocator.free(nav_frames);
-        return;
-    };
-    const nav_ids = session.allocator.alloc(u8, 48 * 32) catch {
-        session.allocator.free(nav_frames);
-        session.allocator.free(nav_urls);
-        return;
-    };
-    defer session.allocator.free(nav_frames);
-    defer session.allocator.free(nav_urls);
-    defer session.allocator.free(nav_ids);
+    let nav_frames_vec = ManagedVec<FrameState>.init(session.allocator);
+    nav_frames_vec.reserve(48) catch return;
+    const nav_frames = nav_frames_vec.buf[0..48];
+    let nav_urls_own = OwnedBytes.init(session.allocator);
+    nav_urls_own.reserve(48 * 512) catch return;
+    const nav_urls = nav_urls_own.buf[0 .. 48 * 512];
+    let nav_ids_own = OwnedBytes.init(session.allocator);
+    nav_ids_own.reserve(48 * 32) catch return;
+    const nav_ids = nav_ids_own.buf[0 .. 48 * 32];
 
     const nav_frame_count = collectFrameStates(session, nav_frames, nav_urls, nav_ids);
 
@@ -1275,9 +1278,9 @@ pub struct PageHandler {
                 std.mem.indexOf(u8, req.params_raw, "\"runImmediately\": true") != null;
             if (raw_world := extractJsonString(req.params_raw, "worldName")) {
                 if (raw_world.len > 0) {
-                    let wn_buf = session.allocator.alloc(u8, raw_world.len) catch null;
+                    let wn_buf = unsafe { session.allocator.alloc(u8, raw_world.len) } catch null;
                     if (wb := wn_buf) {
-                        defer session.allocator.free(wb);
+                        defer unsafe { session.allocator.free(wb); } // cross-module buffer free
                         const unesc_world = unescapeJsonString(raw_world, wb);
                         session.registerInitWorldName(unesc_world);
                     }
@@ -1285,8 +1288,9 @@ pub struct PageHandler {
             }
             if (raw_src := extractJsonString(req.params_raw, "source")) {
                 if (raw_src.len > 0) {
-                    let unesc_buf = session.allocator.alloc(u8, raw_src.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-                    defer session.allocator.free(unesc_buf);
+                    let unesc_buf_own = OwnedBytes.init(session.allocator);
+                    unesc_buf_own.reserve(raw_src.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                    let unesc_buf = unesc_buf_own.buf[0..raw_src.len];
                     const unesc_src = unescapeJsonString(raw_src, unesc_buf);
                     script_id = session.addNewDocumentScript(unesc_src, &id_buf);
                     if (run_immediately) {
@@ -1435,14 +1439,18 @@ pub struct PageHandler {
         }
 
         if (std.mem.eql(u8, req.method, "Page.getFrameTree")) {
-            const f_arr = session.allocator.alloc(FrameState, 48) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(f_arr);
-            const url_storage = session.allocator.alloc(u8, 48 * 512) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(url_storage);
-            const id_storage = session.allocator.alloc(u8, 48 * 32) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(id_storage);
-            const tree_buf = session.allocator.alloc(u8, 32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(tree_buf);
+            let f_arr_vec = ManagedVec<FrameState>.init(session.allocator);
+            f_arr_vec.reserve(48) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const f_arr = f_arr_vec.buf[0..48];
+            let url_storage_own = OwnedBytes.init(session.allocator);
+            url_storage_own.reserve(48 * 512) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const url_storage = url_storage_own.buf[0 .. 48 * 512];
+            let id_storage_own = OwnedBytes.init(session.allocator);
+            id_storage_own.reserve(48 * 32) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const id_storage = id_storage_own.buf[0 .. 48 * 32];
+            let tree_buf_own = OwnedBytes.init(session.allocator);
+            tree_buf_own.reserve(32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const tree_buf = tree_buf_own.buf[0..32768];
 
             let f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
             appendDetachedKnownFrames(session, f_arr, url_storage, id_storage, &f_count);
@@ -1473,14 +1481,18 @@ pub struct PageHandler {
 
         if (std.mem.eql(u8, req.method, "Page.getFrameResourceTree") ||
             std.mem.eql(u8, req.method, "Page.getResourceTree")) {
-            const f_arr = session.allocator.alloc(FrameState, 48) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(f_arr);
-            const url_storage = session.allocator.alloc(u8, 48 * 512) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(url_storage);
-            const id_storage = session.allocator.alloc(u8, 48 * 32) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(id_storage);
-            const tree_buf = session.allocator.alloc(u8, 32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(tree_buf);
+            let f_arr_vec = ManagedVec<FrameState>.init(session.allocator);
+            f_arr_vec.reserve(48) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const f_arr = f_arr_vec.buf[0..48];
+            let url_storage_own = OwnedBytes.init(session.allocator);
+            url_storage_own.reserve(48 * 512) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const url_storage = url_storage_own.buf[0 .. 48 * 512];
+            let id_storage_own = OwnedBytes.init(session.allocator);
+            id_storage_own.reserve(48 * 32) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const id_storage = id_storage_own.buf[0 .. 48 * 32];
+            let tree_buf_own = OwnedBytes.init(session.allocator);
+            tree_buf_own.reserve(32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            const tree_buf = tree_buf_own.buf[0..32768];
 
             let f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
             appendDetachedKnownFrames(session, f_arr, url_storage, id_storage, &f_count);
@@ -1568,8 +1580,9 @@ pub struct PageHandler {
                     return CdpResponse.err(req.id, -32000, "Failed to set document content");
                 };
             } else {
-                let unesc_buf = session.allocator.alloc(u8, raw_html.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-                defer session.allocator.free(unesc_buf);
+                let unesc_buf_own = OwnedBytes.init(session.allocator);
+                unesc_buf_own.reserve(raw_html.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                let unesc_buf = unesc_buf_own.buf[0..raw_html.len];
                 const html = unescapeJsonString(raw_html, unesc_buf);
                 session.navigate(html, target_url, "") catch |e| {
                     if (e == error.WallClockCapExceeded) {
@@ -1597,8 +1610,8 @@ pub struct PageHandler {
         emitNewChildFrameEvents(session, out_events, event_count);
 
         if (session.init_img_count > 0) {
-            const img_buf = session.allocator.alloc(u8, 65536) catch null;
-            defer if (img_buf != null) session.allocator.free(img_buf.?);
+            const img_buf = unsafe { session.allocator.alloc(u8, 65536) } catch null;
+            defer if (img_buf != null) { unsafe { session.allocator.free(img_buf.?); } } // cross-module/optional buffer free
             if (img_buf != null) {
                 let ii: usize = 0;
                 while (ii < session.init_img_count) : (ii += 1) {
@@ -1615,8 +1628,8 @@ pub struct PageHandler {
         }
 
         if (session.css_enabled || session.network_enabled || session.webmcp_enabled || session.runtime_enabled) {
-            if (polled_evts := session.allocator.alloc(CdpEvent, MAX_CDP_EVENTS) catch null) {
-                defer session.allocator.free(polled_evts);
+            if (polled_evts := unsafe { session.allocator.alloc(CdpEvent, MAX_CDP_EVENTS) } catch null) {
+                defer unsafe { session.allocator.free(polled_evts); } // cross-module buffer free
                 if (session.css_enabled) {
                     const cnt = session.pollCssEvents(polled_evts);
                     let i: usize = 0;
@@ -1703,12 +1716,12 @@ pub struct PageHandler {
         let media_w_pt: f32 = (if (opts.landscape) opts.paper_height_in else opts.paper_width_in) * 72.0;
         let media_h_pt: f32 = (if (opts.landscape) opts.paper_width_in else opts.paper_height_in) * 72.0;
         let styles_opt: ([]ComputedStyle)? = null;
-        defer if (styles_opt != null) session.allocator.free(styles_opt.?);
+        defer if (styles_opt != null) { unsafe { session.allocator.free(styles_opt.?); } } // cross-module/optional buffer free
 
         if (session.has_document) {
             const count = @max(@as(usize, 1), session.doc.nodeCount());
-            let css_buf = session.allocator.alloc(u8, 65536) catch null;
-            defer if (css_buf != null) session.allocator.free(css_buf.?);
+            let css_buf = unsafe { session.allocator.alloc(u8, 65536) } catch null;
+            defer if (css_buf != null) { unsafe { session.allocator.free(css_buf.?); } } // cross-module/optional buffer free
             let css_len: usize = 0;
             if (css_buf != null) {
                 let snid: usize = 0;
@@ -1736,12 +1749,12 @@ pub struct PageHandler {
             if (opts.prefer_css_page_size) {
                 applyCssPageSize(full_css, &opts);
             }
-            let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
-            defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
+            let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+            defer if (sheet_ptr != null) { unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); } } // cross-module/optional buffer free
             if (sheet_ptr != null) {
                 sheet_ptr.?.* = StyleSheet{};
                 StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme, true);
-                styles_opt = session.allocator.alloc(ComputedStyle, count) catch null;
+                styles_opt = unsafe { session.allocator.alloc(ComputedStyle, count) } catch null;
                 if (styles_opt != null) {
                     const styles = styles_opt.?;
                     Cascade.computeStyles(&session.doc, sheet_ptr.?, styles, 16.0);
@@ -1758,12 +1771,12 @@ pub struct PageHandler {
             (renderPdfWithDocAlloc(session.allocator, &session.doc, styles_opt.?, &session.layout, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"))
         else
             (renderPdfAlloc(session.allocator, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"));
-        defer session.allocator.free(pdf_bytes);
+        defer unsafe { session.allocator.free(pdf_bytes); } // cross-module buffer free
         session.renderer_active = true;
         session.frames_rendered += page_count;
 
         const b64_str = Base64.encodeAlloc(session.allocator, pdf_bytes) catch return CdpResponse.err(req.id, -32000, "Base64 encoding failed");
-        defer session.allocator.free(b64_str);
+        defer unsafe { session.allocator.free(b64_str); } // cross-module buffer free
 
         const prefix = "{\"data\":\"";
         const suffix = "\"}";
@@ -1774,7 +1787,7 @@ pub struct PageHandler {
             @memcpy(out_buf[prefix.len + b64_str.len .. total_len], suffix);
             return CdpResponse.ok(req.id, out_buf[0..total_len]);
         } else {
-            let res_mem = session.allocator.alloc(u8, total_len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let res_mem = unsafe { session.allocator.alloc(u8, total_len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             @memcpy(res_mem[0..prefix.len], prefix);
             @memcpy(res_mem[prefix.len .. prefix.len + b64_str.len], b64_str);
             @memcpy(res_mem[prefix.len + b64_str.len .. total_len], suffix);
@@ -1879,11 +1892,11 @@ pub struct PageHandler {
             let img_w: u32 = 0;
             let img_h: u32 = 0;
             const rgba = session.captureRgbaClipped(clip_x, clip_y, clip_w, clip_h, &img_w, &img_h) catch return CdpResponse.err(req.id, -32000, "Screenshot capture failed");
-            defer session.allocator.free(rgba);
+            defer unsafe { session.allocator.free(rgba); } // cross-module buffer free
 
             let final_rgba: []const u8 = rgba;
             let scaled_rgba: ([]u8)? = null;
-            defer if (sr := scaled_rgba) session.allocator.free(sr);
+            defer if (sr := scaled_rgba) { unsafe { session.allocator.free(sr); } } // cross-module/optional buffer free
             let final_w: u32 = img_w;
             let final_h: u32 = img_h;
             if (needs_scale) {
@@ -1910,10 +1923,10 @@ pub struct PageHandler {
                 encoded_bytes = encodeRgbaRectToPng(session.allocator, final_rgba, final_w, final_h, 0, 0, final_w, final_h, compress_lvl) catch return CdpResponse.err(req.id, -32000, "Screenshot capture failed");
             }
         }
-        defer session.allocator.free(encoded_bytes);
+        defer unsafe { session.allocator.free(encoded_bytes); } // cross-module buffer free
 
         const b64_str = Base64.encodeAlloc(session.allocator, encoded_bytes) catch return CdpResponse.err(req.id, -32000, "Base64 encoding failed");
-        defer session.allocator.free(b64_str);
+        defer unsafe { session.allocator.free(b64_str); } // cross-module buffer free
 
         const prefix = "{\"data\":\"";
         const suffix = "\"}";
@@ -1925,7 +1938,7 @@ pub struct PageHandler {
             @memcpy(out_buf[prefix.len + b64_str.len .. total_len], suffix);
             return CdpResponse.ok(req.id, out_buf[0..total_len]);
         } else {
-            let res_mem = session.allocator.alloc(u8, total_len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            let res_mem = unsafe { session.allocator.alloc(u8, total_len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             @memcpy(res_mem[0..prefix.len], prefix);
             @memcpy(res_mem[prefix.len .. prefix.len + b64_str.len], b64_str);
             @memcpy(res_mem[prefix.len + b64_str.len .. total_len], suffix);
@@ -1947,7 +1960,7 @@ pub struct PageHandler {
         }
         let reload_url_buf: [2048]u8 = [0; 2048];
         let unesc_url_buf: ([]u8)? = null;
-        defer if (unesc_url_buf != null) session.allocator.free(unesc_url_buf.?);
+        defer if (unesc_url_buf != null) { unsafe { session.allocator.free(unesc_url_buf.?); } } // cross-module/optional buffer free
         let raw_nav_url: []const u8 = "about:blank";
         const raw_u_opt = extractJsonString(req.params_raw, "url");
         if (is_reload) {
@@ -1957,7 +1970,7 @@ pub struct PageHandler {
             raw_nav_url = reload_url_buf[0..cpy_len];
         } else if (raw_u_opt != null) {
             if (raw_u_opt.?.len > 0) {
-                unesc_url_buf = session.allocator.alloc(u8, raw_u_opt.?.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                unesc_url_buf = unsafe { session.allocator.alloc(u8, raw_u_opt.?.len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
                 raw_nav_url = unescapeJsonString(raw_u_opt.?, unesc_url_buf.?);
             } else {
                 raw_nav_url = "";
@@ -2002,8 +2015,8 @@ pub struct PageHandler {
                     seed_val = seed_val * 10 + @as(i64, url[si] - '0');
                 }
             }
-            let big_buf = session.allocator.alloc(u8, 32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            defer session.allocator.free(big_buf);
+            let big_buf = unsafe { session.allocator.alloc(u8, 32768) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            defer unsafe { session.allocator.free(big_buf); } // cross-module buffer free
             let bpos: usize = 0;
             const hdr = std.fmt.bufPrint(
                 big_buf[bpos..],
@@ -2056,8 +2069,8 @@ pub struct PageHandler {
         }
 
         const fetch_cap = @max(@as(usize, 2097152), url.len + 4096);
-        let fetch_buf = session.allocator.alloc(u8, fetch_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-        defer session.allocator.free(fetch_buf);
+        let fetch_buf = unsafe { session.allocator.alloc(u8, fetch_cap) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
+        defer unsafe { session.allocator.free(fetch_buf); } // cross-module buffer free
 
         session.setActiveNetReqId(session.loader_id);
         session.redirect_live_emitted = false;
@@ -2071,7 +2084,7 @@ pub struct PageHandler {
                 let raw_cred_buf: [256]u8 = undefined;
                 if (raw_cred := std.fmt.bufPrint(&raw_cred_buf, "{s}:{s}", .{ session.fetch_state.authUsername(), session.fetch_state.authPassword() }) catch null) {
                     if (b64_cred := Base64.encodeAlloc(session.allocator, raw_cred) catch null) {
-                        defer session.allocator.free(b64_cred);
+                        defer unsafe { session.allocator.free(b64_cred); } // cross-module buffer free
                         const trimmed_eh = std.mem.trim(u8, prev_extra_headers, " \t\r\n");
                         if (trimmed_eh.len == 0 || std.mem.eql(u8, trimmed_eh, "{}")) {
                             if (hdr := std.fmt.bufPrint(&auth_hdr_buf, "Authorization: Basic {s}\r\n", .{b64_cred}) catch null) {
@@ -2105,7 +2118,7 @@ pub struct PageHandler {
                     if (!skip_first_request_will_be_sent) {
                         let esc_u_buf: [4096]u8 = undefined;
                         const esc_u = escapeJsonString(url, &esc_u_buf);
-                        if (rb := session.allocator.alloc(u8, 2048 + esc_u.len * 2) catch null) {
+                        if (rb := unsafe { session.allocator.alloc(u8, 2048 + esc_u.len * 2) } catch null) {
                             const req_p = std.fmt.bufPrint(
                                 rb,
                                 "{{\"requestId\":\"{s}\",\"loaderId\":\"{s}\",\"documentURL\":\"{s}\",\"request\":{{\"url\":\"{s}\",\"method\":\"GET\",\"headers\":{{}}}},\"timestamp\":0,\"wallTime\":0,\"initiator\":{{\"type\":\"other\"}},\"type\":\"Document\",\"frameId\":\"{s}\"}}",
@@ -2117,7 +2130,7 @@ pub struct PageHandler {
                             }
                         }
                     }
-                    if (fb := session.allocator.alloc(u8, 512 + net_err_text.len) catch null) {
+                    if (fb := unsafe { session.allocator.alloc(u8, 512 + net_err_text.len) } catch null) {
                         const fail_p = std.fmt.bufPrint(
                             fb,
                             "{{\"requestId\":\"{s}\",\"timestamp\":0,\"type\":\"Document\",\"errorText\":\"{s}\",\"canceled\":false}}",
@@ -2248,19 +2261,19 @@ pub struct PageHandler {
         let hist_req_ht: []const u8 = "";
         let hist_resp_ht: []const u8 = "";
         if (!std.ascii.eqlIgnoreCase(target_url, "about:blank")) {
-            let fetch_buf = session.allocator.alloc(u8, 524288) catch return CdpResponse.err(req_id, -32000, "Out of memory");
-            defer session.allocator.free(fetch_buf);
+            let fetch_buf = unsafe { session.allocator.alloc(u8, 524288) } catch return CdpResponse.err(req_id, -32000, "Out of memory");
+            defer unsafe { session.allocator.free(fetch_buf); } // cross-module buffer free
             const fetch_res = HttpLoader.fetchDocument(session, target_url, fetch_buf, 0) catch return CdpResponse.err(req_id, -32000, "History navigation fetch failed");
-            nav_html = session.allocator.dupe(u8, fetch_res.html) catch fetch_res.html;
-            final_url = session.allocator.dupe(u8, fetch_res.final_url) catch fetch_res.final_url;
+            nav_html = unsafe { session.allocator.dupe(u8, fetch_res.html) } catch fetch_res.html;
+            final_url = unsafe { session.allocator.dupe(u8, fetch_res.final_url) } catch fetch_res.final_url;
             hist_status = fetch_res.status_code;
-            hist_status_text = session.allocator.dupe(u8, fetch_res.status_text) catch "OK";
-            hist_raw_headers = session.allocator.dupe(u8, fetch_res.raw_headers) catch "";
-            hist_content_type = session.allocator.dupe(u8, fetch_res.content_type) catch "text/html";
+            hist_status_text = unsafe { session.allocator.dupe(u8, fetch_res.status_text) } catch "OK";
+            hist_raw_headers = unsafe { session.allocator.dupe(u8, fetch_res.raw_headers) } catch "";
+            hist_content_type = unsafe { session.allocator.dupe(u8, fetch_res.content_type) } catch "text/html";
             hist_raw_body_len = fetch_res.raw_body.len;
             hist_wire_total = fetch_res.wire_headers_len + fetch_res.wire_body_len;
-            hist_req_ht = session.allocator.dupe(u8, fetch_res.req_headers_text) catch "";
-            hist_resp_ht = session.allocator.dupe(u8, fetch_res.resp_headers_text) catch "";
+            hist_req_ht = unsafe { session.allocator.dupe(u8, fetch_res.req_headers_text) } catch "";
+            hist_resp_ht = unsafe { session.allocator.dupe(u8, fetch_res.resp_headers_text) } catch "";
         }
 
         session.skip_record_nav = true;
@@ -2358,8 +2371,8 @@ pub struct PageHandler {
             emitMainFrameLifecycleEvents(session, out_events, event_count);
         }
         if (session.runtime_enabled) {
-            if (polled_con_evts := session.allocator.alloc(CdpEvent, MAX_CDP_EVENTS) catch null) {
-                defer session.allocator.free(polled_con_evts);
+            if (polled_con_evts := unsafe { session.allocator.alloc(CdpEvent, MAX_CDP_EVENTS) } catch null) {
+                defer unsafe { session.allocator.free(polled_con_evts); } // cross-module buffer free
                 const polled_con_count = session.pollConsoleEvents(polled_con_evts);
                 let con_i: usize = 0;
                 while (con_i < polled_con_count && event_count.* < out_events.len) : (con_i += 1) {
@@ -2409,12 +2422,12 @@ fn setChildFrameDocumentContent(
 ): CdpResponse {
     let kf_idx_opt = findKnownChildFrameIndex(session, req_frame_id);
     if (kf_idx_opt == null) {
-        if (f_arr := session.allocator.alloc(FrameState, 48) catch null) {
-            defer session.allocator.free(f_arr);
-            if (url_st := session.allocator.alloc(u8, 48 * 512) catch null) {
-                defer session.allocator.free(url_st);
-                if (id_st := session.allocator.alloc(u8, 48 * 32) catch null) {
-                    defer session.allocator.free(id_st);
+        if (f_arr := unsafe { session.allocator.alloc(FrameState, 48) } catch null) {
+            defer unsafe { session.allocator.free(f_arr); } // cross-module buffer free
+            if (url_st := unsafe { session.allocator.alloc(u8, 48 * 512) } catch null) {
+                defer unsafe { session.allocator.free(url_st); } // cross-module buffer free
+                if (id_st := unsafe { session.allocator.alloc(u8, 48 * 32) } catch null) {
+                    defer unsafe { session.allocator.free(id_st); } // cross-module buffer free
                     const f_cnt = collectFrameStates(session, f_arr, url_st, id_st);
                     recordAttachedChildFrames(session, f_arr[0..f_cnt]);
                     kf_idx_opt = findKnownChildFrameIndex(session, req_frame_id);
@@ -2430,11 +2443,11 @@ fn setChildFrameDocumentContent(
     const cur_url = if (kf.url_len > 0) kf.url_buf[0..kf.url_len] else "about:blank";
 
     let unesc_buf: ([]u8)? = null;
-    defer if (unesc_buf != null) session.allocator.free(unesc_buf.?);
+    defer if (unesc_buf != null) { unsafe { session.allocator.free(unesc_buf.?); } } // cross-module/optional buffer free
     let html: []const u8 = "";
     const raw_html_opt = extractJsonString(req.params_raw, "html");
     if (raw_html_opt != null && raw_html_opt.?.len > 0) {
-        unesc_buf = session.allocator.alloc(u8, raw_html_opt.?.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+        unesc_buf = unsafe { session.allocator.alloc(u8, raw_html_opt.?.len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
         html = unescapeJsonString(raw_html_opt.?, unesc_buf.?);
     }
 
@@ -2558,12 +2571,12 @@ fn navigateChildFrame(
 ): CdpResponse {
     let kf_idx_opt = findKnownChildFrameIndex(session, req_frame_id);
     if (kf_idx_opt == null) {
-        if (f_arr := session.allocator.alloc(FrameState, 48) catch null) {
-            defer session.allocator.free(f_arr);
-            if (url_st := session.allocator.alloc(u8, 48 * 512) catch null) {
-                defer session.allocator.free(url_st);
-                if (id_st := session.allocator.alloc(u8, 48 * 32) catch null) {
-                    defer session.allocator.free(id_st);
+        if (f_arr := unsafe { session.allocator.alloc(FrameState, 48) } catch null) {
+            defer unsafe { session.allocator.free(f_arr); } // cross-module buffer free
+            if (url_st := unsafe { session.allocator.alloc(u8, 48 * 512) } catch null) {
+                defer unsafe { session.allocator.free(url_st); } // cross-module buffer free
+                if (id_st := unsafe { session.allocator.alloc(u8, 48 * 32) } catch null) {
+                    defer unsafe { session.allocator.free(id_st); } // cross-module buffer free
                     const f_cnt = collectFrameStates(session, f_arr, url_st, id_st);
                     recordAttachedChildFrames(session, f_arr[0..f_cnt]);
                     kf_idx_opt = findKnownChildFrameIndex(session, req_frame_id);
@@ -2577,12 +2590,12 @@ fn navigateChildFrame(
     const kf_idx = kf_idx_opt.?;
 
     let unesc_nav_buf: ([]u8)? = null;
-    defer if (unesc_nav_buf != null) session.allocator.free(unesc_nav_buf.?);
+    defer if (unesc_nav_buf != null) { unsafe { session.allocator.free(unesc_nav_buf.?); } } // cross-module/optional buffer free
     let nav_url: []const u8 = "about:blank";
     const raw_child_u_opt = extractJsonString(req.params_raw, "url");
     if (raw_child_u_opt != null) {
         if (raw_child_u_opt.?.len > 0) {
-            unesc_nav_buf = session.allocator.alloc(u8, raw_child_u_opt.?.len) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            unesc_nav_buf = unsafe { session.allocator.alloc(u8, raw_child_u_opt.?.len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_url = unescapeJsonString(raw_child_u_opt.?, unesc_nav_buf.?);
         } else {
             nav_url = "";
@@ -2599,8 +2612,9 @@ fn navigateChildFrame(
         std.mem.startsWith(u8, nav_url, "about:blank#");
 
     const fetch_cap = @max(@as(usize, 2097152), nav_url.len + 4096);
-    let fetch_buf = session.allocator.alloc(u8, fetch_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
-    defer session.allocator.free(fetch_buf);
+    let fetch_buf_own = OwnedBytes.init(session.allocator);
+    fetch_buf_own.reserve(fetch_cap) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+    let fetch_buf = fetch_buf_own.buf[0..fetch_cap];
 
     let final_url: []const u8 = nav_url;
     let nav_html: []const u8 = "";
@@ -2617,9 +2631,9 @@ fn navigateChildFrame(
     let raw_body_len: usize = 0;
 
     let synth_buf: ([]u8)? = null;
-    defer if (synth_buf != null) session.allocator.free(synth_buf.?);
+    defer if (synth_buf != null) { unsafe { session.allocator.free(synth_buf.?); } } // cross-module/optional buffer free
     let alloc_b64: ([]u8)? = null;
-    defer if (alloc_b64 != null) session.allocator.free(alloc_b64.?);
+    defer if (alloc_b64 != null) { unsafe { session.allocator.free(alloc_b64.?); } } // cross-module/optional buffer free
     let b64_str: []const u8 = "";
 
     if (!is_about_blank) {
@@ -2727,17 +2741,17 @@ fn navigateChildFrame(
             }
             recordResponseBodyForSession(session, child_loader_id, b64_str, true);
             const needed = b64_str.len + 4096;
-            synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
         } else if (kind == DocumentKind.text) {
             recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
             const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
-            synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
         } else if (kind == DocumentKind.json) {
             recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
             const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
-            synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
+            synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
         } else {
             recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
@@ -3142,7 +3156,7 @@ fn fetchDocumentWithOptionalPost(
                 if (!has_cookie_hdr) {
                     const cookie_hdr = session.getActiveCookieJar().cookieHeaderForUrl(target_url, null, session.allocator);
                     if (cookie_hdr != null) {
-                        defer session.allocator.free(cookie_hdr.?);
+                        defer unsafe { session.allocator.free(cookie_hdr.?); } // cross-module buffer free
                         if (cookie_hdr.?.len > 0) {
                             let cookie_esc_buf: [2048]u8 = [0; 2048];
                             const esc_cookie = escapeJsonString(cookie_hdr.?, &cookie_esc_buf);
@@ -3203,7 +3217,7 @@ pub fn performPendingNavigation(
     let post_ctype_buf: [512]u8 = [0; 512];
     let post_ctype_len: usize = 0;
     let post_body_alloc: ([]u8)? = null;
-    defer if (post_body_alloc != null) session.allocator.free(post_body_alloc.?);
+    defer if (post_body_alloc != null) { unsafe { session.allocator.free(post_body_alloc.?); } } // cross-module/optional buffer free
 
     const post_flag_val = session.ctx.eval(
         "globalThis.__capsurf_pending_navigation_post && globalThis.__capsurf_pending_navigation_post.url ? 1 : 0",
@@ -3254,7 +3268,7 @@ pub fn performPendingNavigation(
                 if (u8_ptr != null) {
                     if (u8_len > 0) {
                         const raw_slice = unsafe { u8_ptr.?[0..u8_len] };
-                        post_body_alloc = session.allocator.dupe(u8, raw_slice) catch null;
+                        post_body_alloc = unsafe { session.allocator.dupe(u8, raw_slice) } catch null;
                     }
                     got_u8 = true;
                 } else {
@@ -3265,7 +3279,7 @@ pub fn performPendingNavigation(
             if (!got_u8) {
                 const pb_raw = session.ctx.toCString(pb_val);
                 if (pb_raw.len > 0) {
-                    post_body_alloc = session.allocator.dupe(u8, pb_raw) catch null;
+                    post_body_alloc = unsafe { session.allocator.dupe(u8, pb_raw) } catch null;
                 }
             }
         }
@@ -3346,8 +3360,9 @@ pub fn performPendingNavigation(
         return false;
     }
 
-    let fetch_buf = session.allocator.alloc(u8, 65536) catch return false;
-    defer session.allocator.free(fetch_buf);
+    let fetch_buf_own = OwnedBytes.init(session.allocator);
+    fetch_buf_own.reserve(65536) catch return false;
+    let fetch_buf = fetch_buf_own.buf[0..65536];
 
     const post_method: []const u8 = if (has_post && post_method_len > 0) post_method_buf[0..post_method_len] else "POST";
     const post_ctype: []const u8 = if (has_post && post_ctype_len > 0) post_ctype_buf[0..post_ctype_len] else "";
@@ -3419,9 +3434,9 @@ pub fn performPendingNavigation(
     const doc_req_id = session.loader_id;
 
     let synth_buf: ([]u8)? = null;
-    defer if (synth_buf != null) session.allocator.free(synth_buf.?);
+    defer if (synth_buf != null) { unsafe { session.allocator.free(synth_buf.?); } } // cross-module/optional buffer free
     let alloc_b64: ([]u8)? = null;
-    defer if (alloc_b64 != null) session.allocator.free(alloc_b64.?);
+    defer if (alloc_b64 != null) { unsafe { session.allocator.free(alloc_b64.?); } } // cross-module/optional buffer free
     let b64_str: []const u8 = fetch_res.raw_body;
     let nav_html: []const u8 = fetch_res.html;
 
@@ -3433,17 +3448,17 @@ pub fn performPendingNavigation(
         }
         recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
@@ -3477,11 +3492,11 @@ pub fn performPendingNavigation(
         }
         let pd_kv_buf: [8192]u8 = [0; 8192];
         let pd_kv_dyn: ([]u8)? = null;
-        defer if (pd_kv_dyn != null) session.allocator.free(pd_kv_dyn.?);
+        defer if (pd_kv_dyn != null) { unsafe { session.allocator.free(pd_kv_dyn.?); } } // cross-module/optional buffer free
         let pd_kv: []const u8 = "";
         if (has_post && post_body.len > 0) {
             const pd_b64 = Base64.encodeAlloc(session.allocator, post_body) catch "";
-            defer if (pd_b64.len > 0) session.allocator.free(pd_b64);
+            defer if (pd_b64.len > 0) { unsafe { session.allocator.free(pd_b64); } } // cross-module/optional buffer free
             let pd_esc_buf: [2048]u8 = [0; 2048];
             const pd_esc = escapeJsonString(post_body, &pd_esc_buf);
             pd_kv = std.fmt.bufPrint(&pd_kv_buf, ",\"hasPostData\":true,\"postData\":\"{s}\",\"postDataEntries\":[{{\"bytes\":\"{s}\"}}]", .{ pd_esc, pd_b64 }) catch blk: {
@@ -3634,8 +3649,9 @@ pub fn navigatePendingPopupUrl(
         event_count.* += 1;
     }
 
-    let fetch_buf = session.allocator.alloc(u8, 2097152) catch return;
-    defer session.allocator.free(fetch_buf);
+    let fetch_buf_own = OwnedBytes.init(session.allocator);
+    fetch_buf_own.reserve(2097152) catch return;
+    let fetch_buf = fetch_buf_own.buf[0..2097152];
     const fetch_res = HttpLoader.fetchDocument(session, nav_url, fetch_buf, 0) catch {
         if (session.network_enabled && event_count.* < out_events.len) {
             const fail_json = std.fmt.allocPrint(
@@ -3780,7 +3796,7 @@ pub fn buildAsyncNavHttpRequest(
     let cookie_line: []const u8 = "";
     const cookie_hdr = session.getActiveCookieJar().cookieHeaderForUrl(url, null, session.allocator);
     if (cookie_hdr != null) {
-        defer session.allocator.free(cookie_hdr.?);
+        defer unsafe { session.allocator.free(cookie_hdr.?); } // cross-module buffer free
         if (cookie_hdr.?.len > 0) {
             cookie_line = std.fmt.bufPrint(&cookie_line_buf, "Cookie: {s}\r\n", .{cookie_hdr.?}) catch "";
         }
@@ -3951,9 +3967,9 @@ pub fn completePendingNavigationFromResult(
     const doc_req_id = session.loader_id;
 
     let synth_buf: ([]u8)? = null;
-    defer if (synth_buf != null) session.allocator.free(synth_buf.?);
+    defer if (synth_buf != null) { unsafe { session.allocator.free(synth_buf.?); } } // cross-module/optional buffer free
     let alloc_b64: ([]u8)? = null;
-    defer if (alloc_b64 != null) session.allocator.free(alloc_b64.?);
+    defer if (alloc_b64 != null) { unsafe { session.allocator.free(alloc_b64.?); } } // cross-module/optional buffer free
     let b64_str: []const u8 = fetch_res.raw_body;
     let nav_html: []const u8 = fetch_res.html;
 
@@ -3965,17 +3981,17 @@ pub fn completePendingNavigationFromResult(
         }
         recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
-        synth_buf = session.allocator.alloc(u8, needed) catch return false;
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return false;
         nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else {
         recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
@@ -4097,7 +4113,7 @@ pub fn completePageNavigationFromResult(
         while (sc_line := sc_it.next()) {
             if (sc_line.len >= 11 && std.ascii.eqlIgnoreCase(sc_line[0..11], "Set-Cookie:")) {
                 const sc_val = std.mem.trim(u8, sc_line[11..], " \t");
-                const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
+                const sc_dupe = unsafe { session.allocator.dupe(u8, sc_val) } catch "";
                 if (sc_dupe.len > 0) {
                     * = session.getActiveCookieJar().setFromHeader(fetch_res.final_url, sc_dupe, null);
                 }
@@ -4142,9 +4158,9 @@ pub fn completePageNavigationFromResult(
     }
 
     let synth_buf: ([]u8)? = null;
-    defer if (synth_buf != null) session.allocator.free(synth_buf.?);
+    defer if (synth_buf != null) { unsafe { session.allocator.free(synth_buf.?); } } // cross-module/optional buffer free
     let alloc_b64: ([]u8)? = null;
-    defer if (alloc_b64 != null) session.allocator.free(alloc_b64.?);
+    defer if (alloc_b64 != null) { unsafe { session.allocator.free(alloc_b64.?); } } // cross-module/optional buffer free
     let eff_status: u32 = fetch_res.status_code;
     let eff_status_text: []const u8 = fetch_res.status_text;
     let eff_raw_headers: []const u8 = fetch_res.raw_headers;
@@ -4177,17 +4193,17 @@ pub fn completePageNavigationFromResult(
         }
         recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
-        synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = imageDocumentHtml(eff_html, b64_str, eff_content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
         recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
         const needed = eff_html.len * 6 + fetch_res.final_url.len * 6 + 1024;
-        synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = textDocumentHtml(eff_html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
         recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
         const needed = eff_html.len * 16 + fetch_res.final_url.len * 6 + 16384;
-        synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
+        synth_buf = unsafe { session.allocator.alloc(u8, needed) } catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = jsonViewerHtml(eff_html, fetch_res.final_url, synth_buf.?);
     } else {
         recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
@@ -4382,12 +4398,12 @@ pub fn completePageNavigationFromResult(
     }
     emitMainAndIsolatedExecutionContexts(session, fetch_res.final_url, out_events, event_count);
 
-    const nav_frames = session.allocator.alloc(FrameState, 48) catch null;
-    const nav_urls = session.allocator.alloc(u8, 48 * 512) catch null;
-    const nav_ids = session.allocator.alloc(u8, 48 * 32) catch null;
-    defer if (nav_frames != null) session.allocator.free(nav_frames.?);
-    defer if (nav_urls != null) session.allocator.free(nav_urls.?);
-    defer if (nav_ids != null) session.allocator.free(nav_ids.?);
+    const nav_frames = unsafe { session.allocator.alloc(FrameState, 48) } catch null;
+    const nav_urls = unsafe { session.allocator.alloc(u8, 48 * 512) } catch null;
+    const nav_ids = unsafe { session.allocator.alloc(u8, 48 * 32) } catch null;
+    defer if (nav_frames != null) { unsafe { session.allocator.free(nav_frames.?); } } // cross-module/optional buffer free
+    defer if (nav_urls != null) { unsafe { session.allocator.free(nav_urls.?); } } // cross-module/optional buffer free
+    defer if (nav_ids != null) { unsafe { session.allocator.free(nav_ids.?); } } // cross-module/optional buffer free
     if (nav_frames != null && nav_urls != null && nav_ids != null) {
         const nav_slice = nav_frames.?;
         const nav_frame_count = collectFrameStates(session, nav_slice, nav_urls.?, nav_ids.?);

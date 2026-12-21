@@ -13,6 +13,7 @@ import {
 import {
     ParkableImageManager,
 } from "../render/parkable_image.cp";
+import { OwnedBytes } from "cap:col";
 
 pub struct BrowserProfileRuntime {
     http_cache: HttpCache,
@@ -59,45 +60,27 @@ pub struct BrowserProfileRuntime {
         const cookies = _.profile_store.getMatchingCookies(allocator, host, path, is_https, now_ms)?;
         defer freeCookies(allocator, cookies);
 
+        let out = OwnedBytes.init(allocator);
         if (cookies.len == 0) {
-            return allocator.alloc(u8, 0);
+            return out.toOwnedSlice();
         }
 
-        const prefix = "Cookie: ";
-        let total_len: usize = prefix.len;
+        out.appendSlice("Cookie: ")?;
         let i: usize = 0;
         while (i < cookies.len) : (i += 1) {
             if (i > 0) {
-                total_len += 2; // "; "
-            }
-            total_len += cookies[i].name.len + 1 + cookies[i].value.len;
-        }
-
-        let out = allocator.alloc(u8, total_len)?;
-        let pos: usize = 0;
-        @memcpy(out[pos .. pos + prefix.len], prefix);
-        pos += prefix.len;
-
-        i = 0;
-        while (i < cookies.len) : (i += 1) {
-            if (i > 0) {
-                out[pos] = ';';
-                out[pos + 1] = ' ';
-                pos += 2;
+                out.appendSlice("; ")?;
             }
             const c = cookies[i];
             if (c.name.len > 0) {
-                @memcpy(out[pos .. pos + c.name.len], c.name);
-                pos += c.name.len;
+                out.appendSlice(c.name)?;
             }
-            out[pos] = '=';
-            pos += 1;
+            out.appendByte('=')?;
             if (c.value.len > 0) {
-                @memcpy(out[pos .. pos + c.value.len], c.value);
-                pos += c.value.len;
+                out.appendSlice(c.value)?;
             }
         }
-        return out;
+        return out.toOwnedSlice();
     }
 
     /// Looks up a URL in the HTTP cache at `now_ms`.

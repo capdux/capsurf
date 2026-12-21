@@ -2,6 +2,7 @@
 // Pure CP native implementation of CSSOM shorthand tables, CSS token splitting,
 // contain-intrinsic-size parsing, and CSS url() call normalization.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSContext,
     JSValue,
@@ -40,7 +41,8 @@ fn trimAscii(s: []const u8): []const u8 {
 }
 
 fn toLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let buf = alloc.alloc(u8, s.len) catch return s;
+    // Allocated from caller-owned per-call ArenaAllocator.
+    let buf = unsafe { alloc.alloc(u8, s.len) } catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         buf[i] = std.ascii.toLower(s[i]);
@@ -63,7 +65,8 @@ fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    return alloc.dupe(u8, s) catch null;
+    // Allocated from caller-owned per-call ArenaAllocator.
+    return unsafe { alloc.dupe(u8, s) } catch null;
 }
 
 // ============================================================================
@@ -71,18 +74,20 @@ fn jsValToAllocSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
 // ============================================================================
 
 pub fn splitCssTokensCp(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let out: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    // Uses caller-owned per-call ArenaAllocator; ManagedVec returned via toOwnedSlice.
+    let out = ManagedVec<[]const u8>.init(alloc);
+    let cur = OwnedBytes.init(alloc);
+    defer cur.deinit();
     let depth: usize = 0;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         const ch = s[i];
         if (quote != 0) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < s.len) {
                 i += 1;
-                cur.append(alloc, s[i]) catch {};
+                cur.appendByte(s[i]) catch {};
                 continue;
             }
             if (ch == quote) quote = 0;
@@ -90,13 +95,13 @@ pub fn splitCssTokensCp(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (ch == '"' || ch == '\'') {
             quote = ch;
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             continue;
         }
         if (ch == '\\' && i + 1 < s.len) {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
             i += 1;
-            cur.append(alloc, s[i]) catch {};
+            cur.appendByte(s[i]) catch {};
             continue;
         }
         if (ch == '(') {
@@ -106,19 +111,19 @@ pub fn splitCssTokensCp(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
         if (depth == 0 && isCssWs(ch)) {
             if (cur.items.len > 0) {
-                const tok = alloc.dupe(u8, cur.items) catch "";
-                out.append(alloc, tok) catch {};
+                const tok = unsafe { alloc.dupe(u8, cur.items) } catch "";
+                out.push(tok) catch {};
                 cur.clearRetainingCapacity();
             }
         } else {
-            cur.append(alloc, ch) catch {};
+            cur.appendByte(ch) catch {};
         }
     }
     if (cur.items.len > 0) {
-        const tok = alloc.dupe(u8, cur.items) catch "";
-        out.append(alloc, tok) catch {};
+        const tok = unsafe { alloc.dupe(u8, cur.items) } catch "";
+        out.push(tok) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch [];
 }
 
 @c fn qjs_splitCssTokens(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -683,7 +688,8 @@ fn lessThanUrlMod(_: void, a: UrlMod, b: UrlMod): bool {
 
 fn normalizeUrlModifiersStrCp(alloc: std.mem.Allocator, restRaw: []const u8): []const u8 {
     if (restRaw.len == 0) return "";
-    let mods: std.ArrayListUnmanaged(UrlMod) = .empty;
+    let mods = ManagedVec<UrlMod>.init(alloc);
+    defer mods.deinit();
     let i: usize = 0;
     const n = restRaw.len;
     while (i < n) {
@@ -739,17 +745,17 @@ fn normalizeUrlModifiersStrCp(alloc: std.mem.Allocator, restRaw: []const u8): []
             // Unknown <url-modifier>s are silently ignored and dropped from serialization.
             continue;
         }
-        mods.append(alloc, UrlMod{ order: order, idx: mods.items.len, tok: final_tok }) catch {};
+        mods.push(UrlMod{ order: order, idx: mods.items.len, tok: final_tok }) catch {};
     }
     if (mods.items.len == 0) return "";
     std.mem.sort(UrlMod, mods.items, {}, lessThanUrlMod);
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let mi: usize = 0;
     while (mi < mods.items.len) : (mi += 1) {
-        if (mi > 0) out.append(alloc, ' ') catch {};
-        out.appendSlice(alloc, mods.items[mi].tok) catch {};
+        if (mi > 0) out.appendByte(' ') catch {};
+        out.appendSlice(mods.items[mi].tok) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn containsUrlCallIgnoreCase(s: []const u8): bool {
@@ -775,16 +781,16 @@ fn normalizeCssUrlCallsCp(
     transform_fn: JSValue,
 ): []const u8 {
     if (!containsUrlCallIgnoreCase(str)) return str;
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     const n = str.len;
     let outerQ: u8 = 0;
     while (i < n) {
         const ch = str[i];
         if (outerQ != 0) {
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             if (ch == '\\' && i + 1 < n) {
-                out.append(alloc, str[i + 1]) catch {};
+                out.appendByte(str[i + 1]) catch {};
                 i += 2;
                 continue;
             }
@@ -794,7 +800,7 @@ fn normalizeCssUrlCallsCp(
         }
         if (ch == '"' || ch == '\'') {
             outerQ = ch;
-            out.append(alloc, ch) catch {};
+            out.appendByte(ch) catch {};
             i += 1;
             continue;
         }
@@ -943,22 +949,23 @@ fn normalizeCssUrlCallsCp(
                     }
                 }
                 const normRest = if (restRaw.len > 0) normalizeUrlModifiersStrCp(alloc, restRaw) else "";
-                out.appendSlice(alloc, "url(\"") catch {};
-                out.appendSlice(alloc, finalUrl) catch {};
-                out.append(alloc, '"') catch {};
+                out.appendSlice("url(\"") catch {};
+                out.appendSlice(finalUrl) catch {};
+                out.appendByte('"') catch {};
                 if (normRest.len > 0) {
-                    out.append(alloc, ' ') catch {};
-                    out.appendSlice(alloc, normRest) catch {};
+                    out.appendByte(' ') catch {};
+                    out.appendSlice(normRest) catch {};
                 }
-                out.append(alloc, ')') catch {};
+                out.appendByte(')') catch {};
                 i = j;
                 continue;
             }
         }
-        out.append(alloc, ch) catch {};
+        out.appendByte(ch) catch {};
         i += 1;
     }
-    return out.items;
+    const owned = out.toOwnedSlice() catch return str;
+    return owned;
 }
 
 @c fn qjs_normalizeCssUrlCalls(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -4,6 +4,7 @@
 // and AnimationFrame scheduler (requestAnimationFrame, cancelAnimationFrame,
 // __capsurf_pump_raf, __capsurf_has_pending_raf, __capsurf_set_raf_driver).
 
+import { ManagedVec, ManagedAutoMap } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -84,7 +85,7 @@ struct TimerTask {
     id: i32,
     order: u64,
     cb: JSValue,
-    args: std.ArrayListUnmanaged(JSValue),
+    args: ManagedVec<JSValue>,
     delay: f64,
     due: f64,
     is_interval: bool,
@@ -102,16 +103,16 @@ struct RafEntry {
 struct TimerRafState {
     timer_id_counter: i32,
     timer_order_counter: u64,
-    active_timers: std.AutoHashMapUnmanaged(i32, u8),
-    active_intervals: std.AutoHashMapUnmanaged(i32, u8),
-    task_queue: std.ArrayListUnmanaged(TimerTask),
-    message_task_queue: std.ArrayListUnmanaged(JSValue),
+    active_timers: ManagedAutoMap<i32, u8>,
+    active_intervals: ManagedAutoMap<i32, u8>,
+    task_queue: ManagedVec<TimerTask>,
+    message_task_queue: ManagedVec<JSValue>,
     is_draining_tasks: bool,
     is_executing_task: bool,
     microtask_drain_budget: i32,
     message_turn_counter: u32,
-    raf_queue: std.ArrayListUnmanaged(*RafEntry!),
-    raf_entries: std.AutoHashMapUnmanaged(i32, *RafEntry!),
+    raf_queue: ManagedVec<*RafEntry!>,
+    raf_entries: ManagedAutoMap<i32, *RafEntry!>,
     raf_next_id: i32,
     raf_fallback_timer_id: i32,
     raf_driver_active: bool,
@@ -127,26 +128,25 @@ fn nowMs(): f64 {
 }
 
 fn freeTimerTaskRT(rt: *JSRuntime, task: *TimerTask) {
-    const alloc = std.heap.c_allocator;
     JS_FreeValueRT(rt, task.cb);
     for (arg of task.args.items) {
         JS_FreeValueRT(rt, arg);
     }
-    task.args.deinit(alloc);
+    task.args.deinit();
 }
 
 fn freeTimerTask(ctx: *JSContext, task: *TimerTask) {
-    const alloc = std.heap.c_allocator;
     JS_FreeValue(ctx, task.cb);
     for (arg of task.args.items) {
         JS_FreeValue(ctx, arg);
     }
-    task.args.deinit(alloc);
+    task.args.deinit();
 }
 
 fn freeRafEntryRT(rt: *JSRuntime, entry: *RafEntry!) {
     JS_FreeValueRT(rt, entry.cb);
-    std.heap.c_allocator.destroy(entry);
+    // RafEntry allocated via c_allocator for stable pointer identity across queues/maps.
+    unsafe { std.heap.c_allocator.destroy(entry); }
 }
 
 @c fn qjs_timers_raf_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -157,22 +157,23 @@ fn freeRafEntryRT(rt: *JSRuntime, entry: *RafEntry!) {
         while (ti < state.task_queue.items.len) : (ti += 1) {
             freeTimerTaskRT(rt, &state.task_queue.items[ti]);
         }
-        state.task_queue.deinit(alloc);
+        state.task_queue.deinit();
         for (mt of state.message_task_queue.items) {
             JS_FreeValueRT(rt, mt);
         }
-        state.message_task_queue.deinit(alloc);
-        state.active_timers.deinit(alloc);
-        state.active_intervals.deinit(alloc);
+        state.message_task_queue.deinit();
+        state.active_timers.deinit();
+        state.active_intervals.deinit();
 
         for (ent of state.raf_queue.items) {
             freeRafEntryRT(rt, ent);
         }
-        state.raf_queue.deinit(alloc);
-        state.raf_entries.deinit(alloc);
+        state.raf_queue.deinit();
+        state.raf_entries.deinit();
         JS_FreeValueRT(rt, state.raf_fallback_fn);
         JS_FreeValueRT(rt, state.raf_wait_fn);
-        alloc.destroy(state);
+        // QuickJS opaque state freed by GC finalizer.
+        unsafe { alloc.destroy(state); }
     }
 }
 
@@ -363,14 +364,14 @@ fn insertTimerTask(state: *TimerRafState, item: TimerTask) {
             low = mid + 1;
         }
     }
-    state.task_queue.insert(std.heap.c_allocator, low, item) catch {};
+    state.task_queue.insert(low, item) catch {};
 }
 
 fn pruneInactiveFrontTimers(ctx: *JSContext, state: *TimerRafState) {
     while (state.task_queue.items.len > 0) {
         const front_id = state.task_queue.items[0].id;
         if (state.active_timers.contains(front_id)) break;
-        let removed = state.task_queue.orderedRemove(0);
+        let removed = state.task_queue.orderedRemove(0).?;
         freeTimerTask(ctx, &removed);
     }
 }
@@ -459,7 +460,7 @@ fn drainOneTask(ctx: *JSContext) {
             if ((turn & 3) != 3) run_msg = true;
         }
         if (run_msg) {
-            const msg_task = state.message_task_queue.orderedRemove(0);
+            const msg_task = state.message_task_queue.orderedRemove(0).?;
             defer JS_FreeValue(ctx, msg_task);
             state.is_executing_task = true;
             let dummy: [1]JSValue = [jsUndefined()];
@@ -478,7 +479,7 @@ fn drainOneTask(ctx: *JSContext) {
     if (state.task_queue.items.len == 0) return;
     if (state.task_queue.items[0].due > now) return;
 
-    let item = state.task_queue.orderedRemove(0);
+    let item = state.task_queue.orderedRemove(0).?;
     if (!item.is_interval) {
         * = state.active_timers.remove(item.id);
     }
@@ -543,7 +544,7 @@ fn withWorkerPump(ctx: *JSContext, global: JSValue, page_delay: i32): i32 {
                 if ((turn & 3) != 3) run_msg = true;
             }
             if (run_msg) {
-                const msg_task = state.message_task_queue.orderedRemove(0);
+                const msg_task = state.message_task_queue.orderedRemove(0).?;
                 defer JS_FreeValue(ctx, msg_task);
                 pumped += 1;
                 let dummy: [1]JSValue = [jsUndefined()];
@@ -569,7 +570,7 @@ fn withWorkerPump(ctx: *JSContext, global: JSValue, page_delay: i32): i32 {
             return jsInt(withWorkerPump(ctx, global, rem_i));
         }
 
-        let item = state.task_queue.orderedRemove(0);
+        let item = state.task_queue.orderedRemove(0).?;
         if (!item.is_interval) {
             * = state.active_timers.remove(item.id);
         }
@@ -627,7 +628,7 @@ fn withWorkerPump(ctx: *JSContext, global: JSValue, page_delay: i32): i32 {
     const fn_val = unsafe { argv[0] };
     if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
     const state = getState(ctx) ?? return jsUndefined();
-    state.message_task_queue.append(std.heap.c_allocator, JS_DupValue(ctx, fn_val)) catch return jsException();
+    state.message_task_queue.push(JS_DupValue(ctx, fn_val)) catch return jsException();
     scheduleTaskDrain(ctx, state, false);
     return jsUndefined();
 }
@@ -677,12 +678,12 @@ fn scheduleTimerCommon(
     const delay = if (cur_nesting > 5 && raw_delay < 4.0) 4.0 else raw_delay;
     const due = nowMs() + delay;
 
-    let args_list: std.ArrayListUnmanaged(JSValue) = .empty;
+    let args_list = ManagedVec<JSValue>.init(std.heap.c_allocator);
     if (argc > 2) {
         let i: i32 = 2;
         while (i < argc) : (i += 1) {
             const a = unsafe { argv[@as(usize, @intCast(i))] };
-            args_list.append(std.heap.c_allocator, JS_DupValue(ctx, a)) catch {};
+            args_list.push(JS_DupValue(ctx, a)) catch {};
         }
     }
 
@@ -704,9 +705,9 @@ fn scheduleTimerCommon(
         is_iso: is_iso,
     };
 
-    state.active_timers.put(std.heap.c_allocator, id, 1) catch {};
+    state.active_timers.put(id, 1) catch {};
     if (is_interval && !getGlobalBoolProp(ctx, global, "__capsurf_in_internal_interval")) {
-        state.active_intervals.put(std.heap.c_allocator, id, 1) catch {};
+        state.active_intervals.put(id, 1) catch {};
     }
     insertTimerTask(state, task);
     scheduleTaskDrain(ctx, state, false);
@@ -844,14 +845,14 @@ fn scheduleInternalRafTimer(ctx: *JSContext, state: *TimerRafState, fn_val: JSVa
         id: id,
         order: order,
         cb: JS_DupValue(ctx, fn_val),
-        args: .empty,
+        args: ManagedVec<JSValue>.init(std.heap.c_allocator),
         delay: delay_ms,
         due: nowMs() + delay_ms,
         is_interval: false,
         nesting_level: 0,
         is_iso: false,
     };
-    state.active_timers.put(std.heap.c_allocator, id, 1) catch {};
+    state.active_timers.put(id, 1) catch {};
     insertTimerTask(state, task);
     scheduleTaskDrain(ctx, state, false);
     return id;
@@ -881,10 +882,10 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     }
 
     const alloc = std.heap.c_allocator;
-    let batch: std.ArrayListUnmanaged(*RafEntry!) = .empty;
-    defer batch.deinit(alloc);
+    let batch = ManagedVec<*RafEntry!>.init(alloc);
+    defer batch.deinit();
     for (ent of state.raf_queue.items) {
-        batch.append(alloc, ent) catch {};
+        batch.push(ent) catch {};
     }
     state.raf_queue.clearRetainingCapacity();
 
@@ -1068,15 +1069,16 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     defer JS_FreeValue(ctx, global);
     const is_iso = getGlobalBoolProp(ctx, global, "__capsurf_in_isolated");
 
-    let entry = std.heap.c_allocator.create(RafEntry) catch return jsException();
+    // RafEntry allocated via c_allocator for stable pointer identity across queues/maps.
+    let entry = unsafe { std.heap.c_allocator.create(RafEntry) } catch return jsException();
     entry.* = RafEntry{
         id: id,
         cb: JS_DupValue(ctx, cb),
         cancelled: false,
         is_iso: is_iso,
     };
-    state.raf_entries.put(std.heap.c_allocator, id, entry) catch {};
-    state.raf_queue.append(std.heap.c_allocator, entry) catch {};
+    state.raf_entries.put(id, entry) catch {};
+    state.raf_queue.push(entry) catch {};
     scheduleRafFallbackTimer(ctx, state);
     return jsInt(id);
 }
@@ -1178,23 +1180,25 @@ pub fn registerTimersAndRaf(ctx: *JSContext, global: JSValue) {
     if (getState(ctx) == null) {
         const holder = JS_NewObjectClass(ctx, g_timers_raf_state_class_id);
         if (!jsIsException(holder)) {
-            let state = std.heap.c_allocator.create(TimerRafState) catch {
+            // QuickJS opaque state owned by JS holder object and freed by qjs_timers_raf_state_finalizer.
+            let state = unsafe { std.heap.c_allocator.create(TimerRafState) } catch {
                 JS_FreeValue(ctx, holder);
                 return;
             };
+            const alloc = std.heap.c_allocator;
             state.* = TimerRafState{
                 timer_id_counter: FIRST_PAGE_TIMER_ID,
                 timer_order_counter: 0,
-                active_timers: .empty,
-                active_intervals: .empty,
-                task_queue: .empty,
-                message_task_queue: .empty,
+                active_timers: ManagedAutoMap<i32, u8>.init(alloc),
+                active_intervals: ManagedAutoMap<i32, u8>.init(alloc),
+                task_queue: ManagedVec<TimerTask>.init(alloc),
+                message_task_queue: ManagedVec<JSValue>.init(alloc),
                 is_draining_tasks: false,
                 is_executing_task: false,
                 microtask_drain_budget: 0,
                 message_turn_counter: 0,
-                raf_queue: .empty,
-                raf_entries: .empty,
+                raf_queue: ManagedVec<*RafEntry!>.init(alloc),
+                raf_entries: ManagedAutoMap<i32, *RafEntry!>.init(alloc),
                 raf_next_id: 1,
                 raf_fallback_timer_id: 0,
                 raf_driver_active: false,

@@ -2,6 +2,8 @@
 // Pure CP implementation of _applyUsedValuesToComputedMapImpl (Mid: lines 6399..7249).
 // Sunk from src/js/shim/window.js.
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     JSContext,
     JSValue,
@@ -91,7 +93,7 @@ fn wmToLowerAscii(c: u8): u8 {
 }
 
 fn wmToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out = alloc.alloc(u8, s.len) catch return s;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return s;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = wmToLowerAscii(s[i]);
@@ -133,40 +135,40 @@ fn wmContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
 }
 
 fn wmDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
-    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    const buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return "";
     unsafe { @memcpy(buf[0..s.len], s); }
     return buf;
 }
 
 fn wmJoin(alloc: std.mem.Allocator, parts: []const []const u8, sep: []const u8): []const u8 {
     if (parts.len == 0) return "";
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < parts.len) : (i += 1) {
-        if (i > 0) out.appendSlice(alloc, sep) catch return "";
-        out.appendSlice(alloc, parts[i]) catch return "";
+        if (i > 0) out.appendSlice(sep) catch return "";
+        out.appendSlice(parts[i]) catch return "";
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 const wm_empty_slices: [0][]const u8 = [];
 
 fn wmSplitWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         while (i < s.len && wmIsWs(s[i])) : (i += 1) {}
         if (i >= s.len) break;
         const start = i;
         while (i < s.len && !wmIsWs(s[i])) : (i += 1) {}
-        list.append(alloc, s[start..i]) catch return wm_empty_slices[0..0];
+        list.push(s[start..i]) catch return wm_empty_slices[0..0];
     }
-    const out_slice = list.toOwnedSlice(alloc) catch return wm_empty_slices[0..0];
+    const out_slice = list.toOwnedSlice() catch return wm_empty_slices[0..0];
     return out_slice;
 }
 
 fn wmSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let tok_start: usize? = null;
@@ -193,7 +195,7 @@ fn wmSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 && wmIsWs(ch)) {
             if (st := tok_start) {
-                list.append(alloc, s[st..i]) catch return wm_empty_slices[0..0];
+                list.push(s[st..i]) catch return wm_empty_slices[0..0];
                 tok_start = null;
             }
         } else {
@@ -201,9 +203,9 @@ fn wmSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
     }
     if (st := tok_start) {
-        list.append(alloc, s[st..s.len]) catch return wm_empty_slices[0..0];
+        list.push(s[st..s.len]) catch return wm_empty_slices[0..0];
     }
-    const out_slice = list.toOwnedSlice(alloc) catch return wm_empty_slices[0..0];
+    const out_slice = list.toOwnedSlice() catch return wm_empty_slices[0..0];
     return out_slice;
 }
 
@@ -219,7 +221,7 @@ fn wmFmtNum6(alloc: std.mem.Allocator, v: f64): []const u8 {
     }
     if (end == 0) return "0";
     if (std.mem.eql(u8, raw[0..end], "-0")) return "0";
-    return alloc.dupe(u8, raw[0..end]) catch "0";
+    return unsafe { alloc.dupe(u8, raw[0..end]) } catch "0";
 }
 
 fn wmFmtNum4(alloc: std.mem.Allocator, v: f64): []const u8 {
@@ -234,7 +236,7 @@ fn wmFmtNum4(alloc: std.mem.Allocator, v: f64): []const u8 {
     }
     if (end == 0) return "0";
     if (std.mem.eql(u8, raw[0..end], "-0")) return "0";
-    return alloc.dupe(u8, raw[0..end]) catch "0";
+    return unsafe { alloc.dupe(u8, raw[0..end]) } catch "0";
 }
 
 fn wmJsRound(v: f64): i64 {
@@ -294,12 +296,12 @@ fn wmIsSafeArithChars(s: []const u8): bool {
 }
 
 fn wmStripPctChars(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
-        if (s[i] != '%') out.append(alloc, s[i]) catch return s;
+        if (s[i] != '%') out.appendByte(s[i]) catch return s;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmStripTrailingSemicolons(s: []const u8): []const u8 {
@@ -382,7 +384,7 @@ fn wmGetStrProp(wctx: WmCtx, obj: JSValue, name: [*c]const u8): []const u8 {
     }
     defer JS_FreeCString(wctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wmJsToStr(wctx: WmCtx, v: JSValue): []const u8 {
@@ -395,7 +397,7 @@ fn wmJsToStr(wctx: WmCtx, v: JSValue): []const u8 {
     }
     defer JS_FreeCString(wctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wmJsToF64Opt(ctx: *JSContext, v: JSValue): f64? {
@@ -458,7 +460,7 @@ fn wmMapGetOpt(wctx: WmCtx, map_obj: JSValue, key: []const u8): ([]const u8)? {
     }
     defer JS_FreeCString(wctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wmMapGet(wctx: WmCtx, map_obj: JSValue, key: []const u8): []const u8 {
@@ -710,7 +712,7 @@ fn wmFormatCssPx(wctx: WmCtx, px: f64): []const u8 {
         if (s_ptr != null) {
             defer JS_FreeCString(wctx.ctx, s_ptr);
             const s_slice = unsafe { s_ptr.?[0..s_len] };
-            return wctx.alloc.dupe(u8, s_slice) catch "";
+            return unsafe { wctx.alloc.dupe(u8, s_slice) } catch "";
         }
     }
     const s = wmFmtNum6(wctx.alloc, px);
@@ -752,7 +754,7 @@ fn wmNormalizeCssValue(wctx: WmCtx, prop: []const u8, val: []const u8): []const 
         if (ptr != null) {
             defer JS_FreeCString(wctx.ctx, ptr);
             const slice = unsafe { ptr.?[0..len] };
-            return wctx.alloc.dupe(u8, slice) catch val;
+            return unsafe { wctx.alloc.dupe(u8, slice) } catch val;
         }
     }
     return val;
@@ -772,14 +774,14 @@ fn wmSplitCssTokens(wctx: WmCtx, raw: []const u8): [][]const u8 {
             defer JS_FreeValue(wctx.ctx, res);
             if (JS_IsArray(res)) {
                 const len_i = wmGetIntProp(wctx.ctx, res, "length", 0);
-                let out: std.ArrayListUnmanaged([]const u8) = .empty;
+                let out = ManagedVec<[]const u8>.init(wctx.alloc);
                 let i: i32 = 0;
                 while (i < len_i) : (i += 1) {
                     const item = JS_GetPropertyUint32(wctx.ctx, res, @as(u32, @intCast(i)));
                     defer JS_FreeValue(wctx.ctx, item);
-                    out.append(wctx.alloc, wmJsToStr(wctx, item)) catch return [];
+                    out.push(wmJsToStr(wctx, item)) catch return [];
                 }
-                return out.items;
+                return out.toOwnedSlice() catch wm_empty_slices[0..0];
             }
         }
     }
@@ -820,7 +822,7 @@ fn wmGetComputedStyleProp(wctx: WmCtx, el: JSValue, prop: []const u8): []const u
     }
     defer JS_FreeCString(wctx.ctx, ptr);
     const slice = unsafe { ptr.?[0..len] };
-    return wctx.alloc.dupe(u8, slice) catch "";
+    return unsafe { wctx.alloc.dupe(u8, slice) } catch "";
 }
 
 fn wmGetParentEl(ctx: *JSContext, el: JSValue): JSValue {
@@ -1159,7 +1161,7 @@ fn wmHasSiblingCall(s: []const u8): bool {
 }
 
 fn wmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i32): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (wmStartsWithIgnoreCase(s[i..], "sibling-index")) {
@@ -1170,7 +1172,7 @@ fn wmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
                 while (j < s.len && wmIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
                     const num_s = std.fmt.allocPrint(alloc, "{d}", .{si}) catch "1";
-                    out.appendSlice(alloc, num_s) catch return s;
+                    out.appendSlice(num_s) catch return s;
                     i = j + 1;
                     continue;
                 }
@@ -1183,20 +1185,20 @@ fn wmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
                 while (j < s.len && wmIsWs(s[j])) : (j += 1) {}
                 if (j < s.len && s[j] == ')') {
                     const num_s = std.fmt.allocPrint(alloc, "{d}", .{sc}) catch "1";
-                    out.appendSlice(alloc, num_s) catch return s;
+                    out.appendSlice(num_s) catch return s;
                     i = j + 1;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
-    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let list = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
     let start: usize = 0;
     let i: usize = 0;
@@ -1207,12 +1209,12 @@ fn wmSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): [][]const u8 
         } else if (ch == ')') {
             if (depth > 0) depth -= 1;
         } else if (ch == ',' && depth == 0) {
-            list.append(alloc, wmTrim(s[start..i])) catch return wm_empty_slices[0..0];
+            list.push(wmTrim(s[start..i])) catch return wm_empty_slices[0..0];
             start = i + 1;
         }
     }
-    list.append(alloc, wmTrim(s[start..])) catch return wm_empty_slices[0..0];
-    return list.toOwnedSlice(alloc) catch return wm_empty_slices[0..0];
+    list.push(wmTrim(s[start..])) catch return wm_empty_slices[0..0];
+    return list.toOwnedSlice() catch return wm_empty_slices[0..0];
 }
 
 fn wmProgressHasLengthUnit(s: []const u8): bool {
@@ -1243,7 +1245,7 @@ fn wmProgressHasLengthUnit(s: []const u8): bool {
 }
 
 fn wmResolveProgressUnits(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs: f64, root_fs: f64, pct_scale: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inn.len) {
         if (wmIsDigit(inn[i]) || ((inn[i] == '+' || inn[i] == '-' || inn[i] == '.') && i + 1 < inn.len && wmIsDigit(inn[i + 1]))) {
@@ -1273,21 +1275,21 @@ fn wmResolveProgressUnits(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs
                     else if (std.mem.eql(u8, p.unit, "%")) mult = pct_scale;
                     if (m := mult) {
                         const val_s = wmFmtNum6(alloc, p.num * m);
-                        out.appendSlice(alloc, val_s) catch return inn;
+                        out.appendSlice(val_s) catch return inn;
                         i = p.end;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, inn[i]) catch return inn;
+        out.appendByte(inn[i]) catch return inn;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalProgressInnerFns(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         const left_ok = i == 0 || !wmIsIdentChar(expr[i - 1]);
@@ -1301,7 +1303,7 @@ fn wmEvalProgressInnerFns(alloc: std.mem.Allocator, expr: []const u8): []const u
                 const sub = wmEvalProgressInnerFns(alloc, expr[i + 4 .. j - 1]);
                 if (v := wmEvalSafeArith(sub)) {
                     const av = if (v < 0.0) -v else v;
-                    out.appendSlice(alloc, wmFmtNum6(alloc, av)) catch return expr;
+                    out.appendSlice(wmFmtNum6(alloc, av)) catch return expr;
                     i = j;
                     continue;
                 }
@@ -1326,7 +1328,7 @@ fn wmEvalProgressInnerFns(alloc: std.mem.Allocator, expr: []const u8): []const u
                     }
                 }
                 if (ok) {
-                    out.appendSlice(alloc, wmFmtNum6(alloc, std.math.sqrt(sum_sq))) catch return expr;
+                    out.appendSlice(wmFmtNum6(alloc, std.math.sqrt(sum_sq))) catch return expr;
                     i = j;
                     continue;
                 }
@@ -1340,16 +1342,16 @@ fn wmEvalProgressInnerFns(alloc: std.mem.Allocator, expr: []const u8): []const u
             if (depth == 0) {
                 const sub = wmEvalProgressInnerFns(alloc, expr[i + 5 .. j - 1]);
                 if (v := wmEvalSafeArith(sub)) {
-                    out.appendSlice(alloc, wmFmtNum6(alloc, wmMathSign(v))) catch return expr;
+                    out.appendSlice(wmFmtNum6(alloc, wmMathSign(v))) catch return expr;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(alloc, expr[i]) catch return expr;
+        out.appendByte(expr[i]) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalProgressArg(wctx: WmCtx, raw_arg: []const u8, el: JSValue, cw: f64, fs: f64, root_fs: f64, pct_scale: f64): f64? {
@@ -1375,7 +1377,7 @@ fn wmEvalProgressCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const 
     }
     const root_fs = wmGetRootFontSize(wctx, el, fs);
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < cur.len) {
         if (wmStartsWithIgnoreCase(cur[i..], "progress(") && (i == 0 || !wmIsIdentChar(cur[i - 1]))) {
@@ -1404,13 +1406,13 @@ fn wmEvalProgressCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const 
                             if (en := e_opt) {
                                 if (en == st) {
                                     if (!no_clamp) {
-                                        out.appendSlice(wctx.alloc, "0") catch return cur;
+                                        out.appendSlice("0") catch return cur;
                                     } else if (val > st) {
-                                        out.appendSlice(wctx.alloc, "infinity") catch return cur;
+                                        out.appendSlice("infinity") catch return cur;
                                     } else if (val < st) {
-                                        out.appendSlice(wctx.alloc, "-infinity") catch return cur;
+                                        out.appendSlice("-infinity") catch return cur;
                                     } else {
-                                        out.appendSlice(wctx.alloc, "0") catch return cur;
+                                        out.appendSlice("0") catch return cur;
                                     }
                                     i = j;
                                     continue;
@@ -1421,7 +1423,7 @@ fn wmEvalProgressCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const 
                                     if (r > 1.0) r = 1.0;
                                 }
                                 const s_r = wmFmtNum6(wctx.alloc, r);
-                                out.appendSlice(wctx.alloc, s_r) catch return cur;
+                                out.appendSlice(s_r) catch return cur;
                                 i = j;
                                 continue;
                             }
@@ -1430,17 +1432,17 @@ fn wmEvalProgressCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const 
                 }
             }
         }
-        out.append(wctx.alloc, cur[i]) catch return cur;
+        out.appendByte(cur[i]) catch return cur;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalSignCallsCore(wctx: WmCtx, cur: []const u8, el: JSValue, cw: f64, fs: f64, root_fs: f64): []const u8 {
     * = el;
     if (!wmContainsIgnoreCase(cur, "sign(")) return cur;
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < cur.len) {
         if (wmStartsWithIgnoreCase(cur[i..], "sign(") && (i == 0 || !wmIsIdentChar(cur[i - 1]))) {
@@ -1455,16 +1457,16 @@ fn wmEvalSignCallsCore(wctx: WmCtx, cur: []const u8, el: JSValue, cw: f64, fs: f
                 if (val := wmEvalSafeArith(resolved_inn)) {
                     const sg = wmMathSign(val);
                     const s_sg = wmFmtNum6(wctx.alloc, sg);
-                    out.appendSlice(wctx.alloc, s_sg) catch return cur;
+                    out.appendSlice(s_sg) catch return cur;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(wctx.alloc, cur[i]) catch return cur;
+        out.appendByte(cur[i]) catch return cur;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
@@ -1488,7 +1490,7 @@ fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
 }
 
 fn wmResolveSignInner(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inn.len) {
         if (wmIsDigit(inn[i]) || ((inn[i] == '+' || inn[i] == '-' || inn[i] == '.') && i + 1 < inn.len && wmIsDigit(inn[i + 1]))) {
@@ -1501,21 +1503,21 @@ fn wmResolveSignInner(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs: f6
                     else if (wmEqlIgnoreCase(p.unit, "rem")) mult = root_fs;
                     if (m := mult) {
                         const val_s = wmFmtNum6(alloc, p.num * m);
-                        out.appendSlice(alloc, val_s) catch return inn;
+                        out.appendSlice(val_s) catch return inn;
                         i = p.end;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, inn[i]) catch return inn;
+        out.appendByte(inn[i]) catch return inn;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalSignWithCw(alloc: std.mem.Allocator, expr: []const u8, cw: f64, font_size: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < expr.len) {
         if (wmStartsWithIgnoreCase(expr[i..], "sign(") && (i == 0 || !wmIsIdentChar(expr[i - 1]))) {
@@ -1528,20 +1530,20 @@ fn wmEvalSignWithCw(alloc: std.mem.Allocator, expr: []const u8, cw: f64, font_si
                 const inn = expr[i + 5 .. j - 1];
                 const resolved = wmResolveSignInner(alloc, inn, cw, font_size, 16.0);
                 if (v := wmEvalSafeArith(resolved)) {
-                    out.appendSlice(alloc, wmFmtNum6(alloc, wmMathSign(v))) catch return expr;
+                    out.appendSlice(wmFmtNum6(alloc, wmMathSign(v))) catch return expr;
                     i = j;
                     continue;
                 }
             }
         }
-        out.append(alloc, expr[i]) catch return expr;
+        out.appendByte(expr[i]) catch return expr;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalLinearPctPx(alloc: std.mem.Allocator, inner: []const u8, pct_val: f64, px_val: f64, font_size: f64): f64? {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < inner.len) {
         const can_num = wmIsDigit(inner[i]) ||
@@ -1551,23 +1553,23 @@ fn wmEvalLinearPctPx(alloc: std.mem.Allocator, inner: []const u8, pct_val: f64, 
             if (p := wmParseNumWithUnitAt(inner, i)) {
                 if (std.mem.eql(u8, p.unit, "%")) {
                     const v_s = std.fmt.allocPrint(alloc, "{d}", .{p.num * pct_val}) catch return null;
-                    out.appendSlice(alloc, v_s) catch return null;
+                    out.appendSlice(v_s) catch return null;
                     i = p.end;
                     continue;
                 } else if (wmEqlIgnoreCase(p.unit, "em")) {
                     const v_s = std.fmt.allocPrint(alloc, "{d}", .{p.num * font_size * px_val}) catch return null;
-                    out.appendSlice(alloc, v_s) catch return null;
+                    out.appendSlice(v_s) catch return null;
                     i = p.end;
                     continue;
                 } else if (wmEqlIgnoreCase(p.unit, "px")) {
                     const v_s = std.fmt.allocPrint(alloc, "{d}", .{p.num * px_val}) catch return null;
-                    out.appendSlice(alloc, v_s) catch return null;
+                    out.appendSlice(v_s) catch return null;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, inner[i]) catch return null;
+        out.appendByte(inner[i]) catch return null;
         i += 1;
     }
     return wmEvalSafeArith(out.items);
@@ -1596,7 +1598,7 @@ fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []
     if (s.len <= prefix_len + 1) return val;
     const inner = s[prefix_len .. s.len - 1];
 
-    let args: std.ArrayListUnmanaged([]const u8) = .empty;
+    let args = ManagedVec<[]const u8>.init(wctx.alloc);
     let depth: i32 = 0;
     let quote: u8 = 0;
     let start: usize = 0;
@@ -1618,21 +1620,21 @@ fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []
         } else if (ch == ')') {
             if (depth > 0) depth -= 1 else return val;
         } else if (depth == 0 && ch == ',') {
-            args.append(wctx.alloc, wmTrim(inner[start..i])) catch return val;
+            args.push(wmTrim(inner[start..i])) catch return val;
             start = i + 1;
         }
     }
     if (depth != 0 || quote != 0) return val;
-    args.append(wctx.alloc, wmTrim(inner[start..])) catch return val;
+    args.push(wmTrim(inner[start..])) catch return val;
     if (args.items.len == 0) return val;
 
-    let out: std.ArrayListUnmanaged(u8) = .empty;
-    out.appendSlice(wctx.alloc, fn_name) catch return val;
-    out.append(wctx.alloc, '(') catch return val;
+    let out = OwnedBytes.init(wctx.alloc);
+    out.appendSlice(fn_name) catch return val;
+    out.appendByte('(') catch return val;
 
     let ai: usize = 0;
     while (ai < args.items.len) : (ai += 1) {
-        if (ai > 0) out.appendSlice(wctx.alloc, ", ") catch return val;
+        if (ai > 0) out.appendSlice(", ") catch return val;
         const arg = args.items[ai];
         let resolved = arg;
         if (std.mem.indexOfScalar(u8, arg, '%') == null) {
@@ -1672,11 +1674,11 @@ fn wmResolveMathArgsKeepingPct(wctx: WmCtx, val: []const u8, font_size: f64): []
                 }
             }
         }
-        out.appendSlice(wctx.alloc, resolved) catch return val;
+        out.appendSlice(resolved) catch return val;
     }
 
-    out.append(wctx.alloc, ')') catch return val;
-    return out.items;
+    out.appendByte(')') catch return val;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalAngleTokenDeg(tok: []const u8): f64? {
@@ -1711,23 +1713,25 @@ fn wmEvalDrlMix(wctx: WmCtx, str: []const u8): ([3]f64)? {
     if (!std.mem.startsWith(u8, s, "dynamic-range-limit-mix(") || !std.mem.endsWith(u8, s, ")")) return null;
 
     const inner = s[24 .. s.len - 1];
-    let items: std.ArrayListUnmanaged([]const u8) = .empty;
-    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let items = ManagedVec<[]const u8>.init(wctx.alloc);
+    let cur = OwnedBytes.init(wctx.alloc);
     let d: i32 = 0;
     let i: usize = 0;
     while (i < inner.len) : (i += 1) {
         const ch = inner[i];
         if (ch == '(') d += 1 else if (ch == ')' && d > 0) d -= 1;
         if (ch == ',' && d == 0) {
-            const t = wmTrim(cur.items);
-            items.append(wctx.alloc, t) catch return null;
-            cur = .empty;
+            const owned = cur.toOwnedSlice() catch return null;
+            const t = wmTrim(owned);
+            items.push(t) catch return null;
+            cur = OwnedBytes.init(wctx.alloc);
         } else {
-            cur.append(wctx.alloc, ch) catch return null;
+            cur.appendByte(ch) catch return null;
         }
     }
-    const tail_t = wmTrim(cur.items);
-    if (tail_t.len > 0) items.append(wctx.alloc, tail_t) catch return null;
+    const tail_owned = cur.toOwnedSlice() catch return null;
+    const tail_t = wmTrim(tail_owned);
+    if (tail_t.len > 0) items.push(tail_t) catch return null;
     if (items.items.len < 2) return null;
 
     let s_w: f64 = 0.0;
@@ -1785,7 +1789,7 @@ fn wmResolveParentFs(wctx: WmCtx, fallback_fs: f64): f64 {
 }
 
 fn wmReplaceAnglesWithDeg(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const can_num = wmIsDigit(s[i]) ||
@@ -1801,21 +1805,21 @@ fn wmReplaceAnglesWithDeg(alloc: std.mem.Allocator, s: []const u8): []const u8 {
                     else if (wmEqlIgnoreCase(p.unit, "rad")) deg_v = p.num * 180.0 / std.math.pi;
                     if (dv := deg_v) {
                         const d_s = std.fmt.allocPrint(alloc, "{d}", .{dv}) catch return s;
-                        out.appendSlice(alloc, d_s) catch return s;
+                        out.appendSlice(d_s) catch return s;
                         i = p.end;
                         continue;
                     }
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmReplaceInnerSignExpr(wctx: WmCtx, s: []const u8, fst_parent_fs: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < s.len) {
         if (wmStartsWithIgnoreCase(s[i..], "sign(") && (i == 0 || !wmIsIdentChar(s[i - 1]))) {
@@ -1831,15 +1835,15 @@ fn wmReplaceInnerSignExpr(wctx: WmCtx, s: []const u8, fst_parent_fs: f64): []con
                 const inn = s[i + 5 .. j];
                 const v_opt = wmEvalCssLengthExpr(wctx, inn, 0.0, fst_parent_fs, null);
                 const sg_s = if (v := v_opt) wmFmtNum6(wctx.alloc, wmMathSign(v)) else "0";
-                out.appendSlice(wctx.alloc, sg_s) catch return s;
+                out.appendSlice(sg_s) catch return s;
                 i = j + 1;
                 continue;
             }
         }
-        out.append(wctx.alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmEvalInitLetterTok(wctx: WmCtx, tk: []const u8, is_int: bool): []const u8 {
@@ -1870,7 +1874,7 @@ fn wmEvalInitLetterTok(wctx: WmCtx, tk: []const u8, is_int: bool): []const u8 {
 }
 
 fn wmEvalGridMathFns(wctx: WmCtx, s: []const u8, is_span: bool): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(wctx.alloc);
     let i: usize = 0;
     while (i < s.len) {
         let matched = false;
@@ -1893,7 +1897,7 @@ fn wmEvalGridMathFns(wctx: WmCtx, s: []const u8, is_span: bool): []const u8 {
                         let iv = wmJsRound(v);
                         if (is_span && iv < 1) iv = 1;
                         const iv_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{iv}) catch expr;
-                        out.appendSlice(wctx.alloc, iv_s) catch return s;
+                        out.appendSlice(iv_s) catch return s;
                         i = j;
                         matched = true;
                         break;
@@ -1902,14 +1906,14 @@ fn wmEvalGridMathFns(wctx: WmCtx, s: []const u8, is_span: bool): []const u8 {
             }
         }
         if (matched) continue;
-        out.append(wctx.alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmReplaceEmRemInCalc(alloc: std.mem.Allocator, s: []const u8, font_size: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const can_num = wmIsDigit(s[i]) ||
@@ -1919,27 +1923,27 @@ fn wmReplaceEmRemInCalc(alloc: std.mem.Allocator, s: []const u8, font_size: f64)
             if (p := wmParseNumWithUnitAt(s, i)) {
                 if (wmEqlIgnoreCase(p.unit, "em") && (p.end == s.len || !wmIsIdentChar(s[p.end]))) {
                     const px_s = wmFmtNum6(alloc, p.num * font_size);
-                    out.appendSlice(alloc, px_s) catch return s;
-                    out.appendSlice(alloc, "px") catch return s;
+                    out.appendSlice(px_s) catch return s;
+                    out.appendSlice("px") catch return s;
                     i = p.end;
                     continue;
                 } else if (wmEqlIgnoreCase(p.unit, "rem") && (p.end == s.len || !wmIsIdentChar(s[p.end]))) {
                     const px_s = wmFmtNum6(alloc, p.num * 16.0);
-                    out.appendSlice(alloc, px_s) catch return s;
-                    out.appendSlice(alloc, "px") catch return s;
+                    out.appendSlice(px_s) catch return s;
+                    out.appendSlice("px") catch return s;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmReplaceExForAhem(alloc: std.mem.Allocator, s: []const u8, font_size: f64): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const can_num = wmIsDigit(s[i]) ||
@@ -1948,20 +1952,20 @@ fn wmReplaceExForAhem(alloc: std.mem.Allocator, s: []const u8, font_size: f64): 
             if (p := wmParseNumWithUnitAt(s, i)) {
                 if (wmEqlIgnoreCase(p.unit, "ex") && (p.end == s.len || !wmIsIdentChar(s[p.end]))) {
                     const px_s = std.fmt.allocPrint(alloc, "{d}px", .{p.num * font_size * 0.8}) catch return s;
-                    out.appendSlice(alloc, px_s) catch return s;
+                    out.appendSlice(px_s) catch return s;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmReplacePctDiv100(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         const can_num = wmIsDigit(s[i]) ||
@@ -1970,16 +1974,16 @@ fn wmReplacePctDiv100(alloc: std.mem.Allocator, s: []const u8): []const u8 {
             if (p := wmParseNumWithUnitAt(s, i)) {
                 if (std.mem.eql(u8, p.unit, "%")) {
                     const v_s = std.fmt.allocPrint(alloc, "{d}", .{p.num / 100.0}) catch return s;
-                    out.appendSlice(alloc, v_s) catch return s;
+                    out.appendSlice(v_s) catch return s;
                     i = p.end;
                     continue;
                 }
             }
         }
-        out.append(alloc, s[i]) catch return s;
+        out.appendByte(s[i]) catch return s;
         i += 1;
     }
-    return out.items;
+    return out.toOwnedSlice() catch "";
 }
 
 fn wmHasAhemWord(s: []const u8): bool {
@@ -2342,8 +2346,8 @@ fn wmApplySiblingFunctions(wctx: WmCtx) {
     defer JS_FreeValue(wctx.ctx, next_fn);
     if (!JS_IsFunction(wctx.ctx, next_fn)) return;
 
-    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
-    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_k = ManagedVec<[]const u8>.init(wctx.alloc);
+    let updates_v = ManagedVec<[]const u8>.init(wctx.alloc);
     while (true) {
         const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
         if (jsIsException(step)) {
@@ -2367,8 +2371,8 @@ fn wmApplySiblingFunctions(wctx: WmCtx) {
             if (wmHasSiblingCall(raw_v)) {
                 const key = wmJsToStr(wctx, j_k);
                 const nv = wmReplaceSiblingCalls(wctx.alloc, raw_v, sib_info.si, sib_info.sc);
-                updates_k.append(wctx.alloc, key) catch break;
-                updates_v.append(wctx.alloc, nv) catch break;
+                updates_k.push(key) catch break;
+                updates_v.push(nv) catch break;
             }
         }
     }
@@ -2469,22 +2473,22 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             } else if (w[2] >= 1.0 - 1.0e-6) {
                 wmMapSet(wctx.ctx, wctx.computed_map, "dynamic-range-limit", "no-limit");
             } else {
-                let parts: std.ArrayListUnmanaged([]const u8) = .empty;
-                let names: std.ArrayListUnmanaged([]const u8) = .empty;
+                let parts = ManagedVec<[]const u8>.init(wctx.alloc);
+                let names = ManagedVec<[]const u8>.init(wctx.alloc);
                 if (w[0] > 1.0e-6) {
                     const p_s = std.fmt.allocPrint(wctx.alloc, "standard {s}%", .{wmFmtNum6(wctx.alloc, w[0] * 100.0)}) catch "";
-                    parts.append(wctx.alloc, p_s) catch {};
-                    names.append(wctx.alloc, "standard") catch {};
+                    parts.push(p_s) catch {};
+                    names.push("standard") catch {};
                 }
                 if (w[1] > 1.0e-6) {
                     const p_s = std.fmt.allocPrint(wctx.alloc, "constrained {s}%", .{wmFmtNum6(wctx.alloc, w[1] * 100.0)}) catch "";
-                    parts.append(wctx.alloc, p_s) catch {};
-                    names.append(wctx.alloc, "constrained") catch {};
+                    parts.push(p_s) catch {};
+                    names.push("constrained") catch {};
                 }
                 if (w[2] > 1.0e-6) {
                     const p_s = std.fmt.allocPrint(wctx.alloc, "no-limit {s}%", .{wmFmtNum6(wctx.alloc, w[2] * 100.0)}) catch "";
-                    parts.append(wctx.alloc, p_s) catch {};
-                    names.append(wctx.alloc, "no-limit") catch {};
+                    parts.push(p_s) catch {};
+                    names.push("no-limit") catch {};
                 }
                 if (parts.items.len == 1) {
                     wmMapSet(wctx.ctx, wctx.computed_map, "dynamic-range-limit", names.items[0]);
@@ -2651,11 +2655,11 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             }
             let sv_bal = sv;
             if (bal > 0) {
-                let b_buf: std.ArrayListUnmanaged(u8) = .empty;
-                b_buf.appendSlice(wctx.alloc, sv) catch {};
+                let b_buf = OwnedBytes.init(wctx.alloc);
+                b_buf.appendSlice(sv) catch {};
                 let bi: i32 = 0;
                 while (bi < bal) : (bi += 1) {
-                    b_buf.append(wctx.alloc, ')') catch {};
+                    b_buf.appendByte(')') catch {};
                 }
                 sv_bal = b_buf.items;
             }
@@ -3033,7 +3037,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
         const rv = wmTrim(wmMapGet(wctx, wctx.computed_map, rk));
         if (rv.len == 0) continue;
         const r_parts = wmSplitTopLevelWs(wctx.alloc, rv);
-        let out_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+        let out_parts = ManagedVec<[]const u8>.init(wctx.alloc);
         for (part of r_parts) {
             let p = part;
             let matched_pct_calc = false;
@@ -3074,7 +3078,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     }
                 }
             }
-            out_parts.append(wctx.alloc, p) catch {};
+            out_parts.push(p) catch {};
         }
         wmMapSet(wctx.ctx, wctx.computed_map, rk, wmJoin(wctx.alloc, out_parts.items, " "));
     }
@@ -3152,7 +3156,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
     const tr_raw = wmTrim(wmMapGet(wctx, wctx.computed_map, "translate"));
     if (tr_raw.len > 0 && !wmEqlIgnoreCase(tr_raw, "none")) {
         const raw_toks = wmSplitTopLevelWs(wctx.alloc, tr_raw);
-        let tr_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let tr_toks = ManagedVec<[]const u8>.init(wctx.alloc);
         for (tk of raw_toks) {
             let cur_tk = tk;
             if (std.mem.indexOfScalar(u8, tk, '%') == null) {
@@ -3176,7 +3180,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                 }
                 cur_tk = s;
             }
-            tr_toks.append(wctx.alloc, cur_tk) catch {};
+            tr_toks.push(cur_tk) catch {};
         }
         if (tr_toks.items.len == 3 && std.mem.eql(u8, tr_toks.items[2], "0px")) {
             * = tr_toks.pop();
@@ -3193,7 +3197,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
     const sc_raw = wmTrim(wmMapGet(wctx, wctx.computed_map, "scale"));
     if (sc_raw.len > 0 && !wmEqlIgnoreCase(sc_raw, "none")) {
         const sc_toks = wmSplitTopLevelWs(wctx.alloc, sc_raw);
-        let nums: std.ArrayListUnmanaged(f64) = .empty;
+        let nums = ManagedVec<f64>.init(wctx.alloc);
         let all_ok = sc_toks.len > 0;
         for (tk of sc_toks) {
             let n_opt: f64? = null;
@@ -3211,12 +3215,14 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     if (c == '(') open += 1 else if (c == ')' && open > 0) open -= 1;
                 }
                 if (open > 0) {
-                    let nb: std.ArrayListUnmanaged(u8) = .empty;
-                    nb.appendSlice(wctx.alloc, norm) catch {};
+                    let nb = OwnedBytes.init(wctx.alloc);
+                    nb.appendSlice(norm) catch {};
                     while (open > 0) : (open -= 1) {
-                        nb.append(wctx.alloc, ')') catch {};
+                        nb.appendByte(')') catch {};
                     }
-                    norm = nb.items;
+                    if (s := nb.toOwnedSlice() catch null) {
+                        norm = s;
+                    }
                 }
                 if (wmContainsIgnoreCase(norm, "progress(")) {
                     norm = wmTrim(wmEvalProgressCalls(wctx, norm, wctx.element));
@@ -3234,7 +3240,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                 }
             }
             if (nv := n_opt) {
-                nums.append(wctx.alloc, nv) catch { all_ok = false; break; };
+                nums.push(nv) catch { all_ok = false; break; };
             } else {
                 all_ok = false;
                 break;
@@ -3247,14 +3253,14 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             if (nums.items.len == 2 && nums.items[1] == nums.items[0]) {
                 * = nums.pop();
             }
-            let out_strs: std.ArrayListUnmanaged([]const u8) = .empty;
+            let out_strs = ManagedVec<[]const u8>.init(wctx.alloc);
             for (nv of nums.items) {
                 if (std.math.isNan(nv)) {
-                    out_strs.append(wctx.alloc, "calc(NaN)") catch {};
+                    out_strs.push("calc(NaN)") catch {};
                 } else if (std.math.isInf(nv)) {
-                    out_strs.append(wctx.alloc, if (nv > 0.0) "10000000" else "-10000000") catch {};
+                    out_strs.push(if (nv > 0.0) "10000000" else "-10000000") catch {};
                 } else {
-                    out_strs.append(wctx.alloc, wmFmtNum6(wctx.alloc, nv)) catch {};
+                    out_strs.push(wmFmtNum6(wctx.alloc, nv)) catch {};
                 }
             }
             wmMapSet(wctx.ctx, wctx.computed_map, "scale", wmJoin(wctx.alloc, out_strs.items, " "));
@@ -3421,7 +3427,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             if (ptr != null) {
                 defer JS_FreeCString(ctx, ptr);
                 const slice = unsafe { ptr.?[0..len] };
-                norm_pseudo = alloc.dupe(u8, slice) catch "";
+                norm_pseudo = unsafe { alloc.dupe(u8, slice) } catch "";
             } else {
                 wmClearEx(ctx);
             }

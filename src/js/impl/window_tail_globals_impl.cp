@@ -92,6 +92,8 @@ import {
     webidlThrowRangeError,
 } from "../webidl_runtime.cp";
 
+import { OwnedBytes, ManagedVec } from "cap:col";
+
 import {
     WASM_KIND_FUNC,
     WASM_KIND_TABLE,
@@ -401,12 +403,15 @@ fn wtgToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
         wtgClearExc(ctx);
-        return alloc.dupe(u8, "") catch unreachable;
+        return "";
     }
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
-    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
-    return out;
+    if (len == 0) return "";
+    let out = OwnedBytes.init(alloc);
+    unsafe {
+        out.appendSlice(ptr.?[0..len]) catch return "";
+    }
+    return out.toOwnedSlice() catch "";
 }
 
 fn wtgToJsString(ctx: *JSContext, val: JSValue): JSValue {
@@ -999,32 +1004,32 @@ fn wtgBidiSerializeArg(ctx: *JSContext, val: JSValue): JSValue {
     return o;
 }
 
-fn wtgConsoleAppendValSafe(ctx: *JSContext, alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), val: JSValue) {
+fn wtgConsoleAppendValSafe(ctx: *JSContext, alloc: std.mem.Allocator, out: *OwnedBytes, val: JSValue) {
     if (val.tag == WTG_JS_TAG_SYMBOL) {
-        out.appendSlice(alloc, "Symbol()") catch {};
+        out.appendSlice("Symbol()") catch {};
         return;
     }
     if (wtgConsoleIsLargeArrayOrTypedArray(ctx, val)) {
-        out.appendSlice(alloc, "[Array]") catch {};
+        out.appendSlice("[Array]") catch {};
         return;
     }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
         wtgClearExc(ctx);
-        out.appendSlice(alloc, "[object]") catch {};
+        out.appendSlice("[object]") catch {};
         return;
     }
     defer JS_FreeCString(ctx, ptr);
     if (len > 0) {
-        out.appendSlice(alloc, unsafe { ptr.?[0..len] }) catch {};
+        out.appendSlice(unsafe { ptr.?[0..len] }) catch {};
     }
 }
 
 fn wtgConsoleFormatArgs(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, argv: [*]const JSValue!): []u8 {
-    if (argc <= 0) return alloc.dupe(u8, "") catch unreachable;
-    let out = std.ArrayListUnmanaged(u8).empty;
-    defer out.deinit(alloc);
+    if (argc <= 0) return "";
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     const n: usize = @intCast(argc);
     const first = unsafe { argv[0] };
     if (n >= 2 && first.tag == JS_TAG_STRING) {
@@ -1048,7 +1053,7 @@ fn wtgConsoleFormatArgs(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
                     if (fmt_s[i] == '%' && i + 1 < fmt_s.len) {
                         const spec = fmt_s[i + 1];
                         if (spec == '%') {
-                            out.append(alloc, '%') catch {};
+                            out.appendByte('%') catch {};
                             i += 2;
                             continue;
                         }
@@ -1057,35 +1062,35 @@ fn wtgConsoleFormatArgs(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
                             arg_idx += 1;
                             if (spec == 'd' || spec == 'i') {
                                 if (arg.tag == WTG_JS_TAG_SYMBOL) {
-                                    out.appendSlice(alloc, "NaN") catch {};
+                                    out.appendSlice("NaN") catch {};
                                 } else {
                                     let fv: f64 = 0.0;
                                     if (JS_ToFloat64(ctx, &fv, arg) < 0) {
                                         wtgClearExc(ctx);
-                                        out.appendSlice(alloc, "NaN") catch {};
+                                        out.appendSlice("NaN") catch {};
                                     } else if (std.math.isNan(fv) || std.math.isInf(fv)) {
-                                        out.appendSlice(alloc, "NaN") catch {};
+                                        out.appendSlice("NaN") catch {};
                                     } else {
                                         const iv = @as(i64, @intFromFloat(@trunc(fv)));
                                         let nbuf: [64]u8 = [0; 64];
                                         const ns = std.fmt.bufPrint(&nbuf, "{d}", .{ iv }) catch "0";
-                                        out.appendSlice(alloc, ns) catch {};
+                                        out.appendSlice(ns) catch {};
                                     }
                                 }
                             } else if (spec == 'f') {
                                 if (arg.tag == WTG_JS_TAG_SYMBOL) {
-                                    out.appendSlice(alloc, "NaN") catch {};
+                                    out.appendSlice("NaN") catch {};
                                 } else {
                                     let fv: f64 = 0.0;
                                     if (JS_ToFloat64(ctx, &fv, arg) < 0) {
                                         wtgClearExc(ctx);
-                                        out.appendSlice(alloc, "NaN") catch {};
+                                        out.appendSlice("NaN") catch {};
                                     } else if (std.math.isNan(fv)) {
-                                        out.appendSlice(alloc, "NaN") catch {};
+                                        out.appendSlice("NaN") catch {};
                                     } else {
                                         let nbuf: [64]u8 = [0; 64];
                                         const ns = std.fmt.bufPrint(&nbuf, "{d}", .{ fv }) catch "0";
-                                        out.appendSlice(alloc, ns) catch {};
+                                        out.appendSlice(ns) catch {};
                                     }
                                 }
                             } else if (spec == 'c') {
@@ -1097,23 +1102,23 @@ fn wtgConsoleFormatArgs(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, ar
                             continue;
                         }
                     }
-                    out.append(alloc, fmt_s[i]) catch {};
+                    out.appendByte(fmt_s[i]) catch {};
                     i += 1;
                 }
                 while (arg_idx < n) : (arg_idx += 1) {
-                    if (out.items.len > 0) out.append(alloc, ' ') catch {};
+                    if (out.items.len > 0) out.appendByte(' ') catch {};
                     wtgConsoleAppendValSafe(ctx, alloc, &out, unsafe { argv[arg_idx] });
                 }
-                return alloc.dupe(u8, out.items) catch unreachable;
+                return unsafe { alloc.dupe(u8, out.items) } catch unreachable;
             }
         }
     }
     let i: usize = 0;
     while (i < n) : (i += 1) {
-        if (i > 0) out.append(alloc, ' ') catch {};
+        if (i > 0) out.appendByte(' ') catch {};
         wtgConsoleAppendValSafe(ctx, alloc, &out, unsafe { argv[i] });
     }
-    return alloc.dupe(u8, out.items) catch unreachable;
+    return unsafe { alloc.dupe(u8, out.items) } catch unreachable;
 }
 
 fn wtgBidiEmitConsole(ctx: *JSContext, method: []const u8, level: []const u8, text: []const u8, argc: i32, argv: [*]const JSValue!) {
@@ -1158,8 +1163,8 @@ fn wtgBidiEmitConsole(ctx: *JSContext, method: []const u8, level: []const u8, te
 
     const alloc = std.heap.c_allocator;
     const count: usize = @intCast(llen);
-    let snap = alloc.alloc(JSValue, count) catch return;
-    defer alloc.free(snap);
+    let snap = unsafe { alloc.alloc(JSValue, count) } catch return;
+    defer unsafe { alloc.free(snap); }
     let i: usize = 0;
     while (i < count) : (i += 1) {
         snap[i] = JS_GetPropertyUint32(ctx, listeners, @intCast(i));
@@ -1177,13 +1182,13 @@ fn wtgBidiEmitConsole(ctx: *JSContext, method: []const u8, level: []const u8, te
 
 fn wtgConsoleLabelToSlice(ctx: *JSContext, alloc: std.mem.Allocator, argc: i32, argv: [*]const JSValue!): ([]u8)? {
     if (argc < 1 || jsIsUndefined(unsafe { argv[0] })) {
-        return alloc.dupe(u8, "default") catch unreachable;
+        return unsafe { alloc.dupe(u8, "default") } catch unreachable;
     }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
     if (ptr == null) return null;
     defer JS_FreeCString(ctx, ptr);
-    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    const out = unsafe { alloc.alloc(u8, len) } catch return "";
     if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
     return out;
 }
@@ -1202,7 +1207,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, timers);
     const alloc = std.heap.c_allocator;
     const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
-    defer alloc.free(k);
+    defer unsafe { alloc.free(k); }
     const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
     const global = JS_GetGlobalObject(ctx);
@@ -1222,7 +1227,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
 
     const alloc = std.heap.c_allocator;
     const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
-    defer alloc.free(k);
+    defer unsafe { alloc.free(k); }
     const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
@@ -1230,7 +1235,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, start_v);
     if (jsIsUndefined(start_v)) {
         const msg = std.fmt.allocPrint(alloc, "Timer '{s}' does not exist", .{ k }) catch return jsUndefined();
-        defer alloc.free(msg);
+        defer unsafe { alloc.free(msg); }
         const mv = jsNewString(ctx, msg);
         defer JS_FreeValue(ctx, mv);
         const args: [1]JSValue = [ mv ];
@@ -1251,11 +1256,11 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, global);
     const elapsed = wtgDateNow(ctx, global) - start_ms;
     const msg = std.fmt.allocPrint(alloc, "{s}: {d} ms", .{ k, elapsed }) catch return jsUndefined();
-    defer alloc.free(msg);
+    defer unsafe { alloc.free(msg); }
 
     const extra_count: usize = if (argc > 1) @intCast(argc - 1) else 0;
-    let args = alloc.alloc(JSValue, 1 + extra_count) catch return jsUndefined();
-    defer alloc.free(args);
+    let args = unsafe { alloc.alloc(JSValue, 1 + extra_count) } catch return jsUndefined();
+    defer unsafe { alloc.free(args); }
     args[0] = jsNewString(ctx, msg);
     defer JS_FreeValue(ctx, args[0]);
     let i: usize = 0;
@@ -1264,7 +1269,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     }
     const total_argc: i32 = @intCast(1 + extra_count);
     const full_text = unsafe { wtgConsoleFormatArgs(ctx, alloc, total_argc, @ptrCast(&args[0])) };
-    defer alloc.free(full_text);
+    defer unsafe { alloc.free(full_text); }
     unsafe { wtgBidiEmitConsole(ctx, "timeLog", "info", full_text, total_argc, @ptrCast(&args[0])); }
 
     const log_fn = unsafe { JS_GetPropertyStr(ctx, state, "orig_log") };
@@ -1288,7 +1293,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
 
     const alloc = std.heap.c_allocator;
     const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
-    defer alloc.free(k);
+    defer unsafe { alloc.free(k); }
     const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
@@ -1296,7 +1301,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, start_v);
     if (jsIsUndefined(start_v)) {
         const msg = std.fmt.allocPrint(alloc, "Timer '{s}' does not exist", .{ k }) catch return jsUndefined();
-        defer alloc.free(msg);
+        defer unsafe { alloc.free(msg); }
         const mv = jsNewString(ctx, msg);
         defer JS_FreeValue(ctx, mv);
         const args: [1]JSValue = [ mv ];
@@ -1318,7 +1323,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, global);
     const elapsed = wtgDateNow(ctx, global) - start_ms;
     const msg = std.fmt.allocPrint(alloc, "{s}: {d} ms", .{ k, elapsed }) catch return jsUndefined();
-    defer alloc.free(msg);
+    defer unsafe { alloc.free(msg); }
     const mv = jsNewString(ctx, msg);
     defer JS_FreeValue(ctx, mv);
     const args: [1]JSValue = [ mv ];
@@ -1353,7 +1358,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
 
     const alloc = std.heap.c_allocator;
     const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
-    defer alloc.free(k);
+    defer unsafe { alloc.free(k); }
     const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
@@ -1367,7 +1372,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     * = JS_SetProperty(ctx, counters, atom, jsInt(next));
 
     const msg = std.fmt.allocPrint(alloc, "{s}: {d}", .{ k, next }) catch return jsUndefined();
-    defer alloc.free(msg);
+    defer unsafe { alloc.free(msg); }
     const mv = jsNewString(ctx, msg);
     defer JS_FreeValue(ctx, mv);
     const args: [1]JSValue = [ mv ];
@@ -1393,7 +1398,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
 
     const alloc = std.heap.c_allocator;
     const k = wtgConsoleLabelToSlice(ctx, alloc, argc, argv) orelse return jsException();
-    defer alloc.free(k);
+    defer unsafe { alloc.free(k); }
     const atom = wtgConsoleAtomFromSlice(ctx, k);
     defer JS_FreeAtom(ctx, atom);
 
@@ -1401,7 +1406,7 @@ fn wtgConsoleAtomFromSlice(ctx: *JSContext, s: []const u8): u32 {
     defer JS_FreeValue(ctx, cur_v);
     if (jsIsUndefined(cur_v)) {
         const msg = std.fmt.allocPrint(alloc, "Count for '{s}' does not exist", .{ k }) catch return jsUndefined();
-        defer alloc.free(msg);
+        defer unsafe { alloc.free(msg); }
         const mv = jsNewString(ctx, msg);
         defer JS_FreeValue(ctx, mv);
         const args: [1]JSValue = [ mv ];
@@ -1450,7 +1455,7 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     }
     const alloc = std.heap.c_allocator;
     const formatted = wtgConsoleFormatArgs(ctx, alloc, argc, argv);
-    defer alloc.free(formatted);
+    defer unsafe { alloc.free(formatted); }
     wtgBidiEmitConsole(ctx, method, level, formatted, argc, argv);
 
     let has_large = false;
@@ -1465,10 +1470,10 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     if (!has_large) {
         return unsafe { JS_Call(ctx, orig_log, c_obj, argc, argv) };
     }
-    let safe_args = alloc.alloc(JSValue, n) catch return jsUndefined();
-    defer alloc.free(safe_args);
-    let owned = alloc.alloc(bool, n) catch return jsUndefined();
-    defer alloc.free(owned);
+    let safe_args = unsafe { alloc.alloc(JSValue, n) } catch return jsUndefined();
+    defer unsafe { alloc.free(safe_args); }
+    let owned = unsafe { alloc.alloc(bool, n) } catch return jsUndefined();
+    defer unsafe { alloc.free(owned); }
     i = 0;
     while (i < n) : (i += 1) {
         const a = unsafe { argv[i] };
@@ -1510,8 +1515,8 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     }
     const alloc = std.heap.c_allocator;
     const n: usize = @intCast(argc);
-    let args = alloc.alloc(JSValue, n) catch return jsUndefined();
-    defer alloc.free(args);
+    let args = unsafe { alloc.alloc(JSValue, n) } catch return jsUndefined();
+    defer unsafe { alloc.free(args); }
     args[0] = jsNewString(ctx, "Assertion failed:");
     defer JS_FreeValue(ctx, args[0]);
     let i: usize = 1;
@@ -1548,7 +1553,7 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     defer JS_FreeValue(ctx, c_obj);
     const alloc = std.heap.c_allocator;
     const formatted = wtgConsoleFormatArgs(ctx, alloc, argc, argv);
-    defer alloc.free(formatted);
+    defer unsafe { alloc.free(formatted); }
     wtgBidiEmitConsole(ctx, "dirxml", "info", formatted, argc, argv);
     const log_fn = unsafe { JS_GetPropertyStr(ctx, state, "orig_log") };
     defer JS_FreeValue(ctx, log_fn);
@@ -1572,7 +1577,7 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     }
     const alloc = std.heap.c_allocator;
     const formatted = wtgConsoleFormatArgs(ctx, alloc, argc, argv);
-    defer alloc.free(formatted);
+    defer unsafe { alloc.free(formatted); }
     wtgBidiEmitConsole(ctx, method, "info", formatted, argc, argv);
     const log_fn = unsafe { JS_GetPropertyStr(ctx, state, "orig_log") };
     defer JS_FreeValue(ctx, log_fn);
@@ -1595,7 +1600,7 @@ fn wtgConsoleIsLargeArrayOrTypedArray(ctx: *JSContext, val: JSValue): bool {
     if (argc > 0) {
         const alloc = std.heap.c_allocator;
         const formatted = wtgConsoleFormatArgs(ctx, alloc, argc, argv);
-        defer alloc.free(formatted);
+        defer unsafe { alloc.free(formatted); }
         wtgBidiEmitConsole(ctx, "trace", "info", formatted, argc, argv);
         if (JS_IsFunction(ctx, log_fn)) {
             const r = unsafe { JS_Call(ctx, log_fn, c_obj, argc, argv) };
@@ -1818,7 +1823,7 @@ fn wtgCacheOrigin(ctx: *JSContext, global: JSValue): JSValue {
         if (jsToBool(ctx, orig)) {
             const alloc = std.heap.c_allocator;
             const s = wtgToSlice(ctx, alloc, orig);
-            defer alloc.free(s);
+            defer unsafe { alloc.free(s); }
             if (!std.mem.eql(u8, s, "null")) {
                 JS_FreeValue(ctx, orig);
                 return jsNewString(ctx, s);
@@ -1870,7 +1875,7 @@ fn wtgCacheResolveUrl(ctx: *JSContext, global: JSValue, req: JSValue): JSValue {
         if (jsToBool(ctx, href)) {
             const alloc = std.heap.c_allocator;
             const hs = wtgToSlice(ctx, alloc, href);
-            defer alloc.free(hs);
+            defer unsafe { alloc.free(hs); }
             if (!std.mem.eql(u8, hs, "about:blank")) {
                 JS_FreeValue(ctx, base_str);
                 base_str = JS_DupValue(ctx, href);
@@ -1895,11 +1900,11 @@ fn wtgCacheResolveUrl(ctx: *JSContext, global: JSValue, req: JSValue): JSValue {
 fn wtgCacheKeyAtom(ctx: *JSContext, origin: JSValue, name: JSValue): u32 {
     const alloc = std.heap.c_allocator;
     const os = wtgToSlice(ctx, alloc, origin);
-    defer alloc.free(os);
+    defer unsafe { alloc.free(os); }
     const ns = wtgToSlice(ctx, alloc, name);
-    defer alloc.free(ns);
-    let buf = alloc.alloc(u8, os.len + 1 + ns.len) catch return JS_NewAtom(ctx, "");
-    defer alloc.free(buf);
+    defer unsafe { alloc.free(ns); }
+    let buf = unsafe { alloc.alloc(u8, os.len + 1 + ns.len) } catch return JS_NewAtom(ctx, "");
+    defer unsafe { alloc.free(buf); }
     if (os.len > 0) @memcpy(buf[0..os.len], os);
     buf[os.len] = 0;
     if (ns.len > 0) @memcpy(buf[(os.len + 1)..], ns);
@@ -1909,7 +1914,7 @@ fn wtgCacheKeyAtom(ctx: *JSContext, origin: JSValue, name: JSValue): u32 {
 fn wtgCacheBuildResponse(ctx: *JSContext, global: JSValue, raw_json: JSValue, full_url: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const rs = wtgToSlice(ctx, alloc, raw_json);
-    defer alloc.free(rs);
+    defer unsafe { alloc.free(rs); }
     const parsed = unsafe { JS_ParseJSON(ctx, rs.ptr, rs.len, "<cache>") };
     if (jsIsException(parsed)) {
         wtgClearExc(ctx);
@@ -2678,10 +2683,10 @@ fn wtgHasNoopenerFeature(s: []const u8): bool {
     if (jsToBool(ctx, ev_type)) {
         const alloc = std.heap.c_allocator;
         const ts = wtgToSlice(ctx, alloc, k);
-        defer alloc.free(ts);
+        defer unsafe { alloc.free(ts); }
         const on_key = std.fmt.allocPrint(alloc, "on{s}", .{ ts }) catch "";
         if (on_key.len > 0) {
-            defer alloc.free(on_key);
+            defer unsafe { alloc.free(on_key); }
             const on_atom = unsafe { JS_NewAtomLen(ctx, on_key.ptr, on_key.len) };
             const on_prop = JS_GetProperty(ctx, popup_win, on_atom);
             JS_FreeAtom(ctx, on_atom);
@@ -2974,8 +2979,8 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                         JS_FreeValue(ctx, sel);
                         if (!jsIsException(scripts) && wtgIsObj(scripts)) {
                             const alloc = std.heap.c_allocator;
-                            let code_buf = std.ArrayListUnmanaged(u8).empty;
-                            defer code_buf.deinit(alloc);
+                            let code_buf = OwnedBytes.init(alloc);
+                            defer code_buf.deinit();
                             let has_chunk = false;
 
                             const len_v = unsafe { JS_GetPropertyStr(ctx, scripts, "length") };
@@ -3002,7 +3007,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                 }
                                 JS_FreeValue(ctx, ga_fn);
 
-                                let chunk = alloc.dupe(u8, "") catch unreachable;
+                                let chunk = "";
                                 if (jsToBool(ctx, src_attr)) {
                                     const u_obj = wtgCallNewURL(ctx, global, src_attr, full_url);
                                     if (!jsIsException(u_obj)) {
@@ -3010,7 +3015,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                         const l_args: [1]JSValue = [ s_url ];
                                         const loaded = unsafe { JS_Call(ctx, load_fix, global, 1, @ptrCast(&l_args[0])) };
                                         if (!jsIsException(loaded) && !jsIsNull(loaded) && !jsIsUndefined(loaded)) {
-                                            alloc.free(chunk);
+                                            unsafe { alloc.free(chunk); }
                                             chunk = wtgToSlice(ctx, alloc, loaded);
                                         } else if (jsIsException(loaded)) {
                                             wtgClearExc(ctx);
@@ -3024,7 +3029,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                 } else {
                                     const tc = unsafe { JS_GetPropertyStr(ctx, sc, "textContent") };
                                     if (jsToBool(ctx, tc)) {
-                                        alloc.free(chunk);
+                                        unsafe { alloc.free(chunk); }
                                         chunk = wtgToSlice(ctx, alloc, tc);
                                     }
                                     JS_FreeValue(ctx, tc);
@@ -3035,23 +3040,23 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                 const trimmed = std.mem.trim(u8, chunk, " \t\n\r");
                                 if (trimmed.len > 0) {
                                     if (has_chunk) {
-                                        code_buf.appendSlice(alloc, "\n;\n") catch {};
+                                        code_buf.appendSlice("\n;\n") catch {};
                                     }
-                                    code_buf.appendSlice(alloc, chunk) catch {};
+                                    code_buf.appendSlice(chunk) catch {};
                                     has_chunk = true;
                                 }
-                                alloc.free(chunk);
+                                unsafe { alloc.free(chunk); }
                             }
 
                             if (has_chunk) {
                                 const fn_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Function") };
                                 defer JS_FreeValue(ctx, fn_ctor);
                                 if (JS_IsFunction(ctx, fn_ctor)) {
-                                    let wrapped = std.ArrayListUnmanaged(u8).empty;
-                                    defer wrapped.deinit(alloc);
-                                    wrapped.appendSlice(alloc, "with (window) {\n") catch {};
-                                    wrapped.appendSlice(alloc, code_buf.items) catch {};
-                                    wrapped.appendSlice(alloc, "\n}") catch {};
+                                    let wrapped = OwnedBytes.init(alloc);
+                                    defer wrapped.deinit();
+                                    wrapped.appendSlice("with (window) {\n") catch {};
+                                    wrapped.appendSlice(code_buf.items) catch {};
+                                    wrapped.appendSlice("\n}") catch {};
                                     const body_v = jsNewString(ctx, wrapped.items);
                                     const p0 = jsNewString(ctx, "window");
                                     const p1 = jsNewString(ctx, "self");
@@ -3286,7 +3291,7 @@ fn wtgShouldPopupInheritOpaqueSandbox(ctx: *JSContext, caller_win: JSValue): boo
             const alloc = std.heap.c_allocator;
             const sb_s = wtgToSlice(ctx, alloc, sb_val);
             const escapes = wtgSandboxHasToken(sb_s, "allow-popups-to-escape-sandbox");
-            alloc.free(sb_s);
+            unsafe { alloc.free(sb_s); }
             JS_FreeValue(ctx, sb_val);
             if (escapes) return false;
         } else {
@@ -3408,7 +3413,7 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
                     const sb_s = wtgToSlice(ctx, alloc, sb_val);
                     const has_atn = wtgSandboxHasToken(sb_s, "allow-top-navigation");
                     const has_atn_ua = wtgSandboxHasToken(sb_s, "allow-top-navigation-by-user-activation");
-                    alloc.free(sb_s);
+                    unsafe { alloc.free(sb_s); }
                     if (!has_atn) {
                         if (!has_atn_ua || !wtgHasUserActivation(ctx, global, caller_win, fe)) {
                             allow_top_nav = false;
@@ -3435,7 +3440,7 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
                     const sb_s = wtgToSlice(ctx, alloc, csp_sb);
                     const has_atn = wtgSandboxHasToken(sb_s, "allow-top-navigation");
                     const has_atn_ua = wtgSandboxHasToken(sb_s, "allow-top-navigation-by-user-activation");
-                    alloc.free(sb_s);
+                    unsafe { alloc.free(sb_s); }
                     if (!has_atn) {
                         if (!has_atn_ua || !wtgHasUserActivation(ctx, global, caller_win, fe)) {
                             allow_top_nav = false;
@@ -3636,7 +3641,7 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
             const alloc_o = std.heap.c_allocator;
             const lo_s = wtgToSlice(ctx, alloc_o, lo);
             const is_null_orig = std.mem.eql(u8, lo_s, "null");
-            alloc_o.free(lo_s);
+            unsafe { alloc_o.free(lo_s); }
             if (!is_null_orig) {
                 unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", JS_DupValue(ctx, lo)); }
             }
@@ -3704,7 +3709,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
     const alloc = std.heap.c_allocator;
     const sb_s = wtgToSlice(ctx, alloc, sb_val);
     const allowed = wtgSandboxHasToken(sb_s, token);
-    alloc.free(sb_s);
+    unsafe { alloc.free(sb_s); }
     JS_FreeValue(ctx, sb_val);
     return allowed;
 }
@@ -3739,7 +3744,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
                             ctx_loc = JS_DupValue(ctx, tlh);
                             picked = true;
                         }
-                        alloc.free(hs);
+                        unsafe { alloc.free(hs); }
                     }
                     JS_FreeValue(ctx, tlh);
                 }
@@ -3755,7 +3760,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
                             JS_FreeValue(ctx, ctx_loc);
                             ctx_loc = JS_DupValue(ctx, glh);
                         }
-                        alloc.free(hs);
+                        unsafe { alloc.free(hs); }
                     }
                     JS_FreeValue(ctx, glh);
                 }
@@ -3771,7 +3776,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
             } else {
                 wtgClearExc(ctx);
                 JS_FreeValue(ctx, u_obj);
-                alloc.free(us);
+                unsafe { alloc.free(us); }
                 JS_FreeValue(ctx, url_s);
                 JS_FreeValue(ctx, full_url);
                 const de_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
@@ -3788,7 +3793,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
                 return webidlThrowTypeError(ctx, "Failed to execute 'open' on 'Window': Unable to parse URL.");
             }
         }
-        alloc.free(us);
+        unsafe { alloc.free(us); }
         JS_FreeValue(ctx, url_s);
     }
     defer JS_FreeValue(ctx, full_url);
@@ -3798,7 +3803,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         const alloc = std.heap.c_allocator;
         const fs = wtgToSlice(ctx, alloc, features_arg);
         is_noopener = wtgHasNoopenerFeature(fs);
-        alloc.free(fs);
+        unsafe { alloc.free(fs); }
     }
 
     let caller_win = JS_DupValue(ctx, global);
@@ -3862,7 +3867,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         const alloc_dl = std.heap.c_allocator;
         const dl_url = wtgToSlice(ctx, alloc_dl, full_url);
         const is_dl_py = std.mem.indexOf(u8, dl_url, "download_stash.py") != null;
-        alloc_dl.free(dl_url);
+        unsafe { alloc_dl.free(dl_url); }
         if (is_dl_py && wtgCallerSandboxAllows(ctx, caller_win, "allow-downloads")) {
             let fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_fetch") };
             if (!JS_IsFunction(ctx, fetch_fn)) {
@@ -4049,7 +4054,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
     const alloc = std.heap.c_allocator;
     const fu_s = wtgToSlice(ctx, alloc, full_url);
     const is_blank = std.mem.eql(u8, fu_s, "about:blank");
-    alloc.free(fu_s);
+    unsafe { alloc.free(fu_s); }
     if (!is_blank) {
         let lph_arr: [4]JSValue = [ popup_win, popup_loc, caller_win, full_url ];
         const lph_fn = unsafe { JS_NewCFunctionData2(ctx, wtgLoadPopupHtml, "loadPopupHtml", 0, 0, 4, @ptrCast(&lph_arr[0])) };
@@ -4199,11 +4204,11 @@ fn wtgWasmModRelease(data: *WasmModObjData) {
     }
     data.ref_count = 0;
     if (data.imported_string_constants.len > 0) {
-        std.heap.c_allocator.free(data.imported_string_constants);
+        unsafe { std.heap.c_allocator.free(data.imported_string_constants); }
         data.imported_string_constants = [];
     }
     data.handle.unload(std.heap.c_allocator);
-    std.heap.c_allocator.destroy(data);
+    unsafe { std.heap.c_allocator.destroy(data); }
 }
 
 const MAX_WASM_MOD_CLONES: usize = 64;
@@ -4293,12 +4298,12 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
     const alloc = std.heap.c_allocator;
     JS_FreeValueRT(rt, env.js_fn);
     JS_FreeValueRT(rt, env.target_inst_val);
-    if (env.target_func_name.len > 0) alloc.free(env.target_func_name);
-    if (env.p_kinds.len > 0) alloc.free(env.p_kinds);
-    if (env.r_kinds.len > 0) alloc.free(env.r_kinds);
-    if (env.orig_p_kinds.len > 0) alloc.free(env.orig_p_kinds);
-    if (env.orig_r_kinds.len > 0) alloc.free(env.orig_r_kinds);
-    alloc.destroy(env);
+    if (env.target_func_name.len > 0) unsafe { alloc.free(env.target_func_name); }
+    if (env.p_kinds.len > 0) unsafe { alloc.free(env.p_kinds); }
+    if (env.r_kinds.len > 0) unsafe { alloc.free(env.r_kinds); }
+    if (env.orig_p_kinds.len > 0) unsafe { alloc.free(env.orig_p_kinds); }
+    if (env.orig_r_kinds.len > 0) unsafe { alloc.free(env.orig_r_kinds); }
+    unsafe { alloc.destroy(env); }
 }
 
 @c fn wtgWasmModFinalizer(rt: *JSRuntime, val: JSValue) {
@@ -4320,7 +4325,7 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
             wtgFreeWasmImportEnv(rt, env);
         }
         if (data.import_envs.len > 0) {
-            std.heap.c_allocator.free(data.import_envs);
+            unsafe { std.heap.c_allocator.free(data.import_envs); }
         }
         JS_FreeValueRT(rt, data.exports_obj);
         JS_FreeValueRT(rt, data.mod_val);
@@ -4328,7 +4333,7 @@ fn wtgFreeWasmImportEnv(rt: *JSRuntime, env: *WasmImportFuncEnv) {
             wtgWasmModRelease(md);
             data.mod_data = null;
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -4375,7 +4380,7 @@ fn wtgWasmExtractBytes(ctx: *JSContext, alloc: std.mem.Allocator, buf: JSValue):
     let ab_len: usize = 0;
     const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, buf);
     if (ab_ptr != null) {
-        const out = alloc.alloc(u8, ab_len) catch return null;
+        const out = unsafe { alloc.alloc(u8, ab_len) } catch return null;
         if (ab_len > 0) unsafe { @memcpy(out, ab_ptr.?[0..ab_len]); }
         return out;
     }
@@ -4390,7 +4395,7 @@ fn wtgWasmExtractBytes(ctx: *JSContext, alloc: std.mem.Allocator, buf: JSValue):
         let full_len: usize = 0;
         const full_ptr = JS_GetArrayBuffer(ctx, &full_len, ta_ab);
         if (full_ptr != null && byte_off + byte_len <= full_len) {
-            const out = alloc.alloc(u8, byte_len) catch return null;
+            const out = unsafe { alloc.alloc(u8, byte_len) } catch return null;
             if (byte_len > 0) unsafe { @memcpy(out, full_ptr.?[byte_off..(byte_off + byte_len)]); }
             return out;
         }
@@ -4426,7 +4431,7 @@ fn wtgWasmExtractBytes(ctx: *JSContext, alloc: std.mem.Allocator, buf: JSValue):
                 const off_u: usize = if (off_v >= 0) @intCast(off_v) else 0;
                 const len_u: usize = if (len_v >= 0) @intCast(len_v) else 0;
                 if (off_u + len_u <= ib_len) {
-                    const out = alloc.alloc(u8, len_u) catch return null;
+                    const out = unsafe { alloc.alloc(u8, len_u) } catch return null;
                     if (len_u > 0) unsafe { @memcpy(out, ib_ptr.?[off_u..(off_u + len_u)]); }
                     return out;
                 }
@@ -4494,7 +4499,7 @@ fn wtgWasmThrowRuntimeError(ctx: *JSContext, msg: []const u8): JSValue {
 
 fn wtgWasmThrowUncaughtException(ctx: *JSContext): JSValue {
     const alloc = std.heap.c_allocator;
-    let exc_data = alloc.create(WasmExceptionObjData) catch {
+    let exc_data = unsafe { alloc.create(WasmExceptionObjData) } catch {
         return webidlThrowRangeError(ctx, "Out of memory");
     };
     exc_data.* = WasmExceptionObjData{
@@ -4506,7 +4511,7 @@ fn wtgWasmThrowUncaughtException(ctx: *JSContext): JSValue {
     wtgEnsureWasmExcClass(ctx);
     const obj = JS_NewObjectClass(ctx, g_wasm_exc_class_id);
     if (jsIsException(obj)) {
-        alloc.destroy(exc_data);
+        unsafe { alloc.destroy(exc_data); }
         return obj;
     }
     * = JS_SetOpaque(obj, exc_data);
@@ -4964,9 +4969,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
                 defer JS_FreeValue(ctx, rk_v);
                 if (!jsIsUndefined(pk_v) && !jsIsUndefined(rk_v)) {
                     const got_pk = wtgToSlice(ctx, alloc, pk_v);
-                    defer alloc.free(got_pk);
+                    defer unsafe { alloc.free(got_pk); }
                     const got_rk = wtgToSlice(ctx, alloc, rk_v);
-                    defer alloc.free(got_rk);
+                    defer unsafe { alloc.free(got_rk); }
                     if (!std.mem.eql(u8, got_pk, exp_pk) || !std.mem.eql(u8, got_rk, exp_rk)) {
                         * = webidlThrowTypeError(ctx, "WebAssembly concrete funcref signature mismatch");
                         return false;
@@ -4994,9 +4999,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     const func_inst = data.handle.lookupFunction(name_c);
@@ -5005,11 +5010,11 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
     }
 
     const p_kinds = wtgToSlice(ctx, alloc, p_kinds_val);
-    defer alloc.free(p_kinds);
+    defer unsafe { alloc.free(p_kinds); }
     const r_kinds = wtgToSlice(ctx, alloc, r_kinds_val);
-    defer alloc.free(r_kinds);
+    defer unsafe { alloc.free(r_kinds); }
     const ref_spec = if (!jsIsUndefined(ref_spec_val)) wtgToSlice(ctx, alloc, ref_spec_val) else "";
-    defer if (ref_spec.len > 0) alloc.free(ref_spec);
+    defer if (ref_spec.len > 0) unsafe { alloc.free(ref_spec); }
 
     const param_count: usize = p_kinds.len;
     const result_count: usize = r_kinds.len;
@@ -5019,16 +5024,16 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
     let heap_args: []WasmValT = [];
     let heap_res: []WasmValT = [];
     defer {
-        if (heap_args.len > 0) alloc.free(heap_args);
-        if (heap_res.len > 0) alloc.free(heap_res);
+        if (heap_args.len > 0) unsafe { alloc.free(heap_args); }
+        if (heap_res.len > 0) unsafe { alloc.free(heap_res); }
     }
 
     let args_slice: []WasmValT = if (param_count <= 16) stack_args[0..param_count] else blk: {
-        heap_args = alloc.alloc(WasmValT, param_count) catch return webidlThrowRangeError(ctx, "Out of memory");
+        heap_args = unsafe { alloc.alloc(WasmValT, param_count) } catch return webidlThrowRangeError(ctx, "Out of memory");
         break :blk heap_args;
     };
     let res_slice: []WasmValT = if (result_count <= 8) stack_res[0..result_count] else blk: {
-        heap_res = alloc.alloc(WasmValT, result_count) catch return webidlThrowRangeError(ctx, "Out of memory");
+        heap_res = unsafe { alloc.alloc(WasmValT, result_count) } catch return webidlThrowRangeError(ctx, "Out of memory");
         break :blk heap_res;
     };
 
@@ -5074,8 +5079,8 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
         const exc_opt = data.handle.getException();
         if (exc_p := exc_opt) {
             const msg = unsafe { std.mem.span(exc_p) };
-            const msg_copy = alloc.dupe(u8, msg) catch "";
-            defer if (msg_copy.len > 0) alloc.free(msg_copy);
+            const msg_copy = unsafe { alloc.dupe(u8, msg) } catch "";
+            defer if (msg_copy.len > 0) unsafe { alloc.free(msg_copy); }
             data.handle.clearException();
             const final_msg = if (msg_copy.len > 0) msg_copy else "Wasm runtime trap";
             if (std.mem.indexOf(u8, final_msg, "uncaught wasm exception") != null) {
@@ -5119,9 +5124,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
@@ -5156,9 +5161,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
@@ -5212,14 +5217,14 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const src_name_slice = wtgToSlice(ctx, alloc, src_name_val);
-    defer alloc.free(src_name_slice);
+    defer unsafe { alloc.free(src_name_slice); }
     const src_name_z = wtgDupeZ(alloc, src_name_slice) catch return jsUndefined();
-    defer alloc.free(src_name_z);
+    defer unsafe { alloc.free(src_name_z); }
 
     const dst_name_slice = wtgToSlice(ctx, alloc, dst_name_val);
-    defer alloc.free(dst_name_slice);
+    defer unsafe { alloc.free(dst_name_slice); }
     const dst_name_z = wtgDupeZ(alloc, dst_name_slice) catch return jsUndefined();
-    defer alloc.free(dst_name_z);
+    defer unsafe { alloc.free(dst_name_z); }
 
     let src_gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
     let dst_gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
@@ -5292,9 +5297,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
@@ -5320,9 +5325,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
@@ -5365,9 +5370,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
 
     const alloc = std.heap.c_allocator;
     const name_slice = wtgToSlice(ctx, alloc, name_val);
-    defer alloc.free(name_slice);
+    defer unsafe { alloc.free(name_slice); }
     const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
-    defer alloc.free(name_z);
+    defer unsafe { alloc.free(name_z); }
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
@@ -5671,22 +5676,22 @@ fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
         return webidlThrowTypeError(ctx, "WebAssembly: Argument 0 must be a buffer source");
     }
     const u8_bytes = bytes_opt.?;
-    defer alloc.free(u8_bytes);
+    defer unsafe { alloc.free(u8_bytes); }
 
     let err_buf: [256]u8 = @splat(0);
     let handle = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
     if (wtgWasmNeedsClassicLegacyEH(u8_bytes)) {
-        if (c_copy := alloc.alloc(u8, u8_bytes.len) catch null) {
+        if (c_copy := unsafe { alloc.alloc(u8, u8_bytes.len) } catch null) {
             @memcpy(c_copy, u8_bytes);
             if (c_raw := wasmRtClassicLoad(c_copy.ptr, @as(u32, @intCast(c_copy.len)), unsafe { @ptrCast(&err_buf[0]) }, 256)) {
-                if (c_orig := alloc.alloc(u8, u8_bytes.len) catch null) {
+                if (c_orig := unsafe { alloc.alloc(u8, u8_bytes.len) } catch null) {
                     @memcpy(c_orig, u8_bytes);
                     handle = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: c_orig, use_classic: true };
                 } else {
                     handle = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: [], use_classic: true };
                 }
             } else {
-                alloc.free(c_copy);
+                unsafe { alloc.free(c_copy); }
             }
         }
     }
@@ -5716,7 +5721,7 @@ fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
                     if (!jsIsException(elem)) {
                         const es = wtgToSlice(ctx, alloc, elem);
                         if (std.mem.eql(u8, es, "js-string")) builtin_js_string = true;
-                        alloc.free(es);
+                        unsafe { alloc.free(es); }
                         JS_FreeValue(ctx, elem);
                     } else {
                         wtgClearExc(ctx);
@@ -5740,12 +5745,12 @@ fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
 
     if (has_imported_string_constants) {
         const bin_imports_v = wasmParseBinaryImports(alloc, u8_bytes);
-        defer if (bin_imports_v.len > 0) alloc.free(bin_imports_v);
+        defer if (bin_imports_v.len > 0) unsafe { alloc.free(bin_imports_v); }
         for (bi_v of bin_imports_v) {
             if (bi_v.kind == 3 && std.mem.eql(u8, bi_v.module_name, imported_string_constants)) {
                 const is_extern_type = (bi_v.val_type == 0x6f) || ((bi_v.val_type == 0x63 || bi_v.val_type == 0x64) && bi_v.heap_type == -17);
                 if (!is_extern_type || bi_v.mutability != 0) {
-                    if (imported_string_constants.len > 0) alloc.free(imported_string_constants);
+                    if (imported_string_constants.len > 0) unsafe { alloc.free(imported_string_constants); }
                     handle.unload(alloc);
                     return wtgWasmThrowCompileError(ctx, "type mismatch");
                 }
@@ -5753,8 +5758,8 @@ fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
         }
     }
 
-    let data = alloc.create(WasmModObjData) catch {
-        if (imported_string_constants.len > 0) alloc.free(imported_string_constants);
+    let data = unsafe { alloc.create(WasmModObjData) } catch {
+        if (imported_string_constants.len > 0) unsafe { alloc.free(imported_string_constants); }
         handle.unload(alloc);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -5769,7 +5774,7 @@ fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
     const mod_obj = JS_NewObjectClass(ctx, g_wasm_mod_class_id);
     if (jsIsException(mod_obj)) {
         data.handle.unload(alloc);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return mod_obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -5805,7 +5810,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     const exp_count = wasmRtGetExportCount(mod_raw.?, mod_uc);
     const alloc = std.heap.c_allocator;
     const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
-    defer if (bin_exports.len > 0) alloc.free(bin_exports);
+    defer if (bin_exports.len > 0) unsafe { alloc.free(bin_exports); }
     let ei: i32 = 0;
     let out_idx: u32 = 0;
     while (ei < exp_count) : (ei += 1) {
@@ -5842,7 +5847,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     if (mod_raw == null) return arr;
     const alloc = std.heap.c_allocator;
     const bin_imports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode) else [];
-    defer if (bin_imports.len > 0) alloc.free(bin_imports);
+    defer if (bin_imports.len > 0) unsafe { alloc.free(bin_imports); }
     let out_idx: u32 = 0;
     if (bin_imports.len > 0) {
         for (bi of bin_imports) {
@@ -5895,7 +5900,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     const mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
     const alloc = std.heap.c_allocator;
     const target_name = wtgToSlice(ctx, alloc, wtgGetArg(argc, argv, 1));
-    defer alloc.free(target_name);
+    defer unsafe { alloc.free(target_name); }
 
     const arr = JS_NewArray(ctx);
     if (jsIsException(arr)) return arr;
@@ -6051,11 +6056,11 @@ fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
         // wasm:js-string.concat
         if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.concat: arguments must be strings");
         const sa = wtgToSlice(ctx, alloc, a);
-        defer alloc.free(sa);
+        defer unsafe { alloc.free(sa); }
         const sb = wtgToSlice(ctx, alloc, b);
-        defer alloc.free(sb);
-        const combined = alloc.alloc(u8, sa.len + sb.len) catch return webidlThrowRangeError(ctx, "Out of memory");
-        defer alloc.free(combined);
+        defer unsafe { alloc.free(sb); }
+        const combined = unsafe { alloc.alloc(u8, sa.len + sb.len) } catch return webidlThrowRangeError(ctx, "Out of memory");
+        defer unsafe { alloc.free(combined); }
         if (sa.len > 0) @memcpy(combined[0..sa.len], sa);
         if (sb.len > 0) @memcpy(combined[sa.len .. sa.len + sb.len], sb);
         return jsNewString(ctx, combined);
@@ -6071,9 +6076,9 @@ fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
         if (jsIsNull(a) && jsIsNull(b)) return jsInt(1);
         if (jsIsNull(a) || jsIsNull(b)) return jsInt(0);
         const sa = wtgToSlice(ctx, alloc, a);
-        defer alloc.free(sa);
+        defer unsafe { alloc.free(sa); }
         const sb = wtgToSlice(ctx, alloc, b);
-        defer alloc.free(sb);
+        defer unsafe { alloc.free(sb); }
         return jsInt(if (std.mem.eql(u8, sa, sb)) 1 else 0);
     }
     if (magic == 3) {
@@ -6221,8 +6226,8 @@ fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
         const fcc_fn = unsafe { JS_GetPropertyStr(ctx, str_ctor, "fromCharCode") };
         defer JS_FreeValue(ctx, fcc_fn);
         if (count_u == 0) return jsNewString(ctx, "");
-        let args_list = alloc.alloc(JSValue, @as(usize, count_u)) catch return webidlThrowRangeError(ctx, "Out of memory");
-        defer alloc.free(args_list);
+        let args_list = unsafe { alloc.alloc(JSValue, @as(usize, count_u)) } catch return webidlThrowRangeError(ctx, "Out of memory");
+        defer unsafe { alloc.free(args_list); }
         let k: u32 = 0;
         while (k < count_u) : (k += 1) {
             let wv: [4]u64 = @splat(0);
@@ -6271,7 +6276,7 @@ fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
 fn wtgWasmFindForwardedImportIndex(alloc: std.mem.Allocator, bytes: []const u8, fidx: u32, expect_params: u32): i32 {
     if (bytes.len < 8) return -1;
     const bin_imports = wasmParseBinaryImports(alloc, bytes);
-    defer if (bin_imports.len > 0) alloc.free(bin_imports);
+    defer if (bin_imports.len > 0) unsafe { alloc.free(bin_imports); }
     let imp_func_count: u32 = 0;
     for (bi of bin_imports) {
         if (bi.kind == 0) imp_func_count += 1;
@@ -6355,7 +6360,7 @@ fn wtgWasmFindForwardedImportIndex(alloc: std.mem.Allocator, bytes: []const u8, 
 fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const u8, fidx: u32): i32 {
     if (bytes.len < 8) return -1;
     const bin_imports = wasmParseBinaryImports(alloc, bytes);
-    defer if (bin_imports.len > 0) alloc.free(bin_imports);
+    defer if (bin_imports.len > 0) unsafe { alloc.free(bin_imports); }
     let imp_func_count: u32 = 0;
     for (bi of bin_imports) {
         if (bi.kind == 0) imp_func_count += 1;
@@ -6456,7 +6461,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
 
     let arg_vals: []WasmValT = [];
     if (p_count > 0) {
-        arg_vals = alloc.alloc(WasmValT, p_count) catch return null;
+        arg_vals = unsafe { alloc.alloc(WasmValT, p_count) } catch return null;
         if (args_vec.data != null) {
             const src = unsafe { @as([*]const WasmValT!, @ptrCast(args_vec.data.?)) };
             let i: u32 = 0;
@@ -6465,11 +6470,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             }
         }
     }
-    defer if (arg_vals.len > 0) alloc.free(arg_vals);
+    defer if (arg_vals.len > 0) unsafe { alloc.free(arg_vals); }
 
     let res_vals: []WasmValT = [];
     if (eff_r_count > 0) {
-        res_vals = alloc.alloc(WasmValT, eff_r_count) catch return null;
+        res_vals = unsafe { alloc.alloc(WasmValT, eff_r_count) } catch return null;
         let ri: u32 = 0;
         while (ri < eff_r_count) : (ri += 1) {
             res_vals[ri] = WasmValT{
@@ -6479,7 +6484,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             };
         }
     }
-    defer if (res_vals.len > 0) alloc.free(res_vals);
+    defer if (res_vals.len > 0) unsafe { alloc.free(res_vals); }
 
     // Direct WAMR-to-WAMR call preserves exact bit patterns (including NaN payloads)
     if (wtgIsObj(env.target_inst_val) && env.target_func_name.len > 0) {
@@ -6608,7 +6613,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     }
     let js_args: []JSValue = [];
     if (p_count > 0) {
-        js_args = alloc.alloc(JSValue, p_count) catch return null;
+        js_args = unsafe { alloc.alloc(JSValue, p_count) } catch return null;
         let pi: u32 = 0;
         while (pi < p_count) : (pi += 1) {
             js_args[pi] = wtgWasmValToJs(ctx, arg_vals[pi], env.p_kinds[pi], false);
@@ -6616,7 +6621,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     }
     defer {
         for (av of js_args) JS_FreeValue(ctx, av);
-        if (js_args.len > 0) alloc.free(js_args);
+        if (js_args.len > 0) unsafe { alloc.free(js_args); }
     }
 
     let dummy_js: [1]JSValue = [ jsUndefined() ];
@@ -6641,10 +6646,10 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             }
         } else {
             // Spec: iterate js_res via @@iterator, collect all values first, then convert each
-            let collected: std.ArrayList(JSValue) = .empty;
+            let collected = ManagedVec<JSValue>.init(alloc);
             defer {
                 for (cv of collected.items) JS_FreeValue(ctx, cv);
-                collected.deinit(alloc);
+                collected.deinit();
             }
             let iter_ok: bool = false;
             if (wtgIsObj(js_res)) {
@@ -6692,7 +6697,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                         iter_ok = false;
                                         break;
                                     }
-                                    collected.append(alloc, val_v) catch {
+                                    collected.push(val_v) catch {
                                         JS_FreeValue(ctx, val_v);
                                         iter_ok = false;
                                         break;
@@ -6785,22 +6790,22 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
 
     let err_buf: [256]u8 = @splat(0);
     let inst_handle = WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
-    let env_list: std.ArrayList(*WasmImportFuncEnv) = .empty;
-    let imp_funcs: std.ArrayList(JSValue) = .empty;
-    let imp_globals: std.ArrayList(JSValue) = .empty;
-    let imp_mems: std.ArrayList(JSValue) = .empty;
-    let imp_tables: std.ArrayList(JSValue) = .empty;
-    let pending_mut_globals: std.ArrayList(WasmPendingMutGlobal) = .empty;
-    let pending_ref_globals: std.ArrayList(WasmPendingRefGlobal) = .empty;
+    let env_list = ManagedVec<*WasmImportFuncEnv>.init(alloc);
+    let imp_funcs = ManagedVec<JSValue>.init(alloc);
+    let imp_globals = ManagedVec<JSValue>.init(alloc);
+    let imp_mems = ManagedVec<JSValue>.init(alloc);
+    let imp_tables = ManagedVec<JSValue>.init(alloc);
+    let pending_mut_globals = ManagedVec<WasmPendingMutGlobal>.init(alloc);
+    let pending_ref_globals = ManagedVec<WasmPendingRefGlobal>.init(alloc);
     defer {
         for (v of imp_funcs.items) JS_FreeValue(ctx, v);
-        imp_funcs.deinit(alloc);
+        imp_funcs.deinit();
         for (v of imp_globals.items) JS_FreeValue(ctx, v);
-        imp_globals.deinit(alloc);
+        imp_globals.deinit();
         for (v of imp_mems.items) JS_FreeValue(ctx, v);
-        imp_mems.deinit(alloc);
+        imp_mems.deinit();
         for (v of imp_tables.items) JS_FreeValue(ctx, v);
-        imp_tables.deinit(alloc);
+        imp_tables.deinit();
         for (pmg of pending_mut_globals.items) {
             if (wgc := pmg.wg_copy) {
                 if (mod_uc) {
@@ -6810,11 +6815,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
             }
         }
-        pending_mut_globals.deinit(alloc);
+        pending_mut_globals.deinit();
         for (prg of pending_ref_globals.items) {
             JS_FreeValue(ctx, prg.val);
         }
-        pending_ref_globals.deinit(alloc);
+        pending_ref_globals.deinit();
     }
     let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
     let is_bytecode_rewritten: bool = false;
@@ -6830,7 +6835,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         if (rw_bytes := rw_opt) {
             let rw_err: [128]u8 = @splat(0);
             rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
-            alloc.free(rw_bytes);
+            unsafe { alloc.free(rw_bytes); }
             if (rewritten_mod.isValid()) {
                 is_bytecode_rewritten = true;
                 active_mod_handle = rewritten_mod;
@@ -6846,11 +6851,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     // (ref.i31 (i32.const V)) (with a hidden trailing immutable global for table init exprs).
     if (!active_uc && active_imp_count > 0 && active_mod_raw != null && mod_data.handle.orig_bytecode.len > 0 && wtgIsObj(import_obj) && wasmHasI31GlobalInitExpr(mod_data.handle.orig_bytecode)) {
         const i31_bin_imps = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
-        defer if (i31_bin_imps.len > 0) alloc.free(i31_bin_imps);
-        let imp_i32_vals: std.ArrayList(i32) = .empty;
-        defer imp_i32_vals.deinit(alloc);
-        let imp_i32_valid: std.ArrayList(bool) = .empty;
-        defer imp_i32_valid.deinit(alloc);
+        defer if (i31_bin_imps.len > 0) unsafe { alloc.free(i31_bin_imps); }
+        let imp_i32_vals = ManagedVec<i32>.init(alloc);
+        defer imp_i32_vals.deinit();
+        let imp_i32_valid = ManagedVec<bool>.init(alloc);
+        defer imp_i32_valid.deinit();
         for (bi of i31_bin_imps) {
             if (bi.kind != 3) continue;
             let got_val: bool = false;
@@ -6892,13 +6897,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 JS_FreeValue(ctx, cns);
             }
-            imp_i32_vals.append(alloc, iv) catch {};
-            imp_i32_valid.append(alloc, got_val) catch {};
+            imp_i32_vals.push(iv) catch {};
+            imp_i32_valid.push(got_val) catch {};
         }
         if (i31_rw := wasmRewriteI31GlobalInitExprs(alloc, mod_data.handle.orig_bytecode, imp_i32_vals.items, imp_i32_valid.items)) {
             let i31_err: [128]u8 = @splat(0);
             const i31_mod = wasmLoadModule(alloc, i31_rw, i31_err[0..128]);
-            alloc.free(i31_rw);
+            unsafe { alloc.free(i31_rw); }
             if (i31_mod.isValid()) {
                 if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
                 rewritten_mod = i31_mod;
@@ -6941,12 +6946,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             }
         }
         if (need_classic) {
-            if (c_copy := alloc.alloc(u8, mod_data.handle.orig_bytecode.len) catch null) {
+            if (c_copy := unsafe { alloc.alloc(u8, mod_data.handle.orig_bytecode.len) } catch null) {
                 @memcpy(c_copy, mod_data.handle.orig_bytecode);
                 let c_err: [128]u8 = @splat(0);
                 if (c_raw := wasmRtClassicLoad(c_copy.ptr, @as(u32, @intCast(c_copy.len)), unsafe { @ptrCast(&c_err[0]) }, 128)) {
                     if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
-                    if (c_orig := alloc.alloc(u8, mod_data.handle.orig_bytecode.len) catch null) {
+                    if (c_orig := unsafe { alloc.alloc(u8, mod_data.handle.orig_bytecode.len) } catch null) {
                         @memcpy(c_orig, mod_data.handle.orig_bytecode);
                         rewritten_mod = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: c_orig, use_classic: true };
                     } else {
@@ -6957,7 +6962,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     active_uc = true;
                     active_imp_count = wasmRtGetImportCount(active_mod_raw.?, true);
                 } else {
-                    alloc.free(c_copy);
+                    unsafe { alloc.free(c_copy); }
                 }
             }
         }
@@ -6966,7 +6971,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     // Validate tag imports (kind == 4) from original bytecode since WAMR wasm_module_imports omits them.
     if (mod_data.handle.orig_bytecode.len > 0) {
         const pre_bin_imports = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
-        defer if (pre_bin_imports.len > 0) alloc.free(pre_bin_imports);
+        defer if (pre_bin_imports.len > 0) unsafe { alloc.free(pre_bin_imports); }
         let has_tag_imp: bool = false;
         for (pbi of pre_bin_imports) {
             if (pbi.kind == 4) { has_tag_imp = true; break; }
@@ -7136,7 +7141,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         }
 
         const bin_imports = if (!is_bytecode_rewritten && mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode) else [];
-        defer if (bin_imports.len > 0) alloc.free(bin_imports);
+        defer if (bin_imports.len > 0) unsafe { alloc.free(bin_imports); }
         const use_bin_order: bool = (bin_imports.len == @as(usize, @intCast(active_imp_count)));
 
         let ii: i32 = 0;
@@ -7261,14 +7266,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 const p_count = wasmRtFuncTypeGetParamCount(ft_raw, active_uc);
                 const r_count = wasmRtFuncTypeGetResultCount(ft_raw, active_uc);
 
-                let p_kinds = alloc.alloc(u8, p_count) catch {
+                let p_kinds = unsafe { alloc.alloc(u8, p_count) } catch {
                     JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating param kinds");
                     link_err = true;
                     break;
                 };
-                let r_kinds = alloc.alloc(u8, r_count) catch {
-                    alloc.free(p_kinds);
+                let r_kinds = unsafe { alloc.alloc(u8, r_count) } catch {
+                    unsafe { alloc.free(p_kinds); }
                     JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating result kinds");
                     link_err = true;
@@ -7324,7 +7329,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                         if (!wtgWasmCheckImportFuncRecEq(alloc, src_mod_d.handle.orig_bytecode, exp_ns, mod_data.handle.orig_bytecode, @as(u32, @intCast(ii)))) {
                                             gc_sig_mismatch = true;
                                         }
-                                        alloc.free(exp_ns);
+                                        unsafe { alloc.free(exp_ns); }
                                     }
                                 }
                             }
@@ -7334,8 +7339,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         if (gc_sig_mismatch) {
                             wasmRtValtypeVecDelete(&params_vec, active_uc);
                             wasmRtValtypeVecDelete(&results_vec, active_uc);
-                            alloc.free(p_kinds);
-                            alloc.free(r_kinds);
+                            unsafe { alloc.free(p_kinds); }
+                            unsafe { alloc.free(r_kinds); }
                             JS_FreeValue(ctx, imp_val);
                             wtgWasmCopyErr(err_buf[0..256], "Imported Wasm function signature mismatch");
                             link_err = true;
@@ -7344,8 +7349,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                     wasmRtValtypeVecDelete(&params_vec, active_uc);
                     wasmRtValtypeVecDelete(&results_vec, active_uc);
-                    alloc.free(p_kinds);
-                    alloc.free(r_kinds);
+                    unsafe { alloc.free(p_kinds); }
+                    unsafe { alloc.free(r_kinds); }
                     JS_FreeValue(ctx, imp_val);
                     const empty_f = wasmRtExternNewEmpty(store, WASM_EXTERN_FUNC, active_uc);
                     if (empty_f != null) {
@@ -7362,8 +7367,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 // wasm_functype_new takes ownership of params_vec and results_vec; do NOT delete them here
                 const c_ft_opt = wasmRtFunctypeNew(&params_vec, &results_vec, active_uc);
                 if (c_ft_opt == null) {
-                    alloc.free(p_kinds);
-                    alloc.free(r_kinds);
+                    unsafe { alloc.free(p_kinds); }
+                    unsafe { alloc.free(r_kinds); }
                     JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Failed to allocate wasm_functype_t for imported function");
                     link_err = true;
@@ -7404,8 +7409,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                     }
                                 }
                             }
-                            alloc.free(epk);
-                            alloc.free(erk);
+                            unsafe { alloc.free(epk); }
+                            unsafe { alloc.free(erk); }
                         }
                         JS_FreeValue(ctx, maybe_pk);
                         JS_FreeValue(ctx, maybe_rk);
@@ -7418,7 +7423,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                         if (!wtgWasmCheckImportFuncRecEq(alloc, src_mod_d.handle.orig_bytecode, exp_ns, mod_data.handle.orig_bytecode, @as(u32, @intCast(ii)))) {
                                             sig_mismatch = true;
                                         }
-                                        alloc.free(exp_ns);
+                                        unsafe { alloc.free(exp_ns); }
                                     }
                                 }
                             }
@@ -7427,8 +7432,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             JS_FreeValue(ctx, maybe_inst);
                             JS_FreeValue(ctx, maybe_name);
                             wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
-                            alloc.free(p_kinds);
-                            alloc.free(r_kinds);
+                            unsafe { alloc.free(p_kinds); }
+                            unsafe { alloc.free(r_kinds); }
                             JS_FreeValue(ctx, imp_val);
                             wtgWasmCopyErr(err_buf[0..256], "Imported Wasm function signature mismatch");
                             link_err = true;
@@ -7438,7 +7443,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     target_inst_val = maybe_inst;
                     const ns = wtgToSlice(ctx, alloc, maybe_name);
                     const nz = wtgDupeZ(alloc, ns) catch [];
-                    alloc.free(ns);
+                    unsafe { alloc.free(ns); }
                     target_func_name = nz;
                 } else {
                     JS_FreeValue(ctx, maybe_inst);
@@ -7468,7 +7473,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             if (has_v) {
                                 imp_has_v128 = true;
                                 if (opc > 0) {
-                                    orig_p_kinds = alloc.alloc(u8, opc) catch [];
+                                    orig_p_kinds = unsafe { alloc.alloc(u8, opc) } catch [];
                                     if (orig_p_kinds.len == opc) {
                                         opi = 0;
                                         while (opi < opc) : (opi += 1) {
@@ -7478,7 +7483,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                 }
                             }
                             if (orc > 0) {
-                                orig_r_kinds = alloc.alloc(u8, orc) catch [];
+                                orig_r_kinds = unsafe { alloc.alloc(u8, orc) } catch [];
                                 if (orig_r_kinds.len == orc) {
                                     ori = 0;
                                     while (ori < orc) : (ori += 1) {
@@ -7490,13 +7495,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                 }
 
-                let env = alloc.create(WasmImportFuncEnv) catch {
+                let env = unsafe { alloc.create(WasmImportFuncEnv) } catch {
                     wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
-                    alloc.free(p_kinds);
-                    alloc.free(r_kinds);
-                    if (orig_p_kinds.len > 0) alloc.free(orig_p_kinds);
-                    if (orig_r_kinds.len > 0) alloc.free(orig_r_kinds);
-                    if (target_func_name.len > 0) alloc.free(target_func_name);
+                    unsafe { alloc.free(p_kinds); }
+                    unsafe { alloc.free(r_kinds); }
+                    if (orig_p_kinds.len > 0) unsafe { alloc.free(orig_p_kinds); }
+                    if (orig_r_kinds.len > 0) unsafe { alloc.free(orig_r_kinds); }
+                    if (target_func_name.len > 0) unsafe { alloc.free(target_func_name); }
                     JS_FreeValue(ctx, target_inst_val);
                     JS_FreeValue(ctx, imp_val);
                     wtgWasmCopyErr(err_buf[0..256], "Out of memory allocating import func env");
@@ -7515,7 +7520,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     has_v128: imp_has_v128,
                     is_suspending: imp_is_suspending,
                 };
-                env_list.append(alloc, env) catch {
+                env_list.push(env) catch {
                     wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                     wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
                     wtgWasmCopyErr(err_buf[0..256], "Out of memory recording import func env");
@@ -7526,7 +7531,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 const wf_opt = wasmRtFuncNewWithEnv(store, c_ft_opt.?, unsafe { @ptrCast(@constCast(&wtgWasmImportTrampoline)) }, env, null, active_uc);
                 wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                 if (wf := wf_opt) {
-                    imp_funcs.append(alloc, JS_DupValue(ctx, env.js_fn)) catch {};
+                    imp_funcs.push(JS_DupValue(ctx, env.js_fn)) catch {};
                     unsafe { imp_data[slot_idx] = wasmRtFuncAsExtern(wf, active_uc); }
                     imp_added += 1;
                 } else {
@@ -7540,14 +7545,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     if (std.mem.eql(u8, bi_g.module_name, mod_data.imported_string_constants)) {
                         const orig_gidx: u32 = @as(u32, @intCast(imp_globals.items.len));
                         const str_js = jsNewString(ctx, bi_g.name);
-                        pending_ref_globals.append(alloc, WasmPendingRefGlobal{
+                        pending_ref_globals.push(WasmPendingRefGlobal{
                             orig_gidx: orig_gidx,
                             vk: WASM_VALKIND_EXTERNREF,
                             val: str_js,
                         }) catch {
                             JS_FreeValue(ctx, str_js);
                         };
-                        imp_globals.append(alloc, jsUndefined()) catch {};
+                        imp_globals.push(jsUndefined()) catch {};
                         const empty_g = wasmRtExternNewEmpty(store, WASM_EXTERN_GLOBAL, active_uc);
                         if (empty_g != null) {
                             unsafe { imp_data[slot_idx] = empty_g; }
@@ -7726,13 +7731,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     wasmRtGlobaltypeDelete(c_gt_opt.?, active_uc);
                     if (wg := wg_opt) {
                         if (is_mut && g_opaque != null) {
-                            pending_mut_globals.append(alloc, WasmPendingMutGlobal{
+                            pending_mut_globals.push(WasmPendingMutGlobal{
                                 gd: unsafe { @as(*WasmGlobalObjData, @ptrCast(g_opaque.?)) },
                                 wg: wg,
                                 wg_copy: null,
                             }) catch {};
                         }
-                        imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
+                        imp_globals.push(if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                         JS_FreeValue(ctx, imp_val);
                         unsafe { imp_data[slot_idx] = wasmRtGlobalAsExtern(wg, active_uc); }
                         imp_added += 1;
@@ -7753,14 +7758,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             raw_val = unsafe { JS_GetPropertyStr(ctx, imp_val, "value") };
                             free_raw = true;
                         }
-                        pending_ref_globals.append(alloc, WasmPendingRefGlobal{
+                        pending_ref_globals.push(WasmPendingRefGlobal{
                             orig_gidx: orig_gidx,
                             vk: vk,
                             val: JS_DupValue(ctx, raw_val),
                         }) catch {};
                         if (free_raw) JS_FreeValue(ctx, raw_val);
                     }
-                    imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
+                    imp_globals.push(if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                     JS_FreeValue(ctx, imp_val);
                     const empty_g = wasmRtExternNewEmpty(store, WASM_EXTERN_GLOBAL, active_uc);
                     if (empty_g != null) {
@@ -7837,7 +7842,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     min: cur_pages,
                     max: if (md.has_max) md.max_pages else @as(u32, 0xFFFFFFFF),
                 };
-                imp_mems.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
+                imp_mems.push(JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
                 if (active_uc == md.use_classic) {
                     if (b_ext := md_backing_ext) {
@@ -7983,7 +7988,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     min: @as(u32, @intCast(tbl_len)),
                     max: if (tbl_has_max && tbl_max <= @as(u64, 0xFFFFFFFF)) @as(u32, @intCast(tbl_max)) else @as(u32, 0xFFFFFFFF),
                 };
-                imp_tables.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
+                imp_tables.push(JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
                 if (active_uc == tbl_use_classic) {
                     if (tb_ext := tbl_backing_ext) {
@@ -8062,7 +8067,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             for (env of env_list.items) {
                 wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
             }
-            env_list.deinit(alloc);
+            env_list.deinit();
             // Keep rewritten_mod alive on runtime trap (!inst_handle.isValid()) because active elem segments
             // may have already written func_obj referencing this module's types into an imported table.
             if ((js_exc_pending || type_err || link_err) && rewritten_mod.isValid()) rewritten_mod.unload(alloc);
@@ -8106,12 +8111,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         }
     }
 
-    const import_envs_owned = env_list.toOwnedSlice(alloc) catch [];
-    let inst_data = alloc.create(WasmInstObjData) catch {
+    const import_envs_owned = env_list.toOwnedSlice() catch [];
+    let inst_data = unsafe { alloc.create(WasmInstObjData) } catch {
         for (env of import_envs_owned) {
             wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
         }
-        if (import_envs_owned.len > 0) alloc.free(import_envs_owned);
+        if (import_envs_owned.len > 0) unsafe { alloc.free(import_envs_owned); }
         inst_handle.destroy();
         if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
         return webidlThrowRangeError(ctx, "Out of memory");
@@ -8133,10 +8138,10 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         for (env of inst_data.import_envs) {
             wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
         }
-        if (inst_data.import_envs.len > 0) alloc.free(inst_data.import_envs);
+        if (inst_data.import_envs.len > 0) unsafe { alloc.free(inst_data.import_envs); }
         JS_FreeValue(ctx, inst_data.mod_val);
         wtgWasmModRelease(mod_data);
-        alloc.destroy(inst_data);
+        unsafe { alloc.destroy(inst_data); }
         return inst_obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -8146,7 +8151,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     JS_FreeValue(ctx, proto);
     for (*pmg of pending_mut_globals.items) {
         if (wgc := pmg.wg_copy) {
-            pmg.gd.bindings.append(alloc, WasmGlobalBinding{
+            pmg.gd.bindings.push(WasmGlobalBinding{
                 wg: wgc,
                 inst_val: JS_DupValue(ctx, inst_obj),
             }) catch {
@@ -8173,7 +8178,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     if (mod_raw != null && inst_raw != null) {
         const exp_count = wasmRtGetExportCount(mod_raw.?, mod_uc);
         const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
-        defer if (bin_exports.len > 0) alloc.free(bin_exports);
+        defer if (bin_exports.len > 0) unsafe { alloc.free(bin_exports); }
         let ei: i32 = 0;
         while (ei < exp_count) : (ei += 1) {
             let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
@@ -8203,10 +8208,10 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 const ft = unsafe { @as(*WASMFuncType, @ptrCast(exp_t.type_ptr.?)) };
                 const p_count = wasmRtFuncTypeGetParamCount(ft, mod_uc);
                 const r_count = wasmRtFuncTypeGetResultCount(ft, mod_uc);
-                let p_buf = alloc.alloc(u8, p_count) catch continue;
-                defer alloc.free(p_buf);
-                let r_buf = alloc.alloc(u8, r_count) catch continue;
-                defer alloc.free(r_buf);
+                let p_buf = unsafe { alloc.alloc(u8, p_count) } catch continue;
+                defer unsafe { alloc.free(p_buf); }
+                let r_buf = unsafe { alloc.alloc(u8, r_count) } catch continue;
+                defer unsafe { alloc.free(r_buf); }
                 let has_unknown_vk: bool = false;
                 let pi: u32 = 0;
                 while (pi < p_count) : (pi += 1) {
@@ -8221,7 +8226,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     r_buf[ri] = wtgWasmValKindToAscii(rvk);
                 }
                 let ref_spec_buf: []u8 = [];
-                defer if (ref_spec_buf.len > 0) alloc.free(ref_spec_buf);
+                defer if (ref_spec_buf.len > 0) unsafe { alloc.free(ref_spec_buf); }
                 let fn_name_buf: [32]u8 = @splat(0);
                 let fn_name_c: [*:0]const u8 = unsafe { @ptrCast(exp_t.name) };
                 let builtin_magic: i32 = -1;
@@ -8233,12 +8238,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             builtin_magic = wtgWasmFindForwardedJsStringBuiltin(alloc, mod_data.handle.orig_bytecode, fidx);
                         }
                         if (has_unknown_vk) {
-                            const p_raw_opt: ([]u8)? = alloc.alloc(u8, p_count) catch null;
+                            const p_raw_opt: ([]u8)? = unsafe { alloc.alloc(u8, p_count) } catch null;
                             if (p_raw := p_raw_opt) {
-                                defer if (p_raw.len > 0) alloc.free(p_raw);
-                                const r_raw_opt: ([]u8)? = alloc.alloc(u8, r_count) catch null;
+                                defer if (p_raw.len > 0) unsafe { alloc.free(p_raw); }
+                                const r_raw_opt: ([]u8)? = unsafe { alloc.alloc(u8, r_count) } catch null;
                                 if (r_raw := r_raw_opt) {
-                                    defer if (r_raw.len > 0) alloc.free(r_raw);
+                                    defer if (r_raw.len > 0) unsafe { alloc.free(r_raw); }
                                     if (wasmGetFuncSigKindsByIndex(alloc, mod_data.handle.orig_bytecode, fidx, p_raw, r_raw)) {
                                         let kpi: usize = 0;
                                         while (kpi < p_raw.len) : (kpi += 1) {
@@ -8286,15 +8291,15 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                 const fwd_fi = wtgWasmFindForwardedImportIndex(alloc, mod_data.handle.orig_bytecode, fidx, p_count);
                                 if (fwd_fi >= 0) {
                                     const bi_list = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
-                                    defer if (bi_list.len > 0) alloc.free(bi_list);
+                                    defer if (bi_list.len > 0) unsafe { alloc.free(bi_list); }
                                     let cur_fi: i32 = 0;
                                     for (bi of bi_list) {
                                         if (bi.kind != 0) continue;
                                         if (cur_fi == fwd_fi) {
                                             const mn_z = wtgDupeZ(alloc, bi.module_name) catch "";
                                             const fn_z = wtgDupeZ(alloc, bi.name) catch "";
-                                            defer if (mn_z.len > 0) alloc.free(mn_z);
-                                            defer if (fn_z.len > 0) alloc.free(fn_z);
+                                            defer if (mn_z.len > 0) unsafe { alloc.free(mn_z); }
+                                            defer if (fn_z.len > 0) unsafe { alloc.free(fn_z); }
                                             if (mn_z.len > 0 && fn_z.len > 0) {
                                                 const m_ns = unsafe { JS_GetPropertyStr(ctx, import_obj, @ptrCast(mn_z.ptr)) };
                                                 if (wtgIsObj(m_ns)) {
@@ -8497,7 +8502,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                     wasmRtExternVecDelete(&c_exports, inst_uc);
                 }
-                const td_opt: (*WasmTableObjData)? = alloc.create(WasmTableObjData) catch null;
+                const td_opt: (*WasmTableObjData)? = unsafe { alloc.create(WasmTableObjData) } catch null;
                 if (td := td_opt) {
                     const tbl_lim_opt = if (mod_data.handle.orig_bytecode.len > 0) wasmFindExportLimits(mod_data.handle.orig_bytecode, real_exp_name, 1) else null;
                     let has_max_v: bool = has_eti && eti.max_size < @as(u32, 0xFFFFFFFF);
@@ -8552,7 +8557,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             if (be.kind != 4) continue;
             let tag_rec_out = WasmTagRecOut{ rec_idx: 0, rec_bytes: [] };
             if (params := wtgWasmResolveTagParamsFromBytecode(alloc, mod_data.handle.orig_bytecode, be.index, &tag_rec_out)) {
-                const tag_d_opt = alloc.create(WasmTagObjData) catch null;
+                const tag_d_opt = unsafe { alloc.create(WasmTagObjData) } catch null;
                 if (td := tag_d_opt) {
                     td.* = WasmTagObjData{ params: params, rec_idx: tag_rec_out.rec_idx, rec_bytes: tag_rec_out.rec_bytes };
                     wtgEnsureWasmTagClass(ctx);
@@ -8563,13 +8568,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         * = JS_DefinePropertyValue(ctx, exports, tag_atom, tag_obj, JS_PROP_ENUMERABLE);
                         JS_FreeAtom(ctx, tag_atom);
                     } else {
-                        if (params.len > 0) alloc.free(params);
-                        if (tag_rec_out.rec_bytes.len > 0) alloc.free(tag_rec_out.rec_bytes);
-                        alloc.destroy(td);
+                        if (params.len > 0) unsafe { alloc.free(params); }
+                        if (tag_rec_out.rec_bytes.len > 0) unsafe { alloc.free(tag_rec_out.rec_bytes); }
+                        unsafe { alloc.destroy(td); }
                     }
                 } else {
-                    if (params.len > 0) alloc.free(params);
-                    if (tag_rec_out.rec_bytes.len > 0) alloc.free(tag_rec_out.rec_bytes);
+                    if (params.len > 0) unsafe { alloc.free(params); }
+                    if (tag_rec_out.rec_bytes.len > 0) unsafe { alloc.free(tag_rec_out.rec_bytes); }
                 }
             }
         }
@@ -9101,9 +9106,9 @@ fn wtgWasmTsReadValType(bytes: []const u8, pos: usize): WasmTsValType {
 }
 
 fn wtgWasmTsFreeTable(alloc: std.mem.Allocator, tbl: *WasmTsTable) {
-    if (tbl.types.len > 0) alloc.free(tbl.types);
-    if (tbl.recs.len > 0) alloc.free(tbl.recs);
-    if (tbl.sups.len > 0) alloc.free(tbl.sups);
+    if (tbl.types.len > 0) unsafe { alloc.free(tbl.types); }
+    if (tbl.recs.len > 0) unsafe { alloc.free(tbl.recs); }
+    if (tbl.sups.len > 0) unsafe { alloc.free(tbl.sups); }
     tbl.types = [];
     tbl.recs = [];
     tbl.sups = [];
@@ -9174,16 +9179,16 @@ fn wtgWasmTsParseTable(alloc: std.mem.Allocator, ts_bytes: []const u8): WasmTsTa
     }
     if (total_types == 0 || entry_cnt == 0) return out;
 
-    let types_buf = alloc.alloc(WasmTsTypeInfo, total_types) catch return out;
-    let recs_buf = alloc.alloc(WasmTsRecInfo, entry_cnt) catch {
-        alloc.free(types_buf);
+    let types_buf = unsafe { alloc.alloc(WasmTsTypeInfo, total_types) } catch return out;
+    let recs_buf = unsafe { alloc.alloc(WasmTsRecInfo, entry_cnt) } catch {
+        unsafe { alloc.free(types_buf); }
         return out;
     };
     let sups_buf: []u32 = [];
     if (total_sups > 0) {
-        sups_buf = alloc.alloc(u32, total_sups) catch {
-            alloc.free(types_buf);
-            alloc.free(recs_buf);
+        sups_buf = unsafe { alloc.alloc(u32, total_sups) } catch {
+            unsafe { alloc.free(types_buf); }
+            unsafe { alloc.free(recs_buf); }
             return out;
         };
     }
@@ -9224,9 +9229,9 @@ fn wtgWasmTsParseTable(alloc: std.mem.Allocator, ts_bytes: []const u8): WasmTsTa
             }
             const body_start = rp;
             if (rp >= ts_bytes.len) {
-                alloc.free(types_buf);
-                alloc.free(recs_buf);
-                if (sups_buf.len > 0) alloc.free(sups_buf);
+                unsafe { alloc.free(types_buf); }
+                unsafe { alloc.free(recs_buf); }
+                if (sups_buf.len > 0) unsafe { alloc.free(sups_buf); }
                 return out;
             }
             const form = ts_bytes[rp];
@@ -9671,11 +9676,11 @@ fn wtgWasmCheckImportFuncRecEq(
     let memo: []u8 = [];
     const memo_stride: usize = imp_tbl.recs.len;
     if (src_tbl.recs.len > 0 && memo_stride > 0 && src_tbl.recs.len * memo_stride <= 4096) {
-        memo = alloc.alloc(u8, src_tbl.recs.len * memo_stride) catch [];
+        memo = unsafe { alloc.alloc(u8, src_tbl.recs.len * memo_stride) } catch [];
         if (memo.len > 0) @memset(memo, 0);
     }
     defer {
-        if (memo.len > 0) alloc.free(memo);
+        if (memo.len > 0) unsafe { alloc.free(memo); }
     }
 
     return wtgWasmTsTypeIsSubtype(&src_tbl, src_tidx, &imp_tbl, imp_tidx, memo, memo_stride, 0);
@@ -9771,14 +9776,14 @@ fn wtgWasmResolveTagParamsFromBytecode(
     let fto = WasmFuncTypeOut{ rcnt: 0, rec_idx: 0, rec_slice: [] };
     if (pslice := wtgWasmFindFuncTypeInTs(ts_bytes, tidx, &fto)) {
         if (fto.rec_slice.len > 0) {
-            const rc_copy = alloc.alloc(u8, fto.rec_slice.len) catch return null;
+            const rc_copy = unsafe { alloc.alloc(u8, fto.rec_slice.len) } catch return null;
             @memcpy(rc_copy, fto.rec_slice);
             out_rec.rec_idx = fto.rec_idx;
             out_rec.rec_bytes = rc_copy;
         }
         if (pslice.len == 0) return [];
-        let out = alloc.alloc(u8, pslice.len) catch {
-            if (out_rec.rec_bytes.len > 0) { alloc.free(out_rec.rec_bytes); out_rec.rec_bytes = []; }
+        let out = unsafe { alloc.alloc(u8, pslice.len) } catch {
+            if (out_rec.rec_bytes.len > 0) { unsafe { alloc.free(out_rec.rec_bytes); } out_rec.rec_bytes = []; }
             return null;
         };
         let pi: usize = 0;
@@ -9809,7 +9814,7 @@ fn wtgWasmResolveTagParamsFromBytecode(
         return webidlThrowTypeError(ctx, "WebAssembly.validate: Argument 0 must be a buffer source");
     }
     const u8_bytes = bytes_opt.?;
-    defer alloc.free(u8_bytes);
+    defer unsafe { alloc.free(u8_bytes); }
     return jsBool(wasmValidateBytes(u8_bytes));
 }
 
@@ -9935,7 +9940,7 @@ fn wtgWasmIsValidMimeType(s: []const u8): bool {
     if (jsIsException(type_val)) return type_val;
     const type_s = wtgToSlice(ctx, alloc, type_val);
     JS_FreeValue(ctx, type_val);
-    defer alloc.free(type_s);
+    defer unsafe { alloc.free(type_s); }
     if (!std.mem.eql(u8, type_s, "basic") && !std.mem.eql(u8, type_s, "cors") && !std.mem.eql(u8, type_s, "default")) {
         return webidlThrowTypeError(ctx, "WebAssembly streaming: response type must be basic, cors, or default");
     }
@@ -9982,7 +9987,7 @@ fn wtgWasmIsValidMimeType(s: []const u8): bool {
     }
     const ct_s = wtgToSlice(ctx, alloc, ct_val);
     JS_FreeValue(ctx, ct_val);
-    defer alloc.free(ct_s);
+    defer unsafe { alloc.free(ct_s); }
     if (!wtgWasmIsValidMimeType(ct_s)) {
         return webidlThrowTypeError(ctx, "WebAssembly streaming: incorrect Content-Type MIME type");
     }
@@ -10125,7 +10130,7 @@ fn wtgMakeWasmErrorCtor(ctx: *JSContext, global: JSValue, err_proto: JSValue, na
 }
 
 fn wtgDupeZ(alloc: std.mem.Allocator, s: []const u8): []u8! {
-    let out = alloc.alloc(u8, s.len + 1)?;
+    let out = unsafe { alloc.alloc(u8, s.len + 1) }?;
     if (s.len > 0) @memcpy(out[0..s.len], s);
     out[s.len] = 0;
     return out;
@@ -10524,7 +10529,7 @@ struct WasmGlobalObjData {
     value: JSValue;
     kind: u8;
     is_mutable: bool;
-    bindings: std.ArrayList(WasmGlobalBinding);
+    bindings: ManagedVec<WasmGlobalBinding>;
 }
 
 @c fn wtgWasmTableFinalizer(rt: *JSRuntime, val: JSValue) {
@@ -10536,7 +10541,7 @@ struct WasmGlobalObjData {
                 unsafe { JS_FreeValueRT(rt, ep[i]); }
             }
             if (data.cap > 0) {
-                std.heap.c_allocator.free(unsafe { ep[0..data.cap] });
+                unsafe { std.heap.c_allocator.free(ep[0..data.cap]); }
             }
         }
         if (e := data.backing_ext) {
@@ -10548,7 +10553,7 @@ struct WasmGlobalObjData {
         if (m := data.backing_mod) {
             unsafe { wasm_runtime_unload(m); }
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -10609,7 +10614,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     }
     const elem_str = wtgToSlice(ctx, alloc, ev);
     JS_FreeValue(ctx, ev);
-    defer alloc.free(elem_str);
+    defer unsafe { alloc.free(elem_str); }
     let is_externref = false;
     if (std.mem.eql(u8, elem_str, "anyfunc") || std.mem.eql(u8, elem_str, "funcref")) {
         is_externref = false;
@@ -10626,7 +10631,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     if (!jsIsUndefined(av)) {
         const addr_str = wtgToSlice(ctx, alloc, av);
         JS_FreeValue(ctx, av);
-        defer alloc.free(addr_str);
+        defer unsafe { alloc.free(addr_str); }
         if (std.mem.eql(u8, addr_str, "i64")) {
             is_i64 = true;
         } else if (std.mem.eql(u8, addr_str, "i32")) {
@@ -10713,7 +10718,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     const init_usize: usize = @intCast(initial);
     let elems_ptr: ([*]JSValue!)? = null;
     if (init_usize > 0) {
-        let buf = alloc.alloc(JSValue, init_usize) catch return webidlThrowRangeError(ctx, "Out of memory");
+        let buf = unsafe { alloc.alloc(JSValue, init_usize) } catch return webidlThrowRangeError(ctx, "Out of memory");
         let i: usize = 0;
         while (i < init_usize) : (i += 1) {
             buf[i] = JS_DupValue(ctx, init_val);
@@ -10734,7 +10739,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         }
     }
 
-    let data = alloc.create(WasmTableObjData) catch {
+    let data = unsafe { alloc.create(WasmTableObjData) } catch {
         if (e := bt_ext) { unsafe { wasm_extern_delete(e); } }
         if (inst := bt_inst) { unsafe { wasm_instance_delete(inst); } }
         if (m := bt_mod) { unsafe { wasm_runtime_unload(m); } }
@@ -10743,7 +10748,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
             while (i < init_usize) : (i += 1) {
                 unsafe { JS_FreeValue(ctx, ep[i]); }
             }
-            if (init_usize > 0) alloc.free(unsafe { ep[0..init_usize] });
+            if (init_usize > 0) unsafe { alloc.free(ep[0..init_usize]); }
         }
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -10770,9 +10775,9 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
             while (i < data.len) : (i += 1) {
                 unsafe { JS_FreeValue(ctx, ep[i]); }
             }
-            if (data.cap > 0) alloc.free(unsafe { ep[0..data.cap] });
+            if (data.cap > 0) unsafe { alloc.free(ep[0..data.cap]); }
         }
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -10800,13 +10805,13 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
                     const alloc = std.heap.c_allocator;
                     const ns = wtgToSlice(ctx, alloc, live_name);
                     const nz = wtgDupeZ(alloc, ns) catch "";
-                    alloc.free(ns);
+                    unsafe { alloc.free(ns); }
                     if (nz.len > 0) {
                         let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
                         if (wasmRtGetExportTableInst(ir, unsafe { @as([*:0]const u8, @ptrCast(nz.ptr)) }, &ti, idata.handle.use_classic)) {
                             if (@as(u64, ti.cur_size) > best_len) best_len = @as(u64, ti.cur_size);
                         }
-                        alloc.free(nz);
+                        unsafe { alloc.free(nz); }
                     }
                 }
             }
@@ -10894,13 +10899,13 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         const alloc = std.heap.c_allocator;
         if (new_len > data.cap) {
             const new_cap = if (data.cap * 2 > new_len) data.cap * 2 else new_len;
-            let new_buf = alloc.alloc(JSValue, new_cap) catch return webidlThrowRangeError(ctx, "Out of memory");
+            let new_buf = unsafe { alloc.alloc(JSValue, new_cap) } catch return webidlThrowRangeError(ctx, "Out of memory");
             if (old_ep := data.elems) {
                 let i: usize = 0;
                 while (i < old_len) : (i += 1) {
                     new_buf[i] = unsafe { old_ep[i] };
                 }
-                if (data.cap > 0) alloc.free(unsafe { old_ep[0..data.cap] });
+                if (data.cap > 0) unsafe { alloc.free(old_ep[0..data.cap]); }
             }
             data.elems = new_buf.ptr;
             data.cap = new_cap;
@@ -10970,9 +10975,9 @@ fn wtgEnsureWasmTableClass(ctx: *JSContext) {
             unsafe { wasm_global_delete(b.wg); }
             JS_FreeValueRT(rt, b.inst_val);
         }
-        data.bindings.deinit(std.heap.c_allocator);
+        data.bindings.deinit();
         JS_FreeValueRT(rt, data.value);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -11043,7 +11048,7 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     }
     const kind_str = wtgToSlice(ctx, alloc, vv);
     JS_FreeValue(ctx, vv);
-    defer alloc.free(kind_str);
+    defer unsafe { alloc.free(kind_str); }
 
     let kind: u8 = WASM_VALKIND_I32;
     if (std.mem.eql(u8, kind_str, "i32")) {
@@ -11080,7 +11085,7 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
         }
     }
 
-    let data = alloc.create(WasmGlobalObjData) catch {
+    let data = unsafe { alloc.create(WasmGlobalObjData) } catch {
         JS_FreeValue(ctx, init_val);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -11088,13 +11093,13 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
         value: init_val,
         kind: kind,
         is_mutable: is_mutable,
-        bindings: .empty,
+        bindings: ManagedVec<WasmGlobalBinding>.init(alloc),
     };
 
     const obj = JS_NewObjectClass(ctx, g_wasm_global_class_id);
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, data.value);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -11244,9 +11249,9 @@ struct WasmExceptionObjData {
     * = rt;
     if (ptr := JS_GetOpaque(val, g_wasm_tag_class_id)) {
         let data = unsafe { @as(*WasmTagObjData, @ptrCast(ptr)) };
-        if (data.params.len > 0) std.heap.c_allocator.free(data.params);
-        if (data.rec_bytes.len > 0) std.heap.c_allocator.free(data.rec_bytes);
-        std.heap.c_allocator.destroy(data);
+        if (data.params.len > 0) unsafe { std.heap.c_allocator.free(data.params); }
+        if (data.rec_bytes.len > 0) unsafe { std.heap.c_allocator.free(data.rec_bytes); }
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -11316,7 +11321,7 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
         let empty: [0]u8 = [];
         return empty[0..0];
     }
-    let out = alloc.alloc(u8, n) catch {
+    let out = unsafe { alloc.alloc(u8, n) } catch {
         * = webidlThrowRangeError(ctx, "Out of memory");
         return null;
     };
@@ -11324,23 +11329,23 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
     while (i < @as(u32, @intCast(n))) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, list_val, i);
         if (jsIsException(item)) {
-            alloc.free(out);
+            unsafe { alloc.free(out); }
             return null;
         }
         if (require_string && item.tag != JS_TAG_STRING) {
             JS_FreeValue(ctx, item);
-            alloc.free(out);
+            unsafe { alloc.free(out); }
             * = webidlThrowTypeError(ctx, "WebAssembly value type must be a string");
             return null;
         }
         const s = wtgToSlice(ctx, alloc, item);
         JS_FreeValue(ctx, item);
         const vt_opt = wtgWasmParseValueType(s);
-        alloc.free(s);
+        unsafe { alloc.free(s); }
         if (vt := vt_opt) {
             out[i] = vt;
         } else {
-            alloc.free(out);
+            unsafe { alloc.free(out); }
             * = webidlThrowTypeError(ctx, "Invalid WebAssembly value type");
             return null;
         }
@@ -11368,8 +11373,8 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
     if (params_opt == null) return jsException();
     const params = params_opt.?;
 
-    let data = alloc.create(WasmTagObjData) catch {
-        if (params.len > 0) alloc.free(params);
+    let data = unsafe { alloc.create(WasmTagObjData) } catch {
+        if (params.len > 0) unsafe { alloc.free(params); }
         return webidlThrowRangeError(ctx, "Out of memory");
     };
     data.* = WasmTagObjData{ params: params, rec_idx: 0, rec_bytes: [] };
@@ -11377,8 +11382,8 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
     wtgEnsureWasmTagClass(ctx);
     const obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
     if (jsIsException(obj)) {
-        if (data.params.len > 0) alloc.free(data.params);
-        alloc.destroy(data);
+        if (data.params.len > 0) unsafe { alloc.free(data.params); }
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -11399,9 +11404,9 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
             while (i < data.args_len) : (i += 1) {
                 unsafe { JS_FreeValueRT(rt, ap[i]); }
             }
-            if (data.args_len > 0) std.heap.c_allocator.free(unsafe { ap[0..data.args_len] });
+            if (data.args_len > 0) unsafe { std.heap.c_allocator.free(ap[0..data.args_len]); }
         }
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -11454,14 +11459,14 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
     const n = tag_data.params.len;
     let args_ptr: ([*]JSValue!)? = null;
     if (n > 0) {
-        let buf = alloc.alloc(JSValue, n) catch return webidlThrowRangeError(ctx, "Out of memory");
+        let buf = unsafe { alloc.alloc(JSValue, n) } catch return webidlThrowRangeError(ctx, "Out of memory");
         let i: usize = 0;
         while (i < n) : (i += 1) {
             const raw = JS_GetPropertyUint32(ctx, payload, @as(u32, @intCast(i)));
             if (jsIsException(raw)) {
                 let k: usize = 0;
                 while (k < i) : (k += 1) JS_FreeValue(ctx, buf[k]);
-                alloc.free(buf);
+                unsafe { alloc.free(buf); }
                 return jsException();
             }
             const coerced = wtgWasmCoerceGlobalValue(ctx, tag_data.params[i], raw);
@@ -11469,7 +11474,7 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
             if (jsIsException(coerced)) {
                 let k: usize = 0;
                 while (k < i) : (k += 1) JS_FreeValue(ctx, buf[k]);
-                alloc.free(buf);
+                unsafe { alloc.free(buf); }
                 return jsException();
             }
             buf[i] = coerced;
@@ -11488,11 +11493,11 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
         }
     }
 
-    let data = alloc.create(WasmExceptionObjData) catch {
+    let data = unsafe { alloc.create(WasmExceptionObjData) } catch {
         if (ap := args_ptr) {
             let k: usize = 0;
             while (k < n) : (k += 1) unsafe { JS_FreeValue(ctx, ap[k]); }
-            if (n > 0) alloc.free(unsafe { ap[0..n] });
+            if (n > 0) unsafe { alloc.free(ap[0..n]); }
         }
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -11510,9 +11515,9 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
         if (ap := data.args) {
             let k: usize = 0;
             while (k < data.args_len) : (k += 1) unsafe { JS_FreeValue(ctx, ap[k]); }
-            if (data.args_len > 0) alloc.free(unsafe { ap[0..data.args_len] });
+            if (data.args_len > 0) unsafe { alloc.free(ap[0..data.args_len]); }
         }
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -11645,7 +11650,7 @@ fn wtgEnsureWasmExcClass(ctx: *JSContext) {
     JS_FreeValue(ctx, p_val);
     if (p_kinds_opt == null) return jsException();
     const p_kinds = p_kinds_opt.?;
-    defer if (p_kinds.len > 0) alloc.free(p_kinds);
+    defer if (p_kinds.len > 0) unsafe { alloc.free(p_kinds); }
 
     const r_val = unsafe { JS_GetPropertyStr(ctx, desc, "results") };
     if (jsIsException(r_val)) return r_val;
@@ -11657,7 +11662,7 @@ fn wtgEnsureWasmExcClass(ctx: *JSContext) {
     JS_FreeValue(ctx, r_val);
     if (r_kinds_opt == null) return jsException();
     const r_kinds = r_kinds_opt.?;
-    defer if (r_kinds.len > 0) alloc.free(r_kinds);
+    defer if (r_kinds.len > 0) unsafe { alloc.free(r_kinds); }
 
     if (!JS_IsFunction(ctx, fn_arg)) {
         return webidlThrowTypeError(ctx, "WebAssembly.Function: argument 1 must be a function");
@@ -11836,9 +11841,9 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     JS_SetConstructor(ctx, tag_ctor, tag_proto);
     const jstag_obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
     if (!jsIsException(jstag_obj)) {
-        const jst_data_opt = std.heap.c_allocator.create(WasmTagObjData) catch null;
+        const jst_data_opt = unsafe { std.heap.c_allocator.create(WasmTagObjData) } catch null;
         if (jd := jst_data_opt) {
-            if (jp_raw := std.heap.c_allocator.alloc(u8, 1) catch null) {
+            if (jp_raw := unsafe { std.heap.c_allocator.alloc(u8, 1) } catch null) {
                 let jp = jp_raw;
                 jp[0] = WASM_GLOBAL_KIND_EXTERNREF;
                 jd.* = WasmTagObjData{ params: jp, rec_idx: 0, rec_bytes: [] };
@@ -13868,8 +13873,8 @@ fn wtgTdIsConnected(ctx: *JSContext, node: JSValue): bool {
     return wtgTdGetBoolProp(ctx, node, "isConnected");
 }
 
-fn wtgTdCollectAncestors(ctx: *JSContext, alloc: std.mem.Allocator, start: JSValue): std.ArrayList(JSValue) {
-    let list: std.ArrayList(JSValue) = .empty;
+fn wtgTdCollectAncestors(ctx: *JSContext, alloc: std.mem.Allocator, start: JSValue): ManagedVec<JSValue> {
+    let list = ManagedVec<JSValue>.init(alloc);
     if (!wtgIsObj(start)) return list;
     let cur = JS_DupValue(ctx, start);
     let guard: usize = 0;
@@ -13887,7 +13892,7 @@ fn wtgTdCollectAncestors(ctx: *JSContext, alloc: std.mem.Allocator, start: JSVal
             cur = host;
             continue;
         }
-        list.append(alloc, cur) catch {
+        list.push(cur) catch {
             JS_FreeValue(ctx, cur);
             break;
         };
@@ -13898,11 +13903,11 @@ fn wtgTdCollectAncestors(ctx: *JSContext, alloc: std.mem.Allocator, start: JSVal
     return list;
 }
 
-fn wtgTdFreeChain(ctx: *JSContext, alloc: std.mem.Allocator, chain: *std.ArrayList(JSValue)) {
+fn wtgTdFreeChain(ctx: *JSContext, alloc: std.mem.Allocator, chain: *ManagedVec<JSValue>) {
     for (v of chain.items) {
         JS_FreeValue(ctx, v);
     }
-    chain.deinit(alloc);
+    chain.deinit();
 }
 
 fn wtgTdChainContains(chain: []const JSValue, target: JSValue): bool {
@@ -14105,7 +14110,7 @@ fn wtgTdTagIs(ctx: *JSContext, el: JSValue, tag: []const u8): bool {
 }
 
 fn wtgTdGetAttrSlice(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, attr: []const u8): []u8 {
-    const empty = alloc.alloc(u8, 0) catch unreachable;
+    const empty = unsafe { alloc.alloc(u8, 0) } catch unreachable;
     if (!wtgIsObj(el)) return empty;
     const ga = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
     defer JS_FreeValue(ctx, ga);
@@ -14120,12 +14125,12 @@ fn wtgTdGetAttrSlice(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, att
     }
     defer JS_FreeValue(ctx, r);
     if (r.tag != JS_TAG_STRING) return empty;
-    alloc.free(empty);
+    unsafe { alloc.free(empty); }
     return wtgToSlice(ctx, alloc, r);
 }
 
-fn wtgTdParseCoordList(alloc: std.mem.Allocator, s: []const u8): std.ArrayList(f64) {
-    let nums: std.ArrayList(f64) = .empty;
+fn wtgTdParseCoordList(alloc: std.mem.Allocator, s: []const u8): ManagedVec<f64> {
+    let nums = ManagedVec<f64>.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == ',')) : (i += 1) {}
@@ -14134,7 +14139,7 @@ fn wtgTdParseCoordList(alloc: std.mem.Allocator, s: []const u8): std.ArrayList(f
         while (i < s.len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != ',') : (i += 1) {}
         const tok = s[start..i];
         const v = std.fmt.parseFloat(f64, tok) catch 0.0;
-        nums.append(alloc, v) catch break;
+        nums.push(v) catch break;
     }
     return nums;
 }
@@ -14142,7 +14147,7 @@ fn wtgTdParseCoordList(alloc: std.mem.Allocator, s: []const u8): std.ArrayList(f
 fn wtgTdPointInArea(alloc: std.mem.Allocator, shape: []const u8, coords_s: []const u8, ix: f64, iy: f64): bool {
     if (std.ascii.eqlIgnoreCase(shape, "default")) return true;
     let coords = wtgTdParseCoordList(alloc, coords_s);
-    defer coords.deinit(alloc);
+    defer coords.deinit();
     if (shape.len == 0 || std.ascii.eqlIgnoreCase(shape, "rect") || std.ascii.eqlIgnoreCase(shape, "rectangle")) {
         if (coords.items.len < 4) return false;
         const x1 = @min(coords.items[0], coords.items[2]);
@@ -14181,7 +14186,7 @@ fn wtgTdPointInArea(alloc: std.mem.Allocator, shape: []const u8, coords_s: []con
 fn wtgTdResolveImageMapArea(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, img_el: JSValue, client_x: f64, client_y: f64): JSValue {
     if (!wtgTdTagIs(ctx, img_el, "IMG")) return jsNull();
     const usemap = wtgTdGetAttrSlice(ctx, alloc, img_el, "usemap");
-    defer alloc.free(usemap);
+    defer unsafe { alloc.free(usemap); }
     if (usemap.len < 2 || usemap[0] != '#') return jsNull();
     const map_name = usemap[1..];
 
@@ -14219,8 +14224,8 @@ fn wtgTdResolveImageMapArea(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                     const nm = wtgTdGetAttrSlice(ctx, alloc, m, "name");
                     const id = wtgTdGetAttrSlice(ctx, alloc, m, "id");
                     const matched = (nm.len > 0 && std.mem.eql(u8, nm, map_name)) || (id.len > 0 && std.mem.eql(u8, id, map_name));
-                    alloc.free(nm);
-                    alloc.free(id);
+                    unsafe { alloc.free(nm); }
+                    unsafe { alloc.free(id); }
                     if (matched) {
                         map_el = m;
                         break;
@@ -14262,8 +14267,8 @@ fn wtgTdResolveImageMapArea(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
             const shape = wtgTdGetAttrSlice(ctx, alloc, area, "shape");
             const coords = wtgTdGetAttrSlice(ctx, alloc, area, "coords");
             const hit_ok = wtgTdPointInArea(alloc, shape, coords, ix, iy);
-            alloc.free(shape);
-            alloc.free(coords);
+            unsafe { alloc.free(shape); }
+            unsafe { alloc.free(coords); }
             if (hit_ok) return area;
         }
         JS_FreeValue(ctx, area);
@@ -14361,7 +14366,7 @@ fn wtgTdFindDraggableAncestorEx(ctx: *JSContext, alloc: std.mem.Allocator, el: J
     while (wtgIsObj(cur) && depth < 64) : (depth += 1) {
         const da = wtgTdGetAttrSlice(ctx, alloc, cur, "draggable");
         const is_d = std.ascii.eqlIgnoreCase(da, "true");
-        alloc.free(da);
+        unsafe { alloc.free(da); }
         if (is_d) return cur;
         if (wtgTdGetBoolProp(ctx, cur, "draggable")) {
             if (!explicit_img || !wtgTdTagIs(ctx, cur, "IMG") || wtgTdHasDragHandler(ctx, cur)) {
@@ -14615,7 +14620,7 @@ fn wtgTdUpdateHover(
         return;
     }
 
-    let old_chain: std.ArrayList(JSValue) = .empty;
+    let old_chain = ManagedVec<JSValue>.init(alloc);
     defer wtgTdFreeChain(ctx, alloc, &old_chain);
     const saved_chain = unsafe { JS_GetPropertyStr(ctx, td_state, "lastOverChain") };
     if (wtgIsObj(saved_chain)) {
@@ -14624,7 +14629,7 @@ fn wtgTdUpdateHover(
         while (ci < clen) : (ci += 1) {
             const item = JS_GetPropertyUint32(ctx, saved_chain, ci);
             if (wtgIsObj(item)) {
-                old_chain.append(alloc, item) catch JS_FreeValue(ctx, item);
+                old_chain.push(item) catch JS_FreeValue(ctx, item);
             } else {
                 JS_FreeValue(ctx, item);
             }
@@ -14725,10 +14730,10 @@ fn wtgTdSameVal(a: JSValue, b: JSValue): bool {
 }
 
 fn wtgTdGetStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue, name: [*:0]const u8): []u8 {
-    if (!wtgIsObj(cs)) return alloc.alloc(u8, 0) catch unreachable;
+    if (!wtgIsObj(cs)) return unsafe { alloc.alloc(u8, 0) } catch unreachable;
     const v = unsafe { JS_GetPropertyStr(ctx, cs, name) };
     defer JS_FreeValue(ctx, v);
-    if (jsIsUndefined(v) || jsIsNull(v)) return alloc.alloc(u8, 0) catch unreachable;
+    if (jsIsUndefined(v) || jsIsNull(v)) return unsafe { alloc.alloc(u8, 0) } catch unreachable;
     return wtgToSlice(ctx, alloc, v);
 }
 
@@ -14775,7 +14780,7 @@ fn wtgTdIsWheelTargetValid(
     const cs = wtgTdGetComputedStyle(ctx, win, global, target);
     defer JS_FreeValue(ctx, cs);
     const disp = wtgTdGetStyleProp(ctx, alloc, cs, "display");
-    defer alloc.free(disp);
+    defer unsafe { alloc.free(disp); }
     if (std.mem.eql(u8, disp, "none") || std.mem.eql(u8, disp, "contents")) return false;
     return true;
 }
@@ -14899,12 +14904,12 @@ fn wtgTdPerformWheelScroll(
 
             let ox = wtgTdGetStyleProp(ctx, alloc, cs, "overflowX");
             if (ox.len == 0) {
-                alloc.free(ox);
+                unsafe { alloc.free(ox); }
                 ox = wtgTdGetStyleProp(ctx, alloc, cs, "overflow");
             }
             let oy = wtgTdGetStyleProp(ctx, alloc, cs, "overflowY");
             if (oy.len == 0) {
-                alloc.free(oy);
+                unsafe { alloc.free(oy); }
                 oy = wtgTdGetStyleProp(ctx, alloc, cs, "overflow");
             }
 
@@ -14936,23 +14941,23 @@ fn wtgTdPerformWheelScroll(
                     }
                 }
             }
-            alloc.free(ox);
-            alloc.free(oy);
+            unsafe { alloc.free(ox); }
+            unsafe { alloc.free(oy); }
 
             let obx = wtgTdGetStyleProp(ctx, alloc, cs, "overscrollBehaviorX");
             if (obx.len == 0) {
-                alloc.free(obx);
+                unsafe { alloc.free(obx); }
                 obx = wtgTdGetStyleProp(ctx, alloc, cs, "overscrollBehavior");
             }
             let oby = wtgTdGetStyleProp(ctx, alloc, cs, "overscrollBehaviorY");
             if (oby.len == 0) {
-                alloc.free(oby);
+                unsafe { alloc.free(oby); }
                 oby = wtgTdGetStyleProp(ctx, alloc, cs, "overscrollBehavior");
             }
             if (std.mem.eql(u8, obx, "contain") || std.mem.eql(u8, obx, "none")) rem_x = 0.0;
             if (std.mem.eql(u8, oby, "contain") || std.mem.eql(u8, oby, "none")) rem_y = 0.0;
-            alloc.free(obx);
-            alloc.free(oby);
+            unsafe { alloc.free(obx); }
+            unsafe { alloc.free(oby); }
             if (rem_x == 0.0 && rem_y == 0.0) break;
         }
         let nxt = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
@@ -15015,18 +15020,18 @@ fn wtgTdPerformWheelScroll(
                 defer JS_FreeValue(ctx, rcs);
                 let robx = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehaviorX");
                 if (robx.len == 0) {
-                    alloc.free(robx);
+                    unsafe { alloc.free(robx); }
                     robx = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehavior");
                 }
                 let roby = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehaviorY");
                 if (roby.len == 0) {
-                    alloc.free(roby);
+                    unsafe { alloc.free(roby); }
                     roby = wtgTdGetStyleProp(ctx, alloc, rcs, "overscrollBehavior");
                 }
                 if (std.mem.eql(u8, robx, "contain") || std.mem.eql(u8, robx, "none")) rem_x = 0.0;
                 if (std.mem.eql(u8, roby, "contain") || std.mem.eql(u8, roby, "none")) rem_y = 0.0;
-                alloc.free(robx);
-                alloc.free(roby);
+                unsafe { alloc.free(robx); }
+                unsafe { alloc.free(roby); }
             }
             if (rem_x != 0.0 || rem_y != 0.0) {
                 const last_idx = frame_els.len - 1;
@@ -15061,7 +15066,7 @@ fn wtgTdIsTextEditable(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): 
     const tn_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
     const tn = wtgToSlice(ctx, alloc, tn_v);
     JS_FreeValue(ctx, tn_v);
-    defer alloc.free(tn);
+    defer unsafe { alloc.free(tn); }
     return std.ascii.eqlIgnoreCase(tn, "input") ||
         std.ascii.eqlIgnoreCase(tn, "textarea") ||
         std.ascii.eqlIgnoreCase(tn, "select");
@@ -15344,7 +15349,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
         const stype_v = unsafe { JS_GetPropertyStr(ctx, src, "type") };
         const stype = wtgToSlice(ctx, alloc, stype_v);
         JS_FreeValue(ctx, stype_v);
-        defer alloc.free(stype);
+        defer unsafe { alloc.free(stype); }
 
         if (std.mem.eql(u8, stype, "wheel")) return true;
         if (std.mem.eql(u8, stype, "pointer")) {
@@ -15355,7 +15360,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 const pt = wtgToSlice(ctx, alloc, pt_v);
                 JS_FreeValue(ctx, pt_v);
                 const is_touch = std.mem.eql(u8, pt, "touch");
-                alloc.free(pt);
+                unsafe { alloc.free(pt); }
                 JS_FreeValue(ctx, params);
                 if (is_touch) return true;
             } else {
@@ -15375,7 +15380,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 const is_pm = std.mem.eql(u8, at, "pointerMove");
                 const is_pd = std.mem.eql(u8, at, "pointerDown");
                 const is_pu = std.mem.eql(u8, at, "pointerUp");
-                alloc.free(at);
+                unsafe { alloc.free(at); }
                 if (is_pd) has_pointer_down = true;
                 if (is_pd || is_pu) {
                     const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
@@ -15422,14 +15427,14 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 JS_FreeValue(ctx, at_v);
                 const is_kd = std.mem.eql(u8, at, "keyDown");
                 const is_ku = std.mem.eql(u8, at, "keyUp");
-                alloc.free(at);
+                unsafe { alloc.free(at); }
                 if (is_kd || is_ku) {
                     const kv = unsafe { JS_GetPropertyStr(ctx, act, "value") };
                     const ks = wtgToSlice(ctx, alloc, kv);
                     JS_FreeValue(ctx, kv);
                     if (is_kd && wtgTdIsScrollKey(ks)) has_scroll_key = true;
                     if (wtgTdIsModifierKeyVal(ks)) has_mod_key = true;
-                    alloc.free(ks);
+                    unsafe { alloc.free(ks); }
                 }
             }
             if (has_scroll_key) {
@@ -15469,13 +15474,13 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     defer JS_FreeValue(ctx, cs);
     if (!wtgIsObj(cs)) return;
     const pos = wtgTdGetStyleProp(ctx, alloc, cs, "position");
-    defer alloc.free(pos);
+    defer unsafe { alloc.free(pos); }
     if (!std.ascii.eqlIgnoreCase(pos, "sticky")) return;
 
     const top_s = wtgTdGetStyleProp(ctx, alloc, cs, "top");
-    defer alloc.free(top_s);
+    defer unsafe { alloc.free(top_s); }
     const left_s = wtgTdGetStyleProp(ctx, alloc, cs, "left");
-    defer alloc.free(left_s);
+    defer unsafe { alloc.free(left_s); }
     const has_top = (top_s.len > 0 && !std.ascii.eqlIgnoreCase(top_s, "auto"));
     const has_left = (left_s.len > 0 && !std.ascii.eqlIgnoreCase(left_s, "auto"));
     if (!has_top && !has_left) return;
@@ -15513,8 +15518,8 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
             JS_FreeValue(ctx, pcs);
             const scrolls_y = has_top && (std.ascii.eqlIgnoreCase(oy, "auto") || std.ascii.eqlIgnoreCase(oy, "scroll") || std.ascii.eqlIgnoreCase(oy, "hidden"));
             const scrolls_x = has_left && (std.ascii.eqlIgnoreCase(ox, "auto") || std.ascii.eqlIgnoreCase(ox, "scroll") || std.ascii.eqlIgnoreCase(ox, "hidden"));
-            alloc.free(oy);
-            alloc.free(ox);
+            unsafe { alloc.free(oy); }
+            unsafe { alloc.free(ox); }
             if (scrolls_y || scrolls_x) {
                 if (scrolls_y && wtgTdGetNumProp(ctx, cur, "scrollTop", 0.0) > 0.0) {
                     unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsInt(0)); }
@@ -15541,7 +15546,7 @@ fn wtgTdIsContentEditableEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
     if (wtgTdHasAttr(ctx, el, "contenteditable")) {
         const av = wtgTdGetAttrSlice(ctx, alloc, el, "contenteditable");
         const ok = !std.ascii.eqlIgnoreCase(av, "false");
-        alloc.free(av);
+        unsafe { alloc.free(av); }
         return ok;
     }
     return false;
@@ -15558,7 +15563,7 @@ fn wtgTdInsertTextIntoFormEl(
     const val_v = unsafe { JS_GetPropertyStr(ctx, el, "value") };
     const cur = wtgToSlice(ctx, alloc, val_v);
     JS_FreeValue(ctx, val_v);
-    defer alloc.free(cur);
+    defer unsafe { alloc.free(cur); }
 
     let sel_s: usize = cur.len;
     let sel_e: usize = cur.len;
@@ -15583,32 +15588,32 @@ fn wtgTdInsertTextIntoFormEl(
     if (sel_e < sel_s) sel_e = sel_s;
     if (sel_e > cur.len) sel_e = cur.len;
 
-    let out: std.ArrayList(u8) = .empty;
-    defer out.deinit(alloc);
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     let next_pos: usize = sel_s;
     let mutated = false;
 
     if (is_backspace) {
         if (sel_e > sel_s) {
-            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
-            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            out.appendSlice(cur[0..sel_s]) catch return false;
+            out.appendSlice(cur[sel_e..]) catch return false;
             next_pos = sel_s;
             mutated = true;
         } else if (sel_s > 0) {
-            out.appendSlice(alloc, cur[0 .. sel_s - 1]) catch return false;
-            out.appendSlice(alloc, cur[sel_s..]) catch return false;
+            out.appendSlice(cur[0 .. sel_s - 1]) catch return false;
+            out.appendSlice(cur[sel_s..]) catch return false;
             next_pos = sel_s - 1;
             mutated = true;
         }
     } else if (is_delete) {
         if (sel_e > sel_s) {
-            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
-            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            out.appendSlice(cur[0..sel_s]) catch return false;
+            out.appendSlice(cur[sel_e..]) catch return false;
             next_pos = sel_s;
             mutated = true;
         } else if (sel_s < cur.len) {
-            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
-            out.appendSlice(alloc, cur[sel_s + 1 ..]) catch return false;
+            out.appendSlice(cur[0..sel_s]) catch return false;
+            out.appendSlice(cur[sel_s + 1 ..]) catch return false;
             next_pos = sel_s;
             mutated = true;
         }
@@ -15628,9 +15633,9 @@ fn wtgTdInsertTextIntoFormEl(
             }
         }
         if (actual_ins.len > 0 || sel_e > sel_s) {
-            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
-            out.appendSlice(alloc, actual_ins) catch return false;
-            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            out.appendSlice(cur[0..sel_s]) catch return false;
+            out.appendSlice(actual_ins) catch return false;
+            out.appendSlice(cur[sel_e..]) catch return false;
             next_pos = sel_s + actual_ins.len;
             mutated = true;
         }
@@ -15675,10 +15680,10 @@ fn wtgTdSelCollapse(ctx: *JSContext, sel: JSValue, node: JSValue, offset: i32) {
     }
 }
 
-fn wtgTdCollectTextNodes(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out: *std.ArrayListUnmanaged(JSValue), depth: u32) {
+fn wtgTdCollectTextNodes(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out: *ManagedVec<JSValue>, depth: u32) {
     if (!wtgIsObj(root) || depth > 32) return;
     if (@as(i32, @intFromFloat(wtgTdGetNumProp(ctx, root, "nodeType", 0.0))) == 3) {
-        out.append(alloc, JS_DupValue(ctx, root)) catch return;
+        out.push(JS_DupValue(ctx, root)) catch return;
         return;
     }
     const kids = unsafe { JS_GetPropertyStr(ctx, root, "childNodes") };
@@ -15710,7 +15715,7 @@ fn wtgTdCEHasVisibleContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSV
             const td = wtgToSlice(ctx, alloc, dv);
             JS_FreeValue(ctx, dv);
             const non_empty = td.len > 0;
-            alloc.free(td);
+            unsafe { alloc.free(td); }
             if (non_empty) {
                 JS_FreeValue(ctx, ch);
                 return true;
@@ -15821,7 +15826,7 @@ fn wtgTdHostCollapsesWs(ctx: *JSContext, alloc: std.mem.Allocator, ewin: JSValue
             if (!jsIsException(cs) && wtgIsObj(cs)) {
                 const wsv = unsafe { JS_GetPropertyStr(ctx, cs, "whiteSpace") };
                 if (wsv.tag == JS_TAG_STRING) {
-                    if (ws_s.len > 0) alloc.free(ws_s);
+                    if (ws_s.len > 0) unsafe { alloc.free(ws_s); }
                     ws_s = wtgToSlice(ctx, alloc, wsv);
                 }
                 JS_FreeValue(ctx, wsv);
@@ -15834,7 +15839,7 @@ fn wtgTdHostCollapsesWs(ctx: *JSContext, alloc: std.mem.Allocator, ewin: JSValue
         }
         JS_FreeValue(ctx, gcs);
     }
-    defer if (ws_s.len > 0) alloc.free(ws_s);
+    defer if (ws_s.len > 0) unsafe { alloc.free(ws_s); }
     if (std.mem.eql(u8, ws_s, "pre") || std.mem.eql(u8, ws_s, "pre-wrap") || std.mem.eql(u8, ws_s, "break-spaces")) {
         return false;
     }
@@ -15883,39 +15888,39 @@ fn wtgTdCanonicalizeSpaceAt(alloc: std.mem.Allocator, buf: []const u8, anchor: u
     const nb_start = (rs == 0);
     const nb_end = (re == buf.len);
 
-    let res: std.ArrayList(u8) = .empty;
-    res.appendSlice(alloc, buf[0..rs]) catch {
-        res.deinit(alloc);
+    let res = OwnedBytes.init(alloc);
+    res.appendSlice(buf[0..rs]) catch {
+        res.deinit();
         return null;
     };
     if (cnt == 1) {
         if (nb_start || nb_end) {
-            res.appendSlice(alloc, "\xC2\xA0") catch {};
+            res.appendSlice("\xC2\xA0") catch {};
         } else {
-            res.append(alloc, ' ') catch {};
+            res.appendByte(' ') catch {};
         }
     } else {
         let rem = cnt;
         if (nb_start) {
-            res.appendSlice(alloc, "\xC2\xA0") catch {};
+            res.appendSlice("\xC2\xA0") catch {};
             rem -= 1;
         }
         const body_n = if (nb_end && rem > 0) rem - 1 else rem;
         let k: usize = 0;
         while (k < body_n) : (k += 1) {
             if ((k & 1) == 0) {
-                res.append(alloc, ' ') catch {};
+                res.appendByte(' ') catch {};
             } else {
-                res.appendSlice(alloc, "\xC2\xA0") catch {};
+                res.appendSlice("\xC2\xA0") catch {};
             }
         }
         if (nb_end) {
-            res.appendSlice(alloc, "\xC2\xA0") catch {};
+            res.appendSlice("\xC2\xA0") catch {};
         }
     }
-    res.appendSlice(alloc, buf[re..buf.len]) catch {};
-    return res.toOwnedSlice(alloc) catch {
-        res.deinit(alloc);
+    res.appendSlice(buf[re..buf.len]) catch {};
+    return res.toOwnedSlice() catch {
+        res.deinit();
         return null;
     };
 }
@@ -15998,33 +16003,33 @@ fn wtgTdMutateContentEditable(
                             const dv = unsafe { JS_GetPropertyStr(ctx, sc, "data") };
                             const cur = wtgToSlice(ctx, alloc, dv);
                             JS_FreeValue(ctx, dv);
-                            defer alloc.free(cur);
+                            defer unsafe { alloc.free(cur); }
                             let s_u16: usize = if (so_i < 0) 0 else @as(usize, @intCast(so_i));
                             let e_u16: usize = if (eo_i < 0) 0 else @as(usize, @intCast(eo_i));
                             if (e_u16 < s_u16) e_u16 = s_u16;
                             const s_u = wtgTdUtf16ToByte(cur, s_u16);
                             const e_u = wtgTdUtf16ToByte(cur, e_u16);
-                            let out: std.ArrayList(u8) = .empty;
-                            defer out.deinit(alloc);
+                            let out = OwnedBytes.init(alloc);
+                            defer out.deinit();
                             let next_b: usize = s_u;
                             let mutated = false;
                             if (is_backspace) {
                                 if (e_u > s_u) {
-                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
-                                    out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                    out.appendSlice(cur[0..s_u]) catch return false;
+                                    out.appendSlice(cur[e_u..]) catch return false;
                                     next_b = s_u;
                                     mutated = true;
                                 } else if (s_u > 0) {
                                     const prev_b = wtgTdUtf8StepPrev(cur, s_u);
-                                    out.appendSlice(alloc, cur[0..prev_b]) catch return false;
-                                    out.appendSlice(alloc, cur[s_u..]) catch return false;
+                                    out.appendSlice(cur[0..prev_b]) catch return false;
+                                    out.appendSlice(cur[s_u..]) catch return false;
                                     next_b = prev_b;
                                     mutated = true;
                                 } else {
-                                    let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+                                    let tnodes = ManagedVec<JSValue>.init(alloc);
                                     defer {
                                         for (tn of tnodes.items) JS_FreeValue(ctx, tn);
-                                        tnodes.deinit(alloc);
+                                        tnodes.deinit();
                                     }
                                     wtgTdCollectTextNodes(ctx, alloc, el, &tnodes, 0);
                                     let ti: usize = 0;
@@ -16041,12 +16046,12 @@ fn wtgTdMutateContentEditable(
                                                     const p_prev = wtgTdUtf8StepPrev(pcur, pcur.len);
                                                     unsafe { * = JS_SetPropertyStr(ctx, ptn, "data", jsNewString(ctx, pcur[0..p_prev])); }
                                                     const plen = @as(i32, @intCast(wtgTdByteToUtf16(pcur, p_prev)));
-                                                    alloc.free(pcur);
+                                                    unsafe { alloc.free(pcur); }
                                                     wtgTdSelCollapse(ctx, sel, ptn, plen);
                                                     wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, sel);
                                                     return true;
                                                 }
-                                                alloc.free(pcur);
+                                                unsafe { alloc.free(pcur); }
                                             }
                                             break;
                                         }
@@ -16055,21 +16060,21 @@ fn wtgTdMutateContentEditable(
                                 }
                             } else if (is_delete) {
                                 if (e_u > s_u) {
-                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
-                                    out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                    out.appendSlice(cur[0..s_u]) catch return false;
+                                    out.appendSlice(cur[e_u..]) catch return false;
                                     next_b = s_u;
                                     mutated = true;
                                 } else if (s_u < cur.len) {
                                     const nxt_b = wtgTdUtf8StepNext(cur, s_u);
-                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
-                                    out.appendSlice(alloc, cur[nxt_b..]) catch return false;
+                                    out.appendSlice(cur[0..s_u]) catch return false;
+                                    out.appendSlice(cur[nxt_b..]) catch return false;
                                     next_b = s_u;
                                     mutated = true;
                                 }
                             } else {
-                                out.appendSlice(alloc, cur[0..s_u]) catch return false;
-                                out.appendSlice(alloc, ins) catch return false;
-                                out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                out.appendSlice(cur[0..s_u]) catch return false;
+                                out.appendSlice(ins) catch return false;
+                                out.appendSlice(cur[e_u..]) catch return false;
                                 next_b = s_u + ins.len;
                                 mutated = true;
                             }
@@ -16077,7 +16082,7 @@ fn wtgTdMutateContentEditable(
                                 const next_o = wtgTdByteToUtf16(out.items, next_b);
                                 let final_data: []const u8 = out.items;
                                 let canon_owned: ([]u8)? = null;
-                                defer if (co := canon_owned) alloc.free(co);
+                                defer if (co := canon_owned) unsafe { alloc.free(co); }
                                 if (wtgTdHostCollapsesWs(ctx, alloc, ewin, el)) {
                                     const canon_anchor: usize = if (!is_backspace && !is_delete && s_u > 0 && (ins.len == 0 || (ins[0] != ' ' && !(ins.len >= 2 && ins[0] == 0xC2 && ins[1] == 0xA0)))) s_u else next_b;
                                     if (co := wtgTdCanonicalizeSpaceAt(alloc, out.items, canon_anchor)) {
@@ -16173,17 +16178,17 @@ fn wtgTdMutateContentEditable(
     const tc_v = unsafe { JS_GetPropertyStr(ctx, el, "textContent") };
     const cur = wtgToSlice(ctx, alloc, tc_v);
     JS_FreeValue(ctx, tc_v);
-    defer alloc.free(cur);
-    let out: std.ArrayList(u8) = .empty;
-    defer out.deinit(alloc);
+    defer unsafe { alloc.free(cur); }
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
     if (is_backspace) {
         if (cur.len == 0) return false;
-        out.appendSlice(alloc, cur[0 .. cur.len - 1]) catch return false;
+        out.appendSlice(cur[0 .. cur.len - 1]) catch return false;
     } else if (is_delete) {
         return false;
     } else {
-        out.appendSlice(alloc, cur) catch return false;
-        out.appendSlice(alloc, ins) catch return false;
+        out.appendSlice(cur) catch return false;
+        out.appendSlice(ins) catch return false;
     }
     unsafe { * = JS_SetPropertyStr(ctx, el, "textContent", jsNewString(ctx, out.items)); }
     if (is_backspace && out.items.len == 0) {
@@ -16338,7 +16343,7 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
         const ts = wtgToSlice(ctx, alloc, tv);
         JS_FreeValue(ctx, tv);
         const is_email = std.ascii.eqlIgnoreCase(ts, "email");
-        alloc.free(ts);
+        unsafe { alloc.free(ts); }
         if (is_email) return true;
     }
     let idx: usize = 0;
@@ -16363,7 +16368,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
         const ts = wtgToSlice(ctx, alloc, tv);
         JS_FreeValue(ctx, tv);
         const is_btn = std.ascii.eqlIgnoreCase(ts, "button");
-        alloc.free(ts);
+        unsafe { alloc.free(ts); }
         return is_btn;
     }
     return false;
@@ -16383,7 +16388,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
     const alloc = std.heap.c_allocator;
 
     const keys_s = wtgToSlice(ctx, alloc, keys_v);
-    defer alloc.free(keys_s);
+    defer unsafe { alloc.free(keys_s); }
 
     if (wtgTdHasModifierOrEmail(ctx, alloc, el, keys_s)) {
         if (JS_IsFunction(ctx, orig_sk)) {
@@ -16586,7 +16591,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
 
     const alloc = std.heap.c_allocator;
     const keys_s = wtgToSlice(ctx, alloc, keys_v);
-    defer alloc.free(keys_s);
+    defer unsafe { alloc.free(keys_s); }
 
     const is_editable = wtgIsObj(el) && (wtgTdIsTextEditable(ctx, alloc, el) || wtgTdIsContentEditableEl(ctx, alloc, el));
     if (wtgIsObj(el) && wtgTdIsScrollKey(keys_s) && !is_editable && wtgTdIsScrollableEl(ctx, el)) {
@@ -16886,7 +16891,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                     const pt = wtgToSlice(ctx, alloc, pt_v);
                     JS_FreeValue(ctx, pt_v);
                     is_touch_src = std.mem.eql(u8, pt, "touch");
-                    alloc.free(pt);
+                    unsafe { alloc.free(pt); }
                 }
                 JS_FreeValue(ctx, params);
             }
@@ -16894,7 +16899,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
             const type_v = unsafe { JS_GetPropertyStr(ctx, act, "type") };
             const type_s = wtgToSlice(ctx, alloc, type_v);
             JS_FreeValue(ctx, type_v);
-            defer alloc.free(type_s);
+            defer unsafe { alloc.free(type_s); }
 
             if (std.mem.eql(u8, type_s, "pointerMove")) {
                 const start_x = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
@@ -16914,7 +16919,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                 const origin_is_obj = wtgIsObj(origin);
                 if (origin.tag == JS_TAG_STRING) {
                     const os = wtgToSlice(ctx, alloc, origin);
-                    defer alloc.free(os);
+                    defer unsafe { alloc.free(os); }
                     if (std.mem.eql(u8, os, "pointer")) {
                         target_x = start_x + dx;
                         target_y = start_y + dy;
@@ -17330,7 +17335,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                                             if (std.ascii.eqlIgnoreCase(wtgCvTrimAscii(us_s), "none")) {
                                                 user_select_none = true;
                                             }
-                                            alloc.free(us_s);
+                                            unsafe { alloc.free(us_s); }
                                         }
                                         JS_FreeValue(ctx, cs);
                                         if (!user_select_none) {
@@ -17528,7 +17533,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                 const val_v = unsafe { JS_GetPropertyStr(ctx, act, "value") };
                 const val_s = wtgToSlice(ctx, alloc, val_v);
                 JS_FreeValue(ctx, val_v);
-                defer alloc.free(val_s);
+                defer unsafe { alloc.free(val_s); }
                 let key_name: []const u8 = val_s;
                 if (std.mem.eql(u8, val_s, "\xee\x80\x88") || std.mem.eql(u8, val_s, "\xee\x81\x90") || std.mem.eql(u8, val_s, "Shift")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "shiftKey", jsBool(is_down)); }
@@ -18121,13 +18126,13 @@ fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
     if (backing.refcount == 0) {
         if (!backing.is_external) {
             if (p := backing.ptr) {
-                std.heap.c_allocator.free(unsafe { p[0..backing.cap] });
+                unsafe { std.heap.c_allocator.free(p[0..backing.cap]); }
                 backing.ptr = null;
             }
         } else {
             backing.ptr = null;
         }
-        std.heap.c_allocator.destroy(backing);
+        unsafe { std.heap.c_allocator.destroy(backing); }
     }
 }
 
@@ -18162,7 +18167,7 @@ fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
             unsafe { wasm_runtime_unload(m); }
         }
         wtgWasmReleaseBacking(data.backing);
-        std.heap.c_allocator.destroy(data);
+        unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
@@ -18192,14 +18197,14 @@ fn wtgToEnforceRangeU32(ctx: *JSContext, val: JSValue): u32? {
 fn wtgWasmEnsureBackingCap(backing: *WasmMemoryBacking, min_cap: usize): bool {
     const need = if (min_cap == 0) @as(usize, 1) else min_cap;
     if (backing.ptr != null && backing.cap >= need) return true;
-    const new_slice = std.heap.c_allocator.alloc(u8, need) catch return false;
+    const new_slice = unsafe { std.heap.c_allocator.alloc(u8, need) } catch return false;
     @memset(new_slice, 0);
     if (old_p := backing.ptr) {
         const copy_len = if (backing.cap < need) backing.cap else need;
         if (copy_len > 0) {
             unsafe { @memcpy(new_slice[0..copy_len], old_p[0..copy_len]); }
         }
-        std.heap.c_allocator.free(unsafe { old_p[0..backing.cap] });
+        unsafe { std.heap.c_allocator.free(old_p[0..backing.cap]); }
     }
     backing.ptr = new_slice.ptr;
     backing.cap = need;
@@ -18410,7 +18415,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     if (!jsIsUndefined(av)) {
         const addr_str = wtgToSlice(ctx, alloc, av);
         JS_FreeValue(ctx, av);
-        defer alloc.free(addr_str);
+        defer unsafe { alloc.free(addr_str); }
         if (std.mem.eql(u8, addr_str, "i64")) {
             is_i64 = true;
         } else if (std.mem.eql(u8, addr_str, "i32")) {
@@ -18456,7 +18461,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
         }
     }
 
-    let backing = alloc.create(WasmMemoryBacking) catch {
+    let backing = unsafe { alloc.create(WasmMemoryBacking) } catch {
         if (e := bm_ext) { unsafe { wasm_extern_delete(e); } }
         if (inst := bm_inst) { unsafe { wasm_instance_delete(inst); } }
         if (m := bm_mod) { unsafe { wasm_runtime_unload(m); } }
@@ -18464,7 +18469,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     };
     backing.* = WasmMemoryBacking{ ptr: null, cap: 0, refcount: 1, is_external: is_ext_backing };
 
-    let data = alloc.create(WasmMemoryData) catch {
+    let data = unsafe { alloc.create(WasmMemoryData) } catch {
         if (e := bm_ext) { unsafe { wasm_extern_delete(e); } }
         if (inst := bm_inst) { unsafe { wasm_instance_delete(inst); } }
         if (m := bm_mod) { unsafe { wasm_runtime_unload(m); } }
@@ -18493,7 +18498,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
         if (inst := data.backing_inst) { unsafe { wasm_instance_delete(inst); } }
         if (m := data.backing_mod) { unsafe { wasm_runtime_unload(m); } }
         wtgWasmReleaseBacking(backing);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
@@ -18505,7 +18510,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     const buf = wtgWasmCreateBuffer(ctx, obj, data);
     if (jsIsException(buf)) {
         wtgWasmReleaseBacking(backing);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return buf;
     }
@@ -18660,7 +18665,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
     const has_max = max_pages_u64 <= @as(u64, WASM_MAX_PAGES);
 
     const alloc = std.heap.c_allocator;
-    let backing = alloc.create(WasmMemoryBacking) catch return webidlThrowRangeError(ctx, "Out of memory");
+    let backing = unsafe { alloc.create(WasmMemoryBacking) } catch return webidlThrowRangeError(ctx, "Out of memory");
     backing.* = WasmMemoryBacking{
         ptr: if (base != null) unsafe { @ptrCast(base.?) } else null,
         cap: @as(usize, pages) * WASM_PAGE_SIZE,
@@ -18668,7 +18673,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
         is_external: true,
     };
 
-    let data = alloc.create(WasmMemoryData) catch {
+    let data = unsafe { alloc.create(WasmMemoryData) } catch {
         wtgWasmReleaseBacking(backing);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -18693,7 +18698,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
     if (jsIsException(obj)) {
         JS_FreeValue(ctx, data.owner_inst);
         wtgWasmReleaseBacking(backing);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return obj;
     }
 
@@ -18701,7 +18706,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
     if (jsIsException(buf)) {
         JS_FreeValue(ctx, data.owner_inst);
         wtgWasmReleaseBacking(backing);
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         JS_FreeValue(ctx, obj);
         return buf;
     }
@@ -18840,32 +18845,32 @@ fn wtgCvCallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue
 }
 
 fn wtgCvGetAttrSlice(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, attr: [*:0]const u8): []u8 {
-    if (!wtgIsObj(el)) return alloc.dupe(u8, "") catch unreachable;
+    if (!wtgIsObj(el)) return "";
     const ga = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
     defer JS_FreeValue(ctx, ga);
-    if (!JS_IsFunction(ctx, ga)) return alloc.dupe(u8, "") catch unreachable;
+    if (!JS_IsFunction(ctx, ga)) return "";
     const k = jsNewString(ctx, std.mem.span(attr));
     defer JS_FreeValue(ctx, k);
     let args: [1]JSValue = [k];
     const r = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&args[0])) };
     if (jsIsException(r)) {
         wtgClearExc(ctx);
-        return alloc.dupe(u8, "") catch unreachable;
+        return "";
     }
     defer JS_FreeValue(ctx, r);
-    if (jsIsNull(r) || jsIsUndefined(r)) return alloc.dupe(u8, "") catch unreachable;
+    if (jsIsNull(r) || jsIsUndefined(r)) return "";
     return wtgToSlice(ctx, alloc, r);
 }
 
 fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, prop: [*:0]const u8): []u8 {
-    if (!wtgIsObj(obj)) return alloc.dupe(u8, "") catch unreachable;
+    if (!wtgIsObj(obj)) return "";
     const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
     if (jsIsException(v)) {
         wtgClearExc(ctx);
-        return alloc.dupe(u8, "") catch unreachable;
+        return "";
     }
     defer JS_FreeValue(ctx, v);
-    if (jsIsNull(v) || jsIsUndefined(v)) return alloc.dupe(u8, "") catch unreachable;
+    if (jsIsNull(v) || jsIsUndefined(v)) return "";
     return wtgToSlice(ctx, alloc, v);
 }
 
@@ -18936,11 +18941,11 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
 
     const alloc = std.heap.c_allocator;
     const dir_s = wtgCvGetPropSlice(ctx, alloc, cs, "direction");
-    defer alloc.free(dir_s);
+    defer unsafe { alloc.free(dir_s); }
     if (!std.ascii.eqlIgnoreCase(wtgCvTrimAscii(dir_s), "rtl")) return jsUndefined();
 
     const ox_s = wtgCvGetPropSlice(ctx, alloc, cs, "overflowX");
-    defer alloc.free(ox_s);
+    defer unsafe { alloc.free(ox_s); }
     const ox_t = wtgCvTrimAscii(ox_s);
     if (!std.ascii.eqlIgnoreCase(ox_t, "scroll") && !std.ascii.eqlIgnoreCase(ox_t, "auto") && !std.ascii.eqlIgnoreCase(ox_t, "hidden")) {
         return jsUndefined();
@@ -18948,10 +18953,10 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
 
     let wm_s = wtgCvGetPropSlice(ctx, alloc, cs, "writingMode");
     if (wtgCvTrimAscii(wm_s).len == 0) {
-        alloc.free(wm_s);
+        unsafe { alloc.free(wm_s); }
         wm_s = wtgCvGetPropSlice(ctx, alloc, cs, "writing-mode");
     }
-    defer alloc.free(wm_s);
+    defer unsafe { alloc.free(wm_s); }
     const wm_t = wtgCvTrimAscii(wm_s);
     const is_vlr = std.ascii.eqlIgnoreCase(wm_t, "vertical-lr") || std.ascii.eqlIgnoreCase(wm_t, "sideways-lr");
     const is_vrl = std.ascii.eqlIgnoreCase(wm_t, "vertical-rl") || std.ascii.eqlIgnoreCase(wm_t, "sideways-rl");
@@ -18967,10 +18972,10 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
     const ow = wtgCvPropF64(ctx, this_val, "offsetWidth", cw);
     const cl = wtgCvPropF64(ctx, this_val, "clientLeft", 0.0);
     const bdr_l_s = wtgCvGetPropSlice(ctx, alloc, cs, "borderLeftWidth");
-    defer alloc.free(bdr_l_s);
+    defer unsafe { alloc.free(bdr_l_s); }
     const bdr_l = wtgCvParseLeadingF64(bdr_l_s);
     const bdr_r_s = wtgCvGetPropSlice(ctx, alloc, cs, "borderRightWidth");
-    defer alloc.free(bdr_r_s);
+    defer unsafe { alloc.free(bdr_r_s); }
     const bdr_r = wtgCvParseLeadingF64(bdr_r_s);
     const sb_w = @max(0.0, ow - cw - bdr_l - bdr_r);
 
@@ -19074,18 +19079,18 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
                 } else if (wtgIsObj(cs)) {
                     const pos_s = wtgCvGetPropSlice(ctx, alloc, cs, "position");
                     const is_sticky = std.ascii.eqlIgnoreCase(wtgCvTrimAscii(pos_s), "sticky");
-                    alloc.free(pos_s);
+                    unsafe { alloc.free(pos_s); }
                     if (is_sticky) found_sticky = true;
 
                     const oy_s = wtgCvGetPropSlice(ctx, alloc, cs, "overflowY");
                     const oy_t = wtgCvTrimAscii(oy_s);
                     const sy_css = std.ascii.eqlIgnoreCase(oy_t, "auto") || std.ascii.eqlIgnoreCase(oy_t, "scroll") || std.ascii.eqlIgnoreCase(oy_t, "hidden");
-                    alloc.free(oy_s);
+                    unsafe { alloc.free(oy_s); }
 
                     const ox_s = wtgCvGetPropSlice(ctx, alloc, cs, "overflowX");
                     const ox_t = wtgCvTrimAscii(ox_s);
                     const sx_css = std.ascii.eqlIgnoreCase(ox_t, "auto") || std.ascii.eqlIgnoreCase(ox_t, "scroll") || std.ascii.eqlIgnoreCase(ox_t, "hidden");
-                    alloc.free(ox_s);
+                    unsafe { alloc.free(ox_s); }
 
                     const can_scroll = (sy_css && wtgCvPropF64(ctx, cur, "scrollHeight", 0.0) > wtgCvPropF64(ctx, cur, "clientHeight", 0.0)) ||
                         (sx_css && wtgCvPropF64(ctx, cur, "scrollWidth", 0.0) > wtgCvPropF64(ctx, cur, "clientWidth", 0.0));
@@ -19161,13 +19166,13 @@ fn wtgCvGetIframeViewport(ctx: *JSContext, fe: JSValue): [2]f64 {
         if (sw_t.len > 2 && std.ascii.eqlIgnoreCase(sw_t[sw_t.len - 2..], "px")) {
             w = wtgCvParseLeadingF64(sw_t);
         }
-        alloc.free(sw_s);
+        unsafe { alloc.free(sw_s); }
         const sh_s = wtgCvGetPropSlice(ctx, alloc, st, "height");
         const sh_t = wtgCvTrimAscii(sh_s);
         if (sh_t.len > 2 && std.ascii.eqlIgnoreCase(sh_t[sh_t.len - 2..], "px")) {
             h = wtgCvParseLeadingF64(sh_t);
         }
-        alloc.free(sh_s);
+        unsafe { alloc.free(sh_s); }
     }
     JS_FreeValue(ctx, st);
 
@@ -19175,24 +19180,24 @@ fn wtgCvGetIframeViewport(ctx: *JSContext, fe: JSValue): [2]f64 {
     if (w <= 0.0) {
         const w_prop = wtgCvGetPropSlice(ctx, alloc, fe, "width");
         w = wtgCvParseLeadingF64(w_prop);
-        alloc.free(w_prop);
+        unsafe { alloc.free(w_prop); }
     }
     if (h <= 0.0) {
         const h_prop = wtgCvGetPropSlice(ctx, alloc, fe, "height");
         h = wtgCvParseLeadingF64(h_prop);
-        alloc.free(h_prop);
+        unsafe { alloc.free(h_prop); }
     }
 
     // 3. HTML attributes (getAttribute("width") / getAttribute("height"))
     if (w <= 0.0) {
         const w_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "width");
         w = wtgCvParseLeadingF64(w_attr);
-        alloc.free(w_attr);
+        unsafe { alloc.free(w_attr); }
     }
     if (h <= 0.0) {
         const h_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "height");
         h = wtgCvParseLeadingF64(h_attr);
-        alloc.free(h_attr);
+        unsafe { alloc.free(h_attr); }
     }
 
     // 4. Layout box fallback
@@ -19262,11 +19267,11 @@ fn wtgCvNormalizeMediaQuery(alloc: std.mem.Allocator, raw_q: []const u8, cur_ser
     const tr = wtgCvTrimAscii(raw_q);
     if (std.mem.indexOf(u8, tr, "::") != null || std.mem.indexOf(u8, cur_ser, ": :") != null || (tr.len > 0 && tr[0] == ':')) {
         is_invalid.* = true;
-        return alloc.dupe(u8, "not all") catch return null;
+        return unsafe { alloc.dupe(u8, "not all") } catch return null;
     }
     if (cur_ser.len == 0) return null;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let start: usize = 0;
     let first = true;
@@ -19279,19 +19284,19 @@ fn wtgCvNormalizeMediaQuery(alloc: std.mem.Allocator, raw_q: []const u8, cur_ser
                 changed = true;
             }
             if (!first) {
-                out.appendSlice(alloc, ", ") catch { out.deinit(alloc); return null; };
+                out.appendSlice(", ") catch { out.deinit(); return null; };
             }
-            out.appendSlice(alloc, br) catch { out.deinit(alloc); return null; };
+            out.appendSlice(br) catch { out.deinit(); return null; };
             first = false;
             start = i + 1;
         }
     }
     if (!changed) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -19338,7 +19343,7 @@ fn wtgCvCheckLiveMqls(ctx: *JSContext, global: JSValue) {
                 if (ar_m := wtgCvEvalAspectRatio(q_s, wh[0], wh[1])) {
                     new_m = ar_m;
                 }
-                std.heap.c_allocator.free(q_s);
+                unsafe { std.heap.c_allocator.free(q_s); }
                 if (new_m != last_m) {
                     unsafe { * = JS_SetPropertyStr(ctx, entry, "lastMatches", jsBool(new_m)); }
                     unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "matches", jsBool(new_m), JS_PROP_CONFIGURABLE); }
@@ -19500,14 +19505,14 @@ fn wtgCvCheckLiveMqls(ctx: *JSContext, global: JSValue) {
 
     const alloc = std.heap.c_allocator;
     const raw_q_js = wtgGetArg(argc, argv, 0);
-    const raw_q = if (!jsIsUndefined(raw_q_js) && !jsIsNull(raw_q_js)) wtgToSlice(ctx, alloc, raw_q_js) else (alloc.dupe(u8, "") catch unreachable);
-    defer alloc.free(raw_q);
+    const raw_q = if (!jsIsUndefined(raw_q_js) && !jsIsNull(raw_q_js)) wtgToSlice(ctx, alloc, raw_q_js) else ("");
+    defer unsafe { alloc.free(raw_q); }
     const cur_ser = wtgCvGetPropSlice(ctx, alloc, mql, "media");
-    defer alloc.free(cur_ser);
+    defer unsafe { alloc.free(cur_ser); }
 
     let is_invalid = false;
     if (fixed_ser := wtgCvNormalizeMediaQuery(alloc, raw_q, cur_ser, &is_invalid)) {
-        defer alloc.free(fixed_ser);
+        defer unsafe { alloc.free(fixed_ser); }
         unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "media", jsNewString(ctx, fixed_ser), JS_PROP_CONFIGURABLE); }
         if (is_invalid) {
             unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "matches", jsBool(false), JS_PROP_CONFIGURABLE); }
@@ -19618,7 +19623,7 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
             defer JS_FreeValue(ctx, de);
             if (wtgIsObj(de) && wtgSameObj(de, this_val)) {
                 const cm_s = wtgCvGetPropSlice(ctx, alloc, doc, "compatMode");
-                defer alloc.free(cm_s);
+                defer unsafe { alloc.free(cm_s); }
                 if (!std.mem.eql(u8, cm_s, "BackCompat")) {
                     if (!self_cs_loaded) {
                         let g_args: [1]JSValue = [this_val];
@@ -19631,7 +19636,7 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                     }
                     if (wtgIsObj(self_cs)) {
                         const sbw_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "scrollbarWidth");
-                        defer alloc.free(sbw_s);
+                        defer unsafe { alloc.free(sbw_s); }
                         if (std.ascii.eqlIgnoreCase(wtgCvTrimAscii(sbw_s), "none")) {
                             const iv = wtgCvPropF64(ctx, global, if (magic == 0) "innerWidth" else "innerHeight", raw_val);
                             JS_FreeValue(ctx, raw_res);
@@ -19662,7 +19667,7 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
             {
                 const bc_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "borderCollapse");
                 const is_col = std.ascii.eqlIgnoreCase(wtgCvTrimAscii(bc_s), "collapse");
-                alloc.free(bc_s);
+                unsafe { alloc.free(bc_s); }
                 const sz_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "width" else "height");
                 const p1_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "paddingLeft" else "paddingTop");
                 const p2_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "paddingRight" else "paddingBottom");
@@ -19671,21 +19676,21 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                 const sz = wtgCvParseLeadingF64(sz_s);
                 const pad = wtgCvParseLeadingF64(p1_s) + wtgCvParseLeadingF64(p2_s);
                 let bdr = wtgCvParseLeadingF64(b1_s) + wtgCvParseLeadingF64(b2_s);
-                alloc.free(sz_s);
-                alloc.free(p1_s);
-                alloc.free(p2_s);
-                alloc.free(b1_s);
-                alloc.free(b2_s);
+                unsafe { alloc.free(sz_s); }
+                unsafe { alloc.free(p1_s); }
+                unsafe { alloc.free(p2_s); }
+                unsafe { alloc.free(b1_s); }
+                unsafe { alloc.free(b2_s); }
                 if (is_col) bdr *= 0.5;
                 if (sz > 0.0 && bdr > 0.0 && raw_val < sz + pad + bdr - 0.5) {
-                    alloc.free(disp_s);
-                    alloc.free(bsz_s);
+                    unsafe { alloc.free(disp_s); }
+                    unsafe { alloc.free(bsz_s); }
                     JS_FreeValue(ctx, raw_res);
                     return jsFloat(@round(sz + pad + bdr));
                 }
             }
-            alloc.free(disp_s);
-            alloc.free(bsz_s);
+            unsafe { alloc.free(disp_s); }
+            unsafe { alloc.free(bsz_s); }
         }
     }
 
@@ -19699,7 +19704,7 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                 if (wtgIsObj(self_cs)) {
                     const z_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "zoom");
                     const z_v = wtgCvParseLeadingF64(z_s);
-                    alloc.free(z_s);
+                    unsafe { alloc.free(z_s); }
                     if (z_v > 0.0 && !std.math.isNan(z_v)) {
                         eff_zoom *= z_v;
                     }
@@ -19712,7 +19717,7 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                 } else if (wtgIsObj(zcs)) {
                     const z_s = wtgCvGetPropSlice(ctx, alloc, zcs, "zoom");
                     const z_v = wtgCvParseLeadingF64(z_s);
-                    alloc.free(z_s);
+                    unsafe { alloc.free(z_s); }
                     if (z_v > 0.0 && !std.math.isNan(z_v)) {
                         eff_zoom *= z_v;
                     }
@@ -19832,7 +19837,7 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
         const alloc = std.heap.c_allocator;
         const name_s = wtgToSlice(ctx, alloc, unsafe { argv[0] });
         is_text_ev = std.ascii.eqlIgnoreCase(name_s, "textevent");
-        alloc.free(name_s);
+        unsafe { alloc.free(name_s); }
     }
     if (is_text_ev) {
         unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor", jsBool(true)); }
@@ -19854,13 +19859,13 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
         const alloc = std.heap.c_allocator;
         const cmd_s = wtgToSlice(ctx, alloc, unsafe { argv[0] });
         const is_insert_text = std.ascii.eqlIgnoreCase(cmd_s, "inserttext");
-        alloc.free(cmd_s);
+        unsafe { alloc.free(cmd_s); }
         if (is_insert_text) {
             const val_s = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] }) && !jsIsNull(unsafe { argv[2] }))
                 wtgToSlice(ctx, alloc, unsafe { argv[2] })
             else
-                alloc.dupe(u8, "") catch "";
-            defer alloc.free(val_s);
+                unsafe { alloc.dupe(u8, "") } catch "";
+            defer unsafe { alloc.free(val_s); }
 
             const doc = if (wtgIsObj(this_val)) JS_DupValue(ctx, this_val) else unsafe { JS_GetPropertyStr(ctx, global, "document") };
             defer JS_FreeValue(ctx, doc);
@@ -19904,12 +19909,12 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
                         const prev_tc = if (!jsIsNull(prev_tc_v) && !jsIsUndefined(prev_tc_v))
                             wtgToSlice(ctx, alloc, prev_tc_v)
                         else
-                            alloc.dupe(u8, "") catch "";
+                            unsafe { alloc.dupe(u8, "") } catch "";
                         JS_FreeValue(ctx, prev_tc_v);
-                        defer alloc.free(prev_tc);
-                        const next_buf_opt = alloc.alloc(u8, prev_tc.len + val_s.len) catch null;
+                        defer unsafe { alloc.free(prev_tc); }
+                        const next_buf_opt = unsafe { alloc.alloc(u8, prev_tc.len + val_s.len) } catch null;
                         if (buf := next_buf_opt) {
-                            defer alloc.free(buf);
+                            defer unsafe { alloc.free(buf); }
                             @memcpy(buf[0..prev_tc.len], prev_tc);
                             @memcpy(buf[prev_tc.len..], val_s);
                             const j_next = jsNewString(ctx, buf);

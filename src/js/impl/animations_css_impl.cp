@@ -3,6 +3,7 @@
 // CSSTransition, CSSAnimation, easing/interpolation/composition,
 // keyframe/transition sampling, and DOM/CSS animation hooks.
 
+import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 
 let empty_u8_buf: [0]u8 = [];
@@ -103,18 +104,18 @@ pub let g_el_css_anim_state_class_id: u32 = 0;
 let g_empty_u8: [0]u8 = [];
 
 fn freeSlice(alloc: std.mem.Allocator, s: []const u8) {
-    if (s.len > 0) alloc.free(s);
+    if (s.len > 0) unsafe { alloc.free(s); }
 }
 
 fn dupeZStr(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
-    let buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    let buf = unsafe { alloc.allocSentinel(u8, s.len, 0) } catch return null;
     if (s.len > 0) @memcpy(buf, s);
     return buf;
 }
 
 fn dupeStr(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
     if (s.len == 0) return g_empty_u8[0..0];
-    const copy = alloc.alloc(u8, s.len) catch return null;
+    const copy = unsafe { alloc.alloc(u8, s.len) } catch return null;
     @memcpy(copy, s);
     return copy;
 }
@@ -208,7 +209,7 @@ fn endsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
 }
 
 fn asciiLowerAlloc(alloc: std.mem.Allocator, s: []const u8): ([]u8)? {
-    let out = alloc.alloc(u8, s.len) catch return null;
+    let out = unsafe { alloc.alloc(u8, s.len) } catch return null;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         out[i] = toLowerChar(s[i]);
@@ -248,58 +249,58 @@ fn formatAnimNum(alloc: std.mem.Allocator, raw_v: f64): ([]u8)? {
 
 fn kebabToCamelCase(alloc: std.mem.Allocator, prop: []const u8): ([]u8)? {
     if (std.mem.startsWith(u8, prop, "--")) return dupeStr(alloc, prop);
-    let buf = std.ArrayListUnmanaged(u8).empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < prop.len) : (i += 1) {
         if (prop[i] == '-' && i + 1 < prop.len && prop[i + 1] >= 'a' && prop[i + 1] <= 'z') {
-            buf.append(alloc, prop[i + 1] - 32) catch {
-                buf.deinit(alloc);
+            buf.appendByte(prop[i + 1] - 32) catch {
+                buf.deinit();
                 return null;
             };
             i += 1;
         } else {
-            buf.append(alloc, prop[i]) catch {
-                buf.deinit(alloc);
+            buf.appendByte(prop[i]) catch {
+                buf.deinit();
                 return null;
             };
         }
     }
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
+    return buf.toOwnedSlice() catch {
+        buf.deinit();
         return null;
     };
 }
 
 fn camelToKebabCase(alloc: std.mem.Allocator, prop: []const u8): ([]u8)? {
     if (std.mem.startsWith(u8, prop, "--")) return dupeStr(alloc, prop);
-    let buf = std.ArrayListUnmanaged(u8).empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < prop.len) : (i += 1) {
         const ch = prop[i];
         if (ch >= 'A' && ch <= 'Z') {
-            buf.append(alloc, '-') catch {
-                buf.deinit(alloc);
+            buf.appendByte('-') catch {
+                buf.deinit();
                 return null;
             };
-            buf.append(alloc, ch + 32) catch {
-                buf.deinit(alloc);
+            buf.appendByte(ch + 32) catch {
+                buf.deinit();
                 return null;
             };
         } else {
-            buf.append(alloc, ch) catch {
-                buf.deinit(alloc);
+            buf.appendByte(ch) catch {
+                buf.deinit();
                 return null;
             };
         }
     }
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
+    return buf.toOwnedSlice() catch {
+        buf.deinit();
         return null;
     };
 }
 
-fn splitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+fn splitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let start: usize = 0;
     let i: usize = 0;
@@ -312,20 +313,20 @@ fn splitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUn
         } else if (ch == ',' && depth == 0) {
             const part = trimAscii(s[start..i]);
             if (part.len > 0) {
-                * = out.append(alloc, part) catch {};
+                * = out.push(part) catch {};
             }
             start = i + 1;
         }
     }
     const tail = trimAscii(s[start..s.len]);
     if (tail.len > 0) {
-        * = out.append(alloc, tail) catch {};
+        * = out.push(tail) catch {};
     }
     return out;
 }
 
-fn splitTopLevelSpaces(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged([]const u8) {
-    let out = std.ArrayListUnmanaged([]const u8).empty;
+fn splitTopLevelSpaces(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]const u8> {
+    let out = ManagedVec<[]const u8>.init(alloc);
     let depth: usize = 0;
     let start: usize = 0;
     let in_tok = false;
@@ -342,7 +343,7 @@ fn splitTopLevelSpaces(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUn
             if (depth > 0) depth -= 1;
         } else if (isAsciiSpace(ch) && depth == 0) {
             if (in_tok) {
-                * = out.append(alloc, s[start..i]) catch {};
+                * = out.push(s[start..i]) catch {};
                 in_tok = false;
             }
         } else {
@@ -353,7 +354,7 @@ fn splitTopLevelSpaces(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUn
         }
     }
     if (in_tok) {
-        * = out.append(alloc, s[start..s.len]) catch {};
+        * = out.push(s[start..s.len]) catch {};
     }
     return out;
 }
@@ -370,28 +371,28 @@ struct LinearStop {
 
 fn evaluateLinearEasingStops(alloc: std.mem.Allocator, inner: []const u8, t: f64): f64 {
     let raw_stops = splitTopLevelCommas(alloc, inner);
-    defer raw_stops.deinit(alloc);
-    let stops = std.ArrayListUnmanaged(LinearStop).empty;
-    defer stops.deinit(alloc);
+    defer raw_stops.deinit();
+    let stops = ManagedVec<LinearStop>.init(alloc);
+    defer stops.deinit();
 
     for (raw of raw_stops.items) {
         let toks = splitTopLevelSpaces(alloc, raw);
-        defer toks.deinit(alloc);
+        defer toks.deinit();
         if (toks.items.len == 0) continue;
         const y = parseF64(toks.items[0]) ?? 0.0;
         if (toks.items.len == 1) {
-            * = stops.append(alloc, LinearStop{ y: y, has_p: false, p: 0.0 }) catch {};
+            * = stops.push(LinearStop{ y: y, has_p: false, p: 0.0 }) catch {};
         } else if (toks.items.len == 2) {
             const p_str = trimAscii(toks.items[1]);
             const p_num = if (p_str.len > 0 && p_str[p_str.len - 1] == '%') (parseF64(p_str[0 .. p_str.len - 1]) ?? 0.0) / 100.0 else (parseF64(p_str) ?? 0.0) / 100.0;
-            * = stops.append(alloc, LinearStop{ y: y, has_p: true, p: p_num }) catch {};
+            * = stops.push(LinearStop{ y: y, has_p: true, p: p_num }) catch {};
         } else {
             const p1_str = trimAscii(toks.items[1]);
             const p2_str = trimAscii(toks.items[2]);
             const p1 = (if (p1_str.len > 0 && p1_str[p1_str.len - 1] == '%') parseF64(p1_str[0 .. p1_str.len - 1]) else parseF64(p1_str)) ?? 0.0;
             const p2 = (if (p2_str.len > 0 && p2_str[p2_str.len - 1] == '%') parseF64(p2_str[0 .. p2_str.len - 1]) else parseF64(p2_str)) ?? 0.0;
-            * = stops.append(alloc, LinearStop{ y: y, has_p: true, p: p1 / 100.0 }) catch {};
-            * = stops.append(alloc, LinearStop{ y: y, has_p: true, p: p2 / 100.0 }) catch {};
+            * = stops.push(LinearStop{ y: y, has_p: true, p: p1 / 100.0 }) catch {};
+            * = stops.push(LinearStop{ y: y, has_p: true, p: p2 / 100.0 }) catch {};
         }
     }
 
@@ -467,7 +468,7 @@ fn evaluateAnimationEasing(ctx: *JSContext, easing: []const u8, t: f64): f64 {
 
     const alloc = std.heap.c_allocator;
     const low = asciiLowerAlloc(alloc, s) ?? return t;
-    defer alloc.free(low);
+    defer unsafe { alloc.free(low); }
 
     // Try native __capsurf_eval_easing hook first
     const global = JS_GetGlobalObject(ctx);
@@ -847,7 +848,7 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
         const num_s = formatAnimNum(alloc, v) ?? return null;
         defer freeSlice(alloc, num_s);
         const u_s = item.unit[0..@as(usize, item.unit_len)];
-        const out = alloc.alloc(u8, num_s.len + u_s.len) catch return null;
+        const out = unsafe { alloc.alloc(u8, num_s.len + u_s.len) } catch return null;
         @memcpy(out[0..num_s.len], num_s);
         @memcpy(out[num_s.len .. num_s.len + u_s.len], u_s);
         return out;
@@ -880,24 +881,24 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
         active_indices[b] = key_idx;
     }
 
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    buf.appendSlice(alloc, "calc(") catch {
-        buf.deinit(alloc);
+    let buf = OwnedBytes.init(alloc);
+    buf.appendSlice("calc(") catch {
+        buf.deinit();
         return null;
     };
     const first_item = terms.items[active_indices[0]];
     const first_num = formatAnimNum(alloc, first_item.val) ?? emptyMutU8();
     if (first_num.len == 0) {
-        buf.deinit(alloc);
+        buf.deinit();
         return null;
     }
     defer freeSlice(alloc, first_num);
-    buf.appendSlice(alloc, first_num) catch {
-        buf.deinit(alloc);
+    buf.appendSlice(first_num) catch {
+        buf.deinit();
         return null;
     };
-    buf.appendSlice(alloc, first_item.unit[0..@as(usize, first_item.unit_len)]) catch {
-        buf.deinit(alloc);
+    buf.appendSlice(first_item.unit[0..@as(usize, first_item.unit_len)]) catch {
+        buf.deinit();
         return null;
     };
 
@@ -906,47 +907,47 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
         const item = terms.items[active_indices[i]];
         const v = item.val;
         if (v < 0.0) {
-            buf.appendSlice(alloc, " - ") catch {
-                buf.deinit(alloc);
+            buf.appendSlice(" - ") catch {
+                buf.deinit();
                 return null;
             };
             const ns = formatAnimNum(alloc, -v) ?? emptyMutU8();
             if (ns.len == 0) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             defer freeSlice(alloc, ns);
-            buf.appendSlice(alloc, ns) catch {
-                buf.deinit(alloc);
+            buf.appendSlice(ns) catch {
+                buf.deinit();
                 return null;
             };
         } else {
-            buf.appendSlice(alloc, " + ") catch {
-                buf.deinit(alloc);
+            buf.appendSlice(" + ") catch {
+                buf.deinit();
                 return null;
             };
             const ns = formatAnimNum(alloc, v) ?? emptyMutU8();
             if (ns.len == 0) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             defer freeSlice(alloc, ns);
-            buf.appendSlice(alloc, ns) catch {
-                buf.deinit(alloc);
+            buf.appendSlice(ns) catch {
+                buf.deinit();
                 return null;
             };
         }
-        buf.appendSlice(alloc, item.unit[0..@as(usize, item.unit_len)]) catch {
-            buf.deinit(alloc);
+        buf.appendSlice(item.unit[0..@as(usize, item.unit_len)]) catch {
+            buf.deinit();
             return null;
         };
     }
-    buf.append(alloc, ')') catch {
-        buf.deinit(alloc);
+    buf.appendByte(')') catch {
+        buf.deinit();
         return null;
     };
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
+    return buf.toOwnedSlice() catch {
+        buf.deinit();
         return null;
     };
 }
@@ -1006,7 +1007,7 @@ fn parseMaskBorderQuad(
 ): bool {
     has_fill_out.* = false;
     let toks = splitTopLevelSpaces(alloc, trimAscii(val));
-    defer toks.deinit(alloc);
+    defer toks.deinit();
     if (toks.items.len == 0) return false;
     let end_idx: usize = toks.items.len;
     if (std.mem.eql(u8, prop, "mask-border-slice") && eqlIgnoreCase(toks.items[end_idx - 1], "fill")) {
@@ -1023,17 +1024,17 @@ fn formatCollapsedQuad(
     has_fill: bool,
 ): ([]u8)? {
     const n = quadCollapsedLen(toks);
-    let buf = std.ArrayListUnmanaged(u8).empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < n) : (i += 1) {
-        if (i > 0) * = buf.append(alloc, ' ') catch {};
-        * = buf.appendSlice(alloc, toks[i]) catch {};
+        if (i > 0) * = buf.appendByte(' ') catch {};
+        * = buf.appendSlice(toks[i]) catch {};
     }
     if (has_fill) {
-        * = buf.appendSlice(alloc, " fill") catch {};
+        * = buf.appendSlice(" fill") catch {};
     }
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
+    return buf.toOwnedSlice() catch {
+        buf.deinit();
         return null;
     };
 }
@@ -1071,7 +1072,7 @@ fn clampSingleNonNegToken(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
             if (unit.len == 0) return dupeStr(alloc, "0");
             const low_u = asciiLowerAlloc(alloc, unit) ?? return dupeStr(alloc, s);
             defer freeSlice(alloc, low_u);
-            let out = alloc.alloc(u8, 1 + low_u.len) catch return dupeStr(alloc, s);
+            let out = unsafe { alloc.alloc(u8, 1 + low_u.len) } catch return dupeStr(alloc, s);
             out[0] = '0';
             @memcpy(out[1..out.len], low_u);
             return out;
@@ -1200,7 +1201,7 @@ fn parsePctOnly(s: []const u8): f64? {
 }
 
 fn appendSuffix(alloc: std.mem.Allocator, prefix: []const u8, suffix: []const u8): ([]u8)? {
-    const out = alloc.alloc(u8, prefix.len + suffix.len) catch return null;
+    const out = unsafe { alloc.alloc(u8, prefix.len + suffix.len) } catch return null;
     @memcpy(out[0..prefix.len], prefix);
     @memcpy(out[prefix.len .. prefix.len + suffix.len], suffix);
     return out;
@@ -1683,17 +1684,17 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
     if (std.mem.indexOfScalar(u8, raw_val, 'v') != null || std.mem.indexOfScalar(u8, raw_val, 'V') != null) {
         getAnimViewportSize(ctx, &vw_px, &vh_px, &vi_px, &vb_px);
     }
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let changed = false;
     let quote: u8 = 0;
     let i: usize = 0;
     while (i < raw_val.len) {
         const c = raw_val[i];
         if (quote != 0) {
-            * = out.append(alloc, c) catch {};
+            * = out.appendByte(c) catch {};
             if (c == '\\' && i + 1 < raw_val.len) {
                 i += 1;
-                * = out.append(alloc, raw_val[i]) catch {};
+                * = out.appendByte(raw_val[i]) catch {};
             } else if (c == quote) {
                 quote = 0;
             }
@@ -1702,7 +1703,7 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
         }
         if (c == '\'' || c == '"') {
             quote = c;
-            * = out.append(alloc, c) catch {};
+            * = out.appendByte(c) catch {};
             i += 1;
             continue;
         }
@@ -1721,7 +1722,7 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
                     if (mv := evalAnimMathSpan(span, fs_px, 16.0, vw_px, vh_px, vi_px, vb_px)) {
                         if (fmt_s := formatAnimMathVal(alloc, mv)) {
                             defer freeSlice(alloc, fmt_s);
-                            * = out.appendSlice(alloc, fmt_s) catch {};
+                            * = out.appendSlice(fmt_s) catch {};
                             changed = true;
                             i = close_idx + 1;
                             continue;
@@ -1730,19 +1731,19 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
                 }
             }
         }
-        * = out.append(alloc, c) catch {};
+        * = out.appendByte(c) catch {};
         i += 1;
     }
     if (!changed) {
-        out.deinit(alloc);
+        out.deinit();
         return null;
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn parsePaletteMixArg(alloc: std.mem.Allocator, raw_arg: []const u8, name_out: *[]const u8, pct_out: *f64, has_pct_out: *bool): bool {
     let toks = splitTopLevelSpaces(alloc, trimAscii(raw_arg));
-    defer toks.deinit(alloc);
+    defer toks.deinit();
     if (toks.items.len == 1) {
         name_out.* = toks.items[0];
         has_pct_out.* = false;
@@ -1772,7 +1773,7 @@ fn normalizePaletteMixStr(alloc: std.mem.Allocator, val: []const u8): ([]u8)? {
     }
     const inner = s[12 .. s.len - 1];
     let parts = splitTopLevelCommas(alloc, inner);
-    defer parts.deinit(alloc);
+    defer parts.deinit();
     if (parts.items.len != 3) return dupeStr(alloc, s);
     const cs = trimAscii(parts.items[0]);
     let n1: []const u8 = "";
@@ -1800,19 +1801,19 @@ fn normalizePaletteMixStr(alloc: std.mem.Allocator, val: []const u8): ([]u8)? {
     defer freeSlice(alloc, p1_s);
     const p2_s = formatAnimNum(alloc, eff_p2) ?? return dupeStr(alloc, s);
     defer freeSlice(alloc, p2_s);
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    * = buf.appendSlice(alloc, "palette-mix(") catch {};
-    * = buf.appendSlice(alloc, cs) catch {};
-    * = buf.appendSlice(alloc, ", ") catch {};
-    * = buf.appendSlice(alloc, n1) catch {};
-    * = buf.append(alloc, ' ') catch {};
-    * = buf.appendSlice(alloc, p1_s) catch {};
-    * = buf.appendSlice(alloc, "%, ") catch {};
-    * = buf.appendSlice(alloc, n2) catch {};
-    * = buf.append(alloc, ' ') catch {};
-    * = buf.appendSlice(alloc, p2_s) catch {};
-    * = buf.appendSlice(alloc, "%)") catch {};
-    return buf.toOwnedSlice(alloc) catch null;
+    let buf = OwnedBytes.init(alloc);
+    * = buf.appendSlice("palette-mix(") catch {};
+    * = buf.appendSlice(cs) catch {};
+    * = buf.appendSlice(", ") catch {};
+    * = buf.appendSlice(n1) catch {};
+    * = buf.appendByte(' ') catch {};
+    * = buf.appendSlice(p1_s) catch {};
+    * = buf.appendSlice("%, ") catch {};
+    * = buf.appendSlice(n2) catch {};
+    * = buf.appendByte(' ') catch {};
+    * = buf.appendSlice(p2_s) catch {};
+    * = buf.appendSlice("%)") catch {};
+    return buf.toOwnedSlice() catch null;
 }
 
 fn interpolateFontPalette(alloc: std.mem.Allocator, from_val: []const u8, to_val: []const u8, p: f64): ([]u8)? {
@@ -1822,37 +1823,37 @@ fn interpolateFontPalette(alloc: std.mem.Allocator, from_val: []const u8, to_val
     defer freeSlice(alloc, nb);
     if (p <= 0.0 || eqlIgnoreCase(na, nb)) return dupeStr(alloc, na);
     if (p >= 1.0) return dupeStr(alloc, nb);
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    * = buf.appendSlice(alloc, "palette-mix(in oklab, ") catch {};
-    * = buf.appendSlice(alloc, na) catch {};
+    let buf = OwnedBytes.init(alloc);
+    * = buf.appendSlice("palette-mix(in oklab, ") catch {};
+    * = buf.appendSlice(na) catch {};
     if (@abs(p - 0.5) >= 1e-6) {
         const p1_s_opt = formatAnimNum(alloc, (1.0 - p) * 100.0);
         if (p1_s_opt == null) {
-            buf.deinit(alloc);
+            buf.deinit();
             return null;
         }
         const p1_s = p1_s_opt.?;
         defer freeSlice(alloc, p1_s);
-        * = buf.append(alloc, ' ') catch {};
-        * = buf.appendSlice(alloc, p1_s) catch {};
-        * = buf.append(alloc, '%') catch {};
+        * = buf.appendByte(' ') catch {};
+        * = buf.appendSlice(p1_s) catch {};
+        * = buf.appendByte('%') catch {};
     }
-    * = buf.appendSlice(alloc, ", ") catch {};
-    * = buf.appendSlice(alloc, nb) catch {};
+    * = buf.appendSlice(", ") catch {};
+    * = buf.appendSlice(nb) catch {};
     if (@abs(p - 0.5) >= 1e-6) {
         const p2_s_opt = formatAnimNum(alloc, p * 100.0);
         if (p2_s_opt == null) {
-            buf.deinit(alloc);
+            buf.deinit();
             return null;
         }
         const p2_s = p2_s_opt.?;
         defer freeSlice(alloc, p2_s);
-        * = buf.append(alloc, ' ') catch {};
-        * = buf.appendSlice(alloc, p2_s) catch {};
-        * = buf.append(alloc, '%') catch {};
+        * = buf.appendByte(' ') catch {};
+        * = buf.appendSlice(p2_s) catch {};
+        * = buf.appendByte('%') catch {};
     }
-    * = buf.append(alloc, ')') catch {};
-    return buf.toOwnedSlice(alloc) catch null;
+    * = buf.appendByte(')') catch {};
+    return buf.toOwnedSlice() catch null;
 }
 
 struct FontVarAxis {
@@ -1860,28 +1861,28 @@ struct FontVarAxis {
     val: f64,
 }
 
-fn parseFontVariationAxes(alloc: std.mem.Allocator, raw: []const u8): std.ArrayListUnmanaged(FontVarAxis)? {
+fn parseFontVariationAxes(alloc: std.mem.Allocator, raw: []const u8): ManagedVec<FontVarAxis>? {
     const s = trimAscii(raw);
     if (s.len == 0 || eqlIgnoreCase(s, "normal")) return null;
     let parts = splitTopLevelCommas(alloc, s);
-    defer parts.deinit(alloc);
+    defer parts.deinit();
     if (parts.items.len == 0) return null;
-    let out = std.ArrayListUnmanaged(FontVarAxis).empty;
+    let out = ManagedVec<FontVarAxis>.init(alloc);
     for (part of parts.items) {
         let toks = splitTopLevelSpaces(alloc, trimAscii(part));
-        defer toks.deinit(alloc);
+        defer toks.deinit();
         if (toks.items.len != 2) {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         const t = toks.items[0];
         if (t.len != 6 || (t[0] != '\'' && t[0] != '"') || t[5] != t[0]) {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         const v_opt = parseF64(toks.items[1]);
         if (v_opt == null) {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         let axis = FontVarAxis{ tag: [0, 0, 0, 0], val: v_opt.? };
@@ -1889,8 +1890,8 @@ fn parseFontVariationAxes(alloc: std.mem.Allocator, raw: []const u8): std.ArrayL
         axis.tag[1] = t[2];
         axis.tag[2] = t[3];
         axis.tag[3] = t[4];
-        out.append(alloc, axis) catch {
-            out.deinit(alloc);
+        out.push(axis) catch {
+            out.deinit();
             return null;
         };
     }
@@ -1899,11 +1900,11 @@ fn parseFontVariationAxes(alloc: std.mem.Allocator, raw: []const u8): std.ArrayL
 
 fn interpolateFontVariationSettings(alloc: std.mem.Allocator, from_val: []const u8, to_val: []const u8, p: f64): ([]u8)? {
     let a1 = parseFontVariationAxes(alloc, from_val) ?? return null;
-    defer a1.deinit(alloc);
+    defer a1.deinit();
     let a2 = parseFontVariationAxes(alloc, to_val) ?? return null;
-    defer a2.deinit(alloc);
+    defer a2.deinit();
     if (a1.items.len == 0 || a1.items.len != a2.items.len) return null;
-    let buf = std.ArrayListUnmanaged(u8).empty;
+    let buf = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < a1.items.len) : (i += 1) {
         let match_idx: usize? = null;
@@ -1915,24 +1916,24 @@ fn interpolateFontVariationSettings(alloc: std.mem.Allocator, from_val: []const 
             }
         }
         if (match_idx == null) {
-            buf.deinit(alloc);
+            buf.deinit();
             return null;
         }
         const v = a1.items[i].val + (a2.items[match_idx.?].val - a1.items[i].val) * p;
         const ns_opt = formatAnimNum(alloc, v);
         if (ns_opt == null) {
-            buf.deinit(alloc);
+            buf.deinit();
             return null;
         }
         const ns = ns_opt.?;
         defer freeSlice(alloc, ns);
-        if (i > 0) * = buf.appendSlice(alloc, ", ") catch {};
-        * = buf.append(alloc, '"') catch {};
-        * = buf.appendSlice(alloc, &a1.items[i].tag) catch {};
-        * = buf.appendSlice(alloc, "\" ") catch {};
-        * = buf.appendSlice(alloc, ns) catch {};
+        if (i > 0) * = buf.appendSlice(", ") catch {};
+        * = buf.appendByte('"') catch {};
+        * = buf.appendSlice(&a1.items[i].tag) catch {};
+        * = buf.appendSlice("\" ") catch {};
+        * = buf.appendSlice(ns) catch {};
     }
-    return buf.toOwnedSlice(alloc) catch null;
+    return buf.toOwnedSlice() catch null;
 }
 
 fn canonicalizeRegisteredTokenAlloc(
@@ -2137,20 +2138,20 @@ fn normTfName(alloc: std.mem.Allocator, name: []const u8): ([]u8)? {
 
 struct TfItem {
     fn_name: []u8,
-    args: std.ArrayListUnmanaged([]u8),
+    args: ManagedVec<[]u8>,
 }
 
-fn freeTfList(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(TfItem)) {
+fn freeTfList(alloc: std.mem.Allocator, list: *ManagedVec<TfItem>) {
     for (*it of list.items) {
         freeSlice(alloc, it.fn_name);
         for (a of it.args.items) freeSlice(alloc, a);
-        it.args.deinit(alloc);
+        it.args.deinit();
     }
-    list.deinit(alloc);
+    list.deinit();
 }
 
-fn parseTfList(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged(TfItem) {
-    let out = std.ArrayListUnmanaged(TfItem).empty;
+fn parseTfList(alloc: std.mem.Allocator, s: []const u8): ManagedVec<TfItem> {
+    let out = ManagedVec<TfItem>.init(alloc);
     let i: usize = 0;
     while (i < s.len) {
         while (i < s.len && isAsciiSpace(s[i])) : (i += 1) {}
@@ -2171,15 +2172,15 @@ fn parseTfList(alloc: std.mem.Allocator, s: []const u8): std.ArrayListUnmanaged(
         i += 1; // skip ')'
 
         const norm_name = normTfName(alloc, raw_name) ?? continue;
-        let args = std.ArrayListUnmanaged([]u8).empty;
+        let args = ManagedVec<[]u8>.init(alloc);
         let raw_args = splitTopLevelCommas(alloc, args_body);
-        defer raw_args.deinit(alloc);
+        defer raw_args.deinit();
         for (ra of raw_args.items) {
             if (d := dupeStr(alloc, ra)) {
-                * = args.append(alloc, d) catch freeSlice(alloc, d);
+                * = args.push(d) catch freeSlice(alloc, d);
             }
         }
-        * = out.append(alloc, TfItem{ fn_name: norm_name, args: args }) catch {};
+        * = out.push(TfItem{ fn_name: norm_name, args: args }) catch {};
     }
     return out;
 }
@@ -2206,23 +2207,23 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
                 while (k < list2.items.len) : (k += 1) {
                     const src = &list2.items[k];
                     const fn_copy = dupeStr(alloc, src.fn_name) ?? return null;
-                    let id_args = std.ArrayListUnmanaged([]u8).empty;
+                    let id_args = ManagedVec<[]u8>.init(alloc);
                     const is_scale = std.mem.eql(u8, src.fn_name, "scale") || std.mem.eql(u8, src.fn_name, "scaleX") || std.mem.eql(u8, src.fn_name, "scaleY") || std.mem.eql(u8, src.fn_name, "scaleZ") || std.mem.eql(u8, src.fn_name, "scale3d");
                     for (sa of src.args.items) {
                         if (is_scale) {
-                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
+                            * = id_args.push(dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
                         } else {
                             let nv: f64 = 0.0;
                             let u: []const u8 = "";
                             let c: usize = 0;
                             if (parseNumberUnitPrefix(sa, &nv, &u, &c)) {
-                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
+                                * = id_args.push(appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
                             } else {
-                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
+                                * = id_args.push(dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
                             }
                         }
                     }
-                    * = list1.append(alloc, TfItem{ fn_name: fn_copy, args: id_args }) catch {};
+                    * = list1.push(TfItem{ fn_name: fn_copy, args: id_args }) catch {};
                 }
             }
         } else {
@@ -2238,23 +2239,23 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
                 while (k < list1.items.len) : (k += 1) {
                     const src = &list1.items[k];
                     const fn_copy = dupeStr(alloc, src.fn_name) ?? return null;
-                    let id_args = std.ArrayListUnmanaged([]u8).empty;
+                    let id_args = ManagedVec<[]u8>.init(alloc);
                     const is_scale = std.mem.eql(u8, src.fn_name, "scale") || std.mem.eql(u8, src.fn_name, "scaleX") || std.mem.eql(u8, src.fn_name, "scaleY") || std.mem.eql(u8, src.fn_name, "scaleZ") || std.mem.eql(u8, src.fn_name, "scale3d");
                     for (sa of src.args.items) {
                         if (is_scale) {
-                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
+                            * = id_args.push(dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
                         } else {
                             let nv: f64 = 0.0;
                             let u: []const u8 = "";
                             let c: usize = 0;
                             if (parseNumberUnitPrefix(sa, &nv, &u, &c)) {
-                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
+                                * = id_args.push(appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
                             } else {
-                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
+                                * = id_args.push(dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
                             }
                         }
                     }
-                    * = list2.append(alloc, TfItem{ fn_name: fn_copy, args: id_args }) catch {};
+                    * = list2.push(TfItem{ fn_name: fn_copy, args: id_args }) catch {};
                 }
             }
         }
@@ -2262,32 +2263,32 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
 
     if (list1.items.len != list2.items.len) return null;
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < list1.items.len) : (i += 1) {
         if (!std.mem.eql(u8, list1.items[i].fn_name, list2.items[i].fn_name) || list1.items[i].args.items.len != list2.items[i].args.items.len) {
-            out.deinit(alloc);
+            out.deinit();
             return null;
         }
         if (i > 0) {
-            out.append(alloc, ' ') catch {
-                out.deinit(alloc);
+            out.appendByte(' ') catch {
+                out.deinit();
                 return null;
             };
         }
-        out.appendSlice(alloc, list1.items[i].fn_name) catch {
-            out.deinit(alloc);
+        out.appendSlice(list1.items[i].fn_name) catch {
+            out.deinit();
             return null;
         };
-        out.append(alloc, '(') catch {
-            out.deinit(alloc);
+        out.appendByte('(') catch {
+            out.deinit();
             return null;
         };
         let j: usize = 0;
         while (j < list1.items[i].args.items.len) : (j += 1) {
             if (j > 0) {
-                out.appendSlice(alloc, ", ") catch {
-                    out.deinit(alloc);
+                out.appendSlice(", ") catch {
+                    out.deinit();
                     return null;
                 };
             }
@@ -2300,33 +2301,33 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
             const a1 = list1.items[i].args.items[j];
             const a2 = list2.items[i].args.items[j];
             if (!parseNumberUnitPrefix(a1, &v1, &unit1, &c1) || c1 != a1.len || !parseNumberUnitPrefix(a2, &v2, &unit2, &c2) || c2 != a2.len) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const unit = if (unit1.len > 0) unit1 else unit2;
             const iv = v1 + (v2 - v1) * p;
             const ns = formatAnimNum(alloc, iv) ?? emptyMutU8();
             if (ns.len == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             defer freeSlice(alloc, ns);
-            out.appendSlice(alloc, ns) catch {
-                out.deinit(alloc);
+            out.appendSlice(ns) catch {
+                out.deinit();
                 return null;
             };
-            out.appendSlice(alloc, unit) catch {
-                out.deinit(alloc);
+            out.appendSlice(unit) catch {
+                out.deinit();
                 return null;
             };
         }
-        out.append(alloc, ')') catch {
-            out.deinit(alloc);
+        out.appendByte(')') catch {
+            out.deinit();
             return null;
         };
     }
-    return out.toOwnedSlice(alloc) catch {
-        out.deinit(alloc);
+    return out.toOwnedSlice() catch {
+        out.deinit();
         return null;
     };
 }
@@ -2349,7 +2350,7 @@ fn formatRgbaString(alloc: std.mem.Allocator, r_f: f64, g_f: f64, b_f: f64, a_f:
             while (end > 0 && s_raw[end - 1] == '0') : (end -= 1) {}
             if (end > 0 && s_raw[end - 1] == '.') end -= 1;
         }
-        let out = alloc.alloc(u8, end + 1) catch return null;
+        let out = unsafe { alloc.alloc(u8, end + 1) } catch return null;
         @memcpy(out[0..end], s_raw[0..end]);
         out[end] = ')';
         return out;
@@ -2778,20 +2779,19 @@ fn animParseCalcSizeVal(raw: []const u8, allow_kw: bool): AnimCsVal {
         if (!ev.ok || ev.is_num) return animCsFail();
         if (startsWithIgnoreCase(basis, "calc-size(")) {
             const bv = animParseCalcSizeVal(basis, true);
-            if (bv.ok) {
-                return AnimCsVal{
-                    ok: true,
-                    basis: bv.basis,
-                    has_pct: ev.has_pct || (ev.has_size && bv.has_pct),
-                    pct: ev.pct + ev.size_coeff * bv.pct,
-                    has_px: ev.has_px || (ev.has_size && bv.has_px),
-                    px: ev.px + ev.size_coeff * bv.px,
-                    has_size: ev.has_size && bv.has_size,
-                    size_coeff: ev.size_coeff * bv.size_coeff,
-                    is_num: false,
-                    num: 0.0,
-                };
-            }
+            if (!bv.ok) return animCsFail();
+            return AnimCsVal{
+                ok: true,
+                basis: bv.basis,
+                has_pct: ev.has_pct || (ev.has_size && bv.has_pct),
+                pct: ev.pct + ev.size_coeff * bv.pct,
+                has_px: ev.has_px || (ev.has_size && bv.has_px),
+                px: ev.px + ev.size_coeff * bv.px,
+                has_size: ev.has_size && bv.has_size,
+                size_coeff: ev.size_coeff * bv.size_coeff,
+                is_num: false,
+                num: 0.0,
+            };
         }
         let res = ev;
         res.basis = basis;
@@ -2811,10 +2811,10 @@ fn animParseCalcSizeVal(raw: []const u8, allow_kw: bool): AnimCsVal {
 }
 
 fn animFormatCalcSize(alloc: std.mem.Allocator, basis: []const u8, has_pct: bool, pct: f64, has_px: bool, px: f64, has_size: bool, size_coeff: f64): ([]u8)? {
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    * = buf.appendSlice(alloc, "calc-size(") catch return null;
-    * = buf.appendSlice(alloc, basis) catch return null;
-    * = buf.appendSlice(alloc, ", ") catch return null;
+    let buf = OwnedBytes.init(alloc);
+    * = buf.appendSlice("calc-size(") catch return null;
+    * = buf.appendSlice(basis) catch return null;
+    * = buf.appendSlice(", ") catch return null;
     const emit_size = has_size && @abs(size_coeff) >= 1e-9;
     const emit_pct = has_pct;
     const emit_px = has_px || (!emit_pct && !emit_size);
@@ -2822,38 +2822,38 @@ fn animFormatCalcSize(alloc: std.mem.Allocator, basis: []const u8, has_pct: bool
     if (emit_pct) {
         const ns = formatAnimNum(alloc, @round(pct * 1000000.0) / 1000000.0) ?? return null;
         defer freeSlice(alloc, ns);
-        * = buf.appendSlice(alloc, ns) catch return null;
-        * = buf.append(alloc, '%') catch return null;
+        * = buf.appendSlice(ns) catch return null;
+        * = buf.appendByte('%') catch return null;
         count += 1;
     }
     if (emit_px) {
-        if (count > 0) * = buf.appendSlice(alloc, " + ") catch return null;
+        if (count > 0) * = buf.appendSlice(" + ") catch return null;
         const ns = formatAnimNum(alloc, @round(px * 1000000.0) / 1000000.0) ?? return null;
         defer freeSlice(alloc, ns);
-        * = buf.appendSlice(alloc, ns) catch return null;
-        * = buf.appendSlice(alloc, "px") catch return null;
+        * = buf.appendSlice(ns) catch return null;
+        * = buf.appendSlice("px") catch return null;
         count += 1;
     }
     if (emit_size) {
-        if (count > 0) * = buf.appendSlice(alloc, " + ") catch return null;
+        if (count > 0) * = buf.appendSlice(" + ") catch return null;
         const sc_r = @round(size_coeff * 1000000.0) / 1000000.0;
         if (@abs(sc_r - 1.0) < 1e-6) {
-            * = buf.appendSlice(alloc, "size") catch return null;
+            * = buf.appendSlice("size") catch return null;
         } else {
             const ns = formatAnimNum(alloc, sc_r) ?? return null;
             defer freeSlice(alloc, ns);
             if (count > 0) {
-                * = buf.append(alloc, '(') catch return null;
-                * = buf.appendSlice(alloc, ns) catch return null;
-                * = buf.appendSlice(alloc, " * size)") catch return null;
+                * = buf.appendByte('(') catch return null;
+                * = buf.appendSlice(ns) catch return null;
+                * = buf.appendSlice(" * size)") catch return null;
             } else {
-                * = buf.appendSlice(alloc, ns) catch return null;
-                * = buf.appendSlice(alloc, " * size") catch return null;
+                * = buf.appendSlice(ns) catch return null;
+                * = buf.appendSlice(" * size") catch return null;
             }
         }
     }
-    * = buf.append(alloc, ')') catch return null;
-    return buf.toOwnedSlice(alloc) catch null;
+    * = buf.appendByte(')') catch return null;
+    return buf.toOwnedSlice() catch null;
 }
 
 fn animCanInterpolateSizing(a_raw: []const u8, b_raw: []const u8, allow_kw: bool): bool {
@@ -2890,36 +2890,36 @@ fn interpolateAnimValue(
                 if (syn[syn.len - 1] == '#') {
                     const base_ty = trimAscii(syn[0 .. syn.len - 1]);
                     let a_list = splitTopLevelCommas(alloc, from_val_raw);
-                    defer a_list.deinit(alloc);
+                    defer a_list.deinit();
                     let b_list = splitTopLevelCommas(alloc, to_val_raw);
-                    defer b_list.deinit(alloc);
+                    defer b_list.deinit();
                     if (a_list.items.len == b_list.items.len && a_list.items.len > 0) {
-                        let buf = std.ArrayListUnmanaged(u8).empty;
+                        let buf = OwnedBytes.init(alloc);
                         let idx: usize = 0;
                         while (idx < a_list.items.len) : (idx += 1) {
-                            if (idx > 0) * = buf.appendSlice(alloc, ", ") catch {};
+                            if (idx > 0) * = buf.appendSlice(", ") catch {};
                             const tok = interpolateCustomPropToken(ctx, alloc, base_ty, a_list.items[idx], b_list.items[idx], p, fs_px) ?? continue;
                             defer freeSlice(alloc, tok);
-                            * = buf.appendSlice(alloc, tok) catch {};
+                            * = buf.appendSlice(tok) catch {};
                         }
-                        return buf.toOwnedSlice(alloc) catch null;
+                        return buf.toOwnedSlice() catch null;
                     }
                 } else if (syn[syn.len - 1] == '+') {
                     const base_ty = trimAscii(syn[0 .. syn.len - 1]);
                     let a_list = splitTopLevelSpaces(alloc, trimAscii(from_val_raw));
-                    defer a_list.deinit(alloc);
+                    defer a_list.deinit();
                     let b_list = splitTopLevelSpaces(alloc, trimAscii(to_val_raw));
-                    defer b_list.deinit(alloc);
+                    defer b_list.deinit();
                     if (a_list.items.len == b_list.items.len && a_list.items.len > 0) {
-                        let buf = std.ArrayListUnmanaged(u8).empty;
+                        let buf = OwnedBytes.init(alloc);
                         let idx: usize = 0;
                         while (idx < a_list.items.len) : (idx += 1) {
-                            if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                            if (idx > 0) * = buf.appendByte(' ') catch {};
                             const tok = interpolateCustomPropToken(ctx, alloc, base_ty, a_list.items[idx], b_list.items[idx], p, fs_px) ?? continue;
                             defer freeSlice(alloc, tok);
-                            * = buf.appendSlice(alloc, tok) catch {};
+                            * = buf.appendSlice(tok) catch {};
                         }
-                        return buf.toOwnedSlice(alloc) catch null;
+                        return buf.toOwnedSlice() catch null;
                     }
                 } else {
                     return interpolateCustomPropToken(ctx, alloc, syn, from_val_raw, to_val_raw, p, fs_px);
@@ -3012,11 +3012,11 @@ fn interpolateAnimValue(
             if (@abs(a) < 1e-6) return dupeStr(alloc, "normal");
             const ns = formatAnimNum(alloc, a) ?? return null;
             defer freeSlice(alloc, ns);
-            let buf = std.ArrayListUnmanaged(u8).empty;
-            * = buf.appendSlice(alloc, "oblique ") catch {};
-            * = buf.appendSlice(alloc, ns) catch {};
-            * = buf.appendSlice(alloc, "deg") catch {};
-            return buf.toOwnedSlice(alloc) catch null;
+            let buf = OwnedBytes.init(alloc);
+            * = buf.appendSlice("oblique ") catch {};
+            * = buf.appendSlice(ns) catch {};
+            * = buf.appendSlice("deg") catch {};
+            return buf.toOwnedSlice() catch null;
         }
     }
 
@@ -3111,30 +3111,30 @@ fn interpolateAnimValue(
             const fn_low = asciiLowerAlloc(alloc, fn1_name) ?? return null;
             defer freeSlice(alloc, fn_low);
             let s1 = splitTopLevelCommas(alloc, trimAscii(fn1_body));
-            defer s1.deinit(alloc);
+            defer s1.deinit();
             let s2 = splitTopLevelCommas(alloc, trimAscii(fn2_body));
-            defer s2.deinit(alloc);
+            defer s2.deinit();
             if (s1.items.len > 0 && s1.items.len == s2.items.len) {
-                let buf = std.ArrayListUnmanaged(u8).empty;
-                * = buf.appendSlice(alloc, fn_low) catch {};
-                * = buf.append(alloc, '(') catch {};
+                let buf = OwnedBytes.init(alloc);
+                * = buf.appendSlice(fn_low) catch {};
+                * = buf.appendByte('(') catch {};
                 let all_ok = true;
                 let seen_at = false;
                 let seen_round = false;
                 let si: usize = 0;
                 while (si < s1.items.len && all_ok) : (si += 1) {
-                    if (si > 0) * = buf.appendSlice(alloc, ", ") catch {};
+                    if (si > 0) * = buf.appendSlice(", ") catch {};
                     let a1 = splitTopLevelSpaces(alloc, trimAscii(s1.items[si]));
-                    defer a1.deinit(alloc);
+                    defer a1.deinit();
                     let a2 = splitTopLevelSpaces(alloc, trimAscii(s2.items[si]));
-                    defer a2.deinit(alloc);
+                    defer a2.deinit();
                     if (a1.items.len == 0 || a1.items.len != a2.items.len) {
                         all_ok = false;
                         break;
                     }
                     let idx: usize = 0;
                     while (idx < a1.items.len) : (idx += 1) {
-                        if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                        if (idx > 0) * = buf.appendByte(' ') catch {};
                         const t1 = a1.items[idx];
                         const t2 = a2.items[idx];
                         if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
@@ -3153,7 +3153,7 @@ fn interpolateAnimValue(
                             }
                             const tl = tl_opt.?;
                             defer freeSlice(alloc, tl);
-                            * = buf.appendSlice(alloc, tl) catch {};
+                            * = buf.appendSlice(tl) catch {};
                             continue;
                         }
                         let v1: f64 = 0.0;
@@ -3187,7 +3187,7 @@ fn interpolateAnimValue(
                                 if (cs_opt != null) {
                                     const cs = cs_opt.?;
                                     defer freeSlice(alloc, cs);
-                                    * = buf.appendSlice(alloc, cs) catch {};
+                                    * = buf.appendSlice(cs) catch {};
                                     continue;
                                 }
                             }
@@ -3205,22 +3205,22 @@ fn interpolateAnimValue(
                         }
                         const ns = ns_opt.?;
                         defer freeSlice(alloc, ns);
-                        * = buf.appendSlice(alloc, ns) catch {};
-                        * = buf.appendSlice(alloc, unit1) catch {};
+                        * = buf.appendSlice(ns) catch {};
+                        * = buf.appendSlice(unit1) catch {};
                     }
                 }
                 if (all_ok) {
-                    * = buf.append(alloc, ')') catch {};
+                    * = buf.appendByte(')') catch {};
                     if (trailing_box.len > 0) {
                         if (tb_low := asciiLowerAlloc(alloc, trailing_box)) {
                             defer freeSlice(alloc, tb_low);
-                            * = buf.append(alloc, ' ') catch {};
-                            * = buf.appendSlice(alloc, tb_low) catch {};
+                            * = buf.appendByte(' ') catch {};
+                            * = buf.appendSlice(tb_low) catch {};
                         }
                     }
-                    return buf.toOwnedSlice(alloc) catch null;
+                    return buf.toOwnedSlice() catch null;
                 }
-                buf.deinit(alloc);
+                buf.deinit();
             }
         }
     }
@@ -3408,7 +3408,7 @@ fn composeCustomPropToken(
             let l2 = parseTfList(alloc, b);
             defer freeTfList(alloc, &l2);
             if (l1.items.len > 0 && l1.items.len == l2.items.len) {
-                let buf = std.ArrayListUnmanaged(u8).empty;
+                let buf = OwnedBytes.init(alloc);
                 let ok = true;
                 let i: usize = 0;
                 while (i < l1.items.len) : (i += 1) {
@@ -3416,13 +3416,13 @@ fn composeCustomPropToken(
                         ok = false;
                         break;
                     }
-                    if (i > 0) * = buf.append(alloc, ' ') catch {};
-                    * = buf.appendSlice(alloc, l1.items[i].fn_name) catch {};
-                    * = buf.append(alloc, '(') catch {};
+                    if (i > 0) * = buf.appendByte(' ') catch {};
+                    * = buf.appendSlice(l1.items[i].fn_name) catch {};
+                    * = buf.appendByte('(') catch {};
                     const is_scale = startsWithIgnoreCase(l1.items[i].fn_name, "scale");
                     let j: usize = 0;
                     while (j < l1.items[i].args.items.len) : (j += 1) {
-                        if (j > 0) * = buf.appendSlice(alloc, ", ") catch {};
+                        if (j > 0) * = buf.appendSlice(", ") catch {};
                         let v1: f64 = 0.0;
                         let unit1: []const u8 = "";
                         let c1: usize = 0;
@@ -3443,7 +3443,7 @@ fn composeCustomPropToken(
                         }
                         const ns = ns_opt.?;
                         defer freeSlice(alloc, ns);
-                        * = buf.appendSlice(alloc, ns) catch {};
+                        * = buf.appendSlice(ns) catch {};
                         const low_u_opt = asciiLowerAlloc(alloc, unit1);
                         if (low_u_opt == null) {
                             ok = false;
@@ -3451,21 +3451,21 @@ fn composeCustomPropToken(
                         }
                         const low_u = low_u_opt.?;
                         defer freeSlice(alloc, low_u);
-                        * = buf.appendSlice(alloc, low_u) catch {};
+                        * = buf.appendSlice(low_u) catch {};
                     }
                     if (!ok) break;
-                    * = buf.append(alloc, ')') catch {};
+                    * = buf.appendByte(')') catch {};
                 }
-                if (ok) return buf.toOwnedSlice(alloc) catch null;
-                buf.deinit(alloc);
+                if (ok) return buf.toOwnedSlice() catch null;
+                buf.deinit();
             }
         }
         if (!std.mem.eql(u8, a, "none") && !std.mem.eql(u8, b, "none")) {
-            let buf = std.ArrayListUnmanaged(u8).empty;
-            * = buf.appendSlice(alloc, a) catch {};
-            * = buf.append(alloc, ' ') catch {};
-            * = buf.appendSlice(alloc, b) catch {};
-            return buf.toOwnedSlice(alloc) catch null;
+            let buf = OwnedBytes.init(alloc);
+            * = buf.appendSlice(a) catch {};
+            * = buf.appendByte(' ') catch {};
+            * = buf.appendSlice(b) catch {};
+            return buf.toOwnedSlice() catch null;
         }
         return dupeStr(alloc, if (!std.mem.eql(u8, a, "none")) a else b);
     }
@@ -3575,19 +3575,19 @@ fn normalizeClipPathPosKeywords(alloc: std.mem.Allocator, val: []const u8): ([]u
             let rest = trimAscii(body_trim[7..]);
             if (rest.len > 0 && rest[0] == ',') {
                 rest = trimAscii(rest[1..]);
-                let buf = std.ArrayListUnmanaged(u8).empty;
-                * = buf.appendSlice(alloc, "polygon(") catch {};
-                * = buf.appendSlice(alloc, rest) catch {};
-                * = buf.append(alloc, ')') catch {};
+                let buf = OwnedBytes.init(alloc);
+                * = buf.appendSlice("polygon(") catch {};
+                * = buf.appendSlice(rest) catch {};
+                * = buf.appendByte(')') catch {};
                 if (box.len > 0) {
                     if (bl := asciiLowerAlloc(alloc, box)) {
                         defer freeSlice(alloc, bl);
-                        * = buf.append(alloc, ' ') catch {};
-                        * = buf.appendSlice(alloc, bl) catch {};
+                        * = buf.appendByte(' ') catch {};
+                        * = buf.appendSlice(bl) catch {};
                     }
                 }
-                return buf.toOwnedSlice(alloc) catch {
-                    buf.deinit(alloc);
+                return buf.toOwnedSlice() catch {
+                    buf.deinit();
                     return null;
                 };
             }
@@ -3598,44 +3598,44 @@ fn normalizeClipPathPosKeywords(alloc: std.mem.Allocator, val: []const u8): ([]u
     const fn_low = asciiLowerAlloc(alloc, fn_name) ?? return null;
     defer freeSlice(alloc, fn_low);
     let args = splitTopLevelSpaces(alloc, trimAscii(fn_body));
-    defer args.deinit(alloc);
+    defer args.deinit();
     if (args.items.len == 0) return null;
     let changed = false;
     let seen_at = false;
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    * = buf.appendSlice(alloc, fn_low) catch {};
-    * = buf.append(alloc, '(') catch {};
+    let buf = OwnedBytes.init(alloc);
+    * = buf.appendSlice(fn_low) catch {};
+    * = buf.appendByte('(') catch {};
     let i: usize = 0;
     while (i < args.items.len) : (i += 1) {
-        if (i > 0) * = buf.append(alloc, ' ') catch {};
+        if (i > 0) * = buf.appendByte(' ') catch {};
         const tok = args.items[i];
         if (eqlIgnoreCase(tok, "at")) {
             seen_at = true;
-            * = buf.appendSlice(alloc, "at") catch {};
+            * = buf.appendSlice("at") catch {};
             continue;
         }
         if (seen_at) {
             const norm = normPosKeywordPct(tok);
             if (!std.mem.eql(u8, norm, tok)) changed = true;
-            * = buf.appendSlice(alloc, norm) catch {};
+            * = buf.appendSlice(norm) catch {};
         } else {
-            * = buf.appendSlice(alloc, tok) catch {};
+            * = buf.appendSlice(tok) catch {};
         }
     }
     if (!changed) {
-        buf.deinit(alloc);
+        buf.deinit();
         return null;
     }
-    * = buf.append(alloc, ')') catch {};
+    * = buf.appendByte(')') catch {};
     if (box.len > 0) {
         if (bl := asciiLowerAlloc(alloc, box)) {
             defer freeSlice(alloc, bl);
-            * = buf.append(alloc, ' ') catch {};
-            * = buf.appendSlice(alloc, bl) catch {};
+            * = buf.appendByte(' ') catch {};
+            * = buf.appendSlice(bl) catch {};
         }
     }
-    return buf.toOwnedSlice(alloc) catch {
-        buf.deinit(alloc);
+    return buf.toOwnedSlice() catch {
+        buf.deinit();
         return null;
     };
 }
@@ -3661,22 +3661,22 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
 
     if (std.mem.eql(u8, fn_low, "circle") || std.mem.eql(u8, fn_low, "ellipse")) {
         let ua = splitTopLevelSpaces(alloc, trimAscii(u_body));
-        defer ua.deinit(alloc);
+        defer ua.deinit();
         let ka = splitTopLevelSpaces(alloc, trimAscii(k_body));
-        defer ka.deinit(alloc);
+        defer ka.deinit();
         if (ua.items.len == 0 || ua.items.len != ka.items.len) return null;
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        * = buf.appendSlice(alloc, fn_low) catch {};
-        * = buf.append(alloc, '(') catch {};
+        let buf = OwnedBytes.init(alloc);
+        * = buf.appendSlice(fn_low) catch {};
+        * = buf.appendByte('(') catch {};
         let seen_at = false;
         let i: usize = 0;
         while (i < ua.items.len) : (i += 1) {
-            if (i > 0) * = buf.append(alloc, ' ') catch {};
+            if (i > 0) * = buf.appendByte(' ') catch {};
             let t1 = ua.items[i];
             let t2 = ka.items[i];
             if (eqlIgnoreCase(t1, "at") && eqlIgnoreCase(t2, "at")) {
                 seen_at = true;
-                * = buf.appendSlice(alloc, "at") catch {};
+                * = buf.appendSlice("at") catch {};
                 continue;
             }
             if (seen_at) {
@@ -3685,32 +3685,32 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
             }
             const c_opt = composeLengthOrCalcToken(alloc, "clip-path", t1, t2);
             if (c_opt == null) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             const c = c_opt.?;
             defer freeSlice(alloc, c);
-            * = buf.appendSlice(alloc, c) catch {};
+            * = buf.appendSlice(c) catch {};
         }
-        * = buf.append(alloc, ')') catch {};
+        * = buf.appendByte(')') catch {};
         if (u_box.len > 0) {
             if (bl := asciiLowerAlloc(alloc, u_box)) {
                 defer freeSlice(alloc, bl);
-                * = buf.append(alloc, ' ') catch {};
-                * = buf.appendSlice(alloc, bl) catch {};
+                * = buf.appendByte(' ') catch {};
+                * = buf.appendSlice(bl) catch {};
             }
         }
-        return buf.toOwnedSlice(alloc) catch {
-            buf.deinit(alloc);
+        return buf.toOwnedSlice() catch {
+            buf.deinit();
             return null;
         };
     }
 
     if (std.mem.eql(u8, fn_low, "inset")) {
         let ua = splitTopLevelSpaces(alloc, trimAscii(u_body));
-        defer ua.deinit(alloc);
+        defer ua.deinit();
         let ka = splitTopLevelSpaces(alloc, trimAscii(k_body));
-        defer ka.deinit(alloc);
+        defer ka.deinit();
         let u_box_args: []const []const u8 = ua.items[0..0];
         let u_rnd_args: []const []const u8 = ua.items[0..0];
         let u_has_rnd = false;
@@ -3735,9 +3735,9 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
         const b_str = formatCollapsedQuad(alloc, &out_b, false) ?? return null;
         defer freeSlice(alloc, b_str);
 
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        * = buf.appendSlice(alloc, "inset(") catch {};
-        * = buf.appendSlice(alloc, b_str) catch {};
+        let buf = OwnedBytes.init(alloc);
+        * = buf.appendSlice("inset(") catch {};
+        * = buf.appendSlice(b_str) catch {};
 
         if (u_has_rnd || k_has_rnd) {
             const z: [1][]const u8 = ["0px"];
@@ -3756,13 +3756,13 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
             let uhq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
             let khq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
             if (!expandQuadTokens(uh_args, &uhq) || !expandQuadTokens(kh_args, &khq)) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             let owned_h: [4][]u8 = ["", "", "", ""];
             let out_h: [4][]const u8 = ["", "", "", ""];
             if (!composeQuadTokens(alloc, "clip-path", &uhq, &khq, &owned_h, &out_h)) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             defer {
@@ -3773,26 +3773,26 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
             }
             const h_str_opt = formatCollapsedQuad(alloc, &out_h, false);
             if (h_str_opt == null) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             const h_str = h_str_opt.?;
             defer freeSlice(alloc, h_str);
-            * = buf.appendSlice(alloc, " round ") catch {};
-            * = buf.appendSlice(alloc, h_str) catch {};
+            * = buf.appendSlice(" round ") catch {};
+            * = buf.appendSlice(h_str) catch {};
 
             if (u_has_v || k_has_v) {
                 let uvq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
                 let kvq: [4][]const u8 = ["0px", "0px", "0px", "0px"];
                 if (!expandQuadTokens(if (u_has_v) uv_args else uh_args, &uvq) ||
                     !expandQuadTokens(if (k_has_v) kv_args else kh_args, &kvq)) {
-                    buf.deinit(alloc);
+                    buf.deinit();
                     return null;
                 }
                 let owned_v: [4][]u8 = ["", "", "", ""];
                 let out_v: [4][]const u8 = ["", "", "", ""];
                 if (!composeQuadTokens(alloc, "clip-path", &uvq, &kvq, &owned_v, &out_v)) {
-                    buf.deinit(alloc);
+                    buf.deinit();
                     return null;
                 }
                 defer {
@@ -3803,84 +3803,84 @@ fn composeClipPathBasicShape(alloc: std.mem.Allocator, u_val: []const u8, k_val:
                 }
                 const v_str_opt = formatCollapsedQuad(alloc, &out_v, false);
                 if (v_str_opt == null) {
-                    buf.deinit(alloc);
+                    buf.deinit();
                     return null;
                 }
                 const v_str = v_str_opt.?;
                 defer freeSlice(alloc, v_str);
-                * = buf.appendSlice(alloc, " / ") catch {};
-                * = buf.appendSlice(alloc, v_str) catch {};
+                * = buf.appendSlice(" / ") catch {};
+                * = buf.appendSlice(v_str) catch {};
             }
         }
-        * = buf.append(alloc, ')') catch {};
+        * = buf.appendByte(')') catch {};
         if (u_box.len > 0) {
             if (bl := asciiLowerAlloc(alloc, u_box)) {
                 defer freeSlice(alloc, bl);
-                * = buf.append(alloc, ' ') catch {};
-                * = buf.appendSlice(alloc, bl) catch {};
+                * = buf.appendByte(' ') catch {};
+                * = buf.appendSlice(bl) catch {};
             }
         }
-        return buf.toOwnedSlice(alloc) catch {
-            buf.deinit(alloc);
+        return buf.toOwnedSlice() catch {
+            buf.deinit();
             return null;
         };
     }
 
     if (std.mem.eql(u8, fn_low, "polygon")) {
         let s1 = splitTopLevelCommas(alloc, trimAscii(u_body));
-        defer s1.deinit(alloc);
+        defer s1.deinit();
         let s2 = splitTopLevelCommas(alloc, trimAscii(k_body));
-        defer s2.deinit(alloc);
+        defer s2.deinit();
         if (s1.items.len == 0 || s1.items.len != s2.items.len) return null;
-        let buf = std.ArrayListUnmanaged(u8).empty;
-        * = buf.appendSlice(alloc, "polygon(") catch {};
+        let buf = OwnedBytes.init(alloc);
+        * = buf.appendSlice("polygon(") catch {};
         let si: usize = 0;
         while (si < s1.items.len) : (si += 1) {
-            if (si > 0) * = buf.appendSlice(alloc, ", ") catch {};
+            if (si > 0) * = buf.appendSlice(", ") catch {};
             let a1 = splitTopLevelSpaces(alloc, trimAscii(s1.items[si]));
-            defer a1.deinit(alloc);
+            defer a1.deinit();
             let a2 = splitTopLevelSpaces(alloc, trimAscii(s2.items[si]));
-            defer a2.deinit(alloc);
+            defer a2.deinit();
             if (a1.items.len == 0 || a1.items.len != a2.items.len) {
-                buf.deinit(alloc);
+                buf.deinit();
                 return null;
             }
             let idx: usize = 0;
             while (idx < a1.items.len) : (idx += 1) {
-                if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                if (idx > 0) * = buf.appendByte(' ') catch {};
                 const t1 = a1.items[idx];
                 const t2 = a2.items[idx];
                 if (eqlIgnoreCase(t1, t2) && isAlphaOrSlashTok(t1)) {
                     const tl_opt = asciiLowerAlloc(alloc, t1);
                     if (tl_opt == null) {
-                        buf.deinit(alloc);
+                        buf.deinit();
                         return null;
                     }
                     const tl = tl_opt.?;
                     defer freeSlice(alloc, tl);
-                    * = buf.appendSlice(alloc, tl) catch {};
+                    * = buf.appendSlice(tl) catch {};
                     continue;
                 }
                 const c_opt = composeLengthOrCalcToken(alloc, "clip-path", t1, t2);
                 if (c_opt == null) {
-                    buf.deinit(alloc);
+                    buf.deinit();
                     return null;
                 }
                 const c = c_opt.?;
                 defer freeSlice(alloc, c);
-                * = buf.appendSlice(alloc, c) catch {};
+                * = buf.appendSlice(c) catch {};
             }
         }
-        * = buf.append(alloc, ')') catch {};
+        * = buf.appendByte(')') catch {};
         if (u_box.len > 0) {
             if (bl := asciiLowerAlloc(alloc, u_box)) {
                 defer freeSlice(alloc, bl);
-                * = buf.append(alloc, ' ') catch {};
-                * = buf.appendSlice(alloc, bl) catch {};
+                * = buf.appendByte(' ') catch {};
+                * = buf.appendSlice(bl) catch {};
             }
         }
-        return buf.toOwnedSlice(alloc) catch {
-            buf.deinit(alloc);
+        return buf.toOwnedSlice() catch {
+            buf.deinit();
             return null;
         };
     }
@@ -3915,36 +3915,36 @@ fn composeAnimValue(
                     if (syn[syn.len - 1] == '#') {
                         const base_ty = trimAscii(syn[0 .. syn.len - 1]);
                         let u_list = splitTopLevelCommas(alloc, u_val);
-                        defer u_list.deinit(alloc);
+                        defer u_list.deinit();
                         let k_list = splitTopLevelCommas(alloc, k_val);
-                        defer k_list.deinit(alloc);
+                        defer k_list.deinit();
                         if (u_list.items.len == k_list.items.len && u_list.items.len > 0) {
-                            let buf = std.ArrayListUnmanaged(u8).empty;
+                            let buf = OwnedBytes.init(alloc);
                             let idx: usize = 0;
                             while (idx < u_list.items.len) : (idx += 1) {
-                                if (idx > 0) * = buf.appendSlice(alloc, ", ") catch {};
+                                if (idx > 0) * = buf.appendSlice(", ") catch {};
                                 const tok = composeCustomPropToken(ctx, alloc, base_ty, u_list.items[idx], k_list.items[idx], composite) ?? continue;
                                 defer freeSlice(alloc, tok);
-                                * = buf.appendSlice(alloc, tok) catch {};
+                                * = buf.appendSlice(tok) catch {};
                             }
-                            return buf.toOwnedSlice(alloc) catch null;
+                            return buf.toOwnedSlice() catch null;
                         }
                     } else if (syn[syn.len - 1] == '+') {
                         const base_ty = trimAscii(syn[0 .. syn.len - 1]);
                         let u_list = splitTopLevelSpaces(alloc, trimAscii(u_val));
-                        defer u_list.deinit(alloc);
+                        defer u_list.deinit();
                         let k_list = splitTopLevelSpaces(alloc, trimAscii(k_val));
-                        defer k_list.deinit(alloc);
+                        defer k_list.deinit();
                         if (u_list.items.len == k_list.items.len && u_list.items.len > 0) {
-                            let buf = std.ArrayListUnmanaged(u8).empty;
+                            let buf = OwnedBytes.init(alloc);
                             let idx: usize = 0;
                             while (idx < u_list.items.len) : (idx += 1) {
-                                if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                                if (idx > 0) * = buf.appendByte(' ') catch {};
                                 const tok = composeCustomPropToken(ctx, alloc, base_ty, u_list.items[idx], k_list.items[idx], composite) ?? continue;
                                 defer freeSlice(alloc, tok);
-                                * = buf.appendSlice(alloc, tok) catch {};
+                                * = buf.appendSlice(tok) catch {};
                             }
-                            return buf.toOwnedSlice(alloc) catch null;
+                            return buf.toOwnedSlice() catch null;
                         }
                     } else {
                         return composeCustomPropToken(ctx, alloc, syn, u_val, k_val, composite);
@@ -4049,20 +4049,20 @@ fn composeAnimValue(
         if (std.mem.eql(u8, prop, "clip") && splitSingleFnCall(u_val, &u_fn, &u_body) && splitSingleFnCall(k_val, &k_fn, &k_body)) {
             if (eqlIgnoreCase(u_fn, "rect") && eqlIgnoreCase(k_fn, "rect")) {
                 let u_args = splitTopLevelSpaces(alloc, trimAscii(u_body));
-                defer u_args.deinit(alloc);
+                defer u_args.deinit();
                 let k_args = splitTopLevelSpaces(alloc, trimAscii(k_body));
-                defer k_args.deinit(alloc);
+                defer k_args.deinit();
                 if (u_args.items.len == 4 && k_args.items.len == 4) {
-                    let buf = std.ArrayListUnmanaged(u8).empty;
-                    * = buf.appendSlice(alloc, "rect(") catch {};
+                    let buf = OwnedBytes.init(alloc);
+                    * = buf.appendSlice("rect(") catch {};
                     let all_ok = true;
                     let idx: usize = 0;
                     while (idx < 4) : (idx += 1) {
-                        if (idx > 0) * = buf.append(alloc, ' ') catch {};
+                        if (idx > 0) * = buf.appendByte(' ') catch {};
                         const ua = u_args.items[idx];
                         const ka = k_args.items[idx];
                         if (eqlIgnoreCase(ua, "auto") && eqlIgnoreCase(ka, "auto")) {
-                            * = buf.appendSlice(alloc, "auto") catch {};
+                            * = buf.appendSlice("auto") catch {};
                             continue;
                         }
                         let vu: f64 = 0.0;
@@ -4084,14 +4084,14 @@ fn composeAnimValue(
                         }
                         const ns = ns_opt.?;
                         defer freeSlice(alloc, ns);
-                        * = buf.appendSlice(alloc, ns) catch {};
-                        * = buf.appendSlice(alloc, uu) catch {};
+                        * = buf.appendSlice(ns) catch {};
+                        * = buf.appendSlice(uu) catch {};
                     }
                     if (all_ok) {
-                        * = buf.append(alloc, ')') catch {};
-                        return buf.toOwnedSlice(alloc) catch null;
+                        * = buf.appendByte(')') catch {};
+                        return buf.toOwnedSlice() catch null;
                     }
-                    buf.deinit(alloc);
+                    buf.deinit();
                     return dupeStr(alloc, k_val);
                 }
             }
@@ -4156,8 +4156,8 @@ struct SubAnimState {
     has_last_style: bool,
     last_style: JSValue,
     last_initials: JSValue,
-    transitions: std.ArrayListUnmanaged(TransitionRecord),
-    animations: std.ArrayListUnmanaged(CssAnimRecord),
+    transitions: ManagedVec<TransitionRecord>,
+    animations: ManagedVec<CssAnimRecord>,
 }
 
 struct PseudoAnimState {
@@ -4167,7 +4167,7 @@ struct PseudoAnimState {
 
 struct ElementCssAnimState {
     base: SubAnimState,
-    pseudos: std.ArrayListUnmanaged(PseudoAnimState),
+    pseudos: ManagedVec<PseudoAnimState>,
     in_finish_cb: bool = false,
 }
 
@@ -4175,9 +4175,9 @@ struct CssAnimEngineState {
     state_weak_map: JSValue,
     native_transition_event_ctor: JSValue,
     native_animation_event_ctor: JSValue,
-    registered_animations: std.ArrayListUnmanaged(JSValue),
-    active_elements: std.ArrayListUnmanaged(JSValue),
-    pending_elements: std.ArrayListUnmanaged(JSValue),
+    registered_animations: ManagedVec<JSValue>,
+    active_elements: ManagedVec<JSValue>,
+    pending_elements: ManagedVec<JSValue>,
     pending_scheduled: bool,
     snapshots_initialized: bool,
     page_has_anim_or_trans: bool,
@@ -4193,8 +4193,8 @@ fn subAnimStateInit(): SubAnimState {
         has_last_style: false,
         last_style: jsNull(),
         last_initials: jsNull(),
-        transitions: std.ArrayListUnmanaged(TransitionRecord).empty,
-        animations: std.ArrayListUnmanaged(CssAnimRecord).empty,
+        transitions: ManagedVec<TransitionRecord>.init(std.heap.c_allocator),
+        animations: ManagedVec<CssAnimRecord>.init(std.heap.c_allocator),
     };
 }
 
@@ -4223,12 +4223,12 @@ fn freeSubAnimState(rt: *JSRuntime, alloc: std.mem.Allocator, st: *SubAnimState)
     while (ti < st.transitions.items.len) : (ti += 1) {
         freeTransitionRecord(rt, alloc, &st.transitions.items[ti]);
     }
-    st.transitions.deinit(alloc);
+    st.transitions.deinit();
     let ai: usize = 0;
     while (ai < st.animations.items.len) : (ai += 1) {
         freeCssAnimRecord(rt, alloc, &st.animations.items[ai]);
     }
-    st.animations.deinit(alloc);
+    st.animations.deinit();
 }
 
 fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
@@ -4252,8 +4252,8 @@ fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JS
             freeSlice(alloc, data.pseudos.items[pi].pseudo);
             freeSubAnimState(rt, alloc, &data.pseudos.items[pi].state);
         }
-        data.pseudos.deinit(alloc);
-        alloc.destroy(data);
+        data.pseudos.deinit();
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -4275,12 +4275,12 @@ fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JS
         JS_FreeValueRT(rt, data.native_transition_event_ctor);
         JS_FreeValueRT(rt, data.native_animation_event_ctor);
         for (a of data.registered_animations.items) JS_FreeValueRT(rt, a);
-        data.registered_animations.deinit(alloc);
+        data.registered_animations.deinit();
         for (e of data.active_elements.items) JS_FreeValueRT(rt, e);
-        data.active_elements.deinit(alloc);
+        data.active_elements.deinit();
         for (p of data.pending_elements.items) JS_FreeValueRT(rt, p);
-        data.pending_elements.deinit(alloc);
-        alloc.destroy(data);
+        data.pending_elements.deinit();
+        unsafe { alloc.destroy(data); }
     }
 }
 
@@ -4318,7 +4318,7 @@ fn registerAnimInEngine(ctx: *JSContext, anim: JSValue) {
         if (sameJsObj(existing, anim)) return;
     }
     const alloc = std.heap.c_allocator;
-    * = eng.registered_animations.append(alloc, JS_DupValue(ctx, anim)) catch {};
+    * = eng.registered_animations.push(JS_DupValue(ctx, anim)) catch {};
 }
 
 fn unregisterAnimInEngine(ctx: *JSContext, anim: JSValue) {
@@ -4326,8 +4326,9 @@ fn unregisterAnimInEngine(ctx: *JSContext, anim: JSValue) {
     let i: usize = 0;
     while (i < eng.registered_animations.items.len) : (i += 1) {
         if (sameJsObj(eng.registered_animations.items[i], anim)) {
-            const removed = eng.registered_animations.swapRemove(i);
-            JS_FreeValue(ctx, removed);
+            if (removed := eng.registered_animations.swapRemove(i)) {
+                JS_FreeValue(ctx, removed);
+            }
             return;
         }
     }
@@ -4338,15 +4339,16 @@ fn addActiveElement(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue) {
     for (existing of eng.active_elements.items) {
         if (sameJsObj(existing, el)) return;
     }
-    * = eng.active_elements.append(std.heap.c_allocator, JS_DupValue(ctx, el)) catch {};
+    * = eng.active_elements.push(JS_DupValue(ctx, el)) catch {};
 }
 
 fn removeActiveElement(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue) {
     let i: usize = 0;
     while (i < eng.active_elements.items.len) : (i += 1) {
         if (sameJsObj(eng.active_elements.items[i], el)) {
-            const removed = eng.active_elements.swapRemove(i);
-            JS_FreeValue(ctx, removed);
+            if (removed := eng.active_elements.swapRemove(i)) {
+                JS_FreeValue(ctx, removed);
+            }
             return;
         }
     }
@@ -4357,7 +4359,7 @@ fn addPendingElement(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue) {
     for (existing of eng.pending_elements.items) {
         if (sameJsObj(existing, el)) return;
     }
-    * = eng.pending_elements.append(std.heap.c_allocator, JS_DupValue(ctx, el)) catch {};
+    * = eng.pending_elements.push(JS_DupValue(ctx, el)) catch {};
 }
 
 fn getElAnimStateObj(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue): (*ElementCssAnimState)? {
@@ -4382,15 +4384,15 @@ fn getOrCreateElAnimState(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue
     if (el.tag != JS_TAG_OBJECT || eng.state_weak_map.tag != JS_TAG_OBJECT) return null;
 
     const alloc = std.heap.c_allocator;
-    let data = alloc.create(ElementCssAnimState) catch return null;
+    let data = unsafe { alloc.create(ElementCssAnimState) } catch return null;
     data.* = ElementCssAnimState{
         base: subAnimStateInit(),
-        pseudos: std.ArrayListUnmanaged(PseudoAnimState).empty,
+        pseudos: ManagedVec<PseudoAnimState>.init(alloc),
     };
 
     const st_obj = JS_NewObjectClass(ctx, g_el_css_anim_state_class_id);
     if (jsIsException(st_obj)) {
-        alloc.destroy(data);
+        unsafe { alloc.destroy(data); }
         return null;
     }
     * = JS_SetOpaque(st_obj, data);
@@ -4421,7 +4423,7 @@ fn getOrCreateSubState(el_st: *ElementCssAnimState, pseudo: []const u8): (*SubAn
     if (existing := getSubState(el_st, pseudo)) return existing;
     const alloc = std.heap.c_allocator;
     const ps_copy = dupeStr(alloc, pseudo) ?? return null;
-    * = el_st.pseudos.append(alloc, PseudoAnimState{
+    * = el_st.pseudos.push(PseudoAnimState{
         pseudo: ps_copy,
         state: subAnimStateInit(),
     }) catch {
@@ -4958,16 +4960,16 @@ fn resolveVarString(
     depth: u32,
 ): ([]u8)? {
     if (depth > 8 || std.mem.indexOf(u8, raw, "var(") == null) return dupeStr(alloc, raw);
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const idx_opt = std.mem.indexOfPos(u8, raw, i, "var(");
         if (idx_opt == null) {
-            * = out.appendSlice(alloc, raw[i..raw.len]) catch {};
+            * = out.appendSlice(raw[i..raw.len]) catch {};
             break;
         }
         const idx = idx_opt.?;
-        * = out.appendSlice(alloc, raw[i..idx]) catch {};
+        * = out.appendSlice(raw[i..idx]) catch {};
         let j = idx + 4;
         let d: usize = 1;
         let comma: usize? = null;
@@ -4986,7 +4988,7 @@ fn resolveVarString(
             }
         }
         if (d != 0) {
-            * = out.appendSlice(alloc, raw[idx..raw.len]) catch {};
+            * = out.appendSlice(raw[idx..raw.len]) catch {};
             break;
         }
         const name_end = comma ?? (j - 1);
@@ -4995,7 +4997,7 @@ fn resolveVarString(
         let resolved: ([]u8)? = null;
         if (result_obj.tag == JS_TAG_OBJECT) {
             if (name_c := dupeZStr(alloc, var_name)) {
-                defer alloc.free(name_c);
+                defer unsafe { alloc.free(name_c); }
                 const rv = unsafe { JS_GetPropertyStr(ctx, result_obj, name_c.ptr) };
                 if (!jsIsException(rv) && !jsIsUndefined(rv) && !jsIsNull(rv)) {
                     resolved = jsValToDupeStr(ctx, rv, alloc);
@@ -5021,10 +5023,10 @@ fn resolveVarString(
                 if (std.mem.indexOf(u8, r_val, "var(") != null) {
                     if (sub := resolveVarString(ctx, alloc, r_val, result_obj, underlying_map, depth + 1)) {
                         defer freeSlice(alloc, sub);
-                        * = out.appendSlice(alloc, sub) catch {};
+                        * = out.appendSlice(sub) catch {};
                     }
                 } else {
-                    * = out.appendSlice(alloc, r_val) catch {};
+                    * = out.appendSlice(r_val) catch {};
                 }
                 i = j;
                 continue;
@@ -5034,15 +5036,15 @@ fn resolveVarString(
             const fb = trimAscii(raw[c_pos + 1 .. j - 1]);
             if (sub_fb := resolveVarString(ctx, alloc, fb, result_obj, underlying_map, depth + 1)) {
                 defer freeSlice(alloc, sub_fb);
-                * = out.appendSlice(alloc, sub_fb) catch {};
+                * = out.appendSlice(sub_fb) catch {};
             }
             i = j;
             continue;
         }
-        out.deinit(alloc);
+        out.deinit();
         return dupeStr(alloc, raw);
     }
-    return out.toOwnedSlice(alloc) catch null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn getElFontSizePx(ctx: *JSContext, result_obj: JSValue, underlying_map: JSValue): f64 {
@@ -5136,28 +5138,63 @@ fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
         if (eqlIgnoreCase(t, "allow-keywords")) return true;
         if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) return false;
     }
-    if (p_isz := getParentComputedProp(ctx, alloc, el, "interpolate-size")) {
-        defer freeSlice(alloc, p_isz);
-        const t = trimAscii(p_isz);
-        if (eqlIgnoreCase(t, "allow-keywords")) return true;
-        if (eqlIgnoreCase(t, "numeric-only")) return false;
+    if (el.tag != JS_TAG_OBJECT) return false;
+    // Walk parentElement via lightweight raw computed map lookup instead of
+    // getParentComputedProp (which triggers full nested getComputedStyle + layout).
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+    if (jsIsException(cur)) {
+        clearPendingException(ctx);
+        return false;
     }
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
+        const p_map = getRawComputedMapReadonly(ctx, cur, "");
+        if (p_map.tag == JS_TAG_OBJECT) {
+            if (p_isz := mapGetStr(ctx, alloc, p_map, "interpolate-size")) {
+                const t = trimAscii(p_isz);
+                if (eqlIgnoreCase(t, "allow-keywords")) {
+                    freeSlice(alloc, p_isz);
+                    JS_FreeValue(ctx, p_map);
+                    JS_FreeValue(ctx, cur);
+                    return true;
+                }
+                if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) {
+                    freeSlice(alloc, p_isz);
+                    JS_FreeValue(ctx, p_map);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+                freeSlice(alloc, p_isz);
+            }
+            JS_FreeValue(ctx, p_map);
+        } else {
+            JS_FreeValue(ctx, p_map);
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        if (jsIsException(next)) {
+            clearPendingException(ctx);
+            return false;
+        }
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
     return false;
 }
 
 fn formatPxStr(alloc: std.mem.Allocator, v: f64): ([]u8)? {
     const num_s = formatAnimNum(alloc, v) ?? return null;
     defer freeSlice(alloc, num_s);
-    let buf = std.ArrayListUnmanaged(u8).empty;
-    buf.appendSlice(alloc, num_s) catch {
-        buf.deinit(alloc);
+    let buf = OwnedBytes.init(alloc);
+    buf.appendSlice(num_s) catch {
+        buf.deinit();
         return null;
     };
-    buf.appendSlice(alloc, "px") catch {
-        buf.deinit(alloc);
+    buf.appendSlice("px") catch {
+        buf.deinit();
         return null;
     };
-    return buf.toOwnedSlice(alloc) catch null;
+    return buf.toOwnedSlice() catch null;
 }
 
 fn getElTagLower(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): ([]u8)? {
@@ -5558,7 +5595,7 @@ fn resolveWideAndVars(
 fn readObjPropStr(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, prop: []const u8): ([]u8)? {
     if (obj.tag != JS_TAG_OBJECT) return null;
     const prop_z = dupeZStr(alloc, prop) ?? return null;
-    defer alloc.free(prop_z);
+    defer unsafe { alloc.free(prop_z); }
     const v = unsafe { JS_GetPropertyStr(ctx, obj, prop_z.ptr) };
     if (jsIsException(v)) {
         clearPendingException(ctx);
@@ -5602,7 +5639,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                                 if (s0 := jsValToDupeStr(ctx, p0, alloc)) {
                                     if (s1 := jsValToDupeStr(ctx, p1, alloc)) {
                                         if (kz := dupeZStr(alloc, s0)) {
-                                            defer alloc.free(kz);
+                                            defer unsafe { alloc.free(kz); }
                                             * = unsafe { JS_SetPropertyStr(ctx, result, kz.ptr, newJsStr(ctx, s1)) };
                                         }
                                         freeSlice(alloc, s1);
@@ -5627,7 +5664,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         JS_FreeValue(ctx, exp_fn);
     }
     if (k_z := dupeZStr(alloc, kebab)) {
-        defer alloc.free(k_z);
+        defer unsafe { alloc.free(k_z); }
         * = unsafe { JS_SetPropertyStr(ctx, result, k_z.ptr, newJsStr(ctx, val)) };
     }
 }
@@ -5651,8 +5688,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
     }
     defer freeSlice(alloc, want_pseudo);
 
-    let matching = std.ArrayListUnmanaged(JSValue).empty;
-    defer matching.deinit(alloc);
+    let matching = ManagedVec<JSValue>.init(alloc);
+    defer matching.deinit();
 
     for (anim of eng.registered_animations.items) {
         if (anim.tag != JS_TAG_OBJECT) continue;
@@ -5711,7 +5748,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         JS_FreeValue(ctx, ps_v);
         if (is_idle) continue;
 
-        * = matching.append(alloc, anim) catch {};
+        * = matching.push(anim) catch {};
     }
 
     const prev_allow_kw = g_anim_allow_size_kw;
@@ -5918,8 +5955,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
             }
 
             // Multi-keyframe
-            let offsets = alloc.alloc(f64?, f_len) catch continue;
-            defer alloc.free(offsets);
+            let offsets = unsafe { alloc.alloc(f64?, f_len) } catch continue;
+            defer unsafe { alloc.free(offsets); }
             let fi: usize = 0;
             while (fi < f_len) : (fi += 1) {
                 offsets[fi] = null;
@@ -5983,10 +6020,10 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
             defer freeSlice(alloc, f1_comp);
 
             // Collect unique property names from f0 and f1
-            let prop_names = std.ArrayListUnmanaged([]u8).empty;
+            let prop_names = ManagedVec<[]u8>.init(alloc);
             defer {
                 for (pn of prop_names.items) freeSlice(alloc, pn);
-                prop_names.deinit(alloc);
+                prop_names.deinit();
             }
             let pair_idx: usize = 0;
             while (pair_idx < 2) : (pair_idx += 1) {
@@ -6014,7 +6051,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                         }
                         if (!dup) {
                             if (pcopy := dupeStr(alloc, pn)) {
-                                * = prop_names.append(alloc, pcopy) catch freeSlice(alloc, pcopy);
+                                * = prop_names.push(pcopy) catch freeSlice(alloc, pcopy);
                             }
                         }
                     }
@@ -6135,16 +6172,16 @@ struct AnimationSpec {
     play_state: []u8,
 }
 
-fn freeTransitionSpecs(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(TransitionSpec)) {
+fn freeTransitionSpecs(alloc: std.mem.Allocator, list: *ManagedVec<TransitionSpec>) {
     for (*sp of list.items) {
         freeSlice(alloc, sp.prop);
         freeSlice(alloc, sp.easing);
         freeSlice(alloc, sp.behavior);
     }
-    list.deinit(alloc);
+    list.deinit();
 }
 
-fn freeAnimationSpecs(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(AnimationSpec)) {
+fn freeAnimationSpecs(alloc: std.mem.Allocator, list: *ManagedVec<AnimationSpec>) {
     for (*sp of list.items) {
         freeSlice(alloc, sp.name);
         freeSlice(alloc, sp.easing);
@@ -6152,7 +6189,7 @@ fn freeAnimationSpecs(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(An
         freeSlice(alloc, sp.fill);
         freeSlice(alloc, sp.play_state);
     }
-    list.deinit(alloc);
+    list.deinit();
 }
 
 fn parseCssTimeMs(s: []const u8): f64? {
@@ -6178,8 +6215,8 @@ fn isTimingFunction(tok: []const u8): bool {
     return startsWithIgnoreCase(tok, "cubic-bezier(") || startsWithIgnoreCase(tok, "steps(");
 }
 
-fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): std.ArrayListUnmanaged(TransitionSpec) {
-    let specs = std.ArrayListUnmanaged(TransitionSpec).empty;
+fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): ManagedVec<TransitionSpec> {
+    let specs = ManagedVec<TransitionSpec>.init(alloc);
     const lh_dur_opt = mapGetStr(ctx, alloc, computed_map, "transition-duration");
     if (lh_dur_opt == null) {
         if (sh := mapGetStr(ctx, alloc, computed_map, "transition")) {
@@ -6187,10 +6224,10 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
             const sh_tr = trimAscii(sh);
             if (!std.mem.eql(u8, sh_tr, "none")) {
                 let items = splitTopLevelCommas(alloc, sh_tr);
-                defer items.deinit(alloc);
+                defer items.deinit();
                 for (item of items.items) {
                     let toks = splitTopLevelSpaces(alloc, item);
-                    defer toks.deinit(alloc);
+                    defer toks.deinit();
                     let prop: []const u8 = "all";
                     let prop_owned: ([]u8)? = null;
                     let duration_ms: f64 = 0.0;
@@ -6220,7 +6257,7 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
                     }
                     if (!std.mem.eql(u8, prop, "none") && duration_ms > 0.0) {
                         const final_prop = if (prop_owned != null) prop_owned.? else (dupeStr(alloc, prop) ?? g_empty_u8[0..0]);
-                        * = specs.append(alloc, TransitionSpec{
+                        * = specs.push(TransitionSpec{
                             prop: final_prop,
                             duration_ms: duration_ms,
                             delay_ms: delay_ms,
@@ -6251,15 +6288,15 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
     defer if (s := behav_opt) freeSlice(alloc, s);
 
     let props = if (p_s := prop_opt) splitTopLevelCommas(alloc, p_s) else splitTopLevelCommas(alloc, "all");
-    defer props.deinit(alloc);
+    defer props.deinit();
     let durs = splitTopLevelCommas(alloc, dur_opt);
-    defer durs.deinit(alloc);
+    defer durs.deinit();
     let delays = if (d_s := delay_opt) splitTopLevelCommas(alloc, d_s) else splitTopLevelCommas(alloc, "0s");
-    defer delays.deinit(alloc);
+    defer delays.deinit();
     let easings = if (e_s := ease_opt) splitTopLevelCommas(alloc, e_s) else splitTopLevelCommas(alloc, "ease");
-    defer easings.deinit(alloc);
+    defer easings.deinit();
     let behavs = if (b_s := behav_opt) splitTopLevelCommas(alloc, b_s) else splitTopLevelCommas(alloc, "normal");
-    defer behavs.deinit(alloc);
+    defer behavs.deinit();
 
     if (durs.items.len == 0) return specs;
 
@@ -6272,7 +6309,7 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
         const ea = if (easings.items.len > 0) (asciiLowerAlloc(alloc, easings.items[i % easings.items.len]) ?? g_empty_u8[0..0]) else (dupeStr(alloc, "ease") ?? g_empty_u8[0..0]);
         const bh = if (behavs.items.len > 0) (asciiLowerAlloc(alloc, trimAscii(behavs.items[i % behavs.items.len])) ?? g_empty_u8[0..0]) else (dupeStr(alloc, "normal") ?? g_empty_u8[0..0]);
         if (!std.mem.eql(u8, p_owned, "none") && d_ms > 0.0) {
-            * = specs.append(alloc, TransitionSpec{
+            * = specs.push(TransitionSpec{
                 prop: p_owned,
                 duration_ms: d_ms,
                 delay_ms: dl_ms,
@@ -6302,8 +6339,8 @@ fn isAnimPlayState(s: []const u8): bool {
     return eqlIgnoreCase(s, "running") || eqlIgnoreCase(s, "paused");
 }
 
-fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): std.ArrayListUnmanaged(AnimationSpec) {
-    let specs = std.ArrayListUnmanaged(AnimationSpec).empty;
+fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: JSValue): ManagedVec<AnimationSpec> {
+    let specs = ManagedVec<AnimationSpec>.init(alloc);
     const lh_name_opt = mapGetStr(ctx, alloc, computed_map, "animation-name");
     const lh_dur_opt = mapGetStr(ctx, alloc, computed_map, "animation-duration");
     if (lh_name_opt == null || lh_dur_opt == null) {
@@ -6327,11 +6364,11 @@ fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: 
                 defer if (s := ps_ov_opt) freeSlice(alloc, s);
 
                 let items = splitTopLevelCommas(alloc, sh_tr);
-                defer items.deinit(alloc);
+                defer items.deinit();
                 let sh_idx: usize = 0;
                 for (item of items.items) {
                     let toks = splitTopLevelSpaces(alloc, item);
-                    defer toks.deinit(alloc);
+                    defer toks.deinit();
                     let name = dupeStr(alloc, "none") ?? g_empty_u8[0..0];
                     let duration_ms: f64 = 0.0;
                     let delay_ms: f64 = 0.0;
@@ -6398,7 +6435,7 @@ fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: 
 
                     sh_idx += 1;
                     if (name.len > 0 && !std.mem.eql(u8, name, "none") && duration_ms > 0.0) {
-                        * = specs.append(alloc, AnimationSpec{
+                        * = specs.push(AnimationSpec{
                             name: name,
                             duration_ms: duration_ms,
                             delay_ms: delay_ms,
@@ -6441,21 +6478,21 @@ fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: 
     defer if (s := ps_opt) freeSlice(alloc, s);
 
     let names = splitTopLevelCommas(alloc, name_opt);
-    defer names.deinit(alloc);
+    defer names.deinit();
     let durs = splitTopLevelCommas(alloc, dur_opt);
-    defer durs.deinit(alloc);
+    defer durs.deinit();
     let delays = if (s := delay_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "0s");
-    defer delays.deinit(alloc);
+    defer delays.deinit();
     let easings = if (s := ease_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "ease");
-    defer easings.deinit(alloc);
+    defer easings.deinit();
     let iters = if (s := iter_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "1");
-    defer iters.deinit(alloc);
+    defer iters.deinit();
     let dirs = if (s := dir_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "normal");
-    defer dirs.deinit(alloc);
+    defer dirs.deinit();
     let fills = if (s := fill_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "none");
-    defer fills.deinit(alloc);
+    defer fills.deinit();
     let pstates = if (s := ps_opt) splitTopLevelCommas(alloc, s) else splitTopLevelCommas(alloc, "running");
-    defer pstates.deinit(alloc);
+    defer pstates.deinit();
 
     if (durs.items.len == 0) return specs;
 
@@ -6475,7 +6512,7 @@ fn parseAnimationSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map: 
         const ps = if (pstates.items.len > 0) (asciiLowerAlloc(alloc, pstates.items[i % pstates.items.len]) ?? g_empty_u8[0..0]) else (dupeStr(alloc, "running") ?? g_empty_u8[0..0]);
 
         if (nm.len > 0 && !std.mem.eql(u8, nm, "none") && d_ms > 0.0) {
-            * = specs.append(alloc, AnimationSpec{
+            * = specs.push(AnimationSpec{
                 name: dupeStr(alloc, nm) ?? g_empty_u8[0..0],
                 duration_ms: d_ms,
                 delay_ms: dl_ms,
@@ -6531,18 +6568,18 @@ struct KfDecl {
 
 struct KfFrame {
     offset: f64,
-    decls: std.ArrayListUnmanaged(KfDecl),
+    decls: ManagedVec<KfDecl>,
 }
 
 struct KfEntry {
     name: []u8,
     layer_order: f64 = 1.0e9,
-    frames: std.ArrayListUnmanaged(KfFrame),
+    frames: ManagedVec<KfFrame>,
 }
 
 struct KfLayerState {
     layer_seq: i32 = 0,
-    layer_map: std.StringHashMapUnmanaged(f64) = .empty,
+    layer_map: ManagedStringMap<f64>,
 }
 
 fn kfGetOrAssignLayer(ls: *KfLayerState, alloc: std.mem.Allocator, name: []const u8): f64 {
@@ -6552,11 +6589,11 @@ fn kfGetOrAssignLayer(ls: *KfLayerState, alloc: std.mem.Allocator, name: []const
     ls.layer_seq += 1;
     const ord = @as(f64, @floatFromInt(ls.layer_seq));
     const owned = dupeStr(alloc, name) ?? name;
-    ls.layer_map.put(alloc, owned, ord) catch {};
+    ls.layer_map.put(owned, ord) catch {};
     return ord;
 }
 
-fn freeKfMap(alloc: std.mem.Allocator, map: *std.ArrayListUnmanaged(KfEntry)) {
+fn freeKfMap(alloc: std.mem.Allocator, map: *ManagedVec<KfEntry>) {
     for (*e of map.items) {
         freeSlice(alloc, e.name);
         for (*fr of e.frames.items) {
@@ -6564,11 +6601,11 @@ fn freeKfMap(alloc: std.mem.Allocator, map: *std.ArrayListUnmanaged(KfEntry)) {
                 freeSlice(alloc, d.prop);
                 freeSlice(alloc, d.val);
             }
-            fr.decls.deinit(alloc);
+            fr.decls.deinit();
         }
-        e.frames.deinit(alloc);
+        e.frames.deinit();
     }
-    map.deinit(alloc);
+    map.deinit();
 }
 
 fn kfHasCallIgnoreCase(s: []const u8, needle: []const u8): bool {
@@ -6584,7 +6621,7 @@ fn kfHasCallIgnoreCase(s: []const u8, needle: []const u8): bool {
 fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): ([]u8)? {
     if (depth > 8 || !kfHasCallIgnoreCase(raw, "random-item(")) return null;
     if (kfHasCallIgnoreCase(raw, "var(") || kfHasCallIgnoreCase(raw, "env(")) return null;
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < raw.len) {
         const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
@@ -6604,12 +6641,12 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
                 else if (ch == ')') d -= 1;
             }
             if (d != 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const inner = raw[i + 12 .. j - 1];
-            let parts = std.ArrayListUnmanaged([]const u8).empty;
-            defer parts.deinit(alloc);
+            let parts = ManagedVec<[]const u8>.init(alloc);
+            defer parts.deinit();
             let p_depth: i32 = 0;
             let b_depth: i32 = 0;
             let pq: u8 = 0;
@@ -6628,19 +6665,19 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
                 else if (c == '{') b_depth += 1
                 else if (c == '}') { if (b_depth > 0) b_depth -= 1; }
                 else if (c == ',' && p_depth == 0 && b_depth == 0) {
-                    * = parts.append(alloc, inner[ps..k]) catch {
-                        out.deinit(alloc);
+                    * = parts.push(inner[ps..k]) catch {
+                        out.deinit();
                         return null;
                     };
                     ps = k + 1;
                 }
             }
-            * = parts.append(alloc, inner[ps..]) catch {
-                out.deinit(alloc);
+            * = parts.push(inner[ps..]) catch {
+                out.deinit();
                 return null;
             };
             if (parts.items.len < 2) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const opt_s = trimAscii(parts.items[0]);
@@ -6649,7 +6686,7 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
             if (opt_s.len > 6 && startsWithIgnoreCase(opt_s, "fixed") && isAsciiSpace(opt_s[5])) {
                 const num_s = trimAscii(opt_s[5..]);
                 if (num_s.len == 0) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 let f: f64 = 0.0;
@@ -6665,11 +6702,11 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
                     }
                 }
                 if (!parsed_ok) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 if (std.math.isNan(f) || std.math.isInf(f)) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 if (f <= 0.0) {
@@ -6686,39 +6723,39 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
                 chosen = trimAscii(chosen[1 .. chosen.len - 1]);
             }
             if (chosen.len == 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             if (kfHasCallIgnoreCase(chosen, "random-item(")) {
                 const sub_opt = kfResolveRandomItem(alloc, chosen, depth + 1);
                 if (sub_opt == null) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
                 const sub = sub_opt.?;
                 defer freeSlice(alloc, sub);
-                * = out.appendSlice(alloc, sub) catch {
-                    out.deinit(alloc);
+                * = out.appendSlice(sub) catch {
+                    out.deinit();
                     return null;
                 };
             } else {
-                * = out.appendSlice(alloc, chosen) catch {
-                    out.deinit(alloc);
+                * = out.appendSlice(chosen) catch {
+                    out.deinit();
                     return null;
                 };
             }
             i = j;
             continue;
         }
-        * = out.append(alloc, raw[i]) catch {
-            out.deinit(alloc);
+        * = out.appendByte(raw[i]) catch {
+            out.deinit();
             return null;
         };
         i += 1;
     }
     const trimmed = trimAscii(out.items);
     const res = dupeStr(alloc, trimmed);
-    out.deinit(alloc);
+    out.deinit();
     return res;
 }
 
@@ -6738,7 +6775,7 @@ fn kfIsRandomOpt(raw: []const u8): bool {
 fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8): ([]u8)? {
     if (!kfHasCallIgnoreCase(raw, "random(")) return null;
     if (kfHasCallIgnoreCase(raw, "var(") || kfHasCallIgnoreCase(raw, "env(")) return null;
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     let call_idx: u32 = 0;
     while (i < raw.len) {
@@ -6759,12 +6796,12 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
                 else if (ch == ')') d -= 1;
             }
             if (d != 0) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             const inner = raw[i + 7 .. j - 1];
-            let parts = std.ArrayListUnmanaged([]const u8).empty;
-            defer parts.deinit(alloc);
+            let parts = ManagedVec<[]const u8>.init(alloc);
+            defer parts.deinit();
             let p_depth: i32 = 0;
             let pq: u8 = 0;
             let ps: usize = 0;
@@ -6780,19 +6817,19 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
                 else if (c == '(') p_depth += 1
                 else if (c == ')') { if (p_depth > 0) p_depth -= 1; }
                 else if (c == ',' && p_depth == 0) {
-                    * = parts.append(alloc, inner[ps..k]) catch {
-                        out.deinit(alloc);
+                    * = parts.push(inner[ps..k]) catch {
+                        out.deinit();
                         return null;
                     };
                     ps = k + 1;
                 }
             }
-            * = parts.append(alloc, inner[ps..]) catch {
-                out.deinit(alloc);
+            * = parts.push(inner[ps..]) catch {
+                out.deinit();
                 return null;
             };
             if (parts.items.len < 2 || parts.items.len > 4) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             let has_opt = false;
@@ -6830,7 +6867,7 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
             let max_c: usize = 0;
             if (!parseNumberUnitPrefix(min_raw, &min_v, &min_u, &min_c) || min_c != min_raw.len ||
                 !parseNumberUnitPrefix(max_raw, &max_v, &max_u, &max_c) || max_c != max_raw.len) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             let step_v: f64 = 0.0;
@@ -6838,7 +6875,7 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
             let step_c: usize = 0;
             if (has_step) {
                 if (!parseNumberUnitPrefix(step_raw, &step_v, &step_u, &step_c) || step_c != step_raw.len) {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             }
@@ -6847,7 +6884,7 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
                 if (pv := std.fmt.parseFloat(f64, trimAscii(opt_raw[5..])) catch null) {
                     r = pv;
                 } else {
-                    out.deinit(alloc);
+                    out.deinit();
                     return null;
                 }
             } else {
@@ -6883,29 +6920,29 @@ fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8):
             else
                 (std.fmt.allocPrint(alloc, "{d:.4}{s}", .{ res_v, unit_s }) catch null);
             if (fmt_s == null) {
-                out.deinit(alloc);
+                out.deinit();
                 return null;
             }
             defer freeSlice(alloc, fmt_s.?);
-            * = out.appendSlice(alloc, fmt_s.?) catch {
-                out.deinit(alloc);
+            * = out.appendSlice(fmt_s.?) catch {
+                out.deinit();
                 return null;
             };
             i = j;
             continue;
         }
-        * = out.append(alloc, raw[i]) catch {
-            out.deinit(alloc);
+        * = out.appendByte(raw[i]) catch {
+            out.deinit();
             return null;
         };
         i += 1;
     }
     const res = dupeStr(alloc, trimAscii(out.items));
-    out.deinit(alloc);
+    out.deinit();
     return res;
 }
 
-fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnmanaged(KfDecl), prop: []const u8, val: []const u8) {
+fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *ManagedVec<KfDecl>, prop: []const u8, val: []const u8) {
     if (prop.len == 0 || val.len == 0) return;
     let val_eff: []const u8 = val;
     let resolved_ri: ([]u8)? = null;
@@ -6952,7 +6989,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
                             const p1 = JS_GetPropertyUint32(ctx, pair, 1);
                             if (s0 := jsValToDupeStr(ctx, p0, alloc)) {
                                 if (s1 := jsValToDupeStr(ctx, p1, alloc)) {
-                                    * = decls.append(alloc, KfDecl{ prop: s0, val: s1 }) catch {};
+                                    * = decls.push(KfDecl{ prop: s0, val: s1 }) catch {};
                                 } else {
                                     freeSlice(alloc, s0);
                                 }
@@ -6993,7 +7030,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
                     defer JS_FreeValue(ctx, res);
                     if (nv := jsValToDupeStr(ctx, res, alloc)) {
                         if (p_copy := dupeStr(alloc, prop)) {
-                            * = decls.append(alloc, KfDecl{ prop: p_copy, val: nv }) catch {};
+                            * = decls.push(KfDecl{ prop: p_copy, val: nv }) catch {};
                             return;
                         }
                         freeSlice(alloc, nv);
@@ -7012,7 +7049,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
         return;
     }
     const v_copy = v_copy_opt.?;
-    * = decls.append(alloc, KfDecl{ prop: p_copy, val: v_copy }) catch {};
+    * = decls.push(KfDecl{ prop: p_copy, val: v_copy }) catch {};
 }
 
 fn parseKeyframeOffset(sel: []const u8): f64? {
@@ -7025,7 +7062,7 @@ fn parseKeyframeOffset(sel: []const u8): f64? {
     return null;
 }
 
-fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []const u8, map: *std.ArrayListUnmanaged(KfEntry), ls: *KfLayerState, cur_layer_order: f64) {
+fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []const u8, map: *ManagedVec<KfEntry>, ls: *KfLayerState, cur_layer_order: f64) {
     let pos: usize = 0;
     while (pos < css.len) {
         const at_idx = std.mem.indexOfPos(u8, css, pos, "@") ?? break;
@@ -7100,7 +7137,7 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
         const body = css[body_start .. cur - 1];
         pos = cur;
 
-        let frames = std.ArrayListUnmanaged(KfFrame).empty;
+        let frames = ManagedVec<KfFrame>.init(alloc);
         let b_pos: usize = 0;
         while (b_pos < body.len) {
             const lb = std.mem.indexOfPos(u8, body, b_pos, "{") ?? break;
@@ -7109,7 +7146,7 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
             const decl_text = body[lb + 1 .. rb];
             b_pos = rb + 1;
 
-            let decls = std.ArrayListUnmanaged(KfDecl).empty;
+            let decls = ManagedVec<KfDecl>.init(alloc);
             let d_pos: usize = 0;
             while (d_pos < decl_text.len) {
                 const semi = std.mem.indexOfPos(u8, decl_text, d_pos, ";") ?? decl_text.len;
@@ -7127,23 +7164,23 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
             }
 
             let sels = splitTopLevelCommas(alloc, sels_str);
-            defer sels.deinit(alloc);
+            defer sels.deinit();
             for (sel of sels.items) {
                 if (off := parseKeyframeOffset(sel)) {
-                    let f_decls = std.ArrayListUnmanaged(KfDecl).empty;
+                    let f_decls = ManagedVec<KfDecl>.init(alloc);
                     for (d of decls.items) {
                         const pk = dupeStr(alloc, d.prop) ?? g_empty_u8[0..0];
                         const pv = dupeStr(alloc, d.val) ?? g_empty_u8[0..0];
-                        * = f_decls.append(alloc, KfDecl{ prop: pk, val: pv }) catch {};
+                        * = f_decls.push(KfDecl{ prop: pk, val: pv }) catch {};
                     }
-                    * = frames.append(alloc, KfFrame{ offset: off, decls: f_decls }) catch {};
+                    * = frames.push(KfFrame{ offset: off, decls: f_decls }) catch {};
                 }
             }
             for (d of decls.items) {
                 freeSlice(alloc, d.prop);
                 freeSlice(alloc, d.val);
             }
-            decls.deinit(alloc);
+            decls.deinit();
         }
 
         if (frames.items.len > 0) {
@@ -7157,13 +7194,13 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
                 }
                 frames.items[sj] = key;
             }
-            * = map.append(alloc, KfEntry{
+            * = map.push(KfEntry{
                 name: dupeStr(alloc, kf_name) ?? emptyMutU8(),
                 layer_order: cur_layer_order,
                 frames: frames,
             }) catch {};
         } else {
-            frames.deinit(alloc);
+            frames.deinit();
         }
     }
 }
@@ -7319,8 +7356,8 @@ fn getShadowRootIfShadow(ctx: *JSContext, el: JSValue): JSValue {
     return jsNull();
 }
 
-fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: JSValue): std.ArrayListUnmanaged(KfEntry) {
-    let map = std.ArrayListUnmanaged(KfEntry).empty;
+fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: JSValue): ManagedVec<KfEntry> {
+    let map = ManagedVec<KfEntry>.init(alloc);
     if (style_nodes.tag != JS_TAG_OBJECT) return map;
     const len_v = unsafe { JS_GetPropertyStr(ctx, style_nodes, "length") };
     let len_f: f64 = 0.0;
@@ -7328,8 +7365,7 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
     if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
     if (!ok_len || len_f <= 0.0) return map;
 
-    let ls = KfLayerState{};
-    defer ls.layer_map.deinit(alloc);
+    let ls = KfLayerState{ layer_map: ManagedStringMap<f64>.init(alloc) };
     const count: u32 = @intFromFloat(len_f);
     let i: u32 = 0;
     while (i < count) : (i += 1) {
@@ -7355,10 +7391,10 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
     return map;
 }
 
-fn extractShadowKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): std.ArrayListUnmanaged(KfEntry) {
+fn extractShadowKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): ManagedVec<KfEntry> {
     const shadow_root = getShadowRootIfShadow(ctx, el);
     defer JS_FreeValue(ctx, shadow_root);
-    let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+    let shadow_kf_map = ManagedVec<KfEntry>.init(alloc);
     if (shadow_root.tag == JS_TAG_OBJECT) {
         const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
         if (JS_IsFunction(ctx, sqsa)) {
@@ -7377,7 +7413,7 @@ fn extractShadowKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVa
     return shadow_kf_map;
 }
 
-fn findKfFrames(map: *const std.ArrayListUnmanaged(KfEntry), name: []const u8): ([]const KfFrame)? {
+fn findKfFrames(map: *const ManagedVec<KfEntry>, name: []const u8): ([]const KfFrame)? {
     let best: ([]const KfFrame)? = null;
     let best_ord: f64 = -1.0;
     for (entry of map.items) {
@@ -7541,7 +7577,7 @@ fn animResolveSiblingCalls(
         cached_sc.* = sc;
     }
 
-    let out = std.ArrayListUnmanaged(u8).empty;
+    let out = OwnedBytes.init(alloc);
     let i: usize = 0;
     while (i < val.len) {
         if (startsWithIgnoreCase(val[i..], "sibling-index")) {
@@ -7553,8 +7589,8 @@ fn animResolveSiblingCalls(
                 if (j < val.len && val[j] == ')') {
                     let num_buf: [24]u8 = undefined;
                     const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_si.*}) catch "1";
-                    out.appendSlice(alloc, num_s) catch {
-                        out.deinit(alloc);
+                    out.appendSlice(num_s) catch {
+                        out.deinit();
                         return dupeStr(alloc, val) ?? emptyMutU8();
                     };
                     i = j + 1;
@@ -7570,8 +7606,8 @@ fn animResolveSiblingCalls(
                 if (j < val.len && val[j] == ')') {
                     let num_buf: [24]u8 = undefined;
                     const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_sc.*}) catch "1";
-                    out.appendSlice(alloc, num_s) catch {
-                        out.deinit(alloc);
+                    out.appendSlice(num_s) catch {
+                        out.deinit();
                         return dupeStr(alloc, val) ?? emptyMutU8();
                     };
                     i = j + 1;
@@ -7579,13 +7615,13 @@ fn animResolveSiblingCalls(
                 }
             }
         }
-        out.append(alloc, val[i]) catch {
-            out.deinit(alloc);
+        out.appendByte(val[i]) catch {
+            out.deinit();
             return dupeStr(alloc, val) ?? emptyMutU8();
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch dupeStr(alloc, val) ?? emptyMutU8();
+    return out.toOwnedSlice() catch dupeStr(alloc, val) ?? emptyMutU8();
 }
 
 fn evalCssAnimationStyles(
@@ -7596,8 +7632,8 @@ fn evalCssAnimationStyles(
     now: f64,
     base_styles: JSValue,
     el: JSValue,
-): std.ArrayListUnmanaged(PropValPair) {
-    let out = std.ArrayListUnmanaged(PropValPair).empty;
+): ManagedVec<PropValPair> {
+    let out = ManagedVec<PropValPair>.init(alloc);
     if (frames.len == 0) return out;
 
     let local_time: f64 = 0.0;
@@ -7709,8 +7745,8 @@ fn evalCssAnimationStyles(
     }
     const eased_p = evaluateAnimationEasing(ctx, eff_easing, progress);
 
-    let all_props = std.ArrayListUnmanaged([]const u8).empty;
-    defer all_props.deinit(alloc);
+    let all_props = ManagedVec<[]const u8>.init(alloc);
+    defer all_props.deinit();
     for (fr of frames) {
         for (d of fr.decls.items) {
             let found = false;
@@ -7720,7 +7756,7 @@ fn evalCssAnimationStyles(
                     break;
                 }
             }
-            if (!found) * = all_props.append(alloc, d.prop) catch {};
+            if (!found) * = all_props.push(d.prop) catch {};
         }
     }
 
@@ -7775,13 +7811,13 @@ fn evalCssAnimationStyles(
         {
             continue;
         }
-        let prop_frames = std.ArrayListUnmanaged(PropFrame).empty;
+        let prop_frames = ManagedVec<PropFrame>.init(alloc);
         defer {
             for (pf of prop_frames.items) {
                 freeSlice(alloc, pf.val);
                 freeSlice(alloc, pf.composite);
             }
-            prop_frames.deinit(alloc);
+            prop_frames.deinit();
         }
 
         for (fr of frames) {
@@ -7825,7 +7861,7 @@ fn evalCssAnimationStyles(
                 } else {
                     resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
                 }
-                * = prop_frames.append(alloc, PropFrame{
+                * = prop_frames.push(PropFrame{
                     offset: fr.offset,
                     val: resolved_v,
                     composite: dupeStr(alloc, comp_s) ?? emptyMutU8(),
@@ -7857,14 +7893,14 @@ fn evalCssAnimationStyles(
         defer if (bv := base_val) freeSlice(alloc, bv);
 
         if (prop_frames.items[0].offset > 0.0 && base_val != null) {
-            * = prop_frames.insert(alloc, 0, PropFrame{
+            * = prop_frames.insert(0, PropFrame{
                 offset: 0.0,
                 val: dupeStr(alloc, base_val.?) ?? emptyMutU8(),
                 composite: dupeStr(alloc, "replace") ?? emptyMutU8(),
             }) catch {};
         }
         if (prop_frames.items[prop_frames.items.len - 1].offset < 1.0 && base_val != null) {
-            * = prop_frames.append(alloc, PropFrame{
+            * = prop_frames.push(PropFrame{
                 offset: 1.0,
                 val: dupeStr(alloc, base_val.?) ?? emptyMutU8(),
                 composite: dupeStr(alloc, "replace") ?? emptyMutU8(),
@@ -7878,7 +7914,7 @@ fn evalCssAnimationStyles(
             if (std.mem.eql(u8, prop, "font-size") && endsWithIgnoreCase(clamped, "px") && clamped.len > 2) {
                 if (v := parseF64(clamped[0 .. clamped.len - 2])) cur_fs_px = v;
             }
-            * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
+            * = out.push(PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
             continue;
         }
 
@@ -7907,7 +7943,7 @@ fn evalCssAnimationStyles(
         if (std.mem.eql(u8, prop, "font-size") && endsWithIgnoreCase(clamped, "px") && clamped.len > 2) {
             if (v := parseF64(clamped[0 .. clamped.len - 2])) cur_fs_px = v;
         }
-        * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
+        * = out.push(PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
     }
     return out;
 }
@@ -7938,7 +7974,7 @@ fn cloneJsMap(ctx: *JSContext, src_map: JSValue): JSValue {
     return cloned;
 }
 
-fn collectMapKeys(ctx: *JSContext, alloc: std.mem.Allocator, map_val: JSValue, keys_out: *std.ArrayListUnmanaged([]u8)) {
+fn collectMapKeys(ctx: *JSContext, alloc: std.mem.Allocator, map_val: JSValue, keys_out: *ManagedVec<[]u8>) {
     if (map_val.tag != JS_TAG_OBJECT) return;
     const keys_fn = unsafe { JS_GetPropertyStr(ctx, map_val, "keys") };
     defer JS_FreeValue(ctx, keys_fn);
@@ -7978,7 +8014,7 @@ fn collectMapKeys(ctx: *JSContext, alloc: std.mem.Allocator, map_val: JSValue, k
                     }
                 }
                 if (!dup) {
-                    * = keys_out.append(alloc, ks) catch freeSlice(alloc, ks);
+                    * = keys_out.push(ks) catch freeSlice(alloc, ks);
                 } else {
                     freeSlice(alloc, ks);
                 }
@@ -8137,22 +8173,24 @@ fn checkTransitionStatus(ctx: *JSContext, tr: *const TransitionRecord, now: f64)
 
 fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, st: *SubAnimState, now: f64) {
     if (st.transitions.items.len == 0) return;
-    let done = std.ArrayListUnmanaged(TransitionRecord).empty;
-    let done_status = std.ArrayListUnmanaged(i32).empty;
-    defer done.deinit(alloc);
-    defer done_status.deinit(alloc);
+    let done = ManagedVec<TransitionRecord>.init(alloc);
+    let done_status = ManagedVec<i32>.init(alloc);
+    defer done.deinit();
+    defer done_status.deinit();
 
     let ti: usize = 0;
     while (ti < st.transitions.items.len) {
         const status = checkTransitionStatus(ctx, &st.transitions.items[ti], now);
         if (ti >= st.transitions.items.len) break;
         if (status != 0) {
-            let rem = st.transitions.swapRemove(ti);
-            * = done.append(alloc, rem) catch {
-                freeTransitionRecord(JS_GetRuntime(ctx), alloc, &rem);
-                continue;
-            };
-            * = done_status.append(alloc, status) catch {};
+            if (mut_rem := st.transitions.swapRemove(ti)) {
+                let rem = mut_rem;
+                * = done.push(rem) catch {
+                    freeTransitionRecord(JS_GetRuntime(ctx), alloc, &rem);
+                    continue;
+                };
+                * = done_status.push(status) catch {};
+            }
         } else {
             ti += 1;
         }
@@ -8234,16 +8272,16 @@ fn attachCssAnimFinishHook(ctx: *JSContext, anim_obj: JSValue, el: JSValue) {
     * = unsafe { JS_SetPropertyStr(ctx, anim_obj, "onfinish", cb) };
 }
 
-fn appendUniqueCandidate(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged([]u8), prop: []const u8) {
+fn appendUniqueCandidate(alloc: std.mem.Allocator, list: *ManagedVec<[]u8>, prop: []const u8) {
     for (existing of list.items) {
         if (std.mem.eql(u8, existing, prop)) return;
     }
     if (pc := dupeStr(alloc, prop)) {
-        * = list.append(alloc, pc) catch freeSlice(alloc, pc);
+        * = list.push(pc) catch freeSlice(alloc, pc);
     }
 }
 
-fn appendExpandedTransitionProp(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged([]u8), prop: []const u8) {
+fn appendExpandedTransitionProp(alloc: std.mem.Allocator, list: *ManagedVec<[]u8>, prop: []const u8) {
     if (std.mem.eql(u8, prop, "margin")) {
         appendUniqueCandidate(alloc, list, "margin-top");
         appendUniqueCandidate(alloc, list, "margin-right");
@@ -8401,14 +8439,16 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 }
             }
             if (is_display_none || matched_spec == null || matched_spec.?.duration_ms <= 0.0) {
-                let removed = st.transitions.swapRemove(ti);
-                const cancel_elapsed = @max(0.0, @min(removed.duration_ms, (now - removed.start_time) - removed.delay_ms)) / 1000.0;
-                if (removed.anim.tag == JS_TAG_OBJECT) {
-                    callAnimMethodZero(ctx, removed.anim, "cancel");
-                    unregisterAnimInEngine(ctx, removed.anim);
+                if (removed_opt := st.transitions.swapRemove(ti)) {
+                    let removed = removed_opt;
+                    const cancel_elapsed = @max(0.0, @min(removed.duration_ms, (now - removed.start_time) - removed.delay_ms)) / 1000.0;
+                    if (removed.anim.tag == JS_TAG_OBJECT) {
+                        callAnimMethodZero(ctx, removed.anim, "cancel");
+                        unregisterAnimInEngine(ctx, removed.anim);
+                    }
+                    fireTransitionEvent(ctx, el, "transitioncancel", removed.prop, cancel_elapsed);
+                    freeTransitionRecord(JS_GetRuntime(ctx), alloc, &removed);
                 }
-                fireTransitionEvent(ctx, el, "transitioncancel", removed.prop, cancel_elapsed);
-                freeTransitionRecord(JS_GetRuntime(ctx), alloc, &removed);
             } else {
                 ti += 1;
             }
@@ -8420,10 +8460,10 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
 
     // Start / retarget transitions
     if (st.has_last_style && tr_specs.items.len > 0) {
-        let candidates = std.ArrayListUnmanaged([]u8).empty;
+        let candidates = ManagedVec<[]u8>.init(alloc);
         defer {
             for (c of candidates.items) freeSlice(alloc, c);
-            candidates.deinit(alloc);
+            candidates.deinit();
         }
         if (all_spec != null) {
             collectMapKeys(ctx, alloc, static_snapshot, &candidates);
@@ -8499,14 +8539,16 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                         freeSlice(alloc, start_from);
                         start_from = retargeted;
                     }
-                    let old_tr = st.transitions.swapRemove(ex_i);
-                    const ce = @max(0.0, @min(old_tr.duration_ms, (now - old_tr.start_time) - old_tr.delay_ms)) / 1000.0;
-                    if (old_tr.anim.tag == JS_TAG_OBJECT) {
-                        callAnimMethodZero(ctx, old_tr.anim, "cancel");
-                        unregisterAnimInEngine(ctx, old_tr.anim);
+                    if (old_tr_val := st.transitions.swapRemove(ex_i)) {
+                        let old_tr = old_tr_val;
+                        const ce = @max(0.0, @min(old_tr.duration_ms, (now - old_tr.start_time) - old_tr.delay_ms)) / 1000.0;
+                        if (old_tr.anim.tag == JS_TAG_OBJECT) {
+                            callAnimMethodZero(ctx, old_tr.anim, "cancel");
+                            unregisterAnimInEngine(ctx, old_tr.anim);
+                        }
+                        fireTransitionEvent(ctx, el, "transitioncancel", prop, ce);
+                        freeTransitionRecord(JS_GetRuntime(ctx), alloc, &old_tr);
                     }
-                    fireTransitionEvent(ctx, el, "transitioncancel", prop, ce);
-                    freeTransitionRecord(JS_GetRuntime(ctx), alloc, &old_tr);
                     break;
                 }
             }
@@ -8523,7 +8565,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             const f0_obj = JS_NewObject(ctx);
             const f1_obj = JS_NewObject(ctx);
             if (kf_z := dupeZStr(alloc, kf_prop)) {
-                defer alloc.free(kf_z);
+                defer unsafe { alloc.free(kf_z); }
                 * = unsafe { JS_SetPropertyStr(ctx, f0_obj, kf_z.ptr, newJsStr(ctx, start_from)) };
                 * = unsafe { JS_SetPropertyStr(ctx, f1_obj, kf_z.ptr, newJsStr(ctx, next_opt.?)) };
             }
@@ -8538,7 +8580,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             attachCssAnimFinishHook(ctx, tr_anim, el);
             callAnimMethodZero(ctx, tr_anim, "play");
 
-            * = st.transitions.append(alloc, TransitionRecord{
+            * = st.transitions.push(TransitionRecord{
                 prop: dupeStr(alloc, prop) ?? emptyMutU8(),
                 from_val: start_from,
                 to_val: dupeStr(alloc, next_opt.?) ?? emptyMutU8(),
@@ -8572,9 +8614,9 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     let anim_specs = parseAnimationSpecs(ctx, alloc, st.last_style);
     defer freeAnimationSpecs(alloc, &anim_specs);
 
-    let kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractKeyframesMap(ctx, alloc, style_nodes) else std.ArrayListUnmanaged(KfEntry).empty;
+    let kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractKeyframesMap(ctx, alloc, style_nodes) else ManagedVec<KfEntry>.init(alloc);
     defer freeKfMap(alloc, &kf_map);
-    let shadow_kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractShadowKeyframesMap(ctx, alloc, el) else std.ArrayListUnmanaged(KfEntry).empty;
+    let shadow_kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractShadowKeyframesMap(ctx, alloc, el) else ManagedVec<KfEntry>.init(alloc);
     defer freeKfMap(alloc, &shadow_kf_map);
 
     for (sp of anim_specs.items) {
@@ -8597,7 +8639,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                         if (ck := kebabToCamelCase(alloc, d.prop)) {
                             defer freeSlice(alloc, ck);
                             if (ck_z := dupeZStr(alloc, ck)) {
-                                defer alloc.free(ck_z);
+                                defer unsafe { alloc.free(ck_z); }
                                 let val_to_set: []const u8 = d.val;
                                 let resolved_ua: ([]u8)? = null;
                                 defer if (ru := resolved_ua) freeSlice(alloc, ru);
@@ -8683,7 +8725,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 }
             }
 
-            * = st.animations.append(alloc, CssAnimRecord{
+            * = st.animations.push(CssAnimRecord{
                 name: dupeStr(alloc, sp.name) ?? emptyMutU8(),
                 start_time: now,
                 duration_ms: sp.duration_ms,
@@ -8758,16 +8800,18 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             }
         }
         if (is_display_none || !active) {
-            let rem = st.animations.swapRemove(ai);
-            const ce = @max(0.0, (now - rem.start_time) - rem.delay_ms) / 1000.0;
-            if (rem.anim.tag == JS_TAG_OBJECT) {
-                callAnimMethodZero(ctx, rem.anim, "cancel");
-                unregisterAnimInEngine(ctx, rem.anim);
+            if (rem_opt := st.animations.swapRemove(ai)) {
+                let rem = rem_opt;
+                const ce = @max(0.0, (now - rem.start_time) - rem.delay_ms) / 1000.0;
+                if (rem.anim.tag == JS_TAG_OBJECT) {
+                    callAnimMethodZero(ctx, rem.anim, "cancel");
+                    unregisterAnimInEngine(ctx, rem.anim);
+                }
+                if (!rem.finished) {
+                    fireAnimationEvent(ctx, el, "animationcancel", rem.name, ce);
+                }
+                freeCssAnimRecord(JS_GetRuntime(ctx), alloc, &rem);
             }
-            if (!rem.finished) {
-                fireAnimationEvent(ctx, el, "animationcancel", rem.name, ce);
-            }
-            freeCssAnimRecord(JS_GetRuntime(ctx), alloc, &rem);
         } else {
             ai += 1;
         }
@@ -8800,7 +8844,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                     freeSlice(alloc, pv.prop);
                     freeSlice(alloc, pv.val);
                 }
-                vals.deinit(alloc);
+                vals.deinit();
             }
             for (pv of vals.items) {
                 if (is_marker && isMarkerUnsupportedProp(pv.prop)) continue;
@@ -8832,16 +8876,51 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
 // Snapshot Initialization, Pending Checks & Active Animation Sampling
 // ---------------------------------------------------------------------------
 
-fn refreshPageHasAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState): bool {
-    if (eng.page_has_anim_or_trans) return true;
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
-    if (jsIsException(doc) || doc.tag != JS_TAG_OBJECT) {
-        if (jsIsException(doc)) clearPendingException(ctx) else JS_FreeValue(ctx, doc);
-        return false;
+fn getOwnerDocOrGlobalDoc(ctx: *JSContext, el: JSValue): JSValue {
+    if (el.tag == JS_TAG_OBJECT) {
+        const od = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (!jsIsException(od) && od.tag == JS_TAG_OBJECT) return od;
+        if (jsIsException(od)) clearPendingException(ctx) else JS_FreeValue(ctx, od);
     }
-    defer JS_FreeValue(ctx, doc);
+    const global = JS_GetGlobalObject(ctx);
+    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    JS_FreeValue(ctx, global);
+    return doc;
+}
+
+fn styleNodesHaveAnimOrTrans(ctx: *JSContext, styles: JSValue, len_f: f64): bool {
+    const alloc = std.heap.c_allocator;
+    let i: u32 = 0;
+    const n_u32: u32 = @intFromFloat(len_f);
+    while (i < n_u32) : (i += 1) {
+        const sn = JS_GetPropertyUint32(ctx, styles, i);
+        let found = false;
+        if (!jsIsException(sn) && sn.tag == JS_TAG_OBJECT) {
+            const tv = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
+            if (!jsIsException(tv) && !jsIsNull(tv) && !jsIsUndefined(tv)) {
+                if (txt := jsValToDupeStr(ctx, tv, alloc)) {
+                    defer freeSlice(alloc, txt);
+                    if (std.mem.indexOf(u8, txt, "transition") != null ||
+                        std.mem.indexOf(u8, txt, "animation") != null ||
+                        std.mem.indexOf(u8, txt, "keyframes") != null)
+                    {
+                        found = true;
+                    }
+                }
+            } else if (jsIsException(tv)) {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, tv);
+        } else if (jsIsException(sn)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, sn);
+        if (found) return true;
+    }
+    return false;
+}
+
+fn docHasAnimOrTrans(ctx: *JSContext, doc: JSValue, eng: *CssAnimEngineState, use_count_cache: bool): bool {
     const styles = collectAllStyleNodes(ctx, doc);
     if (jsIsException(styles) || styles.tag != JS_TAG_OBJECT) {
         if (jsIsException(styles)) clearPendingException(ctx) else JS_FreeValue(ctx, styles);
@@ -8855,39 +8934,52 @@ fn refreshPageHasAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState): bool {
     if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
     if (!ok_len) return false;
     const n_styles: i64 = @intFromFloat(len_f);
-    if (n_styles != eng.checked_style_count) {
+    if (use_count_cache) {
+        if (n_styles == eng.checked_style_count) return eng.page_has_anim_or_trans;
         eng.checked_style_count = n_styles;
-        const alloc = std.heap.c_allocator;
-        let i: u32 = 0;
-        const n_u32: u32 = @intFromFloat(len_f);
-        while (i < n_u32) : (i += 1) {
-            const sn = JS_GetPropertyUint32(ctx, styles, i);
-            if (!jsIsException(sn) && sn.tag == JS_TAG_OBJECT) {
-                const tv = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
-                if (!jsIsException(tv) && !jsIsNull(tv) && !jsIsUndefined(tv)) {
-                    if (txt := jsValToDupeStr(ctx, tv, alloc)) {
-                        defer freeSlice(alloc, txt);
-                        if (std.mem.indexOf(u8, txt, "transition") != null ||
-                            std.mem.indexOf(u8, txt, "animation") != null ||
-                            std.mem.indexOf(u8, txt, "keyframes") != null)
-                        {
-                            eng.page_has_anim_or_trans = true;
-                            JS_FreeValue(ctx, tv);
-                            JS_FreeValue(ctx, sn);
-                            break;
-                        }
-                    }
-                } else if (jsIsException(tv)) {
-                    clearPendingException(ctx);
-                }
-                JS_FreeValue(ctx, tv);
-            } else if (jsIsException(sn)) {
-                clearPendingException(ctx);
-            }
-            JS_FreeValue(ctx, sn);
-        }
+    } else if (n_styles <= 0) {
+        return false;
     }
-    return eng.page_has_anim_or_trans;
+    if (styleNodesHaveAnimOrTrans(ctx, styles, len_f)) {
+        eng.page_has_anim_or_trans = true;
+        return true;
+    }
+    return false;
+}
+
+fn refreshPageHasAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState): bool {
+    if (eng.page_has_anim_or_trans) return true;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    if (jsIsException(doc) || doc.tag != JS_TAG_OBJECT) {
+        if (jsIsException(doc)) clearPendingException(ctx) else JS_FreeValue(ctx, doc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, doc);
+    return docHasAnimOrTrans(ctx, doc, eng, true);
+}
+
+fn refreshPageHasAnimOrTransForEl(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue): bool {
+    if (eng.page_has_anim_or_trans) return true;
+    if (refreshPageHasAnimOrTrans(ctx, eng)) return true;
+    if (el.tag != JS_TAG_OBJECT) return false;
+    const od = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    if (jsIsException(od) || od.tag != JS_TAG_OBJECT) {
+        if (jsIsException(od)) clearPendingException(ctx) else JS_FreeValue(ctx, od);
+        return false;
+    }
+    defer JS_FreeValue(ctx, od);
+    const global = JS_GetGlobalObject(ctx);
+    const gdoc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    JS_FreeValue(ctx, global);
+    let is_same = false;
+    if (!jsIsException(gdoc) && gdoc.tag == JS_TAG_OBJECT) {
+        is_same = od.u.uint64 == gdoc.u.uint64;
+    }
+    if (jsIsException(gdoc)) clearPendingException(ctx) else JS_FreeValue(ctx, gdoc);
+    if (is_same) return false;
+    return docHasAnimOrTrans(ctx, od, eng, false);
 }
 
 fn elInlineStyleHasAnimOrTrans(ctx: *JSContext, el: JSValue): bool {
@@ -8913,7 +9005,7 @@ fn elInlineStyleHasAnimOrTrans(ctx: *JSContext, el: JSValue): bool {
 }
 
 fn elMayHaveAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue): bool {
-    if (refreshPageHasAnimOrTrans(ctx, eng) || eng.active_elements.items.len > 0 || getElAnimStateObj(ctx, eng, el) != null) {
+    if (refreshPageHasAnimOrTransForEl(ctx, eng, el) || eng.active_elements.items.len > 0 || getElAnimStateObj(ctx, eng, el) != null) {
         return true;
     }
     return elInlineStyleHasAnimOrTrans(ctx, el);
@@ -8942,14 +9034,14 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     if (eng.pending_elements.items.len == 0) return;
 
     const alloc = std.heap.c_allocator;
-    let list = std.ArrayListUnmanaged(JSValue).empty;
+    let list = ManagedVec<JSValue>.init(alloc);
     for (el of eng.pending_elements.items) {
-        * = list.append(alloc, el) catch {};
+        * = list.push(el) catch {};
     }
     eng.pending_elements.clearRetainingCapacity();
     defer {
         for (el of list.items) JS_FreeValue(ctx, el);
-        list.deinit(alloc);
+        list.deinit();
     }
 
     * = refreshPageHasAnimOrTrans(ctx, eng);
@@ -8962,7 +9054,7 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         if (!is_elem) continue;
 
         if (!eng.page_has_anim_or_trans && eng.active_elements.items.len == 0) {
-            if (!elInlineStyleHasAnimOrTrans(ctx, el)) continue;
+            if (!refreshPageHasAnimOrTransForEl(ctx, eng, el) && !elInlineStyleHasAnimOrTrans(ctx, el)) continue;
         }
         const st = getElAnimStateObj(ctx, eng, el);
         if (!eng.snapshots_initialized && (st == null || !st.?.base.has_last_style)) continue;
@@ -8999,7 +9091,7 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     JS_FreeValue(ctx, conn_v);
     if (!is_conn) return jsUndefined();
 
-    if (!refreshPageHasAnimOrTrans(ctx, eng) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
+    if (!refreshPageHasAnimOrTransForEl(ctx, eng, el) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
         if (getElAnimStateObj(ctx, eng, el) == null) return jsUndefined();
     }
     addPendingElement(ctx, eng, el);
@@ -9031,7 +9123,7 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     JS_FreeValue(ctx, conn_v);
     if (!is_conn) return jsUndefined();
 
-    if (!refreshPageHasAnimOrTrans(ctx, eng) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
+    if (!refreshPageHasAnimOrTransForEl(ctx, eng, el) && !elInlineStyleHasAnimOrTrans(ctx, el)) {
         if (getElAnimStateObj(ctx, eng, el) == null) return jsUndefined();
     }
     if (st := getElAnimStateObj(ctx, eng, el)) {
@@ -9122,12 +9214,13 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
 
     const alloc = std.heap.c_allocator;
     const now = getCssAnimNow(ctx, eng);
-    let kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+    let kf_map = ManagedVec<KfEntry>.init(alloc);
+    let kf_doc_id: u64 = 0;
     let kf_loaded = false;
     defer freeKfMap(alloc, &kf_map);
 
-    let lines = std.ArrayListUnmanaged(u8).empty;
-    defer lines.deinit(alloc);
+    let lines = OwnedBytes.init(alloc);
+    defer lines.deinit();
 
     let ei: usize = 0;
     while (ei < eng.active_elements.items.len) {
@@ -9137,15 +9230,17 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         const ok_nid = !jsIsException(nid_v) && jsValToDouble(ctx, nid_v, &nid_f) && nid_f > 0.0;
         if (jsIsException(nid_v)) clearPendingException(ctx) else JS_FreeValue(ctx, nid_v);
         if (!ok_nid) {
-            const rem = eng.active_elements.swapRemove(ei);
-            JS_FreeValue(ctx, rem);
+            if (rem := eng.active_elements.swapRemove(ei)) {
+                JS_FreeValue(ctx, rem);
+            }
             continue;
         }
 
         let el_st = getElAnimStateObj(ctx, eng, el);
-        if (el_st == null || (el_st.?.base.transitions.items.len == 0 && el_st.?.base.animations.items.len == 0)) {
-            const rem = eng.active_elements.swapRemove(ei);
-            JS_FreeValue(ctx, rem);
+        if (el_st == null || (el_st.?.base.transitions.items.len == 0 && el_st.?.base.animations.items.len == 0) ) {
+            if (rem := eng.active_elements.swapRemove(ei)) {
+                JS_FreeValue(ctx, rem);
+            }
             continue;
         }
         const st_opt = getOrCreateSubState(el_st.?, "");
@@ -9155,31 +9250,33 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         }
         let st = st_opt.?;
 
-        let decls = std.ArrayListUnmanaged(u8).empty;
-        defer decls.deinit(alloc);
+        let decls = OwnedBytes.init(alloc);
+        defer decls.deinit();
 
         const prev_vp = setAnimViewportForEl(ctx, el);
         defer restoreAnimViewport(prev_vp);
 
         for (tr of st.transitions.items) {
-            if (decls.items.len > 0) * = decls.append(alloc, ';') catch {};
-            * = decls.appendSlice(alloc, tr.prop) catch {};
-            * = decls.append(alloc, ':') catch {};
+            if (decls.items.len > 0) * = decls.appendByte(';') catch {};
+            * = decls.appendSlice(tr.prop) catch {};
+            * = decls.appendByte(':') catch {};
             if (tv := evalTransitionValue(ctx, alloc, &tr, now)) {
                 defer freeSlice(alloc, tv);
-                * = decls.appendSlice(alloc, tv) catch {};
+                * = decls.appendSlice(tv) catch {};
             } else {
-                * = decls.appendSlice(alloc, tr.to_val) catch {};
+                * = decls.appendSlice(tr.to_val) catch {};
             }
         }
         processFinishedTransitions(ctx, alloc, el, st, now);
 
         if (st.animations.items.len > 0) {
-            if (!kf_loaded) {
+            const doc = getOwnerDocOrGlobalDoc(ctx, el);
+            const cur_doc_id: u64 = if (!jsIsException(doc) && doc.tag == JS_TAG_OBJECT) doc.u.uint64 else 0;
+            if (!kf_loaded || cur_doc_id != kf_doc_id) {
+                if (kf_loaded) freeKfMap(alloc, &kf_map);
+                kf_map = ManagedVec<KfEntry>.init(alloc);
                 kf_loaded = true;
-                const global = JS_GetGlobalObject(ctx);
-                const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
-                JS_FreeValue(ctx, global);
+                kf_doc_id = cur_doc_id;
                 if (!jsIsException(doc) && doc.tag == JS_TAG_OBJECT) {
                     const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
                     if (JS_IsFunction(ctx, qsa)) {
@@ -9197,11 +9294,13 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                 } else if (jsIsException(doc)) {
                     clearPendingException(ctx);
                 }
-                JS_FreeValue(ctx, doc);
+            } else if (jsIsException(doc)) {
+                clearPendingException(ctx);
             }
+            JS_FreeValue(ctx, doc);
             const shadow_root = getShadowRootIfShadow(ctx, el);
             defer JS_FreeValue(ctx, shadow_root);
-            let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+            let shadow_kf_map = ManagedVec<KfEntry>.init(alloc);
             defer freeKfMap(alloc, &shadow_kf_map);
             if (shadow_root.tag == JS_TAG_OBJECT) {
                 const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
@@ -9227,31 +9326,32 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                         freeSlice(alloc, pv.prop);
                         freeSlice(alloc, pv.val);
                     }
-                    vals.deinit(alloc);
+                    vals.deinit();
                 }
                 for (pv of vals.items) {
                     const pvt = trimAscii(pv.val);
                     if (eqlIgnoreCase(pvt, "revert") || eqlIgnoreCase(pvt, "revert-layer")) continue;
-                    if (decls.items.len > 0) * = decls.append(alloc, ';') catch {};
-                    * = decls.appendSlice(alloc, pv.prop) catch {};
-                    * = decls.append(alloc, ':') catch {};
-                    * = decls.appendSlice(alloc, pv.val) catch {};
+                    if (decls.items.len > 0) * = decls.appendByte(';') catch {};
+                    * = decls.appendSlice(pv.prop) catch {};
+                    * = decls.appendByte(':') catch {};
+                    * = decls.appendSlice(pv.val) catch {};
                 }
             }
         }
 
         if (decls.items.len > 0) {
-            if (lines.items.len > 0) * = lines.append(alloc, '\n') catch {};
+            if (lines.items.len > 0) * = lines.appendByte('\n') catch {};
             const nid_i: i64 = @intFromFloat(nid_f);
             let nbuf: [32]u8 = [0; 32];
             if (ns := std.fmt.bufPrint(&nbuf, "{d}|", .{nid_i}) catch null) {
-                * = lines.appendSlice(alloc, ns) catch {};
+                * = lines.appendSlice(ns) catch {};
             }
-            * = lines.appendSlice(alloc, decls.items) catch {};
+            * = lines.appendSlice(decls.items) catch {};
         }
         if (ei < eng.active_elements.items.len && sameJsObj(eng.active_elements.items[ei], el) && st.transitions.items.len == 0 && st.animations.items.len == 0) {
-            const rem = eng.active_elements.swapRemove(ei);
-            JS_FreeValue(ctx, rem);
+            if (rem := eng.active_elements.swapRemove(ei)) {
+                JS_FreeValue(ctx, rem);
+            }
             continue;
         }
         ei += 1;
@@ -9279,7 +9379,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         if (tv := evalTransitionValue(ctx, alloc, &tr, now)) {
             defer freeSlice(alloc, tv);
             if (p_z := dupeZStr(alloc, tr.prop)) {
-                defer alloc.free(p_z);
+                defer unsafe { alloc.free(p_z); }
                 * = unsafe { JS_SetPropertyStr(ctx, out, p_z.ptr, newJsStr(ctx, tv)) };
             }
         }
@@ -9290,10 +9390,8 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     }
 
     if (st.animations.items.len > 0) {
-        const global = JS_GetGlobalObject(ctx);
-        const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
-        JS_FreeValue(ctx, global);
-        let kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+        const doc = getOwnerDocOrGlobalDoc(ctx, el);
+        let kf_map = ManagedVec<KfEntry>.init(alloc);
         if (!jsIsException(doc) && doc.tag == JS_TAG_OBJECT) {
             const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
             if (JS_IsFunction(ctx, qsa)) {
@@ -9316,7 +9414,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
 
         const shadow_root = getShadowRootIfShadow(ctx, el);
         defer JS_FreeValue(ctx, shadow_root);
-        let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+        let shadow_kf_map = ManagedVec<KfEntry>.init(alloc);
         defer freeKfMap(alloc, &shadow_kf_map);
         if (shadow_root.tag == JS_TAG_OBJECT) {
             const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
@@ -9343,13 +9441,13 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                     freeSlice(alloc, pv.prop);
                     freeSlice(alloc, pv.val);
                 }
-                vals.deinit(alloc);
+                vals.deinit();
             }
             for (pv of vals.items) {
                 const pvt = trimAscii(pv.val);
                 if (eqlIgnoreCase(pvt, "revert") || eqlIgnoreCase(pvt, "revert-layer")) continue;
                 if (k_z := dupeZStr(alloc, pv.prop)) {
-                    defer alloc.free(k_z);
+                    defer unsafe { alloc.free(k_z); }
                     * = unsafe { JS_SetPropertyStr(ctx, out, k_z.ptr, newJsStr(ctx, pv.val)) };
                 }
             }
@@ -9804,14 +9902,14 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
     const alloc = std.heap.c_allocator;
     const nat_tr_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "TransitionEvent") };
     const nat_an_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "AnimationEvent") };
-    if (eng_ptr := alloc.create(CssAnimEngineState) catch null) {
+    if (eng_ptr := unsafe { alloc.create(CssAnimEngineState) } catch null) {
         eng_ptr.* = CssAnimEngineState{
             state_weak_map: wm_val,
             native_transition_event_ctor: nat_tr_ctor,
             native_animation_event_ctor: nat_an_ctor,
-            registered_animations: std.ArrayListUnmanaged(JSValue).empty,
-            active_elements: std.ArrayListUnmanaged(JSValue).empty,
-            pending_elements: std.ArrayListUnmanaged(JSValue).empty,
+            registered_animations: ManagedVec<JSValue>.init(alloc),
+            active_elements: ManagedVec<JSValue>.init(alloc),
+            pending_elements: ManagedVec<JSValue>.init(alloc),
             pending_scheduled: false,
             snapshots_initialized: false,
             page_has_anim_or_trans: false,
