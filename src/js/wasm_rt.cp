@@ -2948,7 +2948,121 @@ fn wasmRewriteForInstantiate(
     }
 
     // 4. Section 4 (Table)
-    if (sec_table.len > 0) {
+    if (need_moved_globals && sec_table.len > 0) {
+        let p_tbl: std.ArrayList(u8) = .empty;
+        defer p_tbl.deinit(alloc);
+        let tbl_ok: bool = true;
+        const tcr = wasmReadUleb32(sec_table, 0);
+        if (!tcr.ok) {
+            tbl_ok = false;
+        } else {
+            if (!wasmWriteUleb32(alloc, &p_tbl, tcr.val)) return null;
+            let tp = tcr.next;
+            let ti: u32 = 0;
+            while (ti < tcr.val && tp < sec_table.len) : (ti += 1) {
+                const entry_start = tp;
+                let has_init: bool = false;
+                if (tp + 1 < sec_table.len && sec_table[tp] == 0x40 && sec_table[tp + 1] == 0x00) {
+                    has_init = true;
+                    tp += 2;
+                }
+                if (tp >= sec_table.len) { tbl_ok = false; break; }
+                const et = sec_table[tp];
+                tp += 1;
+                if (et == 0x63 || et == 0x64) {
+                    const nxt = wasmSkipSleb(sec_table, tp);
+                    if (nxt == null) { tbl_ok = false; break; }
+                    tp = nxt.?;
+                }
+                const fl = wasmReadUleb32(sec_table, tp);
+                if (!fl.ok) { tbl_ok = false; break; }
+                tp = fl.next;
+                const mn = wasmReadUleb32(sec_table, tp);
+                if (!mn.ok) { tbl_ok = false; break; }
+                tp = mn.next;
+                if ((fl.val & 1) != 0) {
+                    const mx = wasmReadUleb32(sec_table, tp);
+                    if (!mx.ok) { tbl_ok = false; break; }
+                    tp = mx.next;
+                }
+                p_tbl.appendSlice(alloc, sec_table[entry_start..tp]) catch return null;
+                if (has_init) {
+                    const init_start = tp;
+                    let rewrote_init: bool = false;
+                    if (tp < sec_table.len && sec_table[tp] == 0x23) {
+                        const gr = wasmReadUleb32(sec_table, tp + 1);
+                        if (gr.ok && gr.next < sec_table.len && sec_table[gr.next] == 0x0b) {
+                            if (@as(usize, gr.val) < is_moved_g.items.len && is_moved_g.items[@as(usize, gr.val)]) {
+                                for (mg of moved_globals.items) {
+                                    if (mg.orig_gidx == gr.val) {
+                                        if (mg.vt == 0x6f) {
+                                            const ie: [3]u8 = [ 0xd0, 0x6f, 0x0b ];
+                                            p_tbl.appendSlice(alloc, ie[0..3]) catch return null;
+                                            rewrote_init = true;
+                                        } else if (mg.vt == 0x70) {
+                                            const ie: [3]u8 = [ 0xd0, 0x70, 0x0b ];
+                                            p_tbl.appendSlice(alloc, ie[0..3]) catch return null;
+                                            rewrote_init = true;
+                                        } else if (mg.vt == 0x63 && mg.heap_idx >= 0) {
+                                            p_tbl.append(alloc, 0xd0) catch return null;
+                                            if (!wasmWriteUleb32(alloc, &p_tbl, @as(u32, @intCast(mg.heap_idx)))) return null;
+                                            p_tbl.append(alloc, 0x0b) catch return null;
+                                            rewrote_init = true;
+                                        } else if (mg.vt == 0x64 && mg.heap_idx >= 0) {
+                                            let target_fidx: u32 = imp_func_count;
+                                            if (sec_func.len > 0) {
+                                                const fcr_t = wasmReadUleb32(sec_func, 0);
+                                                if (fcr_t.ok) {
+                                                    let fp_t = fcr_t.next;
+                                                    let fi_t: u32 = 0;
+                                                    while (fi_t < fcr_t.val) : (fi_t += 1) {
+                                                        const ftr_t = wasmReadUleb32(sec_func, fp_t);
+                                                        if (!ftr_t.ok) break;
+                                                        if (ftr_t.val == @as(u32, @intCast(mg.heap_idx))) {
+                                                            target_fidx = imp_func_count + fi_t;
+                                                            break;
+                                                        }
+                                                        fp_t = ftr_t.next;
+                                                    }
+                                                }
+                                            }
+                                            p_tbl.append(alloc, 0xd2) catch return null;
+                                            if (!wasmWriteUleb32(alloc, &p_tbl, target_fidx)) return null;
+                                            p_tbl.append(alloc, 0x0b) catch return null;
+                                            rewrote_init = true;
+                                        }
+                                        break;
+                                    }
+                                }
+                                if (rewrote_init) {
+                                    tp = gr.next + 1;
+                                }
+                            }
+                        }
+                    }
+                    if (!rewrote_init) {
+                        while (tp < sec_table.len) {
+                            if (sec_table[tp] == 0x0b) {
+                                tp += 1;
+                                break;
+                            }
+                            const nxt_i = wasmStepInstr(sec_table, tp);
+                            if (nxt_i == null) { tbl_ok = false; break; }
+                            tp = nxt_i.?;
+                        }
+                        if (!tbl_ok) break;
+                        p_tbl.appendSlice(alloc, sec_table[init_start..tp]) catch return null;
+                    }
+                }
+            }
+            if (ti != tcr.val) tbl_ok = false;
+        }
+        if (tbl_ok) {
+            if (!wasmAppendSection(alloc, &out, 4, p_tbl.items)) return null;
+        } else {
+            if (!wasmAppendSection(alloc, &out, 4, sec_table)) return null;
+        }
+    } else if (sec_table.len > 0) {
         if (!wasmAppendSection(alloc, &out, 4, sec_table)) return null;
     }
 

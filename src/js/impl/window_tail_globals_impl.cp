@@ -6320,26 +6320,17 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             return wtgWasmThrowLinkError(ctx, "Imported tag is not a WebAssembly.Tag");
                         }
                         const tag_d = unsafe { @as(*WasmTagObjData, @ptrCast(tag_op.?)) };
-                        // Match tag_d.params against type tidx_t in ts_bytes
+                        // Match tag_d.params (and rec group identity when present) against type tidx_t in ts_bytes
                         let sig_ok: bool = false;
                         if (ts_bytes.len > 0) {
-                            let tp: usize = 0; let tc: u32 = 0; let shc: u5 = 0;
-                            while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; tc |= (@as(u32, b & 0x7f) << shc); if ((b & 0x80) == 0) break; if (shc < 28) shc += 7 else break; }
-                            let ti: u32 = 0;
-                            while (ti < tc && tp < ts_bytes.len) : (ti += 1) {
-                                const form = ts_bytes[tp]; tp += 1;
-                                if (form != 0x60) break;
-                                let pcnt: u32 = 0; let shp: u5 = 0;
-                                while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; pcnt |= (@as(u32, b & 0x7f) << shp); if ((b & 0x80) == 0) break; if (shp < 28) shp += 7 else break; }
-                                if (tp + @as(usize, pcnt) > ts_bytes.len) break;
-                                const pslice = ts_bytes[tp .. tp + @as(usize, pcnt)];
-                                tp += @as(usize, pcnt);
-                                let rcnt: u32 = 0; let shr: u5 = 0;
-                                while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; rcnt |= (@as(u32, b & 0x7f) << shr); if ((b & 0x80) == 0) break; if (shr < 28) shr += 7 else break; }
-                                if (tp + @as(usize, rcnt) > ts_bytes.len) break;
-                                tp += @as(usize, rcnt);
-                                if (ti == tidx_t) {
-                                    if (rcnt == 0 && pslice.len == tag_d.params.len) {
+                            let fto = WasmFuncTypeOut{ rcnt: 0, rec_idx: 0, rec_slice: [] };
+                            if (pslice := wtgWasmFindFuncTypeInTs(ts_bytes, tidx_t, &fto)) {
+                                if (fto.rcnt == 0) {
+                                    if (fto.rec_slice.len > 0 || tag_d.rec_bytes.len > 0) {
+                                        if (fto.rec_idx == tag_d.rec_idx && std.mem.eql(u8, fto.rec_slice, tag_d.rec_bytes)) {
+                                            sig_ok = true;
+                                        }
+                                    } else if (pslice.len == tag_d.params.len) {
                                         sig_ok = true;
                                         let pi: usize = 0;
                                         while (pi < pslice.len) : (pi += 1) {
@@ -6355,7 +6346,6 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                             if (pvk != tag_d.params[pi]) { sig_ok = false; break; }
                                         }
                                     }
-                                    break;
                                 }
                             }
                         }
@@ -7666,10 +7656,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         // Export WebAssembly.Tag objects (kind == 4) omitted by WAMR wasm_module_exports.
         for (be of bin_exports) {
             if (be.kind != 4) continue;
-            if (params := wtgWasmResolveTagParamsFromBytecode(alloc, mod_data.handle.orig_bytecode, be.index)) {
+            let tag_rec_out = WasmTagRecOut{ rec_idx: 0, rec_bytes: [] };
+            if (params := wtgWasmResolveTagParamsFromBytecode(alloc, mod_data.handle.orig_bytecode, be.index, &tag_rec_out)) {
                 const tag_d_opt = alloc.create(WasmTagObjData) catch null;
                 if (td := tag_d_opt) {
-                    td.* = WasmTagObjData{ params: params };
+                    td.* = WasmTagObjData{ params: params, rec_idx: tag_rec_out.rec_idx, rec_bytes: tag_rec_out.rec_bytes };
                     wtgEnsureWasmTagClass(ctx);
                     const tag_obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
                     if (!jsIsException(tag_obj)) {
@@ -7679,10 +7670,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         JS_FreeAtom(ctx, tag_atom);
                     } else {
                         if (params.len > 0) alloc.free(params);
+                        if (tag_rec_out.rec_bytes.len > 0) alloc.free(tag_rec_out.rec_bytes);
                         alloc.destroy(td);
                     }
                 } else {
                     if (params.len > 0) alloc.free(params);
+                    if (tag_rec_out.rec_bytes.len > 0) alloc.free(tag_rec_out.rec_bytes);
                 }
             }
         }
@@ -7830,7 +7823,126 @@ fn wtgWasmResolveGlobalKindFromBytecode(bytes: []const u8, target_gidx: u32, fal
     return fallback_kind;
 }
 
-fn wtgWasmResolveTagParamsFromBytecode(alloc: std.mem.Allocator, bytes: []const u8, target_tag_idx: u32): ([]u8)? {
+fn wtgWasmSkipTsValType(bytes: []const u8, pos: usize): usize {
+    if (pos >= bytes.len) return pos;
+    const vt = bytes[pos];
+    let np = pos + 1;
+    if (vt == 0x63 || vt == 0x64) {
+        while (np < bytes.len) {
+            const b = bytes[np];
+            np += 1;
+            if ((b & 0x80) == 0) break;
+        }
+    }
+    return np;
+}
+
+struct WasmFuncTypeOut {
+    rcnt: u32,
+    rec_idx: u32,
+    rec_slice: []const u8,
+}
+
+struct WasmTagRecOut {
+    rec_idx: u32,
+    rec_bytes: []u8,
+}
+
+fn wtgWasmFindFuncTypeInTs(
+    ts_bytes: []const u8,
+    target_tidx: u32,
+    out_ft: *WasmFuncTypeOut,
+): ([]const u8)? {
+    out_ft.rcnt = 0;
+    out_ft.rec_idx = 0;
+    out_ft.rec_slice = [];
+    if (ts_bytes.len == 0) return null;
+    let rp: usize = 0;
+    let entry_cnt: u32 = 0;
+    rp = wtgWasmReadUleb(ts_bytes, rp, &entry_cnt);
+    let ei: u32 = 0;
+    let cur_tidx: u32 = 0;
+    while (ei < entry_cnt && rp < ts_bytes.len) : (ei += 1) {
+        const entry_start = rp;
+        let sub_cnt: u32 = 1;
+        let is_rec: bool = false;
+        if (ts_bytes[rp] == 0x4e) {
+            is_rec = true;
+            rp += 1;
+            rp = wtgWasmReadUleb(ts_bytes, rp, &sub_cnt);
+        }
+        let target_found_in_entry: bool = false;
+        let found_pslice: []const u8 = [];
+        let found_rcnt: u32 = 0;
+        let found_sub_idx: u32 = 0;
+        let si: u32 = 0;
+        while (si < sub_cnt && rp < ts_bytes.len) : (si += 1) {
+            if (ts_bytes[rp] == 0x50 || ts_bytes[rp] == 0x4f) {
+                rp += 1;
+                let sup_cnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &sup_cnt);
+                let sui: u32 = 0;
+                while (sui < sup_cnt && rp < ts_bytes.len) : (sui += 1) {
+                    rp = wtgWasmSkipUleb(ts_bytes, rp);
+                }
+            }
+            if (rp >= ts_bytes.len) return null;
+            const form = ts_bytes[rp];
+            rp += 1;
+            if (form == 0x60) {
+                let pcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &pcnt);
+                if (rp + @as(usize, pcnt) > ts_bytes.len) return null;
+                const pslice = ts_bytes[rp .. rp + @as(usize, pcnt)];
+                rp += @as(usize, pcnt);
+                let rcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &rcnt);
+                if (rp + @as(usize, rcnt) > ts_bytes.len) return null;
+                rp += @as(usize, rcnt);
+                if (cur_tidx == target_tidx) {
+                    target_found_in_entry = true;
+                    found_pslice = pslice;
+                    found_rcnt = rcnt;
+                    found_sub_idx = si;
+                }
+            } else if (form == 0x5f) {
+                let fcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &fcnt);
+                let fi: u32 = 0;
+                while (fi < fcnt && rp < ts_bytes.len) : (fi += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                    if (rp < ts_bytes.len) rp += 1;
+                }
+                if (cur_tidx == target_tidx) return null;
+            } else if (form == 0x5e) {
+                rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                if (rp < ts_bytes.len) rp += 1;
+                if (cur_tidx == target_tidx) return null;
+            } else {
+                return null;
+            }
+            cur_tidx += 1;
+        }
+        if (target_found_in_entry) {
+            out_ft.rcnt = found_rcnt;
+            if (is_rec) {
+                out_ft.rec_idx = found_sub_idx;
+                out_ft.rec_slice = ts_bytes[entry_start..rp];
+            }
+            return found_pslice;
+        }
+    }
+    return null;
+}
+
+fn wtgWasmResolveTagParamsFromBytecode(
+    alloc: std.mem.Allocator,
+    bytes: []const u8,
+    target_tag_idx: u32,
+    out_rec: *WasmTagRecOut,
+): ([]u8)? {
+    out_rec.rec_idx = 0;
+    out_rec.rec_bytes = [];
     if (bytes.len < 8) return null;
     let ts_bytes: []const u8 = [];
     let is_bytes: []const u8 = [];
@@ -7910,39 +8022,32 @@ fn wtgWasmResolveTagParamsFromBytecode(alloc: std.mem.Allocator, bytes: []const 
         }
     }
     if (!found_type || ts_bytes.len == 0) return null;
-    let rp: usize = 0;
-    let rc: u32 = 0;
-    rp = wtgWasmReadUleb(ts_bytes, rp, &rc);
-    let ri: u32 = 0;
-    while (ri < rc && rp < ts_bytes.len) : (ri += 1) {
-        const form = ts_bytes[rp]; rp += 1;
-        if (form != 0x60) return null;
-        let pcnt: u32 = 0;
-        rp = wtgWasmReadUleb(ts_bytes, rp, &pcnt);
-        if (rp + @as(usize, pcnt) > ts_bytes.len) return null;
-        const pslice = ts_bytes[rp .. rp + @as(usize, pcnt)];
-        rp += @as(usize, pcnt);
-        let rcnt: u32 = 0;
-        rp = wtgWasmReadUleb(ts_bytes, rp, &rcnt);
-        if (rp + @as(usize, rcnt) > ts_bytes.len) return null;
-        rp += @as(usize, rcnt);
-        if (ri == tidx) {
-            if (pslice.len == 0) return [];
-            let out = alloc.alloc(u8, pslice.len) catch return null;
-            let pi: usize = 0;
-            while (pi < pslice.len) : (pi += 1) {
-                const pb = pslice[pi];
-                out[pi] = if (pb == 0x7f) WASM_VALKIND_I32
-                    else if (pb == 0x7e) WASM_VALKIND_I64
-                    else if (pb == 0x7d) WASM_VALKIND_F32
-                    else if (pb == 0x7c) WASM_VALKIND_F64
-                    else if (pb == 0x7b) WASM_GLOBAL_KIND_V128
-                    else if (pb == 0x70) WASM_GLOBAL_KIND_FUNCREF
-                    else if (pb == 0x6f) WASM_GLOBAL_KIND_EXTERNREF
-                    else 255;
-            }
-            return out;
+    let fto = WasmFuncTypeOut{ rcnt: 0, rec_idx: 0, rec_slice: [] };
+    if (pslice := wtgWasmFindFuncTypeInTs(ts_bytes, tidx, &fto)) {
+        if (fto.rec_slice.len > 0) {
+            const rc_copy = alloc.alloc(u8, fto.rec_slice.len) catch return null;
+            @memcpy(rc_copy, fto.rec_slice);
+            out_rec.rec_idx = fto.rec_idx;
+            out_rec.rec_bytes = rc_copy;
         }
+        if (pslice.len == 0) return [];
+        let out = alloc.alloc(u8, pslice.len) catch {
+            if (out_rec.rec_bytes.len > 0) { alloc.free(out_rec.rec_bytes); out_rec.rec_bytes = []; }
+            return null;
+        };
+        let pi: usize = 0;
+        while (pi < pslice.len) : (pi += 1) {
+            const pb = pslice[pi];
+            out[pi] = if (pb == 0x7f) WASM_VALKIND_I32
+                else if (pb == 0x7e) WASM_VALKIND_I64
+                else if (pb == 0x7d) WASM_VALKIND_F32
+                else if (pb == 0x7c) WASM_VALKIND_F64
+                else if (pb == 0x7b) WASM_GLOBAL_KIND_V128
+                else if (pb == 0x70) WASM_GLOBAL_KIND_FUNCREF
+                else if (pb == 0x6f) WASM_GLOBAL_KIND_EXTERNREF
+                else 255;
+        }
+        return out;
     }
     return null;
 }
@@ -9378,6 +9483,8 @@ pub let g_wasm_exc_class_id: u32 = 0;
 
 struct WasmTagObjData {
     params: []u8;
+    rec_idx: u32;
+    rec_bytes: []u8;
 }
 
 struct WasmExceptionObjData {
@@ -9392,6 +9499,7 @@ struct WasmExceptionObjData {
     if (ptr := JS_GetOpaque(val, g_wasm_tag_class_id)) {
         let data = unsafe { @as(*WasmTagObjData, @ptrCast(ptr)) };
         if (data.params.len > 0) std.heap.c_allocator.free(data.params);
+        if (data.rec_bytes.len > 0) std.heap.c_allocator.free(data.rec_bytes);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -9518,7 +9626,7 @@ fn wtgWasmParseValueTypeList(ctx: *JSContext, alloc: std.mem.Allocator, list_val
         if (params.len > 0) alloc.free(params);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
-    data.* = WasmTagObjData{ params: params };
+    data.* = WasmTagObjData{ params: params, rec_idx: 0, rec_bytes: [] };
 
     wtgEnsureWasmTagClass(ctx);
     const obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
@@ -9934,9 +10042,9 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
             if (jp_raw := std.heap.c_allocator.alloc(u8, 1) catch null) {
                 let jp = jp_raw;
                 jp[0] = WASM_GLOBAL_KIND_EXTERNREF;
-                jd.* = WasmTagObjData{ params: jp };
+                jd.* = WasmTagObjData{ params: jp, rec_idx: 0, rec_bytes: [] };
             } else {
-                jd.* = WasmTagObjData{ params: [] };
+                jd.* = WasmTagObjData{ params: [], rec_idx: 0, rec_bytes: [] };
             }
             * = JS_SetOpaque(jstag_obj, jd);
         }
