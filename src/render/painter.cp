@@ -10159,9 +10159,9 @@ fn paintNodeCore(
                         line_h = if (style.has_line_height) style.line_height_px else nat_lh_m;
                     }
                 } else if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
-                    first_text_x = tr.x;
+                    first_text_x = tr.x - eff_scroll_dx;
                     if (!is_vert_m) {
-                        marker_y = tr.y;
+                        marker_y = tr.y - eff_scroll_dy;
                         line_h = tr.height;
                     }
                 }
@@ -10179,7 +10179,7 @@ fn paintNodeCore(
                             marker_y = r.y + effective_paint_style.border_top_width + pad_t;
                             if (!has_before_li_marker) {
                                 if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
-                                    marker_y = tr.y;
+                                    marker_y = tr.y - eff_scroll_dy;
                                     line_h = tr.height;
                                 } else {
                                     const m_nat = @round(marker_fsz * (17.0 / 16.0)) + @round(marker_fsz * (5.0 / 16.0));
@@ -11002,7 +11002,7 @@ fn paintNodeCore(
             const before_is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             let eff_before_h = @max(0.0, r.height - pad_t);
             if (tr_b := findFirstTextRect(doc, styles, rects, node_id)) {
-                if (tr_b.height > 0.0 && tr_b.height < eff_before_h && @abs(tr_b.y - (r.y + pad_t)) < fsz * 1.5) {
+                if (tr_b.height > 0.0 && tr_b.height < eff_before_h && @abs((tr_b.y - eff_scroll_dy) - (r.y + pad_t)) < fsz * 1.5) {
                     eff_before_h = tr_b.height;
                 }
             }

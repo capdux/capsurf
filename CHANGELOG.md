@@ -2128,3 +2128,8 @@
   - Closed `css/css-grid/alignment/grid-self-alignment-stretch-input-range.html` (`14,214px -> 0px PASS`, 308ms): added `is_grid_range` to `stretch_grid_w`/`stretch_grid_h`, skipped `min_size` injection for `is_grid_range`, set `style.size.height = Dimension.percent(1.0)` for `.ComputeSize` baseline probe accuracy (fixing exact 13px shift), and guarded `painter.cp:10585` against 0×0 range ghost track/thumb.
   - Marked `UPSTREAM_BUG #57/#58`: `editing/run/insertunorderedlist.html?{1001-2000,2001-last}` (shard-boundary `execCommand` splits + red-line `qcv`).
   - Baseline: `total=11,801 | PASS=11,481 (97.29%) | FAIL=262 | UPSTREAM_BUG=58 | REAL_ACTIONABLE=193`.
+- **P2289** (`src/layout/taffy_driver.cp`, `src/render/painter.cp`):
+  - Closed `css/css-lists/list-style-type-string-005b.html` (`1,501px -> 0px PASS`, 144ms): subtracted `eff_scroll_dx`/`eff_scroll_dy` from `findFirstTextRect` marker coordinates (`painter.cp:10161-10185, 11004-11008`) and removed `@ceil` in `td_balanceAutoMulticolContainers` (`taffy_driver.cp:16704`).
+  - `Batch2288b`: reused `td_textIsVerticalSidewaysOnly` in `td_findVerticalBaselineOffset` (`mixed` ASCII alphabetic baseline) and unlocked `inline-grid` `auto` track expansion after baseline shim (`taffy_driver.cp:21300-21712`), dropping `css/css-grid/alignment/grid-baseline-justify-001.html` `12,994px -> 200px` (`-98.5%`).
+  - Added `&& !has_block_el_child` guard at `taffy_driver.cp:12106`.
+  - Baseline: `total=11,801 | PASS=11,482 (97.30%) | FAIL=261 | UPSTREAM_BUG=58 | REAL_ACTIONABLE=192`.

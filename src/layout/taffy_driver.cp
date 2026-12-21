@@ -1689,6 +1689,25 @@ fn td_trackIsFlexible(tf: taffy.TrackSizingFunction): bool {
     return false;
 }
 
+fn td_trackIsAuto(tf: taffy.TrackSizingFunction): bool {
+    if (tf.kind == .Auto) return true;
+    if (tf.kind == .MinMax && (tf.min_kind == .Auto || tf.max_kind == .Auto)) return true;
+    return false;
+}
+
+fn td_tracksHaveAuto(tracks: []const taffy.TrackSizingFunction): bool {
+    if (tracks.len == 0) return true;
+    for (tf of tracks) {
+        if (td_trackIsAuto(tf)) return true;
+        if (tf.kind == .RepeatCount || tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) {
+            for (rtf of tf.repeat_tracks) {
+                if (td_trackIsAuto(rtf)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// CSS Grid §6.6: Returns true if the grid item explicitly spans >1 track on the
 /// given axis and at least one spanned track has a flexible (`fr`) max sizing function.
 fn td_gridItemSpansMultiWithFlex(
@@ -12084,7 +12103,7 @@ fn td_buildTaffySubtree(
                 || ((parent_in_grid || parent_is_flex) && node.kind == .Block && !has_block_el_child && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child))
                 || ((before_inline_len > 0 || after_inline_len > 0)
                     && (node.establishes_ifc || node.style.display == .InlineBlock || (inflow_child_count > 1 && !has_block_el_child)))))
-        || (node.style.display == .Inline && node.kind != .Replaced && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child || has_br_child)))
+        || (node.style.display == .Inline && node.kind != .Replaced && !has_block_el_child && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child || has_br_child)))
     {
         // Floated children of an IFC-converted flex container are laid out out-of-flow in `td_projectSubtree`
         // rather than participating as flex items in the inline row.
@@ -16683,7 +16702,7 @@ fn td_balanceAutoMulticolContainers(ctx: *TaffyDriverCtx): bool! {
         if (total_block <= 0.0) continue;
 
         const n_cols_f = @as(f32, @floatFromInt(gp.multicol_count));
-        const balanced = @max(@ceil(total_block / n_cols_f), max_avoid_block);
+        const balanced = @max(total_block / n_cols_f, max_avoid_block);
         const m_lay = ctx.taffy_tree.layout(tid) catch continue;
         const pb_block: f32 = if (st.box_sizing == .BorderBox) (
             if (is_vert)
@@ -21280,6 +21299,7 @@ fn td_findVerticalBaselineOffset(
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
         let is_sideways = false;
+        let to_found: u8 = 0;
         let eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
         if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, eff_dom_v)].node_type == NodeType.Text) {
             const p = ctx.doc.nodes.items[@as(usize, eff_dom_v)].parent;
@@ -21290,11 +21310,15 @@ fn td_findVerticalBaselineOffset(
         while (cur_dom_v != NULL_NODE && @as(usize, cur_dom_v) < ctx.grid_placements.len && hops_v < 16) : (hops_v += 1) {
             const to_v = ctx.grid_placements[@as(usize, cur_dom_v)].text_orientation;
             if (to_v != 0) {
+                to_found = to_v;
                 is_sideways = (to_v == 2);
                 break;
             }
             if (@as(usize, cur_dom_v) >= ctx.doc.nodes.items.len) break;
             cur_dom_v = ctx.doc.nodes.items[@as(usize, cur_dom_v)].parent;
+        }
+        if (to_found == 0 && node.kind == .Text && td_textIsVerticalSidewaysOnly(node.text_slice)) {
+            is_sideways = true;
         }
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
@@ -21574,6 +21598,7 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
         }
 
         if (grp_cnt < 2) continue;
+        let grp_changed = false;
         let gi: usize = 0;
         while (gi < grp_cnt) : (gi += 1) {
             const shim = max_metric - grp_metric[gi];
@@ -21617,7 +21642,69 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
                     }
                 }
                 td_setStylePreservingTracks(ctx, rec.item_tid, mut_st)?;
+                grp_changed = true;
                 changed = true;
+            }
+        }
+        if (grp_changed && grid_box_idx < ctx.box_to_taffy.items.len && grid_box_idx < ctx.box_tree.nodes.items.len) {
+            const g_tid = ctx.box_to_taffy.items[grid_box_idx];
+            if (g_tid != NULL_TAFFY_NODE) {
+                const g_node_r = &ctx.box_tree.nodes.items[grid_box_idx];
+                if (g_st := ctx.taffy_tree.style(g_tid) catch null) {
+                    if (g_lay := ctx.taffy_tree.layout(g_tid) catch null) {
+                        if (seed_eff_x_axis
+                            && g_node_r.style.taffy_style.size.width.isAuto()
+                            && g_st.size.width.kind == .Length
+                            && td_tracksHaveAuto(g_st.grid_template_columns))
+                        {
+                            const max_sz = td_measureContentSize(
+                                ctx,
+                                g_tid,
+                                &g_st,
+                                taffy.AvailableSpace.maxContent(),
+                                taffy.AvailableSpace.maxContent(),
+                                true,
+                                false,
+                            )?;
+                            const inset_w: f32 = if (g_st.box_sizing == .ContentBox)
+                                (g_lay.padding.left + g_lay.padding.right + g_lay.border.left + g_lay.border.right)
+                            else
+                                0.0;
+                            let new_w = @max(0.0, max_sz[0] - inset_w);
+                            if (g_st.max_size.width.kind == .Length && new_w > g_st.max_size.width.value) {
+                                new_w = @max(g_st.size.width.value, g_st.max_size.width.value);
+                            }
+                            let mut_g_st = g_st;
+                            mut_g_st.size.width = taffy.Dimension.length(if (new_w > g_st.size.width.value + 0.01) new_w else g_st.size.width.value);
+                            td_setStylePreservingTracks(ctx, g_tid, mut_g_st)?;
+                        } else if (!seed_eff_x_axis
+                            && g_node_r.style.taffy_style.size.height.isAuto()
+                            && g_st.size.height.kind == .Length
+                            && td_tracksHaveAuto(g_st.grid_template_rows))
+                        {
+                            const max_sz_h = td_measureContentSize(
+                                ctx,
+                                g_tid,
+                                &g_st,
+                                taffy.AvailableSpace.definite(g_lay.size.width),
+                                taffy.AvailableSpace.maxContent(),
+                                false,
+                                true,
+                            )?;
+                            const inset_h: f32 = if (g_st.box_sizing == .ContentBox)
+                                (g_lay.padding.top + g_lay.padding.bottom + g_lay.border.top + g_lay.border.bottom)
+                            else
+                                0.0;
+                            let new_h = @max(0.0, max_sz_h[1] - inset_h);
+                            if (g_st.max_size.height.kind == .Length && new_h > g_st.max_size.height.value) {
+                                new_h = @max(g_st.size.height.value, g_st.max_size.height.value);
+                            }
+                            let mut_g_st = g_st;
+                            mut_g_st.size.height = taffy.Dimension.length(if (new_h > g_st.size.height.value + 0.01) new_h else g_st.size.height.value);
+                            td_setStylePreservingTracks(ctx, g_tid, mut_g_st)?;
+                        }
+                    }
+                }
             }
         }
     }
