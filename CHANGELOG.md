@@ -2172,3 +2172,4 @@
 - **P2359**: Crossed `FAIL < 170` milestone (`FAIL = 168`, `PASS = 11,575 / 11,801 = 98.08%`). Fixed `gc/array.wast` (100/100) and `gc/struct.wast` (67/67); boosted `gc/type-subtyping.wast` to 285/291 (`10/12` green).
 - **P2361**: Closed 67th 100.0% directory `/wasm/core/relaxed-simd/` (all PASS). Fixed `gc/type-subtyping.wast` (291/291), `relaxed_dot_product` (45/45), and `relaxed_madd_nmadd` (76/76); boosted `gc/extern.wast` to 19/22 (`12/13` green, `FAIL = 165`, `PASS = 11,578 / 11,801 = 98.11%`).
 - **P2362**: Closed 68th 100.0% directory `/wasm/core/gc/` (17/17 PASS). Fixed `wasm/core/gc/extern.wast.js.html` (`19/22 -> 22/22 PASS`, `11/11` regressions green); added Audit #39 to `GEMINI.md`. Baseline: `11,579 / 11,801 (98.12%)`, `FAIL = 164`.
+- **P2363**: Boosted `wasm/core/ref_null.wast.js.html` (`2->54/61`, +52 subtests) and `wasm/jsapi/jspi/*` (`1/3`, `3/5`, `4/13`); `6/6` regressions green.

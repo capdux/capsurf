@@ -4168,6 +4168,8 @@ struct WasmModObjData {
     imported_string_constants: []u8;
 }
 
+let g_wasm_jspi_depth: u32 = 0;
+
 struct WasmImportFuncEnv {
     ctx: *JSContext;
     js_fn: JSValue;
@@ -4178,6 +4180,7 @@ struct WasmImportFuncEnv {
     orig_p_kinds: []u8;
     orig_r_kinds: []u8;
     has_v128: bool;
+    is_suspending: bool;
 }
 
 struct WasmInstObjData {
@@ -6295,6 +6298,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     }
 
     // Fallback: call JS function
+    if (env.is_suspending && g_wasm_jspi_depth == 0) {
+        * = wtgWasmThrowNamedError(ctx, "SuspendError", "trying to suspend without WebAssembly.promising");
+        wtgWasmSavePendingJsExc(ctx);
+        return wasmCreateTrap("WebAssembly.SuspendError: trying to suspend without WebAssembly.promising");
+    }
     let js_args: []JSValue = [];
     if (p_count > 0) {
         js_args = alloc.alloc(JSValue, p_count) catch return null;
@@ -6921,11 +6929,23 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     type_err = true;
                     break;
                 }
-                const imp_val = unsafe { JS_GetPropertyStr(ctx, mod_ns, imp_t.name) };
+                const raw_imp_val = unsafe { JS_GetPropertyStr(ctx, mod_ns, imp_t.name) };
                 JS_FreeValue(ctx, mod_ns);
-                if (jsIsException(imp_val)) {
+                if (jsIsException(raw_imp_val)) {
                     js_exc_pending = true;
                     break;
+                }
+                let imp_val = raw_imp_val;
+                let imp_is_suspending: bool = false;
+                if (!JS_IsFunction(ctx, imp_val) && wtgIsObj(imp_val)) {
+                    const susp_fn = unsafe { JS_GetPropertyStr(ctx, imp_val, "__cap_wasm_suspending_fn") };
+                    if (JS_IsFunction(ctx, susp_fn)) {
+                        JS_FreeValue(ctx, imp_val);
+                        imp_val = susp_fn;
+                        imp_is_suspending = true;
+                    } else {
+                        JS_FreeValue(ctx, susp_fn);
+                    }
                 }
                 if (!JS_IsFunction(ctx, imp_val)) {
                     JS_FreeValue(ctx, imp_val);
@@ -7190,6 +7210,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     orig_p_kinds: orig_p_kinds,
                     orig_r_kinds: orig_r_kinds,
                     has_v128: imp_has_v128,
+                    is_suspending: imp_is_suspending,
                 };
                 env_list.append(alloc, env) catch {
                     wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
@@ -11386,6 +11407,58 @@ fn wtgEnsureWasmExcClass(ctx: *JSContext) {
     return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
+@c fn wtgWasmSuspendingCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Suspending must be invoked with 'new'");
+    }
+    if (argc < 1 || !JS_IsFunction(ctx, unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "WebAssembly.Suspending: Argument 0 must be a function");
+    }
+    const obj = JS_NewObject(ctx);
+    if (jsIsException(obj)) return obj;
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (wtgIsObj(proto)) {
+        * = JS_SetPrototype(ctx, obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, obj, "__cap_wasm_suspending_fn", JS_DupValue(ctx, argv[0]), 0);
+    }
+    return obj;
+}
+
+@c fn wtgWasmPromisingWrapperCall(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const target_fn = unsafe { func_data[0] };
+    g_wasm_jspi_depth += 1;
+    defer {
+        if (g_wasm_jspi_depth > 0) g_wasm_jspi_depth -= 1;
+    }
+    const res = unsafe { JS_Call(ctx, target_fn, this_val, argc, @ptrCast(@constCast(argv))) };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        defer JS_FreeValue(ctx, exc);
+        return wtgPromiseReject(ctx, global, exc);
+    }
+    defer JS_FreeValue(ctx, res);
+    return wtgPromiseResolve(ctx, global, res);
+}
+
+@c fn wtgWasmPromising(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || !JS_IsFunction(ctx, unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "WebAssembly.promising: Argument 0 must be a function");
+    }
+    const target = unsafe { argv[0] };
+    if (!wtgWasmIsExportedFunc(ctx, target)) {
+        return webidlThrowTypeError(ctx, "WebAssembly.promising: Argument 0 must be a WebAssembly exported function");
+    }
+    let fd: [1]JSValue = [ target ];
+    return unsafe { JS_NewCFunctionData2(ctx, wtgWasmPromisingWrapperCall, "promising", 0, 0, 1, @ptrCast(&fd[0])) };
+}
+
 pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     const cur = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
     const is_undef = jsIsUndefined(cur);
@@ -11400,6 +11473,7 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     const ce = wtgMakeWasmErrorCtor(ctx, global, err_proto, "CompileError");
     const le = wtgMakeWasmErrorCtor(ctx, global, err_proto, "LinkError");
     const re = wtgMakeWasmErrorCtor(ctx, global, err_proto, "RuntimeError");
+    const se = wtgMakeWasmErrorCtor(ctx, global, err_proto, "SuspendError");
 
     wtgEnsureWasmModClass(ctx);
 
@@ -11493,6 +11567,12 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     JS_SetConstructor(ctx, wasm_fn_ctor, wasm_fn_proto);
     JS_FreeValue(ctx, wasm_fn_proto);
 
+    const susp_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, susp_proto, "WebAssembly.Suspending");
+    const susp_ctor = JS_NewCFunction2(ctx, wtgWasmSuspendingCtor, "Suspending", 1, JS_CFUNC_constructor, 0);
+    JS_SetConstructor(ctx, susp_ctor, susp_proto);
+    JS_FreeValue(ctx, susp_proto);
+
     const wasm_ns = JS_NewObject(ctx);
     webidlDefineToStringTag(ctx, wasm_ns, "WebAssembly");
     const ne_flags: i32 = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
@@ -11500,6 +11580,7 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "CompileError", ce, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "LinkError", le, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "RuntimeError", re, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "SuspendError", se, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Module", mod_ctor, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Instance", inst_ctor, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Table", table_ctor, ne_flags);
@@ -11507,6 +11588,7 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Tag", tag_ctor, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Exception", exc_ctor, ne_flags);
         * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Function", wasm_fn_ctor, ne_flags);
+        * = JS_DefinePropertyValueStr(ctx, wasm_ns, "Suspending", susp_ctor, ne_flags);
     }
     {
         let jt_fd: [1]JSValue = [ jstag_obj ];
@@ -11521,6 +11603,7 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, wasm_ns, "instantiate", wtgWasmInstantiate, 1);
     webidlDefineMethod(ctx, wasm_ns, "compileStreaming", wtgWasmCompileStreaming, 1);
     webidlDefineMethod(ctx, wasm_ns, "instantiateStreaming", wtgWasmInstantiateStreaming, 1);
+    webidlDefineMethod(ctx, wasm_ns, "promising", wtgWasmPromising, 1);
 
     wtgSetGlobalNonEnum(ctx, global, "WebAssembly", wasm_ns);
     JS_FreeValue(ctx, wasm_ns);
