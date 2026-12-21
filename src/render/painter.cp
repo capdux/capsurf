@@ -7067,6 +7067,7 @@ fn paintBlockBidiParagraphs(
 
     // CSS Lists 3 §3.1: Inside ::marker is an isolated inline child before block content.
     const is_li_block = st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0);
+    let has_inside_marker_iso = false;
     if (is_li_block && st.list_style_position == ListStylePosition.Inside && node.parent != NULL_NODE) {
         let mbuf: [128]u8 = undefined;
         const mstr = formatListMarker(doc, styles, block_id, &mbuf);
@@ -7077,6 +7078,7 @@ fn paintBlockBidiParagraphs(
             const mfsz = if (st.has_marker_font_size && st.marker_font_size_px > 0.0) st.marker_font_size_px else fsz;
             const iso_open = if (st.direction.isRtl()) CP_RLI else CP_LRI;
             pushBidiItem(items[0..], &count, BidiCharItem { cp: iso_open, visible: false });
+            has_inside_marker_iso = true;
             let mi: usize = 0;
             while (mi < mstr.len) {
                 const mcp = decodeUtf8Next(mstr, &mi);
@@ -7332,16 +7334,19 @@ fn paintBlockBidiParagraphs(
     }
     if (col_n == 0) return;
 
-    const seg = collapsed[0..col_n];
     let base_rtl = st.direction.isRtl();
     if (st.unicode_bidi == UnicodeBidi.Plaintext) {
         let line_cps: [1024]u32 = [0; 1024];
         let ci: usize = 0;
-        while (ci < seg.len) : (ci += 1) {
-            line_cps[ci] = seg[ci].cp;
+        while (ci < col_n) : (ci += 1) {
+            line_cps[ci] = collapsed[ci].cp;
         }
-        base_rtl = resolveParagraphFirstStrong(line_cps[0..seg.len]).isRtl();
+        base_rtl = resolveParagraphFirstStrong(line_cps[0..col_n]).isRtl();
+        if (has_inside_marker_iso && (collapsed[0].cp == CP_RLI || collapsed[0].cp == CP_LRI)) {
+            collapsed[0].cp = if (base_rtl) CP_RLI else CP_LRI;
+        }
     }
+    const seg = collapsed[0..col_n];
 
     const line_w = measureBidiLineWidth(seg, fsz);
     let eff_align_right = is_align_right;
@@ -10165,13 +10170,29 @@ fn paintNodeCore(
                 }
                 if (is_vert_m) {
                     if (is_inside) {
-                        const li_asc = @round(fsz * (17.0 / 16.0));
-                        const m_asc = @round(marker_fsz * (17.0 / 16.0));
-                        const m_desc = @round(marker_fsz * (5.0 / 16.0));
-                        const m_nat = m_asc + m_desc;
-                        const baseline_y = @max(li_asc, m_asc);
-                        line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
-                        marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
+                        if (is_ahem_m) {
+                            const li_asc = @round(fsz * (17.0 / 16.0));
+                            const m_asc = @round(marker_fsz * (17.0 / 16.0));
+                            const m_desc = @round(marker_fsz * (5.0 / 16.0));
+                            const m_nat = m_asc + m_desc;
+                            const baseline_y = @max(li_asc, m_asc);
+                            line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
+                            marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
+                        } else {
+                            marker_y = r.y + effective_paint_style.border_top_width + pad_t;
+                            if (!has_before_li_marker) {
+                                if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
+                                    marker_y = tr.y;
+                                    line_h = tr.height;
+                                } else {
+                                    const m_nat = @round(marker_fsz * (17.0 / 16.0)) + @round(marker_fsz * (5.0 / 16.0));
+                                    line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
+                                }
+                            } else {
+                                const m_nat = @round(marker_fsz * (17.0 / 16.0)) + @round(marker_fsz * (5.0 / 16.0));
+                                line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
+                            }
+                        }
                     } else {
                         const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
                         line_h = @max(li_line_h, marker_fsz * 1.2);
@@ -11397,13 +11418,16 @@ fn paintNodeCore(
                                         const m_fsz = if (ps.has_marker_font_size && ps.marker_font_size_px > 0.0) ps.marker_font_size_px else fsz;
                                         const is_ahem_m = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
                                         const m_scaled_h = if (is_ahem_m) m_fsz else (if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0);
-                                        text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * m_scaled_h;
-                                        if (ps.writing_mode.isVertical() && m_fsz > fsz) {
-                                            const li_asc = @round(fsz * (17.0 / 16.0));
-                                            const m_asc = @round(m_fsz * (17.0 / 16.0));
-                                            if (m_asc > li_asc) {
-                                                draw_y += (m_asc - li_asc);
+                                        const marker_adv = @as(f32, @floatFromInt(cols)) * m_scaled_h;
+                                        if (ps.direction == Direction.Rtl) {
+                                            if (ps.text_align == CssTextAlign.Right || ps.text_align == CssTextAlign.Start) {
+                                                const p_pad_r = ps.padding_right.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
+                                                const txt_w = @as(f32, @floatFromInt(countUtf8Cols(trimmed))) * advance_step_x;
+                                                const content_end = p_rect_x + p_rect_w - p_ps.border_right_width - p_pad_r;
+                                                text_x = @max(p_rect_x + p_ps.border_left_width + p_pad_l, content_end - marker_adv - txt_w);
                                             }
+                                        } else {
+                                            text_x = p_rect_x + p_ps.border_left_width + p_pad_l + marker_adv;
                                         }
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
@@ -11786,6 +11810,77 @@ fn paintNodeCore(
         mc_col_stride = mc_col_inline + mc_gap;
     }
 
+    // Defect C (position-absolute-in-inline-007a..012):
+    // When painting an inline position: relative/sticky element inside a multicol container,
+    // its text leaves are already placed in physical column coordinates by layout, while its
+    // position: absolute descendants are positioned in stitched single-column flow coordinates
+    // starting at the multicol content-box origin. Slice those abs descendants across column
+    // fragmentainers here instead of double-translating the inline subtree itself.
+    let has_abs_mc = false;
+    let abs_mc_cx: f32 = 0.0;
+    let abs_mc_cy: f32 = 0.0;
+    let abs_mc_cw: f32 = 0.0;
+    let abs_mc_ch: f32 = 0.0;
+    let abs_mc_col_inline: f32 = 0.0;
+    let abs_mc_col_block: f32 = 0.0;
+    let abs_mc_col_stride: f32 = 0.0;
+    let abs_mc_is_vert: bool = false;
+    let abs_mc_is_vrl: bool = false;
+    if (!is_multicol_parent
+        && node.node_type == NodeType.Element
+        && (style.position == CssPosition.Relative || style.position == CssPosition.Sticky)
+        && !style.display.is_keyword
+        && style.display.pair.outside == .Inline
+        && style.display.pair.inside == .Flow)
+    {
+        let anc_id: NodeId = node.parent;
+        let anc_guard: u32 = 0;
+        while (anc_id != NULL_NODE && anc_guard < 32) : (anc_guard += 1) {
+            if (@as(usize, anc_id) >= doc.nodes.items.len || @as(usize, anc_id) >= styles.len || @as(usize, anc_id) >= rects.len) break;
+            const anc_node = &doc.nodes.items[@as(usize, anc_id)];
+            const anc_st = &styles[@as(usize, anc_id)];
+            if (anc_node.node_type == NodeType.Element
+                && anc_st.column_count >= 2
+                && ((!anc_st.display.is_keyword && anc_st.display.pair.outside == .Block && anc_st.display.pair.inside == .Flow) || anc_st.display.isFlowRoot() || anc_st.display.isInlineBlock()))
+            {
+                const mc_r = rects[@as(usize, anc_id)];
+                const root_fs_amc: f32 = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len)
+                    styles[@as(usize, doc.root_element)].font_size_px
+                else
+                    16.0;
+                const ap_l = anc_st.padding_left.resolvePx(mc_r.width, anc_st.font_size_px, root_fs_amc, vw, vh);
+                const ap_r = anc_st.padding_right.resolvePx(mc_r.width, anc_st.font_size_px, root_fs_amc, vw, vh);
+                const ap_t = anc_st.padding_top.resolvePx(mc_r.width, anc_st.font_size_px, root_fs_amc, vw, vh);
+                const ap_b = anc_st.padding_bottom.resolvePx(mc_r.width, anc_st.font_size_px, root_fs_amc, vw, vh);
+                abs_mc_cx = (mc_r.x - child_abs_scroll_dx) + anc_st.border_left_width + ap_l;
+                abs_mc_cy = (mc_r.y - child_abs_scroll_dy) + anc_st.border_top_width + ap_t;
+                abs_mc_cw = @max(0.0, mc_r.width - anc_st.border_left_width - anc_st.border_right_width - ap_l - ap_r);
+                abs_mc_ch = @max(0.0, mc_r.height - anc_st.border_top_width - anc_st.border_bottom_width - ap_t - ap_b);
+                abs_mc_is_vert = anc_st.writing_mode.isVertical();
+                abs_mc_is_vrl = anc_st.writing_mode == .VerticalRl;
+                const amc_n = @as(f32, @floatFromInt(anc_st.column_count));
+                const amc_gap: f32 = if (anc_st.column_gap_is_normal)
+                    anc_st.font_size_px
+                else if (std.math.isFinite(anc_st.column_gap) && anc_st.column_gap > 0.0)
+                    anc_st.column_gap
+                else
+                    0.0;
+                abs_mc_col_inline = if (abs_mc_is_vert)
+                    @max(0.0, (abs_mc_ch - (amc_n - 1.0) * amc_gap) / amc_n)
+                else
+                    @max(0.0, (abs_mc_cw - (amc_n - 1.0) * amc_gap) / amc_n);
+                abs_mc_col_block = if (abs_mc_is_vert) abs_mc_cw else abs_mc_ch;
+                abs_mc_col_stride = abs_mc_col_inline + amc_gap;
+                has_abs_mc = (abs_mc_col_block > 0.0 && abs_mc_col_inline > 0.0);
+                break;
+            }
+            const anc_inline_or_contents = anc_st.display.isContents()
+                || (!anc_st.display.is_keyword && anc_st.display.pair.outside == .Inline && anc_st.display.pair.inside == .Flow);
+            if (!anc_inline_or_contents || anc_st.position != CssPosition.Static) break;
+            anc_id = anc_node.parent;
+        }
+    }
+
     // Layers 3-5: normal-flow children in DOM/order; defer positioned & z-indexed descendants
     // to the enclosing stacking context per CSS 2.1 Appendix E.
     for (child of ordered_children.items) {
@@ -11822,9 +11917,14 @@ fn paintNodeCore(
             }) catch {};
         } else if (is_pos || participates_z) {
             let deferred_mc_slices = false;
+            const child_is_inline_flow: bool = @as(usize, child) < styles.len
+                && !styles[@as(usize, child)].display.is_keyword
+                && styles[@as(usize, child)].display.pair.outside == .Inline
+                && styles[@as(usize, child)].display.pair.inside == .Flow;
             if (is_multicol_parent
                 && !participates_z
                 && !child_is_sc
+                && !child_is_inline_flow
                 && mc_col_block > 0.0
                 && mc_col_inline > 0.0
                 && @as(usize, child) < rects.len
@@ -11887,6 +11987,79 @@ fn paintNodeCore(
                             scroll_dy: child_scroll_dy - ty,
                             abs_scroll_dx: child_abs_scroll_dx,
                             abs_scroll_dy: child_abs_scroll_dy,
+                            group_opacity: eff_op,
+                            skip_inline_text: child_skip_inline,
+                            skip_bg_node_id: skip_bg_node_id,
+                            parent_is_flex_or_grid: is_flex_or_grid_parent,
+                            round_clip: defer_rc,
+                        }) catch {};
+                        consumed += slice_len;
+                    }
+                    deferred_mc_slices = true;
+                }
+            } else if (has_abs_mc
+                && !participates_z
+                && !child_is_sc
+                && @as(usize, child) < rects.len
+                && @as(usize, child) < styles.len
+                && styles[@as(usize, child)].position == CssPosition.Absolute)
+            {
+                const cr_raw = rects[@as(usize, child)];
+                const cr_x = cr_raw.x - child_abs_scroll_dx;
+                const cr_y = cr_raw.y - child_abs_scroll_dy;
+                const c_block = if (abs_mc_is_vert) cr_raw.width else cr_raw.height;
+                const start_pos = if (abs_mc_is_vert) (
+                    if (abs_mc_is_vrl) ((abs_mc_cx + abs_mc_cw) - (cr_x + cr_raw.width)) else (cr_x - abs_mc_cx)
+                ) else (cr_y - abs_mc_cy);
+                if (c_block > 0.0 && start_pos >= -0.5 && start_pos + c_block > abs_mc_col_block + 0.5) {
+                    const eff_start_pos: f32 = @max(0.0, start_pos);
+                    const start_col_f: f32 = @floor(eff_start_pos / abs_mc_col_block);
+                    const pos_in_col: f32 = eff_start_pos - start_col_f * abs_mc_col_block;
+                    let consumed: f32 = 0.0;
+                    let s_idx: u32 = 0;
+                    while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
+                        const s_f = @as(f32, @floatFromInt(s_idx));
+                        const cur_col_f = start_col_f + s_f;
+                        const slice_cap = if (s_idx == 0) @max(0.0, abs_mc_col_block - pos_in_col) else abs_mc_col_block;
+                        const slice_len = @min(c_block - consumed, slice_cap);
+                        if (slice_len <= 0.001) {
+                            if (s_idx == 0) continue else break;
+                        }
+                        const col_rect = if (abs_mc_is_vert) Rect{
+                            x: abs_mc_cx,
+                            y: abs_mc_cy + cur_col_f * abs_mc_col_stride,
+                            width: abs_mc_col_block,
+                            height: abs_mc_col_inline,
+                            visible: true,
+                        } else Rect{
+                            x: abs_mc_cx + cur_col_f * abs_mc_col_stride,
+                            y: abs_mc_cy,
+                            width: abs_mc_col_inline,
+                            height: abs_mc_col_block,
+                            visible: true,
+                        };
+                        const col_clip_raw = ClipRect.fromRect(col_rect);
+                        let slice_clip: ClipRect? = col_clip_raw;
+                        if (cc := child_clip) {
+                            slice_clip = cc.intersect(col_clip_raw);
+                        }
+                        let slice_abs_clip: ClipRect? = col_clip_raw;
+                        if (ac := child_abs_clip) {
+                            slice_abs_clip = ac.intersect(col_clip_raw);
+                        }
+                        const tx: f32 = if (abs_mc_is_vert) (
+                            if (abs_mc_is_vrl) (cur_col_f * abs_mc_col_block) else -(cur_col_f * abs_mc_col_block)
+                        ) else (cur_col_f * abs_mc_col_stride);
+                        const ty: f32 = if (abs_mc_is_vert) (cur_col_f * abs_mc_col_stride) else -(cur_col_f * abs_mc_col_block);
+                        active_auto.append(canvas.allocator, DeferredPaintItem {
+                            node_id: child,
+                            z_index: child_z,
+                            clip: slice_clip,
+                            abs_clip: slice_abs_clip,
+                            scroll_dx: child_scroll_dx - tx,
+                            scroll_dy: child_scroll_dy - ty,
+                            abs_scroll_dx: child_abs_scroll_dx - tx,
+                            abs_scroll_dy: child_abs_scroll_dy - ty,
                             group_opacity: eff_op,
                             skip_inline_text: child_skip_inline,
                             skip_bg_node_id: skip_bg_node_id,

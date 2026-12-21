@@ -18077,6 +18077,69 @@ fn ipIsInlineFormatWrapTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "span");
 }
 
+fn ipIsAtAnchorEndAfterNbsp(ctx: *JSContext, node: JSValue, offset: i32, anchor: JSValue, alloc: std.mem.Allocator): bool {
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3) {
+        const data_v = getPropCStr(ctx, node, "data");
+        if (jsIsUndefined(data_v) || jsIsNull(data_v)) {
+            JS_FreeValue(ctx, data_v);
+            return false;
+        }
+        let data_s: []const u8 = "";
+        if (s := valueToSlice(ctx, data_v, alloc)) data_s = s;
+        JS_FreeValue(ctx, data_v);
+        defer if (data_s.len > 0) alloc.free(data_s);
+        const byte_off = utf16OffsetToUtf8Byte(data_s, offset);
+        if (byte_off != data_s.len || byte_off < 2) return false;
+        if (data_s[byte_off - 2] != 0xC2 || data_s[byte_off - 1] != 0xA0) return false;
+    } else if (nt == 1) {
+        const ccnt = delGetChildCount(ctx, node);
+        if (offset <= 0 || offset != ccnt) return false;
+        let prev = delGetChildAt(ctx, node, offset - 1);
+        let pg: usize = 0;
+        while (jsIsObj(prev) && getPropInt(ctx, prev, "nodeType", 0) == 1 && pg < 32) : (pg += 1) {
+            const lc = getPropCStr(ctx, prev, "lastChild");
+            JS_FreeValue(ctx, prev);
+            prev = lc;
+        }
+        if (!jsIsObj(prev) || getPropInt(ctx, prev, "nodeType", 0) != 3) {
+            JS_FreeValue(ctx, prev);
+            return false;
+        }
+        const data_v = getPropCStr(ctx, prev, "data");
+        JS_FreeValue(ctx, prev);
+        if (jsIsUndefined(data_v) || jsIsNull(data_v)) {
+            JS_FreeValue(ctx, data_v);
+            return false;
+        }
+        let data_s: []const u8 = "";
+        if (s := valueToSlice(ctx, data_v, alloc)) data_s = s;
+        JS_FreeValue(ctx, data_v);
+        defer if (data_s.len > 0) alloc.free(data_s);
+        if (data_s.len < 2) return false;
+        if (data_s[data_s.len - 2] != 0xC2 || data_s[data_s.len - 1] != 0xA0) return false;
+    } else {
+        return false;
+    }
+    let cur = JS_DupValue(ctx, node);
+    let g: usize = 0;
+    while (jsIsObj(cur) && !jsStrictEq(cur, anchor) && g < 32) : (g += 1) {
+        const ns = getPropCStr(ctx, cur, "nextSibling");
+        if (jsIsObj(ns)) {
+            JS_FreeValue(ctx, ns);
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        JS_FreeValue(ctx, ns);
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    const reached = jsIsObj(cur) && jsStrictEq(cur, anchor);
+    JS_FreeValue(ctx, cur);
+    return reached;
+}
+
 fn ipIsAnchorBrOnlyChain(ctx: *JSContext, root: JSValue, alloc: std.mem.Allocator): bool {
     let has_anchor = false;
     let cur = JS_DupValue(ctx, root);
@@ -18497,8 +18560,14 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
             const elem = rev_chain.items[ri];
             const etag = getNodeTagLower(ctx, elem, alloc);
             const is_fmt = ipIsInlineFormatWrapTag(etag);
+            const is_a = std.mem.eql(u8, etag, "a");
             if (etag.len > 0) alloc.free(etag);
-            if (!is_fmt) break;
+            if (!is_fmt) {
+                if (is_a && ipIsAtAnchorEndAfterNbsp(ctx, node, offset, elem, alloc)) {
+                    freeJSValueList(ctx, &ip_inline_chain);
+                }
+                break;
+            }
             ip_inline_chain.append(alloc, JS_DupValue(ctx, elem)) catch {};
         }
     }
