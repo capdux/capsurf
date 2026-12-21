@@ -2862,7 +2862,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      try { if (win.window !== win) win.window = win; } catch (_e) {}\n" ++
     "      try { if (win.self !== win) win.self = win; } catch (_e) {}\n" ++
     "      try { if (win.globalThis !== win) win.globalThis = win; } catch (_e) {}\n" ++
-    "      try { if (!win.parent) win.parent = root.window || root; } catch (_e) {}\n" ++
+    "      var _ownerDoc = null;\n" ++
+    "      try { _ownerDoc = frameEl && frameEl.ownerDocument; } catch (_eOd) {}\n" ++
+    "      var _ownerWin = null;\n" ++
+    "      try { if (_ownerDoc && _ownerDoc.defaultView) _ownerWin = _ownerDoc.defaultView; } catch (_eOw) {}\n" ++
+    "      if (!_ownerWin) {\n" ++
+    "        try { if (_ownerDoc && _ownerDoc._defaultView) _ownerWin = _ownerDoc._defaultView; } catch (_eOw2) {}\n" ++
+    "      }\n" ++
+    "      var _rootWin = root.window || root;\n" ++
+    "      var _parentWin = _ownerWin || _rootWin;\n" ++
+    "      try { if (!win.parent || (win.parent === _rootWin && _ownerWin && _ownerWin !== _rootWin)) win.parent = _parentWin; } catch (_e) {}\n" ++
     "      try { if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win; } catch (_e) {}\n" ++
     "      try { if (!win.frameElement) win.frameElement = frameEl; } catch (_e) {}\n" ++
     "      try { if (!win.frames) win.frames = win; } catch (_e) {}\n" ++
@@ -12325,10 +12334,23 @@ pub struct WptNativeRunner {
             "(function() {\n" ++
             "  if (typeof document !== 'undefined') {\n" ++
             "    if (typeof __capsurf_on_iframe_connected === 'function' && typeof document.querySelectorAll === 'function') {\n" ++
-            "      var _ifs = document.querySelectorAll('iframe, frame');\n" ++
-            "      for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
-            "        try { if (!_ifs[_ii]._navSeq && !_ifs[_ii]._contentWindow) __capsurf_on_iframe_connected(_ifs[_ii]); } catch (_e) {}\n" ++
-            "      }\n" ++
+            "      var _seenDocs = [];\n" ++
+            "      var _connectDocIframes = function(doc, depth) {\n" ++
+            "        if (!doc || depth > 8 || typeof doc.querySelectorAll !== 'function') return;\n" ++
+            "        for (var _si = 0; _si < _seenDocs.length; _si++) { if (_seenDocs[_si] === doc) return; }\n" ++
+            "        _seenDocs.push(doc);\n" ++
+            "        var _ifs = [];\n" ++
+            "        try { _ifs = doc.querySelectorAll('iframe, frame'); } catch (_eQ) { return; }\n" ++
+            "        for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
+            "          var _f = _ifs[_ii];\n" ++
+            "          if (!_f) continue;\n" ++
+            "          try { if (!_f._navSeq && !_f._contentWindow) __capsurf_on_iframe_connected(_f); } catch (_e) {}\n" ++
+            "          var _cdoc = null;\n" ++
+            "          try { _cdoc = _f._contentDocument || (_f._contentWindow && _f._contentWindow.document) || _f.contentDocument || (_f.contentWindow && _f.contentWindow.document) || null; } catch (_eCd) {}\n" ++
+            "          if (_cdoc && _cdoc !== doc) _connectDocIframes(_cdoc, depth + 1);\n" ++
+            "        }\n" ++
+            "      };\n" ++
+            "      _connectDocIframes(document, 0);\n" ++
             "    }\n" ++
             "    if (Array.isArray(globalThis.__capsurf_deferred_iframe_loads) && typeof __capsurf_fire_iframe_load === 'function') {\n" ++
             "      var _dfl = globalThis.__capsurf_deferred_iframe_loads.splice(0);\n" ++

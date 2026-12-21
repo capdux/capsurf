@@ -1390,6 +1390,15 @@ fn ioGetDocEffectiveOrigin(ctx: *JSContext, doc_obj: JSValue, buf: []u8): ([]con
                 if (!jsIsException(orig_v) && !jsIsNull(orig_v) && !jsIsUndefined(orig_v)) {
                     if (os := jsValToAllocString(ctx, orig_v)) {
                         const trimmed = std.mem.trim(u8, os, " \t\n\r");
+                        if (eqIgnoreCase(trimmed, "null")) {
+                            std.heap.c_allocator.free(os);
+                            JS_FreeValue(ctx, orig_v);
+                            JS_FreeValue(ctx, loc);
+                            JS_FreeValue(ctx, dv);
+                            JS_FreeValue(ctx, fe);
+                            JS_FreeValue(ctx, cur);
+                            return null;
+                        }
                         const ext = ioExtractOriginFromUrl(trimmed);
                         if (ext.len > 0 && ext.len <= buf.len) {
                             @memcpy(buf[0..ext.len], ext);
@@ -1458,7 +1467,7 @@ fn isSameOriginDocs(ctx: *JSContext, doc_a: JSValue, doc_b: JSValue): bool {
     if (orig_a == null) return false;
     const orig_b = ioGetDocEffectiveOrigin(ctx, doc_b, buf_b[0..]);
     if (orig_b == null) return false;
-    if (orig_a.?.len == 0 || orig_b.?.len == 0) return true;
+    if (orig_a.?.len == 0 || orig_b.?.len == 0) return false;
     return eqIgnoreCase(orig_a.?, orig_b.?);
 }
 
