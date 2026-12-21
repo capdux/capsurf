@@ -4485,7 +4485,8 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
                     }
                 }
                 if (ptag_rtl.len > 0) alloc.free(ptag_rtl);
-                if (is_rtl_div && isNodeEditable(ctx, gp) && isAllowedChildOfDiv(ctx, parent) && p_idx >= 0) {
+                const should_promote = is_rtl_div || !isBlockNodeForEditing(ctx, parent);
+                if (should_promote && isNodeEditable(ctx, gp) && isAllowedChildOfDiv(ctx, parent) && p_idx >= 0) {
                     dom_mutated = true;
                     JS_FreeValue(ctx, parent);
                     parent = gp;
