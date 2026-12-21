@@ -10582,6 +10582,7 @@ fn paintNodeCore(
             const accent = if (paint_style.has_accent_color) paint_style.accent_color else CssColor.rgb(0, 117, 255);
             const track_h: f32 = 4.0;
             const track_y = r.y + (r.height - track_h) * 0.5;
+            if (r.width <= 0.0 || r.height <= 0.0) return;
             const track_w = @max(r.width, 20.0);
             // Unfilled track
             canvas.fillRectClipped(r.x, track_y, track_w, track_h, CssColor.rgb(200, 200, 200), active_clip);

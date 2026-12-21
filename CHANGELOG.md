@@ -2124,3 +2124,7 @@
   - `taffy_driver.cp:16165`: added `anchor_y` fallback when `InlineSplitContinuation` has an empty/omitted leading inline fragment, closing `css/css-position/position-absolute-in-inline-003.html` (`8,000px -> 0px PASS`).
   - `UPSTREAM_BUG #56`: `editing/run/insertparagraph.html?2001-3000` (`997/1000`, all 3 fails are `subset-tests.js` shard-boundary artifacts).
   - Baseline: `total=11,801 | PASS=11,480 (97.28%) | FAIL=265 | UPSTREAM_BUG=56 | REAL_ACTIONABLE=196`.
+- **P2286** (`src/layout/taffy_driver.cp`, `src/render/painter.cp`):
+  - Closed `css/css-grid/alignment/grid-self-alignment-stretch-input-range.html` (`14,214px -> 0px PASS`, 308ms): added `is_grid_range` to `stretch_grid_w`/`stretch_grid_h`, skipped `min_size` injection for `is_grid_range`, set `style.size.height = Dimension.percent(1.0)` for `.ComputeSize` baseline probe accuracy (fixing exact 13px shift), and guarded `painter.cp:10585` against 0×0 range ghost track/thumb.
+  - Marked `UPSTREAM_BUG #57/#58`: `editing/run/insertunorderedlist.html?{1001-2000,2001-last}` (shard-boundary `execCommand` splits + red-line `qcv`).
+  - Baseline: `total=11,801 | PASS=11,481 (97.29%) | FAIL=262 | UPSTREAM_BUG=58 | REAL_ACTIONABLE=193`.

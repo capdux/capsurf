@@ -4375,16 +4375,19 @@ fn td_applyReplacedMeasurement(
         if (final_h < min_h) final_h = min_h;
         if (final_h > max_h) final_h = max_h;
 
+        const is_grid_range = parent_in_grid && !node.style.position.isOutOfFlow()
+            && td_eqlIgnoreCaseAscii(tag, "input")
+            && td_eqlIgnoreCaseAscii(input_type, "range");
         const is_grid_check_radio = parent_in_grid && !node.style.position.isOutOfFlow()
             && (td_eqlIgnoreCaseAscii(tag, "button")
                 || (td_eqlIgnoreCaseAscii(tag, "input")
                     && (td_eqlIgnoreCaseAscii(input_type, "checkbox") || td_eqlIgnoreCaseAscii(input_type, "radio"))));
-        const stretch_grid_w = is_grid_check_radio
+        const stretch_grid_w = (is_grid_check_radio || is_grid_range)
             && !style.margin.left.isAuto() && !style.margin.right.isAuto()
             && ((style.justify_self == .Stretch)
                 || (style.justify_self == .Auto
                     && (parent_justify_items_kind == .Normal || parent_justify_items_kind == .Auto || parent_justify_items_kind == .Stretch)));
-        const stretch_grid_h = is_grid_check_radio
+        const stretch_grid_h = (is_grid_check_radio || is_grid_range)
             && !style.margin.top.isAuto() && !style.margin.bottom.isAuto()
             && ((style.align_self == .Stretch)
                 || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)));
@@ -4413,7 +4416,7 @@ fn td_applyReplacedMeasurement(
 
         if (style.size.width.isAuto()) {
             if (stretch_grid_w) {
-                if (style.min_size.width.isAuto() && final_w > 0.0) {
+                if (!is_grid_range && style.min_size.width.isAuto() && final_w > 0.0) {
                     style.min_size.width = taffy.Dimension.length(final_w);
                 }
             } else {
@@ -4422,7 +4425,9 @@ fn td_applyReplacedMeasurement(
         }
         if (style.size.height.isAuto()) {
             if (stretch_grid_h) {
-                if (style.min_size.height.isAuto() && final_h > 0.0) {
+                if (is_grid_range) {
+                    style.size.height = taffy.Dimension.percent(1.0);
+                } else if (style.min_size.height.isAuto() && final_h > 0.0) {
                     style.min_size.height = taffy.Dimension.length(final_h);
                 }
             } else {
