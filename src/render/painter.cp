@@ -12492,6 +12492,7 @@ fn painterSubtreeIsPureLtrForRtlFix(
             if (!isSimpleLtrAsciiText(cn.text_content)) return false;
         } else if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
             const cst = &styles[@as(usize, ch)];
+            if (cn.hasTag("br")) return false;
             if (isBlockOrOutOfFlowForBidi(cn, cst)) return false;
             if (cst.unicode_bidi != UnicodeBidi.Normal || cst.is_dir_auto) return false;
             if (!painterSubtreeIsPureLtrForRtlFix(doc, styles, ch, depth + 1)) return false;
@@ -12568,6 +12569,10 @@ fn painterFixPureLtrRtlInlineRects(
                 }
                 vis_ids[vis_cnt] = ch;
                 vis_cnt += 1;
+                if (cr.height > fsz * 1.5) {
+                    valid = false;
+                    break;
+                }
                 if (cr.y < min_y) min_y = cr.y;
                 if (cr.y > max_y) max_y = cr.y;
             }

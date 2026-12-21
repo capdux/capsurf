@@ -3817,7 +3817,10 @@ fn isBlockNodeForEditing(ctx: *JSContext, node: JSValue): bool {
         if (s := valueToLowerSlice(ctx, disp, alloc)) {
             const trimmed = std.mem.trim(u8, s, " \t\r\n");
             if (trimmed.len > 0) {
-                const is_inline = std.mem.eql(u8, trimmed, "inline") || std.mem.eql(u8, trimmed, "none");
+                const is_inline = std.mem.eql(u8, trimmed, "inline") ||
+                    std.mem.eql(u8, trimmed, "inline-block") ||
+                    std.mem.eql(u8, trimmed, "inline-table") ||
+                    std.mem.eql(u8, trimmed, "none");
                 alloc.free(s);
                 JS_FreeValue(ctx, disp);
                 return !is_inline;
@@ -16143,6 +16146,17 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 lc = lp;
             }
             JS_FreeValue(ctx, lc);
+        } else if (jsIsObj(start_block) && !jsIsObj(end_block)) {
+            let lc = unsafe { JS_DupValue(ctx, start_block) };
+            let lguard: usize = 0;
+            while (jsIsObj(lc) && lguard < 32) : (lguard += 1) {
+                if (jsIsObj(host) && jsStrictEq(lc, host)) break;
+                * = delMergeAdjacentSameLists(ctx, lc, alloc);
+                const lp = getPropCStr(ctx, lc, "parentNode");
+                JS_FreeValue(ctx, lc);
+                lc = lp;
+            }
+            JS_FreeValue(ctx, lc);
         } else if (!jsIsObj(start_block) && jsIsObj(end_block) &&
             !delIsTableBoundaryElem(ctx, end_block, alloc) &&
             isNodeEditable(ctx, end_block) &&
@@ -16166,7 +16180,10 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                     ref_block = insert_parent;
                     insert_parent = up;
                 }
-                delUnwrapBlockBefore(ctx, range, insert_parent, ref_block, end_block, host, alloc);
+                const ref_idx = delGetIndexInParent(ctx, ref_block, insert_parent);
+                if (delHasInlineBeforeIdx(ctx, insert_parent, ref_idx, alloc)) {
+                    delUnwrapBlockBefore(ctx, range, insert_parent, ref_block, end_block, host, alloc);
+                }
                 JS_FreeValue(ctx, insert_parent);
                 JS_FreeValue(ctx, ref_block);
             }
@@ -16287,6 +16304,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                     } else {
                         setRangeEndpoints(ctx, range, prev_item, 0, prev_item, 0);
                     }
+                    * = delMergeAdjacentSameLists(ctx, prev_item, alloc);
                     return true;
                 }
 
