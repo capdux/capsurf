@@ -921,6 +921,7 @@ fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
         if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
             ug_in_root_lh = true;
             defer ug_in_root_lh = false;
+            r_lh = ugNormalLineHeightPxForEl(uctx, doc_el, r_fs);
             const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
             defer JS_FreeValue(uctx.ctx, r_map);
             ugSyncRootAnimMap(uctx, doc_el, r_map);
@@ -1035,6 +1036,71 @@ fn ugActiveElHasLoadedAhem(uctx: UgCtx, active_el: JSValue): bool {
         if (is_hit) return true;
     }
     return false;
+}
+
+fn ugNormalLineHeightPxForEl(uctx: UgCtx, active_el: JSValue, fs: f64): f64 {
+    if (!ugIsValidObj(active_el)) return ugNormalLineHeightPx(fs);
+    const tbl = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_loaded_webfont_metrics");
+    defer JS_FreeValue(uctx.ctx, tbl);
+    if (!ugIsValidObj(tbl)) return ugNormalLineHeightPx(fs);
+
+    const st = ugGetPropStr(uctx.ctx, active_el, "style");
+    defer JS_FreeValue(uctx.ctx, st);
+    let ff = ugGetStrProp(uctx, st, "fontFamily");
+    if (ff.len == 0) ff = ugGetComputedPropNative(uctx, active_el, "font-family");
+    if (ff.len == 0) {
+        const fsh = ugGetComputedPropNative(uctx, active_el, "font");
+        if (fsh.len > 0) ff = ugStripFontShorthandPrefix(fsh);
+    }
+    let pmap = jsNull();
+    defer JS_FreeValue(uctx.ctx, pmap);
+    if (ff.len == 0) {
+        pmap = ugCollectRawComputedMapReadonly(uctx, active_el, "");
+        ff = ugMapGetStr(uctx, pmap, "font-family");
+        if (ff.len == 0) {
+            const fsh2 = ugMapGetStr(uctx, pmap, "font");
+            if (fsh2.len > 0) ff = ugStripFontShorthandPrefix(fsh2);
+        }
+    }
+    if (ff.len == 0) return ugNormalLineHeightPx(fs);
+
+    let start: usize = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i <= ff.len) : (i += 1) {
+        let is_sep = (i == ff.len);
+        if (!is_sep) {
+            const c = ff[i];
+            if (in_q != 0) {
+                if (c == '\\' && i + 1 < ff.len) { i += 1; } else if (c == in_q) { in_q = 0; }
+                continue;
+            }
+            if (c == '"' || c == '\'') { in_q = c; continue; }
+            if (c == ',') is_sep = true;
+        }
+        if (!is_sep) continue;
+        let fam = ugTrim(ff[start..i]);
+        start = i + 1;
+        if (fam.len >= 2 && ((fam[0] == '"' && fam[fam.len - 1] == '"') || (fam[0] == '\'' && fam[fam.len - 1] == '\''))) {
+            fam = ugTrim(fam[1 .. fam.len - 1]);
+        }
+        if (fam.len == 0) continue;
+        const low = ugToLowerAlloc(uctx.alloc, fam);
+        let z = uctx.alloc.allocSentinel(u8, low.len, 0) catch continue;
+        unsafe { @memcpy(z[0..low.len], low); }
+        const entry = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z.ptr)) };
+        let hit_ratio: f64? = null;
+        if (ugIsValidObj(entry)) {
+            hit_ratio = ugGetF64Prop(uctx.ctx, entry, "normalLineHeightRatio");
+        }
+        JS_FreeValue(uctx.ctx, entry);
+        if (r := hit_ratio) {
+            if (!std.math.isNan(r) && !std.math.isInf(r) && r > 0.0) {
+                return fs * r;
+            }
+        }
+    }
+    return ugNormalLineHeightPx(fs);
 }
 
 fn ugResolveCqAxis(uctx: UgCtx, active_el: JSValue, need_block: bool, vp: UgViewport): f64 {
@@ -1154,7 +1220,7 @@ fn ugResolveUnitPx(uctx: UgCtx, num: f64, unit_raw: []const u8, ref_px_opt: f64?
         return num * cw;
     }
     if (std.mem.eql(u8, unit, "lh")) {
-        let ch = ugNormalLineHeightPx(fs);
+        let ch = ugNormalLineHeightPxForEl(uctx, active_el, fs);
         if (lh := lh_px_opt) {
             if (lh > 0.0) ch = lh;
         } else if (gh := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_h")) {
@@ -2311,7 +2377,7 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
         if (fs_v != 0.0 && !std.math.isNan(fs_v)) font_size = fs_v;
     }
 
-    let lh_px = ugNormalLineHeightPx(font_size);
+    let lh_px = ugNormalLineHeightPxForEl(uctx, element, font_size);
     const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
     if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
         let parsed_num = false;
@@ -2521,7 +2587,7 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
             else
                 vh;
 
-            let lh_px = ugNormalLineHeightPx(font_size);
+            let lh_px = ugNormalLineHeightPxForEl(uctx, element, font_size);
             const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
             if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
                 let parsed_num = false;
@@ -2677,7 +2743,7 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                 if (ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el)) {
                     return ugGetRootLineHeightPx(uctx);
                 }
-                let lh_px = ugNormalLineHeightPx(font_size);
+                let lh_px = ugNormalLineHeightPxForEl(uctx, element, font_size);
                 const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
                 if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
                     let parsed_num = false;

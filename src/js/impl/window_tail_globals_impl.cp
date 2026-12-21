@@ -201,6 +201,11 @@ import {
     wasmValidateBytes,
     wasmLoadModule,
     wasmRtClassicLoad,
+    wasmRtClassicUnload,
+    wasmRtInstanceNewWithArgs,
+    wasmRtInstanceDelete,
+    wasmRtTrapDelete,
+    wasmRtLookupMemory,
     wasmReadUleb32,
     wasmFindExportIndex,
     wasmFindExportFuncIndex,
@@ -6122,6 +6127,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         pending_ref_globals.deinit(alloc);
     }
     let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
+    let is_bytecode_rewritten: bool = false;
     let active_mod_handle = mod_data.handle;
     let active_mod_raw = mod_raw;
     let active_imp_count = imp_count;
@@ -6136,6 +6142,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
             alloc.free(rw_bytes);
             if (rewritten_mod.isValid()) {
+                is_bytecode_rewritten = true;
                 active_mod_handle = rewritten_mod;
                 active_mod_raw = rewritten_mod.raw;
                 active_uc = rewritten_mod.use_classic;
@@ -6204,7 +6211,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             unsafe { imp_data[ii_z] = null; }
         }
 
-        const bin_imports = if (!rewritten_mod.isValid() && mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode) else [];
+        const bin_imports = if (!is_bytecode_rewritten && mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode) else [];
         defer if (bin_imports.len > 0) alloc.free(bin_imports);
         const use_bin_order: bool = (bin_imports.len == @as(usize, @intCast(active_imp_count)));
 
@@ -6825,6 +6832,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             imp_added += 1;
                             continue;
                         }
+                    }
+                }
+                if (active_uc && !md.use_classic) {
+                    if (bm := wtgWasmCreateBackingMemoryClassic(cur_pages, md.max_pages, md.has_max)) {
+                        unsafe { imp_data[slot_idx] = bm.ext_ptr; }
+                        imp_added += 1;
+                        continue;
                     }
                 }
                 const c_mt_opt = wasmRtMemorytypeNew(&m_limits, active_uc);
@@ -7947,6 +7961,93 @@ fn wtgWasmCreateBackingMemory(pages: u32, max_pages: u32, has_max: bool): WasmBa
             wasm_instance_delete(inst_ptr);
             wasm_runtime_unload(mod_ptr);
         }
+        return null;
+    }
+    return WasmBackingMem{
+        mod_ptr: mod_ptr,
+        inst_ptr: inst_ptr,
+        ext_ptr: ext_opt.?,
+        wamr_mem: wm_opt.?,
+    };
+}
+
+fn wtgWasmCreateBackingMemoryClassic(pages: u32, max_pages: u32, has_max: bool): WasmBackingMem? {
+    if (pages > 4096) return null;
+    if (has_max && max_pages > WASM_MAX_PAGES) return null;
+    const store = wasmRtClassicStore() ?? return null;
+
+    let payload: [24]u8 = @splat(0);
+    let plen: usize = 0;
+    payload[plen] = 0x01; // count = 1
+    plen += 1;
+    payload[plen] = if (has_max) 0x01 else 0x00;
+    plen += 1;
+    wtgWasmWriteUleb32(payload[0..24], &plen, pages);
+    if (has_max) {
+        wtgWasmWriteUleb32(payload[0..24], &plen, max_pages);
+    }
+
+    let wasm_buf: [64]u8 = @splat(0);
+    let pos: usize = 0;
+    wasm_buf[0] = 0x00; wasm_buf[1] = 0x61; wasm_buf[2] = 0x73; wasm_buf[3] = 0x6D;
+    wasm_buf[4] = 0x01; wasm_buf[5] = 0x00; wasm_buf[6] = 0x00; wasm_buf[7] = 0x00;
+    pos = 8;
+    wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = @as(u8, @intCast(plen)); pos += 1;
+    let pi: usize = 0;
+    while (pi < plen) : (pi += 1) {
+        wasm_buf[pos] = payload[pi];
+        pos += 1;
+    }
+    wasm_buf[pos] = 0x07; pos += 1;
+    wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x6D; pos += 1; // 'm'
+    wasm_buf[pos] = 0x02; pos += 1; // memory
+    wasm_buf[pos] = 0x00; pos += 1; // index 0
+
+    let err_buf: [128]u8 = @splat(0);
+    const mod_opt = wasmRtClassicLoad(unsafe { @ptrCast(&wasm_buf[0]) }, @as(u32, @intCast(pos)), unsafe { @ptrCast(&err_buf[0]) }, 128);
+    if (mod_opt == null) return null;
+    const mod_ptr = mod_opt.?;
+
+    let mod_slot: (*WASMModuleCommon)? = mod_opt;
+    let empty_imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    let trap_opt: (*WasmTrapT)? = null;
+    const inst_opt = wasmRtInstanceNewWithArgs(store, &mod_slot, &empty_imports, &trap_opt, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, true);
+    if (t := trap_opt) {
+        wasmRtTrapDelete(t, true);
+    }
+    if (inst_opt == null) {
+        wasmRtClassicUnload(mod_ptr);
+        return null;
+    }
+    const inst_ptr = inst_opt.?;
+    if (inst_ptr.inst_comm_rt == null) {
+        wasmRtInstanceDelete(inst_ptr, true);
+        wasmRtClassicUnload(mod_ptr);
+        return null;
+    }
+    const wm_opt = wasmRtLookupMemory(inst_ptr.inst_comm_rt.?, "m", true);
+    if (wm_opt == null) {
+        wasmRtInstanceDelete(inst_ptr, true);
+        wasmRtClassicUnload(mod_ptr);
+        return null;
+    }
+    let exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    wasmRtInstanceExports(inst_ptr, &exports, true);
+    let ext_opt: (*WasmExternT)? = null;
+    if (exports.num_elems >= 1 && exports.data != null) {
+        const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(exports.data.?)) };
+        if (first := unsafe { exp_data[0] }) {
+            ext_opt = wasmRtExternCopy(first, true);
+        }
+    }
+    wasmRtExternVecDelete(&exports, true);
+    if (ext_opt == null) {
+        wasmRtInstanceDelete(inst_ptr, true);
+        wasmRtClassicUnload(mod_ptr);
         return null;
     }
     return WasmBackingMem{

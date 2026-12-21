@@ -1309,7 +1309,7 @@ fn wasmRtDeinstantiate(inst: *WASMModuleInstanceCommon, use_classic: bool) {
     }
 }
 
-fn wasmRtInstanceNewWithArgs(
+pub fn wasmRtInstanceNewWithArgs(
     store: *WasmStoreT,
     module: *const (*WASMModuleCommon)?,
     imports: *const WasmExternVecT,
@@ -1328,7 +1328,7 @@ fn wasmRtInstanceNewWithArgs(
     return unsafe { wasm_instance_new_with_args(store, module, imports, trap, stack_size, heap_size) };
 }
 
-fn wasmRtInstanceDelete(ci: *WasmInstanceT, use_classic: bool) {
+pub fn wasmRtInstanceDelete(ci: *WasmInstanceT, use_classic: bool) {
     if (use_classic) {
         if (f := g_classic_vt.instance_delete) f(ci);
     } else {
@@ -1352,7 +1352,7 @@ fn wasmRtByteVecDelete(vec: *WasmByteVecT, use_classic: bool) {
     }
 }
 
-fn wasmRtTrapDelete(trap: *WasmTrapT, use_classic: bool) {
+pub fn wasmRtTrapDelete(trap: *WasmTrapT, use_classic: bool) {
     if (use_classic) {
         if (f := g_classic_vt.trap_delete) f(trap);
     } else {
@@ -1368,7 +1368,7 @@ fn wasmRtLookupFunction(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, us
     return unsafe { wasm_runtime_lookup_function(inst, name) };
 }
 
-fn wasmRtLookupMemory(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, use_classic: bool): (*WASMMemoryInstance)? {
+pub fn wasmRtLookupMemory(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, use_classic: bool): (*WASMMemoryInstance)? {
     if (use_classic) {
         if (f := g_classic_vt.runtime_lookup_memory) {
             const res = f(inst, name);
