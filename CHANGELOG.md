@@ -2152,3 +2152,4 @@
 - **P2324**: Added sibling vertical margin collapsing and column-break truncation in `td_layoutMulticolBoxes` (`grid-item-mixed-baseline-004.html` `2,014px -> 1,323px`, `-34%`, `5/5` regressions green).
 - **P2325**: Fixed `dom/nodes/Element-firstElementChild-entity-xhtml.xhtml` (`PASS`); boosted `urlpattern{,.https}.any.html` from 160/370 to 182/370; added `Element.prototype.pseudo`.
 - **P2327**: Fixed `dom/events/click-on-absolute-pseudo.html` (1/1, `7/7` regressions green); boosted `wasm/core/imports.wast.js.html` from 534/652 to 649/652 (+115 subtests).
+- **P2328**: Fixed `wasm/core/imports.wast.js.html` (652/652, milestone `PASS = 11,550`, `FAIL = 193`); boosted `wasm/core/exceptions/tag.wast.js.html` to 25/26.

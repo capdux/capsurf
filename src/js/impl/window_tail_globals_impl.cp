@@ -7567,8 +7567,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 unsafe { * = JS_DefinePropertyValueStr(ctx, g_obj, "valueOf", valof_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                 let egi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
                 if (wasmRtGetExportGlobalInst(inst_raw.?, unsafe { @as([*:0]const u8, @ptrCast(exp_t.name)) }, &egi, inst_uc)) {
+                    let exp_gk: u8 = egi.kind;
+                    if (exp_gk == 0 && mod_data.handle.orig_bytecode.len > 0) {
+                        if (gidx_k := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 3)) {
+                            exp_gk = wtgWasmResolveGlobalKindFromBytecode(mod_data.handle.orig_bytecode, gidx_k, exp_gk);
+                        }
+                    }
                     unsafe {
-                        * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_kind", jsInt(@as(i32, egi.kind)), 0);
+                        * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_kind", jsInt(@as(i32, exp_gk)), 0);
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_mut", jsBool(egi.is_mutable), 0);
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_inst", JS_DupValue(ctx, inst_obj), 0);
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_name", JS_DupValue(ctx, name_js), 0);
@@ -7657,10 +7663,288 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 * = JS_DefinePropertyValue(ctx, exports, exp_atom, t_obj, JS_PROP_ENUMERABLE);
             }
         }
+        // Export WebAssembly.Tag objects (kind == 4) omitted by WAMR wasm_module_exports.
+        for (be of bin_exports) {
+            if (be.kind != 4) continue;
+            if (params := wtgWasmResolveTagParamsFromBytecode(alloc, mod_data.handle.orig_bytecode, be.index)) {
+                const tag_d_opt = alloc.create(WasmTagObjData) catch null;
+                if (td := tag_d_opt) {
+                    td.* = WasmTagObjData{ params: params };
+                    wtgEnsureWasmTagClass(ctx);
+                    const tag_obj = JS_NewObjectClass(ctx, g_wasm_tag_class_id);
+                    if (!jsIsException(tag_obj)) {
+                        * = JS_SetOpaque(tag_obj, td);
+                        const tag_atom = unsafe { JS_NewAtomLen(ctx, be.name.ptr, be.name.len) };
+                        * = JS_DefinePropertyValue(ctx, exports, tag_atom, tag_obj, JS_PROP_ENUMERABLE);
+                        JS_FreeAtom(ctx, tag_atom);
+                    } else {
+                        if (params.len > 0) alloc.free(params);
+                        alloc.destroy(td);
+                    }
+                } else {
+                    if (params.len > 0) alloc.free(params);
+                }
+            }
+        }
     }
     unsafe { * = JS_PreventExtensions(ctx, exports); }
     inst_data.exports_obj = exports;
     return inst_obj;
+}
+
+fn wtgWasmSkipUleb(bytes: []const u8, pos: usize): usize {
+    let p = pos;
+    while (p < bytes.len && (bytes[p] & 0x80) != 0) : (p += 1) {}
+    if (p < bytes.len) p += 1;
+    return p;
+}
+
+fn wtgWasmReadUleb(bytes: []const u8, pos: usize, out_val: *u32): usize {
+    let p = pos;
+    let v: u32 = 0;
+    let sh: u5 = 0;
+    while (p < bytes.len) {
+        const b = bytes[p];
+        p += 1;
+        v |= (@as(u32, b & 0x7f) << sh);
+        if ((b & 0x80) == 0) break;
+        if (sh < 28) sh += 7 else break;
+    }
+    out_val.* = v;
+    return p;
+}
+
+fn wtgWasmReadSleb(bytes: []const u8, pos: usize, out_val: *i64): usize {
+    let p = pos;
+    let v: i64 = 0;
+    let sh: u6 = 0;
+    let b: u8 = 0;
+    while (p < bytes.len) {
+        b = bytes[p];
+        p += 1;
+        v |= (@as(i64, b & 0x7f) << sh);
+        sh += 7;
+        if ((b & 0x80) == 0) break;
+        if (sh >= 63) break;
+    }
+    if (sh < 64 && (b & 0x40) != 0) {
+        v |= (@as(i64, -1) << sh);
+    }
+    out_val.* = v;
+    return p;
+}
+
+fn wtgWasmResolveGlobalKindFromBytecode(bytes: []const u8, target_gidx: u32, fallback_kind: u8): u8 {
+    if (bytes.len < 8) return fallback_kind;
+    let is_bytes: []const u8 = [];
+    let gs_bytes: []const u8 = [];
+    let sp: usize = 8;
+    while (sp < bytes.len) {
+        const sid = bytes[sp];
+        sp += 1;
+        let slen: u32 = 0;
+        sp = wtgWasmReadUleb(bytes, sp, &slen);
+        if (sp + @as(usize, slen) > bytes.len) break;
+        if (sid == 2) is_bytes = bytes[sp .. sp + @as(usize, slen)];
+        if (sid == 6) gs_bytes = bytes[sp .. sp + @as(usize, slen)];
+        sp += @as(usize, slen);
+    }
+    let cur_gidx: u32 = 0;
+    if (is_bytes.len > 0) {
+        let ip: usize = 0;
+        let ic: u32 = 0;
+        ip = wtgWasmReadUleb(is_bytes, ip, &ic);
+        let ii: u32 = 0;
+        while (ii < ic && ip < is_bytes.len) : (ii += 1) {
+            let mlen: u32 = 0; ip = wtgWasmReadUleb(is_bytes, ip, &mlen); ip += @as(usize, mlen);
+            let nlen: u32 = 0; ip = wtgWasmReadUleb(is_bytes, ip, &nlen); ip += @as(usize, nlen);
+            if (ip >= is_bytes.len) break;
+            const kind = is_bytes[ip]; ip += 1;
+            if (kind == 0) {
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 1) {
+                if (ip < is_bytes.len) ip += 1;
+                let lf: u8 = 0;
+                if (ip < is_bytes.len) { lf = is_bytes[ip]; ip += 1; }
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+                if ((lf & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 2) {
+                let mf: u8 = 0;
+                if (ip < is_bytes.len) { mf = is_bytes[ip]; ip += 1; }
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+                if ((mf & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 3) {
+                if (ip >= is_bytes.len) break;
+                const vt = is_bytes[ip]; ip += 1;
+                let ht: i64 = 0;
+                if (vt == 0x63 || vt == 0x64) ip = wtgWasmReadSleb(is_bytes, ip, &ht);
+                if (ip < is_bytes.len) ip += 1;
+                if (cur_gidx == target_gidx) {
+                    if (vt == 0x63 || vt == 0x64) {
+                        if (ht == -17) return WASM_VALKIND_EXTERNREF;
+                        if (ht == -16 || ht >= 0) return WASM_VALKIND_FUNCREF;
+                        return WASM_VALKIND_ANYREF;
+                    }
+                    return fallback_kind;
+                }
+                cur_gidx += 1;
+            } else if (kind == 4) {
+                if (ip < is_bytes.len) ip += 1;
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+            }
+        }
+    }
+    if (gs_bytes.len > 0) {
+        let gp: usize = 0;
+        let gc: u32 = 0;
+        gp = wtgWasmReadUleb(gs_bytes, gp, &gc);
+        let gi: u32 = 0;
+        while (gi < gc && gp < gs_bytes.len) : (gi += 1) {
+            const vt = gs_bytes[gp]; gp += 1;
+            let ht: i64 = 0;
+            if (vt == 0x63 || vt == 0x64) gp = wtgWasmReadSleb(gs_bytes, gp, &ht);
+            if (gp < gs_bytes.len) gp += 1; // mutability
+            if (cur_gidx == target_gidx) {
+                if (vt == 0x63 || vt == 0x64) {
+                    if (ht == -17) return WASM_VALKIND_EXTERNREF;
+                    if (ht == -16 || ht >= 0) return WASM_VALKIND_FUNCREF;
+                    return WASM_VALKIND_ANYREF;
+                }
+                return fallback_kind;
+            }
+            cur_gidx += 1;
+            // Skip constant init expr until 0x0b (end)
+            while (gp < gs_bytes.len) {
+                const op = gs_bytes[gp]; gp += 1;
+                if (op == 0x0b) break;
+                if (op == 0x41 || op == 0x42 || op == 0x23 || op == 0xd2 || op == 0xd0) {
+                    gp = wtgWasmSkipUleb(gs_bytes, gp);
+                } else if (op == 0x43) {
+                    if (gp + 4 <= gs_bytes.len) gp += 4;
+                } else if (op == 0x44) {
+                    if (gp + 8 <= gs_bytes.len) gp += 8;
+                }
+            }
+        }
+    }
+    return fallback_kind;
+}
+
+fn wtgWasmResolveTagParamsFromBytecode(alloc: std.mem.Allocator, bytes: []const u8, target_tag_idx: u32): ([]u8)? {
+    if (bytes.len < 8) return null;
+    let ts_bytes: []const u8 = [];
+    let is_bytes: []const u8 = [];
+    let tag_bytes: []const u8 = [];
+    let sp: usize = 8;
+    while (sp < bytes.len) {
+        const sid = bytes[sp];
+        sp += 1;
+        let slen: u32 = 0;
+        sp = wtgWasmReadUleb(bytes, sp, &slen);
+        if (sp + @as(usize, slen) > bytes.len) break;
+        if (sid == 1) ts_bytes = bytes[sp .. sp + @as(usize, slen)];
+        if (sid == 2) is_bytes = bytes[sp .. sp + @as(usize, slen)];
+        if (sid == 13) tag_bytes = bytes[sp .. sp + @as(usize, slen)];
+        sp += @as(usize, slen);
+    }
+    let found_type: bool = false;
+    let tidx: u32 = 0;
+    let cur_tidx: u32 = 0;
+    if (is_bytes.len > 0) {
+        let ip: usize = 0;
+        let ic: u32 = 0;
+        ip = wtgWasmReadUleb(is_bytes, ip, &ic);
+        let ii: u32 = 0;
+        while (ii < ic && ip < is_bytes.len) : (ii += 1) {
+            let mlen: u32 = 0; ip = wtgWasmReadUleb(is_bytes, ip, &mlen); ip += @as(usize, mlen);
+            let nlen: u32 = 0; ip = wtgWasmReadUleb(is_bytes, ip, &nlen); ip += @as(usize, nlen);
+            if (ip >= is_bytes.len) break;
+            const kind = is_bytes[ip]; ip += 1;
+            if (kind == 0) {
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 1) {
+                if (ip < is_bytes.len) ip += 1;
+                let lf: u8 = 0;
+                if (ip < is_bytes.len) { lf = is_bytes[ip]; ip += 1; }
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+                if ((lf & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 2) {
+                let mf: u8 = 0;
+                if (ip < is_bytes.len) { mf = is_bytes[ip]; ip += 1; }
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+                if ((mf & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 3) {
+                if (ip < is_bytes.len) {
+                    const gvt = is_bytes[ip]; ip += 1;
+                    if (gvt == 0x63 || gvt == 0x64) ip = wtgWasmSkipUleb(is_bytes, ip);
+                }
+                if (ip < is_bytes.len) ip += 1;
+            } else if (kind == 4) {
+                if (ip < is_bytes.len) ip += 1;
+                let t_ref: u32 = 0;
+                ip = wtgWasmReadUleb(is_bytes, ip, &t_ref);
+                if (cur_tidx == target_tag_idx) {
+                    tidx = t_ref;
+                    found_type = true;
+                    break;
+                }
+                cur_tidx += 1;
+            }
+        }
+    }
+    if (!found_type && tag_bytes.len > 0) {
+        let tp: usize = 0;
+        let tc: u32 = 0;
+        tp = wtgWasmReadUleb(tag_bytes, tp, &tc);
+        let ti: u32 = 0;
+        while (ti < tc && tp < tag_bytes.len) : (ti += 1) {
+            if (tp < tag_bytes.len) tp += 1; // attribute byte
+            let t_ref: u32 = 0;
+            tp = wtgWasmReadUleb(tag_bytes, tp, &t_ref);
+            if (cur_tidx == target_tag_idx) {
+                tidx = t_ref;
+                found_type = true;
+                break;
+            }
+            cur_tidx += 1;
+        }
+    }
+    if (!found_type || ts_bytes.len == 0) return null;
+    let rp: usize = 0;
+    let rc: u32 = 0;
+    rp = wtgWasmReadUleb(ts_bytes, rp, &rc);
+    let ri: u32 = 0;
+    while (ri < rc && rp < ts_bytes.len) : (ri += 1) {
+        const form = ts_bytes[rp]; rp += 1;
+        if (form != 0x60) return null;
+        let pcnt: u32 = 0;
+        rp = wtgWasmReadUleb(ts_bytes, rp, &pcnt);
+        if (rp + @as(usize, pcnt) > ts_bytes.len) return null;
+        const pslice = ts_bytes[rp .. rp + @as(usize, pcnt)];
+        rp += @as(usize, pcnt);
+        let rcnt: u32 = 0;
+        rp = wtgWasmReadUleb(ts_bytes, rp, &rcnt);
+        if (rp + @as(usize, rcnt) > ts_bytes.len) return null;
+        rp += @as(usize, rcnt);
+        if (ri == tidx) {
+            if (pslice.len == 0) return [];
+            let out = alloc.alloc(u8, pslice.len) catch return null;
+            let pi: usize = 0;
+            while (pi < pslice.len) : (pi += 1) {
+                const pb = pslice[pi];
+                out[pi] = if (pb == 0x7f) WASM_VALKIND_I32
+                    else if (pb == 0x7e) WASM_VALKIND_I64
+                    else if (pb == 0x7d) WASM_VALKIND_F32
+                    else if (pb == 0x7c) WASM_VALKIND_F64
+                    else if (pb == 0x7b) WASM_GLOBAL_KIND_V128
+                    else if (pb == 0x70) WASM_GLOBAL_KIND_FUNCREF
+                    else if (pb == 0x6f) WASM_GLOBAL_KIND_EXTERNREF
+                    else 255;
+            }
+            return out;
+        }
+    }
+    return null;
 }
 
 @c fn wtgWasmValidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
