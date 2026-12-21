@@ -277,6 +277,7 @@ pub @c {
 
     fn wasm_externref_obj_new(exec_env: *WASMExecEnv, host_obj: *!?): *!?;
     fn wasm_externref_obj_get_value(externref_obj: *!?): *!?;
+    fn wasm_externref_obj_to_internal_obj(externref_obj: *!?): *!?;
     fn wasm_obj_is_externref_obj(obj: *!?): bool;
     fn wasm_anyref_obj_new(exec_env: *WASMExecEnv, host_obj: *!?): *!?;
     fn wasm_anyref_obj_get_value(anyref_obj: *!?): *!?;
@@ -546,6 +547,7 @@ struct ClassicWasmVTable {
     trap_delete: CFnTrapDeleteOpt = null;
     externref_obj_new: CFnExternrefObjNewOpt = null;
     externref_obj_get_value: CFnExternrefObjGetValueOpt = null;
+    externref_obj_to_internal_obj: CFnExternrefObjGetValueOpt = null;
     obj_is_externref_obj: CFnObjPredOpt = null;
     anyref_obj_new: CFnExternrefObjNewOpt = null;
     anyref_obj_get_value: CFnExternrefObjGetValueOpt = null;
@@ -705,6 +707,7 @@ fn classicLoadVTable(): bool {
     if (p := s_trap_del) g_classic_vt.trap_delete = unsafe { @as(CFnTrapDelete, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_externref_obj_new")) g_classic_vt.externref_obj_new = unsafe { @as(CFnExternrefObjNew, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_externref_obj_get_value")) g_classic_vt.externref_obj_get_value = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_externref_obj_to_internal_obj")) g_classic_vt.externref_obj_to_internal_obj = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_externref_obj")) g_classic_vt.obj_is_externref_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_anyref_obj_new")) g_classic_vt.anyref_obj_new = unsafe { @as(CFnExternrefObjNew, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_anyref_obj_get_value")) g_classic_vt.anyref_obj_get_value = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
@@ -1263,6 +1266,14 @@ pub fn wasmRtExternrefObjGetValue(externref_obj: *!?, use_classic: bool): *!? {
         return null;
     }
     return unsafe { wasm_externref_obj_get_value(externref_obj) };
+}
+
+pub fn wasmRtExternrefObjToInternalObj(externref_obj: *!?, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.externref_obj_to_internal_obj) return f(externref_obj);
+        return null;
+    }
+    return unsafe { wasm_externref_obj_to_internal_obj(externref_obj) };
 }
 
 pub fn wasmRtObjIsExternrefObj(obj: *!?, use_classic: bool): bool {

@@ -781,4 +781,12 @@
     - **逐文件批跑必先 `rm -f` 输出 jsonl**：循环跑单文件时若未提前清理 `/dev/shm/wpt_one.jsonl`，失败/崩掉的用例会复用上一次成功输出造成虚假 `PASS`；脚本必须每次先 `os.remove(out_jsonl)` 并检查退出码。
     - **`RC=134`/段错误 1 轮 `gdb` 抓栈直击根因**：对 `table_get64.wast.js.html` (`RC=134`) 直接 `gdb` 栈回溯 1 次即锁定 `gc_alloc_wo (rdi=NULL at 0x180)` <- `wasm_externref_obj_new` <- `wtgJsToWasmVal`，严禁无栈猜修。
     - **双轨 `NoBuild` 诊断/修改与单次合批 `fast_build.sh` 解耦**：旧快照仍被只读诊断子智能体引用时，另一路直接以 `NoBuild` 模式并行改源码 + 过 `cpc fix` + `cpc brief` 门禁，等双路收齐后统一 **1 次** `fast_build.sh` 合批验收，最大化吞吐并消除重复编译。
+  - **2026-12-21 第 39 轮 3h 审计固化（`P2306–P2361`：`11,578/11,801 = 98.11%` | `FAIL = 165` | `UPSTREAM_BUG = 58` | 67 个 `100.0%` 满分目录，单周期 `+47 PASS` / `-47 FAIL` / `+4` 满分目录 `#64..#67`！）**：
+    - **双引擎 Fast/Classic 同源导出/导入对称对齐**：任何跨模块共享资源（`Memory`、`Table`）必须同时覆盖 ① 导出方优先切 Classic（非 SIMD）；② 导入方预检到 Classic 资源时重载至 Classic；③ `WasmTableObjData`/`WasmMemoryData` 全字段记录 `use_classic`、`is_i64` 与真实二进制 limits；④ `wasm_rt.cp` 全量通过 `ClassicWasmVTable` 分派 `externref`/`anyref`/`i31`/`obj_is_*` 消除 ABI 混调。
+    - **单点 WAMR 2.4.3 根因爆破杠杆率极高**：对 `WASMFuncObject.owner_module_inst` + `mark_module_has_exported_elem_ref`（一刀连斩 `multi-memory/linking0`、`linking3`、`wasm/core/linking`）、`bh_leb128.c` + `read_leb_uint64`（一刀三杀封板 `/wasm/core/memory64/`）、`WASM_OP_ARRAY_NEW_ELEM`/`INIT_DATA`/`INIT_ELEM`（三杀）以及 `relaxed-simd` 6 条 1 字节槽位重映射（封板 `/wasm/core/relaxed-simd/`），**改 C + 重编双库仅 ~5s，纯链接 `fast_build.sh` 仅 ~45s**，单轮 ROI 远超零散修边角。
+    - **`gdb` + 单次临时 `fprintf` 秒杀 tcache/UAF**：遇到 `rsi = 0xXXXX`（`rax >> 12` 典型 glibc tcache safe-linking 指针）直接 `x/4i $rip` + 1 行临时 `fprintf` 跑动态 `libiwasm.so`（免重编主程序！），10 秒锁定真实释放源（`wasm_unload` / `aux_bytes`）。
+    - **上游 `cp_agy` 回归零阻塞异步工单流水线**：遇到 `/data/dev/cp/lib/` 报错严禁修改上游源码，立即投递最小 repro 工单并同步切换 `NoBuild` 子智能体继续攒 `.cp` 修复；两张工单均在 < 2 分钟内结单恢复并完成 `ack` 闭环。
+    - **放宽超时重跑防漏网大用例**：`20s` 批跑脚本曾误掩盖 `quirks/table-cell-width-calculation.html` (`15/15 PASS`, `108s`) 与 `dom/ranges/Range-mutations-dataChange.html` (`2,808/2,808 PASS`, `395s`)；定期对历史 `TIMEOUT` 用例以 `timeout 180+` 单跑回收真实 `PASS`。
+    - **验证回退必当轮 `git checkout`**：如 `Batch2349b` `taffy_driver.cp` 使 `inline-block-list` 从 `10,211 -> 13,441px` 反弹，立刻回退保证主干零退化。
+
 

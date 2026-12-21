@@ -289,6 +289,7 @@ import {
     wasm_i31_obj_get_value,
     wasmRtExternrefObjNew,
     wasmRtExternrefObjGetValue,
+    wasmRtExternrefObjToInternalObj,
     wasmRtObjIsExternrefObj,
     wasmRtAnyrefObjNew,
     wasmRtAnyrefObjGetValue,
@@ -4749,9 +4750,31 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
             return jsInt(@as(i32, @bitCast(i31_u)));
         }
         if (unsafe { wasmRtObjIsExternrefObj(gc_ptr, use_classic) }) {
-            const host_p = unsafe { wasmRtExternrefObjGetValue(gc_ptr, use_classic) };
-            if (hp := host_p) {
-                return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
+            const inner_opt = unsafe { wasmRtExternrefObjToInternalObj(gc_ptr, use_classic) };
+            if (inner_p := inner_opt) {
+                if (unsafe { wasmRtObjIsAnyrefObj(inner_p, use_classic) }) {
+                    const host_p = unsafe { wasmRtAnyrefObjGetValue(inner_p, use_classic) };
+                    if (hp := host_p) {
+                        return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
+                    }
+                    return jsNull();
+                }
+                const inner_u = unsafe { @intFromPtr(inner_p) };
+                if (unsafe { wasmRtObjIsI31Obj(inner_p, use_classic) }) {
+                    const i31_u = unsafe { wasmRtI31ObjGetValue(inner_u, true, use_classic) };
+                    return jsInt(@as(i32, @bitCast(i31_u)));
+                }
+                if (unsafe { wasmRtObjIsArrayObj(inner_p, use_classic) } || unsafe { wasmRtObjIsStructObj(inner_p, use_classic) }) {
+                    const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, inner_u)));
+                    return wtgWasmMakeGcObject(ctx, ptr_i64);
+                }
+                if (unsafe { wasmRtObjIsFuncObj(inner_p, use_classic) }) {
+                    const fn_val = JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
+                    const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, inner_u)));
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, fn_val, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
+                    return fn_val;
+                }
+                return jsNull();
             }
             return jsNull();
         }
