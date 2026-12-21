@@ -16012,6 +16012,52 @@ fn itCountCollapsedSpaces(s: []const u8, has_nbsp: *bool): usize {
     return cnt;
 }
 
+fn itIsAllAsciiSpaces(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] != ' ') return false;
+    }
+    return true;
+}
+
+fn itHasTrailingSpaceOrNbsp(buf: []const u8, pos: usize): bool {
+    if (pos > 0 && buf[pos - 1] == ' ') return true;
+    if (pos >= 2 && buf[pos - 2] == 0xC2 && buf[pos - 1] == 0xA0) return true;
+    return false;
+}
+
+fn itHasLeadingSpaceOrNbsp(buf: []const u8, pos: usize): bool {
+    if (pos < buf.len && buf[pos] == ' ') return true;
+    if (pos + 1 < buf.len && buf[pos] == 0xC2 && buf[pos + 1] == 0xA0) return true;
+    return false;
+}
+
+fn nodeHasOwnContentEditableTrue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const get_attr = getPropCStr(ctx, node, "getAttribute");
+    if (!JS_IsFunction(ctx, get_attr)) {
+        JS_FreeValue(ctx, get_attr);
+        return false;
+    }
+    const ce_key = jsNewString(ctx, "contenteditable");
+    let args: [1]JSValue = [ce_key];
+    const ce_val = unsafe { JS_Call(ctx, get_attr, node, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, ce_key);
+    JS_FreeValue(ctx, get_attr);
+    if (jsIsException(ce_val)) {
+        * = JS_GetException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, ce_val);
+    if (jsIsNull(ce_val) || jsIsUndefined(ce_val)) return false;
+    if (s := valueToLowerSlice(ctx, ce_val, alloc)) {
+        defer alloc.free(s);
+        return !std.mem.eql(u8, s, "false");
+    }
+    return true;
+}
+
 fn itCanonicalizeInsertedSpace(
     ctx: *JSContext,
     tn: JSValue,
@@ -16061,7 +16107,8 @@ fn itCanonicalizeInsertedSpace(
         if (!before_has_nbsp) before_cnt = 0;
     }
 
-    const ins_cnt: usize = 1;
+    let ins_has_nbsp = false;
+    const ins_cnt = itCountCollapsedSpaces(full_buf[ins_byte_start..ins_byte_end], &ins_has_nbsp);
     const total_n = before_cnt + ins_cnt + after_cnt;
 
     let out = std.ArrayListUnmanaged(u8).empty;
@@ -17132,7 +17179,7 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         }
         if (is_empty_item) {
             const cp_host_chk = getPropCStr(ctx, container, "parentNode");
-            const parent_is_host = !jsIsObj(cp_host_chk) || jsStrictEq(cp_host_chk, host) || !isNodeEditable(ctx, cp_host_chk);
+            const parent_is_host = !jsIsObj(cp_host_chk) || jsStrictEq(cp_host_chk, host) || !isNodeEditable(ctx, cp_host_chk) || nodeHasOwnContentEditableTrue(ctx, cp_host_chk, alloc);
             JS_FreeValue(ctx, cp_host_chk);
             if (parent_is_host) {
                 if (delGetChildCount(ctx, container) == 0) {
@@ -17391,9 +17438,12 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     const so0 = getPropInt(ctx, range, "startOffset", 0);
     const eo0 = getPropInt(ctx, range, "endOffset", 0);
     const non_collapsed = !jsStrictEq(sc0, ec0) || so0 != eo0;
-    JS_FreeValue(ctx, sc0);
-    JS_FreeValue(ctx, ec0);
     if (non_collapsed) {
+        const pt_host0 = getEditingHost(ctx, sc0);
+        const pt_sb = delFindEnclosingBlock(ctx, sc0, pt_host0);
+        const pt_eb = delFindEnclosingBlock(ctx, ec0, pt_host0);
+        JS_FreeValue(ctx, sc0);
+        JS_FreeValue(ctx, ec0);
         callRangeDeleteContents(ctx, range);
         const pt_sc = getPropCStr(ctx, range, "startContainer");
         const pt_host = getEditingHost(ctx, pt_sc);
@@ -17405,6 +17455,28 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
         JS_FreeValue(ctx, pt_block);
         JS_FreeValue(ctx, pt_host);
         JS_FreeValue(ctx, pt_sc);
+        if (jsIsObj(pt_sb) && jsIsObj(pt_eb) && !jsStrictEq(pt_sb, pt_eb)) {
+            const sp = getPropCStr(ctx, pt_sb, "parentNode");
+            const ep = getPropCStr(ctx, pt_eb, "parentNode");
+            const can_merge = jsIsObj(sp) && jsIsObj(ep) &&
+                !delIsAncestorOrSelf(ctx, pt_sb, pt_eb) &&
+                !delIsAncestorOrSelf(ctx, pt_eb, pt_sb) &&
+                !delIsTableBoundaryElem(ctx, pt_sb, alloc) &&
+                !delIsTableBoundaryElem(ctx, pt_eb, alloc) &&
+                isNodeEditable(ctx, pt_sb) && isNodeEditable(ctx, pt_eb) &&
+                (!jsIsObj(pt_host0) || (delIsAncestorOrSelf(ctx, pt_host0, pt_sb) && delIsAncestorOrSelf(ctx, pt_host0, pt_eb)));
+            JS_FreeValue(ctx, sp);
+            JS_FreeValue(ctx, ep);
+            if (can_merge) {
+                delMergeBlocks(ctx, range, pt_sb, pt_eb, pt_host0, alloc);
+            }
+        }
+        JS_FreeValue(ctx, pt_sb);
+        JS_FreeValue(ctx, pt_eb);
+        JS_FreeValue(ctx, pt_host0);
+    } else {
+        JS_FreeValue(ctx, sc0);
+        JS_FreeValue(ctx, ec0);
     }
 
     // Handle '\n' in normal/nowrap white-space by splitting into paragraphs
@@ -17571,10 +17643,33 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
         buf.appendSlice(alloc, text_val) catch return true;
         buf.appendSlice(alloc, full_s[u_so..full_s.len]) catch return true;
         let new_off = c_so + utf16LenOfUtf8(text_val);
-        if ((ws_it == 0 || ws_it == 2) && std.mem.eql(u8, text_val, " ")) {
-            new_off = itCanonicalizeInsertedSpace(ctx, sc, host_it, buf.items, u_so, u_so + 1, alloc);
+        if ((ws_it == 0 || ws_it == 2) && itIsAllAsciiSpaces(text_val)) {
+            new_off = itCanonicalizeInsertedSpace(ctx, sc, host_it, buf.items, u_so, u_so + text_val.len, alloc);
         } else {
-            unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
+            const after_ins = u_so + text_val.len;
+            const need_left = (ws_it == 0 || ws_it == 2) && text_val.len > 0 && itHasTrailingSpaceOrNbsp(buf.items, u_so);
+            const need_right = (ws_it == 0 || ws_it == 2) && text_val.len > 0 && itHasLeadingSpaceOrNbsp(buf.items, after_ins);
+            if (need_left) {
+                const left_end_off = itCanonicalizeInsertedSpace(ctx, sc, host_it, buf.items, u_so, u_so, alloc);
+                new_off = left_end_off + utf16LenOfUtf8(text_val);
+                if (need_right) {
+                    const updated_v = getPropCStr(ctx, sc, "data");
+                    if (!jsIsUndefined(updated_v)) {
+                        if (updated_s := valueToSlice(ctx, updated_v, alloc)) {
+                            const updated_after = utf16OffsetToUtf8Byte(updated_s, new_off);
+                            if (itHasLeadingSpaceOrNbsp(updated_s, updated_after)) {
+                                * = itCanonicalizeInsertedSpace(ctx, sc, host_it, updated_s, updated_after, updated_after, alloc);
+                            }
+                            alloc.free(updated_s);
+                        }
+                    }
+                    JS_FreeValue(ctx, updated_v);
+                }
+            } else if (need_right) {
+                * = itCanonicalizeInsertedSpace(ctx, sc, host_it, buf.items, after_ins, after_ins, alloc);
+            } else {
+                unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
+            }
         }
         setRangeEndpoints(ctx, range, sc, new_off, sc, new_off);
         return true;
@@ -17593,8 +17688,8 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
             let ia: [1]JSValue = [tn];
             const ir = unsafe { JS_Call(ctx, in_fn, range, 1, @ptrCast(&ia[0])) };
             if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
-            if ((ws_it == 0 || ws_it == 2) && std.mem.eql(u8, text_val, " ")) {
-                const new_off = itCanonicalizeInsertedSpace(ctx, tn, host_it, text_val, 0, 1, alloc);
+            if ((ws_it == 0 || ws_it == 2) && itIsAllAsciiSpaces(text_val)) {
+                const new_off = itCanonicalizeInsertedSpace(ctx, tn, host_it, text_val, 0, text_val.len, alloc);
                 if (has_overrides) {
                     if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
