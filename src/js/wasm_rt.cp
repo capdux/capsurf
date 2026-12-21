@@ -278,6 +278,9 @@ pub @c {
     fn wasm_externref_obj_new(exec_env: *WASMExecEnv, host_obj: *!?): *!?;
     fn wasm_externref_obj_get_value(externref_obj: *!?): *!?;
     fn wasm_obj_is_externref_obj(obj: *!?): bool;
+    fn wasm_anyref_obj_new(exec_env: *WASMExecEnv, host_obj: *!?): *!?;
+    fn wasm_anyref_obj_get_value(anyref_obj: *!?): *!?;
+    fn wasm_obj_is_anyref_obj(obj: *!?): bool;
     fn wasm_obj_is_func_obj(obj: *!?): bool;
     fn wasm_obj_is_i31_obj(obj: *!?): bool;
     fn wasm_obj_is_array_obj(obj: *!?): bool;
@@ -544,6 +547,9 @@ struct ClassicWasmVTable {
     externref_obj_new: CFnExternrefObjNewOpt = null;
     externref_obj_get_value: CFnExternrefObjGetValueOpt = null;
     obj_is_externref_obj: CFnObjPredOpt = null;
+    anyref_obj_new: CFnExternrefObjNewOpt = null;
+    anyref_obj_get_value: CFnExternrefObjGetValueOpt = null;
+    obj_is_anyref_obj: CFnObjPredOpt = null;
     obj_is_func_obj: CFnObjPredOpt = null;
     obj_is_i31_obj: CFnObjPredOpt = null;
     obj_is_array_obj: CFnObjPredOpt = null;
@@ -700,6 +706,9 @@ fn classicLoadVTable(): bool {
     if (p := classicSym(handle, "wasm_externref_obj_new")) g_classic_vt.externref_obj_new = unsafe { @as(CFnExternrefObjNew, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_externref_obj_get_value")) g_classic_vt.externref_obj_get_value = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_externref_obj")) g_classic_vt.obj_is_externref_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_anyref_obj_new")) g_classic_vt.anyref_obj_new = unsafe { @as(CFnExternrefObjNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_anyref_obj_get_value")) g_classic_vt.anyref_obj_get_value = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_obj_is_anyref_obj")) g_classic_vt.obj_is_anyref_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_func_obj")) g_classic_vt.obj_is_func_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_i31_obj")) g_classic_vt.obj_is_i31_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_array_obj")) g_classic_vt.obj_is_array_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
@@ -1262,6 +1271,30 @@ pub fn wasmRtObjIsExternrefObj(obj: *!?, use_classic: bool): bool {
         return false;
     }
     return unsafe { wasm_obj_is_externref_obj(obj) };
+}
+
+pub fn wasmRtAnyrefObjNew(exec_env: *WASMExecEnv, host_obj: *!?, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.anyref_obj_new) return f(exec_env, host_obj);
+        return null;
+    }
+    return unsafe { wasm_anyref_obj_new(exec_env, host_obj) };
+}
+
+pub fn wasmRtAnyrefObjGetValue(anyref_obj: *!?, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.anyref_obj_get_value) return f(anyref_obj);
+        return null;
+    }
+    return unsafe { wasm_anyref_obj_get_value(anyref_obj) };
+}
+
+pub fn wasmRtObjIsAnyrefObj(obj: *!?, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.obj_is_anyref_obj) return f(obj);
+        return false;
+    }
+    return unsafe { wasm_obj_is_anyref_obj(obj) };
 }
 
 pub fn wasmRtObjIsFuncObj(obj: *!?, use_classic: bool): bool {

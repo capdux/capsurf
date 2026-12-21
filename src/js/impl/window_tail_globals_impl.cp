@@ -290,6 +290,9 @@ import {
     wasmRtExternrefObjNew,
     wasmRtExternrefObjGetValue,
     wasmRtObjIsExternrefObj,
+    wasmRtAnyrefObjNew,
+    wasmRtAnyrefObjGetValue,
+    wasmRtObjIsAnyrefObj,
     wasmRtObjIsFuncObj,
     wasmRtObjIsI31Obj,
     wasmRtObjIsArrayObj,
@@ -4707,7 +4710,12 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
         if (slot_id == 0) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
         if (ee := exec_env) {
             const host_p: *!? = unsafe { @ptrFromInt(slot_id) };
-            const gc_obj = unsafe { wasmRtExternrefObjNew(ee, host_p, use_classic) };
+            let gc_obj: *!? = null;
+            if (kind == WASM_VALKIND_ANYREF) {
+                gc_obj = unsafe { wasmRtAnyrefObjNew(ee, host_p, use_classic) };
+            } else {
+                gc_obj = unsafe { wasmRtExternrefObjNew(ee, host_p, use_classic) };
+            }
             if (g := gc_obj) {
                 return wasmValRef(WASM_VALKIND_EXTERNREF, unsafe { @intFromPtr(g) });
             }
@@ -4742,6 +4750,13 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
         }
         if (unsafe { wasmRtObjIsExternrefObj(gc_ptr, use_classic) }) {
             const host_p = unsafe { wasmRtExternrefObjGetValue(gc_ptr, use_classic) };
+            if (hp := host_p) {
+                return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
+            }
+            return jsNull();
+        }
+        if (unsafe { wasmRtObjIsAnyrefObj(gc_ptr, use_classic) }) {
+            const host_p = unsafe { wasmRtAnyrefObjGetValue(gc_ptr, use_classic) };
             if (hp := host_p) {
                 return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
             }
@@ -6950,6 +6965,37 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 // so modules that import unused GC-ref harness helpers (e.g. spectest.hostref/eq_ref)
                 // still link and instantiate cleanly.
                 if (has_unsupported_vt) {
+                    if (!rewritten_mod.isValid() && mod_data.handle.orig_bytecode.len > 0) {
+                        const maybe_inst_g = unsafe { JS_GetPropertyStr(ctx, imp_val, "__cap_wasm_inst") };
+                        const maybe_name_g = unsafe { JS_GetPropertyStr(ctx, imp_val, "__cap_wasm_name") };
+                        let gc_sig_mismatch: bool = false;
+                        if (wtgIsObj(maybe_inst_g) && !jsIsUndefined(maybe_name_g)) {
+                            if (src_inst_ptr := JS_GetOpaque(maybe_inst_g, g_wasm_inst_class_id)) {
+                                const src_inst_d = unsafe { @as(*WasmInstObjData, @ptrCast(src_inst_ptr)) };
+                                if (src_mod_d := src_inst_d.mod_data) {
+                                    if (src_mod_d.handle.orig_bytecode.len > 0) {
+                                        const exp_ns = wtgToSlice(ctx, alloc, maybe_name_g);
+                                        if (!wtgWasmCheckImportFuncRecEq(alloc, src_mod_d.handle.orig_bytecode, exp_ns, mod_data.handle.orig_bytecode, @as(u32, @intCast(ii)))) {
+                                            gc_sig_mismatch = true;
+                                        }
+                                        alloc.free(exp_ns);
+                                    }
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, maybe_inst_g);
+                        JS_FreeValue(ctx, maybe_name_g);
+                        if (gc_sig_mismatch) {
+                            wasmRtValtypeVecDelete(&params_vec, active_uc);
+                            wasmRtValtypeVecDelete(&results_vec, active_uc);
+                            alloc.free(p_kinds);
+                            alloc.free(r_kinds);
+                            JS_FreeValue(ctx, imp_val);
+                            wtgWasmCopyErr(err_buf[0..256], "Imported Wasm function signature mismatch");
+                            link_err = true;
+                            break;
+                        }
+                    }
                     wasmRtValtypeVecDelete(&params_vec, active_uc);
                     wasmRtValtypeVecDelete(&results_vec, active_uc);
                     alloc.free(p_kinds);
