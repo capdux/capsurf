@@ -2159,3 +2159,4 @@
 - **P2339**: Fixed `wasm/core/gc/i31.wast.js.html` (88/88) and `shadow-dom/slot-fallback-content-008.html` (0px PASS); `9/9` green (`FAIL = 185`, `PASS = 11,558 / 11,801 = 97.94%`).
 - **P2341**: Fixed `wasm/core/return_call.wast.js.html` (`RC=134 -> 93/93 PASS`) and eliminated double-free crash in `wasm/core/instance.wast.js.html` (`rc=0`); `6/7` green (`FAIL = 184`, `PASS = 11,559 / 11,801 = 97.95%`).
 - **P2343**: Fixed `wasm/core/return_call_indirect.wast.js.html` (`80/141 -> 141/141 PASS`, +61 subtests); `7/7` green (`FAIL = 183`, `PASS = 11,560 / 11,801 = 97.96%`).
+- **P2344**: Fixed WAMR `elem.wast` Cluster A (352->358/364, `7/7` regressions green).
