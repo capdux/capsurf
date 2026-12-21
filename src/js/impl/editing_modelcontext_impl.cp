@@ -16089,7 +16089,19 @@ fn itCanonicalizeInsertedSpace(
         }
     }
 
-    const nb_start = (run_start == 0) && !itHasVisibleBeforeInBlock(ctx, tn, host, alloc);
+    let at_inline_start = false;
+    if (run_start == 0 && ins_byte_start == 0 && ins_byte_end == 1) {
+        const ps = getPropCStr(ctx, tn, "previousSibling");
+        if (!jsIsObj(ps)) {
+            const par = getPropCStr(ctx, tn, "parentNode");
+            if (jsIsObj(par) && !(jsIsObj(host) && jsStrictEq(par, host)) && !isBlockNodeForEditing(ctx, par)) {
+                at_inline_start = true;
+            }
+            JS_FreeValue(ctx, par);
+        }
+        JS_FreeValue(ctx, ps);
+    }
+    const nb_start = (run_start == 0) && (at_inline_start || !itHasVisibleBeforeInBlock(ctx, tn, host, alloc));
     const nb_end = (run_end == full_buf.len) && !itHasVisibleAfterInBlock(ctx, tn, host, alloc);
 
     let before_has_nbsp = false;
@@ -16108,7 +16120,10 @@ fn itCanonicalizeInsertedSpace(
     }
 
     let ins_has_nbsp = false;
-    const ins_cnt = itCountCollapsedSpaces(full_buf[ins_byte_start..ins_byte_end], &ins_has_nbsp);
+    const ins_cnt = if (itIsAllAsciiSpaces(full_buf[ins_byte_start..ins_byte_end]))
+        ins_byte_end - ins_byte_start
+    else
+        itCountCollapsedSpaces(full_buf[ins_byte_start..ins_byte_end], &ins_has_nbsp);
     const total_n = before_cnt + ins_cnt + after_cnt;
 
     let out = std.ArrayListUnmanaged(u8).empty;
@@ -17430,6 +17445,49 @@ fn itSplitParagraphAtRange(ctx: *JSContext, doc: JSValue, range: JSValue, defaul
     * = performInsertParagraph(ctx, doc, range, default_sep, alloc);
 }
 
+fn itExtractSpanColorFromNode(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    let cur = JS_DupValue(ctx, node);
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 32) : (depth += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            if (isBlockNodeForEditing(ctx, cur)) break;
+            const tag = getNodeTagLower(ctx, cur, alloc);
+            const is_span = std.mem.eql(u8, tag, "span");
+            if (tag.len > 0) alloc.free(tag);
+            if (is_span) {
+                if (col := extractStyleAttrPropLower(ctx, cur, "color", alloc)) {
+                    JS_FreeValue(ctx, cur);
+                    return col;
+                }
+            }
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return null;
+}
+
+fn itExtractSpanColorAtRangeStart(ctx: *JSContext, sc: JSValue, so: i32, host: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    if (!jsIsObj(sc)) return null;
+    const nt = getPropInt(ctx, sc, "nodeType", 0);
+    if (nt == 3) {
+        return itExtractSpanColorFromNode(ctx, sc, host, alloc);
+    }
+    if (nt == 1) {
+        const ch = delGetChildAt(ctx, sc, so);
+        if (jsIsObj(ch)) {
+            const res = itExtractSpanColorFromNode(ctx, ch, host, alloc);
+            JS_FreeValue(ctx, ch);
+            return res;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return null;
+}
+
 fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []const u8, st: JSValue, style_with_css: bool, default_sep: []const u8): bool {
     const alloc = std.heap.c_allocator;
     syncOverridesWithRange(ctx, st, range);
@@ -17438,10 +17496,15 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     const so0 = getPropInt(ctx, range, "startOffset", 0);
     const eo0 = getPropInt(ctx, range, "endOffset", 0);
     const non_collapsed = !jsStrictEq(sc0, ec0) || so0 != eo0;
+    let saved_fg: ([]u8)? = null;
+    defer if (saved_fg != null) alloc.free(saved_fg.?);
     if (non_collapsed) {
         const pt_host0 = getEditingHost(ctx, sc0);
         const pt_sb = delFindEnclosingBlock(ctx, sc0, pt_host0);
         const pt_eb = delFindEnclosingBlock(ctx, ec0, pt_host0);
+        if (text_val.len > 0) {
+            saved_fg = itExtractSpanColorAtRangeStart(ctx, sc0, so0, pt_host0, alloc);
+        }
         JS_FreeValue(ctx, sc0);
         JS_FreeValue(ctx, ec0);
         callRangeDeleteContents(ctx, range);
@@ -17451,6 +17514,15 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
         const prune_root = if (jsIsObj(pt_block)) pt_block else pt_host;
         if (jsIsObj(prune_root)) {
             pruneEmptyInlineSubtree(ctx, range, prune_root, pt_sc, alloc);
+        }
+        if (saved_fg != null) {
+            const pt_sc_after = getPropCStr(ctx, range, "startContainer");
+            if (existing_col := itExtractSpanColorFromNode(ctx, pt_sc_after, pt_host, alloc)) {
+                alloc.free(existing_col);
+                alloc.free(saved_fg.?);
+                saved_fg = null;
+            }
+            JS_FreeValue(ctx, pt_sc_after);
         }
         JS_FreeValue(ctx, pt_block);
         JS_FreeValue(ctx, pt_host);
@@ -17512,7 +17584,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     defer if (ov_fg != null) alloc.free(ov_fg.?);
     defer if (ov_bg != null) alloc.free(ov_bg.?);
     const has_bool_overrides = hasAnyBoolStyleOverride(ctx, st);
-    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || has_bool_overrides;
+    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || has_bool_overrides || saved_fg != null;
 
     // If range is in an Element, remove empty-block placeholder <br> or step into adjacent Text node
     {
@@ -17622,7 +17694,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
-                    if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                    if (ov_fg != null) {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                    } else if (saved_fg != null) {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", saved_fg.?, true);
+                    }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                     const end_off = utf16LenOfUtf8(text_val);
@@ -17693,7 +17769,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 if (has_overrides) {
                     if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
-                    if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                    if (ov_fg != null) {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                    } else if (saved_fg != null) {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", saved_fg.?, true);
+                    }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                     clearAllValueOverrides(ctx, st);
@@ -17706,7 +17786,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
             if (has_overrides && text_val.len > 0) {
                 if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                 if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
-                if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                if (ov_fg != null) {
+                    wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                } else if (saved_fg != null) {
+                    wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", saved_fg.?, true);
+                }
                 if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                 if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                 clearAllValueOverrides(ctx, st);
