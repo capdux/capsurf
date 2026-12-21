@@ -5206,6 +5206,10 @@ fn getNodeFormatBlockValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Alloca
         if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
         const tag = getNodeTagLower(ctx, cur, alloc);
         if (tag.len > 0) {
+            if (fbIsTableStructTag(tag) || std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th")) {
+                alloc.free(tag);
+                break;
+            }
             if (isFormattableBlockTag(tag)) {
                 JS_FreeValue(ctx, cur);
                 return tag;
@@ -8359,6 +8363,134 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
                     setRangeEndpoints(ctx, range, new_sc_mb, so, new_ec_mb, eo);
                     return true;
                 }
+                // Mixed formattable blocks and inline/text siblings (e.g. <p>[foo</p>bar] or <div>[foo</div>bar])
+                if (!target_is_dt_dd) {
+                    let all_fb_or_inline = true;
+                    let has_fb_mb = false;
+                    let has_inline_mb = false;
+                    let mi_mb: usize = lo_mb;
+                    while (mi_mb <= hi_mb) : (mi_mb += 1) {
+                        const item_m = p_kids.items[mi_mb];
+                        const nt_m = getPropInt(ctx, item_m, "nodeType", 0);
+                        if (nt_m == 1) {
+                            const ct_m = getNodeTagLower(ctx, item_m, alloc);
+                            const is_fb_m = isFormattableBlockTag(ct_m);
+                            const is_blk_m = isBlockNodeForEditing(ctx, item_m);
+                            if (ct_m.len > 0) alloc.free(ct_m);
+                            if (is_fb_m) {
+                                has_fb_mb = true;
+                            } else if (is_blk_m) {
+                                all_fb_or_inline = false;
+                                break;
+                            } else {
+                                has_inline_mb = true;
+                            }
+                        } else if (nt_m == 3) {
+                            has_inline_mb = true;
+                        }
+                    }
+                    if (all_fb_or_inline && has_fb_mb && has_inline_mb) {
+                        if (std.mem.eql(u8, target, "div")) {
+                            // <div>[foo</div>bar] -> <div>foo</div><div>bar</div>
+                            let new_sc_d = sc;
+                            let new_ec_d = ec;
+                            let idx_d: usize = lo_mb;
+                            while (idx_d <= hi_mb) {
+                                const item_d = p_kids.items[idx_d];
+                                const nt_d = getPropInt(ctx, item_d, "nodeType", 0);
+                                let is_fb_d = false;
+                                if (nt_d == 1) {
+                                    const ct_d = getNodeTagLower(ctx, item_d, alloc);
+                                    is_fb_d = isFormattableBlockTag(ct_d);
+                                    if (ct_d.len > 0) alloc.free(ct_d);
+                                }
+                                if (is_fb_d) {
+                                    const ct_d2 = getNodeTagLower(ctx, item_d, alloc);
+                                    const already_div = std.mem.eql(u8, ct_d2, "div");
+                                    if (ct_d2.len > 0) alloc.free(ct_d2);
+                                    if (!already_div) {
+                                        const nb_d = fbCreateElem(ctx, doc, ce_fn, target);
+                                        if (jsIsObj(nb_d)) {
+                                            if (st_attr := callGetAttributeLower(ctx, item_d, "style", alloc)) {
+                                                if (st_attr.len > 0) callSetAttribute(ctx, nb_d, "style", st_attr);
+                                                alloc.free(st_attr);
+                                            }
+                                            fbInsertBefore(ctx, parent, nb_d, item_d);
+                                            fbMoveAllChildren(ctx, item_d, nb_d);
+                                            delRemoveChild(ctx, parent, item_d);
+                                            if (jsStrictEq(sc, item_d)) new_sc_d = nb_d;
+                                            if (jsStrictEq(ec, item_d)) new_ec_d = nb_d;
+                                            JS_FreeValue(ctx, nb_d);
+                                        }
+                                    }
+                                    idx_d += 1;
+                                } else {
+                                    const run_start = idx_d;
+                                    while (idx_d <= hi_mb) {
+                                        const cur_d = p_kids.items[idx_d];
+                                        let cur_is_fb = false;
+                                        if (getPropInt(ctx, cur_d, "nodeType", 0) == 1) {
+                                            const ct_c = getNodeTagLower(ctx, cur_d, alloc);
+                                            cur_is_fb = isFormattableBlockTag(ct_c);
+                                            if (ct_c.len > 0) alloc.free(ct_c);
+                                        }
+                                        if (cur_is_fb) break;
+                                        idx_d += 1;
+                                    }
+                                    const nb_r = fbCreateElem(ctx, doc, ce_fn, target);
+                                    if (jsIsObj(nb_r)) {
+                                        fbInsertBefore(ctx, parent, nb_r, p_kids.items[run_start]);
+                                        let r_k: usize = run_start;
+                                        while (r_k < idx_d) : (r_k += 1) {
+                                            delAppendChild(ctx, nb_r, p_kids.items[r_k]);
+                                        }
+                                        JS_FreeValue(ctx, nb_r);
+                                    }
+                                }
+                            }
+                            setRangeEndpoints(ctx, range, new_sc_d, so, new_ec_d, eo);
+                            return true;
+                        } else {
+                            // <p>[foo</p>bar] -> <h1>foo<br>bar</h1>
+                            const merged_mb = fbCreateElem(ctx, doc, ce_fn, target);
+                            if (jsIsObj(merged_mb)) {
+                                defer JS_FreeValue(ctx, merged_mb);
+                                let new_sc_mg = sc;
+                                let new_ec_mg = ec;
+                                fbInsertBefore(ctx, parent, merged_mb, p_kids.items[lo_mb]);
+                                let prev_was_blk = false;
+                                let k_mg: usize = lo_mb;
+                                while (k_mg <= hi_mb) : (k_mg += 1) {
+                                    const item_mg = p_kids.items[k_mg];
+                                    let is_fb_mg = false;
+                                    if (getPropInt(ctx, item_mg, "nodeType", 0) == 1) {
+                                        const ct_mg = getNodeTagLower(ctx, item_mg, alloc);
+                                        is_fb_mg = isFormattableBlockTag(ct_mg);
+                                        if (ct_mg.len > 0) alloc.free(ct_mg);
+                                    }
+                                    if (k_mg > lo_mb && (prev_was_blk || is_fb_mg)) {
+                                        const br_el = fbCreateElem(ctx, doc, ce_fn, "br");
+                                        if (jsIsObj(br_el)) {
+                                            delAppendChild(ctx, merged_mb, br_el);
+                                            JS_FreeValue(ctx, br_el);
+                                        }
+                                    }
+                                    if (is_fb_mg) {
+                                        fbMoveAllChildren(ctx, item_mg, merged_mb);
+                                        delRemoveChild(ctx, parent, item_mg);
+                                        if (jsStrictEq(sc, item_mg)) new_sc_mg = merged_mb;
+                                        if (jsStrictEq(ec, item_mg)) new_ec_mg = merged_mb;
+                                    } else {
+                                        delAppendChild(ctx, merged_mb, item_mg);
+                                    }
+                                    prev_was_blk = is_fb_mg;
+                                }
+                                setRangeEndpoints(ctx, range, new_sc_mg, so, new_ec_mg, eo);
+                                return true;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -8448,6 +8580,39 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
             }
         }
 
+        // Special case: <div>[foo<p>bar]</p></div> -> <p>foo</p><div><p>bar</p></div>
+        if (!target_is_dt_dd && !std.mem.eql(u8, target, "div")) {
+            const eb_t2 = getNodeTagLower(ctx, existing_block, alloc);
+            const eb_is_div = std.mem.eql(u8, eb_t2, "div");
+            if (eb_t2.len > 0) alloc.free(eb_t2);
+            if (eb_is_div) {
+                let eb_kids_d = std.ArrayListUnmanaged(JSValue).empty;
+                defer freeJSValueList(ctx, &eb_kids_d);
+                collectNodeChildren(ctx, existing_block, &eb_kids_d);
+                let first_blk_d: usize = eb_kids_d.items.len;
+                let di_k: usize = 0;
+                while (di_k < eb_kids_d.items.len) : (di_k += 1) {
+                    if (isBlockNodeForEditing(ctx, eb_kids_d.items[di_k])) {
+                        first_blk_d = di_k;
+                        break;
+                    }
+                }
+                if (first_blk_d > 0 && first_blk_d < eb_kids_d.items.len) {
+                    const nb_lead = fbCreateElem(ctx, doc, ce_fn, target);
+                    if (jsIsObj(nb_lead)) {
+                        defer JS_FreeValue(ctx, nb_lead);
+                        fbInsertBefore(ctx, parent, nb_lead, existing_block);
+                        let lk: usize = 0;
+                        while (lk < first_blk_d) : (lk += 1) {
+                            delAppendChild(ctx, nb_lead, eb_kids_d.items[lk]);
+                        }
+                        setRangeEndpoints(ctx, range, sc, so, ec, eo);
+                        return true;
+                    }
+                }
+            }
+        }
+
         const new_blk = fbCreateElem(ctx, doc, ce_fn, target);
         if (!jsIsObj(new_blk)) return false;
         defer JS_FreeValue(ctx, new_blk);
@@ -8495,6 +8660,34 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
     }
 
     // Wrap direct children of container (local td/th/li or editing host)
+    if (jsIsObj(local_container)) {
+        const lc_tag = getNodeTagLower(ctx, local_container, alloc);
+        const lc_is_li = std.mem.eql(u8, lc_tag, "li");
+        if (lc_tag.len > 0) alloc.free(lc_tag);
+        if (lc_is_li && std.mem.eql(u8, target, "div")) {
+            let anc = getPropCStr(ctx, local_container, "parentNode");
+            let has_div_anc = false;
+            while (jsIsObj(anc)) {
+                if (jsStrictEq(anc, host)) break;
+                if (getPropInt(ctx, anc, "nodeType", 0) != 1) break;
+                const atag = getNodeTagLower(ctx, anc, alloc);
+                const is_div_a = std.mem.eql(u8, atag, "div");
+                if (atag.len > 0) alloc.free(atag);
+                if (is_div_a) {
+                    has_div_anc = true;
+                    break;
+                }
+                const next_a = getPropCStr(ctx, anc, "parentNode");
+                JS_FreeValue(ctx, anc);
+                anc = next_a;
+            }
+            JS_FreeValue(ctx, anc);
+            if (has_div_anc) {
+                setRangeEndpoints(ctx, range, sc, so, ec, eo);
+                return true;
+            }
+        }
+    }
     const container = if (jsIsObj(local_container)) local_container else host;
     let kids = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &kids);
@@ -8598,6 +8791,73 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
             if (created_cnt > 0) {
                 const s_off: i32 = @intCast(start_idx);
                 setRangeEndpoints(ctx, range, container, s_off, container, s_off + created_cnt);
+                return true;
+            }
+        }
+    }
+
+    const target_is_dt_dd_w = std.mem.eql(u8, target, "dt") || std.mem.eql(u8, target, "dd");
+    // Mixed inline/text + formattable blocks (e.g. [foo<p>bar]</p> or {<p>foo</p>ba]r)
+    if (!target_is_dt_dd_w && !std.mem.eql(u8, target, "div")) {
+        let all_fb_or_inline_w = true;
+        let has_fb_w = false;
+        let has_inline_w = false;
+        let wi: usize = start_idx;
+        while (wi < end_idx) : (wi += 1) {
+            const item_w = kids.items[wi];
+            const nt_w = getPropInt(ctx, item_w, "nodeType", 0);
+            if (nt_w == 1) {
+                const ct_w = getNodeTagLower(ctx, item_w, alloc);
+                const is_fb_w = isFormattableBlockTag(ct_w);
+                const is_blk_w = isBlockNodeForEditing(ctx, item_w);
+                if (ct_w.len > 0) alloc.free(ct_w);
+                if (is_fb_w) {
+                    has_fb_w = true;
+                } else if (is_blk_w) {
+                    all_fb_or_inline_w = false;
+                    break;
+                } else {
+                    has_inline_w = true;
+                }
+            } else if (nt_w == 3) {
+                has_inline_w = true;
+            }
+        }
+        if (all_fb_or_inline_w && has_fb_w && has_inline_w) {
+            const merged_w = fbCreateElem(ctx, doc, ce_fn, target);
+            if (jsIsObj(merged_w)) {
+                defer JS_FreeValue(ctx, merged_w);
+                let new_sc_w = sc;
+                let new_ec_w = ec;
+                fbInsertBefore(ctx, container, merged_w, kids.items[start_idx]);
+                let prev_was_blk_w = false;
+                let kw: usize = start_idx;
+                while (kw < end_idx) : (kw += 1) {
+                    const item_mw = kids.items[kw];
+                    let is_fb_mw = false;
+                    if (getPropInt(ctx, item_mw, "nodeType", 0) == 1) {
+                        const ct_mw = getNodeTagLower(ctx, item_mw, alloc);
+                        is_fb_mw = isFormattableBlockTag(ct_mw);
+                        if (ct_mw.len > 0) alloc.free(ct_mw);
+                    }
+                    if (kw > start_idx && (prev_was_blk_w || is_fb_mw)) {
+                        const br_w = fbCreateElem(ctx, doc, ce_fn, "br");
+                        if (jsIsObj(br_w)) {
+                            delAppendChild(ctx, merged_w, br_w);
+                            JS_FreeValue(ctx, br_w);
+                        }
+                    }
+                    if (is_fb_mw) {
+                        fbMoveAllChildren(ctx, item_mw, merged_w);
+                        delRemoveChild(ctx, container, item_mw);
+                        if (jsStrictEq(sc, item_mw)) new_sc_w = merged_w;
+                        if (jsStrictEq(ec, item_mw)) new_ec_w = merged_w;
+                    } else {
+                        delAppendChild(ctx, merged_w, item_mw);
+                    }
+                    prev_was_blk_w = is_fb_mw;
+                }
+                setRangeEndpoints(ctx, range, new_sc_w, so, new_ec_w, eo);
                 return true;
             }
         }
@@ -20790,15 +21050,27 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
+        let first_val: []u8 = [];
+        defer if (first_val.len > 0) alloc.free(first_val);
+        let have_first = false;
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
-            if (isNodeEditable(ctx, texts.items[i])) {
-                if (fb := getNodeFormatBlockValue(ctx, texts.items[i], alloc)) {
-                    defer alloc.free(fb);
-                    return jsNewString(ctx, fb);
-                }
-                return jsNewString(ctx, "");
+            const t = texts.items[i];
+            if (!isNodeEditable(ctx, t)) continue;
+            if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+            let cur_val: []u8 = [];
+            if (fb := getNodeFormatBlockValue(ctx, t, alloc)) cur_val = fb;
+            if (!have_first) {
+                first_val = cur_val;
+                have_first = true;
+            } else {
+                const diff = !std.mem.eql(u8, first_val, cur_val);
+                if (cur_val.len > 0) alloc.free(cur_val);
+                if (diff) return jsNewString(ctx, "");
             }
+        }
+        if (have_first) {
+            return jsNewString(ctx, first_val);
         }
         const sc = getPropCStr(ctx, range, "startContainer");
         defer JS_FreeValue(ctx, sc);
