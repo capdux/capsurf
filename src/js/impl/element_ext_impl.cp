@@ -5644,16 +5644,20 @@ fn extGetElementTransformScale(ctx: *JSContext, cur: JSValue, gcs: JSValue, win:
             let tbuf: [256]u8 = [0; 256];
             const tlen = extGetPropStringLen(ctx, cs, "transform", tbuf[0..]);
             const tstr = extAsciiTrim(tbuf[0..tlen]);
-            if (tstr.len > 0 && !std.mem.eql(u8, tstr, "none")) {
-                extParseTransformScale(tstr, skip_translate, out_sx, out_sy, out_tx, out_ty);
-                applied = true;
+            if (tstr.len > 0 && !std.ascii.eqlIgnoreCase(tstr, "none")) {
+                if (!(std.mem.eql(u8, tstr, "matrix(1, 0, 0, 1, 0, 0)") &&
+                    inline_str.len > 0 && !std.ascii.eqlIgnoreCase(inline_str, "none")))
+                {
+                    extParseTransformScale(tstr, skip_translate, out_sx, out_sy, out_tx, out_ty);
+                    applied = true;
+                }
             }
         } else if (jsIsException(cs)) {
             extClearExc(ctx);
         }
         JS_FreeValue(ctx, cs);
     }
-    if (!applied && inline_str.len > 0 && !std.mem.eql(u8, inline_str, "none")) {
+    if (!applied && inline_str.len > 0 && !std.ascii.eqlIgnoreCase(inline_str, "none")) {
         extParseTransformScale(inline_str, skip_translate, out_sx, out_sy, out_tx, out_ty);
     }
 }

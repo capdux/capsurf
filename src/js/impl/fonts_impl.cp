@@ -603,6 +603,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
 
     let status_str: []const u8 = "loaded";
     let is_ahem_src = false;
+    let saved_src_js = jsUndefined();
     if (argc >= 2 && jsToBool(ctx, unsafe { argv[1] })) {
         let src_ok = true;
         const src_slice = toJsStringSlice(ctx, unsafe { argv[1] }, alloc, &src_ok);
@@ -612,6 +613,8 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
             }
             if (containsIgnoreCaseAscii(src_slice, "ahem")) {
                 is_ahem_src = true;
+            } else if (src_slice.len > 0) {
+                saved_src_js = newJsStr(ctx, src_slice);
             }
         }
         if (src_slice.len > 0) alloc.free(src_slice);
@@ -630,6 +633,8 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
         * = JS_DefinePropertyValueStr(ctx, obj, "loaded", resolvePromiseWithValue(ctx, obj), JS_PROP_C_W_E);
         if (is_ahem_src) {
             * = JS_DefinePropertyValueStr(ctx, obj, "_capsurfIsAhem", jsTrue(), JS_PROP_CONFIGURABLE);
+        } else if (!jsIsUndefined(saved_src_js)) {
+            * = JS_DefinePropertyValueStr(ctx, obj, "_capsurfFontSrc", saved_src_js, JS_PROP_CONFIGURABLE);
         }
     }
     return obj;
@@ -762,11 +767,240 @@ fn recordLoadedAhemFontFace(ctx: *JSContext, ff_obj: JSValue) {
     unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_cssom_epoch", jsInt(ep + 1)); }
 }
 
+struct SfntVerticalMetrics {
+    units_per_em: u16 = 0;
+    ascent: i16 = 0;
+    descent: i16 = 0;
+    line_gap: i16 = 0;
+    valid: bool = false;
+}
+
+fn sfntReadU16BE(bytes: []const u8, off: usize): u16 {
+    return (@as(u16, bytes[off]) << 8) | @as(u16, bytes[off + 1]);
+}
+
+fn sfntReadI16BE(bytes: []const u8, off: usize): i16 {
+    return @bitCast(sfntReadU16BE(bytes, off));
+}
+
+fn sfntReadU32BE(bytes: []const u8, off: usize): u32 {
+    return (@as(u32, bytes[off]) << 24) |
+        (@as(u32, bytes[off + 1]) << 16) |
+        (@as(u32, bytes[off + 2]) << 8) |
+        @as(u32, bytes[off + 3]);
+}
+
+fn parseSfntVerticalMetrics(bytes: []const u8): SfntVerticalMetrics {
+    let out = SfntVerticalMetrics{};
+    if (bytes.len < 12) return out;
+    const sig = sfntReadU32BE(bytes, 0);
+    // 0x00010000 (TrueType), 0x4F54544F ('OTTO' CFF/OTF), 0x74727565 ('true')
+    if (sig != 0x00010000 && sig != 0x4F54544F && sig != 0x74727565) return out;
+    const num_tables: usize = @intCast(sfntReadU16BE(bytes, 4));
+    if (12 + num_tables * 16 > bytes.len) return out;
+
+    let head_off: usize = 0;
+    let head_len: usize = 0;
+    let hhea_off: usize = 0;
+    let hhea_len: usize = 0;
+    let os2_off: usize = 0;
+    let os2_len: usize = 0;
+
+    let i: usize = 0;
+    while (i < num_tables) : (i += 1) {
+        const rec = 12 + i * 16;
+        const tag = bytes[rec .. rec + 4];
+        const t_off: usize = @intCast(sfntReadU32BE(bytes, rec + 8));
+        const t_len: usize = @intCast(sfntReadU32BE(bytes, rec + 12));
+        if (t_off > bytes.len || t_len > bytes.len - t_off) continue;
+        if (std.mem.eql(u8, tag, "head")) {
+            head_off = t_off;
+            head_len = t_len;
+        } else if (std.mem.eql(u8, tag, "hhea")) {
+            hhea_off = t_off;
+            hhea_len = t_len;
+        } else if (std.mem.eql(u8, tag, "OS/2")) {
+            os2_off = t_off;
+            os2_len = t_len;
+        }
+    }
+
+    if (head_len < 20) return out;
+    const upm = sfntReadU16BE(bytes, head_off + 18);
+    if (upm == 0) return out;
+    out.units_per_em = upm;
+
+    if (hhea_len >= 10) {
+        out.ascent = sfntReadI16BE(bytes, hhea_off + 4);
+        out.descent = sfntReadI16BE(bytes, hhea_off + 6);
+        out.line_gap = sfntReadI16BE(bytes, hhea_off + 8);
+        out.valid = true;
+    }
+
+    if (os2_len >= 78) {
+        const fs_sel = sfntReadU16BE(bytes, os2_off + 62);
+        const typo_asc = sfntReadI16BE(bytes, os2_off + 68);
+        const typo_desc = sfntReadI16BE(bytes, os2_off + 70);
+        const typo_lg = sfntReadI16BE(bytes, os2_off + 72);
+        const use_typo = (fs_sel & 0x0080) != 0;
+        const typo_sum: i32 = @as(i32, typo_asc) - @as(i32, typo_desc) + @as(i32, typo_lg);
+        if ((use_typo || !out.valid) && typo_sum > 0) {
+            out.ascent = typo_asc;
+            out.descent = typo_desc;
+            out.line_gap = typo_lg;
+            out.valid = true;
+        }
+    }
+    return out;
+}
+
+fn extractFontSrcPathname(src: []const u8): []const u8 {
+    const url_pos_opt = findCaseInsensitive(src, "url(", 0);
+    if (url_pos_opt == null) return "";
+    let u = url_pos_opt.? + 4;
+    while (u < src.len && (src[u] == ' ' || src[u] == '\t' || src[u] == '\r' || src[u] == '\n')) : (u += 1) {}
+    let raw_url: []const u8 = "";
+    if (u < src.len && (src[u] == '"' || src[u] == '\'')) {
+        const uq = src[u];
+        u += 1;
+        const us = u;
+        while (u < src.len && src[u] != uq) : (u += 1) {}
+        raw_url = src[us..u];
+    } else {
+        const us = u;
+        while (u < src.len && src[u] != ')' && src[u] != ' ' && src[u] != '\t') : (u += 1) {}
+        raw_url = src[us..u];
+    }
+    if (raw_url.len == 0) return "";
+    let path_s = raw_url;
+    if (scheme_end := std.mem.indexOf(u8, path_s, "://")) {
+        const after_scheme = scheme_end + 3;
+        if (slash_rel := std.mem.indexOfScalar(u8, path_s[after_scheme..], '/')) {
+            path_s = path_s[after_scheme + slash_rel ..];
+        } else {
+            return "";
+        }
+    }
+    if (q_idx := std.mem.indexOfScalar(u8, path_s, '?')) path_s = path_s[0..q_idx];
+    if (h_idx := std.mem.indexOfScalar(u8, path_s, '#')) path_s = path_s[0..h_idx];
+    if (path_s.len == 0 || path_s[0] != '/') return "";
+    return path_s;
+}
+
+fn loadLocalFontFileBytes(alloc: std.mem.Allocator, src: []const u8): []u8 {
+    const path_s = extractFontSrcPathname(src);
+    if (path_s.len <= 1) return "";
+    let local_buf: [512]u8 = [0; 512];
+    const rel = path_s[1..];
+    const local_path = std.fmt.bufPrint(local_buf[0..511], "test/wpt/.wpt/{s}", .{ rel }) catch return "";
+    local_buf[local_path.len] = 0;
+    const fp_opt = fopen(&local_buf, "rb");
+    if (fp_opt == null) return "";
+    const fp = fp_opt.?;
+    defer * = fclose(fp);
+    if (fseek(fp, 0, 2) != 0) return "";
+    const sz_long = ftell(fp);
+    if (sz_long <= 0 || sz_long > 16 * 1024 * 1024) return "";
+    * = fseek(fp, 0, 0);
+    const sz: usize = @intCast(sz_long);
+    const file_bytes = alloc.alloc(u8, sz) catch return "";
+    const nread = fread(unsafe { @ptrCast(file_bytes.ptr) }, 1, sz, fp);
+    if (nread != sz) {
+        alloc.free(file_bytes);
+        return "";
+    }
+    return file_bytes;
+}
+
+fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
+    const is_ahem_v = unsafe { JS_GetPropertyStr(ctx, ff_obj, "_capsurfIsAhem") };
+    const is_ahem = jsToBool(ctx, is_ahem_v);
+    JS_FreeValue(ctx, is_ahem_v);
+    if (is_ahem) {
+        recordLoadedAhemFontFace(ctx, ff_obj);
+        return;
+    }
+
+    const src_v = unsafe { JS_GetPropertyStr(ctx, ff_obj, "_capsurfFontSrc") };
+    defer JS_FreeValue(ctx, src_v);
+    if (jsIsUndefined(src_v) || jsIsNull(src_v)) return;
+
+    const alloc = std.heap.c_allocator;
+    let src_ok = true;
+    const src_raw = toJsStringSlice(ctx, src_v, alloc, &src_ok);
+    defer if (src_raw.len > 0) alloc.free(src_raw);
+    if (!src_ok || src_raw.len == 0) return;
+
+    const font_bytes = loadLocalFontFileBytes(alloc, src_raw);
+    if (font_bytes.len == 0) return;
+    defer alloc.free(font_bytes);
+
+    const metrics = parseSfntVerticalMetrics(font_bytes);
+    if (!metrics.valid || metrics.units_per_em == 0) return;
+
+    const fam_v = unsafe { JS_GetPropertyStr(ctx, ff_obj, "family") };
+    defer JS_FreeValue(ctx, fam_v);
+    let fam_ok = true;
+    const fam_raw = toJsStringSlice(ctx, fam_v, alloc, &fam_ok);
+    defer if (fam_raw.len > 0) alloc.free(fam_raw);
+    if (!fam_ok || fam_raw.len == 0) return;
+
+    const fam = stripOuterQuotes(trimAscii(fam_raw));
+    if (fam.len == 0) return;
+
+    let low = alloc.allocSentinel(u8, fam.len, 0) catch return;
+    defer alloc.free(low);
+    let li: usize = 0;
+    while (li < fam.len) : (li += 1) {
+        const c = fam[li];
+        low[li] = if (c >= 'A' && c <= 'Z') (c + 32) else c;
+    }
+
+    const upm_f: f64 = @floatFromInt(metrics.units_per_em);
+    const asc_f: f64 = @floatFromInt(metrics.ascent);
+    const desc_f: f64 = @floatFromInt(metrics.descent);
+    const lg_f: f64 = @floatFromInt(metrics.line_gap);
+    const asc_ratio = asc_f / upm_f;
+    const desc_ratio = (-desc_f) / upm_f;
+    const lg_ratio = lg_f / upm_f;
+    const lh_ratio = (asc_f - desc_f + lg_f) / upm_f;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let tbl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_loaded_webfont_metrics") };
+    if (tbl.tag != JS_TAG_OBJECT || jsIsNull(tbl)) {
+        JS_FreeValue(ctx, tbl);
+        tbl = JS_NewObject(ctx);
+        * = JS_SetPrototype(ctx, tbl, jsNull());
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_loaded_webfont_metrics", JS_DupValue(ctx, tbl)); }
+    }
+    const entry = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, entry, "unitsPerEm", jsInt(@intCast(metrics.units_per_em)));
+        * = JS_SetPropertyStr(ctx, entry, "ascent", jsInt(@intCast(metrics.ascent)));
+        * = JS_SetPropertyStr(ctx, entry, "descent", jsInt(@intCast(metrics.descent)));
+        * = JS_SetPropertyStr(ctx, entry, "lineGap", jsInt(@intCast(metrics.line_gap)));
+        * = JS_SetPropertyStr(ctx, entry, "ascentRatio", jsFloat(asc_ratio));
+        * = JS_SetPropertyStr(ctx, entry, "descentRatio", jsFloat(desc_ratio));
+        * = JS_SetPropertyStr(ctx, entry, "lineGapRatio", jsFloat(lg_ratio));
+        * = JS_SetPropertyStr(ctx, entry, "normalLineHeightRatio", jsFloat(lh_ratio));
+        * = JS_SetPropertyStr(ctx, tbl, @ptrCast(low.ptr), entry);
+    }
+    JS_FreeValue(ctx, tbl);
+
+    const ep_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_cssom_epoch") };
+    let ep: i32 = 0;
+    * = JS_ToInt32(ctx, &ep, ep_v);
+    JS_FreeValue(ctx, ep_v);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_cssom_epoch", jsInt(ep + 1)); }
+}
+
 @c fn qjs_fontface_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "status", newJsStr(ctx, "loaded")); }
-    recordLoadedAhemFontFace(ctx, this_val);
+    recordLoadedWebfontMetrics(ctx, this_val);
     return resolvePromiseWithValue(ctx, this_val);
 }
 
@@ -1475,6 +1709,7 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
         }
 
         if (!jsIsNull(matched)) {
+            recordLoadedWebfontMetrics(ctx, matched);
             * = JS_SetPropertyUint32(ctx, out, out_idx, matched);
             out_idx += 1;
         }

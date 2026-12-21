@@ -200,6 +200,7 @@ import {
     wasmValAsF64,
     wasmValidateBytes,
     wasmLoadModule,
+    wasmRtClassicLoad,
     wasmReadUleb32,
     wasmFindExportIndex,
     wasmFindExportFuncIndex,
@@ -6139,6 +6140,51 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 active_mod_raw = rewritten_mod.raw;
                 active_uc = rewritten_mod.use_classic;
                 active_imp_count = wasmRtGetImportCount(active_mod_raw.?, active_uc);
+            }
+        }
+    }
+
+    if (!active_uc && active_imp_count > 0 && active_mod_raw != null && mod_data.handle.orig_bytecode.len > 0 && wtgIsObj(import_obj)) {
+        let need_classic: bool = false;
+        let ci_k: i32 = 0;
+        while (ci_k < active_imp_count) : (ci_k += 1) {
+            let ct = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
+            wasmRtGetImportType(active_mod_raw.?, ci_k, &ct, false);
+            if (ct.kind == WASM_KIND_MEMORY && ct.module_name != null && ct.name != null) {
+                const cns = unsafe { JS_GetPropertyStr(ctx, import_obj, ct.module_name) };
+                if (wtgIsObj(cns)) {
+                    const cv = unsafe { JS_GetPropertyStr(ctx, cns, ct.name) };
+                    if (wtgIsObj(cv)) {
+                        if (cop := JS_GetOpaque(cv, g_wasm_mem_class_id)) {
+                            const cmd = unsafe { @as(*WasmMemoryData, @ptrCast(cop)) };
+                            if (cmd.use_classic) need_classic = true;
+                        }
+                    }
+                    JS_FreeValue(ctx, cv);
+                }
+                JS_FreeValue(ctx, cns);
+                if (need_classic) break;
+            }
+        }
+        if (need_classic) {
+            if (c_copy := alloc.alloc(u8, mod_data.handle.orig_bytecode.len) catch null) {
+                @memcpy(c_copy, mod_data.handle.orig_bytecode);
+                let c_err: [128]u8 = @splat(0);
+                if (c_raw := wasmRtClassicLoad(c_copy.ptr, @as(u32, @intCast(c_copy.len)), unsafe { @ptrCast(&c_err[0]) }, 128)) {
+                    if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                    if (c_orig := alloc.alloc(u8, mod_data.handle.orig_bytecode.len) catch null) {
+                        @memcpy(c_orig, mod_data.handle.orig_bytecode);
+                        rewritten_mod = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: c_orig, use_classic: true };
+                    } else {
+                        rewritten_mod = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: [], use_classic: true };
+                    }
+                    active_mod_handle = rewritten_mod;
+                    active_mod_raw = rewritten_mod.raw;
+                    active_uc = true;
+                    active_imp_count = wasmRtGetImportCount(active_mod_raw.?, true);
+                } else {
+                    alloc.free(c_copy);
+                }
             }
         }
     }

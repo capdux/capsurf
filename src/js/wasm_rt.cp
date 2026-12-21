@@ -2274,6 +2274,37 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
             }
         }
     }
+    if (mod_opt != null && !used_classic) {
+        let has_exp_mem: bool = false;
+        const ec_m = unsafe { wasm_runtime_get_export_count(mod_opt.?) };
+        let ei_m: i32 = 0;
+        while (ei_m < ec_m) : (ei_m += 1) {
+            let et_m = WasmExportT{ name: null, kind: 0, type_ptr: null };
+            unsafe { wasm_runtime_get_export_type(mod_opt.?, ei_m, &et_m); }
+            if (et_m.kind == WASM_KIND_MEMORY) { has_exp_mem = true; break; }
+        }
+        if (has_exp_mem) {
+            const c_san_opt = wasmSanitizeCustomSections(alloc, bytes);
+            let c_owned: []u8 = [];
+            if (cs := c_san_opt) { c_owned = cs; } else {
+                c_owned = alloc.alloc(u8, bytes.len) catch [];
+                if (c_owned.len == bytes.len && bytes.len > 0) @memcpy(c_owned, bytes);
+            }
+            if (c_owned.len > 0) {
+                wasmDowngradeRelaxedSimdInPlace(c_owned);
+                let c_err: [128]u8 = @splat(0);
+                if (c_mod := wasmRtClassicLoad(c_owned.ptr, @as(u32, @intCast(c_owned.len)), unsafe { @ptrCast(&c_err[0]) }, 128)) {
+                    unsafe { wasm_runtime_unload(mod_opt.?); }
+                    alloc.free(owned);
+                    owned = c_owned;
+                    mod_opt = c_mod;
+                    used_classic = true;
+                } else {
+                    alloc.free(c_owned);
+                }
+            }
+        }
+    }
     if (mod_opt == null) {
         alloc.free(owned);
         return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };

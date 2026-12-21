@@ -2145,3 +2145,4 @@
   - Baseline: `total=11,801 | PASS=11,531 (97.71%) | UPSTREAM_BUG=58 | FAIL=212 (non-wasm=162, wasm=50)`.
 - **P2306**: Fixed `wasm/jsapi/idlharness.any.html` (91/91), `html/dom/usvstring-reflection.https.html` (19/19), `wasm/core/memory64/table_{fill,get,grow,set}64` (4/4), and `wasm/core/multi-memory/imports3` (37/37); added Audit #38 to `GEMINI.md`.
 - **P2310**: Fixed `wasm/core/memory64/memory64-imports` (242/242), `wasm/core/multi-memory/imports2` (49/49), `wasm/core/multi-memory/memory_grow` (58/58), and `wasm/core/multi-memory/memory_size_import` (12/12).
+- **P2314**: Crossed `FAIL < 200` milestone (`FAIL = 199`, `PASS = 11,544 / 11,801 = 97.82%`). Fixed `wasm/core/multi-memory/load1` (23/23) and `wasm/core/multi-memory/linking2` (16/16) via Fast/Classic engine alignment for exported/imported `WebAssembly.Memory`; added SFNT vertical metrics parser to `fonts_impl.cp` and inline transform fallback to `element_ext_impl.cp`.
