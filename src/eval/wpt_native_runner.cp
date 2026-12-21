@@ -3817,6 +3817,92 @@ fn wptDebugDiffEnabled(): bool {
     return false;
 }
 
+fn wptDebugDiffRowsEnabled(): bool {
+    if (ev := std.c.getenv("WPT_DEBUG_DIFF_ROWS")) {
+        return std.mem.eql(u8, std.mem.span(ev), "1");
+    }
+    return false;
+}
+
+fn wptParseU32Prefix(s: []const u8): u32 {
+    let val: u32 = 0;
+    let i: usize = 0;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        val = val * 10 + @as(u32, s[i] - '0');
+    }
+    return val;
+}
+
+fn wptIsWhiteOrTransparent(buf: []const u8, off: usize): bool {
+    if (buf[off + 3] == 0) return true;
+    return buf[off] >= 250 && buf[off + 1] >= 250 && buf[off + 2] >= 250;
+}
+
+fn wptDebugDiffRowsPrint(a: []const u8, b: []const u8, width: u32) {
+    if (width == 0) return;
+    const min_len = @min(a.len, b.len);
+    const num_pixels = min_len / 4;
+    const height = @as(u32, @intCast(num_pixels / @as(usize, width)));
+    let y_start: u32 = 0;
+    let y_end: u32 = height;
+    let show_ascii = false;
+    if (ev := std.c.getenv("WPT_DEBUG_DIFF_Y")) {
+        const s = std.mem.span(ev);
+        if (colon := std.mem.indexOfScalar(u8, s, ':')) {
+            y_start = wptParseU32Prefix(s[0..colon]);
+            y_end = wptParseU32Prefix(s[colon + 1 .. s.len]);
+            if (y_end > height) y_end = height;
+            if (y_end < y_start) y_end = y_start;
+            show_ascii = true;
+        }
+    }
+    let printed: u32 = 0;
+    let y = y_start;
+    while (y < y_end && printed < 40) : (y += 1) {
+        let row_diff: u32 = 0;
+        let row_x0: u32 = 0;
+        let row_x1: u32 = 0;
+        let x: u32 = 0;
+        while (x < width) : (x += 1) {
+            const off = (@as(usize, y) * @as(usize, width) + @as(usize, x)) * 4;
+            if (a[off] != b[off] || a[off + 1] != b[off + 1] || a[off + 2] != b[off + 2] || a[off + 3] != b[off + 3]) {
+                if (row_diff == 0) {
+                    row_x0 = x;
+                }
+                row_x1 = x;
+                row_diff += 1;
+            }
+        }
+        if (row_diff > 0) {
+            if (show_ascii) {
+                let line: [120]u8 = undefined;
+                const span_len = @min(width - row_x0, @as(u32, 120));
+                let i: u32 = 0;
+                while (i < span_len) : (i += 1) {
+                    const off = (@as(usize, y) * @as(usize, width) + @as(usize, row_x0 + i)) * 4;
+                    if (a[off] == b[off] && a[off + 1] == b[off + 1] && a[off + 2] == b[off + 2] && a[off + 3] == b[off + 3]) {
+                        line[i] = '.';
+                    } else {
+                        const aw = wptIsWhiteOrTransparent(a, off);
+                        const bw = wptIsWhiteOrTransparent(b, off);
+                        if (!aw && bw) {
+                            line[i] = '#';
+                        } else if (aw && !bw) {
+                            line[i] = '+';
+                        } else {
+                            line[i] = 'X';
+                        }
+                    }
+                }
+                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d} |{s}|\n", .{ y, row_diff, row_x0, row_x1, line[0..span_len] });
+            } else {
+                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d}\n", .{ y, row_diff, row_x0, row_x1 });
+            }
+            printed += 1;
+        }
+    }
+}
+
 fn wptComputeDiffBbox(a: []const u8, b: []const u8, width: u32): WptDiffBbox {
     let bb = WptDiffBbox{};
     if (width == 0) return bb;
@@ -11454,7 +11540,11 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
-            const bb = if (wptDebugDiffEnabled()) wptComputeDiffBbox(test_rgba, ref_rgba, if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0)) else WptDiffBbox{};
+            const diff_w = if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0);
+            const bb = if (wptDebugDiffEnabled()) wptComputeDiffBbox(test_rgba, ref_rgba, diff_w) else WptDiffBbox{};
+            if (wptDebugDiffRowsEnabled() && diff.diff_pixels > 0) {
+                wptDebugDiffRowsPrint(test_rgba, ref_rgba, diff_w);
+            }
             const bbox_s = if (bb.found) wptFormatDiffBbox(allocator, bb) else "";
             defer if (bbox_s.len > 0) allocator.free(bbox_s);
             if (kind == .mismatch) {
@@ -11554,8 +11644,12 @@ pub struct WptNativeRunner {
                 const diff = compareRgbaBuffers(test_rgba, ref_rgba);
                 if (diff.diff_pixels < best_diff.diff_pixels) {
                     best_diff = diff;
+                    const diff_w = if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0);
                     if (debug_diff) {
-                        best_bb = wptComputeDiffBbox(test_rgba, ref_rgba, if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0));
+                        best_bb = wptComputeDiffBbox(test_rgba, ref_rgba, diff_w);
+                    }
+                    if (wptDebugDiffRowsEnabled() && diff.diff_pixels > 0) {
+                        wptDebugDiffRowsPrint(test_rgba, ref_rgba, diff_w);
                     }
                 }
                 if (diff.diff_pixels <= meta.fuzzy_total_pixels && diff.max_channel_delta <= meta.fuzzy_max_diff) {

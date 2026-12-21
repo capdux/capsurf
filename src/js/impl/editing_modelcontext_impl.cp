@@ -12277,7 +12277,7 @@ fn splitOutOfPureInlineValueParentImpl(ctx: *JSContext, doc: JSValue, node: JSVa
 
     let font_size_to_span = false;
     let fs_span_kw: []const u8 = "";
-    if (std.mem.eql(u8, cmd, "fontsize") && std.mem.eql(u8, ptag, "font") && getPropInt(ctx, node, "nodeType", 0) == 1) {
+    if (false && std.mem.eql(u8, cmd, "fontsize") && std.mem.eql(u8, ptag, "font") && getPropInt(ctx, node, "nodeType", 0) == 1) {
         const ntag_fs = getNodeTagLower(ctx, node, alloc);
         const node_is_span = std.mem.eql(u8, ntag_fs, "span");
         if (ntag_fs.len > 0) alloc.free(ntag_fs);
@@ -13191,12 +13191,24 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                 const is_pure_p = isPureInlineValueElem(ctx, parent, ptag_a, cmd, alloc);
                 if (ptag_a.len > 0) alloc.free(ptag_a);
                 if (is_pure_p && ancestorMatchesInlineValue(ctx, parent, cmd, val, alloc)) {
+                    let grand_mismatch = false;
+                    if (std.mem.eql(u8, cmd, "forecolor")) {
+                        const gp_a = getPropCStr(ctx, parent, "parentNode");
+                        if (jsIsObj(gp_a) && getPropInt(ctx, gp_a, "nodeType", 0) == 1) {
+                            const gtag_a = getNodeTagLower(ctx, gp_a, alloc);
+                            if (isPureInlineValueElem(ctx, gp_a, gtag_a, cmd, alloc) && std.mem.eql(u8, gtag_a, "font") && !std.mem.eql(u8, gtag_a, wrap_tag)) {
+                                grand_mismatch = true;
+                            }
+                            if (gtag_a.len > 0) alloc.free(gtag_a);
+                        }
+                        JS_FreeValue(ctx, gp_a);
+                    }
                     const pfc_a = getPropCStr(ctx, parent, "firstChild");
                     const plc_a = getPropCStr(ctx, parent, "lastChild");
                     const sole_a = jsIsObj(pfc_a) && jsIsObj(plc_a) && jsStrictEq(pfc_a, plc_a);
                     JS_FreeValue(ctx, pfc_a);
                     JS_FreeValue(ctx, plc_a);
-                    if (sole_a) {
+                    if (sole_a && !grand_mismatch) {
                         unwrapPreservingChildren(ctx, parent);
                         return true;
                     }
@@ -20545,8 +20557,23 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                 }
                             }
                         }
+                        let is_u_other_td_css = false;
+                        if (style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                            std.mem.eql(u8, ptag_neg, "u") &&
+                            elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc))
+                        {
+                            if (tds_u := getElemTextDecoLower(ctx, parent, alloc)) {
+                                const has_ul_u = std.mem.indexOf(u8, tds_u, "underline") != null;
+                                const has_ov_u = std.mem.indexOf(u8, tds_u, "overline") != null;
+                                const has_lt_u = std.mem.indexOf(u8, tds_u, "line-through") != null;
+                                if (!has_ul_u && (has_ov_u || has_lt_u)) {
+                                    is_u_other_td_css = true;
+                                }
+                                alloc.free(tds_u);
+                            }
+                        }
                         const is_s_ov_noncss = !style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
-                            (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike")) &&
+                            (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike") || std.mem.eql(u8, ptag_neg, "u")) &&
                             elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc);
                         if (ptag_neg.len > 0) alloc.free(ptag_neg);
                         if (td_merge_attr.len > 0) {
@@ -20594,11 +20621,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                     * = JS_GetException(ctx);
                                 }
                             }
-                        } else if (!style_with_css_s && (is_other_pure_span || is_s_ov_noncss)) {
+                        } else if ((!style_with_css_s && (is_other_pure_span || is_s_ov_noncss)) || is_u_other_td_css) {
                             const gp = getPropCStr(ctx, parent, "parentNode");
                             defer JS_FreeValue(ctx, gp);
                             if (jsIsObj(gp)) {
-                                const w_outer = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, false);
+                                const w_outer = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, style_with_css_s);
                                 if (jsIsObj(w_outer)) {
                                     const ins_gp = getPropCStr(ctx, gp, "insertBefore");
                                     const app_wo = getPropCStr(ctx, w_outer, "appendChild");
@@ -20612,7 +20639,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                     }
                                     JS_FreeValue(ctx, ins_gp);
                                     JS_FreeValue(ctx, app_wo);
-                                    mergeAdjacentStyleWrapper(ctx, w_outer, cmd, false, alloc);
+                                    mergeAdjacentStyleWrapper(ctx, w_outer, cmd, style_with_css_s, alloc);
                                     JS_FreeValue(ctx, w_outer);
                                     setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
                                     return jsBool(true);

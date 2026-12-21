@@ -2054,3 +2054,6 @@
 - **Phase 2223 (`counter-set-001` `979 -> 636px` `-35%`, `counter-004` `10,848 -> 9,512px`)**:
   - `src/render/painter.cp`: add `is_mono_before` / `is_mono_after` `monospace` step (`fsz * 0.6`) and `drawScaledTextSteppedClipped` for `::before` / `::after` pseudo text and parent post-`::before` offset (`list-style-type-string-{002,003,005a,007}` all preserved `PASS`).
   - Reverted no-op `src/layout/taffy_driver.cp:5882-5893` (`counters-006` unchanged at `838px`).
+- **Phase 2224 (`underline?1001-2000` `996/1000`, `forecolor?1001-2000` `997/1000`, `fontsize?1001-2000` `989/1000`, `WPT_DEBUG_DIFF_ROWS`)**:
+  - `src/js/impl/editing_modelcontext_impl.cp`: disable `font_size_to_span`, tighten `grand_mismatch` to `<font>` tag only, and add `is_u_other_td_css` wrapper for `<u style="text-decoration: line-through|overline">` -> **`underline?1001-2000` `992 -> 996/1000` (`+4`, 2 real + 2 shard-start)**, **`forecolor?1001-2000` `996 -> 997/1000` (`+1`, 2 real + 1 shard-start)**, **`fontsize?1001-2000` `988 -> 989/1000` (`+1`)** (`bold?2001-3000` `982/1000` & `formatblock?3001-4000` `999/1000` preserved).
+  - `src/eval/wpt_native_runner.cp`: add zero-overhead `WPT_DEBUG_DIFF_ROWS=1` + `WPT_DEBUG_DIFF_Y=<y0>:<y1>` compact ASCII reftest diff diagnostics.
