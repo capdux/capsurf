@@ -4377,19 +4377,47 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
                 const nk = @as(i32, @intCast(kids.items.len));
                 if (end_idx > nk) end_idx = nk;
             } else {
-                // Also strip align from enclosing sole-child editable ancestors (e.g. <table align=left> around <tbody>)
-                let cur_anc = gp;
-                while (jsIsObj(cur_anc) && getPropInt(ctx, cur_anc, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_anc) && (!jsIsObj(host) || !jsStrictEq(cur_anc, host))) {
-                    const atag = getNodeTagLower(ctx, cur_anc, alloc);
-                    const is_tbl = std.mem.eql(u8, atag, "table") || std.mem.eql(u8, atag, "tbody") || std.mem.eql(u8, atag, "thead") || std.mem.eql(u8, atag, "tfoot");
-                    if (atag.len > 0) alloc.free(atag);
-                    if (!is_tbl) break;
-                    * = stripAlignFromSingleElem(ctx, cur_anc, false);
-                    const next_anc = getPropCStr(ctx, cur_anc, "parentNode");
-                    JS_FreeValue(ctx, cur_anc);
-                    cur_anc = next_anc;
+                // Promote editable <div dir="rtl"> so alignment wrapper encloses the dir container
+                // rather than wrapping its children inside it.
+                let promoted_rtl = false;
+                const ptag_rtl = getNodeTagLower(ctx, parent, alloc);
+                let is_rtl_div = false;
+                if (std.mem.eql(u8, ptag_rtl, "div")) {
+                    if (dv := callGetAttributeLower(ctx, parent, "dir", alloc)) {
+                        is_rtl_div = std.mem.eql(u8, std.mem.trim(u8, dv, " \t\r\n"), "rtl");
+                        alloc.free(dv);
+                    }
                 }
-                JS_FreeValue(ctx, cur_anc);
+                if (ptag_rtl.len > 0) alloc.free(ptag_rtl);
+                if (is_rtl_div && isNodeEditable(ctx, gp) && isAllowedChildOfDiv(ctx, parent) && p_idx >= 0) {
+                    dom_mutated = true;
+                    JS_FreeValue(ctx, parent);
+                    parent = gp;
+                    freeJSValueList(ctx, &kids);
+                    kids = std.ArrayListUnmanaged(JSValue).empty;
+                    collectNodeChildren(ctx, parent, &kids);
+                    if (kids.items.len == 0) return;
+                    start_idx = p_idx;
+                    end_idx = p_idx + 1;
+                    const nk_rtl = @as(i32, @intCast(kids.items.len));
+                    if (end_idx > nk_rtl) end_idx = nk_rtl;
+                    promoted_rtl = true;
+                }
+                if (!promoted_rtl) {
+                    // Also strip align from enclosing sole-child editable ancestors (e.g. <table align=left> around <tbody>)
+                    let cur_anc = gp;
+                    while (jsIsObj(cur_anc) && getPropInt(ctx, cur_anc, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_anc) && (!jsIsObj(host) || !jsStrictEq(cur_anc, host))) {
+                        const atag = getNodeTagLower(ctx, cur_anc, alloc);
+                        const is_tbl = std.mem.eql(u8, atag, "table") || std.mem.eql(u8, atag, "tbody") || std.mem.eql(u8, atag, "thead") || std.mem.eql(u8, atag, "tfoot");
+                        if (atag.len > 0) alloc.free(atag);
+                        if (!is_tbl) break;
+                        * = stripAlignFromSingleElem(ctx, cur_anc, false);
+                        const next_anc = getPropCStr(ctx, cur_anc, "parentNode");
+                        JS_FreeValue(ctx, cur_anc);
+                        cur_anc = next_anc;
+                    }
+                    JS_FreeValue(ctx, cur_anc);
+                }
             }
         } else {
             JS_FreeValue(ctx, gp);
@@ -4412,6 +4440,19 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     const nklen = @as(i32, @intCast(kids.items.len));
     if (start_idx >= nklen) return;
     if (end_idx > nklen) end_idx = nklen;
+
+    // Extend across adjacent editable whitespace-only text nodes so surrounding
+    // align-only <div>/<center> wrappers can merge cleanly per W3C editing block-extend.
+    while (start_idx > 0) {
+        const prev_ws = kids.items[@as(usize, @intCast(start_idx - 1))];
+        if (!isNodeEditable(ctx, prev_ws) || !isInvisibleWhitespaceTextNode(ctx, prev_ws)) break;
+        start_idx -= 1;
+    }
+    while (end_idx < nklen) {
+        const next_ws = kids.items[@as(usize, @intCast(end_idx))];
+        if (!isNodeEditable(ctx, next_ws) || !isInvisibleWhitespaceTextNode(ctx, next_ws)) break;
+        end_idx += 1;
+    }
 
     // Pass 2: wrap contiguous editable allowed children whose alignment != target
     const ce_fn = getPropCStr(ctx, doc, "createElement");
@@ -4514,6 +4555,30 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
                 if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
                 dom_mutated = true;
             }
+            // Merge adjacent following align-only div with identical alignment into wrapper
+            const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
+            if (jsIsObj(next_sib) && isNodeEditable(ctx, next_sib) && isDivWithOnlyAlign(ctx, next_sib, alignment)) {
+                const rem_p = getPropCStr(ctx, parent, "removeChild");
+                while (true) {
+                    const nfc = getPropCStr(ctx, next_sib, "firstChild");
+                    if (!jsIsObj(nfc)) {
+                        JS_FreeValue(ctx, nfc);
+                        break;
+                    }
+                    let maa: [1]JSValue = [nfc];
+                    const mar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&maa[0])) };
+                    if (jsIsException(mar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, mar);
+                    JS_FreeValue(ctx, nfc);
+                }
+                if (JS_IsFunction(ctx, rem_p)) {
+                    let rna: [1]JSValue = [next_sib];
+                    const rnr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&rna[0])) };
+                    if (jsIsException(rnr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rnr);
+                }
+                JS_FreeValue(ctx, rem_p);
+                dom_mutated = true;
+            }
+            JS_FreeValue(ctx, next_sib);
         }
         JS_FreeValue(ctx, app_fn);
         JS_FreeValue(ctx, wrapper);
@@ -6085,7 +6150,7 @@ fn isStyleTagForCmd(tag: []const u8, cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "bold")) return std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong");
     if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em");
     if (std.mem.eql(u8, cmd, "underline")) return std.mem.eql(u8, tag, "u");
-    if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike") || std.mem.eql(u8, tag, "del");
+    if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike");
     if (std.mem.eql(u8, cmd, "subscript") || std.mem.eql(u8, cmd, "superscript")) {
         return std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup");
     }
@@ -18858,11 +18923,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                     }
                                 } else if (std.mem.eql(u8, cmd, "strikethrough") && !has_lt && (has_ov || has_ul)) {
                                     if (has_ul && has_ov) {
-                                        td_merge_attr = "text-decoration: line-through underline overline";
+                                        td_merge_attr = "text-decoration: underline overline line-through";
                                     } else if (has_ul) {
-                                        td_merge_attr = "text-decoration: line-through underline";
+                                        td_merge_attr = "text-decoration: underline line-through";
                                     } else {
-                                        td_merge_attr = "text-decoration: line-through overline";
+                                        td_merge_attr = "text-decoration: overline line-through";
                                     }
                                 }
                                 alloc.free(tds);
