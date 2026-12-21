@@ -3842,6 +3842,55 @@ fn unwrapPreservingChildren(ctx: *JSContext, elem: JSValue) {
     }
 }
 
+fn isBrElementForJustify(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const alloc = std.heap.c_allocator;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return std.mem.eql(u8, tag, "br");
+}
+
+fn unwrapBlockElemPreservingBreaks(ctx: *JSContext, node: JSValue) {
+    if (!jsIsObj(node)) return;
+    const parent = getPropCStr(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const lc = getPropCStr(ctx, node, "lastChild");
+    const next = getPropCStr(ctx, node, "nextSibling");
+    const need_after_br = jsIsObj(lc) &&
+        !isBlockNodeForEditing(ctx, lc) &&
+        !isBrElementForJustify(ctx, lc) &&
+        jsIsObj(next) &&
+        !isBlockNodeForEditing(ctx, next) &&
+        !isBrElementForJustify(ctx, next) &&
+        !isInvisibleWhitespaceTextNode(ctx, next);
+    JS_FreeValue(ctx, lc);
+    if (need_after_br) {
+        const doc = getPropCStr(ctx, node, "ownerDocument");
+        const ce_fn = if (jsIsObj(doc)) getPropCStr(ctx, doc, "createElement") else jsUndefined();
+        const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+        if (jsIsObj(doc) && JS_IsFunction(ctx, ce_fn) && JS_IsFunction(ctx, ins_fn)) {
+            const br_tag = jsNewString(ctx, "br");
+            let ca: [1]JSValue = [br_tag];
+            const br = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
+            JS_FreeValue(ctx, br_tag);
+            if (!jsIsException(br) && jsIsObj(br)) {
+                let ia: [2]JSValue = [br, next];
+                const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+                if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                JS_FreeValue(ctx, br);
+            } else if (jsIsException(br)) {
+                * = JS_GetException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, ins_fn);
+        JS_FreeValue(ctx, ce_fn);
+        JS_FreeValue(ctx, doc);
+    }
+    JS_FreeValue(ctx, next);
+    unwrapPreservingChildren(ctx, node);
+}
+
 fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
     if (!jsIsObj(node)) return;
     if (getPropInt(ctx, node, "nodeType", 0) != 1) return;
@@ -3897,7 +3946,11 @@ fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
         const attrs_len = getPropInt(ctx, attrs, "length", 0);
         JS_FreeValue(ctx, attrs);
         if (attrs_len == 0) {
-            unwrapPreservingChildren(ctx, node);
+            if (is_center || std.mem.eql(u8, tag, "div")) {
+                unwrapBlockElemPreservingBreaks(ctx, node);
+            } else {
+                unwrapPreservingChildren(ctx, node);
+            }
         }
     }
 }
@@ -4011,7 +4064,7 @@ fn stripAlignFromSingleElem(ctx: *JSContext, node: JSValue, allow_unwrap: bool):
             const attrs_len = getPropInt(ctx, attrs, "length", 0);
             JS_FreeValue(ctx, attrs);
             if (attrs_len == 0) {
-                unwrapPreservingChildren(ctx, node);
+                unwrapBlockElemPreservingBreaks(ctx, node);
                 return true;
             }
         }
@@ -4464,6 +4517,7 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     let style_buf: [64]u8 = undefined;
     const style_str = std.fmt.bufPrint(&style_buf, "text-align: {s}", .{alignment}) catch "text-align: left";
 
+    const parent_editable = isNodeEditable(ctx, parent);
     let idx: i32 = start_idx;
     while (idx < end_idx) {
         const ch = kids.items[@as(usize, @intCast(idx))];
@@ -4486,7 +4540,8 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
         let run_end = idx + 1;
         while (run_end < end_idx) {
             const nxt = kids.items[@as(usize, @intCast(run_end))];
-            if (!isNodeEditable(ctx, nxt) || !isAllowedChildOfDiv(ctx, nxt) || std.mem.eql(u8, getNodeAlignmentValue(ctx, nxt), alignment)) {
+            const nxt_ok = isNodeEditable(ctx, nxt) || (parent_editable && !isBlockNodeForEditing(ctx, nxt));
+            if (!nxt_ok || !isAllowedChildOfDiv(ctx, nxt) || std.mem.eql(u8, getNodeAlignmentValue(ctx, nxt), alignment)) {
                 break;
             }
             run_end += 1;
@@ -6326,7 +6381,7 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
         if (std.mem.eql(u8, cmd, "bold")) return std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong");
         if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i");
         if (std.mem.eql(u8, cmd, "underline")) return std.mem.eql(u8, tag, "u");
-        if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "strike");
+        if (std.mem.eql(u8, cmd, "strikethrough")) return false;
         return false;
     }
     if (!std.mem.eql(u8, tag, "span")) return false;
@@ -11094,26 +11149,67 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
     } else if (isSamePureStyleElem(ctx, target, target, cmd, false, alloc) &&
         isPureTagOrStyleSpanForMerge(ctx, next, cmd, style_with_css, alloc))
     {
-        const ins_n = getPropCStr(ctx, next, "insertBefore");
-        if (JS_IsFunction(ctx, ins_n)) {
-            const first_nch = getPropCStr(ctx, next, "firstChild");
-            while (true) {
-                const ch2 = getPropCStr(ctx, target, "firstChild");
-                if (!jsIsObj(ch2)) {
-                    JS_FreeValue(ctx, ch2);
-                    break;
+        if (std.mem.eql(u8, cmd, "strikethrough") && !style_with_css) {
+            const doc_m = getPropCStr(ctx, next, "ownerDocument");
+            const ce_m = if (jsIsObj(doc_m)) getPropCStr(ctx, doc_m, "createElement") else jsUndefined();
+            const ins_p_m = getPropCStr(ctx, parent, "insertBefore");
+            if (jsIsObj(doc_m) && JS_IsFunction(ctx, ce_m) && JS_IsFunction(ctx, ins_p_m)) {
+                const s_tag = jsNewString(ctx, "s");
+                let sca_m: [1]JSValue = [s_tag];
+                const s_el = unsafe { JS_Call(ctx, ce_m, doc_m, 1, @ptrCast(&sca_m[0])) };
+                JS_FreeValue(ctx, s_tag);
+                if (!jsIsException(s_el) && jsIsObj(s_el)) {
+                    const app_s = getPropCStr(ctx, s_el, "appendChild");
+                    if (JS_IsFunction(ctx, app_s)) {
+                        while (true) {
+                            const ch2 = getPropCStr(ctx, next, "firstChild");
+                            if (!jsIsObj(ch2)) {
+                                JS_FreeValue(ctx, ch2);
+                                break;
+                            }
+                            let aa_s: [1]JSValue = [ch2];
+                            const ar_s = unsafe { JS_Call(ctx, app_s, s_el, 1, @ptrCast(&aa_s[0])) };
+                            if (jsIsException(ar_s)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar_s);
+                            JS_FreeValue(ctx, ch2);
+                        }
+                        let ia_s: [2]JSValue = [s_el, next];
+                        const ir_s = unsafe { JS_Call(ctx, ins_p_m, parent, 2, @ptrCast(&ia_s[0])) };
+                        if (jsIsException(ir_s)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir_s);
+                        let ra_s: [1]JSValue = [next];
+                        const rr_s = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra_s[0])) };
+                        if (jsIsException(rr_s)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr_s);
+                    }
+                    JS_FreeValue(ctx, app_s);
+                    JS_FreeValue(ctx, s_el);
+                } else if (jsIsException(s_el)) {
+                    * = JS_GetException(ctx);
                 }
-                let ia2: [2]JSValue = [ch2, first_nch];
-                const ir2 = unsafe { JS_Call(ctx, ins_n, next, 2, @ptrCast(&ia2[0])) };
-                if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
-                JS_FreeValue(ctx, ch2);
             }
-            JS_FreeValue(ctx, first_nch);
-            let ra2: [1]JSValue = [target];
-            const rr2 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra2[0])) };
-            if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
+            JS_FreeValue(ctx, ins_p_m);
+            JS_FreeValue(ctx, ce_m);
+            JS_FreeValue(ctx, doc_m);
+        } else {
+            const ins_n = getPropCStr(ctx, next, "insertBefore");
+            if (JS_IsFunction(ctx, ins_n)) {
+                const first_nch = getPropCStr(ctx, next, "firstChild");
+                while (true) {
+                    const ch2 = getPropCStr(ctx, target, "firstChild");
+                    if (!jsIsObj(ch2)) {
+                        JS_FreeValue(ctx, ch2);
+                        break;
+                    }
+                    let ia2: [2]JSValue = [ch2, first_nch];
+                    const ir2 = unsafe { JS_Call(ctx, ins_n, next, 2, @ptrCast(&ia2[0])) };
+                    if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+                    JS_FreeValue(ctx, ch2);
+                }
+                JS_FreeValue(ctx, first_nch);
+                let ra2: [1]JSValue = [target];
+                const rr2 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra2[0])) };
+                if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
+            }
+            JS_FreeValue(ctx, ins_n);
         }
-        JS_FreeValue(ctx, ins_n);
     }
     JS_FreeValue(ctx, next);
 }
@@ -14840,6 +14936,11 @@ fn ipDeleteSelection(ctx: *JSContext, doc: JSValue, range: JSValue, host: JSValu
         return;
     }
 
+    const start_block = delFindEnclosingBlock(ctx, sc, host);
+    const end_block = delFindEnclosingBlock(ctx, ec, host);
+    defer JS_FreeValue(ctx, start_block);
+    defer JS_FreeValue(ctx, end_block);
+
     callRangeDeleteContents(ctx, range);
     const new_sc = getPropCStr(ctx, range, "startContainer");
     defer JS_FreeValue(ctx, new_sc);
@@ -14855,6 +14956,23 @@ fn ipDeleteSelection(ctx: *JSContext, doc: JSValue, range: JSValue, host: JSValu
             }
         } else {
             delPruneEmptyInlineAncestors(ctx, range, new_sc, host);
+        }
+    }
+
+    if (jsIsObj(start_block) && jsIsObj(end_block) && !jsStrictEq(start_block, end_block)) {
+        const sp = getPropCStr(ctx, start_block, "parentNode");
+        const ep = getPropCStr(ctx, end_block, "parentNode");
+        const can_merge = jsIsObj(sp) && jsIsObj(ep) &&
+            !delIsAncestorOrSelf(ctx, start_block, end_block) &&
+            !delIsAncestorOrSelf(ctx, end_block, start_block) &&
+            !delIsTableBoundaryElem(ctx, start_block, alloc) &&
+            !delIsTableBoundaryElem(ctx, end_block, alloc) &&
+            isNodeEditable(ctx, start_block) && isNodeEditable(ctx, end_block) &&
+            (!jsIsObj(host) || (delIsAncestorOrSelf(ctx, host, start_block) && delIsAncestorOrSelf(ctx, host, end_block)));
+        JS_FreeValue(ctx, sp);
+        JS_FreeValue(ctx, ep);
+        if (can_merge) {
+            delMergeBlocks(ctx, range, start_block, end_block, host, alloc);
         }
     }
     // If deleting emptied an editing host or td/th, insert placeholder <br> so insertParagraph produces two lines
@@ -15242,6 +15360,34 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         }
         if (is_empty_item) {
             ipSplitParentAroundContainer(ctx, container);
+            if (std.mem.eql(u8, ctag, "dt") || std.mem.eql(u8, ctag, "dd")) {
+                let sg: usize = 0;
+                while (sg < 32) : (sg += 1) {
+                    const np = getPropCStr(ctx, container, "parentNode");
+                    if (!jsIsObj(np) || jsStrictEq(np, host) || !isNodeEditable(ctx, np) || getPropInt(ctx, np, "nodeType", 0) != 1) {
+                        JS_FreeValue(ctx, np);
+                        break;
+                    }
+                    const npt = getNodeTagLower(ctx, np, alloc);
+                    const np_is_dt_dd = std.mem.eql(u8, npt, "dt") || std.mem.eql(u8, npt, "dd");
+                    if (npt.len > 0) alloc.free(npt);
+                    if (!np_is_dt_dd) {
+                        JS_FreeValue(ctx, np);
+                        break;
+                    }
+                    const gp = getPropCStr(ctx, np, "parentNode");
+                    let gp_is_dl = false;
+                    if (jsIsObj(gp) && isNodeEditable(ctx, gp) && getPropInt(ctx, gp, "nodeType", 0) == 1) {
+                        const gpt = getNodeTagLower(ctx, gp, alloc);
+                        gp_is_dl = std.mem.eql(u8, gpt, "dl");
+                        if (gpt.len > 0) alloc.free(gpt);
+                    }
+                    JS_FreeValue(ctx, gp);
+                    JS_FreeValue(ctx, np);
+                    if (!gp_is_dl) break;
+                    ipSplitParentAroundContainer(ctx, container);
+                }
+            }
             if (delGetChildCount(ctx, container) == 0) {
                 const br = lbCreateBr(ctx, doc, ce_fn);
                 if (jsIsObj(br)) {

@@ -187,6 +187,7 @@ pub struct BoxNode {
     anonymous_reason: AnonymousReason = .None,
     formatting_context: FormattingContextKind = .None,
     outside_list_marker: bool = false,
+    is_list_item: bool = false,
 
     fn isOutOfFlow(): bool {
         return _.style.out_of_flow;
@@ -1483,6 +1484,7 @@ struct BoxBuilderCtx {
             list_index: item_list_index,
             tag_name: node_data.tag_name,
             owner_dom_node: dom_node,
+            is_list_item: is_li,
         })?;
         _.tree.mapDomToBox(dom_node, box_id)?;
 
@@ -1552,7 +1554,7 @@ struct BoxBuilderCtx {
         resolved_style: ResolvedLayoutStyle,
         item_list_index: i32,
     ): u32! {
-        const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow() && resolved_style.display != .InlineBlock;
+        const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow();
         let marker_style = anonymousInlineStyle(cv);
         if (is_outside_marker) {
             marker_style.out_of_flow = true;

@@ -4229,7 +4229,7 @@ fn tp_nearestListItemAncestor(box_tree: *const BoxTree, box_id: u32): u32 {
     let guard: u32 = 0;
     while (cur != NULL_BOX_ID && box_tree.isValid(cur) && guard < TP_MAX_LAYOUT_DEPTH) : (guard += 1) {
         const node = &box_tree.nodes.items[@as(usize, cur)];
-        if (node.style.display == .ListItem) {
+        if (node.style.display == .ListItem || node.is_list_item) {
             return cur;
         }
         cur = node.parent;
