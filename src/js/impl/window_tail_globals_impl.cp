@@ -7023,7 +7023,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                 if (src_mod_d := src_inst_d.mod_data) {
                                     if (src_mod_d.handle.orig_bytecode.len > 0) {
                                         const exp_ns = wtgToSlice(ctx, alloc, maybe_name);
-                                        if (!wtgWasmCheckImportFuncRecEq(src_mod_d.handle.orig_bytecode, exp_ns, mod_data.handle.orig_bytecode, @as(u32, @intCast(ii)))) {
+                                        if (!wtgWasmCheckImportFuncRecEq(alloc, src_mod_d.handle.orig_bytecode, exp_ns, mod_data.handle.orig_bytecode, @as(u32, @intCast(ii)))) {
                                             sig_mismatch = true;
                                         }
                                         alloc.free(exp_ns);
@@ -8660,7 +8660,445 @@ fn wtgWasmFindFuncTypeInTs(
     return null;
 }
 
+struct WasmTsTypeInfo {
+    rec_id: u32,
+    rec_start: u32,
+    rec_size: u32,
+    rec_sub_idx: u32,
+    is_final: bool,
+    sup_off: u32,
+    sup_count: u32,
+    body_start: usize,
+    body_end: usize,
+}
+
+struct WasmTsRecInfo {
+    start_tidx: u32,
+    size: u32,
+}
+
+struct WasmTsTable {
+    ts: []const u8,
+    types: []WasmTsTypeInfo,
+    recs: []WasmTsRecInfo,
+    sups: []u32,
+    valid: bool,
+}
+
+struct WasmTsValType {
+    is_ref: bool,
+    nullable: bool,
+    ht: i64,
+    next_pos: usize,
+    valid: bool,
+}
+
+fn wtgWasmTsReadValType(bytes: []const u8, pos: usize): WasmTsValType {
+    if (pos >= bytes.len) return WasmTsValType{ is_ref: false, nullable: false, ht: 0, next_pos: pos, valid: false };
+    const b = bytes[pos];
+    if (b == 0x63 || b == 0x64) {
+        let ht: i64 = 0;
+        const np = wtgWasmReadSleb(bytes, pos + 1, &ht);
+        return WasmTsValType{ is_ref: true, nullable: (b == 0x63), ht: ht, next_pos: np, valid: true };
+    }
+    if (b >= 0x69 && b <= 0x74) {
+        return WasmTsValType{ is_ref: true, nullable: true, ht: @as(i64, b) - 128, next_pos: pos + 1, valid: true };
+    }
+    return WasmTsValType{ is_ref: false, nullable: false, ht: @as(i64, b), next_pos: pos + 1, valid: true };
+}
+
+fn wtgWasmTsFreeTable(alloc: std.mem.Allocator, tbl: *WasmTsTable) {
+    if (tbl.types.len > 0) alloc.free(tbl.types);
+    if (tbl.recs.len > 0) alloc.free(tbl.recs);
+    if (tbl.sups.len > 0) alloc.free(tbl.sups);
+    tbl.types = [];
+    tbl.recs = [];
+    tbl.sups = [];
+    tbl.valid = false;
+}
+
+fn wtgWasmTsParseTable(alloc: std.mem.Allocator, ts_bytes: []const u8): WasmTsTable {
+    let out = WasmTsTable{ ts: ts_bytes, types: [], recs: [], sups: [], valid: false };
+    if (ts_bytes.len == 0) return out;
+
+    // Pass 1: count total types, rec groups, and supertype entries
+    let rp: usize = 0;
+    let entry_cnt: u32 = 0;
+    rp = wtgWasmReadUleb(ts_bytes, rp, &entry_cnt);
+    let total_types: u32 = 0;
+    let total_sups: u32 = 0;
+    let ei: u32 = 0;
+    while (ei < entry_cnt && rp < ts_bytes.len) : (ei += 1) {
+        let sub_cnt: u32 = 1;
+        if (ts_bytes[rp] == 0x4e) {
+            rp += 1;
+            rp = wtgWasmReadUleb(ts_bytes, rp, &sub_cnt);
+        }
+        let si: u32 = 0;
+        while (si < sub_cnt && rp < ts_bytes.len) : (si += 1) {
+            if (ts_bytes[rp] == 0x50 || ts_bytes[rp] == 0x4f) {
+                rp += 1;
+                let sup_cnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &sup_cnt);
+                total_sups += sup_cnt;
+                let sui: u32 = 0;
+                while (sui < sup_cnt && rp < ts_bytes.len) : (sui += 1) {
+                    rp = wtgWasmSkipUleb(ts_bytes, rp);
+                }
+            }
+            if (rp >= ts_bytes.len) return out;
+            const form = ts_bytes[rp];
+            rp += 1;
+            if (form == 0x60) {
+                let pcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &pcnt);
+                let pi: u32 = 0;
+                while (pi < pcnt && rp < ts_bytes.len) : (pi += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                }
+                let rcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &rcnt);
+                let ri: u32 = 0;
+                while (ri < rcnt && rp < ts_bytes.len) : (ri += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                }
+            } else if (form == 0x5f) {
+                let fcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &fcnt);
+                let fi: u32 = 0;
+                while (fi < fcnt && rp < ts_bytes.len) : (fi += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                    if (rp < ts_bytes.len) rp += 1;
+                }
+            } else if (form == 0x5e) {
+                rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                if (rp < ts_bytes.len) rp += 1;
+            } else {
+                return out;
+            }
+            total_types += 1;
+        }
+    }
+    if (total_types == 0 || entry_cnt == 0) return out;
+
+    let types_buf = alloc.alloc(WasmTsTypeInfo, total_types) catch return out;
+    let recs_buf = alloc.alloc(WasmTsRecInfo, entry_cnt) catch {
+        alloc.free(types_buf);
+        return out;
+    };
+    let sups_buf: []u32 = [];
+    if (total_sups > 0) {
+        sups_buf = alloc.alloc(u32, total_sups) catch {
+            alloc.free(types_buf);
+            alloc.free(recs_buf);
+            return out;
+        };
+    }
+
+    // Pass 2: populate metadata slices
+    rp = 0;
+    let ec2: u32 = 0;
+    rp = wtgWasmReadUleb(ts_bytes, rp, &ec2);
+    let cur_tidx: u32 = 0;
+    let cur_sup_off: u32 = 0;
+    ei = 0;
+    while (ei < ec2 && rp < ts_bytes.len) : (ei += 1) {
+        const rec_start = cur_tidx;
+        let sub_cnt: u32 = 1;
+        if (ts_bytes[rp] == 0x4e) {
+            rp += 1;
+            rp = wtgWasmReadUleb(ts_bytes, rp, &sub_cnt);
+        }
+        recs_buf[ei] = WasmTsRecInfo{ start_tidx: rec_start, size: sub_cnt };
+        let si: u32 = 0;
+        while (si < sub_cnt && rp < ts_bytes.len) : (si += 1) {
+            let is_final: bool = true;
+            let sup_off: u32 = cur_sup_off;
+            let sup_cnt: u32 = 0;
+            if (ts_bytes[rp] == 0x50 || ts_bytes[rp] == 0x4f) {
+                is_final = (ts_bytes[rp] == 0x4f);
+                rp += 1;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &sup_cnt);
+                let sui: u32 = 0;
+                while (sui < sup_cnt && rp < ts_bytes.len) : (sui += 1) {
+                    let sidx: u32 = 0;
+                    rp = wtgWasmReadUleb(ts_bytes, rp, &sidx);
+                    if (cur_sup_off < total_sups) {
+                        sups_buf[cur_sup_off] = sidx;
+                        cur_sup_off += 1;
+                    }
+                }
+            }
+            const body_start = rp;
+            if (rp >= ts_bytes.len) {
+                alloc.free(types_buf);
+                alloc.free(recs_buf);
+                if (sups_buf.len > 0) alloc.free(sups_buf);
+                return out;
+            }
+            const form = ts_bytes[rp];
+            rp += 1;
+            if (form == 0x60) {
+                let pcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &pcnt);
+                let pi: u32 = 0;
+                while (pi < pcnt && rp < ts_bytes.len) : (pi += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                }
+                let rcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &rcnt);
+                let ri: u32 = 0;
+                while (ri < rcnt && rp < ts_bytes.len) : (ri += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                }
+            } else if (form == 0x5f) {
+                let fcnt: u32 = 0;
+                rp = wtgWasmReadUleb(ts_bytes, rp, &fcnt);
+                let fi: u32 = 0;
+                while (fi < fcnt && rp < ts_bytes.len) : (fi += 1) {
+                    rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                    if (rp < ts_bytes.len) rp += 1;
+                }
+            } else if (form == 0x5e) {
+                rp = wtgWasmSkipTsValType(ts_bytes, rp);
+                if (rp < ts_bytes.len) rp += 1;
+            }
+            const body_end = rp;
+            types_buf[cur_tidx] = WasmTsTypeInfo{
+                rec_id: ei,
+                rec_start: rec_start,
+                rec_size: sub_cnt,
+                rec_sub_idx: si,
+                is_final: is_final,
+                sup_off: sup_off,
+                sup_count: sup_cnt,
+                body_start: body_start,
+                body_end: body_end,
+            };
+            cur_tidx += 1;
+        }
+    }
+
+    out.types = types_buf;
+    out.recs = recs_buf;
+    out.sups = sups_buf;
+    out.valid = true;
+    return out;
+}
+
+fn wtgWasmTsTypeIdxEquiv(
+    src_tbl: *const WasmTsTable,
+    s_tidx: u32,
+    s_rec_start: u32,
+    s_rec_end: u32,
+    imp_tbl: *const WasmTsTable,
+    i_tidx: u32,
+    i_rec_start: u32,
+    i_rec_end: u32,
+    memo: []u8,
+    memo_stride: usize,
+    depth: u32,
+): bool {
+    const s_in = (s_tidx >= s_rec_start && s_tidx < s_rec_end);
+    const i_in = (i_tidx >= i_rec_start && i_tidx < i_rec_end);
+    if (s_in || i_in) {
+        return s_in && i_in && ((s_tidx - s_rec_start) == (i_tidx - i_rec_start));
+    }
+    if (depth > 64) return false;
+    if (s_tidx >= src_tbl.types.len || i_tidx >= imp_tbl.types.len) return false;
+    const s_info = src_tbl.types[s_tidx];
+    const i_info = imp_tbl.types[i_tidx];
+    if (s_info.rec_sub_idx != i_info.rec_sub_idx) return false;
+    return wtgWasmTsRecGroupsEquiv(src_tbl, s_info.rec_id, imp_tbl, i_info.rec_id, memo, memo_stride, depth + 1);
+}
+
+fn wtgWasmTsValTypesEquiv(
+    src_tbl: *const WasmTsTable,
+    sp: *usize,
+    s_rec_start: u32,
+    s_rec_end: u32,
+    imp_tbl: *const WasmTsTable,
+    ip: *usize,
+    i_rec_start: u32,
+    i_rec_end: u32,
+    memo: []u8,
+    memo_stride: usize,
+    depth: u32,
+): bool {
+    const sv = wtgWasmTsReadValType(src_tbl.ts, sp.*);
+    const iv = wtgWasmTsReadValType(imp_tbl.ts, ip.*);
+    if (!sv.valid || !iv.valid) return false;
+    sp.* = sv.next_pos;
+    ip.* = iv.next_pos;
+    if (sv.is_ref != iv.is_ref) return false;
+    if (!sv.is_ref) return sv.ht == iv.ht;
+    if (sv.nullable != iv.nullable) return false;
+    if (sv.ht < 0 || iv.ht < 0) return sv.ht == iv.ht;
+    return wtgWasmTsTypeIdxEquiv(
+        src_tbl,
+        @as(u32, @intCast(sv.ht)),
+        s_rec_start,
+        s_rec_end,
+        imp_tbl,
+        @as(u32, @intCast(iv.ht)),
+        i_rec_start,
+        i_rec_end,
+        memo,
+        memo_stride,
+        depth,
+    );
+}
+
+fn wtgWasmTsBodiesEquiv(
+    src_tbl: *const WasmTsTable,
+    s_info: WasmTsTypeInfo,
+    imp_tbl: *const WasmTsTable,
+    i_info: WasmTsTypeInfo,
+    memo: []u8,
+    memo_stride: usize,
+    depth: u32,
+): bool {
+    let sp = s_info.body_start;
+    let ip = i_info.body_start;
+    if (sp >= s_info.body_end || ip >= i_info.body_end) return false;
+    const s_form = src_tbl.ts[sp];
+    const i_form = imp_tbl.ts[ip];
+    if (s_form != i_form) return false;
+    sp += 1;
+    ip += 1;
+    const s_rec_end = s_info.rec_start + s_info.rec_size;
+    const i_rec_end = i_info.rec_start + i_info.rec_size;
+    if (s_form == 0x60) {
+        let spc: u32 = 0;
+        let ipc: u32 = 0;
+        sp = wtgWasmReadUleb(src_tbl.ts, sp, &spc);
+        ip = wtgWasmReadUleb(imp_tbl.ts, ip, &ipc);
+        if (spc != ipc) return false;
+        let pi: u32 = 0;
+        while (pi < spc) : (pi += 1) {
+            if (!wtgWasmTsValTypesEquiv(src_tbl, &sp, s_info.rec_start, s_rec_end, imp_tbl, &ip, i_info.rec_start, i_rec_end, memo, memo_stride, depth)) {
+                return false;
+            }
+        }
+        let src_rc: u32 = 0;
+        let imp_rc: u32 = 0;
+        sp = wtgWasmReadUleb(src_tbl.ts, sp, &src_rc);
+        ip = wtgWasmReadUleb(imp_tbl.ts, ip, &imp_rc);
+        if (src_rc != imp_rc) return false;
+        let ri: u32 = 0;
+        while (ri < src_rc) : (ri += 1) {
+            if (!wtgWasmTsValTypesEquiv(src_tbl, &sp, s_info.rec_start, s_rec_end, imp_tbl, &ip, i_info.rec_start, i_rec_end, memo, memo_stride, depth)) {
+                return false;
+            }
+        }
+        return true;
+    } else if (s_form == 0x5f) {
+        let sfc: u32 = 0;
+        let ifc: u32 = 0;
+        sp = wtgWasmReadUleb(src_tbl.ts, sp, &sfc);
+        ip = wtgWasmReadUleb(imp_tbl.ts, ip, &ifc);
+        if (sfc != ifc) return false;
+        let fi: u32 = 0;
+        while (fi < sfc) : (fi += 1) {
+            if (!wtgWasmTsValTypesEquiv(src_tbl, &sp, s_info.rec_start, s_rec_end, imp_tbl, &ip, i_info.rec_start, i_rec_end, memo, memo_stride, depth)) {
+                return false;
+            }
+            if (sp >= src_tbl.ts.len || ip >= imp_tbl.ts.len) return false;
+            if (src_tbl.ts[sp] != imp_tbl.ts[ip]) return false;
+            sp += 1;
+            ip += 1;
+        }
+        return true;
+    } else if (s_form == 0x5e) {
+        if (!wtgWasmTsValTypesEquiv(src_tbl, &sp, s_info.rec_start, s_rec_end, imp_tbl, &ip, i_info.rec_start, i_rec_end, memo, memo_stride, depth)) {
+            return false;
+        }
+        if (sp >= src_tbl.ts.len || ip >= imp_tbl.ts.len) return false;
+        return src_tbl.ts[sp] == imp_tbl.ts[ip];
+    }
+    return false;
+}
+
+fn wtgWasmTsRecGroupsEquiv(
+    src_tbl: *const WasmTsTable,
+    s_rec_id: u32,
+    imp_tbl: *const WasmTsTable,
+    i_rec_id: u32,
+    memo: []u8,
+    memo_stride: usize,
+    depth: u32,
+): bool {
+    if (s_rec_id >= src_tbl.recs.len || i_rec_id >= imp_tbl.recs.len) return false;
+    const use_memo = memo.len > 0 && @as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id) < memo.len;
+    if (use_memo) {
+        const cached = memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)];
+        if (cached == 1) return false;
+        if (cached == 2) return true;
+    }
+    const s_rec = src_tbl.recs[s_rec_id];
+    const i_rec = imp_tbl.recs[i_rec_id];
+    if (s_rec.size != i_rec.size) {
+        if (use_memo) memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)] = 1;
+        return false;
+    }
+    const s_rec_end = s_rec.start_tidx + s_rec.size;
+    const i_rec_end = i_rec.start_tidx + i_rec.size;
+    let k: u32 = 0;
+    while (k < s_rec.size) : (k += 1) {
+        const s_info = src_tbl.types[s_rec.start_tidx + k];
+        const i_info = imp_tbl.types[i_rec.start_tidx + k];
+        if (s_info.is_final != i_info.is_final || s_info.sup_count != i_info.sup_count) {
+            if (use_memo) memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)] = 1;
+            return false;
+        }
+        let m: u32 = 0;
+        while (m < s_info.sup_count) : (m += 1) {
+            const s_sup = src_tbl.sups[s_info.sup_off + m];
+            const i_sup = imp_tbl.sups[i_info.sup_off + m];
+            if (!wtgWasmTsTypeIdxEquiv(src_tbl, s_sup, s_rec.start_tidx, s_rec_end, imp_tbl, i_sup, i_rec.start_tidx, i_rec_end, memo, memo_stride, depth)) {
+                if (use_memo) memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)] = 1;
+                return false;
+            }
+        }
+        if (!wtgWasmTsBodiesEquiv(src_tbl, s_info, imp_tbl, i_info, memo, memo_stride, depth)) {
+            if (use_memo) memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)] = 1;
+            return false;
+        }
+    }
+    if (use_memo) memo[@as(usize, s_rec_id) * memo_stride + @as(usize, i_rec_id)] = 2;
+    return true;
+}
+
+fn wtgWasmTsTypeIsSubtype(
+    src_tbl: *const WasmTsTable,
+    src_tidx: u32,
+    imp_tbl: *const WasmTsTable,
+    imp_tidx: u32,
+    memo: []u8,
+    memo_stride: usize,
+    depth: u32,
+): bool {
+    if (depth > 256) return false;
+    if (src_tidx >= src_tbl.types.len || imp_tidx >= imp_tbl.types.len) return false;
+    const s_info = src_tbl.types[src_tidx];
+    const i_info = imp_tbl.types[imp_tidx];
+    if (s_info.rec_sub_idx == i_info.rec_sub_idx) {
+        if (wtgWasmTsRecGroupsEquiv(src_tbl, s_info.rec_id, imp_tbl, i_info.rec_id, memo, memo_stride, 0)) {
+            return true;
+        }
+    }
+    let m: u32 = 0;
+    while (m < s_info.sup_count) : (m += 1) {
+        const s_sup = src_tbl.sups[s_info.sup_off + m];
+        if (wtgWasmTsTypeIsSubtype(src_tbl, s_sup, imp_tbl, imp_tidx, memo, memo_stride, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn wtgWasmCheckImportFuncRecEq(
+    alloc: std.mem.Allocator,
     src_bytes: []const u8,
     src_export_name: []const u8,
     imp_bytes: []const u8,
@@ -8829,20 +9267,25 @@ fn wtgWasmCheckImportFuncRecEq(
     }
     if (!found_imp_t) return true;
 
-    let src_fto = WasmFuncTypeOut{ rcnt: 0, rec_idx: 0, rec_slice: [] };
-    let imp_fto = WasmFuncTypeOut{ rcnt: 0, rec_idx: 0, rec_slice: [] };
-    if (wtgWasmFindFuncTypeInTs(src_ts, src_tidx, &src_fto) == null) return true;
-    if (wtgWasmFindFuncTypeInTs(imp_ts, imp_tidx, &imp_fto) == null) return true;
-    if (src_fto.rec_slice.len > 0 || imp_fto.rec_slice.len > 0) {
-        if (src_fto.rec_idx != imp_fto.rec_idx || !std.mem.eql(u8, src_fto.rec_slice, imp_fto.rec_slice)) {
-            const s_single = src_fto.rec_slice.len >= 2 && src_fto.rec_slice[0] == 0x4e && src_fto.rec_slice[1] == 0x01;
-            const i_single = imp_fto.rec_slice.len >= 2 && imp_fto.rec_slice[0] == 0x4e && imp_fto.rec_slice[1] == 0x01;
-            if (!((s_single && imp_fto.rec_slice.len == 0) || (i_single && src_fto.rec_slice.len == 0))) {
-                return false;
-            }
-        }
+    let src_tbl = wtgWasmTsParseTable(alloc, src_ts);
+    if (!src_tbl.valid) return true;
+    defer wtgWasmTsFreeTable(alloc, &src_tbl);
+
+    let imp_tbl = wtgWasmTsParseTable(alloc, imp_ts);
+    if (!imp_tbl.valid) return true;
+    defer wtgWasmTsFreeTable(alloc, &imp_tbl);
+
+    let memo: []u8 = [];
+    const memo_stride: usize = imp_tbl.recs.len;
+    if (src_tbl.recs.len > 0 && memo_stride > 0 && src_tbl.recs.len * memo_stride <= 4096) {
+        memo = alloc.alloc(u8, src_tbl.recs.len * memo_stride) catch [];
+        if (memo.len > 0) @memset(memo, 0);
     }
-    return true;
+    defer {
+        if (memo.len > 0) alloc.free(memo);
+    }
+
+    return wtgWasmTsTypeIsSubtype(&src_tbl, src_tidx, &imp_tbl, imp_tidx, memo, memo_stride, 0);
 }
 
 fn wtgWasmResolveTagParamsFromBytecode(
