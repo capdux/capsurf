@@ -1303,3 +1303,4 @@
 - **P2354**: Bound WAMR GC type-check APIs and added `wasmGetFuncRefSpecByIndex` + `wtgWasmValidateRefSpec` in `src/js/wasm_rt.cp` + `src/js/impl/window_tail_globals_impl.cp`. Baseline: `11,570 / 11,801 (98.04%)`, `FAIL = 173`.
 - **P2355**: Implemented `WASM_OP_ARRAY_INIT_DATA`/`ELEM` across `wasm_opcode.h`, `wasm_loader.c`, `wasm_interp_{classic,fast}.c`; rebuilt both WAMR libs and relinked `wpt_native_cli`. Baseline: `11,572 / 11,801 (98.06%)`, `FAIL = 171`.
 - **P2356**: Wrapped exported Wasm GC `struct`/`array` objects in frozen null-proto `Proxy` backed by private `WeakMap` in `window_tail_globals_impl.cp` (`wtgWasmGetGcHelper`, `wtgWasmMakeGcObject`, `wtgWasmLookupGcPtrFromHelper`). Baseline: `11,573 / 11,801 (98.07%)`, `FAIL = 170`.
+- **P2357**: Removed `anyref` rejection in `resolve_array_type`, added `data_dropped` check to `WASM_OP_ARRAY_NEW_DATA`, and folded `ref.null` in `any.convert_extern`/`extern.convert_any` const exprs across WAMR libs.
