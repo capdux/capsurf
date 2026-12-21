@@ -7373,6 +7373,32 @@ fn paintBlockBidiParagraphs(
     }
     const draw_y = if (block_is_ahem || fsz >= 14.0) (start_y + @max(0.0, (text_h - scaled_h) * 0.5)) else (start_y + 2.0);
     const draw_x = if (block_is_ahem || fsz >= 14.0) start_x else (start_x + 1.0);
+    if (has_inside_marker_iso && st.direction.isRtl() && eff_align_right && content_w < line_w) {
+        let pdi_idx: usize = 0;
+        let found_pdi = false;
+        while (pdi_idx < col_n) : (pdi_idx += 1) {
+            if (collapsed[pdi_idx].cp == CP_PDI) {
+                found_pdi = true;
+                break;
+            }
+        }
+        if (found_pdi && pdi_idx > 1) {
+            let marker_vis_end = pdi_idx;
+            if (collapsed[marker_vis_end - 1].cp == ' ' && !collapsed[marker_vis_end - 1].visible) {
+                marker_vis_end -= 1;
+            }
+            const marker_seg = collapsed[1..marker_vis_end];
+            const marker_vis_w = measureBidiLineWidth(marker_seg, fsz);
+            const marker_x = content_x + content_w - marker_vis_w;
+            const marker_draw_x = if (block_is_ahem || fsz >= 14.0) marker_x else (marker_x + 1.0);
+            drawBidiParagraphLine(canvas, marker_seg, true, marker_draw_x, draw_y, fsz, clip);
+            const body_seg = collapsed[pdi_idx + 1 .. col_n];
+            if (body_seg.len > 0) {
+                drawBidiParagraphLine(canvas, body_seg, base_rtl, draw_x, draw_y, fsz, clip);
+            }
+            return;
+        }
+    }
     drawBidiParagraphLine(canvas, seg, base_rtl, draw_x, draw_y, fsz, clip);
 }
 
