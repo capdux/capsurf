@@ -12887,6 +12887,7 @@ fn isSamePureStyleElem(ctx: *JSContext, a: JSValue, b: JSValue, cmd: []const u8,
         const a_bare = isPureBareTagForCmd(ctx, a, atag, cmd);
         const b_bare = isPureBareTagForCmd(ctx, b, btag, cmd);
         if ((a_span && b_bare) || (a_bare && b_span)) return true;
+        if (a_bare && b_bare) return true;
         if (!(a_span && b_span)) return false;
     } else {
         if (!std.mem.eql(u8, atag, btag)) return false;
@@ -13406,7 +13407,7 @@ fn splitOutOfPureInlineValueParentImpl(ctx: *JSContext, doc: JSValue, node: JSVa
             if (ntag.len > 0) alloc.free(ntag);
             if (node_is_font) {
                 if (pc := getNodeColorValue(ctx, parent, false, alloc)) {
-                    if (!isNonOpaqueCssColor(pc)) {
+                    if (!isNonOpaqueCssColor(pc) && !(val.len > 0 && colorsMatchCss(pc, val))) {
                         use_font_clone = true;
                         left_color_val = pc;
                     } else {
@@ -18076,6 +18077,42 @@ fn ipIsInlineFormatWrapTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "span");
 }
 
+fn ipIsAnchorBrOnlyChain(ctx: *JSContext, root: JSValue, alloc: std.mem.Allocator): bool {
+    let has_anchor = false;
+    let cur = JS_DupValue(ctx, root);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 32) : (g += 1) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        const is_br = std.mem.eql(u8, tag, "br");
+        const is_a = std.mem.eql(u8, tag, "a");
+        const is_fmt = ipIsInlineFormatWrapTag(tag);
+        if (tag.len > 0) alloc.free(tag);
+        if (is_br) {
+            JS_FreeValue(ctx, cur);
+            return has_anchor;
+        }
+        if (is_a) {
+            has_anchor = true;
+        } else if (!is_fmt) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        if (delGetChildCount(ctx, cur) != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const ch = delGetChildAt(ctx, cur, 0);
+        JS_FreeValue(ctx, cur);
+        cur = ch;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn ipBuildEmptyLineWithInlineChain(
     ctx: *JSContext,
     doc: JSValue,
@@ -18551,6 +18588,15 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         } else {
             JS_FreeValue(ctx, nl_range);
         }
+    }
+
+    if (delGetChildCount(ctx, new_container) == 1) {
+        const nc_first = delGetChildAt(ctx, new_container, 0);
+        if (jsIsObj(nc_first) && ipIsAnchorBrOnlyChain(ctx, nc_first, alloc)) {
+            delRemoveChild(ctx, new_container, nc_first);
+            freeJSValueList(ctx, &ip_inline_chain);
+        }
+        JS_FreeValue(ctx, nc_first);
     }
 
     // Descend into trailing prohibited paragraph child if present

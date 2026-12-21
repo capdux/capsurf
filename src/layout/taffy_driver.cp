@@ -19814,7 +19814,7 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             // In vertical-rl writing mode, block containers are already laid out right-to-left
             // via Flex RowReverse; only apply the fallback right-alignment for non-block boxes.
             const self_kind = layout_tree.boxes.items[si].kind;
-            if (!is_root_box && is_vert_rl && self_kind != .Block && self_kind != .AnonymousBlock) {
+            if (!is_root_box && is_vert_rl && self_kind != .Block && self_kind != .AnonymousBlock && self_kind != .Inline) {
                 const cb_right = cb_x + cb_w;
                 let child = layout_tree.boxes.items[si].first_child;
                 let guard: u32 = 0;
