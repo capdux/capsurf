@@ -5657,6 +5657,7 @@ pub struct ComputedStyle {
     before_visibility: Visibility? = null,
     before_display: Display? = null,
     before_direction: Direction? = null,
+    before_flex_direction: FlexDirection? = null,
     before_font_size_px: f32? = null,
     before_line_height_px: f32? = null,
     before_line_height_is_normal: bool = false,
@@ -6613,6 +6614,15 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "flex-direction")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (is_before) _.before_flex_direction = null;
+            } else if (fd := FlexDirection.parse(tv)) {
+                if (is_before) _.before_flex_direction = fd;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "height")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
@@ -6783,7 +6793,7 @@ pub struct ComputedStyle {
             .Ul, .Ol => {
                 _.margin_top = LengthPercentageOrAuto.px(16.0);
                 _.margin_bottom = LengthPercentageOrAuto.px(16.0);
-                _.padding_left = LengthPercentageOrAuto.px(40.0);
+                _.recordLogicalPadding(2, LengthPercentageOrAuto.px(40.0), 1);
             },
             .Blockquote, .Figure => {
                 _.margin_top = LengthPercentageOrAuto.px(16.0);

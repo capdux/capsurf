@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, FilterOpKind, FilterOp, FilterChain, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, FlexDirection, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, FilterOpKind, FilterOp, FilterChain, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -10972,6 +10972,7 @@ fn paintNodeCore(
             const before_is_ib = if (bd := style.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
             const before_is_zero_w = !style.before_width.is_auto && !style.before_width.is_none && !style.before_width.is_calc && style.before_width.length.value == 0.0;
             const before_dir = style.before_direction ?? style.direction;
+            const before_is_row_rev = (style.before_flex_direction == FlexDirection.RowReverse);
             const before_overflow_marker = before_is_zero_w && (before_is_ib || style.before_direction != null);
             const before_is_inside = if (style.has_before_list_style_position) (style.before_list_style_position == ListStylePosition.Inside) else (style.list_style_position == ListStylePosition.Inside);
             const before_is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
@@ -10988,7 +10989,7 @@ fn paintNodeCore(
                     const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * fsz;
                     if (style.direction == Direction.Rtl) {
                         before_x = r.x + r.width - pad_r;
-                    } else if (before_dir == Direction.Rtl) {
+                    } else if (before_dir == Direction.Rtl || before_is_row_rev) {
                         before_x = r.x + pad_l - before_w_px;
                     }
                 }
@@ -10997,7 +10998,25 @@ fn paintNodeCore(
                 }
                 computed_before_x = before_x;
                 has_computed_before_x = true;
-                canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
+                if (before_overflow_marker && (textHasBidiSignal(before_pseudo_txt) || style.direction == Direction.Rtl)) {
+                    let bitems: [128]BidiCharItem = [BidiCharItem{}; 128];
+                    let bcnt: usize = 0;
+                    let bti: usize = 0;
+                    while (bti < before_pseudo_txt.len && bcnt < 128) {
+                        const bcp = decodeUtf8Next(before_pseudo_txt, &bti);
+                        bitems[bcnt] = BidiCharItem {
+                            cp: bcp,
+                            color: before_color,
+                            font_size: fsz,
+                            visible: true,
+                            is_ahem: true,
+                        };
+                        bcnt += 1;
+                    }
+                    drawBidiParagraphLine(canvas, bitems[0..bcnt], style.direction == Direction.Rtl, computed_before_x, draw_y, fsz, active_clip);
+                } else {
+                    canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
+                }
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
                 const before_nat_lh = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
@@ -11008,7 +11027,7 @@ fn paintNodeCore(
                     const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * scaled_h;
                     if (style.direction == Direction.Rtl) {
                         before_x = r.x + r.width - pad_r;
-                    } else if (before_dir == Direction.Rtl) {
+                    } else if (before_dir == Direction.Rtl || before_is_row_rev) {
                         before_x = r.x + pad_l - before_w_px;
                     }
                 } else if (!before_is_li && !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
@@ -11035,7 +11054,25 @@ fn paintNodeCore(
                 }
                 computed_before_x = before_x;
                 has_computed_before_x = true;
-                canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
+                if (before_overflow_marker && (textHasBidiSignal(before_pseudo_txt) || style.direction == Direction.Rtl)) {
+                    let bitems: [128]BidiCharItem = [BidiCharItem{}; 128];
+                    let bcnt: usize = 0;
+                    let bti: usize = 0;
+                    while (bti < before_pseudo_txt.len && bcnt < 128) {
+                        const bcp = decodeUtf8Next(before_pseudo_txt, &bti);
+                        bitems[bcnt] = BidiCharItem {
+                            cp: bcp,
+                            color: before_color,
+                            font_size: fsz,
+                            visible: true,
+                            is_ahem: false,
+                        };
+                        bcnt += 1;
+                    }
+                    drawBidiParagraphLine(canvas, bitems[0..bcnt], style.direction == Direction.Rtl, before_x, draw_y, fsz, active_clip);
+                } else {
+                    canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
+                }
             } else {
                 let before_x = r.x + pad_l + 1.0;
                 const draw_y = r.y + pad_t + 2.0;
