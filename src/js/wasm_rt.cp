@@ -3200,7 +3200,7 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
     while (eci < exp_cnt) : (eci += 1) {
         let et = WasmExportT{ name: null, kind: 0, type_ptr: null };
         wasmRtGetExportType(active_mod, eci, &et, uc);
-        if (et.kind == WASM_KIND_TABLE) {
+        if (et.kind == WASM_KIND_TABLE || et.kind == WASM_KIND_MEMORY) {
             has_export_table = true;
             break;
         }
@@ -3599,6 +3599,31 @@ struct WasmBinFuncImport {
     is_multi_ret: bool;
     flat_type_idx: u32;
     shim_func_idx: u32;
+}
+
+pub struct WasmUleb64Res {
+    val: u64;
+    next: usize;
+    ok: bool;
+}
+
+pub fn wasmReadUleb64(bytes: []const u8, start: usize): WasmUleb64Res {
+    let val: u64 = 0;
+    let shift: u6 = 0;
+    let pos = start;
+    while (pos < bytes.len) {
+        const b = bytes[pos];
+        pos += 1;
+        val |= @as(u64, b & 0x7f) << shift;
+        if ((b & 0x80) == 0) {
+            return WasmUleb64Res{ val: val, next: pos, ok: true };
+        }
+        if (shift >= 63) {
+            return WasmUleb64Res{ val: 0, next: pos, ok: false };
+        }
+        shift += 7;
+    }
+    return WasmUleb64Res{ val: 0, next: pos, ok: false };
 }
 
 pub fn wasmReadUleb32(bytes: []const u8, start: usize): WasmUlebRes {
@@ -4207,6 +4232,7 @@ pub struct WasmBinaryImport {
     wamr_index: usize;
     has_max: bool;
     shared: bool;
+    is_i64: bool;
     min: u32;
     max: u32;
     val_type: u8;
@@ -4261,6 +4287,7 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
 
             let has_max: bool = false;
             let shared: bool = false;
+            let is_i64: bool = false;
             let lim_min: u32 = 0;
             let lim_max: u32 = 0;
             let imp_vt: u8 = 0;
@@ -4287,15 +4314,29 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
                 if (!fl_res.ok) { alloc.free(list); return []; }
                 ip = fl_res.next;
                 has_max = (fl_res.val & 1) != 0;
-                const min_res = wasmReadUleb32(payload, ip);
-                if (!min_res.ok) { alloc.free(list); return []; }
-                lim_min = min_res.val;
-                ip = min_res.next;
-                if (has_max) {
-                    const max_res = wasmReadUleb32(payload, ip);
-                    if (!max_res.ok) { alloc.free(list); return []; }
-                    lim_max = max_res.val;
-                    ip = max_res.next;
+                is_i64 = (fl_res.val & 4) != 0;
+                if (is_i64) {
+                    const min64 = wasmReadUleb64(payload, ip);
+                    if (!min64.ok) { alloc.free(list); return []; }
+                    lim_min = if (min64.val > @as(u64, 0xFFFFFFFF)) @as(u32, 0xFFFFFFFF) else @as(u32, @intCast(min64.val));
+                    ip = min64.next;
+                    if (has_max) {
+                        const max64 = wasmReadUleb64(payload, ip);
+                        if (!max64.ok) { alloc.free(list); return []; }
+                        lim_max = if (max64.val > @as(u64, 0xFFFFFFFF)) @as(u32, 0xFFFFFFFF) else @as(u32, @intCast(max64.val));
+                        ip = max64.next;
+                    }
+                } else {
+                    const min_res = wasmReadUleb32(payload, ip);
+                    if (!min_res.ok) { alloc.free(list); return []; }
+                    lim_min = min_res.val;
+                    ip = min_res.next;
+                    if (has_max) {
+                        const max_res = wasmReadUleb32(payload, ip);
+                        if (!max_res.ok) { alloc.free(list); return []; }
+                        lim_max = max_res.val;
+                        ip = max_res.next;
+                    }
                 }
                 n_table += 1;
             } else if (kind == 2) {
@@ -4305,15 +4346,29 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
                 ip = fl_res.next;
                 has_max = (fl_res.val & 1) != 0;
                 shared = (fl_res.val & 2) != 0;
-                const min_res = wasmReadUleb32(payload, ip);
-                if (!min_res.ok) { alloc.free(list); return []; }
-                lim_min = min_res.val;
-                ip = min_res.next;
-                if (has_max) {
-                    const max_res = wasmReadUleb32(payload, ip);
-                    if (!max_res.ok) { alloc.free(list); return []; }
-                    lim_max = max_res.val;
-                    ip = max_res.next;
+                is_i64 = (fl_res.val & 4) != 0;
+                if (is_i64) {
+                    const min64 = wasmReadUleb64(payload, ip);
+                    if (!min64.ok) { alloc.free(list); return []; }
+                    lim_min = if (min64.val > @as(u64, 0xFFFFFFFF)) @as(u32, 0xFFFFFFFF) else @as(u32, @intCast(min64.val));
+                    ip = min64.next;
+                    if (has_max) {
+                        const max64 = wasmReadUleb64(payload, ip);
+                        if (!max64.ok) { alloc.free(list); return []; }
+                        lim_max = if (max64.val > @as(u64, 0xFFFFFFFF)) @as(u32, 0xFFFFFFFF) else @as(u32, @intCast(max64.val));
+                        ip = max64.next;
+                    }
+                } else {
+                    const min_res = wasmReadUleb32(payload, ip);
+                    if (!min_res.ok) { alloc.free(list); return []; }
+                    lim_min = min_res.val;
+                    ip = min_res.next;
+                    if (has_max) {
+                        const max_res = wasmReadUleb32(payload, ip);
+                        if (!max_res.ok) { alloc.free(list); return []; }
+                        lim_max = max_res.val;
+                        ip = max_res.next;
+                    }
                 }
                 n_mem += 1;
             } else if (kind == 3) {
@@ -4352,6 +4407,7 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
                 wamr_index: 0,
                 has_max: has_max,
                 shared: shared,
+                is_i64: is_i64,
                 min: lim_min,
                 max: lim_max,
                 val_type: imp_vt,
@@ -4388,6 +4444,287 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
         return list;
     }
     return [];
+}
+
+pub struct WasmExportLimits {
+    is_i64: bool;
+    has_max: bool;
+    shared: bool;
+    min: u64;
+    max: u64;
+}
+
+pub fn wasmFindExportLimits(bytes: []const u8, export_name: []const u8, expected_kind: u8): WasmExportLimits? {
+    if (expected_kind != 1 && expected_kind != 2) return null;
+    if (bytes.len < 8) return null;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
+
+    let imp_count: u32 = 0;
+    let sec_table: []const u8 = "";
+    let sec_mem: []const u8 = "";
+    let found_idx: u32? = null;
+
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_res = wasmReadUleb32(bytes, pos);
+        if (!slen_res.ok) return null;
+        pos = slen_res.next;
+        const slen: usize = @as(usize, slen_res.val);
+        if (pos + slen > bytes.len) return null;
+        const payload = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (sid == 2) {
+            const ic_res = wasmReadUleb32(payload, 0);
+            if (!ic_res.ok) return null;
+            let ip: usize = ic_res.next;
+            let i: u32 = 0;
+            while (i < ic_res.val) : (i += 1) {
+                const ml = wasmReadUleb32(payload, ip);
+                if (!ml.ok) return null;
+                const m_end = ml.next + @as(usize, ml.val);
+                if (m_end > payload.len) return null;
+                const nl = wasmReadUleb32(payload, m_end);
+                if (!nl.ok) return null;
+                const n_end = nl.next + @as(usize, nl.val);
+                if (n_end >= payload.len) return null;
+                const kind = payload[n_end];
+                ip = n_end + 1;
+                if (kind == expected_kind) imp_count += 1;
+                if (kind == 0) {
+                    const tr = wasmReadUleb32(payload, ip);
+                    if (!tr.ok) return null;
+                    ip = tr.next;
+                } else if (kind == 1) {
+                    if (ip >= payload.len) return null;
+                    const et = payload[ip];
+                    ip += 1;
+                    if (et == 0x63 || et == 0x64) {
+                        const nxt = wasmSkipSleb(payload, ip);
+                        if (nxt == null) return null;
+                        ip = nxt.?;
+                    }
+                    const fl = wasmReadUleb32(payload, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const has_max = (fl.val & 1) != 0;
+                    const is_i64 = (fl.val & 4) != 0;
+                    if (is_i64) {
+                        const mn = wasmReadUleb64(payload, ip);
+                        if (!mn.ok) return null;
+                        ip = mn.next;
+                        if (has_max) {
+                            const mx = wasmReadUleb64(payload, ip);
+                            if (!mx.ok) return null;
+                            ip = mx.next;
+                        }
+                    } else {
+                        const mn = wasmReadUleb32(payload, ip);
+                        if (!mn.ok) return null;
+                        ip = mn.next;
+                        if (has_max) {
+                            const mx = wasmReadUleb32(payload, ip);
+                            if (!mx.ok) return null;
+                            ip = mx.next;
+                        }
+                    }
+                } else if (kind == 2) {
+                    const fl = wasmReadUleb32(payload, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const has_max = (fl.val & 1) != 0;
+                    const is_i64 = (fl.val & 4) != 0;
+                    if (is_i64) {
+                        const mn = wasmReadUleb64(payload, ip);
+                        if (!mn.ok) return null;
+                        ip = mn.next;
+                        if (has_max) {
+                            const mx = wasmReadUleb64(payload, ip);
+                            if (!mx.ok) return null;
+                            ip = mx.next;
+                        }
+                    } else {
+                        const mn = wasmReadUleb32(payload, ip);
+                        if (!mn.ok) return null;
+                        ip = mn.next;
+                        if (has_max) {
+                            const mx = wasmReadUleb32(payload, ip);
+                            if (!mx.ok) return null;
+                            ip = mx.next;
+                        }
+                    }
+                } else if (kind == 3) {
+                    if (ip >= payload.len) return null;
+                    const vt = payload[ip];
+                    ip += 1;
+                    if (vt == 0x63 || vt == 0x64) {
+                        const nxt = wasmSkipSleb(payload, ip);
+                        if (nxt == null) return null;
+                        ip = nxt.?;
+                    }
+                    if (ip >= payload.len) return null;
+                    ip += 1;
+                } else if (kind == 4) {
+                    if (ip >= payload.len) return null;
+                    ip += 1;
+                    const tr = wasmReadUleb32(payload, ip);
+                    if (!tr.ok) return null;
+                    ip = tr.next;
+                } else {
+                    return null;
+                }
+            }
+        } else if (sid == 4) {
+            sec_table = payload;
+        } else if (sid == 5) {
+            sec_mem = payload;
+        } else if (sid == 7) {
+            const ec = wasmReadUleb32(payload, 0);
+            if (!ec.ok) return null;
+            let ep: usize = ec.next;
+            let i: u32 = 0;
+            while (i < ec.val) : (i += 1) {
+                const nl = wasmReadUleb32(payload, ep);
+                if (!nl.ok) return null;
+                const n_start = nl.next;
+                const n_end = n_start + @as(usize, nl.val);
+                if (n_end >= payload.len) return null;
+                const kind = payload[n_end];
+                const idx_res = wasmReadUleb32(payload, n_end + 1);
+                if (!idx_res.ok) return null;
+                ep = idx_res.next;
+                if (kind == expected_kind && std.mem.eql(u8, payload[n_start..n_end], export_name)) {
+                    found_idx = idx_res.val;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (found_idx == null) return null;
+    const target_idx = found_idx.?;
+    if (target_idx < imp_count) return null;
+    const def_idx = target_idx - imp_count;
+
+    if (expected_kind == 1) {
+        if (sec_table.len == 0) return null;
+        const tc = wasmReadUleb32(sec_table, 0);
+        if (!tc.ok || def_idx >= tc.val) return null;
+        let tp: usize = tc.next;
+        let i: u32 = 0;
+        while (i <= def_idx) : (i += 1) {
+            let has_init_expr = false;
+            if (tp + 1 < sec_table.len && sec_table[tp] == 0x40 && sec_table[tp + 1] == 0x00) {
+                has_init_expr = true;
+                tp += 2;
+            }
+            if (tp >= sec_table.len) return null;
+            const et = sec_table[tp];
+            tp += 1;
+            if (et == 0x63 || et == 0x64) {
+                const nxt = wasmSkipSleb(sec_table, tp);
+                if (nxt == null) return null;
+                tp = nxt.?;
+            }
+            const fl = wasmReadUleb32(sec_table, tp);
+            if (!fl.ok) return null;
+            tp = fl.next;
+            const has_max = (fl.val & 1) != 0;
+            const shared = (fl.val & 2) != 0;
+            const is_i64 = (fl.val & 4) != 0;
+            let lim_min: u64 = 0;
+            let lim_max: u64 = 0;
+            if (is_i64) {
+                const mn = wasmReadUleb64(sec_table, tp);
+                if (!mn.ok) return null;
+                lim_min = mn.val;
+                tp = mn.next;
+                if (has_max) {
+                    const mx = wasmReadUleb64(sec_table, tp);
+                    if (!mx.ok) return null;
+                    lim_max = mx.val;
+                    tp = mx.next;
+                }
+            } else {
+                const mn = wasmReadUleb32(sec_table, tp);
+                if (!mn.ok) return null;
+                lim_min = @as(u64, mn.val);
+                tp = mn.next;
+                if (has_max) {
+                    const mx = wasmReadUleb32(sec_table, tp);
+                    if (!mx.ok) return null;
+                    lim_max = @as(u64, mx.val);
+                    tp = mx.next;
+                }
+            }
+            if (i == def_idx) {
+                return WasmExportLimits{
+                    is_i64: is_i64,
+                    has_max: has_max,
+                    shared: shared,
+                    min: lim_min,
+                    max: lim_max,
+                };
+            }
+            if (has_init_expr) {
+                while (tp < sec_table.len && sec_table[tp] != 0x0b) : (tp += 1) {}
+                if (tp >= sec_table.len) return null;
+                tp += 1;
+            }
+        }
+        return null;
+    }
+
+    if (sec_mem.len == 0) return null;
+    const mc = wasmReadUleb32(sec_mem, 0);
+    if (!mc.ok || def_idx >= mc.val) return null;
+    let mp: usize = mc.next;
+    let i: u32 = 0;
+    while (i <= def_idx) : (i += 1) {
+        const fl = wasmReadUleb32(sec_mem, mp);
+        if (!fl.ok) return null;
+        mp = fl.next;
+        const has_max = (fl.val & 1) != 0;
+        const shared = (fl.val & 2) != 0;
+        const is_i64 = (fl.val & 4) != 0;
+        let lim_min: u64 = 0;
+        let lim_max: u64 = 0;
+        if (is_i64) {
+            const mn = wasmReadUleb64(sec_mem, mp);
+            if (!mn.ok) return null;
+            lim_min = mn.val;
+            mp = mn.next;
+            if (has_max) {
+                const mx = wasmReadUleb64(sec_mem, mp);
+                if (!mx.ok) return null;
+                lim_max = mx.val;
+                mp = mx.next;
+            }
+        } else {
+            const mn = wasmReadUleb32(sec_mem, mp);
+            if (!mn.ok) return null;
+            lim_min = @as(u64, mn.val);
+            mp = mn.next;
+            if (has_max) {
+                const mx = wasmReadUleb32(sec_mem, mp);
+                if (!mx.ok) return null;
+                lim_max = @as(u64, mx.val);
+                mp = mx.next;
+            }
+        }
+        if (i == def_idx) {
+            return WasmExportLimits{
+                is_i64: is_i64,
+                has_max: has_max,
+                shared: shared,
+                min: lim_min,
+                max: lim_max,
+            };
+        }
+    }
+    return null;
 }
 
 pub struct WasmBinaryExport {

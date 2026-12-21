@@ -203,6 +203,7 @@ import {
     wasmReadUleb32,
     wasmFindExportIndex,
     wasmFindExportFuncIndex,
+    wasmFindExportLimits,
     wasmGetFuncSigKindsByIndex,
     WasmBinaryImport,
     wasmParseBinaryImports,
@@ -6733,9 +6734,9 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 const cur_pages: u32 = if (wm := md.wamr_mem) wtgWasmMemCurPages(wm, md.use_classic) else md.pages;
                 if (use_bin_order) {
                     const bi_mem = bin_imports[@as(usize, @intCast(ii))];
-                    if (cur_pages < bi_mem.min || md.shared != bi_mem.shared) {
+                    if (cur_pages < bi_mem.min || md.shared != bi_mem.shared || md.is_i64 != bi_mem.is_i64) {
                         JS_FreeValue(ctx, imp_val);
-                        wtgWasmCopyErr(err_buf[0..256], "Incompatible imported memory limits or sharedness");
+                        wtgWasmCopyErr(err_buf[0..256], "Incompatible imported memory limits, sharedness, or index type");
                         link_err = true;
                         break;
                     }
@@ -6822,6 +6823,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 let tbl_len: usize = 0;
                 let tbl_has_max: bool = false;
                 let tbl_max: u64 = 0;
+                let tbl_is_i64: bool = false;
                 let is_valid_tbl: bool = false;
                 let tbl_backing_ext: (*WasmExternT)? = null;
                 if (tbl_opaque != null) {
@@ -6839,6 +6841,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     if (!jsIsException(live_len_v)) JS_FreeValue(ctx, live_len_v) else wtgClearExc(ctx);
                     tbl_has_max = td.has_max;
                     tbl_max = td.max_len;
+                    tbl_is_i64 = td.is_i64;
                     is_valid_tbl = true;
                 } else if (wtgIsObj(imp_val)) {
                     const tl_prop = unsafe { JS_GetPropertyStr(ctx, imp_val, "__cap_wasm_table_len") };
@@ -6864,6 +6867,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 if (use_bin_order) {
                     const bi_tbl = bin_imports[@as(usize, @intCast(ii))];
+                    if (tbl_is_i64 != bi_tbl.is_i64) {
+                        JS_FreeValue(ctx, imp_val);
+                        wtgWasmCopyErr(err_buf[0..256], "Incompatible imported table index type");
+                        link_err = true;
+                        break;
+                    }
                     if (tbl_len < @as(usize, bi_tbl.min)) {
                         JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Imported table is smaller than required minimum");
@@ -7265,8 +7274,20 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         }
                         wasmRtExternVecDelete(&c_exports, inst_uc);
                     }
-                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm, inst_uc, exported_ext);
+                    const mem_lim_opt = if (mod_data.handle.orig_bytecode.len > 0) wasmFindExportLimits(mod_data.handle.orig_bytecode, real_exp_name, 2) else null;
+                    const exp_mem_is_i64: bool = if (ml := mem_lim_opt) ml.is_i64 else false;
+                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm, inst_uc, exported_ext, exp_mem_is_i64);
                     if (!jsIsException(mem_obj)) {
+                        if (ml := mem_lim_opt) {
+                            const mem_op = JS_GetOpaque(mem_obj, g_wasm_mem_class_id);
+                            if (mem_op != null) {
+                                let md = unsafe { @as(*WasmMemoryData, @ptrCast(mem_op.?)) };
+                                md.has_max = ml.has_max;
+                                if (ml.has_max) {
+                                    md.max_pages = if (ml.max > @as(u64, WASM_MAX_PAGES)) WASM_MAX_PAGES else @as(u32, @intCast(ml.max));
+                                }
+                            }
+                        }
                         * = JS_DefinePropertyValue(ctx, exports, exp_atom, mem_obj, JS_PROP_ENUMERABLE);
                     } else {
                         if (e := exported_ext) {
@@ -7355,14 +7376,22 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 const td_opt: (*WasmTableObjData)? = alloc.create(WasmTableObjData) catch null;
                 if (td := td_opt) {
-                    const has_max_v: bool = has_eti && eti.max_size < @as(u32, 0xFFFFFFFF);
+                    const tbl_lim_opt = if (mod_data.handle.orig_bytecode.len > 0) wasmFindExportLimits(mod_data.handle.orig_bytecode, real_exp_name, 1) else null;
+                    let has_max_v: bool = has_eti && eti.max_size < @as(u32, 0xFFFFFFFF);
+                    let max_len_v: u64 = if (has_max_v) @as(u64, eti.max_size) else 0;
+                    let tbl_i64_v: bool = false;
+                    if (tl := tbl_lim_opt) {
+                        tbl_i64_v = tl.is_i64;
+                        has_max_v = tl.has_max;
+                        max_len_v = if (tl.has_max) tl.max else 0;
+                    }
                     td.* = WasmTableObjData{
                         elems: null,
                         len: if (has_eti) @as(usize, eti.cur_size) else 0,
                         cap: 0,
-                        max_len: if (has_max_v) @as(u64, eti.max_size) else 0,
+                        max_len: max_len_v,
                         has_max: has_max_v,
-                        is_i64: false,
+                        is_i64: tbl_i64_v,
                         is_externref: has_eti && eti.elem_kind == WASM_VALKIND_EXTERNREF,
                         backing_inst: null,
                         backing_mod: null,
@@ -15518,6 +15547,7 @@ struct WasmMemoryData {
     max_pages: u32;
     has_max: bool;
     shared: bool;
+    is_i64: bool = false;
     is_resizable: bool;
     buffer: JSValue;
     wamr_mem: (*WASMMemoryInstance)?;
@@ -15811,6 +15841,31 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     const is_shared = jsToBool(ctx, sv);
     JS_FreeValue(ctx, sv);
 
+    // 5. address / index (default "i32", optional "i64")
+    const alloc = std.heap.c_allocator;
+    let is_i64 = false;
+    let av = unsafe { JS_GetPropertyStr(ctx, desc, "address") };
+    if (jsIsException(av)) return av;
+    if (jsIsUndefined(av)) {
+        JS_FreeValue(ctx, av);
+        av = unsafe { JS_GetPropertyStr(ctx, desc, "index") };
+        if (jsIsException(av)) return av;
+    }
+    if (!jsIsUndefined(av)) {
+        const addr_str = wtgToSlice(ctx, alloc, av);
+        JS_FreeValue(ctx, av);
+        defer alloc.free(addr_str);
+        if (std.mem.eql(u8, addr_str, "i64")) {
+            is_i64 = true;
+        } else if (std.mem.eql(u8, addr_str, "i32")) {
+            is_i64 = false;
+        } else {
+            return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': invalid address type");
+        }
+    } else {
+        JS_FreeValue(ctx, av);
+    }
+
     if (has_initial && has_min) {
         return webidlThrowTypeError(ctx, "Failed to construct 'WebAssembly.Memory': Cannot specify both 'initial' and 'minimum'");
     }
@@ -15829,7 +15884,6 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
         return webidlThrowRangeError(ctx, "Failed to construct 'WebAssembly.Memory': size exceeds maximum");
     }
 
-    const alloc = std.heap.c_allocator;
     let bm_wamr: (*WASMMemoryInstance)? = null;
     let bm_inst: (*WasmInstanceT)? = null;
     let bm_mod: (*WASMModuleCommon)? = null;
@@ -15867,6 +15921,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
         max_pages: max_pages,
         has_max: has_max,
         shared: is_shared,
+        is_i64: is_i64,
         is_resizable: false,
         buffer: jsUndefined(),
         wamr_mem: bm_wamr,
@@ -16036,7 +16091,7 @@ fn wtgEnsureWasmMemClass(ctx: *JSContext) {
     }
 }
 
-fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance, use_classic: bool, backing_ext: (*WasmExternT)?): JSValue {
+fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance, use_classic: bool, backing_ext: (*WasmExternT)?, is_i64: bool): JSValue {
     wtgEnsureWasmMemClass(ctx);
     const pages: u32 = wtgWasmMemCurPages(wm, use_classic);
     const raw_max_pages = wasmRtMemoryGetMaxPageCount(wm, use_classic);
@@ -16067,6 +16122,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
         max_pages: max_pages,
         has_max: has_max,
         shared: is_shared,
+        is_i64: is_i64,
         is_resizable: false,
         buffer: jsUndefined(),
         wamr_mem: wm,
