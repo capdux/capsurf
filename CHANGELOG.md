@@ -2156,3 +2156,4 @@
 - **P2329**: Crossed `FAIL < 190` milestone (`FAIL = 189`, `PASS = 11,554 / 11,801 = 97.91%`). Fixed `wasm/core/exceptions/tag.wast.js.html` (26/26), `wasm/core/table.wast.js.html` (104/104), `quirks/table-cell-width-calculation.html` (15/15), and `dom/ranges/Range-mutations-dataChange.html` (2,808/2,808); `7/7` regressions green.
 - **P2333**: Boosted `wasm/core/type-rec.wast.js.html` (59->65/66), `wasm/core/linking.wast.js.html` (333->350/360), and `dom/nodes/ParentNode-querySelector-All.html` (1,966->1,971/1,975); `5/5` regressions green.
 - **P2334**: Fixed `wasm/core/type-rec.wast.js.html` (66/66) and `dom/nodes/ParentNode-querySelector-All.html` (1,975/1,975); `5/5` green (`FAIL = 187`, `PASS = 11,556 / 11,801 = 97.92%`).
+- **P2339**: Fixed `wasm/core/gc/i31.wast.js.html` (88/88) and `shadow-dom/slot-fallback-content-008.html` (0px PASS); `9/9` green (`FAIL = 185`, `PASS = 11,558 / 11,801 = 97.94%`).

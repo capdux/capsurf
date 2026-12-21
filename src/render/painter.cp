@@ -7656,8 +7656,17 @@ fn advanceInlineScaledXImpl(
 ): bool {
     if (cur_node == NULL_NODE || @as(usize, cur_node) >= doc.nodes.items.len || depth > 48) return false;
     const cur_preserves_spaces = (@as(usize, cur_node) < styles.len) && styles[@as(usize, cur_node)].white_space.preservesSpaces();
-    let cid = doc.nodes.items[@as(usize, cur_node)].first_child;
+    const slot_host = hasSlotAssignedNodesForBidi(doc, cur_node);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, cur_node);
+    let cid = doc.nodes.items[@as(usize, container_id)].first_child;
     while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+        if (slot_host != NULL_NODE) {
+            const scn = &doc.nodes.items[@as(usize, cid)];
+            if (!((scn.node_type == NodeType.Element || scn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(cid) == cur_node)) {
+                cid = scn.next_sibling;
+                continue;
+            }
+        }
         if (cid == target_node) {
             if (!cur_preserves_spaces && have_item.* && !prev_ends_ws.*) {
                 const tn = &doc.nodes.items[@as(usize, target_node)];
@@ -7706,7 +7715,8 @@ fn advanceInlineScaledXImpl(
             const cst = &styles[@as(usize, cid)];
             if (!cst.display.isNone() && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed && cst.float_mode == FloatMode.None) {
                 const is_inline_flow = !cst.display.is_keyword && cst.display.pair.outside == .Inline && cst.display.pair.inside == .Flow;
-                if (cst.display.isContents() || is_inline_flow || pt_isInlineTablePartInInline(doc, styles, cid)) {
+                const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
+                if (is_contents_box || is_inline_flow || pt_isInlineTablePartInInline(doc, styles, cid)) {
                     if (cst.has_before_content && cst.before_content_len > 0 && @as(usize, cid) < rects.len) {
                         let b_not_none = true;
                         if (bd := cst.before_display) {
@@ -11420,7 +11430,7 @@ fn paintNodeCore(
                     if (fsz >= 14.0) {
                         if (ps := p_style_opt) {
                             const pnode_t = &doc.nodes.items[@as(usize, parent_id)];
-                            let need_inline_advance = (pnode_t.first_child != node_id);
+                            let need_inline_advance = (pnode_t.first_child != node_id) || ps.display.isContents() || (pnode_t.hasTag("slot") && ps.weights[PROP_DISPLAY] == 0);
                             if (pnode_t.first_child == node_id && @as(usize, parent_id) < rects.len) {
                                 let p_rect_x = rects[@as(usize, parent_id)].x;
                                 const p_rect_w = rects[@as(usize, parent_id)].width;
@@ -11533,9 +11543,9 @@ fn paintNodeCore(
                                 let guard: usize = 0;
                                 while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
                                     const ist = &styles[@as(usize, ifc_root)];
-                                    const is_ifc_transparent = ist.display.isContents() || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow) || pt_isInlineTablePartInInline(doc, styles, ifc_root);
+                                    const is_ifc_transparent = ist.display.isContents() || (doc.nodes.items[@as(usize, ifc_root)].hasTag("slot") && ist.weights[PROP_DISPLAY] == 0) || (!ist.display.is_keyword && ist.display.pair.outside == .Inline && ist.display.pair.inside == .Flow) || pt_isInlineTablePartInInline(doc, styles, ifc_root);
                                     if (!is_ifc_transparent) break;
-                                    const ip = doc.nodes.items[@as(usize, ifc_root)].parent;
+                                    const ip = doc.resolveFlatTreeParent(ifc_root);
                                     if (ip == NULL_NODE) break;
                                     ifc_root = ip;
                                 }

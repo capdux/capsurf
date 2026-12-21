@@ -6230,3 +6230,449 @@ pub fn wasmGetFuncSigKindsByIndex(
     }
     return true;
 }
+
+fn wasmWriteSleb32(alloc: std.mem.Allocator, out: *std.ArrayList(u8), value: i32): bool {
+    let v: i32 = value;
+    while (true) {
+        const byte: u8 = @as(u8, @intCast(v & 0x7f));
+        v >>= 7;
+        const done: bool = (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0);
+        if (done) {
+            out.append(alloc, byte) catch return false;
+            return true;
+        }
+        out.append(alloc, byte | 0x80) catch return false;
+    }
+    return true;
+}
+
+struct WasmI31MatchRes {
+    ok: bool;
+    gidx: u32;
+    end_pos: usize;
+}
+
+fn wasmMatchI31GlobalGetInit(data: []const u8, start: usize): WasmI31MatchRes {
+    if (start >= data.len || data[start] != 0x23) {
+        return WasmI31MatchRes{ ok: false, gidx: 0, end_pos: start };
+    }
+    const gr = wasmReadUleb32(data, start + 1);
+    if (!gr.ok) return WasmI31MatchRes{ ok: false, gidx: 0, end_pos: start };
+    const p = gr.next;
+    if (p + 2 < data.len && data[p] == 0xfb && data[p + 1] == 0x1c && data[p + 2] == 0x0b) {
+        return WasmI31MatchRes{ ok: true, gidx: gr.val, end_pos: p + 3 };
+    }
+    return WasmI31MatchRes{ ok: false, gidx: 0, end_pos: start };
+}
+
+struct WasmI31TableInitElem {
+    table_idx: u32;
+    count: u32;
+    type_bytes: []const u8;
+    val: i32;
+}
+
+pub fn wasmHasI31GlobalInitExpr(bytes: []const u8): bool {
+    if (bytes.len < 8) return false;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return false;
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_r = wasmReadUleb32(bytes, pos);
+        if (!slen_r.ok) return false;
+        pos = slen_r.next;
+        const slen = @as(usize, slen_r.val);
+        if (pos + slen > bytes.len) return false;
+        const pay = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (sid == 4) {
+            const tcr = wasmReadUleb32(pay, 0);
+            if (!tcr.ok) continue;
+            let tp = tcr.next;
+            let ti: u32 = 0;
+            while (ti < tcr.val && tp < pay.len) : (ti += 1) {
+                let has_init: bool = false;
+                if (tp + 1 < pay.len && pay[tp] == 0x40 && pay[tp + 1] == 0x00) {
+                    has_init = true;
+                    tp += 2;
+                }
+                if (tp >= pay.len) break;
+                const et = pay[tp];
+                tp += 1;
+                if (et == 0x63 || et == 0x64) {
+                    const nxt = wasmSkipSleb(pay, tp);
+                    if (nxt == null) break;
+                    tp = nxt.?;
+                }
+                const fl = wasmReadUleb32(pay, tp);
+                if (!fl.ok) break;
+                tp = fl.next;
+                const mn = wasmReadUleb32(pay, tp);
+                if (!mn.ok) break;
+                tp = mn.next;
+                if ((fl.val & 1) != 0) {
+                    const mx = wasmReadUleb32(pay, tp);
+                    if (!mx.ok) break;
+                    tp = mx.next;
+                }
+                if (has_init) {
+                    const m = wasmMatchI31GlobalGetInit(pay, tp);
+                    if (m.ok) return true;
+                    while (tp < pay.len && pay[tp] != 0x0b) {
+                        const nxt_i = wasmStepInstr(pay, tp);
+                        if (nxt_i == null) break;
+                        tp = nxt_i.?;
+                    }
+                    if (tp < pay.len && pay[tp] == 0x0b) tp += 1;
+                }
+            }
+        } else if (sid == 6) {
+            const gcr = wasmReadUleb32(pay, 0);
+            if (!gcr.ok) continue;
+            let gp = gcr.next;
+            let gi: u32 = 0;
+            while (gi < gcr.val && gp < pay.len) : (gi += 1) {
+                const vt = pay[gp];
+                gp += 1;
+                if (vt == 0x63 || vt == 0x64) {
+                    const nxt = wasmSkipSleb(pay, gp);
+                    if (nxt == null) break;
+                    gp = nxt.?;
+                }
+                if (gp >= pay.len) break;
+                gp += 1;
+                const m = wasmMatchI31GlobalGetInit(pay, gp);
+                if (m.ok) return true;
+                while (gp < pay.len && pay[gp] != 0x0b) {
+                    const nxt_i = wasmStepInstr(pay, gp);
+                    if (nxt_i == null) break;
+                    gp = nxt_i.?;
+                }
+                if (gp < pay.len && pay[gp] == 0x0b) gp += 1;
+            }
+        }
+    }
+    return false;
+}
+
+pub fn wasmRewriteI31GlobalInitExprs(
+    alloc: std.mem.Allocator,
+    bytes: []const u8,
+    imp_i32_vals: []const i32,
+    imp_i32_valid: []const bool,
+): ([]u8)? {
+    if (bytes.len < 8 || imp_i32_vals.len == 0) return null;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
+
+    let imp_table_count: u32 = 0;
+    let sec_table_pay: []const u8 = [];
+    let sec_global_pay: []const u8 = [];
+    let sec_elem_pay: []const u8 = [];
+
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_r = wasmReadUleb32(bytes, pos);
+        if (!slen_r.ok) return null;
+        pos = slen_r.next;
+        const slen = @as(usize, slen_r.val);
+        if (pos + slen > bytes.len) return null;
+        const pay = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (sid == 2) {
+            const icr = wasmReadUleb32(pay, 0);
+            if (!icr.ok) return null;
+            let ip = icr.next;
+            let ii: u32 = 0;
+            while (ii < icr.val && ip < pay.len) : (ii += 1) {
+                const ml = wasmReadUleb32(pay, ip);
+                if (!ml.ok) return null;
+                ip = ml.next + @as(usize, ml.val);
+                const nl = wasmReadUleb32(pay, ip);
+                if (!nl.ok) return null;
+                ip = nl.next + @as(usize, nl.val);
+                if (ip >= pay.len) return null;
+                const kind = pay[ip];
+                ip += 1;
+                if (kind == 0) {
+                    const tr = wasmReadUleb32(pay, ip);
+                    if (!tr.ok) return null;
+                    ip = tr.next;
+                } else if (kind == 1) {
+                    if (ip >= pay.len) return null;
+                    const et = pay[ip];
+                    ip += 1;
+                    if (et == 0x63 || et == 0x64) {
+                        const nxt = wasmSkipSleb(pay, ip);
+                        if (nxt == null) return null;
+                        ip = nxt.?;
+                    }
+                    const fl = wasmReadUleb32(pay, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(pay, ip);
+                    if (!mn.ok) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(pay, ip);
+                        if (!mx.ok) return null;
+                        ip = mx.next;
+                    }
+                    imp_table_count += 1;
+                } else if (kind == 2) {
+                    const fl = wasmReadUleb32(pay, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(pay, ip);
+                    if (!mn.ok) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(pay, ip);
+                        if (!mx.ok) return null;
+                        ip = mx.next;
+                    }
+                } else if (kind == 3) {
+                    if (ip >= pay.len) return null;
+                    const vt = pay[ip];
+                    ip += 1;
+                    if (vt == 0x63 || vt == 0x64) {
+                        const nxt = wasmSkipSleb(pay, ip);
+                        if (nxt == null) return null;
+                        ip = nxt.?;
+                    }
+                    if (ip >= pay.len) return null;
+                    ip += 1;
+                } else if (kind == 4) {
+                    if (ip >= pay.len) return null;
+                    ip += 1;
+                    const tr = wasmReadUleb32(pay, ip);
+                    if (!tr.ok) return null;
+                    ip = tr.next;
+                } else {
+                    return null;
+                }
+            }
+        } else if (sid == 4) {
+            sec_table_pay = pay;
+        } else if (sid == 6) {
+            sec_global_pay = pay;
+        } else if (sid == 9) {
+            sec_elem_pay = pay;
+        }
+    }
+
+    let table_inits: std.ArrayList(WasmI31TableInitElem) = .empty;
+    defer table_inits.deinit(alloc);
+    let new_table_pay: std.ArrayList(u8) = .empty;
+    defer new_table_pay.deinit(alloc);
+    let table_changed: bool = false;
+
+    if (sec_table_pay.len > 0) {
+        const tcr = wasmReadUleb32(sec_table_pay, 0);
+        if (!tcr.ok) return null;
+        if (!wasmWriteUleb32(alloc, &new_table_pay, tcr.val)) return null;
+        let tp = tcr.next;
+        let ti: u32 = 0;
+        while (ti < tcr.val && tp < sec_table_pay.len) : (ti += 1) {
+            const entry_start = tp;
+            let has_init: bool = false;
+            if (tp + 1 < sec_table_pay.len && sec_table_pay[tp] == 0x40 && sec_table_pay[tp + 1] == 0x00) {
+                has_init = true;
+                tp += 2;
+            }
+            const et_start = tp;
+            if (tp >= sec_table_pay.len) return null;
+            const et = sec_table_pay[tp];
+            tp += 1;
+            if (et == 0x63 || et == 0x64) {
+                const nxt = wasmSkipSleb(sec_table_pay, tp);
+                if (nxt == null) return null;
+                tp = nxt.?;
+            }
+            const et_end = tp;
+            const fl = wasmReadUleb32(sec_table_pay, tp);
+            if (!fl.ok) return null;
+            tp = fl.next;
+            const mn = wasmReadUleb32(sec_table_pay, tp);
+            if (!mn.ok) return null;
+            tp = mn.next;
+            if ((fl.val & 1) != 0) {
+                const mx = wasmReadUleb32(sec_table_pay, tp);
+                if (!mx.ok) return null;
+                tp = mx.next;
+            }
+            if (has_init) {
+                const m = wasmMatchI31GlobalGetInit(sec_table_pay, tp);
+                const g_u = @as(usize, m.gidx);
+                if (m.ok && g_u < imp_i32_vals.len && g_u < imp_i32_valid.len && imp_i32_valid[g_u] && mn.val <= 1024) {
+                    // WAMR validates table init global.get before section 6 is loaded; drop the
+                    // init expr (widening non-null ref to nullable) and materialize via active elem.
+                    if (sec_table_pay[et_start] == 0x64) {
+                        new_table_pay.append(alloc, 0x63) catch return null;
+                        new_table_pay.appendSlice(alloc, sec_table_pay[et_start + 1 .. et_end]) catch return null;
+                    } else {
+                        new_table_pay.appendSlice(alloc, sec_table_pay[et_start..et_end]) catch return null;
+                    }
+                    new_table_pay.appendSlice(alloc, sec_table_pay[et_end..tp]) catch return null;
+                    if (mn.val > 0) {
+                        table_inits.append(alloc, WasmI31TableInitElem{
+                            table_idx: imp_table_count + ti,
+                            count: mn.val,
+                            type_bytes: sec_table_pay[et_start..et_end],
+                            val: imp_i32_vals[g_u],
+                        }) catch return null;
+                    }
+                    tp = m.end_pos;
+                    table_changed = true;
+                } else {
+                    new_table_pay.appendSlice(alloc, sec_table_pay[entry_start..tp]) catch return null;
+                    const init_start = tp;
+                    while (tp < sec_table_pay.len && sec_table_pay[tp] != 0x0b) {
+                        const nxt_i = wasmStepInstr(sec_table_pay, tp);
+                        if (nxt_i == null) return null;
+                        tp = nxt_i.?;
+                    }
+                    if (tp >= sec_table_pay.len) return null;
+                    tp += 1;
+                    new_table_pay.appendSlice(alloc, sec_table_pay[init_start..tp]) catch return null;
+                }
+            } else {
+                new_table_pay.appendSlice(alloc, sec_table_pay[entry_start..tp]) catch return null;
+            }
+        }
+    }
+
+    let new_global_pay: std.ArrayList(u8) = .empty;
+    defer new_global_pay.deinit(alloc);
+    let global_changed: bool = false;
+    if (sec_global_pay.len > 0) {
+        const gcr = wasmReadUleb32(sec_global_pay, 0);
+        if (!gcr.ok) return null;
+        if (!wasmWriteUleb32(alloc, &new_global_pay, gcr.val)) return null;
+        let gp = gcr.next;
+        let gi: u32 = 0;
+        while (gi < gcr.val && gp < sec_global_pay.len) : (gi += 1) {
+            const ts = gp;
+            const vt = sec_global_pay[gp];
+            gp += 1;
+            if (vt == 0x63 || vt == 0x64) {
+                const nxt = wasmSkipSleb(sec_global_pay, gp);
+                if (nxt == null) return null;
+                gp = nxt.?;
+            }
+            if (gp >= sec_global_pay.len) return null;
+            gp += 1;
+            new_global_pay.appendSlice(alloc, sec_global_pay[ts..gp]) catch return null;
+            const m = wasmMatchI31GlobalGetInit(sec_global_pay, gp);
+            const g_u = @as(usize, m.gidx);
+            if (m.ok && g_u < imp_i32_vals.len && g_u < imp_i32_valid.len && imp_i32_valid[g_u]) {
+                new_global_pay.append(alloc, 0x41) catch return null;
+                if (!wasmWriteSleb32(alloc, &new_global_pay, imp_i32_vals[g_u])) return null;
+                new_global_pay.append(alloc, 0xfb) catch return null;
+                new_global_pay.append(alloc, 0x1c) catch return null;
+                new_global_pay.append(alloc, 0x0b) catch return null;
+                gp = m.end_pos;
+                global_changed = true;
+            } else {
+                const init_start = gp;
+                while (gp < sec_global_pay.len && sec_global_pay[gp] != 0x0b) {
+                    const nxt_i = wasmStepInstr(sec_global_pay, gp);
+                    if (nxt_i == null) return null;
+                    gp = nxt_i.?;
+                }
+                if (gp >= sec_global_pay.len) return null;
+                gp += 1;
+                new_global_pay.appendSlice(alloc, sec_global_pay[init_start..gp]) catch return null;
+            }
+        }
+    }
+
+    if (!table_changed && !global_changed) return null;
+
+    let new_elem_pay: std.ArrayList(u8) = .empty;
+    defer new_elem_pay.deinit(alloc);
+    if (table_inits.items.len > 0) {
+        let orig_elem_count: u32 = 0;
+        let orig_elem_next: usize = 0;
+        if (sec_elem_pay.len > 0) {
+            const ecr = wasmReadUleb32(sec_elem_pay, 0);
+            if (!ecr.ok) return null;
+            orig_elem_count = ecr.val;
+            orig_elem_next = ecr.next;
+        }
+        const total_ec: u32 = orig_elem_count + @as(u32, @intCast(table_inits.items.len));
+        if (!wasmWriteUleb32(alloc, &new_elem_pay, total_ec)) return null;
+        for (ti_elem of table_inits.items) {
+            new_elem_pay.append(alloc, 0x06) catch return null;
+            if (!wasmWriteUleb32(alloc, &new_elem_pay, ti_elem.table_idx)) return null;
+            new_elem_pay.append(alloc, 0x41) catch return null;
+            new_elem_pay.append(alloc, 0x00) catch return null;
+            new_elem_pay.append(alloc, 0x0b) catch return null;
+            // Widen non-null (ref ht) to nullable (ref null ht) to match the rewritten table
+            // declaration: WAMR collapses (ref null i31/eq/any/func) to single-byte types, and
+            // check_table_elem_type rejects non-null 0x64 against single-byte 0x6c (i31ref).
+            if (ti_elem.type_bytes.len > 0 && ti_elem.type_bytes[0] == 0x64) {
+                new_elem_pay.append(alloc, 0x63) catch return null;
+                new_elem_pay.appendSlice(alloc, ti_elem.type_bytes[1..]) catch return null;
+            } else {
+                new_elem_pay.appendSlice(alloc, ti_elem.type_bytes) catch return null;
+            }
+            if (!wasmWriteUleb32(alloc, &new_elem_pay, ti_elem.count)) return null;
+            let ei: u32 = 0;
+            while (ei < ti_elem.count) : (ei += 1) {
+                new_elem_pay.append(alloc, 0x41) catch return null;
+                if (!wasmWriteSleb32(alloc, &new_elem_pay, ti_elem.val)) return null;
+                new_elem_pay.append(alloc, 0xfb) catch return null;
+                new_elem_pay.append(alloc, 0x1c) catch return null;
+                new_elem_pay.append(alloc, 0x0b) catch return null;
+            }
+        }
+        if (sec_elem_pay.len > orig_elem_next) {
+            new_elem_pay.appendSlice(alloc, sec_elem_pay[orig_elem_next..]) catch return null;
+        }
+    }
+
+    let out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    out.appendSlice(alloc, bytes[0..8]) catch return null;
+
+    let emitted_elem: bool = false;
+    pos = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_r = wasmReadUleb32(bytes, pos);
+        if (!slen_r.ok) return null;
+        pos = slen_r.next;
+        const slen = @as(usize, slen_r.val);
+        if (pos + slen > bytes.len) return null;
+        const pay = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (!emitted_elem && new_elem_pay.items.len > 0 && sid != 0 && sid != 13 && sid > 9) {
+            if (!wasmAppendSection(alloc, &out, 9, new_elem_pay.items)) return null;
+            emitted_elem = true;
+        }
+        if (sid == 4 && table_changed) {
+            if (!wasmAppendSection(alloc, &out, 4, new_table_pay.items)) return null;
+        } else if (sid == 6 && global_changed) {
+            if (!wasmAppendSection(alloc, &out, 6, new_global_pay.items)) return null;
+        } else if (sid == 9 && new_elem_pay.items.len > 0) {
+            if (!wasmAppendSection(alloc, &out, 9, new_elem_pay.items)) return null;
+            emitted_elem = true;
+        } else {
+            if (!wasmAppendSection(alloc, &out, sid, pay)) return null;
+        }
+    }
+    if (!emitted_elem && new_elem_pay.items.len > 0) {
+        if (!wasmAppendSection(alloc, &out, 9, new_elem_pay.items)) return null;
+    }
+
+    const res = alloc.alloc(u8, out.items.len) catch return null;
+    @memcpy(res, out.items);
+    return res;
+}

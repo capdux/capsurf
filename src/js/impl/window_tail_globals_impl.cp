@@ -215,6 +215,8 @@ import {
     wasmParseBinaryImports,
     wasmParseBinaryExports,
     wasmRewriteV128ImportModule,
+    wasmHasI31GlobalInitExpr,
+    wasmRewriteI31GlobalInitExprs,
     wasmInstantiateModule,
     wasmInstantiateModuleWithImports,
     wasmCreateTrap,
@@ -6142,6 +6144,76 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             rewritten_mod = wasmLoadModule(alloc, rw_bytes, rw_err[0..128]);
             alloc.free(rw_bytes);
             if (rewritten_mod.isValid()) {
+                is_bytecode_rewritten = true;
+                active_mod_handle = rewritten_mod;
+                active_mod_raw = rewritten_mod.raw;
+                active_uc = rewritten_mod.use_classic;
+                active_imp_count = wasmRtGetImportCount(active_mod_raw.?, active_uc);
+            }
+        }
+    }
+
+    // Workaround WAMR loader/runtime gap: (ref.i31 (global.get G)) in table/global init exprs.
+    // Resolve immutable imported i32 global values from import_obj and materialize them as
+    // (ref.i31 (i32.const V)) (with a hidden trailing immutable global for table init exprs).
+    if (!active_uc && active_imp_count > 0 && active_mod_raw != null && mod_data.handle.orig_bytecode.len > 0 && wtgIsObj(import_obj) && wasmHasI31GlobalInitExpr(mod_data.handle.orig_bytecode)) {
+        const i31_bin_imps = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
+        defer if (i31_bin_imps.len > 0) alloc.free(i31_bin_imps);
+        let imp_i32_vals: std.ArrayList(i32) = .empty;
+        defer imp_i32_vals.deinit(alloc);
+        let imp_i32_valid: std.ArrayList(bool) = .empty;
+        defer imp_i32_valid.deinit(alloc);
+        for (bi of i31_bin_imps) {
+            if (bi.kind != 3) continue;
+            let got_val: bool = false;
+            let iv: i32 = 0;
+            if (bi.val_type == 0x7f && bi.mutability == 0 && bi.module_name.len < 255 && bi.name.len < 255) {
+                let m_buf: [256]u8 = @splat(0);
+                @memcpy(m_buf[0..bi.module_name.len], bi.module_name);
+                let n_buf: [256]u8 = @splat(0);
+                @memcpy(n_buf[0..bi.name.len], bi.name);
+                const cns = unsafe { JS_GetPropertyStr(ctx, import_obj, @ptrCast(&m_buf[0])) };
+                if (wtgIsObj(cns)) {
+                    const cv = unsafe { JS_GetPropertyStr(ctx, cns, @ptrCast(&n_buf[0])) };
+                    if (!jsIsException(cv) && !jsIsUndefined(cv)) {
+                        let raw_v = cv;
+                        let free_rv: bool = false;
+                        if (gop := JS_GetOpaque(cv, g_wasm_global_class_id)) {
+                            const gd = unsafe { @as(*WasmGlobalObjData, @ptrCast(gop)) };
+                            if (gd.kind == WASM_VALKIND_I32 && !gd.is_mutable) {
+                                raw_v = gd.value;
+                            }
+                        } else if (wtgIsObj(cv)) {
+                            raw_v = unsafe { JS_GetPropertyStr(ctx, cv, "value") };
+                            free_rv = true;
+                        }
+                        if (!jsIsException(raw_v) && !jsIsUndefined(raw_v)) {
+                            if (JS_ToInt32(ctx, &iv, raw_v) == 0) {
+                                got_val = true;
+                            } else {
+                                wtgClearExc(ctx);
+                            }
+                        }
+                        if (free_rv) JS_FreeValue(ctx, raw_v);
+                    } else {
+                        wtgClearExc(ctx);
+                    }
+                    JS_FreeValue(ctx, cv);
+                } else {
+                    wtgClearExc(ctx);
+                }
+                JS_FreeValue(ctx, cns);
+            }
+            imp_i32_vals.append(alloc, iv) catch {};
+            imp_i32_valid.append(alloc, got_val) catch {};
+        }
+        if (i31_rw := wasmRewriteI31GlobalInitExprs(alloc, mod_data.handle.orig_bytecode, imp_i32_vals.items, imp_i32_valid.items)) {
+            let i31_err: [128]u8 = @splat(0);
+            const i31_mod = wasmLoadModule(alloc, i31_rw, i31_err[0..128]);
+            alloc.free(i31_rw);
+            if (i31_mod.isValid()) {
+                if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                rewritten_mod = i31_mod;
                 is_bytecode_rewritten = true;
                 active_mod_handle = rewritten_mod;
                 active_mod_raw = rewritten_mod.raw;
