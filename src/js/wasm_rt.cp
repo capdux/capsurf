@@ -2182,6 +2182,10 @@ pub fn wasmValidateBytes(bytes: []const u8): bool {
         @memcpy(copy, bytes);
     }
     defer alloc.free(copy);
+    if (stripped := wasmStripEmptyRecGroups(alloc, copy)) {
+        alloc.free(copy);
+        copy = stripped;
+    }
     wasmDowngradeRelaxedSimdInPlace(copy);
     let err_buf: [128]u8 = @splat(0);
     const mod_opt = unsafe { wasm_runtime_load(copy.ptr, @as(u32, @intCast(copy.len)), @ptrCast(&err_buf[0]), 128) };
@@ -2196,6 +2200,10 @@ pub fn wasmValidateBytes(bytes: []const u8): bool {
             if (c_copy.len == s.len) @memcpy(c_copy, s) else @memcpy(c_copy, bytes);
         } else {
             @memcpy(c_copy, bytes);
+        }
+        if (c_stripped := wasmStripEmptyRecGroups(alloc, c_copy)) {
+            alloc.free(c_copy);
+            c_copy = c_stripped;
         }
         wasmDowngradeRelaxedSimdInPlace(c_copy);
         let c_err: [128]u8 = @splat(0);

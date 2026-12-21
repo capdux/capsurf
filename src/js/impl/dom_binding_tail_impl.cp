@@ -6256,8 +6256,16 @@ fn dtlScanDirAutoWithCdata(
         const alloc = std.heap.c_allocator;
         const sel_raw = dtlToOwnedSlice(ctx, alloc, unsafe { argv[0] });
         const has_lang = dtlContainsIgnoreCase(sel_raw, ":lang(");
+        let has_ns = false;
+        let ki: usize = 0;
+        while (ki < sel_raw.len) : (ki += 1) {
+            if (sel_raw[ki] == '|' && (ki + 1 >= sel_raw.len || (sel_raw[ki + 1] != '=' && sel_raw[ki + 1] != '|'))) {
+                has_ns = true;
+                break;
+            }
+        }
         if (sel_raw.len > 0) alloc.free(sel_raw);
-        if (has_lang) {
+        if (has_lang || has_ns) {
             let in_shadow = false;
             const grn = JS_GetPropertyStr(ctx, this_val, "getRootNode");
             if (JS_IsFunction(ctx, grn)) {
