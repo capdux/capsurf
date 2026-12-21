@@ -279,6 +279,7 @@ pub @c {
     fn wasm_obj_is_externref_obj(obj: *!?): bool;
     fn wasm_obj_is_func_obj(obj: *!?): bool;
     fn wasm_obj_is_i31_obj(obj: *!?): bool;
+    fn wasm_obj_is_array_obj(obj: *!?): bool;
     fn wasm_i31_obj_get_value(i31_obj: usize, sign_extend: bool): u32;
 
     fn os_thread_get_stack_boundary(): *!?;
@@ -366,6 +367,10 @@ type CFnByteVecDelete = *const fn (vec: *WasmByteVecT) callconv(.c) void;
 type CFnTrapNew = *const fn (store: *WasmStoreT, msg: *const WasmByteVecT) callconv(.c) *!?;
 type CFnTrapMessage = *const fn (trap: *const WasmTrapT, out: *WasmByteVecT) callconv(.c) void;
 type CFnTrapDelete = *const fn (trap: *WasmTrapT) callconv(.c) void;
+type CFnExternrefObjNew = *const fn (exec_env: *WASMExecEnv, host_obj: *!?) callconv(.c) *!?;
+type CFnExternrefObjGetValue = *const fn (externref_obj: *!?) callconv(.c) *!?;
+type CFnObjPred = *const fn (obj: *!?) callconv(.c) bool;
+type CFnI31ObjGetValue = *const fn (i31_obj: usize, sign_extend: bool) callconv(.c) u32;
 
 type CFnRtLoadOpt = CFnRtLoad?;
 type CFnRtUnloadOpt = CFnRtUnload?;
@@ -437,6 +442,10 @@ type CFnByteVecDeleteOpt = CFnByteVecDelete?;
 type CFnTrapNewOpt = CFnTrapNew?;
 type CFnTrapMessageOpt = CFnTrapMessage?;
 type CFnTrapDeleteOpt = CFnTrapDelete?;
+type CFnExternrefObjNewOpt = CFnExternrefObjNew?;
+type CFnExternrefObjGetValueOpt = CFnExternrefObjGetValue?;
+type CFnObjPredOpt = CFnObjPred?;
+type CFnI31ObjGetValueOpt = CFnI31ObjGetValue?;
 
 struct ClassicWasmVTable {
     lib_handle: *!? = null;
@@ -519,6 +528,13 @@ struct ClassicWasmVTable {
     trap_new: CFnTrapNewOpt = null;
     trap_message: CFnTrapMessageOpt = null;
     trap_delete: CFnTrapDeleteOpt = null;
+    externref_obj_new: CFnExternrefObjNewOpt = null;
+    externref_obj_get_value: CFnExternrefObjGetValueOpt = null;
+    obj_is_externref_obj: CFnObjPredOpt = null;
+    obj_is_func_obj: CFnObjPredOpt = null;
+    obj_is_i31_obj: CFnObjPredOpt = null;
+    obj_is_array_obj: CFnObjPredOpt = null;
+    i31_obj_get_value: CFnI31ObjGetValueOpt = null;
 }
 
 let g_classic_vt: ClassicWasmVTable = ClassicWasmVTable{};
@@ -662,6 +678,13 @@ fn classicLoadVTable(): bool {
     if (p := s_trap_new) g_classic_vt.trap_new = unsafe { @as(CFnTrapNew, @ptrCast(@alignCast(p))) };
     if (p := s_trap_msg) g_classic_vt.trap_message = unsafe { @as(CFnTrapMessage, @ptrCast(@alignCast(p))) };
     if (p := s_trap_del) g_classic_vt.trap_delete = unsafe { @as(CFnTrapDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_externref_obj_new")) g_classic_vt.externref_obj_new = unsafe { @as(CFnExternrefObjNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_externref_obj_get_value")) g_classic_vt.externref_obj_get_value = unsafe { @as(CFnExternrefObjGetValue, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_obj_is_externref_obj")) g_classic_vt.obj_is_externref_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_obj_is_func_obj")) g_classic_vt.obj_is_func_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_obj_is_i31_obj")) g_classic_vt.obj_is_i31_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_obj_is_array_obj")) g_classic_vt.obj_is_array_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_i31_obj_get_value")) g_classic_vt.i31_obj_get_value = unsafe { @as(CFnI31ObjGetValue, @ptrCast(@alignCast(p))) };
     g_classic_vt.loaded = true;
     return true;
 }
@@ -1190,6 +1213,62 @@ pub fn wasmRtInstanceExports(inst: *const WasmInstanceT, out: *WasmExternVecT, u
     } else {
         unsafe { wasm_instance_exports(inst, out); }
     }
+}
+
+pub fn wasmRtExternrefObjNew(exec_env: *WASMExecEnv, host_obj: *!?, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.externref_obj_new) return f(exec_env, host_obj);
+        return null;
+    }
+    return unsafe { wasm_externref_obj_new(exec_env, host_obj) };
+}
+
+pub fn wasmRtExternrefObjGetValue(externref_obj: *!?, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.externref_obj_get_value) return f(externref_obj);
+        return null;
+    }
+    return unsafe { wasm_externref_obj_get_value(externref_obj) };
+}
+
+pub fn wasmRtObjIsExternrefObj(obj: *!?, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.obj_is_externref_obj) return f(obj);
+        return false;
+    }
+    return unsafe { wasm_obj_is_externref_obj(obj) };
+}
+
+pub fn wasmRtObjIsFuncObj(obj: *!?, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.obj_is_func_obj) return f(obj);
+        return false;
+    }
+    return unsafe { wasm_obj_is_func_obj(obj) };
+}
+
+pub fn wasmRtObjIsI31Obj(obj: *!?, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.obj_is_i31_obj) return f(obj);
+        return false;
+    }
+    return unsafe { wasm_obj_is_i31_obj(obj) };
+}
+
+pub fn wasmRtObjIsArrayObj(obj: *!?, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.obj_is_array_obj) return f(obj);
+        return false;
+    }
+    return unsafe { wasm_obj_is_array_obj(obj) };
+}
+
+pub fn wasmRtI31ObjGetValue(i31_obj: usize, sign_extend: bool, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.i31_obj_get_value) return f(i31_obj, sign_extend);
+        return 0;
+    }
+    return unsafe { wasm_i31_obj_get_value(i31_obj, sign_extend) };
 }
 
 fn wasmRtCreateExecEnv(inst: *WASMModuleInstanceCommon, stack_size: u32, use_classic: bool): (*WASMExecEnv)? {

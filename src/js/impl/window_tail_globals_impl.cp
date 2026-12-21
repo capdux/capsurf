@@ -275,6 +275,13 @@ import {
     wasm_obj_is_func_obj,
     wasm_obj_is_i31_obj,
     wasm_i31_obj_get_value,
+    wasmRtExternrefObjNew,
+    wasmRtExternrefObjGetValue,
+    wasmRtObjIsExternrefObj,
+    wasmRtObjIsFuncObj,
+    wasmRtObjIsI31Obj,
+    wasmRtObjIsArrayObj,
+    wasmRtI31ObjGetValue,
 } from "../wasm_rt.cp";
 
 @c {
@@ -4557,7 +4564,7 @@ fn wtgWasmLookupExternref(ctx: *JSContext, slot_id: usize): JSValue {
     return JS_GetPropertyUint32(ctx, tbl, @as(u32, @intCast(slot_id)));
 }
 
-fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSValue): WasmValT? {
+fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSValue, use_classic: bool): WasmValT? {
     if (kind == WASM_VALKIND_I32) {
         let i: i32 = 0;
         if (JS_ToInt32(ctx, &i, val) < 0) return null;
@@ -4594,7 +4601,7 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
         if (slot_id == 0) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
         if (ee := exec_env) {
             const host_p: *!? = unsafe { @ptrFromInt(slot_id) };
-            const gc_obj = unsafe { wasm_externref_obj_new(ee, host_p) };
+            const gc_obj = unsafe { wasmRtExternrefObjNew(ee, host_p, use_classic) };
             if (g := gc_obj) {
                 return wasmValRef(WASM_VALKIND_EXTERNREF, unsafe { @intFromPtr(g) });
             }
@@ -4611,7 +4618,7 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
     return wasmValI32(0);
 }
 
-fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
+fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic: bool): JSValue {
     if (expected_kind == WASM_VALKIND_EXTERNREF || expected_kind == WASM_VALKIND_FUNCREF
         || expected_kind == WASM_VALKIND_ANYREF
         || val.kind == WASM_VALKIND_EXTERNREF || val.kind == WASM_VALKIND_FUNCREF)
@@ -4619,24 +4626,24 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
         const raw_u: usize = @as(usize, @intCast(@as(u64, @bitCast(val.of.i64_val))));
         if (raw_u == 0) return jsNull();
         const gc_ptr: *!? = unsafe { @ptrFromInt(raw_u) };
-        if (unsafe { wasm_obj_is_i31_obj(gc_ptr) }) {
-            const i31_u = unsafe { wasm_i31_obj_get_value(raw_u, false) };
+        if (unsafe { wasmRtObjIsI31Obj(gc_ptr, use_classic) }) {
+            const i31_u = unsafe { wasmRtI31ObjGetValue(raw_u, false, use_classic) };
             return jsInt(@as(i32, @intCast(i31_u)));
         }
-        if (unsafe { wasm_obj_is_externref_obj(gc_ptr) }) {
-            const host_p = unsafe { wasm_externref_obj_get_value(gc_ptr) };
+        if (unsafe { wasmRtObjIsExternrefObj(gc_ptr, use_classic) }) {
+            const host_p = unsafe { wasmRtExternrefObjGetValue(gc_ptr, use_classic) };
             if (hp := host_p) {
                 return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
             }
             return jsNull();
         }
-        if (unsafe { wasm_obj_is_array_obj(gc_ptr) }) {
+        if (unsafe { wasmRtObjIsArrayObj(gc_ptr, use_classic) }) {
             const arr_obj = JS_NewObject(ctx);
             const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, raw_u)));
             unsafe { * = JS_DefinePropertyValueStr(ctx, arr_obj, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
             return arr_obj;
         }
-        if (expected_kind == WASM_VALKIND_FUNCREF || unsafe { wasm_obj_is_func_obj(gc_ptr) }) {
+        if (expected_kind == WASM_VALKIND_FUNCREF || unsafe { wasmRtObjIsFuncObj(gc_ptr, use_classic) }) {
             return JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
         }
         return JS_NewObject(ctx);
@@ -4708,7 +4715,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     while (i < param_count) : (i += 1) {
         const arg_v = wtgGetArg(argc, argv, @as(i32, @intCast(i)));
         const pk = wtgWasmAsciiToValKind(p_kinds[i]);
-        const converted = wtgJsToWasmVal(ctx, data.handle.exec_env, pk, arg_v);
+        const converted = wtgJsToWasmVal(ctx, data.handle.exec_env, pk, arg_v, data.handle.use_classic);
         if (converted == null) return jsException();
         args_slice[i] = converted.?;
     }
@@ -4752,13 +4759,13 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     }
 
     if (result_count == 0) return jsUndefined();
-    if (result_count == 1) return wtgWasmValToJs(ctx, res_slice[0], wtgWasmAsciiToValKind(r_kinds[0]));
+    if (result_count == 1) return wtgWasmValToJs(ctx, res_slice[0], wtgWasmAsciiToValKind(r_kinds[0]), data.handle.use_classic);
 
     const arr = JS_NewArray(ctx);
     if (jsIsException(arr)) return arr;
     let k: usize = 0;
     while (k < result_count) : (k += 1) {
-        const rv = wtgWasmValToJs(ctx, res_slice[k], wtgWasmAsciiToValKind(r_kinds[k]));
+        const rv = wtgWasmValToJs(ctx, res_slice[k], wtgWasmAsciiToValKind(r_kinds[k]), data.handle.use_classic);
         if (jsIsException(rv)) {
             JS_FreeValue(ctx, arr);
             return rv;
@@ -4792,7 +4799,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     if (gi.kind == WASM_VALKIND_V128) {
         return webidlThrowTypeError(ctx, "WebAssembly.Global: v128 globals cannot be converted to/from JS");
     }
-    return wtgWasmValToJs(ctx, wasmReadGlobalValue(gi), gi.kind);
+    return wtgWasmValToJs(ctx, wasmReadGlobalValue(gi), gi.kind, data.handle.use_classic);
 }
 
 @c fn wtgWasmGlobalSetValue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -4822,7 +4829,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     if (!gi.is_mutable) {
         return webidlThrowTypeError(ctx, "WebAssembly.Global: cannot set immutable global");
     }
-    const wval = wtgJsToWasmVal(ctx, data.handle.exec_env, gi.kind, wtgGetArg(argc, argv, 0));
+    const wval = wtgJsToWasmVal(ctx, data.handle.exec_env, gi.kind, wtgGetArg(argc, argv, 0), data.handle.use_classic);
     if (wval == null) return jsException();
     * = wasmWriteGlobalValue(gi, wval.?);
     return jsUndefined();
@@ -5907,7 +5914,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         js_args = alloc.alloc(JSValue, p_count) catch return null;
         let pi: u32 = 0;
         while (pi < p_count) : (pi += 1) {
-            js_args[pi] = wtgWasmValToJs(ctx, arg_vals[pi], env.p_kinds[pi]);
+            js_args[pi] = wtgWasmValToJs(ctx, arg_vals[pi], env.p_kinds[pi], false);
         }
     }
     defer {
@@ -5927,7 +5934,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     if (eff_r_count > 0 && (is_mv_rewritten || results_vec.data != null)) {
         if (eff_r_count == 1) {
             let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
-            const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[0], js_res);
+            const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[0], js_res, false);
             if (wv := wv_opt) {
                 unsafe { dst[0] = wv; }
                 results_vec.num_elems = 1;
@@ -6016,7 +6023,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 g_wasm_mv_read_idx = 0;
                 let ri: u32 = 0;
                 while (ri < eff_r_count) : (ri += 1) {
-                    const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[ri], collected.items[ri]);
+                    const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[ri], collected.items[ri], false);
                     if (wv := wv_opt) {
                         if (ri < 64) {
                             g_wasm_mv_results[ri] = wv;
@@ -6030,7 +6037,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 let dst = unsafe { @as([*]WasmValT!, @ptrCast(results_vec.data.?)) };
                 let ri: u32 = 0;
                 while (ri < eff_r_count) : (ri += 1) {
-                    const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[ri], collected.items[ri]);
+                    const wv_opt = wtgJsToWasmVal(ctx, null, eff_r_kinds[ri], collected.items[ri], false);
                     if (wv := wv_opt) {
                         unsafe { dst[ri] = wv; }
                     } else {
@@ -6620,7 +6627,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         raw_val = unsafe { JS_GetPropertyStr(ctx, imp_val, "value") };
                         free_raw = true;
                     }
-                    const wv_opt = wtgJsToWasmVal(ctx, null, vk, raw_val);
+                    const wv_opt = wtgJsToWasmVal(ctx, null, vk, raw_val, false);
                     if (free_raw) JS_FreeValue(ctx, raw_val);
                     if (wv_opt == null) {
                         JS_FreeValue(ctx, imp_val);
@@ -6763,9 +6770,9 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 };
                 imp_mems.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
-                if (!active_uc && !md.use_classic) {
+                if (active_uc == md.use_classic) {
                     if (b_ext := md_backing_ext) {
-                        const c_ext_opt = wasmRtExternCopy(b_ext, false);
+                        const c_ext_opt = wasmRtExternCopy(b_ext, active_uc);
                         if (c_ext := c_ext_opt) {
                             unsafe { imp_data[slot_idx] = c_ext; }
                             imp_added += 1;
@@ -6943,7 +6950,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         ig_buf[ig_s.len] = 0;
                         let ig_inst = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
                         if (wasmRtGetExportGlobalInst(inst_raw_ok, unsafe { @ptrCast(&ig_buf) }, &ig_inst, inst_handle.use_classic)) {
-                            const wval_opt = wtgJsToWasmVal(ctx, inst_handle.exec_env, prg.vk, prg.val);
+                            const wval_opt = wtgJsToWasmVal(ctx, inst_handle.exec_env, prg.vk, prg.val, inst_handle.use_classic);
                             if (wv_init := wval_opt) {
                                 * = wasmInitGlobalValue(ig_inst, wv_init);
                             } else {
@@ -7245,10 +7252,26 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 if (reused_mem) continue;
                 const wm_opt = unsafe { inst_data.handle.lookupMemory(@as([*:0]const u8, @ptrCast(exp_t.name))) };
                 if (wm := wm_opt) {
-                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm, inst_uc);
+                    let exported_ext: (*WasmExternT)? = null;
+                    if (c_inst := inst_data.handle.c_inst) {
+                        let c_exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                        wasmRtInstanceExports(c_inst, &c_exports, inst_uc);
+                        const eidx_u: usize = @as(usize, @intCast(ei));
+                        if (eidx_u < c_exports.num_elems && c_exports.data != null) {
+                            const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(c_exports.data.?)) };
+                            if (src_ext := unsafe { exp_data[eidx_u] }) {
+                                exported_ext = wasmRtExternCopy(src_ext, inst_uc);
+                            }
+                        }
+                        wasmRtExternVecDelete(&c_exports, inst_uc);
+                    }
+                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm, inst_uc, exported_ext);
                     if (!jsIsException(mem_obj)) {
                         * = JS_DefinePropertyValue(ctx, exports, exp_atom, mem_obj, JS_PROP_ENUMERABLE);
                     } else {
+                        if (e := exported_ext) {
+                            wasmRtExternDelete(e, inst_uc);
+                        }
                         wtgClearExc(ctx);
                     }
                 }
@@ -7997,7 +8020,7 @@ struct WasmGlobalObjData {
             }
         }
         if (e := data.backing_ext) {
-            unsafe { wasm_extern_delete(e); }
+            wasmRtExternDelete(e, data.use_classic);
         }
         if (inst := data.backing_inst) {
             unsafe { wasm_instance_delete(inst); }
@@ -8574,7 +8597,7 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     if (data.is_mutable && data.bindings.items.len > 0) {
         let out_val = wasmValI32(0);
         unsafe { wasm_global_get(data.bindings.items[0].wg, &out_val); }
-        return wtgWasmValToJs(ctx, out_val, data.kind);
+        return wtgWasmValToJs(ctx, out_val, data.kind, false);
     }
     return JS_DupValue(ctx, data.value);
 }
@@ -8591,7 +8614,7 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     JS_FreeValue(ctx, data.value);
     data.value = coerced;
     if (data.bindings.items.len > 0) {
-        if (wv := wtgJsToWasmVal(ctx, null, data.kind, coerced)) {
+        if (wv := wtgJsToWasmVal(ctx, null, data.kind, coerced, false)) {
             let wv_mut = wv;
             for (b of data.bindings.items) {
                 unsafe { wasm_global_set(b.wg, &wv_mut); }
@@ -8614,7 +8637,7 @@ fn wtgWasmCoerceGlobalValue(ctx: *JSContext, kind: u8, raw_val: JSValue): JSValu
     if (data.is_mutable && data.bindings.items.len > 0) {
         let out_val = wasmValI32(0);
         unsafe { wasm_global_get(data.bindings.items[0].wg, &out_val); }
-        return wtgWasmValToJs(ctx, out_val, data.kind);
+        return wtgWasmValToJs(ctx, out_val, data.kind, false);
     }
     return JS_DupValue(ctx, data.value);
 }
@@ -15544,7 +15567,7 @@ fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
         JS_FreeValueRT(rt, data.buffer);
         JS_FreeValueRT(rt, data.owner_inst);
         if (e := data.backing_ext) {
-            unsafe { wasm_extern_delete(e); }
+            wasmRtExternDelete(e, data.use_classic);
         }
         if (inst := data.backing_inst) {
             unsafe { wasm_instance_delete(inst); }
@@ -16013,7 +16036,7 @@ fn wtgEnsureWasmMemClass(ctx: *JSContext) {
     }
 }
 
-fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance, use_classic: bool): JSValue {
+fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance, use_classic: bool, backing_ext: (*WasmExternT)?): JSValue {
     wtgEnsureWasmMemClass(ctx);
     const pages: u32 = wtgWasmMemCurPages(wm, use_classic);
     const raw_max_pages = wasmRtMemoryGetMaxPageCount(wm, use_classic);
@@ -16050,7 +16073,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
         owner_inst: JS_DupValue(ctx, inst_obj),
         backing_inst: null,
         backing_mod: null,
-        backing_ext: null,
+        backing_ext: backing_ext,
         use_classic: use_classic,
     };
 

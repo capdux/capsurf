@@ -776,3 +776,9 @@
     - **UTF-8 BOM 全入口剥离 + `LayoutRect` 显式保留 `visible`**：`Tokenizer.init`（`tokenizer.cp:204`）跳过 `\xef\xbb\xbf` 一举覆盖 test/ref/fragment 全路径；多行 IFC 重建 `LayoutRect{ ... }` 必须显式透传 `visible: lb.border_box.visible`（默认值 `false` 曾静默隐藏全部非空白文本）。
     - **共享算子复用与对称镜像爆破**：`underline` 清零 (`998/1000`, `#46`) 后镜像打通 `strikethrough` (`941 -> 997/1000`, `+56`, `#49`)；`pruneEmptyInlineSubtree` 跨分片通吃 `insertparagraph?4001-5000` (`995`, `#47`) + `inserttext?1001-2000` (`998`, `#48`) + `inserttext?2001-last` (`917 -> 996/1009`, `+79`)；`outdent?1001-2000` (`942 -> 998`, `#50`)、`formatblock?4001-5000` (`922 -> 995`, `#51`)、`insertparagraph?7001-last` (`93 -> 194/195`, `+101`, `#52`) 全线清零。
     - **临时探针必挂载 `env` 门控且结单回滚**：`WPT_DEBUG_TEXT=1` / `WPT_DEBUG_HIFC=1` 默认零开销，定位完毕当轮 `git checkout` 保持主干洁净。
+  - **2026-12-21 第 38 轮 3h 审计固化（`P2262–P2303`：`11,531/11,801 = 97.71%` | `FAIL = 212` [非 wasm `162`, wasm `50`] | `UPSTREAM_BUG = 58` | 63 个 `100.0%` 满分目录，单周期 `+64 PASS` / `-70 FAIL`！）**：
+    - **双库 `dlopen(RTLD_NOW_LOCAL)` 突破上游编译器/解释器互斥墙（单轮 `+47` 个全新 `wasm/` `PASS`、`10,378+` 子测全绿、`simd/` `58/58` 零回归！）**：保留静态 `build-capsurf/libiwasm.a`（`FAST_INTERP+SIMD`）不动，独立编译 `build-capsurf-classic/libiwasm.so`（`CLASSIC_INTERP+MULTI_MEMORY=1+MEMORY64=1+EXCE_HANDLING=1+GC=1`）并通过 `use_classic` 严格指针隔离懒加载，彻底打破 Audit #36 认定的 `WAMR_MUTEX` 僵局，**未来遇到互斥构建开关优先评估独立动态库懒加载方案**。
+    - **逐文件批跑必先 `rm -f` 输出 jsonl**：循环跑单文件时若未提前清理 `/dev/shm/wpt_one.jsonl`，失败/崩掉的用例会复用上一次成功输出造成虚假 `PASS`；脚本必须每次先 `os.remove(out_jsonl)` 并检查退出码。
+    - **`RC=134`/段错误 1 轮 `gdb` 抓栈直击根因**：对 `table_get64.wast.js.html` (`RC=134`) 直接 `gdb` 栈回溯 1 次即锁定 `gc_alloc_wo (rdi=NULL at 0x180)` <- `wasm_externref_obj_new` <- `wtgJsToWasmVal`，严禁无栈猜修。
+    - **双轨 `NoBuild` 诊断/修改与单次合批 `fast_build.sh` 解耦**：旧快照仍被只读诊断子智能体引用时，另一路直接以 `NoBuild` 模式并行改源码 + 过 `cpc fix` + `cpc brief` 门禁，等双路收齐后统一 **1 次** `fast_build.sh` 合批验收，最大化吞吐并消除重复编译。
+

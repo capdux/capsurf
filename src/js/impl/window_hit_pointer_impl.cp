@@ -4122,9 +4122,21 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     JS_FreeValue(ctx, rs);
     if (!is_conn) return jsUndefined();
 
-    unsafe { * = JS_SetPropertyStr(ctx, dc, "readyState", jsNewString(ctx, "open")); }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    const wait_v = unsafe { JS_GetPropertyStr(ctx, dc, "_dc_open_wait") };
+    const should_wait = jsToBool(ctx, wait_v);
+    JS_FreeValue(ctx, wait_v);
+    if (should_wait) {
+        unsafe { * = JS_SetPropertyStr(ctx, dc, "_dc_open_wait", jsBool(false)); }
+        let tdata: [1]JSValue = [ dc ];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, whpRtcDcOpenTimer, "", 0, 0, 1, @ptrCast(&tdata[0])) };
+        whpSetTimeout0(ctx, global, cb);
+        JS_FreeValue(ctx, cb);
+        return jsUndefined();
+    }
+
+    unsafe { * = JS_SetPropertyStr(ctx, dc, "readyState", jsNewString(ctx, "open")); }
     const ev = whpNewEvent(ctx, global, "open");
     defer JS_FreeValue(ctx, ev);
     const disp = unsafe { JS_GetPropertyStr(ctx, dc, "dispatchEvent") };
@@ -4412,6 +4424,7 @@ fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
                         JS_FreeValue(ctx, opts);
                         if (!jsIsException(dc2) && whpIsObj(dc2)) {
                             unsafe {
+                                * = JS_SetPropertyStr(ctx, dc2, "_dc_open_wait", jsBool(true));
                                 * = JS_SetPropertyStr(ctx, dc1, "_peer_dc", JS_DupValue(ctx, dc2));
                                 * = JS_SetPropertyStr(ctx, dc2, "_peer_dc", JS_DupValue(ctx, dc1));
                             }

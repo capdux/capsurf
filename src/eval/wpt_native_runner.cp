@@ -6605,14 +6605,6 @@ fn wptRegisterWasmNamespaceInstance(ctx: *JSContext) {
     const tdz_fn = JS_NewCFunction2(ctx, wptNativeWasmSetTdz, "__capWasmSetTdz", 2, JS_CFUNC_generic, 0);
     * = JS_SetPropertyStr(ctx, global, "__capWasmSetTdz", tdz_fn);
     const setup_js =
-        "if (typeof WebAssembly === 'object' && WebAssembly && typeof WebAssembly.Module === 'function') {\n" ++
-        "  const __p = Object.getPrototypeOf(WebAssembly.Module);\n" ++
-        "  if (!__p || __p.name !== 'AbstractModuleSource') {\n" ++
-        "    class AbstractModuleSource {}\n" ++
-        "    Object.setPrototypeOf(WebAssembly.Module, AbstractModuleSource);\n" ++
-        "    Object.setPrototypeOf(WebAssembly.Module.prototype, AbstractModuleSource.prototype);\n" ++
-        "  }\n" ++
-        "}\n" ++
         "if (typeof globalThis.__capImportSource !== 'function') {\n" ++
         "  globalThis.__capImportSource = function(base, spec) {\n" ++
         "    const u = new URL(spec, base || (globalThis.location && globalThis.location.href) || 'http://web-platform.test:8000/').href;\n" ++

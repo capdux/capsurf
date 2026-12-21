@@ -2143,3 +2143,4 @@
   - Removed 2 `AbstractModuleSource` `JS_SetPrototype` overrides on `WebAssembly.Module` (`window_tail_globals_impl.cp:9200-9205`).
   - Wired `RTCDataChannel` USVString sanitization & `whpDispatchWorkerTask` fallback (`window_hit_pointer_impl.cp`) and ancestor `transform: scale` accumulation (`dom_binding.cp`).
   - Baseline: `total=11,801 | PASS=11,531 (97.71%) | UPSTREAM_BUG=58 | FAIL=212 (non-wasm=162, wasm=50)`.
+- **P2306**: Fixed `wasm/jsapi/idlharness.any.html` (91/91), `html/dom/usvstring-reflection.https.html` (19/19), `wasm/core/memory64/table_{fill,get,grow,set}64` (4/4), and `wasm/core/multi-memory/imports3` (37/37); added Audit #38 to `GEMINI.md`.
