@@ -14994,7 +14994,7 @@ fn td_maxFloatedDescBottom(
                         }
                     }
                 }
-            } else if (cnode.style.display == .Inline || cnode.style.display == .Block) {
+            } else if (cnode.style.display == .Inline || cnode.style.display == .Block || cnode.style.display == .ListItem || cnode.style.display == .FlowRoot) {
                 if (cnode.style.overflow_y == .Visible) {
                     const sub_b = td_maxFloatedDescBottom(ctx, layout_tree, cid, depth + 1);
                     if (sub_b > max_b) {
@@ -15041,7 +15041,7 @@ fn td_projectSubtree(
     let is_ifc_float = false;
     if (node.style.taffy_style.float != .None && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX) {
         if (pnode := parent_node_opt) {
-            if (pnode.style.display == .Block || pnode.style.display == .Inline) {
+            if (pnode.style.display == .Block || pnode.style.display == .Inline || pnode.style.display == .ListItem || pnode.style.display == .FlowRoot) {
                 const p_wm = td_getNodeWritingMode(ctx, if (pnode.dom_node != NULL_NODE) pnode.dom_node else pnode.owner_dom_node);
                 const p_is_vert_wm = (p_wm == .VerticalLr || p_wm == .VerticalRl);
                 if (!p_is_vert_wm) {

@@ -2275,15 +2275,15 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
         }
     }
     if (mod_opt != null && !used_classic) {
-        let has_exp_mem: bool = false;
+        let has_exp_mem_or_tbl: bool = false;
         const ec_m = unsafe { wasm_runtime_get_export_count(mod_opt.?) };
         let ei_m: i32 = 0;
         while (ei_m < ec_m) : (ei_m += 1) {
             let et_m = WasmExportT{ name: null, kind: 0, type_ptr: null };
             unsafe { wasm_runtime_get_export_type(mod_opt.?, ei_m, &et_m); }
-            if (et_m.kind == WASM_KIND_MEMORY) { has_exp_mem = true; break; }
+            if (et_m.kind == WASM_KIND_MEMORY || et_m.kind == WASM_KIND_TABLE) { has_exp_mem_or_tbl = true; break; }
         }
-        if (has_exp_mem) {
+        if (has_exp_mem_or_tbl) {
             const c_san_opt = wasmSanitizeCustomSections(alloc, bytes);
             let c_owned: []u8 = [];
             if (cs := c_san_opt) { c_owned = cs; } else {
