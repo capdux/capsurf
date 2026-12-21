@@ -2252,7 +2252,7 @@ fn extFindXmlnsInRawAttrs(ctx: *JSContext, raw: JSValue, xmlns_key: []const u8):
     const is_html_doc = extIsHtmlDocNode(ctx, od);
     JS_FreeValue(ctx, od);
     let ns_buf: [128]u8 = [0; 128];
-    const ns_str = extGetPropStringAlloc(ctx, this_val, "namespaceURI", ns_buf[0..]);
+    const ns_str = extGetPropStringAlloc(ctx, this_val, "_namespaceURI", ns_buf[0..]);
     const is_svg = std.mem.eql(u8, ns_str, "http://www.w3.org/2000/svg");
 
     let list_idx: u32 = 0;

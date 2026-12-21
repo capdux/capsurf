@@ -17064,12 +17064,48 @@ fn ipIsSingleLineContainerTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "dd");
 }
 
-fn ipIsSingleLineContainerNode(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+fn ipIsFlexOrGridDisplay(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const st_obj = getPropCStr(ctx, node, "style");
+    defer JS_FreeValue(ctx, st_obj);
+    if (jsIsObj(st_obj)) {
+        const dv = getPropCStr(ctx, st_obj, "display");
+        defer JS_FreeValue(ctx, dv);
+        if (ds := valueToLowerSlice(ctx, dv, alloc)) {
+            const tr = std.mem.trim(u8, ds, " \t\r\n");
+            const is_fg = std.mem.eql(u8, tr, "flex") || std.mem.eql(u8, tr, "inline-flex") ||
+                std.mem.eql(u8, tr, "grid") || std.mem.eql(u8, tr, "inline-grid");
+            alloc.free(ds);
+            return is_fg;
+        }
+    }
+    return false;
+}
+
+fn ipIsBrNode(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    const is_br = std.mem.eql(u8, tag, "br");
+    if (tag.len > 0) alloc.free(tag);
+    return is_br;
+}
+
+fn ipIsSingleLineContainerNode(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
     const tag = getNodeTagLower(ctx, node, alloc);
     const res = ipIsSingleLineContainerTag(tag);
+    const is_void = std.mem.eql(u8, tag, "br") || std.mem.eql(u8, tag, "hr") ||
+        std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "input") ||
+        std.mem.eql(u8, tag, "wbr");
     if (tag.len > 0) alloc.free(tag);
-    return res;
+    if (res) return true;
+    if (is_void) return false;
+    const p = getPropCStr(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, p);
+    if (jsIsObj(p) && !jsStrictEq(p, host) && ipIsFlexOrGridDisplay(ctx, p, alloc)) {
+        return true;
+    }
+    return false;
 }
 
 fn ipIsHeadingTag(tag: []const u8): bool {
@@ -17868,7 +17904,7 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     defer JS_FreeValue(ctx, container);
     {
         let g: usize = 0;
-        while (!ipIsSingleLineContainerNode(ctx, container, alloc) && !jsStrictEq(container, host) && g < 64) : (g += 1) {
+        while (!ipIsSingleLineContainerNode(ctx, container, host, alloc) && !jsStrictEq(container, host) && g < 64) : (g += 1) {
             const p = getPropCStr(ctx, container, "parentNode");
             if (!jsIsObj(p) || !isNodeEditable(ctx, p)) {
                 JS_FreeValue(ctx, p);
@@ -17884,7 +17920,7 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     }
 
     // If container is editable p/div inside host, check for outer dd/dt/li ancestor in same host
-    if (!jsStrictEq(container, host) && ipIsSingleLineContainerNode(ctx, container, alloc)) {
+    if (!jsStrictEq(container, host) && ipIsSingleLineContainerNode(ctx, container, host, alloc)) {
         const ctag0 = getNodeTagLower(ctx, container, alloc);
         const is_p_div = std.mem.eql(u8, ctag0, "p") || std.mem.eql(u8, ctag0, "div");
         if (ctag0.len > 0) alloc.free(ctag0);
@@ -17913,7 +17949,7 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     }
 
     // 5. If container is NOT an editable single-line container strictly inside host, wrap inline run in default_sep
-    if (jsStrictEq(container, host) || !isNodeEditable(ctx, container) || !ipIsSingleLineContainerNode(ctx, container, alloc)) {
+    if (jsStrictEq(container, host) || !isNodeEditable(ctx, container) || !ipIsSingleLineContainerNode(ctx, container, host, alloc)) {
         // Find nearest block/host parent of node
         let blk_parent = JS_DupValue(ctx, node);
         let child_anchor = jsNull();
@@ -17972,10 +18008,10 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         // Expand contiguous allowed-child-of-p run around anchor_idx
         let run_lo: usize = @intCast(anchor_idx);
         let run_hi: usize = @intCast(anchor_idx);
-        while (run_lo > 0 && ipIsAllowedChildOfP(ctx, bkids.items[run_lo - 1], alloc)) {
+        while (run_lo > 0 && ipIsAllowedChildOfP(ctx, bkids.items[run_lo - 1], alloc) && !ipIsBrNode(ctx, bkids.items[run_lo - 1], alloc)) {
             run_lo -= 1;
         }
-        while (run_hi + 1 < bkids.items.len && ipIsAllowedChildOfP(ctx, bkids.items[run_hi + 1], alloc)) {
+        while (run_hi + 1 < bkids.items.len && ipIsAllowedChildOfP(ctx, bkids.items[run_hi + 1], alloc) && !isBlockNodeForEditing(ctx, bkids.items[run_hi + 1])) {
             run_hi += 1;
         }
 
