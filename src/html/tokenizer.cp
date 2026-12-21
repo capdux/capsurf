@@ -202,10 +202,11 @@ pub struct Tokenizer {
     }
 
     static fn init(input: []const u8): Tokenizer {
+        const start_pos: usize = if (input.len >= 3 && input[0] == 0xef && input[1] == 0xbb && input[2] == 0xbf) @as(usize, 3) else @as(usize, 0);
         return Tokenizer {
             input: input,
-            pos: 0,
-            line_pos: 0,
+            pos: start_pos,
+            line_pos: start_pos,
             line_count: 0,
             state: State.Data,
             eof_emitted: false,

@@ -11029,7 +11029,8 @@ fn paintNodeCore(
                 const before_adv_x: f32 = if (before_step_x > 0.0) before_step_x else scaled_h;
                 const before_nat_lh = if (is_mono_before) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
                 const before_line_h = if (style.has_line_height) style.line_height_px else before_nat_lh;
-                const draw_y = if (before_is_li) (r.y + effective_paint_style.border_top_width + pad_t + @max(0.0, (before_line_h - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
+                const eff_before_lh = if (style.has_line_height && style.line_height_px > 0.0 && style.line_height_px < eff_before_h) style.line_height_px else eff_before_h;
+                const draw_y = if (before_is_li) (r.y + effective_paint_style.border_top_width + pad_t + @max(0.0, (before_line_h - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_lh - scaled_h) * 0.5));
                 let before_x = r.x + pad_l;
                 if (before_overflow_marker) {
                     const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * before_adv_x;
