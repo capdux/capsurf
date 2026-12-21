@@ -9236,7 +9236,149 @@ fn outdentSingleBlockNode(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, node: J
     }
 }
 
+fn outdentCopyAllAttrs(ctx: *JSContext, src: JSValue, dst: JSValue, alloc: std.mem.Allocator) {
+    const attrs = getPropCStr(ctx, src, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (!jsIsObj(attrs)) return;
+    const alen = getPropInt(ctx, attrs, "length", 0);
+    let i: i32 = 0;
+    while (i < alen) : (i += 1) {
+        const attr = unsafe { JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i))) };
+        if (jsIsObj(attr)) {
+            const nm = getPropCStr(ctx, attr, "name");
+            const vl = getPropCStr(ctx, attr, "value");
+            if (ns := valueToSlice(ctx, nm, alloc)) {
+                if (vs := valueToSlice(ctx, vl, alloc)) {
+                    callSetAttribute(ctx, dst, ns, vs);
+                    alloc.free(vs);
+                }
+                alloc.free(ns);
+            }
+            JS_FreeValue(ctx, nm);
+            JS_FreeValue(ctx, vl);
+        }
+        JS_FreeValue(ctx, attr);
+    }
+}
+
+fn outdentIsListElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const t = getNodeTagLower(ctx, node, alloc);
+    const ok = std.mem.eql(u8, t, "ol") || std.mem.eql(u8, t, "ul");
+    if (t.len > 0) alloc.free(t);
+    return ok;
+}
+
+fn outdentIsLiElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const t = getNodeTagLower(ctx, node, alloc);
+    const ok = std.mem.eql(u8, t, "li");
+    if (t.len > 0) alloc.free(t);
+    return ok;
+}
+
+fn outdentExtractStyleColor(ctx: *JSContext, elem: JSValue, alloc: std.mem.Allocator): []u8 {
+    if (!jsIsObj(elem) || getPropInt(ctx, elem, "nodeType", 0) != 1) return [];
+    if (st_raw := callGetAttributeExact(ctx, elem, "style", alloc)) {
+        defer alloc.free(st_raw);
+        let it = std.mem.splitScalar(u8, st_raw, ';');
+        while (decl := it.next()) {
+            const trimmed = std.mem.trim(u8, decl, " \t\r\n");
+            if (trimmed.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, trimmed, ':')) {
+                const prop = std.mem.trim(u8, trimmed[0..colon], " \t\r\n");
+                if (std.ascii.eqlIgnoreCase(prop, "color")) {
+                    const val = std.mem.trim(u8, trimmed[colon + 1 ..], " \t\r\n");
+                    if (val.len > 0) return alloc.dupe(u8, val) catch [];
+                }
+            }
+        }
+    }
+    return [];
+}
+
+fn outdentWrapLiChildrenWithColor(
+    ctx: *JSContext,
+    doc: JSValue,
+    ce_fn: JSValue,
+    li: JSValue,
+    color_val: []const u8,
+    style_with_css: bool,
+    alloc: std.mem.Allocator,
+) {
+    if (color_val.len == 0 || !jsIsObj(li)) return;
+    let c_opt: CssRgba? = parseCssColorRgba(color_val);
+    let wrapper = jsNull();
+    if (style_with_css) {
+        wrapper = fbCreateElem(ctx, doc, ce_fn, "span");
+        if (jsIsObj(wrapper)) {
+            if (c := c_opt) {
+                const rgb_s = formatCssColorRgba(&c, alloc);
+                defer if (rgb_s.len > 0) alloc.free(rgb_s);
+                const st_s = std.fmt.allocPrint(alloc, "color:{s}", .{rgb_s}) catch [];
+                defer if (st_s.len > 0) alloc.free(st_s);
+                if (st_s.len > 0) callSetAttribute(ctx, wrapper, "style", st_s);
+            } else {
+                const st_s = std.fmt.allocPrint(alloc, "color:{s}", .{color_val}) catch [];
+                defer if (st_s.len > 0) alloc.free(st_s);
+                if (st_s.len > 0) callSetAttribute(ctx, wrapper, "style", st_s);
+            }
+        }
+    } else {
+        wrapper = fbCreateElem(ctx, doc, ce_fn, "font");
+        if (jsIsObj(wrapper)) {
+            if (c := c_opt) {
+                const hex_s = formatCssColorHexLower(&c, alloc);
+                defer if (hex_s.len > 0) alloc.free(hex_s);
+                if (hex_s.len > 0) callSetAttribute(ctx, wrapper, "color", hex_s);
+            } else {
+                callSetAttribute(ctx, wrapper, "color", color_val);
+            }
+        }
+    }
+    if (!jsIsObj(wrapper)) return;
+    defer JS_FreeValue(ctx, wrapper);
+    fbMoveAllChildren(ctx, li, wrapper);
+    delAppendChild(ctx, li, wrapper);
+}
+
+fn outdentAllNodesWs(ctx: *JSContext, nodes: []const JSValue, alloc: std.mem.Allocator): bool {
+    let i: usize = 0;
+    while (i < nodes.len) : (i += 1) {
+        if (!indentIsWhitespaceText(ctx, nodes[i], alloc)) return false;
+    }
+    return true;
+}
+
+fn outdentMergeListChildren(ctx: *JSContext, dst_list: JSValue, src_list: JSValue) {
+    let sk = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &sk);
+    collectNodeChildren(ctx, src_list, &sk);
+    let i: usize = 0;
+    while (i < sk.items.len) : (i += 1) {
+        delAppendChild(ctx, dst_list, sk.items[i]);
+    }
+}
+
+fn outdentNodeEqualsOrContains(ctx: *JSContext, container: JSValue, target: JSValue): bool {
+    if (!jsIsObj(container) || !jsIsObj(target)) return false;
+    let cur = JS_DupValue(ctx, target);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 64) : (g += 1) {
+        if (jsStrictEq(cur, container)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn outdentFixDisallowedLi(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, li: JSValue, default_sep: []const u8) {
+    const alloc = std.heap.c_allocator;
     const sep = if (std.mem.eql(u8, default_sep, "p")) "p" else "div";
     const parent = getPropCStr(ctx, li, "parentNode");
     defer JS_FreeValue(ctx, parent);
@@ -9259,6 +9401,7 @@ fn outdentFixDisallowedLi(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, li: JSV
         const nb = fbCreateElem(ctx, doc, ce_fn, sep);
         if (!jsIsObj(nb)) return;
         defer JS_FreeValue(ctx, nb);
+        outdentCopyAllAttrs(ctx, li, nb, alloc);
         fbInsertBefore(ctx, parent, nb, li);
         fbMoveAllChildren(ctx, li, nb);
         delRemoveChild(ctx, parent, li);
@@ -9287,7 +9430,7 @@ fn outdentFixDisallowedLi(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, li: JSV
     delRemoveChild(ctx, parent, li);
 }
 
-fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el: JSValue, lo_in: usize, hi_in: usize, default_sep: []const u8, alloc: std.mem.Allocator) {
+fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el: JSValue, lo_in: usize, hi_in: usize, default_sep: []const u8, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     const lp = getPropCStr(ctx, list_el, "parentNode");
     defer JS_FreeValue(ctx, lp);
     if (!jsIsObj(lp)) return;
@@ -9330,6 +9473,101 @@ fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el:
         }
     }
 
+    // If list is directly inside an indentation element (e.g. <blockquote><ol><li>[foo]</ol></blockquote>)
+    // and the whole list is selected, outdent the list element itself out of the blockquote.
+    if (!lp_is_list && lead_all_ws && trail_all_ws && !jsStrictEq(lp, host) && outdentIsIndentationElem(ctx, lp, alloc)) {
+        outdentSingleBlockNode(ctx, doc, ce_fn, list_el, host, alloc);
+        return;
+    }
+
+    // If a single nested <ol>/<ul> child inside <ol>/<ul> is selected (e.g. <ol><li>foo</li>{<ol><li>bar</ol>}<li>baz</ol>),
+    // unwrap it in place so its <li> items become direct children of list_el.
+    if (lo == hi && outdentIsListElem(ctx, kids.items[lo], alloc)) {
+        const sub_list = kids.items[lo];
+        const sub_color = outdentExtractStyleColor(ctx, sub_list, alloc);
+        defer if (sub_color.len > 0) alloc.free(sub_color);
+        let sk = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &sk);
+        collectNodeChildren(ctx, sub_list, &sk);
+        let si: usize = 0;
+        while (si < sk.items.len) : (si += 1) {
+            if (sub_color.len > 0 && outdentIsLiElem(ctx, sk.items[si], alloc)) {
+                outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, sk.items[si], sub_color, style_with_css, alloc);
+            }
+            fbInsertBefore(ctx, list_el, sk.items[si], sub_list);
+        }
+        delRemoveChild(ctx, list_el, sub_list);
+        return;
+    }
+
+    const list_color = outdentExtractStyleColor(ctx, list_el, alloc);
+    defer if (list_color.len > 0) alloc.free(list_color);
+
+    // If outdenting a nested list directly inside an outer <li> of an <ol>/<ul>
+    // (e.g. <ol><li>foo<ol><li>[bar]<li>baz</ol><li>quz</ol>),
+    // promote the selected <li> items directly into the outer list after that <li>.
+    if (!lp_is_list && getPropInt(ctx, lp, "nodeType", 0) == 1 && outdentIsLiElem(ctx, lp, alloc)) {
+        const outer_list = getPropCStr(ctx, lp, "parentNode");
+        if (jsIsObj(outer_list) && outdentIsListElem(ctx, outer_list, alloc)) {
+            let okids = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &okids);
+            collectNodeChildren(ctx, lp, &okids);
+            const li_idx_i = findDirectChildIndexForJustify(ctx, lp, okids.items, list_el);
+            if (li_idx_i >= 0) {
+                const li_idx: usize = @intCast(li_idx_i);
+                const outer_next = getPropCStr(ctx, lp, "nextSibling");
+                defer JS_FreeValue(ctx, outer_next);
+                if (lo > 0 && !lead_all_ws) {
+                    fbInsertBefore(ctx, outer_list, list_el, outer_next);
+                }
+                let k: usize = lo;
+                while (k <= hi) : (k += 1) {
+                    if (list_color.len > 0 && outdentIsLiElem(ctx, kids.items[k], alloc)) {
+                        outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, kids.items[k], list_color, style_with_css, alloc);
+                    }
+                    fbInsertBefore(ctx, outer_list, kids.items[k], outer_next);
+                }
+                if (hi + 1 < kids.items.len && !trail_all_ws) {
+                    const tail_list = rfCloneShallowWithoutId(ctx, list_el);
+                    if (jsIsObj(tail_list)) {
+                        let t: usize = hi + 1;
+                        while (t < kids.items.len) : (t += 1) {
+                            delAppendChild(ctx, tail_list, kids.items[t]);
+                        }
+                        fbInsertBefore(ctx, outer_list, tail_list, outer_next);
+                        JS_FreeValue(ctx, tail_list);
+                    }
+                }
+                if (li_idx + 1 < okids.items.len && !outdentAllNodesWs(ctx, okids.items[li_idx + 1 ..], alloc)) {
+                    const after_li = fbCreateElem(ctx, doc, ce_fn, "li");
+                    if (jsIsObj(after_li)) {
+                        let ai: usize = li_idx + 1;
+                        while (ai < okids.items.len) : (ai += 1) {
+                            delAppendChild(ctx, after_li, okids.items[ai]);
+                        }
+                        fbInsertBefore(ctx, outer_list, after_li, outer_next);
+                        JS_FreeValue(ctx, after_li);
+                    }
+                }
+                if (lead_all_ws) {
+                    const rem_fc = getPropCStr(ctx, list_el, "firstChild");
+                    const empty_list = !jsIsObj(rem_fc);
+                    JS_FreeValue(ctx, rem_fc);
+                    if (empty_list) delRemoveChild(ctx, lp, list_el);
+                }
+                let rem_okids = std.ArrayListUnmanaged(JSValue).empty;
+                defer freeJSValueList(ctx, &rem_okids);
+                collectNodeChildren(ctx, lp, &rem_okids);
+                if (outdentAllNodesWs(ctx, rem_okids.items, alloc)) {
+                    delRemoveChild(ctx, outer_list, lp);
+                }
+                JS_FreeValue(ctx, outer_list);
+                return;
+            }
+        }
+        JS_FreeValue(ctx, outer_list);
+    }
+
     // If outdenting a nested list inside a bare <div> inside an outer <li> of an <ol>/<ul>,
     // promote the selected <li> items directly into the outer list after that <li>.
     if (!lp_is_list && getPropInt(ctx, lp, "nodeType", 0) == 1) {
@@ -9362,6 +9600,9 @@ fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el:
                                     const outer_next = getPropCStr(ctx, outer_li, "nextSibling");
                                     let k: usize = lo;
                                     while (k <= hi) : (k += 1) {
+                                        if (list_color.len > 0 && outdentIsLiElem(ctx, kids.items[k], alloc)) {
+                                            outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, kids.items[k], list_color, style_with_css, alloc);
+                                        }
                                         fbInsertBefore(ctx, outer_list, kids.items[k], outer_next);
                                     }
                                     JS_FreeValue(ctx, outer_next);
@@ -9400,21 +9641,60 @@ fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el:
         }
     }
 
+    // Check if we should wrap outdented items of a top-level list that has attributes (e.g. <ol id=abc><li>[bar]</ol>).
+    let wrap_div = jsNull();
+    if (!lp_is_list && lead_all_ws && trail_all_ws && elemAttrCount(ctx, list_el) > 0) {
+        wrap_div = fbCreateElem(ctx, doc, ce_fn, "div");
+        if (jsIsObj(wrap_div)) {
+            outdentCopyAllAttrs(ctx, list_el, wrap_div, alloc);
+            fbInsertBefore(ctx, lp, wrap_div, list_el);
+        }
+    }
+    defer JS_FreeValue(ctx, wrap_div);
+    const out_parent = if (jsIsObj(wrap_div)) wrap_div else lp;
+
     const l_next = getPropCStr(ctx, list_el, "nextSibling");
     defer JS_FreeValue(ctx, l_next);
+
+    let last_moved_list = jsNull();
+    defer JS_FreeValue(ctx, last_moved_list);
 
     if (lo == 0) {
         let k: usize = lo;
         while (k <= hi) : (k += 1) {
-            fbInsertBefore(ctx, lp, kids.items[k], list_el);
-            if (!lp_is_list && getPropInt(ctx, kids.items[k], "nodeType", 0) == 1) {
-                outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            const item = kids.items[k];
+            const item_is_li = outdentIsLiElem(ctx, item, alloc);
+            const item_is_list = outdentIsListElem(ctx, item, alloc);
+            if (lp_is_list && list_color.len > 0 && item_is_li) {
+                outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, item, list_color, style_with_css, alloc);
             }
+            if (jsIsObj(wrap_div)) {
+                delAppendChild(ctx, wrap_div, item);
+            } else {
+                fbInsertBefore(ctx, out_parent, item, list_el);
+            }
+            if (!lp_is_list && item_is_li) {
+                outdentFixDisallowedLi(ctx, doc, ce_fn, item, default_sep);
+            }
+            JS_FreeValue(ctx, last_moved_list);
+            last_moved_list = if (item_is_list) JS_DupValue(ctx, item) else jsNull();
         }
         if (hi + 1 < kids.items.len && trail_all_ws) {
             let t: usize = hi + 1;
             while (t < kids.items.len) : (t += 1) {
                 fbInsertBefore(ctx, lp, kids.items[t], l_next);
+            }
+        } else if (hi + 1 < kids.items.len && !trail_all_ws && jsIsObj(last_moved_list)) {
+            const list_tag = getNodeTagLower(ctx, list_el, alloc);
+            const last_tag = getNodeTagLower(ctx, last_moved_list, alloc);
+            const same_tag = list_tag.len > 0 && std.mem.eql(u8, list_tag, last_tag);
+            if (list_tag.len > 0) alloc.free(list_tag);
+            if (last_tag.len > 0) alloc.free(last_tag);
+            if (same_tag) {
+                let t: usize = hi + 1;
+                while (t < kids.items.len) : (t += 1) {
+                    delAppendChild(ctx, last_moved_list, kids.items[t]);
+                }
             }
         }
     } else {
@@ -9426,16 +9706,50 @@ fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el:
         }
         let k: usize = lo;
         while (k <= hi) : (k += 1) {
-            fbInsertBefore(ctx, lp, kids.items[k], l_next);
-            if (!lp_is_list && getPropInt(ctx, kids.items[k], "nodeType", 0) == 1) {
-                outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            const item = kids.items[k];
+            const item_is_li = outdentIsLiElem(ctx, item, alloc);
+            const item_is_list = outdentIsListElem(ctx, item, alloc);
+            if (lp_is_list && list_color.len > 0 && item_is_li) {
+                outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, item, list_color, style_with_css, alloc);
             }
+            if (jsIsObj(wrap_div)) {
+                delAppendChild(ctx, wrap_div, item);
+            } else {
+                fbInsertBefore(ctx, out_parent, item, l_next);
+            }
+            if (!lp_is_list && item_is_li) {
+                outdentFixDisallowedLi(ctx, doc, ce_fn, item, default_sep);
+            }
+            JS_FreeValue(ctx, last_moved_list);
+            last_moved_list = if (item_is_list) JS_DupValue(ctx, item) else jsNull();
         }
         if (hi + 1 < kids.items.len) {
             if (trail_all_ws) {
                 let t: usize = hi + 1;
                 while (t < kids.items.len) : (t += 1) {
                     fbInsertBefore(ctx, lp, kids.items[t], l_next);
+                }
+            } else if (jsIsObj(last_moved_list)) {
+                const list_tag = getNodeTagLower(ctx, list_el, alloc);
+                const last_tag = getNodeTagLower(ctx, last_moved_list, alloc);
+                const same_tag = list_tag.len > 0 && std.mem.eql(u8, list_tag, last_tag);
+                if (list_tag.len > 0) alloc.free(list_tag);
+                if (last_tag.len > 0) alloc.free(last_tag);
+                if (same_tag) {
+                    let t: usize = hi + 1;
+                    while (t < kids.items.len) : (t += 1) {
+                        delAppendChild(ctx, last_moved_list, kids.items[t]);
+                    }
+                } else {
+                    const tail_list = rfCloneShallowWithoutId(ctx, list_el);
+                    if (jsIsObj(tail_list)) {
+                        let t: usize = hi + 1;
+                        while (t < kids.items.len) : (t += 1) {
+                            delAppendChild(ctx, tail_list, kids.items[t]);
+                        }
+                        fbInsertBefore(ctx, lp, tail_list, l_next);
+                        JS_FreeValue(ctx, tail_list);
+                    }
                 }
             } else {
                 const tail_list = rfCloneShallowWithoutId(ctx, list_el);
@@ -9477,7 +9791,7 @@ fn outdentFindBlockTarget(ctx: *JSContext, node: JSValue, host: JSValue, alloc: 
     return cur;
 }
 
-fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []const u8): bool {
+fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []const u8, style_with_css: bool): bool {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
     const ec = getPropCStr(ctx, range, "endContainer");
@@ -9495,15 +9809,48 @@ fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []
     if (!JS_IsFunction(ctx, ce_fn)) return true;
 
     // Case 1: selection directly on <ol>/<ul> element (e.g. <ol data-start=1 data-end=2>)
+    // or directly on a nested <ol>/<ul> inside an <li> (e.g. <ol><li>foo{<ol><li>bar</ol>}<li>baz</ol>)
     if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 1 && eo > so) {
         const stag = getNodeTagLower(ctx, sc, alloc);
         const is_list = std.mem.eql(u8, stag, "ol") || std.mem.eql(u8, stag, "ul");
+        const is_li = std.mem.eql(u8, stag, "li");
         if (stag.len > 0) alloc.free(stag);
         if (is_list) {
             const lo: usize = @intCast(if (so < 0) @as(i32, 0) else so);
             const hi: usize = @intCast(eo - 1);
-            outdentListItemsRange(ctx, doc, ce_fn, sc, lo, hi, default_sep, alloc);
+            outdentListItemsRange(ctx, doc, ce_fn, sc, lo, hi, default_sep, host, style_with_css, alloc);
             return true;
+        }
+        if (is_li) {
+            let sk = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &sk);
+            collectNodeChildren(ctx, sc, &sk);
+            const lo_s: usize = @intCast(if (so < 0) @as(i32, 0) else so);
+            const hi_s: usize = @intCast(eo - 1);
+            if (lo_s <= hi_s && hi_s < sk.items.len) {
+                let single_list = jsNull();
+                let other_non_ws = false;
+                let si: usize = lo_s;
+                while (si <= hi_s) : (si += 1) {
+                    if (indentIsWhitespaceText(ctx, sk.items[si], alloc)) continue;
+                    if (outdentIsListElem(ctx, sk.items[si], alloc) && !jsIsObj(single_list)) {
+                        single_list = JS_DupValue(ctx, sk.items[si]);
+                    } else {
+                        other_non_ws = true;
+                        break;
+                    }
+                }
+                defer JS_FreeValue(ctx, single_list);
+                if (!other_non_ws && jsIsObj(single_list)) {
+                    let sub_kids = std.ArrayListUnmanaged(JSValue).empty;
+                    defer freeJSValueList(ctx, &sub_kids);
+                    collectNodeChildren(ctx, single_list, &sub_kids);
+                    if (sub_kids.items.len > 0) {
+                        outdentListItemsRange(ctx, doc, ce_fn, single_list, 0, sub_kids.items.len - 1, default_sep, host, style_with_css, alloc);
+                        return true;
+                    }
+                }
+            }
         }
     }
 
@@ -9537,11 +9884,143 @@ fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []
                 collectNodeChildren(ctx, lp, &lkids);
                 const si_l = findDirectChildIndexForJustify(ctx, lp, lkids.items, found_li);
                 let ei_l = findDirectChildIndexForJustify(ctx, lp, lkids.items, ec);
+
+                // Cross-level range: start inside inner <ol><li>... and end inside outer <ol><li>...
+                // (e.g. <ol><li>foo<ol><li>b[ar</ol><li>b]az</ol> or <ol><li>foo</li><ol><li>b[ar</ol><li>b]az</ol>)
+                if (si_l >= 0 && ei_l < 0) {
+                    const lpp = getPropCStr(ctx, lp, "parentNode");
+                    defer JS_FreeValue(ctx, lpp);
+                    let outer_list = jsNull();
+                    if (jsIsObj(lpp) && outdentIsListElem(ctx, lpp, alloc)) {
+                        outer_list = JS_DupValue(ctx, lpp);
+                    } else if (jsIsObj(lpp) && outdentIsLiElem(ctx, lpp, alloc)) {
+                        const lppp = getPropCStr(ctx, lpp, "parentNode");
+                        if (jsIsObj(lppp) && outdentIsListElem(ctx, lppp, alloc)) {
+                            outer_list = JS_DupValue(ctx, lppp);
+                        }
+                        JS_FreeValue(ctx, lppp);
+                    }
+                    defer JS_FreeValue(ctx, outer_list);
+                    if (jsIsObj(outer_list) && !jsStrictEq(outer_list, host)) {
+                        let okids_x = std.ArrayListUnmanaged(JSValue).empty;
+                        defer freeJSValueList(ctx, &okids_x);
+                        collectNodeChildren(ctx, outer_list, &okids_x);
+                        const outer_ei = findDirectChildIndexForJustify(ctx, outer_list, okids_x.items, ec);
+                        if (outer_ei >= 0) {
+                            const ec_anchor = JS_DupValue(ctx, okids_x.items[@as(usize, @intCast(outer_ei))]);
+                            defer JS_FreeValue(ctx, ec_anchor);
+                            const lo_in: usize = @intCast(si_l);
+                            const hi_in: usize = lkids.items.len - 1;
+                            outdentListItemsRange(ctx, doc, ce_fn, lp, lo_in, hi_in, default_sep, host, style_with_css, alloc);
+                            let okids_after = std.ArrayListUnmanaged(JSValue).empty;
+                            defer freeJSValueList(ctx, &okids_after);
+                            collectNodeChildren(ctx, outer_list, &okids_after);
+                            const ec_idx_after = findDirectChildIndexForJustify(ctx, outer_list, okids_after.items, ec_anchor);
+                            if (ec_idx_after >= 0) {
+                                const ei_a: usize = @intCast(ec_idx_after);
+                                outdentListItemsRange(ctx, doc, ce_fn, outer_list, ei_a, ei_a, default_sep, host, style_with_css, alloc);
+                            }
+                            return true;
+                        }
+                    }
+                }
+
                 if (ei_l < 0) ei_l = si_l;
                 if (si_l >= 0) {
                     const lo_l: usize = @intCast(if (ei_l < si_l) ei_l else si_l);
                     const hi_l: usize = @intCast(if (ei_l > si_l) ei_l else si_l);
-                    outdentListItemsRange(ctx, doc, ce_fn, lp, lo_l, hi_l, default_sep, alloc);
+
+                    // If a single <li> contains a nested <ol>/<ul> child, split the <li> around it
+                    // so only the selected portion is outdented and the nested list stays in the outer <ol>/<ul>.
+                    if (lo_l == hi_l) {
+                        let fkids = std.ArrayListUnmanaged(JSValue).empty;
+                        defer freeJSValueList(ctx, &fkids);
+                        collectNodeChildren(ctx, found_li, &fkids);
+                        let nl_idx_opt: usize? = null;
+                        let fi_n: usize = 0;
+                        while (fi_n < fkids.items.len) : (fi_n += 1) {
+                            if (outdentIsListElem(ctx, fkids.items[fi_n], alloc)) {
+                                nl_idx_opt = fi_n;
+                                break;
+                            }
+                        }
+                        if (nl_idx := nl_idx_opt) {
+                            const nl = fkids.items[nl_idx];
+                            let sc_before = false;
+                            let sc_after = false;
+                            let sc_in_nl = outdentNodeEqualsOrContains(ctx, nl, sc);
+                            let ec_before = false;
+                            let ec_after = false;
+                            let ec_in_nl = outdentNodeEqualsOrContains(ctx, nl, ec);
+                            let ci: usize = 0;
+                            while (ci < fkids.items.len) : (ci += 1) {
+                                if (ci < nl_idx) {
+                                    if (outdentNodeEqualsOrContains(ctx, fkids.items[ci], sc)) sc_before = true;
+                                    if (outdentNodeEqualsOrContains(ctx, fkids.items[ci], ec)) ec_before = true;
+                                } else if (ci > nl_idx) {
+                                    if (outdentNodeEqualsOrContains(ctx, fkids.items[ci], sc)) sc_after = true;
+                                    if (outdentNodeEqualsOrContains(ctx, fkids.items[ci], ec)) ec_after = true;
+                                }
+                            }
+                            if ((sc_before && ec_before) || (sc_after && ec_after) || (sc_before && ec_in_nl)) {
+                                const has_before = nl_idx > 0 && !outdentAllNodesWs(ctx, fkids.items[0..nl_idx], alloc);
+                                const has_after = nl_idx + 1 < fkids.items.len && !outdentAllNodesWs(ctx, fkids.items[nl_idx + 1 ..], alloc);
+                                let before_li = jsNull();
+                                let after_li = jsNull();
+                                defer JS_FreeValue(ctx, before_li);
+                                defer JS_FreeValue(ctx, after_li);
+                                if (has_before) {
+                                    before_li = fbCreateElem(ctx, doc, ce_fn, "li");
+                                    if (jsIsObj(before_li)) {
+                                        let bi: usize = 0;
+                                        while (bi < nl_idx) : (bi += 1) {
+                                            delAppendChild(ctx, before_li, fkids.items[bi]);
+                                        }
+                                        fbInsertBefore(ctx, lp, before_li, found_li);
+                                    }
+                                }
+                                fbInsertBefore(ctx, lp, nl, found_li);
+                                if (has_after) {
+                                    after_li = fbCreateElem(ctx, doc, ce_fn, "li");
+                                    if (jsIsObj(after_li)) {
+                                        let ai: usize = nl_idx + 1;
+                                        while (ai < fkids.items.len) : (ai += 1) {
+                                            delAppendChild(ctx, after_li, fkids.items[ai]);
+                                        }
+                                        fbInsertBefore(ctx, lp, after_li, found_li);
+                                    }
+                                }
+                                delRemoveChild(ctx, lp, found_li);
+
+                                if (sc_before && ec_in_nl) {
+                                    // Unwrap nested list into outer list
+                                    let nl_kids = std.ArrayListUnmanaged(JSValue).empty;
+                                    defer freeJSValueList(ctx, &nl_kids);
+                                    collectNodeChildren(ctx, nl, &nl_kids);
+                                    let ni: usize = 0;
+                                    while (ni < nl_kids.items.len) : (ni += 1) {
+                                        fbInsertBefore(ctx, lp, nl_kids.items[ni], nl);
+                                    }
+                                    delRemoveChild(ctx, lp, nl);
+                                }
+
+                                const target_li = if (sc_after && ec_after) after_li else before_li;
+                                if (jsIsObj(target_li)) {
+                                    let lkids2 = std.ArrayListUnmanaged(JSValue).empty;
+                                    defer freeJSValueList(ctx, &lkids2);
+                                    collectNodeChildren(ctx, lp, &lkids2);
+                                    const t_idx = findDirectChildIndexForJustify(ctx, lp, lkids2.items, target_li);
+                                    if (t_idx >= 0) {
+                                        const ut: usize = @intCast(t_idx);
+                                        outdentListItemsRange(ctx, doc, ce_fn, lp, ut, ut, default_sep, host, style_with_css, alloc);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    outdentListItemsRange(ctx, doc, ce_fn, lp, lo_l, hi_l, default_sep, host, style_with_css, alloc);
                     return true;
                 }
             }
@@ -11091,7 +11570,7 @@ fn listPerformToggleOff(
     }
 
     if (lis.items.len == 0) {
-        const res = performOutdent(ctx, doc, range, default_sep);
+        const res = performOutdent(ctx, doc, range, default_sep, false);
         listRestoreRangeIfConnected(ctx, range, host, sc, so, ec, eo);
         return res;
     }
@@ -21868,7 +22347,10 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         defer if (dps_s.len > 0) alloc.free(dps_s);
         syncOverridesWithRange(ctx, st, range);
         const had_ov_od = hasAnyActiveOverride(ctx, st);
-        const ok_od = performOutdent(ctx, doc, range, dps_s);
+        const swc_o = getPropCStr(ctx, st, "styleWithCSS");
+        const swc_ob = jsToBool(ctx, swc_o);
+        JS_FreeValue(ctx, swc_o);
+        const ok_od = performOutdent(ctx, doc, range, dps_s, swc_ob);
         if (ok_od && had_ov_od) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(ok_od);
     }
