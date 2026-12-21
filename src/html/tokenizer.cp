@@ -820,8 +820,25 @@ pub struct Tokenizer {
                         }
                     }
 
-                    // Skip until '>'
-                    while (_.pos < _.input.len && _.input[_.pos] != '>') : (_.pos += 1) {}
+                    // Skip until '>' (respecting quotes and internal subset [...])
+                    let dt_quote: u8 = 0;
+                    let dt_bracket_depth: usize = 0;
+                    while (_.pos < _.input.len) : (_.pos += 1) {
+                        const dc = _.input[_.pos];
+                        if (dt_quote != 0) {
+                            if (dc == dt_quote) dt_quote = 0;
+                            continue;
+                        }
+                        if (dc == '"' || dc == '\'') {
+                            dt_quote = dc;
+                        } else if (dc == '[') {
+                            dt_bracket_depth += 1;
+                        } else if (dc == ']' && dt_bracket_depth > 0) {
+                            dt_bracket_depth -= 1;
+                        } else if (dc == '>' && dt_bracket_depth == 0) {
+                            break;
+                        }
+                    }
                     if (_.pos < _.input.len && _.input[_.pos] == '>') {
                         _.pos += 1;
                     }

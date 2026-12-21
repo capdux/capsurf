@@ -1505,6 +1505,41 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     return jsUndefined();
 }
 
+@c fn qjs_element_pseudo(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'pseudo' on 'Element': 1 argument required, but only 0 present.");
+    const type_val = unsafe { argv[0] };
+    let tlen: usize = 0;
+    const tptr = JS_ToCStringLen2(ctx, &tlen, type_val, 0);
+    if (tptr == null) return jsException();
+    defer JS_FreeCString(ctx, tptr);
+    const raw_type = unsafe { tptr.?[0..tlen] };
+    const is_before = std.mem.eql(u8, raw_type, "::before");
+    const is_after = std.mem.eql(u8, raw_type, "::after");
+    const is_marker = std.mem.eql(u8, raw_type, "::marker");
+    const is_backdrop = std.mem.eql(u8, raw_type, "::backdrop");
+    if (!is_before && !is_after && !is_marker && !is_backdrop) {
+        return jsNull();
+    }
+    const cache_key = if (is_before)
+        "__capsurf_pseudo_before"
+    else if (is_after)
+        "__capsurf_pseudo_after"
+    else if (is_marker)
+        "__capsurf_pseudo_marker"
+    else
+        "__capsurf_pseudo_backdrop";
+    const existing = JS_GetPropertyStr(ctx, this_val, cache_key);
+    if (existing.tag == JS_TAG_OBJECT) return existing;
+    JS_FreeValue(ctx, existing);
+    const pseudo_obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, pseudo_obj, "element", JS_DupValue(ctx, this_val));
+    * = JS_SetPropertyStr(ctx, pseudo_obj, "type", JS_DupValue(ctx, type_val));
+    * = JS_SetPropertyStr(ctx, pseudo_obj, "parent", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, this_val, cache_key, JS_DupValue(ctx, pseudo_obj), 0);
+    return pseudo_obj;
+}
+
 // ============================================================================
 // Children & Sibling Traversal
 // ============================================================================
@@ -8285,6 +8320,9 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     JS_FreeValue(ctx, rep_v);
 
     webidlDefineMethod(ctx, proto, "remove", qjs_element_remove, 0);
+    const pseudo_v = JS_GetPropertyStr(ctx, proto, "pseudo");
+    if (!extIsTruthy(ctx, pseudo_v)) webidlDefineMethod(ctx, proto, "pseudo", qjs_element_pseudo, 1);
+    JS_FreeValue(ctx, pseudo_v);
 
     extDefineGetter(ctx, proto, "children", qjs_element_get_children, JS_PROP_CONFIGURABLE);
     extDefineGetter(ctx, proto, "firstElementChild", qjs_element_get_first_element_child, JS_PROP_CONFIGURABLE);

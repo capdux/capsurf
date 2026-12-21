@@ -2150,3 +2150,4 @@
 - **P2321**: Fixed `wasm/core/multi-memory/imports4` (25/25, `9/9` regressions green); aligned `WASM_KIND_TABLE` across Fast/Classic engines and added `.ListItem`/`.FlowRoot` to `taffy_driver.cp` float projection.
 - **P2323**: Fixed `css/css-values/lh-unit-003.html` (2/2, `5/5` regressions green) via native `@tls` webfont vertical metrics bridge (`src/css/webfont_metrics.cp`) and `__capsurf_cssom_epoch` invalidation in `dom_binding.cp`.
 - **P2324**: Added sibling vertical margin collapsing and column-break truncation in `td_layoutMulticolBoxes` (`grid-item-mixed-baseline-004.html` `2,014px -> 1,323px`, `-34%`, `5/5` regressions green).
+- **P2325**: Fixed `dom/nodes/Element-firstElementChild-entity-xhtml.xhtml` (`PASS`); boosted `urlpattern{,.https}.any.html` from 160/370 to 182/370; added `Element.prototype.pseudo`.
