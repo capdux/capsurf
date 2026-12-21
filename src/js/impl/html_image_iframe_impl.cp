@@ -5827,7 +5827,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                        var aHref = String(aEl.getAttribute("href") || aEl.href || "");
             \\                        if (aHref && aHref.indexOf("download_stash.py") !== -1) {
             \\                          if (allowDownloads) {
-            \\                            var fFn = globalThis.__capsurf_native_fetch || globalThis.fetch;
+            \\                            var fFn = globalThis.fetch || globalThis.__capsurf_native_fetch;
             \\                            if (typeof fFn === "function") {
             \\                              try { fFn(aHref); } catch (_eFetch) {}
             \\                            }

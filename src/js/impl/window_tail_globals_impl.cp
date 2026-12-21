@@ -4492,6 +4492,27 @@ fn wtgWasmThrowRuntimeError(ctx: *JSContext, msg: []const u8): JSValue {
     return wtgWasmThrowNamedError(ctx, "RuntimeError", msg);
 }
 
+fn wtgWasmThrowUncaughtException(ctx: *JSContext): JSValue {
+    const alloc = std.heap.c_allocator;
+    let exc_data = alloc.create(WasmExceptionObjData) catch {
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    exc_data.* = WasmExceptionObjData{
+        tag_val: jsUndefined(),
+        args: null,
+        args_len: 0,
+        has_stack: false,
+    };
+    wtgEnsureWasmExcClass(ctx);
+    const obj = JS_NewObjectClass(ctx, g_wasm_exc_class_id);
+    if (jsIsException(obj)) {
+        alloc.destroy(exc_data);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, exc_data);
+    return JS_Throw(ctx, obj);
+}
+
 fn wtgWasmIsStackOverflowMsg(msg: []const u8): bool {
     return std.mem.indexOf(u8, msg, "stack overflow") != null
         || std.mem.indexOf(u8, msg, "call stack exhausted") != null;
@@ -5057,6 +5078,9 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
             defer if (msg_copy.len > 0) alloc.free(msg_copy);
             data.handle.clearException();
             const final_msg = if (msg_copy.len > 0) msg_copy else "Wasm runtime trap";
+            if (std.mem.indexOf(u8, final_msg, "uncaught wasm exception") != null) {
+                return wtgWasmThrowUncaughtException(ctx);
+            }
             if (wtgWasmIsStackOverflowMsg(final_msg)) {
                 return webidlThrowRangeError(ctx, final_msg);
             }
@@ -5376,6 +5400,267 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
     return webidlThrowTypeError(ctx, "WebAssembly.Table.set(): value must be a WebAssembly function or null");
 }
 
+fn wtgWasmSkipSleb(bytes: []const u8, start: usize): usize? {
+    let pos = start;
+    let i: usize = 0;
+    while (i < 10) : (i += 1) {
+        if (pos >= bytes.len) return null;
+        const b = bytes[pos];
+        pos += 1;
+        if ((b & 0x80) == 0) return pos;
+    }
+    return null;
+}
+
+fn wtgWasmSkipValType(bytes: []const u8, start: usize): usize? {
+    if (start >= bytes.len) return null;
+    const b = bytes[start];
+    if (b == 0x63 || b == 0x64) {
+        return wtgWasmSkipSleb(bytes, start + 1);
+    }
+    return start + 1;
+}
+
+fn wtgWasmSkipMemArg(bytes: []const u8, start: usize): usize? {
+    const al = wasmReadUleb32(bytes, start);
+    if (!al.ok) return null;
+    let p = al.next;
+    if ((al.val & 0x40) != 0) {
+        const mem_r = wasmReadUleb32(bytes, p);
+        if (!mem_r.ok) return null;
+        p = mem_r.next;
+    }
+    const off = wasmReadUleb32(bytes, p);
+    if (!off.ok) return null;
+    return off.next;
+}
+
+fn wtgWasmStepInstr(body: []const u8, start: usize): usize? {
+    if (start >= body.len) return null;
+    const op = body[start];
+    let pos = start + 1;
+
+    if (op == 0x00 || op == 0x01 || op == 0x05 || op == 0x0a || op == 0x0b || op == 0x0f ||
+        op == 0x19 || op == 0x1a || op == 0x1b || op == 0xd1 || op == 0xd3 || op == 0xd4 ||
+        (op >= 0x45 && op <= 0xc4)) {
+        return pos;
+    } else if (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x06) {
+        return wtgWasmSkipSleb(body, pos);
+    } else if (op == 0x07 || op == 0x08 || op == 0x09 || op == 0x0c || op == 0x0d ||
+               op == 0x10 || op == 0x12 || op == 0x14 || op == 0x15 || op == 0x18 ||
+               (op >= 0x20 && op <= 0x26) || op == 0x3f || op == 0x40 ||
+               op == 0xd2 || op == 0xd5 || op == 0xd6) {
+        const r = wasmReadUleb32(body, pos);
+        if (!r.ok) return null;
+        return r.next;
+    } else if (op == 0x0e) {
+        const cnt = wasmReadUleb32(body, pos);
+        if (!cnt.ok) return null;
+        pos = cnt.next;
+        let i: u32 = 0;
+        while (i <= cnt.val) : (i += 1) {
+            const r = wasmReadUleb32(body, pos);
+            if (!r.ok) return null;
+            pos = r.next;
+        }
+        return pos;
+    } else if (op == 0x11 || op == 0x13) {
+        const r1 = wasmReadUleb32(body, pos);
+        if (!r1.ok) return null;
+        const r2 = wasmReadUleb32(body, r1.next);
+        if (!r2.ok) return null;
+        return r2.next;
+    } else if (op == 0x1c) {
+        const cnt = wasmReadUleb32(body, pos);
+        if (!cnt.ok) return null;
+        pos = cnt.next;
+        let i: u32 = 0;
+        while (i < cnt.val) : (i += 1) {
+            const nxt = wtgWasmSkipValType(body, pos);
+            if (nxt == null) return null;
+            pos = nxt.?;
+        }
+        return pos;
+    } else if (op == 0x1f) {
+        const bt = wtgWasmSkipSleb(body, pos);
+        if (bt == null) return null;
+        const cnt = wasmReadUleb32(body, bt.?);
+        if (!cnt.ok) return null;
+        pos = cnt.next;
+        let i: u32 = 0;
+        while (i < cnt.val) : (i += 1) {
+            if (pos >= body.len) return null;
+            const kind = body[pos];
+            pos += 1;
+            if (kind == 0 || kind == 1) {
+                const tr = wasmReadUleb32(body, pos);
+                if (!tr.ok) return null;
+                pos = tr.next;
+            }
+            const lr = wasmReadUleb32(body, pos);
+            if (!lr.ok) return null;
+            pos = lr.next;
+        }
+        return pos;
+    } else if (op >= 0x28 && op <= 0x3e) {
+        return wtgWasmSkipMemArg(body, pos);
+    } else if (op == 0x41 || op == 0x42 || op == 0xd0) {
+        return wtgWasmSkipSleb(body, pos);
+    } else if (op == 0x43) {
+        if (pos + 4 > body.len) return null;
+        return pos + 4;
+    } else if (op == 0x44) {
+        if (pos + 8 > body.len) return null;
+        return pos + 8;
+    } else if (op == 0xfb) {
+        const sub_r = wasmReadUleb32(body, pos);
+        if (!sub_r.ok) return null;
+        pos = sub_r.next;
+        const sub = sub_r.val;
+        if (sub == 0x0f || (sub >= 0x1a && sub <= 0x1e)) {
+            return pos;
+        } else if (sub == 0x00 || sub == 0x01 || sub == 0x06 || sub == 0x07 ||
+                   sub == 0x0b || sub == 0x0c || sub == 0x0d || sub == 0x0e || sub == 0x10) {
+            const r1 = wasmReadUleb32(body, pos);
+            if (!r1.ok) return null;
+            return r1.next;
+        } else if ((sub >= 0x02 && sub <= 0x05) || sub == 0x08 || sub == 0x09 ||
+                   sub == 0x0a || sub == 0x11 || sub == 0x12 || sub == 0x13) {
+            const r1 = wasmReadUleb32(body, pos);
+            if (!r1.ok) return null;
+            const r2 = wasmReadUleb32(body, r1.next);
+            if (!r2.ok) return null;
+            return r2.next;
+        } else if (sub >= 0x14 && sub <= 0x17) {
+            return wtgWasmSkipSleb(body, pos);
+        } else if (sub == 0x18 || sub == 0x19) {
+            if (pos >= body.len) return null;
+            pos += 1;
+            const lr = wasmReadUleb32(body, pos);
+            if (!lr.ok) return null;
+            const rt1 = wtgWasmSkipSleb(body, lr.next);
+            if (rt1 == null) return null;
+            return wtgWasmSkipSleb(body, rt1.?);
+        }
+        return null;
+    } else if (op == 0xfc) {
+        const sub_r = wasmReadUleb32(body, pos);
+        if (!sub_r.ok) return null;
+        pos = sub_r.next;
+        const sub = sub_r.val;
+        if (sub <= 7) {
+            return pos;
+        } else if (sub == 8) {
+            const r1 = wasmReadUleb32(body, pos);
+            if (!r1.ok || r1.next >= body.len) return null;
+            return r1.next + 1;
+        } else if (sub == 9 || sub == 11 || sub == 13 || sub == 15 || sub == 16 || sub == 17) {
+            const r1 = wasmReadUleb32(body, pos);
+            if (!r1.ok) return null;
+            return r1.next;
+        } else if (sub == 10 || sub == 12 || sub == 14) {
+            const r1 = wasmReadUleb32(body, pos);
+            if (!r1.ok) return null;
+            const r2 = wasmReadUleb32(body, r1.next);
+            if (!r2.ok) return null;
+            return r2.next;
+        }
+        return null;
+    } else if (op == 0xfd) {
+        const sub_r = wasmReadUleb32(body, pos);
+        if (!sub_r.ok) return null;
+        pos = sub_r.next;
+        const sub = sub_r.val;
+        if (sub == 0x0c || sub == 0x0d) {
+            if (pos + 16 > body.len) return null;
+            return pos + 16;
+        } else if (sub >= 0x15 && sub <= 0x22) {
+            if (pos + 1 > body.len) return null;
+            return pos + 1;
+        } else if (sub <= 0x0b || sub == 0x5c || sub == 0x5d) {
+            return wtgWasmSkipMemArg(body, pos);
+        } else if (sub >= 0x54 && sub <= 0x5b) {
+            const ma = wtgWasmSkipMemArg(body, pos);
+            if (ma == null || ma.? + 1 > body.len) return null;
+            return ma.? + 1;
+        }
+        return pos;
+    } else if (op == 0xfe) {
+        const sub_r = wasmReadUleb32(body, pos);
+        if (!sub_r.ok) return null;
+        pos = sub_r.next;
+        if (sub_r.val == 0x03) {
+            if (pos + 1 > body.len) return null;
+            return pos + 1;
+        }
+        return wtgWasmSkipMemArg(body, pos);
+    }
+    return null;
+}
+
+fn wtgWasmSkipBodyLocals(body: []const u8): usize? {
+    const lc_res = wasmReadUleb32(body, 0);
+    if (!lc_res.ok) return null;
+    let pos = lc_res.next;
+    let li: u32 = 0;
+    while (li < lc_res.val) : (li += 1) {
+        const cnt_res = wasmReadUleb32(body, pos);
+        if (!cnt_res.ok) return null;
+        const vt_nxt = wtgWasmSkipValType(body, cnt_res.next);
+        if (vt_nxt == null) return null;
+        pos = vt_nxt.?;
+    }
+    return pos;
+}
+
+fn wtgWasmNeedsClassicLegacyEH(bytes: []const u8): bool {
+    if (bytes.len < 8) return false;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return false;
+    if (bytes[4] != 0x01 || bytes[5] != 0x00 || bytes[6] != 0x00 || bytes[7] != 0x00) return false;
+    let pos: usize = 8;
+    let has_legacy_eh: bool = false;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_res = wasmReadUleb32(bytes, pos);
+        if (!slen_res.ok) return false;
+        const sec_start = slen_res.next;
+        const sec_end = sec_start + @as(usize, slen_res.val);
+        if (sec_end < sec_start || sec_end > bytes.len) return false;
+        if (sid == 10) {
+            const sec = bytes[sec_start..sec_end];
+            const fc_res = wasmReadUleb32(sec, 0);
+            if (!fc_res.ok) return false;
+            let bp = fc_res.next;
+            let fi: u32 = 0;
+            while (fi < fc_res.val) : (fi += 1) {
+                const bsz_res = wasmReadUleb32(sec, bp);
+                if (!bsz_res.ok) return false;
+                const b_start = bsz_res.next;
+                const b_end = b_start + @as(usize, bsz_res.val);
+                if (b_end < b_start || b_end > sec.len) return false;
+                const body = sec[b_start..b_end];
+                const code_start_opt = wtgWasmSkipBodyLocals(body);
+                if (code_start_opt == null) return false;
+                let ip = code_start_opt.?;
+                while (ip < body.len) {
+                    const op = body[ip];
+                    if (op == 0x1f || op == 0x0a) return false;
+                    if (op == 0x06 || op == 0x07 || op == 0x08 || op == 0x09 || op == 0x18 || op == 0x19) {
+                        has_legacy_eh = true;
+                    }
+                    const nxt = wtgWasmStepInstr(body, ip);
+                    if (nxt == null) return false;
+                    ip = nxt.?;
+                }
+                bp = b_end;
+            }
+        }
+        pos = sec_end;
+    }
+    return has_legacy_eh;
+}
+
 @c fn wtgWasmModuleCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "WebAssembly.Module: must be invoked with 'new'");
@@ -5389,7 +5674,25 @@ fn wtgWasmValidateRefSpec(ctx: *JSContext, data: *WasmInstObjData, tok: []const 
     defer alloc.free(u8_bytes);
 
     let err_buf: [256]u8 = @splat(0);
-    let handle = wasmLoadModule(alloc, u8_bytes, err_buf[0..256]);
+    let handle = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
+    if (wtgWasmNeedsClassicLegacyEH(u8_bytes)) {
+        if (c_copy := alloc.alloc(u8, u8_bytes.len) catch null) {
+            @memcpy(c_copy, u8_bytes);
+            if (c_raw := wasmRtClassicLoad(c_copy.ptr, @as(u32, @intCast(c_copy.len)), unsafe { @ptrCast(&err_buf[0]) }, 256)) {
+                if (c_orig := alloc.alloc(u8, u8_bytes.len) catch null) {
+                    @memcpy(c_orig, u8_bytes);
+                    handle = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: c_orig, use_classic: true };
+                } else {
+                    handle = WasmModuleHandle{ raw: c_raw, bytecode: c_copy, orig_bytecode: [], use_classic: true };
+                }
+            } else {
+                alloc.free(c_copy);
+            }
+        }
+    }
+    if (!handle.isValid()) {
+        handle = wasmLoadModule(alloc, u8_bytes, err_buf[0..256]);
+    }
     if (!handle.isValid()) {
         const msg = wtgWasmErrBufSlice(err_buf[0..256]);
         return wtgWasmThrowCompileError(ctx, if (msg.len > 0) msg else "Failed to compile WebAssembly module");

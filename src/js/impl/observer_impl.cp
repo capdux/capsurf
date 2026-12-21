@@ -2512,6 +2512,60 @@ fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent
     return sum;
 }
 
+fn ioApplyAncestorCssTransform(ctx: *JSContext, el: JSValue, de: JSValue, rect: IoRect): IoRect {
+    let sx: f64 = 1.0;
+    let sy: f64 = 1.0;
+    let tx: f64 = 0.0;
+    let ty: f64 = 0.0;
+    let any_tf = false;
+
+    let cur = JS_DupValue(ctx, el);
+    let depth: u32 = 0;
+    while (isJsObject(cur) && depth < 32) : (depth += 1) {
+        let tf = IoSvgTransform2D{ tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 };
+        let got_tf = false;
+        const st = JS_GetPropertyStr(ctx, cur, "style");
+        if (!jsIsException(st) && isJsObject(st)) {
+            let sbuf: [256]u8 = undefined;
+            const stf = getCssPropTrimmedLower(ctx, st, "transform", sbuf[0..]);
+            if (stf.len > 0 && !std.mem.eql(u8, stf, "none")) {
+                tf = ioParseTransform2DStr(stf);
+                got_tf = true;
+            }
+        }
+        if (jsIsException(st)) clearPendingException(ctx) else JS_FreeValue(ctx, st);
+
+        if (got_tf) {
+            any_tf = true;
+            tx = tx * tf.sx + tf.tx;
+            ty = ty * tf.sy + tf.ty;
+            sx *= tf.sx;
+            sy *= tf.sy;
+        }
+
+        if (isJsObject(de) && sameJsObject(cur, de)) break;
+        const par = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (jsIsException(par)) {
+            clearPendingException(ctx);
+            break;
+        }
+        if (!isJsObject(par) || sameJsObject(cur, par)) {
+            JS_FreeValue(ctx, par);
+            break;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = par;
+    }
+    JS_FreeValue(ctx, cur);
+
+    if (!any_tf) return rect;
+    const nw = rect.width * @abs(sx);
+    const nh = rect.height * @abs(sy);
+    const nl = rect.left * sx + tx;
+    const nt = rect.top * sy + ty;
+    return IoRect{ left: nl, top: nt, right: nl + nw, bottom: nt + nh, width: nw, height: nh };
+}
+
 fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue): IoRect {
     const vp = getDocViewportRect(ctx, owner_doc, 300.0, 150.0);
     const fw = vp.width;
@@ -2520,7 +2574,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
     const de = JS_GetPropertyStr(ctx, owner_doc, "documentElement");
     defer JS_FreeValue(ctx, de);
     if (isJsObject(de) && sameJsObject(el, de)) {
-        return IoRect{ left: 0.0, top: 0.0, right: fw, bottom: fh, width: fw, height: fh };
+        return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: 0.0, top: 0.0, right: fw, bottom: fh, width: fw, height: fh });
     }
 
     const body = JS_GetPropertyStr(ctx, owner_doc, "body");
@@ -2533,7 +2587,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         const bh = ioSubdocParseStyleLen(ctx, body, "height", fh, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, body, bw, fh, fw, fh, 0);
         const l = bm[0] - sc[0];
         const t = bm[1] - sc[1];
-        return IoRect{ left: l, top: t, right: l + bw, bottom: t + bh, width: bw, height: bh };
+        return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: l, top: t, right: l + bw, bottom: t + bh, width: bw, height: bh });
     }
 
     // Check position of target
@@ -2559,7 +2613,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         const ay = ioSubdocParseStyleLen(ctx, el, "top", fh, fw, fh) ?? bm[1];
         const l = if (is_fixed) ax else ax - sc[0];
         const t = if (is_fixed) ay else ay - sc[1];
-        return IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
+        return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
     }
 
     // Walk up from el to body accumulating preceding sibling heights & margins
@@ -2598,7 +2652,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
 
     const l = acc_x - sc[0];
     const t = acc_y - sc[1];
-    return IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
+    return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
 }
 
 @c fn qjs_obs_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

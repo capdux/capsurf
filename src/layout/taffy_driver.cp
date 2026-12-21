@@ -6190,37 +6190,50 @@ fn td_applyIfcChildVerticalAlign(
                 let is_inline_block_single_text = false;
                 if (c_node.style.display == .InlineBlock
                     && c_node.kind != .Replaced
-                    && c_node.establishes_ifc
                     && c_node.first_child != NULL_BOX_ID)
                 {
                     const c_wm_ib = td_getNodeWritingMode(ctx, c_dom);
                     if (c_wm_ib != .VerticalLr && c_wm_ib != .VerticalRl) {
-                        let ib_single_text_id: u32 = NULL_BOX_ID;
-                        let ib_inflow_cnt: usize = 0;
-                        let ib_cid = c_node.first_child;
-                        let ib_guard: u32 = 0;
-                        while (ib_cid != NULL_BOX_ID && @as(usize, ib_cid) < ctx.box_tree.nodes.items.len && ib_guard < 64) : (ib_guard += 1) {
-                            const ib_cn = &ctx.box_tree.nodes.items[@as(usize, ib_cid)];
-                            if (ib_cn.kind == .ListMarker && ib_cn.style.out_of_flow) {
+                        let ib_cur_id = c_node.first_child;
+                        let ib_depth: u32 = 0;
+                        while (ib_cur_id != NULL_BOX_ID && @as(usize, ib_cur_id) < ctx.box_tree.nodes.items.len && ib_depth < 8) : (ib_depth += 1) {
+                            let ib_single_id: u32 = NULL_BOX_ID;
+                            let ib_inflow_cnt: usize = 0;
+                            let ib_cid = ib_cur_id;
+                            let ib_guard: u32 = 0;
+                            while (ib_cid != NULL_BOX_ID && @as(usize, ib_cid) < ctx.box_tree.nodes.items.len && ib_guard < 64) : (ib_guard += 1) {
+                                const ib_cn = &ctx.box_tree.nodes.items[@as(usize, ib_cid)];
+                                if (ib_cn.kind == .ListMarker && ib_cn.style.out_of_flow) {
+                                    ib_cid = ib_cn.next_sibling;
+                                    continue;
+                                }
+                                ib_inflow_cnt += 1;
+                                if (ib_inflow_cnt == 1) {
+                                    ib_single_id = ib_cid;
+                                } else {
+                                    break;
+                                }
                                 ib_cid = ib_cn.next_sibling;
-                                continue;
                             }
-                            ib_inflow_cnt += 1;
-                            if (ib_inflow_cnt == 1) {
-                                ib_single_text_id = ib_cid;
-                            } else {
-                                break;
-                            }
-                            ib_cid = ib_cn.next_sibling;
-                        }
-                        if (ib_inflow_cnt == 1 && ib_single_text_id != NULL_BOX_ID) {
-                            const fc = &ctx.box_tree.nodes.items[@as(usize, ib_single_text_id)];
+                            if (ib_inflow_cnt != 1 || ib_single_id == NULL_BOX_ID) break;
+                            const fc = &ctx.box_tree.nodes.items[@as(usize, ib_single_id)];
                             if (fc.kind == .Text
                                 && fc.text_slice.len > 0
                                 && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
                             {
                                 is_inline_block_single_text = true;
+                                break;
                             }
+                            if (!c_node.establishes_ifc
+                                && fc.kind != .Replaced
+                                && fc.kind != .Table
+                                && (fc.style.display == .Block || fc.style.display == .ListItem || fc.style.display == .FlowRoot)
+                                && fc.first_child != NULL_BOX_ID)
+                            {
+                                ib_cur_id = fc.first_child;
+                                continue;
+                            }
+                            break;
                         }
                     }
                 }

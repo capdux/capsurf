@@ -2173,3 +2173,7 @@
 - **P2361**: Closed 67th 100.0% directory `/wasm/core/relaxed-simd/` (all PASS). Fixed `gc/type-subtyping.wast` (291/291), `relaxed_dot_product` (45/45), and `relaxed_madd_nmadd` (76/76); boosted `gc/extern.wast` to 19/22 (`12/13` green, `FAIL = 165`, `PASS = 11,578 / 11,801 = 98.11%`).
 - **P2362**: Closed 68th 100.0% directory `/wasm/core/gc/` (17/17 PASS). Fixed `wasm/core/gc/extern.wast.js.html` (`19/22 -> 22/22 PASS`, `11/11` regressions green); added Audit #39 to `GEMINI.md`. Baseline: `11,579 / 11,801 (98.12%)`, `FAIL = 164`.
 - **P2363**: Boosted `wasm/core/ref_null.wast.js.html` (`2->54/61`, +52 subtests) and `wasm/jsapi/jspi/*` (`1/3`, `3/5`, `4/13`); `6/6` regressions green.
+
+## P2365–P2370 (2026-12-21) — +3 PASS (FAIL 164 -> 161, 98.14%), dir #69 closed
+- **Modified**: `src/js/impl/window_tail_globals_impl.cp` (`WebAssembly.Exception` wrap + legacy EH classic routing -> `basic.tentative.any.html` 5/5 PASS), `src/eval/wpt_native_runner.cp` (`$id:uuid()` substitution), `src/js/impl/html_image_iframe_impl.cp` (prefer `globalThis.fetch`), `src/js/impl/window_css_rules_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/element_core_impl.cp`, `src/js/impl/element_ext_impl.cp`, `src/js/impl/observer_impl.cp`, `src/layout/box_builder.cp`, `src/layout/taffy_driver.cp`.
+- **WAMR** (local rebuild): `wasm_runtime_common.c`, `wasm_c_api.c`, `wasm_loader.c` (GC ref types in `argv_to_params`/`results_to_argv` -> `ref_null.wast.js.html` 61/61 PASS; SIMD multi-memory `memarg` parsing).

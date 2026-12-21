@@ -4463,6 +4463,9 @@ fn gcsValidateAndNormSvgPaintAttr(
         }
         return null;
     }
+    if (t.len == 0 || (t[0] >= '0' && t[0] <= '9') || (t.len > 200 && std.mem.indexOfScalar(u8, t, '(') == null)) {
+        return null;
+    }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const valid_fn = JS_GetPropertyStr(ctx, g, "__capsurf_isValidColor");

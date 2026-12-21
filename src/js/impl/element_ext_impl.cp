@@ -976,7 +976,8 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_local_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const lno = JS_GetPropertyStr(ctx, this_val, "_localNameOverride");
+    const st_opt = getExtState(ctx);
+    const lno = if (st := st_opt) JS_GetProperty(ctx, this_val, st.atom_local_name_override) else JS_GetPropertyStr(ctx, this_val, "_localNameOverride");
     if (!jsIsUndefined(lno)) return lno;
     JS_FreeValue(ctx, lno);
 
@@ -988,7 +989,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     defer JS_FreeCString(ctx, tptr);
     const tslice = unsafe { tptr.?[0..tlen] };
 
-    let ns = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+    let ns = if (st := st_opt) JS_GetProperty(ctx, this_val, st.atom_namespace_uri) else JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
     if (jsIsUndefined(ns)) {
         JS_FreeValue(ctx, ns);
         ns = JS_GetPropertyStr(ctx, this_val, "namespaceURI");

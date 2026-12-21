@@ -1519,6 +1519,10 @@ fn wcrRewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8
 }
 
 fn wcrIsValidStandardColor(wctx: WcrCtx, tok: []const u8): bool {
+    if (tok.len == 0) return false;
+    // Fast-reject inputs that can never be valid standard CSS colors
+    if (tok[0] >= '0' && tok[0] <= '9') return false;
+    if (tok.len > 200 && std.mem.indexOfScalar(u8, tok, '(') == null) return false;
     if (!wcrHasGlobalFn(wctx, "__capsurf_isValidColor")) return true;
     const jv = jsNewString(wctx.ctx, tok);
     defer JS_FreeValue(wctx.ctx, jv);

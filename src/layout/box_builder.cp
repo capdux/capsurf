@@ -852,6 +852,15 @@ struct BoxBuilderCtx {
             return;
         }
 
+        if (parent_display.isInlineFlow()) {
+            _.tree.attachChildrenSlice(parent_box, children);
+            if (*p := _.tree.getBoxMut(parent_box)) {
+                p.establishes_ifc = false;
+                p.formatting_context = .None;
+            }
+            return;
+        }
+
         if (!has_inline) {
             let filtered = std.ArrayListUnmanaged(u32).empty;
             defer filtered.deinit(_.allocator);

@@ -6446,8 +6446,11 @@ fn wptStripWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
     return raw_url;
 }
 
+@tls let g_wpt_uuid_seq: u64 = 0;
+
 fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_path: []const u8): ([]u8)? {
     let out: std.ArrayList(u8) = .empty;
+    let uuid_buf: [36]u8 = undefined;
     let i: usize = 0;
     let changed = false;
     while (i < body.len) {
@@ -6492,6 +6495,9 @@ fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_
                             repl = "http";
                         } else if (std.mem.eql(u8, key, "location[path]") && loc_path.len > 0) {
                             repl = loc_path;
+                        } else if (std.mem.eql(u8, key, "$id:uuid()")) {
+                            g_wpt_uuid_seq += 1;
+                            repl = std.fmt.bufPrint(uuid_buf[0..], "00000000-0000-4000-8000-{x:0>12}", .{g_wpt_uuid_seq}) catch null;
                         }
                         if (r := repl) {
                             out.appendSlice(alloc, r) catch {

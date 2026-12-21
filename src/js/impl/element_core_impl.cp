@@ -319,7 +319,11 @@ fn bumpGlobalEpoch(ctx: *JSContext, name: [*:0]const u8) {
 fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     if (el.tag != JS_TAG_OBJECT) return true;
     let is_html_doc_known = false;
-    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    let od = JS_GetPropertyStr(ctx, el, "_ownerDocument");
+    if (od.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, od);
+        od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    }
     if (od.tag == JS_TAG_OBJECT) {
         const ct = JS_GetPropertyStr(ctx, od, "_contentType");
         if (ct.tag == JS_TAG_STRING) {
@@ -373,7 +377,11 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     JS_FreeValue(ctx, ns_prop);
 
     if (is_html_doc_known) {
-        const raw_tag = JS_GetPropertyStr(ctx, el, "_tagName");
+        let raw_tag = JS_GetPropertyStr(ctx, el, "_tagName");
+        if (raw_tag.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, raw_tag);
+            raw_tag = JS_GetPropertyStr(ctx, el, "_nodeName");
+        }
         if (raw_tag.tag == JS_TAG_STRING) {
             let rt_len: usize = 0;
             const rt_ptr = JS_ToCStringLen2(ctx, &rt_len, raw_tag, 0);
@@ -412,7 +420,19 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
             JS_FreeValue(ctx, c_ns);
         }
 
-        let tag_val = JS_GetPropertyStr(ctx, curr, "localName");
+        let tag_val = JS_GetPropertyStr(ctx, curr, "_localNameOverride");
+        if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
+            JS_FreeValue(ctx, tag_val);
+            tag_val = JS_GetPropertyStr(ctx, curr, "_tagName");
+        }
+        if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
+            JS_FreeValue(ctx, tag_val);
+            tag_val = JS_GetPropertyStr(ctx, curr, "_nodeName");
+        }
+        if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
+            JS_FreeValue(ctx, tag_val);
+            tag_val = JS_GetPropertyStr(ctx, curr, "localName");
+        }
         if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
             JS_FreeValue(ctx, tag_val);
             tag_val = JS_GetPropertyStr(ctx, curr, "tagName");
@@ -460,7 +480,11 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
 fn isHtmlDocumentJs(ctx: *JSContext, el: JSValue): bool {
     if (el.tag != JS_TAG_OBJECT) return true;
     const alloc = std.heap.c_allocator;
-    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    let od = JS_GetPropertyStr(ctx, el, "_ownerDocument");
+    if (od.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, od);
+        od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    }
     defer JS_FreeValue(ctx, od);
     if (od.tag == JS_TAG_OBJECT) {
         const ct = JS_GetPropertyStr(ctx, od, "contentType");
@@ -2246,7 +2270,11 @@ fn getPropFloatOrZero(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): f64 {
 }
 
 fn ecHasActiveView(ctx: *JSContext, el: JSValue): bool {
-    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    let od = JS_GetPropertyStr(ctx, el, "_ownerDocument");
+    if (od.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, od);
+        od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    }
     defer JS_FreeValue(ctx, od);
     if (od.tag == JS_TAG_OBJECT) {
         const dv = JS_GetPropertyStr(ctx, od, "defaultView");

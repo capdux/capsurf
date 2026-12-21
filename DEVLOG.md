@@ -1308,3 +1308,10 @@
 - **P2361**: Bound `wasm_anyref_*` APIs and checked `wtgWasmCheckImportFuncRecEq` inside `has_unsupported_vt` in `wasm_rt.cp` + `window_tail_globals_impl.cp`; implemented 6 relaxed-simd opcodes (`0x105..0x108`, `0x112..0x113`) remapped to free 1-byte slots in WAMR `wasm_opcode.h`/`wasm_loader.c`/`wasm_interp_fast.c`. Baseline: `11,578 / 11,801 (98.11%)`, `FAIL = 165`.
 - **P2362**: Reused `wasm_externref_obj_to_internal_obj` in `wasm_rt.cp` + `window_tail_globals_impl.cp` to unwrap internal GC refs cleanly without odd-slot/i31 collision; patched `WASM_OP_THROW` stack polymorphism in WAMR `wasm_loader.c`. Baseline: `11,579 / 11,801 (98.12%)`, `FAIL = 164`.
 - **P2363**: Added `exnref (0x69)`/`nullexnref (0x74)` support across 8 WAMR files and implemented `WebAssembly.{SuspendError,Suspending,promising}` in `window_tail_globals_impl.cp`.
+
+### P2365–P2370 (2026-12-21) — Wasm EH/RefNull closure + WPT $id:uuid() + css-lists diffs
+- `wasm/jsapi/exception/basic.tentative.any.html` 5/5 PASS via Code-section legacy EH routing (`0x06..0x09/0x18/0x19` excluding `0x1f/0x0a`) to classic `libiwasm.so` and `WebAssembly.Exception` wrapping for uncaught Wasm exceptions.
+- `wasm/core/ref_null.wast.js.html` 61/61 PASS after enabling GC ref types under `#elif WASM_ENABLE_GC != 0` in WAMR `argv_to_params` and `results_to_argv`.
+- `iframe_sandbox_navigation_download_allow_downloads.sub.tentative.html` 2/2 PASS after implementing `$id:uuid()` substitution in `wptSubstSubVarsWithPathAlloc`.
+- `css-lists`: `inline-block-list` (-841px), `inline-block-list-marker` (-841px), `inline-list-with-table-child` (-334px) via single-block-text InlineBlock descent and IB-Split guard.
+- `gdb -batch` confirmed `no-quirks.html` and `viewport-relative-lengths-scaled-viewport.html` both spend time in `isHtmlElementJs`/`extGetRawTagQname`/`qjs_sb_window_document_get -> js_proxy_get` in Debug (`-fno-llvm`) mode.
