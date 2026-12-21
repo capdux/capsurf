@@ -17034,6 +17034,10 @@ fn itHasVisibleBeforeInBlock(ctx: *JSContext, node: JSValue, host: JSValue, allo
     let depth: usize = 0;
     while (jsIsObj(cur) && depth < 16) : (depth += 1) {
         if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        const cur_p = getPropCStr(ctx, cur, "parentNode");
+        const cur_is_fg_item = jsIsObj(cur_p) && ipIsFlexOrGridDisplay(ctx, cur_p, alloc);
+        JS_FreeValue(ctx, cur_p);
+        if (cur_is_fg_item) break;
         let sib = getPropCStr(ctx, cur, "previousSibling");
         let guard: usize = 0;
         while (jsIsObj(sib) && guard < 256) : (guard += 1) {
@@ -17076,6 +17080,10 @@ fn itHasVisibleAfterInBlock(ctx: *JSContext, node: JSValue, host: JSValue, alloc
     let depth: usize = 0;
     while (jsIsObj(cur) && depth < 16) : (depth += 1) {
         if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        const cur_p = getPropCStr(ctx, cur, "parentNode");
+        const cur_is_fg_item = jsIsObj(cur_p) && ipIsFlexOrGridDisplay(ctx, cur_p, alloc);
+        JS_FreeValue(ctx, cur_p);
+        if (cur_is_fg_item) break;
         let sib = getPropCStr(ctx, cur, "nextSibling");
         let guard: usize = 0;
         while (jsIsObj(sib) && guard < 256) : (guard += 1) {
@@ -18714,6 +18722,7 @@ fn itShouldSaveInlineWrapper(ctx: *JSContext, elem: JSValue, host: JSValue, allo
 }
 
 fn itFirstNonEmptyTextForward(ctx: *JSContext, start_node: JSValue, host: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
     let cur = JS_DupValue(ctx, start_node);
     let guard: usize = 0;
     while (jsIsObj(cur) && guard < 128) : (guard += 1) {
@@ -18723,6 +18732,18 @@ fn itFirstNonEmptyTextForward(ctx: *JSContext, start_node: JSValue, host: JSValu
             return cur;
         }
         if (nt == 1) {
+            const tag = getNodeTagLower(ctx, cur, alloc);
+            const is_replaced = std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "br") ||
+                std.mem.eql(u8, tag, "hr") || std.mem.eql(u8, tag, "input") ||
+                std.mem.eql(u8, tag, "video") || std.mem.eql(u8, tag, "audio") ||
+                std.mem.eql(u8, tag, "canvas") || std.mem.eql(u8, tag, "iframe") ||
+                std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "embed") ||
+                std.mem.eql(u8, tag, "svg");
+            if (tag.len > 0) alloc.free(tag);
+            if (is_replaced) {
+                JS_FreeValue(ctx, cur);
+                return jsNull();
+            }
             const fc = getPropCStr(ctx, cur, "firstChild");
             if (jsIsObj(fc)) {
                 JS_FreeValue(ctx, cur);
@@ -18935,6 +18956,34 @@ fn itWrapNodeWithSavedWrappers(
     delAppendChild(ctx, chain.items[0], target_node);
 }
 
+fn itStyleValIsNonZero(ctx: *JSContext, st_obj: JSValue, prop: [*:0]const u8, alloc: std.mem.Allocator): bool {
+    const v = getPropCStr(ctx, st_obj, prop);
+    defer JS_FreeValue(ctx, v);
+    if (s := valueToLowerSlice(ctx, v, alloc)) {
+        defer alloc.free(s);
+        const tr = std.mem.trim(u8, s, " \t\r\n");
+        if (tr.len == 0 || std.mem.eql(u8, tr, "0") || std.mem.eql(u8, tr, "0px") || std.mem.eql(u8, tr, "none")) {
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn itInlineElemHasVisibleBoxStyle(ctx: *JSContext, elem: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(elem) || getPropInt(ctx, elem, "nodeType", 0) != 1) return false;
+    const st_obj = getPropCStr(ctx, elem, "style");
+    defer JS_FreeValue(ctx, st_obj);
+    if (!jsIsObj(st_obj)) return false;
+    return itStyleValIsNonZero(ctx, st_obj, "padding", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "paddingTop", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "paddingRight", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "paddingBottom", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "paddingLeft", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "border", alloc) ||
+        itStyleValIsNonZero(ctx, st_obj, "borderWidth", alloc);
+}
+
 fn itOnlyEmptyInlineAfter(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
     let sib = getPropCStr(ctx, node, "nextSibling");
     let guard: usize = 0;
@@ -18953,7 +19002,7 @@ fn itOnlyEmptyInlineAfter(ctx: *JSContext, node: JSValue, host: JSValue, alloc: 
             const tag = getNodeTagLower(ctx, sib, alloc);
             const is_br = std.mem.eql(u8, tag, "br");
             if (tag.len > 0) alloc.free(tag);
-            if (is_br || !isElemEmptyOrEmptyTextOnly(ctx, sib)) {
+            if (is_br || !isElemEmptyOrEmptyTextOnly(ctx, sib) || itInlineElemHasVisibleBoxStyle(ctx, sib, alloc)) {
                 JS_FreeValue(ctx, sib);
                 return false;
             }
@@ -18964,6 +19013,43 @@ fn itOnlyEmptyInlineAfter(ctx: *JSContext, node: JSValue, host: JSValue, alloc: 
     }
     JS_FreeValue(ctx, sib);
     return true;
+}
+
+fn itFindNextBlockAfterEmptyInlines(ctx: *JSContext, container: JSValue, start_idx: i32, host: JSValue, alloc: std.mem.Allocator): JSValue {
+    let idx: i32 = start_idx;
+    let guard: usize = 0;
+    while (guard < 128) : (guard += 1) {
+        const ch = delGetChildAt(ctx, container, idx);
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            return jsNull();
+        }
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            if (getNodeTextLen(ctx, ch) > 0) {
+                JS_FreeValue(ctx, ch);
+                return jsNull();
+            }
+        } else if (nt == 1) {
+            if (isBlockNodeForEditing(ctx, ch)) {
+                if (isNodeEditable(ctx, ch) && (!jsIsObj(host) || listIsInSubtree(ctx, host, ch))) {
+                    return ch;
+                }
+                JS_FreeValue(ctx, ch);
+                return jsNull();
+            }
+            const tag = getNodeTagLower(ctx, ch, alloc);
+            const is_br = std.mem.eql(u8, tag, "br");
+            if (tag.len > 0) alloc.free(tag);
+            if (is_br || !isElemEmptyOrEmptyTextOnly(ctx, ch) || itInlineElemHasVisibleBoxStyle(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                return jsNull();
+            }
+        }
+        JS_FreeValue(ctx, ch);
+        idx += 1;
+    }
+    return jsNull();
 }
 
 fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []const u8, st: JSValue, style_with_css: bool, default_sep: []const u8): bool {
@@ -19028,9 +19114,20 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
             }
             hrDeleteSelectionNoMerge(ctx, range, pt_host0, alloc);
+            if (jsIsObj(pt_sc_cell) && listIsInSubtree(ctx, pt_host0, pt_sc_cell)) {
+                const cur_sc = getPropCStr(ctx, range, "startContainer");
+                const cur_in_cell = listIsInSubtree(ctx, pt_sc_cell, cur_sc);
+                JS_FreeValue(ctx, cur_sc);
+                if (!cur_in_cell) {
+                    setRangeEndpoints(ctx, range, pt_sc_cell, 0, pt_sc_cell, 0);
+                }
+            }
             let ci: usize = 0;
             while (ci < touched_cells.items.len) : (ci += 1) {
                 const cell = touched_cells.items[ci];
+                const cur_sc_c = getPropCStr(ctx, range, "startContainer");
+                pruneEmptyInlineSubtree(ctx, range, cell, cur_sc_c, alloc);
+                JS_FreeValue(ctx, cur_sc_c);
                 if (!ipContainerHasVisibleChild(ctx, cell, alloc)) {
                     const br = lbCreateBr(ctx, doc, ce_fn_pt);
                     if (jsIsObj(br)) {
@@ -19040,14 +19137,6 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
             }
             JS_FreeValue(ctx, ce_fn_pt);
-            if (jsIsObj(pt_sc_cell) && listIsInSubtree(ctx, pt_host0, pt_sc_cell)) {
-                const cur_sc = getPropCStr(ctx, range, "startContainer");
-                const cur_in_cell = listIsInSubtree(ctx, pt_sc_cell, cur_sc);
-                JS_FreeValue(ctx, cur_sc);
-                if (!cur_in_cell) {
-                    setRangeEndpoints(ctx, range, pt_sc_cell, 0, pt_sc_cell, 0);
-                }
-            }
         } else {
             callRangeDeleteContents(ctx, range);
             const pt_sc = getPropCStr(ctx, range, "startContainer");
@@ -19170,22 +19259,39 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
             }
             JS_FreeValue(ctx, cur_ch);
+            let moved_into_block = false;
             if (!removed_br && so_pre > 0) {
                 const prev_br = delGetChildAt(ctx, sc_pre, so_pre - 1);
                 if (jsIsObj(prev_br) && getPropInt(ctx, prev_br, "nodeType", 0) == 1) {
                     const tag_pb = getNodeTagLower(ctx, prev_br, alloc);
                     const is_pb = std.mem.eql(u8, tag_pb, "br");
                     if (tag_pb.len > 0) alloc.free(tag_pb);
-                    if (is_pb && itOnlyEmptyInlineAfter(ctx, prev_br, host_pre, alloc)) {
-                        delRemoveChild(ctx, sc_pre, prev_br);
-                        so_pre -= 1;
-                        setRangeEndpoints(ctx, range, sc_pre, so_pre, sc_pre, so_pre);
+                    if (is_pb) {
+                        if (itOnlyEmptyInlineAfter(ctx, prev_br, host_pre, alloc)) {
+                            delRemoveChild(ctx, sc_pre, prev_br);
+                            so_pre -= 1;
+                            setRangeEndpoints(ctx, range, sc_pre, so_pre, sc_pre, so_pre);
+                        } else {
+                            const next_blk = itFindNextBlockAfterEmptyInlines(ctx, sc_pre, so_pre, host_pre, alloc);
+                            if (jsIsObj(next_blk)) {
+                                setRangeEndpoints(ctx, range, next_blk, 0, next_blk, 0);
+                                if (!has_overrides) {
+                                    const blk_fc = delGetChildAt(ctx, next_blk, 0);
+                                    if (jsIsObj(blk_fc) && getPropInt(ctx, blk_fc, "nodeType", 0) == 3 && isNodeEditable(ctx, blk_fc)) {
+                                        setRangeEndpoints(ctx, range, blk_fc, 0, blk_fc, 0);
+                                    }
+                                    JS_FreeValue(ctx, blk_fc);
+                                }
+                                moved_into_block = true;
+                            }
+                            JS_FreeValue(ctx, next_blk);
+                        }
                     }
                 }
                 JS_FreeValue(ctx, prev_br);
             }
             JS_FreeValue(ctx, host_pre);
-            if (!has_overrides) {
+            if (!has_overrides && !moved_into_block) {
                 if (so_pre > 0) {
                     const prev_ch = delGetChildAt(ctx, sc_pre, so_pre - 1);
                     if (jsIsObj(prev_ch) && getPropInt(ctx, prev_ch, "nodeType", 0) == 3 && isNodeEditable(ctx, prev_ch)) {
