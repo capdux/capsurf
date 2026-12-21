@@ -2890,6 +2890,60 @@ fn getVerticalAlignState(ctx: *JSContext, node: JSValue): u8 {
     return 0;
 }
 
+fn isNodeObliqueFontStyle(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+    const host = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host);
+    let cur = JS_DupValue(ctx, node);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 64) : (g += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            const style_obj = getPropCStr(ctx, cur, "style");
+            if (jsIsObj(style_obj)) {
+                const fs = getPropCStr(ctx, style_obj, "fontStyle");
+                if (jsToBool(ctx, fs)) {
+                    if (s := valueToLowerSlice(ctx, fs, alloc)) {
+                        const is_obl = std.mem.eql(u8, s, "oblique");
+                        const is_it = std.mem.eql(u8, s, "italic");
+                        const is_norm = std.mem.eql(u8, s, "normal");
+                        alloc.free(s);
+                        if (is_obl) {
+                            JS_FreeValue(ctx, fs);
+                            JS_FreeValue(ctx, style_obj);
+                            JS_FreeValue(ctx, cur);
+                            return true;
+                        }
+                        if (is_it || is_norm) {
+                            JS_FreeValue(ctx, fs);
+                            JS_FreeValue(ctx, style_obj);
+                            JS_FreeValue(ctx, cur);
+                            return false;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, fs);
+            }
+            JS_FreeValue(ctx, style_obj);
+            const tag_s = getNodeTagLower(ctx, cur, alloc);
+            const is_it_tag = std.mem.eql(u8, tag_s, "i") || std.mem.eql(u8, tag_s, "em") ||
+                std.mem.eql(u8, tag_s, "cite") || std.mem.eql(u8, tag_s, "dfn") ||
+                std.mem.eql(u8, tag_s, "var") || std.mem.eql(u8, tag_s, "address");
+            if (tag_s.len > 0) alloc.free(tag_s);
+            if (is_it_tag) {
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool {
     if (!jsIsObj(node)) return false;
     if (std.mem.eql(u8, cmd, "subscript")) {
@@ -10687,6 +10741,8 @@ fn listWrapSingleContainerRange(
     if (jsStrictEq(sc, ec) && jsStrictEq(sc, container) && eo > so && jsIsObj(first_li)) {
         const cnt: i32 = delGetChildCount(ctx, first_li);
         setRangeEndpoints(ctx, range, first_li, 0, first_li, cnt);
+    } else if (jsStrictEq(sc, ec) && jsStrictEq(sc, container) && eo == so && jsIsObj(first_li)) {
+        setRangeEndpoints(ctx, range, first_li, 0, first_li, 0);
     } else if (jsIsObj(first_li) && (!listIsInSubtree(ctx, container, sc) || !listIsInSubtree(ctx, container, ec))) {
         const cnt: i32 = delGetChildCount(ctx, first_li);
         if (jsStrictEq(sc, ec) && so == eo) {
@@ -11087,7 +11143,7 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
     }
 
     listWrapSingleContainerRange(ctx, doc, ce_fn, work_ca, lo, hi, target_tag, range, sc, ec, so, eo, alloc);
-    if (!(jsStrictEq(sc, ec) && jsStrictEq(sc, work_ca) && eo > so)) {
+    if (!(jsStrictEq(sc, ec) && jsStrictEq(sc, work_ca))) {
         listRestoreRangeIfConnected(ctx, range, host, sc, so, ec, eo);
     }
     return true;
@@ -19517,7 +19573,9 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 JS_FreeValue(ctx, neg_p);
             }
 
-            if (!isNodeStyledForCommand(ctx, sel_t, cmd)) {
+            const needs_style_wrap = !isNodeStyledForCommand(ctx, sel_t, cmd) ||
+                (std.mem.eql(u8, cmd, "italic") && isNodeObliqueFontStyle(ctx, sel_t));
+            if (needs_style_wrap) {
                 if (is_sub_sup_cmd) {
                     unwrapStyleAncestorForNode(ctx, doc, sel_t, cmd, null, style_with_css_s);
                 }
@@ -19618,6 +19676,15 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                     if (!is_unwrap_m && !is_keep_m) {
                         JS_FreeValue(ctx, prev_m);
                         break;
+                    }
+                    if (is_keep_m) {
+                        const prev2_m = getPropCStr(ctx, prev_m, "previousSibling");
+                        const has_prev2_match = isSamePureStyleElem(ctx, prev2_m, p_m, cmd, style_with_css_s, alloc);
+                        JS_FreeValue(ctx, prev2_m);
+                        if (!has_prev2_match) {
+                            JS_FreeValue(ctx, prev_m);
+                            break;
+                        }
                     }
                     const fc_pm = getPropCStr(ctx, p_m, "firstChild");
                     if (is_unwrap_m) {

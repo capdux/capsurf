@@ -5108,6 +5108,55 @@ fn wptHeadersHasOpaqueSandbox(
     return false;
 }
 
+fn wptHeadersIsCrossOriginIsolated(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+): bool {
+    if (wpt_root.len == 0 || rel_path.len == 0) return false;
+    let clean_rel = rel_path;
+    if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
+        clean_rel = clean_rel[0..qpos];
+    }
+    if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
+        clean_rel = clean_rel[0..hpos];
+    }
+    if (clean_rel.len == 0) return false;
+
+    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return false;
+    defer allocator.free(full_path);
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return false;
+    defer allocator.free(hdr_path);
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return false;
+    defer allocator.free(hdr_bytes);
+
+    let has_coop_same_origin = false;
+    let has_coep_require_corp = false;
+    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 27 && std.ascii.startsWithIgnoreCase(line, "cross-origin-opener-policy:")) {
+            let val = std.mem.trim(u8, line[27..], " \t\r\n");
+            if (semi := std.mem.indexOfScalar(u8, val, ';')) {
+                val = std.mem.trim(u8, val[0..semi], " \t\r\n");
+            }
+            if (std.ascii.eqlIgnoreCase(val, "same-origin")) {
+                has_coop_same_origin = true;
+            }
+        } else if (line.len >= 29 && std.ascii.startsWithIgnoreCase(line, "cross-origin-embedder-policy:")) {
+            let val = std.mem.trim(u8, line[29..], " \t\r\n");
+            if (semi := std.mem.indexOfScalar(u8, val, ';')) {
+                val = std.mem.trim(u8, val[0..semi], " \t\r\n");
+            }
+            if (std.ascii.eqlIgnoreCase(val, "require-corp")) {
+                has_coep_require_corp = true;
+            }
+        }
+    }
+    return has_coop_same_origin && has_coep_require_corp;
+}
+
+
 fn wptParseCssLenPx(raw_tok: []const u8): f32? {
     const tok = std.mem.trim(u8, raw_tok, " \t\r\n");
     if (tok.len == 0) return null;
@@ -11932,6 +11981,13 @@ pub struct WptNativeRunner {
                     * = JS_SetPropertyStr(ctx.raw_ctx, doc_sb, "_opaqueSandbox", jsBool(true));
                 }
             }
+        }
+
+        // Propagate cross-origin isolation (COOP: same-origin + COEP: require-corp) from .headers
+        if (wptHeadersIsCrossOriginIsolated(allocator, wpt_root, name)) {
+            const g_coi = ctx.getGlobal();
+            defer ctx.freeValue(g_coi);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_coi, "_crossOriginIsolated", jsBool(true));
         }
 
         // 1. Inject built-in testharness.js shim

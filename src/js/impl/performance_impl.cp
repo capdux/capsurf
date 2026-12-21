@@ -282,12 +282,22 @@ fn freeJsValListRT(rt: *JSRuntime, list: []JSValue, cap: usize) {
     }
 }
 
-fn monotonicNowMs(origin_ns: u64): f64 {
+fn isCtxCrossOriginIsolated(ctx: *JSContext): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const flag = JS_GetPropertyStr(ctx, global, "_crossOriginIsolated");
+    defer JS_FreeValue(ctx, flag);
+    return jsToBool(ctx, flag);
+}
+
+fn monotonicNowMs(origin_ns: u64, isolated: bool): f64 {
     const now_ns = osMonotonicNs();
     const diff_ns: u64 = if (now_ns >= origin_ns) now_ns - origin_ns else 0;
-    // HR-Time spec: coarsen resolution to at least 100 microseconds in non-isolated contexts.
+    // HR-Time spec: coarsen resolution to at least 100 microseconds in non-isolated contexts,
+    // and 5 microseconds in cross-origin isolated contexts.
     // Using 125000 ns (1/8 ms = 125 us, exact in IEEE 754 f64) guarantees diff > 0.1 ms strictly.
-    const coarsened_ns = (diff_ns / 125000) * 125000;
+    const res_ns: u64 = if (isolated) 5000 else 125000;
+    const coarsened_ns = (diff_ns / res_ns) * res_ns;
     return @as(f64, @floatFromInt(coarsened_ns)) / 1000000.0;
 }
 
@@ -617,10 +627,11 @@ fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detai
     defer freeBytesC(name_s);
 
     if (!has_start) {
+        const isolated = isCtxCrossOriginIsolated(ctx);
         if (pdata := getGlobalPerfData(ctx)) {
-            start_time = monotonicNowMs(pdata.origin_mono_ns);
+            start_time = monotonicNowMs(pdata.origin_mono_ns, isolated);
         } else {
-            start_time = monotonicNowMs(g_origin_mono_ns);
+            start_time = monotonicNowMs(g_origin_mono_ns, isolated);
         }
     }
 
@@ -726,7 +737,7 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
         std.heap.c_allocator.destroy(data);
         return;
     }
-    const now_ms = monotonicNowMs(pdata.origin_mono_ns);
+    const now_ms = monotonicNowMs(pdata.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("resource");
     data.initiator_type = dupeBytesC(initiator_type);
@@ -1917,7 +1928,7 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
 @c fn qjs_perf_now(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (d := getPerfPtr(ctx, this_val)) {
-        return jsFloat(monotonicNowMs(d.origin_mono_ns));
+        return jsFloat(monotonicNowMs(d.origin_mono_ns, isCtxCrossOriginIsolated(ctx)));
     }
     return jsException();
 }
@@ -1937,7 +1948,7 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
         return webidlThrowDOMException(ctx, msg, "SyntaxError");
     }
 
-    let start_time = monotonicNowMs(data.origin_mono_ns);
+    let start_time = monotonicNowMs(data.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
     let detail = jsNull();
     let free_detail = false;
 
@@ -2112,7 +2123,7 @@ fn resolveMarkStringArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
             if (argc >= 3 && !jsIsUndefined(a2)) {
                 end_time = resolveMarkStringArg(ctx, data, a2) ?? return jsException();
             } else {
-                end_time = monotonicNowMs(data.origin_mono_ns);
+                end_time = monotonicNowMs(data.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
             }
             start_time = 0.0;
             duration = end_time - start_time;
@@ -2170,7 +2181,7 @@ fn resolveMarkStringArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
                 start_time = e - duration;
             } else if (has_start) {
                 start_time = s;
-                duration = monotonicNowMs(data.origin_mono_ns) - s;
+                duration = monotonicNowMs(data.origin_mono_ns, isCtxCrossOriginIsolated(ctx)) - s;
             } else if (has_end) {
                 start_time = 0.0;
                 duration = e;
@@ -2187,7 +2198,7 @@ fn resolveMarkStringArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
         if (argc >= 3 && !jsIsUndefined(a2)) {
             end_time = resolveMarkStringArg(ctx, data, a2) ?? return jsException();
         } else {
-            end_time = monotonicNowMs(data.origin_mono_ns);
+            end_time = monotonicNowMs(data.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
         }
         duration = end_time - start_time;
     }
@@ -2354,8 +2365,8 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
 }
 
 @c fn qjs_global_get_cross_origin_isolated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
-    return jsBool(false);
+    * = this_val; * = argc; * = argv;
+    return jsBool(isCtxCrossOriginIsolated(ctx));
 }
 
 pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
