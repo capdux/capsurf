@@ -5248,25 +5248,54 @@ fn getNodeFontNameValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator
     return alloc.dupe(u8, "serif") catch null;
 }
 
-fn mapCssFontSizeToLegacyCode(raw: []const u8): u8 {
+fn mapCssFontSizeToPx(raw: []const u8): f64 {
     const trimmed = std.mem.trim(u8, raw, " \t\r\n");
-    if (std.mem.eql(u8, trimmed, "xx-small") || std.mem.eql(u8, trimmed, "x-small")) return 1;
-    if (std.mem.eql(u8, trimmed, "small")) return 2;
-    if (std.mem.eql(u8, trimmed, "medium")) return 3;
-    if (std.mem.eql(u8, trimmed, "large")) return 4;
-    if (std.mem.eql(u8, trimmed, "x-large")) return 5;
-    if (std.mem.eql(u8, trimmed, "xx-large")) return 6;
-    if (std.mem.eql(u8, trimmed, "xxx-large")) return 7;
+    if (std.mem.eql(u8, trimmed, "xx-small")) return 9.0;
+    if (std.mem.eql(u8, trimmed, "x-small")) return 10.0;
+    if (std.mem.eql(u8, trimmed, "small")) return 13.0;
+    if (std.mem.eql(u8, trimmed, "medium")) return 16.0;
+    if (std.mem.eql(u8, trimmed, "large")) return 18.0;
+    if (std.mem.eql(u8, trimmed, "x-large")) return 24.0;
+    if (std.mem.eql(u8, trimmed, "xx-large")) return 32.0;
+    if (std.mem.eql(u8, trimmed, "xxx-large")) return 48.0;
     if (std.mem.endsWith(u8, trimmed, "px")) {
         const num_s = trimmed[0 .. trimmed.len - 2];
-        const px = std.fmt.parseFloat(f64, num_s) catch return 0;
-        if (px <= 10.5) return 1;
-        if (px <= 13.5) return 2;
-        if (px <= 16.5) return 3;
-        if (px <= 18.5) return 4;
-        if (px <= 24.5) return 5;
-        if (px <= 32.5) return 6;
-        return 7;
+        return std.fmt.parseFloat(f64, num_s) catch 0.0;
+    }
+    return 0.0;
+}
+
+fn legacyFontSizeCodeToPx(code: u8): f64 {
+    if (code == 1) return 10.0;
+    if (code == 2) return 13.0;
+    if (code == 3) return 16.0;
+    if (code == 4) return 18.0;
+    if (code == 5) return 24.0;
+    if (code == 6) return 32.0;
+    if (code == 7) return 48.0;
+    return 16.0;
+}
+
+fn pxToLegacyFontSizeCode(px: f64): u8 {
+    if (px <= 10.5) return 1;
+    if (px <= 13.5) return 2;
+    if (px <= 16.5) return 3;
+    if (px <= 18.5) return 4;
+    if (px <= 24.5) return 5;
+    if (px <= 32.5) return 6;
+    return 7;
+}
+
+fn mapCssFontSizeToLegacyCode(raw: []const u8, parent_px: f64): u8 {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    const abs_px = mapCssFontSizeToPx(trimmed);
+    if (abs_px > 0.0) return pxToLegacyFontSizeCode(abs_px);
+    if (std.mem.endsWith(u8, trimmed, "em")) {
+        const num_s = trimmed[0 .. trimmed.len - 2];
+        const em_v = std.fmt.parseFloat(f64, num_s) catch return 0;
+        if (em_v <= 0.0) return 0;
+        const base = if (parent_px > 0.0) parent_px else 16.0;
+        return pxToLegacyFontSizeCode(em_v * base);
     }
     return 0;
 }
@@ -5342,6 +5371,79 @@ fn parseFontSizeExecValue(raw: []const u8): u8 {
     return @as(u8, @intCast(val));
 }
 
+fn getNodeEffectiveFontSizePx(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): f64 {
+    if (!jsIsObj(node)) return 16.0;
+    let mult: f64 = 1.0;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    let steps: usize = 0;
+    while (jsIsObj(cur) && steps < 64) : (steps += 1) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
+        const style_obj = getPropCStr(ctx, cur, "style");
+        if (jsIsObj(style_obj)) {
+            const fs = getPropCStr(ctx, style_obj, "fontSize");
+            if (jsToBool(ctx, fs)) {
+                if (s := valueToLowerSlice(ctx, fs, alloc)) {
+                    const trimmed = std.mem.trim(u8, s, " \t\r\n");
+                    const abs_px = mapCssFontSizeToPx(trimmed);
+                    if (abs_px > 0.0) {
+                        alloc.free(s);
+                        JS_FreeValue(ctx, fs);
+                        JS_FreeValue(ctx, style_obj);
+                        JS_FreeValue(ctx, cur);
+                        return abs_px * mult;
+                    }
+                    if (std.mem.endsWith(u8, trimmed, "em")) {
+                        const num_s = trimmed[0 .. trimmed.len - 2];
+                        const em_v = std.fmt.parseFloat(f64, num_s) catch 0.0;
+                        if (em_v > 0.0) {
+                            mult *= em_v;
+                            alloc.free(s);
+                            JS_FreeValue(ctx, fs);
+                            JS_FreeValue(ctx, style_obj);
+                            const next_em = getPropCStr(ctx, cur, "parentNode");
+                            JS_FreeValue(ctx, cur);
+                            cur = next_em;
+                            continue;
+                        }
+                    }
+                    alloc.free(s);
+                }
+            }
+            JS_FreeValue(ctx, fs);
+        }
+        JS_FreeValue(ctx, style_obj);
+
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        if (std.mem.eql(u8, tag, "font")) {
+            if (sz := callGetAttributeLower(ctx, cur, "size", alloc)) {
+                const code = parseFontSizeExecValue(sz);
+                alloc.free(sz);
+                if (code > 0) {
+                    alloc.free(tag);
+                    JS_FreeValue(ctx, cur);
+                    return legacyFontSizeCodeToPx(code) * mult;
+                }
+            }
+        } else if (std.mem.eql(u8, tag, "big")) {
+            alloc.free(tag);
+            JS_FreeValue(ctx, cur);
+            return 18.0 * mult;
+        } else if (std.mem.eql(u8, tag, "small")) {
+            alloc.free(tag);
+            JS_FreeValue(ctx, cur);
+            return 13.0 * mult;
+        }
+        if (tag.len > 0) alloc.free(tag);
+
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return 16.0 * mult;
+}
+
 fn getNodeFontSizeValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): []const u8 {
     if (!jsIsObj(node)) return "3";
     const nt = getPropInt(ctx, node, "nodeType", 0);
@@ -5353,7 +5455,13 @@ fn getNodeFontSizeValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator
             const fs = getPropCStr(ctx, style_obj, "fontSize");
             if (jsToBool(ctx, fs)) {
                 if (s := valueToLowerSlice(ctx, fs, alloc)) {
-                    const code = mapCssFontSizeToLegacyCode(s);
+                    let parent_px: f64 = 16.0;
+                    if (std.mem.endsWith(u8, std.mem.trim(u8, s, " \t\r\n"), "em")) {
+                        const pnode = getPropCStr(ctx, cur, "parentNode");
+                        parent_px = getNodeEffectiveFontSizePx(ctx, pnode, alloc);
+                        JS_FreeValue(ctx, pnode);
+                    }
+                    const code = mapCssFontSizeToLegacyCode(s, parent_px);
                     alloc.free(s);
                     if (code > 0) {
                         JS_FreeValue(ctx, fs);
@@ -5371,14 +5479,7 @@ fn getNodeFontSizeValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator
         if (std.mem.eql(u8, tag, "font")) {
             if (sz := callGetAttributeLower(ctx, cur, "size", alloc)) {
                 const trimmed = std.mem.trim(u8, sz, " \t\r\n");
-                let code: u8 = 0;
-                if (std.mem.eql(u8, trimmed, "1")) code = 1;
-                else if (std.mem.eql(u8, trimmed, "2")) code = 2;
-                else if (std.mem.eql(u8, trimmed, "3")) code = 3;
-                else if (std.mem.eql(u8, trimmed, "4")) code = 4;
-                else if (std.mem.eql(u8, trimmed, "5")) code = 5;
-                else if (std.mem.eql(u8, trimmed, "6")) code = 6;
-                else if (std.mem.eql(u8, trimmed, "7")) code = 7;
+                const code = parseFontSizeExecValue(trimmed);
                 alloc.free(sz);
                 if (code > 0) {
                     alloc.free(tag);
@@ -5418,7 +5519,13 @@ fn getNodeFontSizeIndetermKey(ctx: *JSContext, node: JSValue, alloc: std.mem.All
                 if (s := valueToLowerSlice(ctx, fs, alloc)) {
                     const trimmed = std.mem.trim(u8, s, " \t\r\n");
                     const is_xx_small = std.mem.eql(u8, trimmed, "xx-small");
-                    const code = mapCssFontSizeToLegacyCode(trimmed);
+                    let parent_px: f64 = 16.0;
+                    if (std.mem.endsWith(u8, trimmed, "em")) {
+                        const pnode = getPropCStr(ctx, cur, "parentNode");
+                        parent_px = getNodeEffectiveFontSizePx(ctx, pnode, alloc);
+                        JS_FreeValue(ctx, pnode);
+                    }
+                    const code = mapCssFontSizeToLegacyCode(trimmed, parent_px);
                     alloc.free(s);
                     if (is_xx_small) {
                         JS_FreeValue(ctx, fs);
@@ -5442,14 +5549,7 @@ fn getNodeFontSizeIndetermKey(ctx: *JSContext, node: JSValue, alloc: std.mem.All
         if (std.mem.eql(u8, tag, "font")) {
             if (sz := callGetAttributeLower(ctx, cur, "size", alloc)) {
                 const trimmed = std.mem.trim(u8, sz, " \t\r\n");
-                let code: u8 = 0;
-                if (std.mem.eql(u8, trimmed, "1")) code = 1;
-                else if (std.mem.eql(u8, trimmed, "2")) code = 2;
-                else if (std.mem.eql(u8, trimmed, "3")) code = 3;
-                else if (std.mem.eql(u8, trimmed, "4")) code = 4;
-                else if (std.mem.eql(u8, trimmed, "5")) code = 5;
-                else if (std.mem.eql(u8, trimmed, "6")) code = 6;
-                else if (std.mem.eql(u8, trimmed, "7")) code = 7;
+                const code = parseFontSizeExecValue(trimmed);
                 alloc.free(sz);
                 if (code > 0) {
                     alloc.free(tag);
@@ -12350,6 +12450,11 @@ fn elemHasOwnInlineValueProp(ctx: *JSContext, elem: JSValue, tag: []const u8, cm
             return true;
         }
     }
+    if (std.mem.eql(u8, cmd, "fontsize")) {
+        if (std.mem.eql(u8, tag, "big") || std.mem.eql(u8, tag, "small")) {
+            return true;
+        }
+    }
     if (std.mem.eql(u8, tag, "font")) {
         if (std.mem.eql(u8, cmd, "fontname")) {
             if (v := callGetAttributeExact(ctx, elem, "face", alloc)) {
@@ -12487,7 +12592,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         // Skip wrapping if effective inline value already matches target
         // Exception: when sole child of pure <span style="..."> or <font ...>, convert/normalize to match styleWithCSS
         if (nodeAlreadyHasInlineValue(ctx, sc, cmd, val, alloc)) {
-            if ((std.mem.eql(u8, cmd, "fontname") || std.mem.eql(u8, cmd, "forecolor")) && jsIsObj(parent) && so == 0 && eo == getNodeTextLen(ctx, sc)) {
+            if ((std.mem.eql(u8, cmd, "fontname") || std.mem.eql(u8, cmd, "forecolor") || is_fontsize) && jsIsObj(parent) && so == 0 && eo == getNodeTextLen(ctx, sc)) {
                 const ptag_c = getNodeTagLower(ctx, parent, alloc);
                 const is_pure_span = std.mem.eql(u8, ptag_c, "span") && isPureInlineValueElem(ctx, parent, ptag_c, cmd, alloc);
                 const is_pure_font = std.mem.eql(u8, ptag_c, "font") && isPureInlineValueElem(ctx, parent, ptag_c, cmd, alloc);
@@ -12501,7 +12606,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     if (sole_c) {
                         if (!use_span && is_pure_font && std.mem.eql(u8, cmd, "forecolor")) {
                             setFontAttrForCmd(ctx, parent, cmd, val, alloc);
-                        } else if ((!use_span && is_pure_span) || (use_span && is_pure_font && std.mem.eql(u8, cmd, "forecolor"))) {
+                        } else if ((!use_span && is_pure_span) || (use_span && is_pure_font && (std.mem.eql(u8, cmd, "forecolor") || is_fontsize))) {
                             const grand_c = getPropCStr(ctx, parent, "parentNode");
                             defer JS_FreeValue(ctx, grand_c);
                             if (jsIsObj(grand_c)) {
@@ -12513,7 +12618,11 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                                     if (use_span) {
                                         const st_c = getPropCStr(ctx, new_el, "style");
                                         if (jsIsObj(st_c)) {
-                                            unsafe { * = JS_SetPropertyStr(ctx, st_c, "color", jsNewString(ctx, css_val)); }
+                                            if (is_fontsize) {
+                                                unsafe { * = JS_SetPropertyStr(ctx, st_c, "fontSize", jsNewString(ctx, fs_css_val)); }
+                                            } else {
+                                                unsafe { * = JS_SetPropertyStr(ctx, st_c, "color", jsNewString(ctx, css_val)); }
+                                            }
                                         }
                                         JS_FreeValue(ctx, st_c);
                                     } else {
@@ -15625,6 +15734,61 @@ fn ipDeleteSelection(ctx: *JSContext, doc: JSValue, range: JSValue, host: JSValu
             delPruneEmptyInlineAncestors(ctx, range, new_sc, host);
         }
     }
+    // Prune empty inline formatting siblings immediately adjacent to the collapsed deletion point
+    {
+        const ps_sc = getPropCStr(ctx, range, "startContainer");
+        let ps_off = getPropInt(ctx, range, "startOffset", 0);
+        if (jsIsObj(ps_sc) && getPropInt(ctx, ps_sc, "nodeType", 0) == 1) {
+            let changed = false;
+            let guard_f: usize = 0;
+            while (guard_f < 16) : (guard_f += 1) {
+                const ch = delGetChildAt(ctx, ps_sc, ps_off);
+                if (!jsIsObj(ch)) {
+                    JS_FreeValue(ctx, ch);
+                    break;
+                }
+                let is_emp_fmt = false;
+                if (getPropInt(ctx, ch, "nodeType", 0) == 1 && delGetChildCount(ctx, ch) == 0 && !isBlockNodeForEditing(ctx, ch)) {
+                    const ctag_f = getNodeTagLower(ctx, ch, alloc);
+                    is_emp_fmt = ipIsInlineFormatWrapTag(ctag_f);
+                    if (ctag_f.len > 0) alloc.free(ctag_f);
+                }
+                if (!is_emp_fmt) {
+                    JS_FreeValue(ctx, ch);
+                    break;
+                }
+                delRemoveChild(ctx, ps_sc, ch);
+                JS_FreeValue(ctx, ch);
+                changed = true;
+            }
+            let guard_b: usize = 0;
+            while (ps_off > 0 && guard_b < 16) : (guard_b += 1) {
+                const ch = delGetChildAt(ctx, ps_sc, ps_off - 1);
+                if (!jsIsObj(ch)) {
+                    JS_FreeValue(ctx, ch);
+                    break;
+                }
+                let is_emp_fmt = false;
+                if (getPropInt(ctx, ch, "nodeType", 0) == 1 && delGetChildCount(ctx, ch) == 0 && !isBlockNodeForEditing(ctx, ch)) {
+                    const ctag_b = getNodeTagLower(ctx, ch, alloc);
+                    is_emp_fmt = ipIsInlineFormatWrapTag(ctag_b);
+                    if (ctag_b.len > 0) alloc.free(ctag_b);
+                }
+                if (!is_emp_fmt) {
+                    JS_FreeValue(ctx, ch);
+                    break;
+                }
+                delRemoveChild(ctx, ps_sc, ch);
+                JS_FreeValue(ctx, ch);
+                ps_off -= 1;
+                changed = true;
+            }
+            if (changed) {
+                setRangeEndpoints(ctx, range, ps_sc, ps_off, ps_sc, ps_off);
+            }
+        }
+        JS_FreeValue(ctx, ps_sc);
+    }
 
     if (jsIsObj(start_block) && jsIsObj(end_block) && !jsStrictEq(start_block, end_block)) {
         const sp = getPropCStr(ctx, start_block, "parentNode");
@@ -16065,6 +16229,20 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
             JS_FreeValue(ctx, fc);
         }
         if (is_empty_item) {
+            const cp_host_chk = getPropCStr(ctx, container, "parentNode");
+            const parent_is_host = !jsIsObj(cp_host_chk) || jsStrictEq(cp_host_chk, host) || !isNodeEditable(ctx, cp_host_chk);
+            JS_FreeValue(ctx, cp_host_chk);
+            if (parent_is_host) {
+                if (delGetChildCount(ctx, container) == 0) {
+                    const br_h = lbCreateBr(ctx, doc, ce_fn);
+                    if (jsIsObj(br_h)) {
+                        delAppendChild(ctx, container, br_h);
+                        JS_FreeValue(ctx, br_h);
+                    }
+                }
+                setRangeEndpoints(ctx, range, container, 0, container, 0);
+                return true;
+            }
             ipSplitParentAroundContainer(ctx, container);
             if (std.mem.eql(u8, ctag, "dt") || std.mem.eql(u8, ctag, "dd")) {
                 let sg: usize = 0;

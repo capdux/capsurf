@@ -7685,6 +7685,11 @@ fn advanceInlineScaledXImpl(
                             if (bd.isNone()) b_not_none = false;
                         }
                         if (b_not_none) {
+                            const b_is_ib = if (bd := cst.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+                            const b_is_zero_w = !cst.before_width.is_auto && !cst.before_width.is_none && !cst.before_width.is_calc && cst.before_width.length.value == 0.0;
+                            if (b_is_zero_w && (b_is_ib || cst.before_direction != null)) b_not_none = false;
+                        }
+                        if (b_not_none) {
                             const cr = rects[@as(usize, cid)];
                             if (cr.visible && @abs(cr.y - target_y) < fsz * 0.5) {
                                 const btxt = cst.before_content_buf[0..cst.before_content_len];
@@ -11320,18 +11325,19 @@ fn paintNodeCore(
                         const is_vrl_txt = if (ps := p_style_opt) (ps.writing_mode == .VerticalRl) else false;
                         const eff_lh_ahem = if (ps := p_style_opt) (if (ps.resolvedLineHeight() > 0.0) ps.resolvedLineHeight() else fsz) else fsz;
                         const allows_wrap_ahem = if (ps := p_style_opt) (ps.white_space != .NoWrap && ps.white_space != .Pre) else true;
+                        const ahem_nowrap_txt = if (if (ps := p_style_opt) ps.white_space.preservesSpaces() else false) node.text_content else trimmed;
                         if (is_vert_txt) {
                             if (allows_wrap_ahem && r.width >= eff_lh_ahem * 1.5 && r.height > 0.0) {
                                 canvas.drawAhemTextVerticalWrappedClipped(r.x, r.y, r.width, r.height, eff_lh_ahem, is_vrl_txt, trimmed, fsz, txt_color, active_clip);
                             } else {
-                                canvas.drawAhemTextVerticalClipped(r.x, r.y, trimmed, fsz, txt_color, active_clip);
+                                canvas.drawAhemTextVerticalClipped(r.x, r.y, ahem_nowrap_txt, fsz, txt_color, active_clip);
                             }
                         } else {
                             const eff_ws_ahem = if (ps := p_style_opt) ps.word_spacing_px else 0.0;
                             if (allows_wrap_ahem && r.height >= eff_lh_ahem * 1.5 && r.width > 0.0) {
                                 canvas.drawAhemTextWrappedClipped(r.x, r.y, r.width, eff_lh_ahem, trimmed, fsz, eff_ws_ahem, txt_color, active_clip);
                             } else {
-                                canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
+                                canvas.drawAhemTextClipped(r.x, draw_y, ahem_nowrap_txt, fsz, txt_color, active_clip);
                             }
                         }
                     }
@@ -11399,6 +11405,11 @@ fn paintNodeCore(
                                         if (bd.isNone() || (!bd.is_keyword && bd.pair.outside == .Block)) b_not_none = false;
                                     }
                                     if (b_not_none) {
+                                        const b_is_ib = if (bd := ps.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+                                        const b_is_zero_w = !ps.before_width.is_auto && !ps.before_width.is_none && !ps.before_width.is_calc && ps.before_width.length.value == 0.0;
+                                        if (b_is_zero_w && (b_is_ib || ps.before_direction != null)) b_not_none = false;
+                                    }
+                                    if (b_not_none) {
                                         const btxt = ps.before_content_buf[0..ps.before_content_len];
                                         const has_lead_sp = node.text_content.len > 0 && (node.text_content[0] == ' ' || node.text_content[0] == '\t' || node.text_content[0] == '\n') && btxt[btxt.len - 1] != ' ';
                                         const cols = countUtf8Cols(btxt) + (if (has_lead_sp) @as(usize, 1) else @as(usize, 0));
@@ -11413,6 +11424,11 @@ fn paintNodeCore(
                                     let gp_b_not_none = true;
                                     if (gbd := gps.before_display) {
                                         if (gbd.isNone() || (!gbd.is_keyword && gbd.pair.outside == .Block)) gp_b_not_none = false;
+                                    }
+                                    if (gp_b_not_none) {
+                                        const gb_is_ib = if (gbd := gps.before_display) (gbd.isInlineBlock() || gbd.isInlineFlex()) else false;
+                                        const gb_is_zero_w = !gps.before_width.is_auto && !gps.before_width.is_none && !gps.before_width.is_calc && gps.before_width.length.value == 0.0;
+                                        if (gb_is_zero_w && (gb_is_ib || gps.before_direction != null)) gp_b_not_none = false;
                                     }
                                     if (gp_b_not_none && gps.has_before_content && gps.before_content_len > 0) {
                                         const gp_rect = rects[@as(usize, gp_id)];
