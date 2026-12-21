@@ -11024,12 +11024,15 @@ fn paintNodeCore(
                 }
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
-                const before_nat_lh = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                const is_mono_before = style.hasFontFamily("monospace");
+                const before_step_x: f32 = if (is_mono_before) (fsz * 0.6) else 0.0;
+                const before_adv_x: f32 = if (before_step_x > 0.0) before_step_x else scaled_h;
+                const before_nat_lh = if (is_mono_before) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
                 const before_line_h = if (style.has_line_height) style.line_height_px else before_nat_lh;
                 const draw_y = if (before_is_li) (r.y + effective_paint_style.border_top_width + pad_t + @max(0.0, (before_line_h - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
                 let before_x = r.x + pad_l;
                 if (before_overflow_marker) {
-                    const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * scaled_h;
+                    const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * before_adv_x;
                     if (style.direction == Direction.Rtl) {
                         before_x = r.x + r.width - pad_r;
                     } else if (before_dir == Direction.Rtl || before_is_row_rev) {
@@ -11048,7 +11051,7 @@ fn paintNodeCore(
                     }
                     let cur_ix: f32 = 0.0;
                     let have_ix = false;
-                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
+                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, before_adv_x, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
                         if (have_ix) {
                             before_x = @max(before_x, cur_ix + pad_l);
                         }
@@ -11076,7 +11079,7 @@ fn paintNodeCore(
                     }
                     drawBidiParagraphLine(canvas, bitems[0..bcnt], style.direction == Direction.Rtl, before_x, draw_y, fsz, active_clip);
                 } else {
-                    canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
+                    canvas.drawScaledTextSteppedClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_step_x, before_color, active_clip);
                 }
             } else {
                 let before_x = r.x + pad_l + 1.0;
@@ -11101,6 +11104,9 @@ fn paintNodeCore(
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             const is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+            const is_mono_after = !is_ahem && style.hasFontFamily("monospace");
+            const after_step_x: f32 = if (is_mono_after && fsz >= 14.0) (fsz * 0.6) else 0.0;
+            const after_adv_x: f32 = if (after_step_x > 0.0) after_step_x else scaled_h;
             let inline_end_x = r.x + pad_l;
             let has_inline_content = (before_vis && style.has_before_content && style.before_content_len > 0);
             let inline_ends_ws = false;
@@ -11120,7 +11126,7 @@ fn paintNodeCore(
                     }
                     let pre_ix: f32 = 0.0;
                     let have_pre_ix = false;
-                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &pre_ix, &have_pre_ix, 0)) {
+                    if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, after_adv_x, eff_scroll_dx, &pre_ix, &have_pre_ix, 0)) {
                         if (have_pre_ix) {
                             inline_end_x = @max(inline_end_x, pre_ix + pad_l);
                         }
@@ -11128,13 +11134,13 @@ fn paintNodeCore(
                 }
                 if (has_inline_content) {
                     const before_txt = style.before_content_buf[0..style.before_content_len];
-                    inline_end_x += @as(f32, @floatFromInt(countUtf8Cols(before_txt))) * scaled_h;
+                    inline_end_x += @as(f32, @floatFromInt(countUtf8Cols(before_txt))) * after_adv_x;
                     const blast = before_txt[before_txt.len - 1];
                     inline_ends_ws = (blast == ' ' || blast == '\t' || blast == '\n' || blast == '\r');
                 }
                 let child_ix: f32 = inline_end_x;
                 let have_child_ix = has_inline_content;
-                * = advanceInlineScaledXWithWs(doc, styles, rects, node_id, NULL_NODE, r.y, fsz, scaled_h, eff_scroll_dx, &child_ix, &have_child_ix, &inline_ends_ws, 0);
+                * = advanceInlineScaledXWithWs(doc, styles, rects, node_id, NULL_NODE, r.y, fsz, after_adv_x, eff_scroll_dx, &child_ix, &have_child_ix, &inline_ends_ws, 0);
                 if (have_child_ix) {
                     inline_end_x = @max(inline_end_x, child_ix);
                 }
@@ -11192,7 +11198,7 @@ fn paintNodeCore(
                 if (after_is_li) {
                     draw_x += paintPseudoListItemMarker(canvas, doc, node, style, r, draw_x, draw_y, fsz, false, after_is_inside, style.has_after_marker_content, style.after_marker_content_buf[0..style.after_marker_content_len], style.has_after_resolved_list_item_val, style.after_resolved_list_item_val, paint_style.text_color, active_clip);
                 }
-                canvas.drawScaledTextClipped(draw_x, draw_y, after_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
+                canvas.drawScaledTextSteppedClipped(draw_x, draw_y, after_pseudo_txt, scaled_h, after_step_x, paint_style.text_color, active_clip);
             } else {
                 const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - fsz) + 2.0) else (r.y + pad_t + 2.0);
                 if (after_is_li) {
@@ -11413,7 +11419,7 @@ fn paintNodeCore(
                                         const btxt = ps.before_content_buf[0..ps.before_content_len];
                                         const has_lead_sp = node.text_content.len > 0 && (node.text_content[0] == ' ' || node.text_content[0] == '\t' || node.text_content[0] == '\n') && btxt[btxt.len - 1] != ' ';
                                         const cols = countUtf8Cols(btxt) + (if (has_lead_sp) @as(usize, 1) else @as(usize, 0));
-                                        text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                        text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * advance_step_x;
                                     }
                                 } else if (!ps.display.isNone() && !ps.display.is_keyword && ps.display.pair.outside == .Inline && pnode_t.parent != NULL_NODE && @as(usize, pnode_t.parent) < styles.len && @as(usize, pnode_t.parent) < rects.len) {
                                     if (ps.display.pair.inside == .Flow) {

@@ -2051,3 +2051,6 @@
 - **Phase 2214 (`underline?1001-2000` `992/1000`, `bold?2001-3000` `982/1000`, `formatblock?3001-4000` `999/1000` preserved)**:
   - `src/js/impl/editing_modelcontext_impl.cp`: `isStyleSpanForCmd` `font-weight` trim/`parseFloat`/`extractStyleAttrPropLower` fallback, `unwrapStyleAncestorForNode` unwrap for `<s>/<strike>/<del>` overriding UA `text-decoration` and pure negating span after inner unwrap, and `sole_n` fast-path `<del>`/`<s style="text-decoration: overline">`/`<span class="line-through">` combos -> **`editing/run/underline.html?1001-2000` `984 -> 992/1000` (`18,851ms`, `+8`)**, **`editing/run/bold.html?2001-3000` `980 -> 982/1000` (`30,213ms`, `+2`)**.
   - Reverted `src/layout/taffy_driver.cp:12078` (`counters-005` `4,806 -> 5,052px`).
+- **Phase 2223 (`counter-set-001` `979 -> 636px` `-35%`, `counter-004` `10,848 -> 9,512px`)**:
+  - `src/render/painter.cp`: add `is_mono_before` / `is_mono_after` `monospace` step (`fsz * 0.6`) and `drawScaledTextSteppedClipped` for `::before` / `::after` pseudo text and parent post-`::before` offset (`list-style-type-string-{002,003,005a,007}` all preserved `PASS`).
+  - Reverted no-op `src/layout/taffy_driver.cp:5882-5893` (`counters-006` unchanged at `838px`).
