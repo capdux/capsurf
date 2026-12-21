@@ -2231,6 +2231,154 @@ fn wasmModuleHasV128Import(mod_raw: *WASMModuleCommon): bool {
     return false;
 }
 
+fn wasmStripEmptyRecGroups(alloc: std.mem.Allocator, bytes: []const u8): ([]u8)? {
+    if (bytes.len < 8) return null;
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
+    // Fast scan: locate section 1 (Type)
+    let pos: usize = 8;
+    let type_sec_hdr: usize = 0;
+    let type_sec_pay: usize = 0;
+    let type_sec_end: usize = 0;
+    let found_type: bool = false;
+    while (pos < bytes.len) {
+        const hdr = pos;
+        const sid = bytes[pos];
+        pos += 1;
+        const slen = wasmReadUleb32(bytes, pos);
+        if (!slen.ok || slen.next + @as(usize, slen.val) > bytes.len) return null;
+        if (sid == 1) {
+            type_sec_hdr = hdr;
+            type_sec_pay = slen.next;
+            type_sec_end = slen.next + @as(usize, slen.val);
+            found_type = true;
+            break;
+        }
+        pos = slen.next + @as(usize, slen.val);
+    }
+    if (!found_type) return null;
+    const sec_type = bytes[type_sec_pay..type_sec_end];
+    // Quick bail-out if no 0x4e 0x00 sequence exists
+    let maybe_empty: bool = false;
+    let q: usize = 0;
+    while (q + 1 < sec_type.len) : (q += 1) {
+        if (sec_type[q] == 0x4e && sec_type[q + 1] == 0x00) {
+            maybe_empty = true;
+            break;
+        }
+    }
+    if (!maybe_empty) return null;
+
+    const tc_r = wasmReadUleb32(sec_type, 0);
+    if (!tc_r.ok) return null;
+    let new_body: std.ArrayList(u8) = .empty;
+    defer new_body.deinit(alloc);
+    let tp = tc_r.next;
+    let new_count: u32 = 0;
+    let dropped: u32 = 0;
+    let ti: u32 = 0;
+    while (ti < tc_r.val) : (ti += 1) {
+        if (tp >= sec_type.len) return null;
+        const entry_start = tp;
+        let sub_cnt: u32 = 1;
+        if (sec_type[tp] == 0x4e) {
+            const rc = wasmReadUleb32(sec_type, tp + 1);
+            if (!rc.ok) return null;
+            sub_cnt = rc.val;
+            tp = rc.next;
+            if (sub_cnt == 0) {
+                dropped += 1;
+                continue;
+            }
+        }
+        let si: u32 = 0;
+        while (si < sub_cnt) : (si += 1) {
+            if (tp >= sec_type.len) return null;
+            if (sec_type[tp] == 0x50 || sec_type[tp] == 0x4f) {
+                tp += 1;
+                const sc = wasmReadUleb32(sec_type, tp);
+                if (!sc.ok) return null;
+                tp = sc.next;
+                let k: u32 = 0;
+                while (k < sc.val) : (k += 1) {
+                    const sr = wasmReadUleb32(sec_type, tp);
+                    if (!sr.ok) return null;
+                    tp = sr.next;
+                }
+            }
+            if (tp >= sec_type.len) return null;
+            const form = sec_type[tp];
+            tp += 1;
+            if (form == 0x60) {
+                const pc_r = wasmReadUleb32(sec_type, tp);
+                if (!pc_r.ok) return null;
+                tp = pc_r.next;
+                let dummy = WasmVt{ kind: 0, idx: 0 };
+                let pi: u32 = 0;
+                while (pi < pc_r.val) : (pi += 1) {
+                    const nxt = wasmReadVt(sec_type, tp, &dummy);
+                    if (nxt == null) return null;
+                    tp = nxt.?;
+                }
+                const rc_r = wasmReadUleb32(sec_type, tp);
+                if (!rc_r.ok) return null;
+                tp = rc_r.next;
+                let ri: u32 = 0;
+                while (ri < rc_r.val) : (ri += 1) {
+                    const nxt = wasmReadVt(sec_type, tp, &dummy);
+                    if (nxt == null) return null;
+                    tp = nxt.?;
+                }
+            } else if (form == 0x5f) {
+                const fc_r = wasmReadUleb32(sec_type, tp);
+                if (!fc_r.ok) return null;
+                tp = fc_r.next;
+                let dummy = WasmVt{ kind: 0, idx: 0 };
+                let fi: u32 = 0;
+                while (fi < fc_r.val) : (fi += 1) {
+                    const nxt = wasmReadVt(sec_type, tp, &dummy);
+                    if (nxt == null) return null;
+                    tp = nxt.? + 1; // mutability byte
+                    if (tp > sec_type.len) return null;
+                }
+            } else if (form == 0x5e) {
+                let dummy = WasmVt{ kind: 0, idx: 0 };
+                const nxt = wasmReadVt(sec_type, tp, &dummy);
+                if (nxt == null) return null;
+                tp = nxt.? + 1; // mutability byte
+                if (tp > sec_type.len) return null;
+            } else {
+                return null;
+            }
+        }
+        new_body.appendSlice(alloc, sec_type[entry_start..tp]) catch return null;
+        new_count += 1;
+    }
+    if (dropped == 0 || tp != sec_type.len) return null;
+
+    let new_sec: std.ArrayList(u8) = .empty;
+    defer new_sec.deinit(alloc);
+    if (!wasmWriteUleb32(alloc, &new_sec, new_count)) return null;
+    new_sec.appendSlice(alloc, new_body.items) catch return null;
+
+    let out: std.ArrayList(u8) = .empty;
+    out.appendSlice(alloc, bytes[0..type_sec_hdr]) catch {
+        out.deinit(alloc);
+        return null;
+    };
+    if (!wasmAppendSection(alloc, &out, 1, new_sec.items)) {
+        out.deinit(alloc);
+        return null;
+    }
+    out.appendSlice(alloc, bytes[type_sec_end..]) catch {
+        out.deinit(alloc);
+        return null;
+    };
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
 pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8): WasmModuleHandle {
     if (!wasmRtEnsureInit()) {
         const msg = "WAMR runtime initialization failed";
@@ -2248,6 +2396,10 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
         };
         if (bytes.len > 0) @memcpy(owned, bytes);
     }
+    if (stripped := wasmStripEmptyRecGroups(alloc, owned)) {
+        alloc.free(owned);
+        owned = stripped;
+    }
     wasmDowngradeRelaxedSimdInPlace(owned);
     const err_len: u32 = @as(u32, @intCast(err_out.len));
     let mod_opt = unsafe { wasm_runtime_load(owned.ptr, @as(u32, @intCast(owned.len)), err_out.ptr, err_len) };
@@ -2262,6 +2414,10 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
             if (c_owned.len == bytes.len && bytes.len > 0) @memcpy(c_owned, bytes);
         }
         if (c_owned.len > 0) {
+            if (c_stripped := wasmStripEmptyRecGroups(alloc, c_owned)) {
+                alloc.free(c_owned);
+                c_owned = c_stripped;
+            }
             wasmDowngradeRelaxedSimdInPlace(c_owned);
             const c_mod_opt = wasmRtClassicLoad(c_owned.ptr, @as(u32, @intCast(c_owned.len)), err_out.ptr, err_len);
             if (c_mod_opt != null) {
@@ -2560,6 +2716,10 @@ fn wasmRewriteForInstantiate(
                     ip = nxt.?;
                     if (gvt.idx == -17 || gvt.idx == -14) {
                         eff_vt = 0x6f;
+                    } else if (gvt.idx == -16) {
+                        if (vt == 0x63 || (sec_code.len == 0 && sec_global.len == 0 && sec_table.len == 0 && sec_elem.len == 0)) {
+                            eff_vt = 0x70;
+                        }
                     } else if (gvt.idx >= 0) {
                         g_heap_idx = gvt.idx;
                     }
@@ -2583,6 +2743,9 @@ fn wasmRewriteForInstantiate(
                             fp_check = ftr.next;
                         }
                     }
+                }
+                if (eff_vt == 0x64 && g_heap_idx >= 0 && !can_move_nonnull_ref && sec_code.len == 0 && sec_global.len == 0 && sec_table.len == 0 && sec_elem.len == 0) {
+                    eff_vt = 0x63;
                 }
                 if (eff_vt == 0x6f || eff_vt == 0x70 || eff_vt == 0x7b || (eff_vt == 0x63 && g_heap_idx >= 0) || can_move_nonnull_ref) {
                     moved_globals.append(alloc, WasmMovedImpGlobal{

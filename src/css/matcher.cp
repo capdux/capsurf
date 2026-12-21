@@ -227,6 +227,7 @@ pub struct Component {
     kind: ComponentKind = ComponentKind.Universal;
     ident: []const u8 = "";
     ident_hash: u32 = 0;
+    no_namespace: bool = false;
 
     // Attribute selector payload
     attr_op: AttrOperator = AttrOperator.Exists;
@@ -627,18 +628,34 @@ pub struct SelectorParser {
                 continue;
             }
 
-            // Empty namespace '|ident' or '|*' (does not match HTML namespace elements)
+            // Empty namespace '|ident' or '|*' (matches elements with no namespace)
             if (c == '|' && (i + 1 >= s.len || s[i + 1] != '|')) {
                 i += 1;
                 if (i < s.len && s[i] == '*') {
                     i += 1;
+                    left_to_right[ltr_count] = Component {
+                        kind: ComponentKind.Universal,
+                        no_namespace: true,
+                    };
+                    ltr_count += 1;
+                    cur_compound_len += 1;
                 } else {
-                    * = scanCssIdent(s, &i);
+                    const ns_tag = scanCssIdent(s, &i);
+                    if (ns_tag.len == 0) {
+                        return Selector { raw: s };
+                    }
+                    let u_buf: [128]u8 = [0; 128];
+                    const u_tag = unescapeCssIdent(ns_tag, &u_buf);
+                    left_to_right[ltr_count] = Component {
+                        kind: ComponentKind.LocalName,
+                        ident: ns_tag,
+                        ident_hash: NodeData.hashLowerAscii(u_tag),
+                        no_namespace: true,
+                    };
+                    ltr_count += 1;
+                    cur_compound_len += 1;
+                    spec.element_selectors += 1;
                 }
-                left_to_right[ltr_count] = Component { kind: ComponentKind.PseudoElement };
-                ltr_count += 1;
-                cur_compound_len += 1;
-                spec.element_selectors += 1;
                 continue;
             }
 
@@ -1647,8 +1664,14 @@ pub struct Matcher {
             return false;
         }
         return switch (comp.kind) {
-            .Universal => true,
+            .Universal => {
+                if (comp.no_namespace) {
+                    return node.namespace.len == 0;
+                }
+                return true;
+            },
             .LocalName => {
+                if (comp.no_namespace && node.namespace.len != 0) return false;
                 let u_buf: [128]u8 = [0; 128];
                 const u_tag = unescapeCssIdent(comp.ident, &u_buf);
                 const local_name = NodeData.extractLocalName(node.tag_name);
@@ -2054,7 +2077,7 @@ pub struct Matcher {
         return count;
     }
 
-    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` returning the first matching `NodeId`.
+    /// Pre-order DOM tree traversal starting at `doc.root_element` returning the first matching `NodeId`.
     static fn querySelector(doc: *const Document, selector_str: []const u8): NodeId {
         let fallback_list = SelectorList{};
         const cached_idx = g_selector_cache.acquire(selector_str);
@@ -2081,20 +2104,43 @@ pub struct Matcher {
                 return doc.getElementById(target_id);
             }
         }
-        let i: usize = 1;
-        while (i < doc.nodes.items.len) : (i += 1) {
-            if (doc.nodes.items[i].node_type == NodeType.Element) {
-                const nid: NodeId = @intCast(i);
-                if (doc.isConnectedNode(nid) && Matcher.matchesSelectorListPtr(doc, nid, list_ptr)) {
-                    return nid;
+        const root = doc.root_element;
+        if (root == NULL_NODE || @as(usize, root) >= doc.nodes.items.len) {
+            return NULL_NODE;
+        }
+        let curr = root;
+        while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, curr)];
+            if (cn.node_type == NodeType.Element) {
+                if (Matcher.matchesSelectorListPtr(doc, curr, list_ptr)) {
+                    return curr;
+                }
+            }
+            const is_template = cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, "template");
+            if (cn.first_child != NULL_NODE && !is_template) {
+                curr = cn.first_child;
+            } else {
+                while (curr != NULL_NODE && curr != root) {
+                    const n = &doc.nodes.items[@as(usize, curr)];
+                    if (n.next_sibling != NULL_NODE) {
+                        curr = n.next_sibling;
+                        break;
+                    }
+                    curr = n.parent;
+                }
+                if (curr == root) {
+                    break;
                 }
             }
         }
         return NULL_NODE;
     }
 
-    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` writing all matching `NodeId`s into `out_ids`.
+    /// Pre-order DOM tree traversal starting at `doc.root_element` writing all matching `NodeId`s into `out_ids`.
     static fn querySelectorAll(doc: *const Document, selector_str: []const u8, out_ids: []NodeId): usize {
+        if (out_ids.len == 0) {
+            return 0;
+        }
         let fallback_list = SelectorList{};
         const cached_idx = g_selector_cache.acquire(selector_str);
         defer {
@@ -2112,14 +2158,37 @@ pub struct Matcher {
         if (list_ptr.count == 0) {
             return 0;
         }
+        const root = doc.root_element;
+        if (root == NULL_NODE || @as(usize, root) >= doc.nodes.items.len) {
+            return 0;
+        }
         let count: usize = 0;
-        let i: usize = 1;
-        while (i < doc.nodes.items.len && count < out_ids.len) : (i += 1) {
-            if (doc.nodes.items[i].node_type == NodeType.Element) {
-                const nid: NodeId = @intCast(i);
-                if (doc.isConnectedNode(nid) && Matcher.matchesSelectorListPtr(doc, nid, list_ptr)) {
-                    out_ids[count] = nid;
+        let curr = root;
+        while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len && count < out_ids.len) {
+            const cn = &doc.nodes.items[@as(usize, curr)];
+            if (cn.node_type == NodeType.Element) {
+                if (Matcher.matchesSelectorListPtr(doc, curr, list_ptr)) {
+                    out_ids[count] = curr;
                     count += 1;
+                    if (count >= out_ids.len) {
+                        break;
+                    }
+                }
+            }
+            const is_template = cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, "template");
+            if (cn.first_child != NULL_NODE && !is_template) {
+                curr = cn.first_child;
+            } else {
+                while (curr != NULL_NODE && curr != root) {
+                    const n = &doc.nodes.items[@as(usize, curr)];
+                    if (n.next_sibling != NULL_NODE) {
+                        curr = n.next_sibling;
+                        break;
+                    }
+                    curr = n.parent;
+                }
+                if (curr == root) {
+                    break;
                 }
             }
         }

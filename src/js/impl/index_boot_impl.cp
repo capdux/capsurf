@@ -875,6 +875,21 @@ fn ibGetLowerTag(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8! 
 
 fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool): JSValue {
     if (!ibIsObj(src) || !ibIsObj(dst)) return JS_DupValue(ctx, dst);
+    const via_ns_v = JS_GetPropertyStr(ctx, src, "_viaNS");
+    const is_via_ns = jsToBool(ctx, via_ns_v);
+    JS_FreeValue(ctx, via_ns_v);
+    if (is_via_ns) {
+        let src_ns = JS_GetPropertyStr(ctx, src, "_namespaceURI");
+        if (jsIsUndefined(src_ns)) {
+            JS_FreeValue(ctx, src_ns);
+            src_ns = JS_GetPropertyStr(ctx, src, "namespaceURI");
+        }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, dst, "_viaNS", jsBool(true));
+            * = JS_SetPropertyStr(ctx, dst, "_namespaceURI", JS_DupValue(ctx, src_ns));
+            * = JS_DefinePropertyValueStr(ctx, dst, "namespaceURI", src_ns, IB_PROP_C_W);
+        }
+    }
     const alloc = std.heap.c_allocator;
     const tag = ibGetLowerTag(ctx, alloc, src) catch return JS_DupValue(ctx, dst);
     defer alloc.free(tag);
