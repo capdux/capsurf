@@ -808,6 +808,15 @@
    - 保留 `defer` / `errdefer` 仅用于安全业务逻辑收尾（如事务回滚、耗时统计、状态复位、锁释放等），不再用于手工内存 `free`/`deinit`。
 5. **验收门禁**：
    - 所有重构文件须通过 `/data/dev/cp/cap/bin/cpc brief --strict-raii -n 8 <files...>`（确认 `raw_alloc: 0, zig_unmanaged: 0`）。
+  - **2026-12-22 第 40 轮 3h 审计固化（`P2365–P2370` + Safe CP 全仓 RAII `272/272`：`PASS = 11,582/11,801 = 98.14%` | `FAIL = 161` | `UPSTREAM_BUG = 58` | 69 个 `100.0%` 满分目录，全仓 `--strict-raii` `272/272 PASS` `raw_alloc=0, zig_unmanaged=0`！）**：
+    - **Code-section 精确指令扫描分流**：`window_tail_globals_impl.cp` 仅对含 legacy EH（`0x06..0x09/0x18/0x19`）且不含新 EH（`0x1f/0x0a`）的模块路由至 classic `libiwasm.so`，配合未捕获异常包装为 `WebAssembly.Exception`，一击收口 `/wasm/jsapi/exception/`（目录 `#69` `6/6 = 100.0%`）。
+    - **`gdb -batch` 3 次采样秒杀性能超时**：对 `no-quirks.html` 与 `viewport-relative-lengths-scaled-viewport.html` 直接挂 `gdb -batch -ex "bt 16"` 采样，10 秒内 100% 锁定同一 `isHtmlElementJs -> localName -> tagName -> namespaceURI -> js_proxy_get` 级联热点（避免静态盲猜浪费时间）。
+    - **上游 WPT 已知 hack 快速甄别**：实证 `editing/run/{multitest,fontsize,forecolor}.html` 均在启动时硬编码 `document.execCommand("styleWithCSS", false, "true")`，严禁为凑分篡改规范默认值 `styleWithCSS: false` / `defaultParagraphSeparator: "div"`。
+    - **大规模 RAII 重构必须配全量 `fast_build.sh` + `gdb` + 正则自递归扫描**：
+      1. 分波（每波 6~10 文件）双路并行迁移 `OwnedBytes` / `ManagedVec<T>` / `ManagedStringMap<V>` / `ManagedAutoMap<K, V>`，仅 11 波即完成 162 个文件 `272/272` 清零；
+      2. 全仓扫描 `fn *Free*` / `*Destroy*` 自递归包装（本轮一次性拆除 6 处栈溢出炸弹：`wkfFreeSlice`、`axFreeBytes`、`ceFree`、`ceCFree`、`heFree`、`hfCFree`）；
+      3. RAII 可选解包双释放已由 `cp_agy` 在工单 `task-capsurf-20261221-opt-unwrap-double-free` 根治（`extract_raii_move_source` 自动置 `__<src>_moved = true`）。
+
 
 
 
