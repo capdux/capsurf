@@ -3138,7 +3138,7 @@ fn td_isZeroWidthBidiControl(cp: u32): bool {
         cp == 0xFE0E || cp == 0xFE0F;
 }
 
-fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?, preserve_trailing_sp: bool, word_spacing_px: f32): TextMeasureResult {
+fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?, preserve_trailing_sp: bool, word_spacing_px: f32, break_all: bool): TextMeasureResult {
     const fsz = if (font_size_px > 0.0) font_size_px else 16.0;
     const sp_w = @max(0.0, fsz + word_spacing_px);
     const eff_lh = if (line_h > 0.0) line_h else fsz;
@@ -3224,6 +3224,21 @@ fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_op
             }
             continue;
         }
+        if (break_all) {
+            if (fsz > min_content_w) min_content_w = fsz;
+            if (has_max_w && cur_line_w > 0.0 && cur_line_w + pending_sp_w + fsz > max_w + 0.01) {
+                if (cur_line_w > max_line_w) max_line_w = cur_line_w;
+                line_count += 1;
+                cur_line_w = fsz;
+                pending_sp_w = 0.0;
+            } else {
+                cur_line_w += pending_sp_w + fsz;
+                pending_sp_w = 0.0;
+            }
+            uncon_line_w += uncon_sp_w + fsz;
+            uncon_sp_w = 0.0;
+            continue;
+        }
         word_w += fsz;
     }
     if (word_w > 0.0) {
@@ -3270,7 +3285,24 @@ fn td_measureLeafText(
         const fsz = if (node.style.parley_style.font_size >= 0.0 && std.math.isFinite(node.style.parley_style.font_size)) node.style.parley_style.font_size else 16.0;
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const preserve_sp = (node.style.parley_style.white_space == .Pre || node.style.parley_style.white_space == .PreWrap);
-        return td_measureAhemText(text, fsz, lh, max_w_opt, preserve_sp, node.style.parley_style.word_spacing);
+        let break_all = (node.style.parley_style.word_break == .BreakAll || node.style.parley_style.overflow_wrap == .Anywhere);
+        if (!break_all && owner_dom != NULL_NODE) {
+            let wb_dom = owner_dom;
+            if (@as(usize, wb_dom) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, wb_dom)].node_type == NodeType.Text) {
+                wb_dom = ctx.doc.nodes.items[@as(usize, wb_dom)].parent;
+            }
+            let wg: u32 = 0;
+            while (wb_dom != NULL_NODE && @as(usize, wb_dom) < ctx.doc.nodes.items.len && wg < 16) : (wg += 1) {
+                if (wcv := td_getComputedValues(ctx.styles, wb_dom)) {
+                    if (wcv.text_extra.word_break == .BreakAll || wcv.text_extra.overflow_wrap == .Anywhere) {
+                        break_all = true;
+                        break;
+                    }
+                }
+                wb_dom = ctx.doc.nodes.items[@as(usize, wb_dom)].parent;
+            }
+        }
+        return td_measureAhemText(text, fsz, lh, max_w_opt, preserve_sp, node.style.parley_style.word_spacing, break_all);
     }
     let ps = node.style.parley_style;
     if (owner_dom != NULL_NODE) {

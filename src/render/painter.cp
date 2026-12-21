@@ -1690,7 +1690,7 @@ pub struct Canvas {
             }
             ti += step;
             if (codepoint == '\r' || codepoint == 0xFE0F || codepoint == 0xFE0E || isBidiFormatControl(codepoint)) continue;
-            if (codepoint == ' ' || codepoint == '\t' || codepoint == '\n') {
+            if (codepoint == ' ' || codepoint == '\t' || codepoint == '\n' || codepoint == 0x00A0 || codepoint == 0x3000) {
                 cursor_x += step_x;
                 continue;
             }
@@ -1741,7 +1741,7 @@ pub struct Canvas {
             }
             ti += step;
             if (cp == '\r' || cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) continue;
-            if (cp == ' ' || cp == '\t' || cp == '\n') {
+            if (cp == ' ' || cp == '\t' || cp == '\n' || cp == 0x00A0 || cp == 0x3000) {
                 cursor_y += step_y;
                 continue;
             }

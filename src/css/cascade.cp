@@ -3083,7 +3083,8 @@ pub const PROP_BORDER_IMAGE_REPEAT: usize = 181;
 pub const PROP_TRANSFORM_ORIGIN: usize = 182;
 pub const PROP_TEXT_EMPHASIS_STYLE: usize = 183;
 pub const PROP_TEXT_EMPHASIS_POSITION: usize = 184;
-pub const TOTAL_PROP_SLOTS: usize = 185;
+pub const PROP_WORD_BREAK: usize = 185;
+pub const TOTAL_PROP_SLOTS: usize = 186;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -6039,6 +6040,7 @@ pub struct ComputedStyle {
     parent_direction: Direction = Direction.Ltr;
     parent_text_align: CssTextAlign = CssTextAlign.Start;
     parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    parent_word_break: u8 = 0;
     parent_line_break: u8 = 0;
     parent_text_transform_case: u8 = 0;
     parent_text_transform_full_width: bool = false;
@@ -6072,6 +6074,7 @@ pub struct ComputedStyle {
     justify_self_len: u8 = 0;
 
     overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    word_break: u8 = 0; // 0=normal, 1=break-all, 2=keep-all, 3=break-word
     line_break: u8 = 0; // 0=auto, 1=loose, 2=normal, 3=strict, 4=anywhere
     text_align: CssTextAlign = CssTextAlign.Start;
     text_transform_case: u8 = 0;
@@ -6912,6 +6915,8 @@ pub struct ComputedStyle {
             _.parent_text_align = p.text_align;
             _.overflow_wrap = p.overflow_wrap;
             _.parent_overflow_wrap = p.overflow_wrap;
+            _.word_break = p.word_break;
+            _.parent_word_break = p.word_break;
             _.line_break = p.line_break;
             _.parent_line_break = p.line_break;
             _.text_transform_case = p.text_transform_case;
@@ -11995,6 +12000,29 @@ pub struct ComputedStyle {
                 if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 3;
             } else if (std.ascii.eqlIgnoreCase(tv, "anywhere")) {
                 if (_.tryClaimSlot(PROP_LINE_BREAK, weight)) _.line_break = 4;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "word-break")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "normal")) {
+                if (_.tryClaimSlot(PROP_WORD_BREAK, weight)) {
+                    _.word_break = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_WORD_BREAK, weight)) {
+                    _.word_break = _.parent_word_break;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "break-all")) {
+                if (_.tryClaimSlot(PROP_WORD_BREAK, weight)) _.word_break = 1;
+            } else if (std.ascii.eqlIgnoreCase(tv, "keep-all")) {
+                if (_.tryClaimSlot(PROP_WORD_BREAK, weight)) _.word_break = 2;
+            } else if (std.ascii.eqlIgnoreCase(tv, "break-word")) {
+                if (_.tryClaimSlot(PROP_WORD_BREAK, weight)) _.word_break = 3;
             }
             return;
         }
@@ -20041,6 +20069,7 @@ pub struct Cascade {
                                         style.has_own_tab_size_lpa = false;
                                         style.writing_mode = ps.writing_mode;
                                         style.overflow_wrap = ps.overflow_wrap;
+                                        style.word_break = ps.word_break;
                                         style.line_break = ps.line_break;
                                         style.list_style_type = ps.list_style_type;
                                         style.list_style_position = ps.list_style_position;

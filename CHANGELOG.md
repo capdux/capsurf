@@ -2133,3 +2133,7 @@
   - `Batch2288b`: reused `td_textIsVerticalSidewaysOnly` in `td_findVerticalBaselineOffset` (`mixed` ASCII alphabetic baseline) and unlocked `inline-grid` `auto` track expansion after baseline shim (`taffy_driver.cp:21300-21712`), dropping `css/css-grid/alignment/grid-baseline-justify-001.html` `12,994px -> 200px` (`-98.5%`).
   - Added `&& !has_block_el_child` guard at `taffy_driver.cp:12106`.
   - Baseline: `total=11,801 | PASS=11,482 (97.30%) | FAIL=261 | UPSTREAM_BUG=58 | REAL_ACTIONABLE=192`.
+- **P2297** (`src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`):
+  - Closed `css/css-break/overflowing-block-002-print.html` (`48,384px -> 0px PASS`, 93ms): wired full CSS `word-break` pipeline (`PROP_WORD_BREAK` + inheritance in `cascade.cp`, `ma_mapWordBreak` in `moli_adapter.cp`, and `break_all` support with ancestor lookup in `td_measureAhemText`).
+  - Closed `css/css-grid/alignment/grid-baseline-justify-001.html` (`12,994px -> 0px PASS`, 104ms): treated `U+00A0` (`&nbsp;`) and `U+3000` as blank zero-ink glyphs in `drawAhemTextClipped` & `drawAhemTextVerticalClipped` (`painter.cp:1693,1744`).
+  - Baseline: `total=11,801 | PASS=11,484 (97.31%) | UPSTREAM_BUG=58 | FAIL=259 (non-wasm=162, wasm=97)`.

@@ -340,6 +340,13 @@ fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
     return stylo.VerticalAlignKind.Baseline;
 }
 
+fn ma_mapWordBreak(wb: u8): stylo.WordBreakKind {
+    if (wb == 1) return stylo.WordBreakKind.BreakAll;
+    if (wb == 2) return stylo.WordBreakKind.KeepAll;
+    if (wb == 3) return stylo.WordBreakKind.BreakWord;
+    return stylo.WordBreakKind.Normal;
+}
+
 fn ma_hasUnsafePrefix(raw: []const u8): bool {
     const t = std.mem.trim(u8, raw, " \t\r\n");
     return t.len >= 7 && std.ascii.startsWithIgnoreCase(t, "unsafe") && (t[6] == ' ' || t[6] == '\t');
@@ -833,6 +840,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.effects.opacity = if (std.math.isFinite(cs.opacity)) cs.opacity else 1.0;
 
     // Text extra
+    cv.text_extra.word_break = ma_mapWordBreak(cs.word_break);
     cv.text_extra.unicode_bidi = ma_mapUnicodeBidi(cs.unicode_bidi);
     cv.text_extra.vertical_align = ma_mapVerticalAlign(cs.vertical_align_kind);
     cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(cs.resolvedLineHeight(), font_px, root_font_px, viewport_w, viewport_h);
