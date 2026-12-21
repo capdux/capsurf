@@ -1104,6 +1104,9 @@ pub fn computeMoliProjectedBoxesWithSticky(
         const has_inline_contain = cs.contain_size || cs.contain_inline_size
             || (cs.container_type == ContainerType.Size) || (cs.container_type == ContainerType.InlineSize);
         const has_block_contain = cs.contain_size || (cs.container_type == ContainerType.Size);
+        const ma_before_zero_w = !cs.before_width.is_auto && !cs.before_width.is_none && !cs.before_width.is_calc && cs.before_width.length.value == 0.0;
+        const ma_before_is_ib = if (bd := cs.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
+        const ma_before_is_overflow = ma_before_zero_w && (ma_before_is_ib || cs.before_direction != null);
         grid_placements[si] = MoliGridItemPlacement{
             col_start: cs.grid_col_start,
             col_end: cs.grid_col_end,
@@ -1158,9 +1161,9 @@ pub fn computeMoliProjectedBoxesWithSticky(
             min_height_is_auto: cs.min_height.is_auto || cs.weights[7] == 0,
             width_reverted_to_ua: cs.width_reverted_to_ua,
             height_reverted_to_ua: cs.height_reverted_to_ua,
-            before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
+            before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0 && !ma_before_is_overflow) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
-            has_before_content: styles[si].has_before_content,
+            has_before_content: styles[si].has_before_content && !ma_before_is_overflow,
             has_after_content: styles[si].has_after_content,
             before_display: if (bd := styles[si].before_display) ma_mapDisplay(bd) else stylo.DisplayKind.Inline,
             after_display: if (ad := styles[si].after_display) ma_mapDisplay(ad) else stylo.DisplayKind.Inline,
