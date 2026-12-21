@@ -137,6 +137,58 @@ import {
     DEFAULT_WASM_STACK_SIZE,
     DEFAULT_WASM_HEAP_SIZE,
     wasmRtStore,
+    wasmRtClassicStore,
+    wasmRtGetImportCount,
+    wasmRtGetImportType,
+    wasmRtGetExportCount,
+    wasmRtGetExportType,
+    wasmRtFuncTypeGetParamCount,
+    wasmRtFuncTypeGetParamValkind,
+    wasmRtFuncTypeGetResultCount,
+    wasmRtFuncTypeGetResultValkind,
+    wasmRtGlobalTypeGetValkind,
+    wasmRtGlobalTypeGetMutable,
+    wasmRtMemoryTypeGetShared,
+    wasmRtMemoryTypeGetInitPageCount,
+    wasmRtMemoryTypeGetMaxPageCount,
+    wasmRtTableTypeGetInitSize,
+    wasmRtTableTypeGetMaxSize,
+    wasmRtMemoryGetCurPageCount,
+    wasmRtMemoryGetMaxPageCount,
+    wasmRtMemoryGetBytesPerPage,
+    wasmRtMemoryGetShared,
+    wasmRtMemoryGetBaseAddress,
+    wasmRtMemoryEnlarge,
+    wasmRtGetExportGlobalInst,
+    wasmRtGetExportTableInst,
+    wasmRtValtypeNew,
+    wasmRtValtypeDelete,
+    wasmRtValtypeVecNewUninitialized,
+    wasmRtValtypeVecDelete,
+    wasmRtFunctypeNew,
+    wasmRtFunctypeDelete,
+    wasmRtGlobaltypeNew,
+    wasmRtGlobaltypeDelete,
+    wasmRtGlobalNew,
+    wasmRtGlobalAsExtern,
+    wasmRtGlobalCopy,
+    wasmRtGlobalDelete,
+    wasmRtMemorytypeNew,
+    wasmRtMemorytypeDelete,
+    wasmRtMemoryNew,
+    wasmRtMemoryAsExtern,
+    wasmRtTabletypeNew,
+    wasmRtTabletypeDelete,
+    wasmRtTableNew,
+    wasmRtTableAsExtern,
+    wasmRtFuncNewWithEnv,
+    wasmRtFuncAsExtern,
+    wasmRtExternNewEmpty,
+    wasmRtExternCopy,
+    wasmRtExternDelete,
+    wasmRtExternVecNewUninitialized,
+    wasmRtExternVecDelete,
+    wasmRtInstanceExports,
     wasmValI32,
     wasmValI64,
     wasmValF32,
@@ -4734,7 +4786,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
-    if (!unsafe { wasm_runtime_get_export_global_inst(inst_raw.?, name_c, &gi) }) {
+    if (!wasmRtGetExportGlobalInst(inst_raw.?, name_c, &gi, data.handle.use_classic)) {
         return wtgWasmThrowRuntimeError(ctx, "Exported Wasm global not found");
     }
     if (gi.kind == WASM_VALKIND_V128) {
@@ -4761,7 +4813,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
-    if (!unsafe { wasm_runtime_get_export_global_inst(inst_raw.?, name_c, &gi) }) {
+    if (!wasmRtGetExportGlobalInst(inst_raw.?, name_c, &gi, data.handle.use_classic)) {
         return wtgWasmThrowRuntimeError(ctx, "Exported Wasm global not found");
     }
     if (gi.kind == WASM_VALKIND_V128) {
@@ -4812,8 +4864,8 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
 
     let src_gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
     let dst_gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
-    if (!unsafe { wasm_runtime_get_export_global_inst(src_data.handle.raw.?, @ptrCast(src_name_z.ptr), &src_gi) }) return jsUndefined();
-    if (!unsafe { wasm_runtime_get_export_global_inst(dst_data.handle.raw.?, @ptrCast(dst_name_z.ptr), &dst_gi) }) return jsUndefined();
+    if (!wasmRtGetExportGlobalInst(src_data.handle.raw.?, unsafe { @ptrCast(src_name_z.ptr) }, &src_gi, src_data.handle.use_classic)) return jsUndefined();
+    if (!wasmRtGetExportGlobalInst(dst_data.handle.raw.?, unsafe { @ptrCast(dst_name_z.ptr) }, &dst_gi, dst_data.handle.use_classic)) return jsUndefined();
     if (src_gi.global_data == null || dst_gi.global_data == null) return jsUndefined();
     if (src_gi.kind != dst_gi.kind) return jsUndefined();
 
@@ -4887,7 +4939,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-    if (!unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, name_c, &ti) }) {
+    if (!wasmRtGetExportTableInst(inst_raw.?, name_c, &ti, data.handle.use_classic)) {
         return jsInt(0);
     }
     return jsFloat(@as(f64, @floatFromInt(ti.cur_size)));
@@ -4915,7 +4967,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
 
     let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-    if (!unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, name_c, &ti) }) {
+    if (!wasmRtGetExportTableInst(inst_raw.?, name_c, &ti, data.handle.use_classic)) {
         return webidlThrowRangeError(ctx, "WebAssembly.Table.get(): table not found");
     }
     if (idx >= ti.cur_size) {
@@ -5046,7 +5098,8 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     if (jsIsException(arr)) return arr;
     const mod_raw = mod_data.handle.raw;
     if (mod_raw == null) return arr;
-    const exp_count = unsafe { wasm_runtime_get_export_count(mod_raw.?) };
+    const mod_uc = mod_data.handle.use_classic;
+    const exp_count = wasmRtGetExportCount(mod_raw.?, mod_uc);
     const alloc = std.heap.c_allocator;
     const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
     defer if (bin_exports.len > 0) alloc.free(bin_exports);
@@ -5054,7 +5107,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     let out_idx: u32 = 0;
     while (ei < exp_count) : (ei += 1) {
         let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
-        unsafe { wasm_runtime_get_export_type(mod_raw.?, ei, &exp_t); }
+        wasmRtGetExportType(mod_raw.?, ei, &exp_t, mod_uc);
         const name_s: []const u8 = if (bin_exports.len == @as(usize, @intCast(exp_count)))
             bin_exports[@as(usize, @intCast(ei))].name
         else if (exp_t.name != null)
@@ -5107,11 +5160,12 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
         }
         return arr;
     }
-    const imp_count = unsafe { wasm_runtime_get_import_count(mod_raw.?) };
+    const mod_uc = mod_data.handle.use_classic;
+    const imp_count = wasmRtGetImportCount(mod_raw.?, mod_uc);
     let ii: i32 = 0;
     while (ii < imp_count) : (ii += 1) {
         let imp_t = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
-        unsafe { wasm_runtime_get_import_type(mod_raw.?, ii, &imp_t); }
+        wasmRtGetImportType(mod_raw.?, ii, &imp_t, mod_uc);
         const mod_s: []const u8 = if (imp_t.module_name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) } else "";
         const name_s: []const u8 = if (imp_t.name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.name))) } else "";
         if (mod_data.builtin_js_string && std.mem.eql(u8, mod_s, "wasm:js-string")) continue;
@@ -5187,9 +5241,9 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     fn wasm_global_set(g: *WasmGlobalT, v: *const WasmValT);
 }
 
-fn wtgWasmMemCurPages(wm: *WASMMemoryInstance): u32 {
-    const raw_pages = unsafe { wasm_memory_get_cur_page_count(wm) };
-    const raw_bpp = unsafe { wasm_memory_get_bytes_per_page(wm) };
+fn wtgWasmMemCurPages(wm: *WASMMemoryInstance, use_classic: bool): u32 {
+    const raw_pages = wasmRtMemoryGetCurPageCount(wm, use_classic);
+    const raw_bpp = wasmRtMemoryGetBytesPerPage(wm, use_classic);
     const bpp: u64 = if (raw_bpp > 0) raw_bpp else @as(u64, WASM_PAGE_SIZE);
     const scaled: u64 = (raw_pages * bpp) / @as(u64, WASM_PAGE_SIZE);
     return @as(u32, @intCast(scaled));
@@ -6015,7 +6069,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
     const alloc = std.heap.c_allocator;
 
     const mod_raw = mod_data.handle.raw;
-    const imp_count: i32 = if (mod_raw != null) unsafe { wasm_runtime_get_import_count(mod_raw.?) } else 0;
+    const mod_uc = mod_data.handle.use_classic;
+    const imp_count: i32 = if (mod_raw != null) wasmRtGetImportCount(mod_raw.?, mod_uc) else 0;
     const import_obj = wtgGetArg(argc, argv, 1);
     if (!jsIsUndefined(import_obj) && !wtgIsObj(import_obj)) {
         return webidlThrowTypeError(ctx, "WebAssembly.Instance: importObject must be an object");
@@ -6044,7 +6099,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         imp_tables.deinit(alloc);
         for (pmg of pending_mut_globals.items) {
             if (wgc := pmg.wg_copy) {
-                unsafe { wasm_global_delete(wgc); }
+                if (mod_uc) {
+                    wasmRtGlobalDelete(wgc, true);
+                } else {
+                    unsafe { wasm_global_delete(wgc); }
+                }
             }
         }
         pending_mut_globals.deinit(alloc);
@@ -6053,14 +6112,15 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         }
         pending_ref_globals.deinit(alloc);
     }
-    let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
+    let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
     let active_mod_handle = mod_data.handle;
     let active_mod_raw = mod_raw;
     let active_imp_count = imp_count;
+    let active_uc = mod_uc;
 
     // If the module has any imported function using v128, rewrite its pristine original bytecode
     // to scalarize v128 imports (note: mod_data.handle.bytecode is mutated in-place by WAMR load).
-    if (imp_count > 0 && mod_raw != null && mod_data.handle.orig_bytecode.len > 0) {
+    if (!mod_uc && imp_count > 0 && mod_raw != null && mod_data.handle.orig_bytecode.len > 0) {
         const rw_opt = wasmRewriteV128ImportModule(alloc, mod_data.handle.orig_bytecode);
         if (rw_bytes := rw_opt) {
             let rw_err: [128]u8 = @splat(0);
@@ -6069,20 +6129,21 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             if (rewritten_mod.isValid()) {
                 active_mod_handle = rewritten_mod;
                 active_mod_raw = rewritten_mod.raw;
-                active_imp_count = unsafe { wasm_runtime_get_import_count(active_mod_raw.?) };
+                active_uc = rewritten_mod.use_classic;
+                active_imp_count = wasmRtGetImportCount(active_mod_raw.?, active_uc);
             }
         }
     }
 
     if (active_imp_count > 0) {
-        const store_opt = wasmRtStore();
+        const store_opt = if (active_uc) wasmRtClassicStore() else wasmRtStore();
         if (store_opt == null) {
             if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
             return wtgWasmThrowLinkError(ctx, "WAMR store not initialized");
         }
         const store = store_opt.?;
         let imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-        unsafe { wasm_extern_vec_new_uninitialized(&imports, @as(usize, @intCast(active_imp_count))); }
+        wasmRtExternVecNewUninitialized(&imports, @as(usize, @intCast(active_imp_count)), active_uc);
         let imp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(imports.data.?)) };
         let ii_z: i32 = 0;
         while (ii_z < active_imp_count) : (ii_z += 1) {
@@ -6102,7 +6163,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             const wamr_idx: i32 = if (use_bin_order) @as(i32, @intCast(bin_imports[@as(usize, @intCast(ii))].wamr_index)) else ii;
             const slot_idx: usize = @as(usize, @intCast(wamr_idx));
             let imp_t = WasmImportT{ module_name: null, name: null, kind: 0, linked: false, type_ptr: null };
-            unsafe { wasm_runtime_get_import_type(active_mod_raw.?, wamr_idx, &imp_t); }
+            wasmRtGetImportType(active_mod_raw.?, wamr_idx, &imp_t, active_uc);
             if (imp_t.kind == WASM_KIND_FUNC && imp_t.type_ptr != null) {
                 // Handle synthetic __cap_v128.get_hi and __cap_mv.get_* helper imports injected by rewriter
                 if (rewritten_mod.isValid() && imp_t.module_name != null && imp_t.name != null) {
@@ -6111,18 +6172,18 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     if (std.mem.eql(u8, mn_s, "__cap_v128") && std.mem.eql(u8, fn_s, "get_hi")) {
                         let hp_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
                         let hr_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-                        unsafe { wasm_valtype_vec_new_uninitialized(&hp_vec, 0); }
-                        unsafe { wasm_valtype_vec_new_uninitialized(&hr_vec, 1); }
+                        wasmRtValtypeVecNewUninitialized(&hp_vec, 0, active_uc);
+                        wasmRtValtypeVecNewUninitialized(&hr_vec, 1, active_uc);
                         hp_vec.num_elems = 0;
                         let hrv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(hr_vec.data.?)) };
-                        unsafe { hrv_data[0] = wasm_valtype_new(WASM_VALKIND_I64); }
+                        unsafe { hrv_data[0] = wasmRtValtypeNew(WASM_VALKIND_I64, active_uc); }
                         hr_vec.num_elems = 1;
-                        const h_ft = unsafe { wasm_functype_new(&hp_vec, &hr_vec) };
+                        const h_ft = wasmRtFunctypeNew(&hp_vec, &hr_vec, active_uc);
                         if (h_ft != null) {
-                            const h_wf = unsafe { wasm_func_new_with_env(store, h_ft.?, @ptrCast(@constCast(&wtgWasmV128GetHiTrampoline)), null, null) };
-                            unsafe { wasm_functype_delete(h_ft.?); }
+                            const h_wf = wasmRtFuncNewWithEnv(store, h_ft.?, unsafe { @ptrCast(@constCast(&wtgWasmV128GetHiTrampoline)) }, null, null, active_uc);
+                            wasmRtFunctypeDelete(h_ft.?, active_uc);
                             if (wf := h_wf) {
-                                unsafe { imp_data[slot_idx] = wasm_func_as_extern(wf); }
+                                unsafe { imp_data[slot_idx] = wasmRtFuncAsExtern(wf, active_uc); }
                                 imp_added += 1;
                                 continue;
                             }
@@ -6138,18 +6199,18 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             else WASM_VALKIND_F64;
                         let hp_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
                         let hr_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-                        unsafe { wasm_valtype_vec_new_uninitialized(&hp_vec, 0); }
-                        unsafe { wasm_valtype_vec_new_uninitialized(&hr_vec, 1); }
+                        wasmRtValtypeVecNewUninitialized(&hp_vec, 0, active_uc);
+                        wasmRtValtypeVecNewUninitialized(&hr_vec, 1, active_uc);
                         hp_vec.num_elems = 0;
                         let hrv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(hr_vec.data.?)) };
-                        unsafe { hrv_data[0] = wasm_valtype_new(mv_vk); }
+                        unsafe { hrv_data[0] = wasmRtValtypeNew(mv_vk, active_uc); }
                         hr_vec.num_elems = 1;
-                        const h_ft = unsafe { wasm_functype_new(&hp_vec, &hr_vec) };
+                        const h_ft = wasmRtFunctypeNew(&hp_vec, &hr_vec, active_uc);
                         if (h_ft != null) {
-                            const h_wf = unsafe { wasm_func_new_with_env(store, h_ft.?, @ptrCast(@constCast(&wtgWasmMvGetNextTrampoline)), null, null) };
-                            unsafe { wasm_functype_delete(h_ft.?); }
+                            const h_wf = wasmRtFuncNewWithEnv(store, h_ft.?, unsafe { @ptrCast(@constCast(&wtgWasmMvGetNextTrampoline)) }, null, null, active_uc);
+                            wasmRtFunctypeDelete(h_ft.?, active_uc);
                             if (wf := h_wf) {
-                                unsafe { imp_data[slot_idx] = wasm_func_as_extern(wf); }
+                                unsafe { imp_data[slot_idx] = wasmRtFuncAsExtern(wf, active_uc); }
                                 imp_added += 1;
                                 continue;
                             }
@@ -6162,7 +6223,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 if (mod_data.builtin_js_string && imp_t.module_name != null) {
                     const mn_js_str = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) };
                     if (std.mem.eql(u8, mn_js_str, "wasm:js-string")) {
-                        const empty_f = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_FUNC) };
+                        const empty_f = wasmRtExternNewEmpty(store, WASM_EXTERN_FUNC, active_uc);
                         if (empty_f != null) {
                             unsafe { imp_data[slot_idx] = empty_f; }
                             imp_added += 1;
@@ -6200,8 +6261,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
 
                 const ft_raw = unsafe { @as(*WASMFuncType, @ptrCast(imp_t.type_ptr.?)) };
-                const p_count = unsafe { wasm_func_type_get_param_count(ft_raw) };
-                const r_count = unsafe { wasm_func_type_get_result_count(ft_raw) };
+                const p_count = wasmRtFuncTypeGetParamCount(ft_raw, active_uc);
+                const r_count = wasmRtFuncTypeGetResultCount(ft_raw, active_uc);
 
                 let p_kinds = alloc.alloc(u8, p_count) catch {
                     JS_FreeValue(ctx, imp_val);
@@ -6219,15 +6280,15 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
 
                 let params_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
                 let results_vec = WasmValtypeVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-                unsafe { wasm_valtype_vec_new_uninitialized(&params_vec, p_count); }
-                unsafe { wasm_valtype_vec_new_uninitialized(&results_vec, r_count); }
+                wasmRtValtypeVecNewUninitialized(&params_vec, p_count, active_uc);
+                wasmRtValtypeVecNewUninitialized(&results_vec, r_count, active_uc);
 
                 let has_unsupported_vt: bool = false;
                 let pi: u32 = 0;
                 while (pi < p_count) : (pi += 1) {
-                    const vk = unsafe { wasm_func_type_get_param_valkind(ft_raw, pi) };
+                    const vk = wasmRtFuncTypeGetParamValkind(ft_raw, pi, active_uc);
                     p_kinds[pi] = vk;
-                    const vt_opt = unsafe { wasm_valtype_new(vk) };
+                    const vt_opt = wasmRtValtypeNew(vk, active_uc);
                     let pv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(params_vec.data.?)) };
                     unsafe { pv_data[pi] = vt_opt; }
                     if (vt_opt == null) {
@@ -6237,9 +6298,9 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 params_vec.num_elems = p_count;
                 let ri: u32 = 0;
                 while (ri < r_count) : (ri += 1) {
-                    const vk = unsafe { wasm_func_type_get_result_valkind(ft_raw, ri) };
+                    const vk = wasmRtFuncTypeGetResultValkind(ft_raw, ri, active_uc);
                     r_kinds[ri] = vk;
-                    const vt_opt = unsafe { wasm_valtype_new(vk) };
+                    const vt_opt = wasmRtValtypeNew(vk, active_uc);
                     let rv_data = unsafe { @as([*](*WasmValtypeT)?!, @ptrCast(results_vec.data.?)) };
                     unsafe { rv_data[ri] = vt_opt; }
                     if (vt_opt == null) {
@@ -6253,12 +6314,12 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 // so modules that import unused GC-ref harness helpers (e.g. spectest.hostref/eq_ref)
                 // still link and instantiate cleanly.
                 if (has_unsupported_vt) {
-                    unsafe { wasm_valtype_vec_delete(&params_vec); }
-                    unsafe { wasm_valtype_vec_delete(&results_vec); }
+                    wasmRtValtypeVecDelete(&params_vec, active_uc);
+                    wasmRtValtypeVecDelete(&results_vec, active_uc);
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
                     JS_FreeValue(ctx, imp_val);
-                    const empty_f = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_FUNC) };
+                    const empty_f = wasmRtExternNewEmpty(store, WASM_EXTERN_FUNC, active_uc);
                     if (empty_f != null) {
                         unsafe { imp_data[slot_idx] = empty_f; }
                         imp_added += 1;
@@ -6271,7 +6332,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
 
                 // wasm_functype_new takes ownership of params_vec and results_vec; do NOT delete them here
-                const c_ft_opt = unsafe { wasm_functype_new(&params_vec, &results_vec) };
+                const c_ft_opt = wasmRtFunctypeNew(&params_vec, &results_vec, active_uc);
                 if (c_ft_opt == null) {
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
@@ -6323,7 +6384,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         if (sig_mismatch) {
                             JS_FreeValue(ctx, maybe_inst);
                             JS_FreeValue(ctx, maybe_name);
-                            unsafe { wasm_functype_delete(c_ft_opt.?); }
+                            wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                             alloc.free(p_kinds);
                             alloc.free(r_kinds);
                             JS_FreeValue(ctx, imp_val);
@@ -6388,7 +6449,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
 
                 let env = alloc.create(WasmImportFuncEnv) catch {
-                    unsafe { wasm_functype_delete(c_ft_opt.?); }
+                    wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                     alloc.free(p_kinds);
                     alloc.free(r_kinds);
                     if (orig_p_kinds.len > 0) alloc.free(orig_p_kinds);
@@ -6412,18 +6473,18 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     has_v128: imp_has_v128,
                 };
                 env_list.append(alloc, env) catch {
-                    unsafe { wasm_functype_delete(c_ft_opt.?); }
+                    wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                     wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
                     wtgWasmCopyErr(err_buf[0..256], "Out of memory recording import func env");
                     link_err = true;
                     break;
                 };
 
-                const wf_opt = unsafe { wasm_func_new_with_env(store, c_ft_opt.?, @ptrCast(@constCast(&wtgWasmImportTrampoline)), env, null) };
-                unsafe { wasm_functype_delete(c_ft_opt.?); }
+                const wf_opt = wasmRtFuncNewWithEnv(store, c_ft_opt.?, unsafe { @ptrCast(@constCast(&wtgWasmImportTrampoline)) }, env, null, active_uc);
+                wasmRtFunctypeDelete(c_ft_opt.?, active_uc);
                 if (wf := wf_opt) {
                     imp_funcs.append(alloc, JS_DupValue(ctx, env.js_fn)) catch {};
-                    unsafe { imp_data[slot_idx] = wasm_func_as_extern(wf); }
+                    unsafe { imp_data[slot_idx] = wasmRtFuncAsExtern(wf, active_uc); }
                     imp_added += 1;
                 } else {
                     wtgWasmCopyErr(err_buf[0..256], "wasm_func_new_with_env failed for imported function");
@@ -6444,7 +6505,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             JS_FreeValue(ctx, str_js);
                         };
                         imp_globals.append(alloc, jsUndefined()) catch {};
-                        const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
+                        const empty_g = wasmRtExternNewEmpty(store, WASM_EXTERN_GLOBAL, active_uc);
                         if (empty_g != null) {
                             unsafe { imp_data[slot_idx] = empty_g; }
                             imp_added += 1;
@@ -6482,8 +6543,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
 
                 const gt_raw = unsafe { @as(*WASMGlobalType, @ptrCast(imp_t.type_ptr.?)) };
-                const vk = unsafe { wasm_global_type_get_valkind(gt_raw) };
-                const is_mut = unsafe { wasm_global_type_get_mutable(gt_raw) };
+                const vk = wasmRtGlobalTypeGetValkind(gt_raw, active_uc);
+                const is_mut = wasmRtGlobalTypeGetMutable(gt_raw, active_uc);
 
                 // Validate WebAssembly.Global kind & mutability when provided
                 let is_wasm_global_obj: bool = false;
@@ -6569,7 +6630,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         break;
                     }
                     let wv = wv_opt.?;
-                    const vt_opt = unsafe { wasm_valtype_new(vk) };
+                    const vt_opt = wasmRtValtypeNew(vk, active_uc);
                     if (vt_opt == null) {
                         JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Unsupported valtype for imported global");
@@ -6577,16 +6638,16 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         break;
                     }
                     const mut_u8: u8 = if (is_mut) 1 else 0;
-                    const c_gt_opt = unsafe { wasm_globaltype_new(vt_opt.?, mut_u8) };
+                    const c_gt_opt = wasmRtGlobaltypeNew(vt_opt.?, mut_u8, active_uc);
                     if (c_gt_opt == null) {
                         JS_FreeValue(ctx, imp_val);
-                        unsafe { wasm_valtype_delete(vt_opt.?); }
+                        wasmRtValtypeDelete(vt_opt.?, active_uc);
                         wtgWasmCopyErr(err_buf[0..256], "Failed to allocate wasm_globaltype_t");
                         link_err = true;
                         break;
                     }
-                    const wg_opt = unsafe { wasm_global_new(store, c_gt_opt.?, &wv) };
-                    unsafe { wasm_globaltype_delete(c_gt_opt.?); }
+                    const wg_opt = wasmRtGlobalNew(store, c_gt_opt.?, &wv, active_uc);
+                    wasmRtGlobaltypeDelete(c_gt_opt.?, active_uc);
                     if (wg := wg_opt) {
                         if (is_mut && g_opaque != null) {
                             pending_mut_globals.append(alloc, WasmPendingMutGlobal{
@@ -6597,7 +6658,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         }
                         imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                         JS_FreeValue(ctx, imp_val);
-                        unsafe { imp_data[slot_idx] = wasm_global_as_extern(wg); }
+                        unsafe { imp_data[slot_idx] = wasmRtGlobalAsExtern(wg, active_uc); }
                         imp_added += 1;
                     } else {
                         JS_FreeValue(ctx, imp_val);
@@ -6625,7 +6686,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                     imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                     JS_FreeValue(ctx, imp_val);
-                    const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
+                    const empty_g = wasmRtExternNewEmpty(store, WASM_EXTERN_GLOBAL, active_uc);
                     if (empty_g != null) {
                         unsafe { imp_data[slot_idx] = empty_g; }
                         imp_added += 1;
@@ -6662,7 +6723,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     break;
                 }
                 const md = unsafe { @as(*WasmMemoryData, @ptrCast(mem_opaque.?)) };
-                const cur_pages: u32 = if (wm := md.wamr_mem) wtgWasmMemCurPages(wm) else md.pages;
+                const cur_pages: u32 = if (wm := md.wamr_mem) wtgWasmMemCurPages(wm, md.use_classic) else md.pages;
                 if (use_bin_order) {
                     const bi_mem = bin_imports[@as(usize, @intCast(ii))];
                     if (cur_pages < bi_mem.min || md.shared != bi_mem.shared) {
@@ -6679,9 +6740,9 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                 } else if (imp_t.type_ptr != null) {
                     const mt_raw = unsafe { @as(*WASMMemory, @ptrCast(imp_t.type_ptr.?)) };
-                    const req_min = unsafe { wasm_memory_type_get_init_page_count(mt_raw) };
-                    const req_max = unsafe { wasm_memory_type_get_max_page_count(mt_raw) };
-                    const req_shared = unsafe { wasm_memory_type_get_shared(mt_raw) };
+                    const req_min = wasmRtMemoryTypeGetInitPageCount(mt_raw, active_uc);
+                    const req_max = wasmRtMemoryTypeGetMaxPageCount(mt_raw, active_uc);
+                    const req_shared = wasmRtMemoryTypeGetShared(mt_raw, active_uc);
                     if (cur_pages < req_min || md.shared != req_shared) {
                         JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Incompatible imported memory limits or sharedness");
@@ -6702,25 +6763,27 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 };
                 imp_mems.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
-                if (b_ext := md_backing_ext) {
-                    const c_ext_opt = unsafe { wasm_extern_copy(b_ext) };
-                    if (c_ext := c_ext_opt) {
-                        unsafe { imp_data[slot_idx] = c_ext; }
-                        imp_added += 1;
-                        continue;
+                if (!active_uc && !md.use_classic) {
+                    if (b_ext := md_backing_ext) {
+                        const c_ext_opt = wasmRtExternCopy(b_ext, false);
+                        if (c_ext := c_ext_opt) {
+                            unsafe { imp_data[slot_idx] = c_ext; }
+                            imp_added += 1;
+                            continue;
+                        }
                     }
                 }
-                const c_mt_opt = unsafe { wasm_memorytype_new(&m_limits) };
+                const c_mt_opt = wasmRtMemorytypeNew(&m_limits, active_uc);
                 if (c_mt_opt != null) {
-                    const wm_opt = unsafe { wasm_memory_new(store, c_mt_opt.?) };
-                    unsafe { wasm_memorytype_delete(c_mt_opt.?); }
+                    const wm_opt = wasmRtMemoryNew(store, c_mt_opt.?, active_uc);
+                    wasmRtMemorytypeDelete(c_mt_opt.?, active_uc);
                     if (wm := wm_opt) {
-                        unsafe { imp_data[slot_idx] = wasm_memory_as_extern(wm); }
+                        unsafe { imp_data[slot_idx] = wasmRtMemoryAsExtern(wm, active_uc); }
                         imp_added += 1;
                         continue;
                     }
                 }
-                const empty_m = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_MEMORY) };
+                const empty_m = wasmRtExternNewEmpty(store, WASM_EXTERN_MEMORY, active_uc);
                 if (empty_m != null) {
                     unsafe { imp_data[slot_idx] = empty_m; }
                     imp_added += 1;
@@ -6808,8 +6871,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     }
                 } else if (imp_t.type_ptr != null) {
                     const tt_raw = unsafe { @as(*WASMTableType, @ptrCast(imp_t.type_ptr.?)) };
-                    const req_min = unsafe { wasm_table_type_get_init_size(tt_raw) };
-                    const req_max = unsafe { wasm_table_type_get_max_size(tt_raw) };
+                    const req_min = wasmRtTableTypeGetInitSize(tt_raw, active_uc);
+                    const req_max = wasmRtTableTypeGetMaxSize(tt_raw, active_uc);
                     if (tbl_len < @as(usize, req_min)) {
                         JS_FreeValue(ctx, imp_val);
                         wtgWasmCopyErr(err_buf[0..256], "Imported table is smaller than required minimum");
@@ -6829,30 +6892,32 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 };
                 imp_tables.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
-                if (tb_ext := tbl_backing_ext) {
-                    const c_ext_opt = unsafe { wasm_extern_copy(tb_ext) };
-                    if (c_ext := c_ext_opt) {
-                        unsafe { imp_data[slot_idx] = c_ext; }
-                        imp_added += 1;
-                        continue;
+                if (!active_uc) {
+                    if (tb_ext := tbl_backing_ext) {
+                        const c_ext_opt = wasmRtExternCopy(tb_ext, false);
+                        if (c_ext := c_ext_opt) {
+                            unsafe { imp_data[slot_idx] = c_ext; }
+                            imp_added += 1;
+                            continue;
+                        }
                     }
                 }
-                const t_vt_opt = unsafe { wasm_valtype_new(WASM_VALKIND_FUNCREF) };
+                const t_vt_opt = wasmRtValtypeNew(WASM_VALKIND_FUNCREF, active_uc);
                 if (t_vt_opt != null) {
-                    const c_tt_opt = unsafe { wasm_tabletype_new(t_vt_opt.?, &t_limits) };
+                    const c_tt_opt = wasmRtTabletypeNew(t_vt_opt.?, &t_limits, active_uc);
                     if (c_tt_opt != null) {
-                        const wt_opt = unsafe { wasm_table_new(store, c_tt_opt.?, null) };
-                        unsafe { wasm_tabletype_delete(c_tt_opt.?); }
+                        const wt_opt = wasmRtTableNew(store, c_tt_opt.?, null, active_uc);
+                        wasmRtTabletypeDelete(c_tt_opt.?, active_uc);
                         if (wt := wt_opt) {
-                            unsafe { imp_data[slot_idx] = wasm_table_as_extern(wt); }
+                            unsafe { imp_data[slot_idx] = wasmRtTableAsExtern(wt, active_uc); }
                             imp_added += 1;
                             continue;
                         }
                     } else {
-                        unsafe { wasm_valtype_delete(t_vt_opt.?); }
+                        wasmRtValtypeDelete(t_vt_opt.?, active_uc);
                     }
                 }
-                const empty_t = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_TABLE) };
+                const empty_t = wasmRtExternNewEmpty(store, WASM_EXTERN_TABLE, active_uc);
                 if (empty_t != null) {
                     unsafe { imp_data[slot_idx] = empty_t; }
                     imp_added += 1;
@@ -6865,7 +6930,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
             inst_handle = wasmInstantiateModuleWithImports(active_mod_handle, &imports, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE, err_buf[0..256]);
             if (inst_handle.isValid()) {
                 for (*pmg of pending_mut_globals.items) {
-                    pmg.wg_copy = unsafe { wasm_global_copy(pmg.wg) };
+                    if (active_uc) {
+                        pmg.wg_copy = wasmRtGlobalCopy(pmg.wg, true);
+                    } else {
+                        pmg.wg_copy = unsafe { wasm_global_copy(pmg.wg) };
+                    }
                 }
                 if (inst_raw_ok := inst_handle.raw) {
                     for (prg of pending_ref_globals.items) {
@@ -6873,7 +6942,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         const ig_s = std.fmt.bufPrint(ig_buf[0..31], "__cap_ig_{d}", .{ prg.orig_gidx }) catch continue;
                         ig_buf[ig_s.len] = 0;
                         let ig_inst = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
-                        if (unsafe { wasm_runtime_get_export_global_inst(inst_raw_ok, @ptrCast(&ig_buf), &ig_inst) }) {
+                        if (wasmRtGetExportGlobalInst(inst_raw_ok, unsafe { @ptrCast(&ig_buf) }, &ig_inst, inst_handle.use_classic)) {
                             const wval_opt = wtgJsToWasmVal(ctx, inst_handle.exec_env, prg.vk, prg.val);
                             if (wv_init := wval_opt) {
                                 * = wasmInitGlobalValue(ig_inst, wv_init);
@@ -6885,7 +6954,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
             }
         }
-        unsafe { wasm_extern_vec_delete(&imports); }
+        wasmRtExternVecDelete(&imports, active_uc);
         if (js_exc_pending || type_err || link_err || !inst_handle.isValid()) {
             for (env of env_list.items) {
                 wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
@@ -6976,7 +7045,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 wg: wgc,
                 inst_val: JS_DupValue(ctx, inst_obj),
             }) catch {
-                unsafe { wasm_global_delete(wgc); }
+                if (active_uc) {
+                    wasmRtGlobalDelete(wgc, true);
+                } else {
+                    unsafe { wasm_global_delete(wgc); }
+                }
             };
             pmg.wg_copy = null;
         }
@@ -6991,14 +7064,15 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
 
     const exports = unsafe { JS_NewObjectProto(ctx, jsNull()) };
     const inst_raw = inst_data.handle.raw;
+    const inst_uc = inst_data.handle.use_classic;
     if (mod_raw != null && inst_raw != null) {
-        const exp_count = unsafe { wasm_runtime_get_export_count(mod_raw.?) };
+        const exp_count = wasmRtGetExportCount(mod_raw.?, mod_uc);
         const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
         defer if (bin_exports.len > 0) alloc.free(bin_exports);
         let ei: i32 = 0;
         while (ei < exp_count) : (ei += 1) {
             let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
-            unsafe { wasm_runtime_get_export_type(mod_raw.?, ei, &exp_t); }
+            wasmRtGetExportType(mod_raw.?, ei, &exp_t, mod_uc);
             if (exp_t.name == null) continue;
             const exp_name = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(exp_t.name))) };
             const real_exp_name: []const u8 = if (bin_exports.len == @as(usize, @intCast(exp_count)))
@@ -7022,8 +7096,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 if (reused_fn) continue;
                 const ft = unsafe { @as(*WASMFuncType, @ptrCast(exp_t.type_ptr.?)) };
-                const p_count = unsafe { wasm_func_type_get_param_count(ft) };
-                const r_count = unsafe { wasm_func_type_get_result_count(ft) };
+                const p_count = wasmRtFuncTypeGetParamCount(ft, mod_uc);
+                const r_count = wasmRtFuncTypeGetResultCount(ft, mod_uc);
                 let p_buf = alloc.alloc(u8, p_count) catch continue;
                 defer alloc.free(p_buf);
                 let r_buf = alloc.alloc(u8, r_count) catch continue;
@@ -7031,13 +7105,13 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 let has_unknown_vk: bool = false;
                 let pi: u32 = 0;
                 while (pi < p_count) : (pi += 1) {
-                    const pvk = unsafe { wasm_func_type_get_param_valkind(ft, pi) };
+                    const pvk = wasmRtFuncTypeGetParamValkind(ft, pi, mod_uc);
                     if (pvk == 255) has_unknown_vk = true;
                     p_buf[pi] = wtgWasmValKindToAscii(pvk);
                 }
                 let ri: u32 = 0;
                 while (ri < r_count) : (ri += 1) {
-                    const rvk = unsafe { wasm_func_type_get_result_valkind(ft, ri) };
+                    const rvk = wasmRtFuncTypeGetResultValkind(ft, ri, mod_uc);
                     if (rvk == 255) has_unknown_vk = true;
                     r_buf[ri] = wtgWasmValKindToAscii(rvk);
                 }
@@ -7159,7 +7233,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                 if (wm := unsafe { inst_data.handle.lookupMemory(@as([*:0]const u8, @ptrCast(exp_t.name))) }) {
                                     let md = unsafe { @as(*WasmMemoryData, @ptrCast(mem_op)) };
                                     md.wamr_mem = wm;
-                                    md.pages = wtgWasmMemCurPages(wm);
+                                    md.use_classic = inst_uc;
+                                    md.pages = wtgWasmMemCurPages(wm, inst_uc);
                                 }
                             }
                             * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, reused_mem_val), JS_PROP_ENUMERABLE);
@@ -7170,7 +7245,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 if (reused_mem) continue;
                 const wm_opt = unsafe { inst_data.handle.lookupMemory(@as([*:0]const u8, @ptrCast(exp_t.name))) };
                 if (wm := wm_opt) {
-                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm);
+                    const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm, inst_uc);
                     if (!jsIsException(mem_obj)) {
                         * = JS_DefinePropertyValue(ctx, exports, exp_atom, mem_obj, JS_PROP_ENUMERABLE);
                     } else {
@@ -7205,7 +7280,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 const valof_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmGlobalGetValue, "valueOf", 0, 0, 2, @ptrCast(&gdata[0])) };
                 unsafe { * = JS_DefinePropertyValueStr(ctx, g_obj, "valueOf", valof_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                 let egi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
-                if (unsafe { wasm_runtime_get_export_global_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &egi) }) {
+                if (wasmRtGetExportGlobalInst(inst_raw.?, unsafe { @as([*:0]const u8, @ptrCast(exp_t.name)) }, &egi, inst_uc)) {
                     unsafe {
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_kind", jsInt(@as(i32, egi.kind)), 0);
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_mut", jsBool(egi.is_mutable), 0);
@@ -7221,7 +7296,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         if (@as(usize, tidx) < imp_tables.items.len) {
                             const reused_tbl_val = imp_tables.items[tidx];
                             let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-                            if (unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) }) {
+                            if (wasmRtGetExportTableInst(inst_raw.?, unsafe { @as([*:0]const u8, @ptrCast(exp_t.name)) }, &eti, inst_uc)) {
                                 unsafe {
                                     * = JS_DefinePropertyValueStr(ctx, reused_tbl_val, "__cap_wasm_live_inst", JS_DupValue(ctx, inst_obj), 0);
                                     * = JS_DefinePropertyValueStr(ctx, reused_tbl_val, "__cap_wasm_live_name", JS_DupValue(ctx, name_js), 0);
@@ -7241,19 +7316,19 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 JS_FreeValue(ctx, t_proto);
                 let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-                const has_eti = unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) };
+                const has_eti = wasmRtGetExportTableInst(inst_raw.?, unsafe { @as([*:0]const u8, @ptrCast(exp_t.name)) }, &eti, inst_uc);
                 let exported_ext: (*WasmExternT)? = null;
                 if (c_inst := inst_data.handle.c_inst) {
                     let c_exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-                    unsafe { wasm_instance_exports(c_inst, &c_exports); }
+                    wasmRtInstanceExports(c_inst, &c_exports, inst_uc);
                     const eidx_u: usize = @as(usize, @intCast(ei));
                     if (eidx_u < c_exports.num_elems && c_exports.data != null) {
                         const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(c_exports.data.?)) };
                         if (src_ext := unsafe { exp_data[eidx_u] }) {
-                            exported_ext = unsafe { wasm_extern_copy(src_ext) };
+                            exported_ext = wasmRtExternCopy(src_ext, inst_uc);
                         }
                     }
-                    unsafe { wasm_extern_vec_delete(&c_exports); }
+                    wasmRtExternVecDelete(&c_exports, inst_uc);
                 }
                 const td_opt: (*WasmTableObjData)? = alloc.create(WasmTableObjData) catch null;
                 if (td := td_opt) {
@@ -7272,7 +7347,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     };
                     * = JS_SetOpaque(t_obj, td);
                 } else if (e := exported_ext) {
-                    unsafe { wasm_extern_delete(e); }
+                    wasmRtExternDelete(e, inst_uc);
                 }
                 let tdata: [2]JSValue = [ inst_obj, name_js ];
                 const len_getter = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableGetLength, "get length", 0, 0, 2, @ptrCast(&tdata[0])) };
@@ -7882,6 +7957,7 @@ struct WasmTableObjData {
     backing_inst: (*WasmInstanceT)?;
     backing_mod: (*WASMModuleCommon)?;
     backing_ext: (*WasmExternT)?;
+    use_classic: bool = false;
 }
 
 struct WasmGlobalBinding {
@@ -8184,7 +8260,7 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
                     alloc.free(ns);
                     if (nz.len > 0) {
                         let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-                        if (unsafe { wasm_runtime_get_export_table_inst(ir, @as([*:0]const u8, @ptrCast(nz.ptr)), &ti) }) {
+                        if (wasmRtGetExportTableInst(ir, unsafe { @as([*:0]const u8, @ptrCast(nz.ptr)) }, &ti, idata.handle.use_classic)) {
                             if (@as(u64, ti.cur_size) > best_len) best_len = @as(u64, ti.cur_size);
                         }
                         alloc.free(nz);
@@ -9122,11 +9198,9 @@ pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     JS_SetConstructor(ctx, abs_mod_src_ctor, abs_mod_src_proto);
 
     const mod_proto = JS_NewObject(ctx);
-    * = JS_SetPrototype(ctx, mod_proto, abs_mod_src_proto);
     webidlDefineToStringTag(ctx, mod_proto, "WebAssembly.Module");
     JS_SetClassProto(ctx, g_wasm_mod_class_id, JS_DupValue(ctx, mod_proto));
     const mod_ctor = JS_NewCFunction2(ctx, wtgWasmModuleCtor, "Module", 1, JS_CFUNC_constructor, 0);
-    * = JS_SetPrototype(ctx, mod_ctor, abs_mod_src_ctor);
     JS_SetConstructor(ctx, mod_ctor, mod_proto);
     webidlDefineMethod(ctx, mod_ctor, "exports", wtgWasmModuleExports, 1);
     webidlDefineMethod(ctx, mod_ctor, "imports", wtgWasmModuleImports, 1);
@@ -15428,6 +15502,7 @@ struct WasmMemoryData {
     backing_inst: (*WasmInstanceT)?;
     backing_mod: (*WASMModuleCommon)?;
     backing_ext: (*WasmExternT)?;
+    use_classic: bool = false;
 }
 
 fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
@@ -15590,8 +15665,8 @@ fn wtgWasmEnsureBackingCap(backing: *WasmMemoryBacking, min_cap: usize): bool {
 
 fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData): JSValue {
     if (wm := data.wamr_mem) {
-        data.pages = wtgWasmMemCurPages(wm);
-        const base = unsafe { wasm_memory_get_base_address(wm) };
+        data.pages = wtgWasmMemCurPages(wm, data.use_classic);
+        const base = wasmRtMemoryGetBaseAddress(wm, data.use_classic);
         if (base != null) {
             data.backing.ptr = unsafe { @ptrCast(base.?) };
             data.backing.cap = @as(usize, data.pages) * WASM_PAGE_SIZE;
@@ -15833,7 +15908,7 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     const new_pages = old_pages + delta;
 
     if (wm := data.wamr_mem) {
-        if (!unsafe { wasm_memory_enlarge(wm, @as(u64, delta)) }) {
+        if (!wasmRtMemoryEnlarge(wm, @as(u64, delta), data.use_classic)) {
             return webidlThrowRangeError(ctx, "WebAssembly.Memory.grow(): Maximum memory size exceeded");
         }
     }
@@ -15938,15 +16013,15 @@ fn wtgEnsureWasmMemClass(ctx: *JSContext) {
     }
 }
 
-fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance): JSValue {
+fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance, use_classic: bool): JSValue {
     wtgEnsureWasmMemClass(ctx);
-    const pages: u32 = wtgWasmMemCurPages(wm);
-    const raw_max_pages = unsafe { wasm_memory_get_max_page_count(wm) };
-    const raw_bpp = unsafe { wasm_memory_get_bytes_per_page(wm) };
+    const pages: u32 = wtgWasmMemCurPages(wm, use_classic);
+    const raw_max_pages = wasmRtMemoryGetMaxPageCount(wm, use_classic);
+    const raw_bpp = wasmRtMemoryGetBytesPerPage(wm, use_classic);
     const bpp: u64 = if (raw_bpp > 0) raw_bpp else @as(u64, WASM_PAGE_SIZE);
     const max_pages_u64: u64 = if (raw_max_pages > @as(u64, WASM_MAX_PAGES)) raw_max_pages else (raw_max_pages * bpp) / @as(u64, WASM_PAGE_SIZE);
-    const is_shared = unsafe { wasm_memory_get_shared(wm) };
-    const base = unsafe { wasm_memory_get_base_address(wm) };
+    const is_shared = wasmRtMemoryGetShared(wm, use_classic);
+    const base = wasmRtMemoryGetBaseAddress(wm, use_classic);
     const max_pages: u32 = if (max_pages_u64 > @as(u64, WASM_MAX_PAGES)) WASM_MAX_PAGES else @as(u32, @intCast(max_pages_u64));
     const has_max = max_pages_u64 <= @as(u64, WASM_MAX_PAGES);
 
@@ -15976,6 +16051,7 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
         backing_inst: null,
         backing_mod: null,
         backing_ext: null,
+        use_classic: use_classic,
     };
 
     const obj = JS_NewObjectClass(ctx, g_wasm_mem_class_id);

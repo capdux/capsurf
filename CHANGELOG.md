@@ -2137,3 +2137,9 @@
   - Closed `css/css-break/overflowing-block-002-print.html` (`48,384px -> 0px PASS`, 93ms): wired full CSS `word-break` pipeline (`PROP_WORD_BREAK` + inheritance in `cascade.cp`, `ma_mapWordBreak` in `moli_adapter.cp`, and `break_all` support with ancestor lookup in `td_measureAhemText`).
   - Closed `css/css-grid/alignment/grid-baseline-justify-001.html` (`12,994px -> 0px PASS`, 104ms): treated `U+00A0` (`&nbsp;`) and `U+3000` as blank zero-ink glyphs in `drawAhemTextClipped` & `drawAhemTextVerticalClipped` (`painter.cp:1693,1744`).
   - Baseline: `total=11,801 | PASS=11,484 (97.31%) | UPSTREAM_BUG=58 | FAIL=259 (non-wasm=162, wasm=97)`.
+- **P2303** (`src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/window_hit_pointer_impl.cp`, `src/js/dom_binding.cp`):
+  - **Dual-library WAMR classic `dlopen` backend (`+47` new `wasm/` `PASS`es, `simd_i32x4_arith` `754/754` zero regression!)**: lazily loads `vendor/wasm-micro-runtime/build-capsurf-classic/libiwasm.so` (`RTLD_NOW_LOCAL`, `MULTI_MEMORY=1`, `MEMORY64=1`, `EXCE_HANDLING=1`, `GC=1`) when static `FAST_INTERP+SIMD` fails with unsupported feature errors (`multiple memories`, `invalid limits flags`, `table64`, `exception`, `memory64`, `unsupported limits`, `invalid section id`, `invalid import kind`). Strict `use_classic` pointer isolation across `wasm_rt.cp` & `window_tail_globals_impl.cp`.
+  - **`wasm/core/memory64/`: `0/25 -> 17/25 PASS`**; **`wasm/core/multi-memory/`: `0/40 -> 30/40 PASS`**.
+  - Removed 2 `AbstractModuleSource` `JS_SetPrototype` overrides on `WebAssembly.Module` (`window_tail_globals_impl.cp:9200-9205`).
+  - Wired `RTCDataChannel` USVString sanitization & `whpDispatchWorkerTask` fallback (`window_hit_pointer_impl.cp`) and ancestor `transform: scale` accumulation (`dom_binding.cp`).
+  - Baseline: `total=11,801 | PASS=11,531 (97.71%) | UPSTREAM_BUG=58 | FAIL=212 (non-wasm=162, wasm=50)`.

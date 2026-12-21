@@ -2343,11 +2343,12 @@ fn whpFinishWorker(ctx: *JSContext, wstate: JSValue, ws: JSValue) {
     }
     const owner = unsafe { JS_GetPropertyStr(ctx, ws, "owner") };
     defer JS_FreeValue(ctx, owner);
-    const disp = unsafe { JS_GetPropertyStr(ctx, owner, "dispatchEvent") };
+    const target = if (whpIsObj(owner)) owner else ws;
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
     defer JS_FreeValue(ctx, disp);
     if (JS_IsFunction(ctx, disp)) {
         const args: [1]JSValue = [ ev ];
-        const r = unsafe { JS_Call(ctx, disp, owner, 1, @ptrCast(&args[0])) };
+        const r = unsafe { JS_Call(ctx, disp, target, 1, @ptrCast(&args[0])) };
         if (jsIsException(r)) whpClearExc(ctx) else JS_FreeValue(ctx, r);
     }
     return jsUndefined();
@@ -4181,11 +4182,79 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     return obj;
 }
 
+fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    let has_surrogate = false;
+    let i: usize = 0;
+    while (i + 2 < raw.len) : (i += 1) {
+        if (raw[i] == 0xED && raw[i + 1] >= 0xA0 && raw[i + 1] <= 0xBF && raw[i + 2] >= 0x80 && raw[i + 2] <= 0xBF) {
+            has_surrogate = true;
+            break;
+        }
+    }
+    if (!has_surrogate) return raw;
+    let out = alloc.alloc(u8, raw.len) catch return raw;
+    let j: usize = 0;
+    while (j < raw.len) {
+        if (j + 2 < raw.len && raw[j] == 0xED && raw[j + 1] >= 0xA0 && raw[j + 1] <= 0xBF && raw[j + 2] >= 0x80 && raw[j + 2] <= 0xBF) {
+            out[j] = 0xEF;
+            out[j + 1] = 0xBF;
+            out[j + 2] = 0xBD;
+            j += 3;
+        } else {
+            out[j] = raw[j];
+            j += 1;
+        }
+    }
+    return out;
+}
+
 @c fn whpRtcDcSendFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
-    * = argc;
-    * = argv;
+    const peer = unsafe { JS_GetPropertyStr(ctx, this_val, "_peer_dc") };
+    defer JS_FreeValue(ctx, peer);
+    if (!whpIsObj(peer)) return jsUndefined();
+
+    const msg_arg = whpGetArg(argc, argv, 0);
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const raw = whpToStr(ctx, alloc, msg_arg);
+    const sanitized = whpSanitizeUsvUtf8(alloc, raw);
+    const data_val = jsNewString(ctx, sanitized);
+    defer JS_FreeValue(ctx, data_val);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let mev = jsUndefined();
+    const me_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageEvent") };
+    if (JS_IsFunction(ctx, me_ctor)) {
+        const init_o = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init_o, "data", JS_DupValue(ctx, data_val));
+            * = JS_SetPropertyStr(ctx, init_o, "origin", jsNewString(ctx, ""));
+        }
+        const mt = jsNewString(ctx, "message");
+        const cargs: [2]JSValue = [ mt, init_o ];
+        mev = unsafe { JS_CallConstructor(ctx, me_ctor, 2, @ptrCast(&cargs[0])) };
+        JS_FreeValue(ctx, mt);
+        JS_FreeValue(ctx, init_o);
+        if (jsIsException(mev)) {
+            whpClearExc(ctx);
+            mev = jsUndefined();
+        }
+    }
+    JS_FreeValue(ctx, me_ctor);
+
+    if (jsIsUndefined(mev)) {
+        mev = whpNewEvent(ctx, global, "message");
+        unsafe { * = JS_SetPropertyStr(ctx, mev, "data", JS_DupValue(ctx, data_val)); }
+    }
+    defer JS_FreeValue(ctx, mev);
+
+    let tdata: [2]JSValue = [ peer, mev ];
+    const tfn = unsafe { JS_NewCFunctionData2(ctx, whpDispatchWorkerTask, "", 0, 0, 2, @ptrCast(&tdata[0])) };
+    whpSetTimeout0(ctx, global, tfn);
+    JS_FreeValue(ctx, tfn);
     return jsUndefined();
 }
 
@@ -4280,6 +4349,7 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
         * = JS_SetPropertyStr(ctx, obj, "ontrack", jsNull());
         * = JS_SetPropertyStr(ctx, obj, "onnegotiationneeded", jsNull());
         * = JS_SetPropertyStr(ctx, obj, "_senders", JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, obj, "_local_dcs", JS_NewArray(ctx));
     }
 
     let tdata: [1]JSValue = [ obj ];
@@ -4302,6 +4372,69 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
         if (jsIsException(val)) return val;
     }
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "remoteDescription", val); }
+    if (whpIsObj(val)) {
+        const tv = unsafe { JS_GetPropertyStr(ctx, val, "type") };
+        let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        const alloc = arena.allocator();
+        const ts = whpToStr(ctx, alloc, tv);
+        const is_offer = std.mem.eql(u8, ts, "offer");
+        arena.deinit();
+        JS_FreeValue(ctx, tv);
+        if (is_offer) {
+            const offerer = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_rtc_last_offerer") };
+            if (whpIsObj(offerer) && !whpSameObj(offerer, this_val)) {
+                unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_rtc_last_offerer", jsNull()); }
+                const dcs = unsafe { JS_GetPropertyStr(ctx, offerer, "_local_dcs") };
+                const dc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "RTCDataChannel") };
+                if (JS_IsArray(dcs) && JS_IsFunction(ctx, dc_ctor)) {
+                    const dlen = whpGetArrayLen(ctx, dcs);
+                    let di: u32 = 0;
+                    while (di < dlen) : (di += 1) {
+                        const dc1 = unsafe { JS_GetPropertyUint32(ctx, dcs, di) };
+                        if (!whpIsObj(dc1)) {
+                            JS_FreeValue(ctx, dc1);
+                            continue;
+                        }
+                        const existing_peer = unsafe { JS_GetPropertyStr(ctx, dc1, "_peer_dc") };
+                        const has_peer = whpIsObj(existing_peer);
+                        JS_FreeValue(ctx, existing_peer);
+                        if (has_peer) {
+                            JS_FreeValue(ctx, dc1);
+                            continue;
+                        }
+                        const lbl = unsafe { JS_GetPropertyStr(ctx, dc1, "label") };
+                        const ord = unsafe { JS_GetPropertyStr(ctx, dc1, "ordered") };
+                        const opts = JS_NewObject(ctx);
+                        unsafe { * = JS_SetPropertyStr(ctx, opts, "ordered", ord); }
+                        const cargs: [2]JSValue = [ lbl, opts ];
+                        const dc2 = unsafe { JS_CallConstructor(ctx, dc_ctor, 2, @ptrCast(&cargs[0])) };
+                        JS_FreeValue(ctx, lbl);
+                        JS_FreeValue(ctx, opts);
+                        if (!jsIsException(dc2) && whpIsObj(dc2)) {
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, dc1, "_peer_dc", JS_DupValue(ctx, dc2));
+                                * = JS_SetPropertyStr(ctx, dc2, "_peer_dc", JS_DupValue(ctx, dc1));
+                            }
+                            const ev = whpNewEvent(ctx, global, "datachannel");
+                            unsafe { * = JS_SetPropertyStr(ctx, ev, "channel", JS_DupValue(ctx, dc2)); }
+                            let tdata: [2]JSValue = [ this_val, ev ];
+                            const tfn = unsafe { JS_NewCFunctionData2(ctx, whpDispatchWorkerTask, "", 0, 0, 2, @ptrCast(&tdata[0])) };
+                            whpSetTimeout0(ctx, global, tfn);
+                            JS_FreeValue(ctx, tfn);
+                            JS_FreeValue(ctx, ev);
+                        } else if (jsIsException(dc2)) {
+                            whpClearExc(ctx);
+                        }
+                        JS_FreeValue(ctx, dc2);
+                        JS_FreeValue(ctx, dc1);
+                    }
+                }
+                JS_FreeValue(ctx, dc_ctor);
+                JS_FreeValue(ctx, dcs);
+            }
+            JS_FreeValue(ctx, offerer);
+        }
+    }
     return whpPromiseResolve(ctx, global, jsUndefined());
 }
 
@@ -4338,6 +4471,11 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     const sd = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
     JS_FreeValue(ctx, init_o);
     if (jsIsException(sd)) return sd;
+    const dcs = unsafe { JS_GetPropertyStr(ctx, this_val, "_local_dcs") };
+    if (JS_IsArray(dcs) && whpGetArrayLen(ctx, dcs) > 0) {
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_rtc_last_offerer", JS_DupValue(ctx, this_val)); }
+    }
+    JS_FreeValue(ctx, dcs);
     const p = whpPromiseResolve(ctx, global, sd);
     JS_FreeValue(ctx, sd);
     return p;
@@ -4437,7 +4575,16 @@ fn whpMsGetTracksByKind(ctx: *JSContext, this_val: JSValue, kind_filter: []const
     const ctor = unsafe { JS_GetPropertyStr(ctx, global, "RTCDataChannel") };
     defer JS_FreeValue(ctx, ctor);
     const args: [2]JSValue = [ whpGetArg(argc, argv, 0), whpGetArg(argc, argv, 1) ];
-    return unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args[0])) };
+    const dc = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args[0])) };
+    if (!jsIsException(dc) && whpIsObj(dc)) {
+        const dcs = unsafe { JS_GetPropertyStr(ctx, this_val, "_local_dcs") };
+        if (JS_IsArray(dcs)) {
+            const dlen = whpGetArrayLen(ctx, dcs);
+            * = JS_SetPropertyUint32(ctx, dcs, dlen, JS_DupValue(ctx, dc));
+        }
+        JS_FreeValue(ctx, dcs);
+    }
+    return dc;
 }
 
 @c fn whpRtcPcCloseFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

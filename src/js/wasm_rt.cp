@@ -284,6 +284,1075 @@ pub @c {
     fn os_thread_get_stack_boundary(): *!?;
     fn os_mprotect(addr: *!?, size: usize, prot: i32): i32;
     fn getpagesize(): i32;
+    fn dlopen(filename: [*c]const u8, flags: c_int): *!?;
+    fn dlsym(handle: *!, symbol: [*c]const u8): *!?;
+}
+
+// ============================================================================
+// Classic WAMR (libiwasm.so) lazy dlopen fallback vtable
+// Supports: MULTI_MEMORY, MEMORY64, EXCE_HANDLING, GC, REF_TYPES,
+//           BULK_MEMORY, TAIL_CALL, EXTENDED_CONST_EXPR
+// ============================================================================
+
+const RTLD_NOW_LOCAL: c_int = 2; // RTLD_NOW (2) | RTLD_LOCAL (0)
+
+type CFnRtLoad = *const fn (buf: [*c]u8, size: u32, error_buf: [*c]u8, error_buf_size: u32) callconv(.c) *!?;
+type CFnRtUnload = *const fn (module: *WASMModuleCommon) callconv(.c) void;
+type CFnRtInstantiate = *const fn (module: *WASMModuleCommon, stack_size: u32, heap_size: u32, error_buf: [*c]u8, error_buf_size: u32) callconv(.c) *!?;
+type CFnRtDeinstantiate = *const fn (module_inst: *WASMModuleInstanceCommon) callconv(.c) void;
+type CFnRtCreateExecEnv = *const fn (module_inst: *WASMModuleInstanceCommon, stack_size: u32) callconv(.c) *!?;
+type CFnRtDestroyExecEnv = *const fn (exec_env: *WASMExecEnv) callconv(.c) void;
+type CFnRtInitThreadEnv = *const fn () callconv(.c) bool;
+type CFnRtDestroyThreadEnv = *const fn () callconv(.c) void;
+type CFnRtGetImportCount = *const fn (module: *WASMModuleCommon) callconv(.c) i32;
+type CFnRtGetImportType = *const fn (module: *WASMModuleCommon, import_index: i32, import_type: *WasmImportT) callconv(.c) void;
+type CFnRtGetExportCount = *const fn (module: *WASMModuleCommon) callconv(.c) i32;
+type CFnRtGetExportType = *const fn (module: *WASMModuleCommon, export_index: i32, export_type: *WasmExportT) callconv(.c) void;
+type CFnFuncTypeGetCount = *const fn (func_type: *WASMFuncType) callconv(.c) u32;
+type CFnFuncTypeGetValkind = *const fn (func_type: *WASMFuncType, idx: u32) callconv(.c) u8;
+type CFnGlobalTypeGetValkind = *const fn (gt: *WASMGlobalType) callconv(.c) u8;
+type CFnGlobalTypeGetMutable = *const fn (gt: *WASMGlobalType) callconv(.c) bool;
+type CFnMemTypeGetBool = *const fn (mt: *WASMMemory) callconv(.c) bool;
+type CFnMemTypeGetU32 = *const fn (mt: *WASMMemory) callconv(.c) u32;
+type CFnTableTypeGetU32 = *const fn (tt: *WASMTableType) callconv(.c) u32;
+type CFnMemGetU64 = *const fn (mi: *WASMMemoryInstance) callconv(.c) u64;
+type CFnMemGetBool = *const fn (mi: *WASMMemoryInstance) callconv(.c) bool;
+type CFnMemGetBase = *const fn (mi: *WASMMemoryInstance) callconv(.c) *!?;
+type CFnMemEnlarge = *const fn (mi: *WASMMemoryInstance, inc: u64) callconv(.c) bool;
+type CFnRtGetExportGlobalInst = *const fn (module_inst: *WASMModuleInstanceCommon, name: [*c]const u8, gi: *WasmGlobalInstT) callconv(.c) bool;
+type CFnRtGetExportTableInst = *const fn (module_inst: *WASMModuleInstanceCommon, name: [*c]const u8, ti: *WasmTableInstT) callconv(.c) bool;
+type CFnRtLookupFunction = *const fn (module_inst: *WASMModuleInstanceCommon, name: [*c]const u8) callconv(.c) *!?;
+type CFnRtLookupMemory = *const fn (module_inst: *WASMModuleInstanceCommon, name: [*c]const u8) callconv(.c) *!?;
+type CFnRtGetException = *const fn (module_inst: *WASMModuleInstanceCommon) callconv(.c) ([*:0]const u8)?;
+type CFnRtClearException = *const fn (module_inst: *WASMModuleInstanceCommon) callconv(.c) void;
+type CFnRtCallWasm = *const fn (exec_env: *WASMExecEnv, function: *!?, argc: u32, argv: [*c]u32) callconv(.c) bool;
+type CFnRtCallWasmA = *const fn (exec_env: *WASMExecEnv, function: *!?, num_results: u32, results: [*c]WasmValT, num_args: u32, args: [*c]WasmValT) callconv(.c) bool;
+type CFnEngineNew = *const fn () callconv(.c) *!?;
+type CFnEngineDelete = *const fn (engine: *WasmEngineT) callconv(.c) void;
+type CFnStoreNew = *const fn (engine: *WasmEngineT) callconv(.c) *!?;
+type CFnStoreDelete = *const fn (store: *WasmStoreT) callconv(.c) void;
+type CFnValtypeNew = *const fn (kind: u8) callconv(.c) *!?;
+type CFnValtypeDelete = *const fn (vt: *WasmValtypeT) callconv(.c) void;
+type CFnValtypeVecNewUninit = *const fn (out: *WasmValtypeVecT, size: usize) callconv(.c) void;
+type CFnValtypeVecDelete = *const fn (vec: *WasmValtypeVecT) callconv(.c) void;
+type CFnFunctypeNew = *const fn (params: *WasmValtypeVecT, results: *WasmValtypeVecT) callconv(.c) *!?;
+type CFnFunctypeDelete = *const fn (ft: *WasmFunctypeT) callconv(.c) void;
+type CFnGlobaltypeNew = *const fn (vt: *WasmValtypeT, mutability: u8) callconv(.c) *!?;
+type CFnGlobaltypeDelete = *const fn (gt: *WasmGlobaltypeT) callconv(.c) void;
+type CFnGlobalNew = *const fn (store: *WasmStoreT, gt: *const WasmGlobaltypeT, init: *const WasmValT) callconv(.c) *!?;
+type CFnGlobalAsExtern = *const fn (g: *WasmGlobalT) callconv(.c) *!?;
+type CFnGlobalCopy = *const fn (src: *const WasmGlobalT) callconv(.c) *!?;
+type CFnGlobalDelete = *const fn (g: *WasmGlobalT) callconv(.c) void;
+type CFnMemorytypeNew = *const fn (limits: *const WasmLimitsT) callconv(.c) *!?;
+type CFnMemorytypeDelete = *const fn (mt: *WasmMemorytypeT) callconv(.c) void;
+type CFnMemoryNew = *const fn (store: *WasmStoreT, mt: *const WasmMemorytypeT) callconv(.c) *!?;
+type CFnMemoryAsExtern = *const fn (m: *WasmMemoryT) callconv(.c) *!?;
+type CFnTabletypeNew = *const fn (vt: *WasmValtypeT, limits: *const WasmLimitsT) callconv(.c) *!?;
+type CFnTabletypeDelete = *const fn (tt: *WasmTabletypeT) callconv(.c) void;
+type CFnTableNew = *const fn (store: *WasmStoreT, tt: *const WasmTabletypeT, init: *!?) callconv(.c) *!?;
+type CFnTableAsExtern = *const fn (t: *WasmTableT) callconv(.c) *!?;
+type CFnFuncNewWithEnv = *const fn (store: *WasmStoreT, ft: *const WasmFunctypeT, callback: *!?, env: *!?, finalizer: *!?) callconv(.c) *!?;
+type CFnFuncAsExtern = *const fn (func: *WasmFuncT) callconv(.c) *!?;
+type CFnExternNewEmpty = *const fn (store: *WasmStoreT, kind: u8) callconv(.c) *!?;
+type CFnExternCopy = *const fn (src: *const WasmExternT) callconv(.c) *!?;
+type CFnExternDelete = *const fn (external: *WasmExternT) callconv(.c) void;
+type CFnExternVecNewUninit = *const fn (out: *WasmExternVecT, size: usize) callconv(.c) void;
+type CFnExternVecDelete = *const fn (vec: *WasmExternVecT) callconv(.c) void;
+type CFnInstanceExports = *const fn (inst: *const WasmInstanceT, out: *WasmExternVecT) callconv(.c) void;
+type CFnInstanceNewWithArgs = *const fn (store: *WasmStoreT, module: *!?, imports: *const WasmExternVecT, trap: *!?, stack_size: u32, heap_size: u32) callconv(.c) *!?;
+type CFnInstanceDelete = *const fn (inst: *WasmInstanceT) callconv(.c) void;
+type CFnByteVecNew = *const fn (out: *WasmByteVecT, size: usize, data: [*c]const u8) callconv(.c) void;
+type CFnByteVecDelete = *const fn (vec: *WasmByteVecT) callconv(.c) void;
+type CFnTrapNew = *const fn (store: *WasmStoreT, msg: *const WasmByteVecT) callconv(.c) *!?;
+type CFnTrapMessage = *const fn (trap: *const WasmTrapT, out: *WasmByteVecT) callconv(.c) void;
+type CFnTrapDelete = *const fn (trap: *WasmTrapT) callconv(.c) void;
+
+type CFnRtLoadOpt = CFnRtLoad?;
+type CFnRtUnloadOpt = CFnRtUnload?;
+type CFnRtInstantiateOpt = CFnRtInstantiate?;
+type CFnRtDeinstantiateOpt = CFnRtDeinstantiate?;
+type CFnRtCreateExecEnvOpt = CFnRtCreateExecEnv?;
+type CFnRtDestroyExecEnvOpt = CFnRtDestroyExecEnv?;
+type CFnRtInitThreadEnvOpt = CFnRtInitThreadEnv?;
+type CFnRtDestroyThreadEnvOpt = CFnRtDestroyThreadEnv?;
+type CFnRtGetImportCountOpt = CFnRtGetImportCount?;
+type CFnRtGetImportTypeOpt = CFnRtGetImportType?;
+type CFnRtGetExportCountOpt = CFnRtGetExportCount?;
+type CFnRtGetExportTypeOpt = CFnRtGetExportType?;
+type CFnFuncTypeGetCountOpt = CFnFuncTypeGetCount?;
+type CFnFuncTypeGetValkindOpt = CFnFuncTypeGetValkind?;
+type CFnGlobalTypeGetValkindOpt = CFnGlobalTypeGetValkind?;
+type CFnGlobalTypeGetMutableOpt = CFnGlobalTypeGetMutable?;
+type CFnMemTypeGetBoolOpt = CFnMemTypeGetBool?;
+type CFnMemTypeGetU32Opt = CFnMemTypeGetU32?;
+type CFnTableTypeGetU32Opt = CFnTableTypeGetU32?;
+type CFnMemGetU64Opt = CFnMemGetU64?;
+type CFnMemGetBoolOpt = CFnMemGetBool?;
+type CFnMemGetBaseOpt = CFnMemGetBase?;
+type CFnMemEnlargeOpt = CFnMemEnlarge?;
+type CFnRtGetExportGlobalInstOpt = CFnRtGetExportGlobalInst?;
+type CFnRtGetExportTableInstOpt = CFnRtGetExportTableInst?;
+type CFnRtLookupFunctionOpt = CFnRtLookupFunction?;
+type CFnRtLookupMemoryOpt = CFnRtLookupMemory?;
+type CFnRtGetExceptionOpt = CFnRtGetException?;
+type CFnRtClearExceptionOpt = CFnRtClearException?;
+type CFnRtCallWasmOpt = CFnRtCallWasm?;
+type CFnRtCallWasmAOpt = CFnRtCallWasmA?;
+type CFnEngineNewOpt = CFnEngineNew?;
+type CFnEngineDeleteOpt = CFnEngineDelete?;
+type CFnStoreNewOpt = CFnStoreNew?;
+type CFnStoreDeleteOpt = CFnStoreDelete?;
+type CFnValtypeNewOpt = CFnValtypeNew?;
+type CFnValtypeDeleteOpt = CFnValtypeDelete?;
+type CFnValtypeVecNewUninitOpt = CFnValtypeVecNewUninit?;
+type CFnValtypeVecDeleteOpt = CFnValtypeVecDelete?;
+type CFnFunctypeNewOpt = CFnFunctypeNew?;
+type CFnFunctypeDeleteOpt = CFnFunctypeDelete?;
+type CFnGlobaltypeNewOpt = CFnGlobaltypeNew?;
+type CFnGlobaltypeDeleteOpt = CFnGlobaltypeDelete?;
+type CFnGlobalNewOpt = CFnGlobalNew?;
+type CFnGlobalAsExternOpt = CFnGlobalAsExtern?;
+type CFnGlobalCopyOpt = CFnGlobalCopy?;
+type CFnGlobalDeleteOpt = CFnGlobalDelete?;
+type CFnMemorytypeNewOpt = CFnMemorytypeNew?;
+type CFnMemorytypeDeleteOpt = CFnMemorytypeDelete?;
+type CFnMemoryNewOpt = CFnMemoryNew?;
+type CFnMemoryAsExternOpt = CFnMemoryAsExtern?;
+type CFnTabletypeNewOpt = CFnTabletypeNew?;
+type CFnTabletypeDeleteOpt = CFnTabletypeDelete?;
+type CFnTableNewOpt = CFnTableNew?;
+type CFnTableAsExternOpt = CFnTableAsExtern?;
+type CFnFuncNewWithEnvOpt = CFnFuncNewWithEnv?;
+type CFnFuncAsExternOpt = CFnFuncAsExtern?;
+type CFnExternNewEmptyOpt = CFnExternNewEmpty?;
+type CFnExternCopyOpt = CFnExternCopy?;
+type CFnExternDeleteOpt = CFnExternDelete?;
+type CFnExternVecNewUninitOpt = CFnExternVecNewUninit?;
+type CFnExternVecDeleteOpt = CFnExternVecDelete?;
+type CFnInstanceExportsOpt = CFnInstanceExports?;
+type CFnInstanceNewWithArgsOpt = CFnInstanceNewWithArgs?;
+type CFnInstanceDeleteOpt = CFnInstanceDelete?;
+type CFnByteVecNewOpt = CFnByteVecNew?;
+type CFnByteVecDeleteOpt = CFnByteVecDelete?;
+type CFnTrapNewOpt = CFnTrapNew?;
+type CFnTrapMessageOpt = CFnTrapMessage?;
+type CFnTrapDeleteOpt = CFnTrapDelete?;
+
+struct ClassicWasmVTable {
+    lib_handle: *!? = null;
+    loaded: bool = false;
+    load_failed: bool = false;
+
+    runtime_load: CFnRtLoadOpt = null;
+    runtime_unload: CFnRtUnloadOpt = null;
+    runtime_instantiate: CFnRtInstantiateOpt = null;
+    runtime_deinstantiate: CFnRtDeinstantiateOpt = null;
+    runtime_create_exec_env: CFnRtCreateExecEnvOpt = null;
+    runtime_destroy_exec_env: CFnRtDestroyExecEnvOpt = null;
+    runtime_init_thread_env: CFnRtInitThreadEnvOpt = null;
+    runtime_destroy_thread_env: CFnRtDestroyThreadEnvOpt = null;
+    runtime_get_import_count: CFnRtGetImportCountOpt = null;
+    runtime_get_import_type: CFnRtGetImportTypeOpt = null;
+    runtime_get_export_count: CFnRtGetExportCountOpt = null;
+    runtime_get_export_type: CFnRtGetExportTypeOpt = null;
+    func_type_get_param_count: CFnFuncTypeGetCountOpt = null;
+    func_type_get_param_valkind: CFnFuncTypeGetValkindOpt = null;
+    func_type_get_result_count: CFnFuncTypeGetCountOpt = null;
+    func_type_get_result_valkind: CFnFuncTypeGetValkindOpt = null;
+    global_type_get_valkind: CFnGlobalTypeGetValkindOpt = null;
+    global_type_get_mutable: CFnGlobalTypeGetMutableOpt = null;
+    memory_type_get_shared: CFnMemTypeGetBoolOpt = null;
+    memory_type_get_init_page_count: CFnMemTypeGetU32Opt = null;
+    memory_type_get_max_page_count: CFnMemTypeGetU32Opt = null;
+    table_type_get_init_size: CFnTableTypeGetU32Opt = null;
+    table_type_get_max_size: CFnTableTypeGetU32Opt = null;
+    memory_get_cur_page_count: CFnMemGetU64Opt = null;
+    memory_get_max_page_count: CFnMemGetU64Opt = null;
+    memory_get_bytes_per_page: CFnMemGetU64Opt = null;
+    memory_get_shared: CFnMemGetBoolOpt = null;
+    memory_get_base_address: CFnMemGetBaseOpt = null;
+    memory_enlarge: CFnMemEnlargeOpt = null;
+    runtime_get_export_global_inst: CFnRtGetExportGlobalInstOpt = null;
+    runtime_get_export_table_inst: CFnRtGetExportTableInstOpt = null;
+    runtime_lookup_function: CFnRtLookupFunctionOpt = null;
+    runtime_lookup_memory: CFnRtLookupMemoryOpt = null;
+    runtime_get_exception: CFnRtGetExceptionOpt = null;
+    runtime_clear_exception: CFnRtClearExceptionOpt = null;
+    runtime_call_wasm: CFnRtCallWasmOpt = null;
+    runtime_call_wasm_a: CFnRtCallWasmAOpt = null;
+    engine_new: CFnEngineNewOpt = null;
+    engine_delete: CFnEngineDeleteOpt = null;
+    store_new: CFnStoreNewOpt = null;
+    store_delete: CFnStoreDeleteOpt = null;
+    valtype_new: CFnValtypeNewOpt = null;
+    valtype_delete: CFnValtypeDeleteOpt = null;
+    valtype_vec_new_uninitialized: CFnValtypeVecNewUninitOpt = null;
+    valtype_vec_delete: CFnValtypeVecDeleteOpt = null;
+    functype_new: CFnFunctypeNewOpt = null;
+    functype_delete: CFnFunctypeDeleteOpt = null;
+    globaltype_new: CFnGlobaltypeNewOpt = null;
+    globaltype_delete: CFnGlobaltypeDeleteOpt = null;
+    global_new: CFnGlobalNewOpt = null;
+    global_as_extern: CFnGlobalAsExternOpt = null;
+    global_copy: CFnGlobalCopyOpt = null;
+    global_delete: CFnGlobalDeleteOpt = null;
+    memorytype_new: CFnMemorytypeNewOpt = null;
+    memorytype_delete: CFnMemorytypeDeleteOpt = null;
+    memory_new: CFnMemoryNewOpt = null;
+    memory_as_extern: CFnMemoryAsExternOpt = null;
+    tabletype_new: CFnTabletypeNewOpt = null;
+    tabletype_delete: CFnTabletypeDeleteOpt = null;
+    table_new: CFnTableNewOpt = null;
+    table_as_extern: CFnTableAsExternOpt = null;
+    func_new_with_env: CFnFuncNewWithEnvOpt = null;
+    func_as_extern: CFnFuncAsExternOpt = null;
+    extern_new_empty: CFnExternNewEmptyOpt = null;
+    extern_copy: CFnExternCopyOpt = null;
+    extern_delete: CFnExternDeleteOpt = null;
+    extern_vec_new_uninitialized: CFnExternVecNewUninitOpt = null;
+    extern_vec_delete: CFnExternVecDeleteOpt = null;
+    instance_exports: CFnInstanceExportsOpt = null;
+    instance_new_with_args: CFnInstanceNewWithArgsOpt = null;
+    instance_delete: CFnInstanceDeleteOpt = null;
+    byte_vec_new: CFnByteVecNewOpt = null;
+    byte_vec_delete: CFnByteVecDeleteOpt = null;
+    trap_new: CFnTrapNewOpt = null;
+    trap_message: CFnTrapMessageOpt = null;
+    trap_delete: CFnTrapDeleteOpt = null;
+}
+
+let g_classic_vt: ClassicWasmVTable = ClassicWasmVTable{};
+let g_classic_inited: bool = false;
+let g_classic_engine: (*WasmEngineT)? = null;
+let g_classic_store: (*WasmStoreT)? = null;
+
+fn classicSym(handle: *!, name: [*:0]const u8): *!? {
+    return unsafe { dlsym(handle, name) };
+}
+
+fn classicLoadVTable(): bool {
+    if (g_classic_vt.loaded) return true;
+    if (g_classic_vt.load_failed) return false;
+
+    let h = unsafe { dlopen("vendor/wasm-micro-runtime/build-capsurf-classic/libiwasm.so", RTLD_NOW_LOCAL) };
+    if (h == null) {
+        h = unsafe { dlopen("/data/dev/capsurf/vendor/wasm-micro-runtime/build-capsurf-classic/libiwasm.so", RTLD_NOW_LOCAL) };
+    }
+    if (h == null) {
+        g_classic_vt.load_failed = true;
+        return false;
+    }
+    const handle = h.?;
+    const s_load = classicSym(handle, "wasm_runtime_load");
+    const s_unload = classicSym(handle, "wasm_runtime_unload");
+    const s_inst = classicSym(handle, "wasm_runtime_instantiate");
+    const s_deinst = classicSym(handle, "wasm_runtime_deinstantiate");
+    const s_create_ee = classicSym(handle, "wasm_runtime_create_exec_env");
+    const s_destroy_ee = classicSym(handle, "wasm_runtime_destroy_exec_env");
+    const s_init_th = classicSym(handle, "wasm_runtime_init_thread_env");
+    const s_destroy_th = classicSym(handle, "wasm_runtime_destroy_thread_env");
+    const s_imp_cnt = classicSym(handle, "wasm_runtime_get_import_count");
+    const s_imp_type = classicSym(handle, "wasm_runtime_get_import_type");
+    const s_exp_cnt = classicSym(handle, "wasm_runtime_get_export_count");
+    const s_exp_type = classicSym(handle, "wasm_runtime_get_export_type");
+    const s_ft_pc = classicSym(handle, "wasm_func_type_get_param_count");
+    const s_ft_pk = classicSym(handle, "wasm_func_type_get_param_valkind");
+    const s_ft_rc = classicSym(handle, "wasm_func_type_get_result_count");
+    const s_ft_rk = classicSym(handle, "wasm_func_type_get_result_valkind");
+    const s_lookup_fn = classicSym(handle, "wasm_runtime_lookup_function");
+    const s_lookup_mem = classicSym(handle, "wasm_runtime_lookup_memory");
+    const s_get_exc = classicSym(handle, "wasm_runtime_get_exception");
+    const s_clr_exc = classicSym(handle, "wasm_runtime_clear_exception");
+    const s_call = classicSym(handle, "wasm_runtime_call_wasm");
+    const s_call_a = classicSym(handle, "wasm_runtime_call_wasm_a");
+    const s_eng_new = classicSym(handle, "wasm_engine_new");
+    const s_eng_del = classicSym(handle, "wasm_engine_delete");
+    const s_st_new = classicSym(handle, "wasm_store_new");
+    const s_st_del = classicSym(handle, "wasm_store_delete");
+    const s_inst_new = classicSym(handle, "wasm_instance_new_with_args");
+    const s_inst_del = classicSym(handle, "wasm_instance_delete");
+    const s_bv_new = classicSym(handle, "wasm_byte_vec_new");
+    const s_bv_del = classicSym(handle, "wasm_byte_vec_delete");
+    const s_trap_new = classicSym(handle, "wasm_trap_new");
+    const s_trap_msg = classicSym(handle, "wasm_trap_message");
+    const s_trap_del = classicSym(handle, "wasm_trap_delete");
+
+    if (s_load == null || s_unload == null || s_inst == null || s_deinst == null ||
+        s_create_ee == null || s_destroy_ee == null || s_call == null || s_call_a == null ||
+        s_eng_new == null || s_eng_del == null || s_st_new == null || s_st_del == null)
+    {
+        g_classic_vt.load_failed = true;
+        return false;
+    }
+
+    g_classic_vt.lib_handle = h;
+    g_classic_vt.runtime_load = unsafe { @as(CFnRtLoad, @ptrCast(@alignCast(s_load.?))) };
+    g_classic_vt.runtime_unload = unsafe { @as(CFnRtUnload, @ptrCast(@alignCast(s_unload.?))) };
+    g_classic_vt.runtime_instantiate = unsafe { @as(CFnRtInstantiate, @ptrCast(@alignCast(s_inst.?))) };
+    g_classic_vt.runtime_deinstantiate = unsafe { @as(CFnRtDeinstantiate, @ptrCast(@alignCast(s_deinst.?))) };
+    g_classic_vt.runtime_create_exec_env = unsafe { @as(CFnRtCreateExecEnv, @ptrCast(@alignCast(s_create_ee.?))) };
+    g_classic_vt.runtime_destroy_exec_env = unsafe { @as(CFnRtDestroyExecEnv, @ptrCast(@alignCast(s_destroy_ee.?))) };
+    if (p := s_init_th) g_classic_vt.runtime_init_thread_env = unsafe { @as(CFnRtInitThreadEnv, @ptrCast(@alignCast(p))) };
+    if (p := s_destroy_th) g_classic_vt.runtime_destroy_thread_env = unsafe { @as(CFnRtDestroyThreadEnv, @ptrCast(@alignCast(p))) };
+    if (p := s_imp_cnt) g_classic_vt.runtime_get_import_count = unsafe { @as(CFnRtGetImportCount, @ptrCast(@alignCast(p))) };
+    if (p := s_imp_type) g_classic_vt.runtime_get_import_type = unsafe { @as(CFnRtGetImportType, @ptrCast(@alignCast(p))) };
+    if (p := s_exp_cnt) g_classic_vt.runtime_get_export_count = unsafe { @as(CFnRtGetExportCount, @ptrCast(@alignCast(p))) };
+    if (p := s_exp_type) g_classic_vt.runtime_get_export_type = unsafe { @as(CFnRtGetExportType, @ptrCast(@alignCast(p))) };
+    if (p := s_ft_pc) g_classic_vt.func_type_get_param_count = unsafe { @as(CFnFuncTypeGetCount, @ptrCast(@alignCast(p))) };
+    if (p := s_ft_pk) g_classic_vt.func_type_get_param_valkind = unsafe { @as(CFnFuncTypeGetValkind, @ptrCast(@alignCast(p))) };
+    if (p := s_ft_rc) g_classic_vt.func_type_get_result_count = unsafe { @as(CFnFuncTypeGetCount, @ptrCast(@alignCast(p))) };
+    if (p := s_ft_rk) g_classic_vt.func_type_get_result_valkind = unsafe { @as(CFnFuncTypeGetValkind, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_type_get_valkind")) g_classic_vt.global_type_get_valkind = unsafe { @as(CFnGlobalTypeGetValkind, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_type_get_mutable")) g_classic_vt.global_type_get_mutable = unsafe { @as(CFnGlobalTypeGetMutable, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_type_get_shared")) g_classic_vt.memory_type_get_shared = unsafe { @as(CFnMemTypeGetBool, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_type_get_init_page_count")) g_classic_vt.memory_type_get_init_page_count = unsafe { @as(CFnMemTypeGetU32, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_type_get_max_page_count")) g_classic_vt.memory_type_get_max_page_count = unsafe { @as(CFnMemTypeGetU32, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_table_type_get_init_size")) g_classic_vt.table_type_get_init_size = unsafe { @as(CFnTableTypeGetU32, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_table_type_get_max_size")) g_classic_vt.table_type_get_max_size = unsafe { @as(CFnTableTypeGetU32, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_get_cur_page_count")) g_classic_vt.memory_get_cur_page_count = unsafe { @as(CFnMemGetU64, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_get_max_page_count")) g_classic_vt.memory_get_max_page_count = unsafe { @as(CFnMemGetU64, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_get_bytes_per_page")) g_classic_vt.memory_get_bytes_per_page = unsafe { @as(CFnMemGetU64, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_get_shared")) g_classic_vt.memory_get_shared = unsafe { @as(CFnMemGetBool, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_get_base_address")) g_classic_vt.memory_get_base_address = unsafe { @as(CFnMemGetBase, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_enlarge")) g_classic_vt.memory_enlarge = unsafe { @as(CFnMemEnlarge, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_runtime_get_export_global_inst")) g_classic_vt.runtime_get_export_global_inst = unsafe { @as(CFnRtGetExportGlobalInst, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_runtime_get_export_table_inst")) g_classic_vt.runtime_get_export_table_inst = unsafe { @as(CFnRtGetExportTableInst, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_valtype_new")) g_classic_vt.valtype_new = unsafe { @as(CFnValtypeNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_valtype_delete")) g_classic_vt.valtype_delete = unsafe { @as(CFnValtypeDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_valtype_vec_new_uninitialized")) g_classic_vt.valtype_vec_new_uninitialized = unsafe { @as(CFnValtypeVecNewUninit, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_valtype_vec_delete")) g_classic_vt.valtype_vec_delete = unsafe { @as(CFnValtypeVecDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_functype_new")) g_classic_vt.functype_new = unsafe { @as(CFnFunctypeNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_functype_delete")) g_classic_vt.functype_delete = unsafe { @as(CFnFunctypeDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_globaltype_new")) g_classic_vt.globaltype_new = unsafe { @as(CFnGlobaltypeNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_globaltype_delete")) g_classic_vt.globaltype_delete = unsafe { @as(CFnGlobaltypeDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_new")) g_classic_vt.global_new = unsafe { @as(CFnGlobalNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_as_extern")) g_classic_vt.global_as_extern = unsafe { @as(CFnGlobalAsExtern, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_copy")) g_classic_vt.global_copy = unsafe { @as(CFnGlobalCopy, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_global_delete")) g_classic_vt.global_delete = unsafe { @as(CFnGlobalDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memorytype_new")) g_classic_vt.memorytype_new = unsafe { @as(CFnMemorytypeNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memorytype_delete")) g_classic_vt.memorytype_delete = unsafe { @as(CFnMemorytypeDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_new")) g_classic_vt.memory_new = unsafe { @as(CFnMemoryNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_memory_as_extern")) g_classic_vt.memory_as_extern = unsafe { @as(CFnMemoryAsExtern, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_tabletype_new")) g_classic_vt.tabletype_new = unsafe { @as(CFnTabletypeNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_tabletype_delete")) g_classic_vt.tabletype_delete = unsafe { @as(CFnTabletypeDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_table_new")) g_classic_vt.table_new = unsafe { @as(CFnTableNew, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_table_as_extern")) g_classic_vt.table_as_extern = unsafe { @as(CFnTableAsExtern, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_func_new_with_env")) g_classic_vt.func_new_with_env = unsafe { @as(CFnFuncNewWithEnv, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_func_as_extern")) g_classic_vt.func_as_extern = unsafe { @as(CFnFuncAsExtern, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_extern_new_empty")) g_classic_vt.extern_new_empty = unsafe { @as(CFnExternNewEmpty, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_extern_copy")) g_classic_vt.extern_copy = unsafe { @as(CFnExternCopy, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_extern_delete")) g_classic_vt.extern_delete = unsafe { @as(CFnExternDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_extern_vec_new_uninitialized")) g_classic_vt.extern_vec_new_uninitialized = unsafe { @as(CFnExternVecNewUninit, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_extern_vec_delete")) g_classic_vt.extern_vec_delete = unsafe { @as(CFnExternVecDelete, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_instance_exports")) g_classic_vt.instance_exports = unsafe { @as(CFnInstanceExports, @ptrCast(@alignCast(p))) };
+    if (p := s_lookup_fn) g_classic_vt.runtime_lookup_function = unsafe { @as(CFnRtLookupFunction, @ptrCast(@alignCast(p))) };
+    if (p := s_lookup_mem) g_classic_vt.runtime_lookup_memory = unsafe { @as(CFnRtLookupMemory, @ptrCast(@alignCast(p))) };
+    if (p := s_get_exc) g_classic_vt.runtime_get_exception = unsafe { @as(CFnRtGetException, @ptrCast(@alignCast(p))) };
+    if (p := s_clr_exc) g_classic_vt.runtime_clear_exception = unsafe { @as(CFnRtClearException, @ptrCast(@alignCast(p))) };
+    g_classic_vt.runtime_call_wasm = unsafe { @as(CFnRtCallWasm, @ptrCast(@alignCast(s_call.?))) };
+    g_classic_vt.runtime_call_wasm_a = unsafe { @as(CFnRtCallWasmA, @ptrCast(@alignCast(s_call_a.?))) };
+    g_classic_vt.engine_new = unsafe { @as(CFnEngineNew, @ptrCast(@alignCast(s_eng_new.?))) };
+    g_classic_vt.engine_delete = unsafe { @as(CFnEngineDelete, @ptrCast(@alignCast(s_eng_del.?))) };
+    g_classic_vt.store_new = unsafe { @as(CFnStoreNew, @ptrCast(@alignCast(s_st_new.?))) };
+    g_classic_vt.store_delete = unsafe { @as(CFnStoreDelete, @ptrCast(@alignCast(s_st_del.?))) };
+    if (p := s_inst_new) g_classic_vt.instance_new_with_args = unsafe { @as(CFnInstanceNewWithArgs, @ptrCast(@alignCast(p))) };
+    if (p := s_inst_del) g_classic_vt.instance_delete = unsafe { @as(CFnInstanceDelete, @ptrCast(@alignCast(p))) };
+    if (p := s_bv_new) g_classic_vt.byte_vec_new = unsafe { @as(CFnByteVecNew, @ptrCast(@alignCast(p))) };
+    if (p := s_bv_del) g_classic_vt.byte_vec_delete = unsafe { @as(CFnByteVecDelete, @ptrCast(@alignCast(p))) };
+    if (p := s_trap_new) g_classic_vt.trap_new = unsafe { @as(CFnTrapNew, @ptrCast(@alignCast(p))) };
+    if (p := s_trap_msg) g_classic_vt.trap_message = unsafe { @as(CFnTrapMessage, @ptrCast(@alignCast(p))) };
+    if (p := s_trap_del) g_classic_vt.trap_delete = unsafe { @as(CFnTrapDelete, @ptrCast(@alignCast(p))) };
+    g_classic_vt.loaded = true;
+    return true;
+}
+
+pub fn wasmRtClassicEnsureInit(): bool {
+    if (g_classic_inited) return true;
+    if (!classicLoadVTable()) return false;
+    if (eng_fn := g_classic_vt.engine_new) {
+        if (st_fn := g_classic_vt.store_new) {
+            if (eng_del_fn := g_classic_vt.engine_delete) {
+                const eng = eng_fn();
+                if (eng == null) return false;
+                const eng_p = unsafe { @as(*WasmEngineT, @ptrCast(eng.?)) };
+                const st = st_fn(eng_p);
+                if (st == null) {
+                    eng_del_fn(eng_p);
+                    return false;
+                }
+                g_classic_engine = eng_p;
+                g_classic_store = unsafe { @as(*WasmStoreT, @ptrCast(st.?)) };
+                g_classic_inited = true;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+pub fn wasmRtClassicStore(): (*WasmStoreT)? {
+    if (!wasmRtClassicEnsureInit()) return null;
+    return g_classic_store;
+}
+
+pub fn wasmRtErrorNeedsClassicFallback(err_bytes: []const u8): bool {
+    let n: usize = 0;
+    while (n < err_bytes.len && err_bytes[n] != 0) : (n += 1) {}
+    if (n == 0) return false;
+    const msg = err_bytes[0..n];
+    return std.mem.indexOf(u8, msg, "multiple memories") != null ||
+        std.mem.indexOf(u8, msg, "invalid limits flags") != null ||
+        std.mem.indexOf(u8, msg, "table64") != null ||
+        std.mem.indexOf(u8, msg, "exception") != null ||
+        std.mem.indexOf(u8, msg, "memory64") != null ||
+        std.mem.indexOf(u8, msg, "unsupported limits") != null ||
+        std.mem.indexOf(u8, msg, "invalid section id") != null ||
+        std.mem.indexOf(u8, msg, "invalid import kind") != null;
+}
+
+pub fn wasmRtClassicLoad(buf: [*]u8!, size: u32, error_buf: [*]u8!, error_buf_size: u32): (*WASMModuleCommon)? {
+    if (!wasmRtClassicEnsureInit()) return null;
+    if (f := g_classic_vt.runtime_load) {
+        const res = f(buf, size, error_buf, error_buf_size);
+        if (p := res) return unsafe { @as(*WASMModuleCommon, @ptrCast(p)) };
+    }
+    return null;
+}
+
+pub fn wasmRtClassicUnload(module: *WASMModuleCommon) {
+    if (f := g_classic_vt.runtime_unload) f(module);
+}
+
+pub fn wasmRtClassicGetImportCount(module: *WASMModuleCommon): i32 {
+    if (f := g_classic_vt.runtime_get_import_count) return f(module);
+    return 0;
+}
+
+pub fn wasmRtClassicGetImportType(module: *WASMModuleCommon, import_index: i32, import_type: *WasmImportT) {
+    if (f := g_classic_vt.runtime_get_import_type) f(module, import_index, import_type);
+}
+
+pub fn wasmRtClassicGetExportCount(module: *WASMModuleCommon): i32 {
+    if (f := g_classic_vt.runtime_get_export_count) return f(module);
+    return 0;
+}
+
+pub fn wasmRtClassicGetExportType(module: *WASMModuleCommon, export_index: i32, export_type: *WasmExportT) {
+    if (f := g_classic_vt.runtime_get_export_type) f(module, export_index, export_type);
+}
+
+fn wasmRtUnloadMod(module: *WASMModuleCommon, use_classic: bool) {
+    if (use_classic) {
+        wasmRtClassicUnload(module);
+    } else {
+        unsafe { wasm_runtime_unload(module); }
+    }
+}
+
+fn wasmRtLoadMod(buf: [*]u8!, size: u32, error_buf: [*]u8!, error_buf_size: u32, use_classic: bool): (*WASMModuleCommon)? {
+    if (use_classic) {
+        return wasmRtClassicLoad(buf, size, error_buf, error_buf_size);
+    }
+    return unsafe { wasm_runtime_load(buf, size, error_buf, error_buf_size) };
+}
+
+pub fn wasmRtGetImportCount(module: *WASMModuleCommon, use_classic: bool): i32 {
+    if (use_classic) {
+        return wasmRtClassicGetImportCount(module);
+    }
+    return unsafe { wasm_runtime_get_import_count(module) };
+}
+
+pub fn wasmRtGetImportType(module: *WASMModuleCommon, import_index: i32, import_type: *WasmImportT, use_classic: bool) {
+    if (use_classic) {
+        wasmRtClassicGetImportType(module, import_index, import_type);
+    } else {
+        unsafe { wasm_runtime_get_import_type(module, import_index, import_type); }
+    }
+}
+
+pub fn wasmRtGetExportCount(module: *WASMModuleCommon, use_classic: bool): i32 {
+    if (use_classic) {
+        return wasmRtClassicGetExportCount(module);
+    }
+    return unsafe { wasm_runtime_get_export_count(module) };
+}
+
+pub fn wasmRtGetExportType(module: *WASMModuleCommon, export_index: i32, export_type: *WasmExportT, use_classic: bool) {
+    if (use_classic) {
+        wasmRtClassicGetExportType(module, export_index, export_type);
+    } else {
+        unsafe { wasm_runtime_get_export_type(module, export_index, export_type); }
+    }
+}
+
+pub fn wasmRtFuncTypeGetParamCount(ft: *WASMFuncType, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.func_type_get_param_count) return f(ft);
+        return 0;
+    }
+    return unsafe { wasm_func_type_get_param_count(ft) };
+}
+
+pub fn wasmRtFuncTypeGetParamValkind(ft: *WASMFuncType, idx: u32, use_classic: bool): u8 {
+    if (use_classic) {
+        if (f := g_classic_vt.func_type_get_param_valkind) return f(ft, idx);
+        return 255;
+    }
+    return unsafe { wasm_func_type_get_param_valkind(ft, idx) };
+}
+
+pub fn wasmRtFuncTypeGetResultCount(ft: *WASMFuncType, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.func_type_get_result_count) return f(ft);
+        return 0;
+    }
+    return unsafe { wasm_func_type_get_result_count(ft) };
+}
+
+pub fn wasmRtFuncTypeGetResultValkind(ft: *WASMFuncType, idx: u32, use_classic: bool): u8 {
+    if (use_classic) {
+        if (f := g_classic_vt.func_type_get_result_valkind) return f(ft, idx);
+        return 255;
+    }
+    return unsafe { wasm_func_type_get_result_valkind(ft, idx) };
+}
+
+pub fn wasmRtGlobalTypeGetValkind(gt: *WASMGlobalType, use_classic: bool): u8 {
+    if (use_classic) {
+        if (f := g_classic_vt.global_type_get_valkind) return f(gt);
+        return 255;
+    }
+    return unsafe { wasm_global_type_get_valkind(gt) };
+}
+
+pub fn wasmRtGlobalTypeGetMutable(gt: *WASMGlobalType, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.global_type_get_mutable) return f(gt);
+        return false;
+    }
+    return unsafe { wasm_global_type_get_mutable(gt) };
+}
+
+pub fn wasmRtMemoryTypeGetShared(mt: *WASMMemory, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_type_get_shared) return f(mt);
+        return false;
+    }
+    return unsafe { wasm_memory_type_get_shared(mt) };
+}
+
+pub fn wasmRtMemoryTypeGetInitPageCount(mt: *WASMMemory, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_type_get_init_page_count) return f(mt);
+        return 0;
+    }
+    return unsafe { wasm_memory_type_get_init_page_count(mt) };
+}
+
+pub fn wasmRtMemoryTypeGetMaxPageCount(mt: *WASMMemory, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_type_get_max_page_count) return f(mt);
+        return 0;
+    }
+    return unsafe { wasm_memory_type_get_max_page_count(mt) };
+}
+
+pub fn wasmRtTableTypeGetInitSize(tt: *WASMTableType, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.table_type_get_init_size) return f(tt);
+        return 0;
+    }
+    return unsafe { wasm_table_type_get_init_size(tt) };
+}
+
+pub fn wasmRtTableTypeGetMaxSize(tt: *WASMTableType, use_classic: bool): u32 {
+    if (use_classic) {
+        if (f := g_classic_vt.table_type_get_max_size) return f(tt);
+        return 0;
+    }
+    return unsafe { wasm_table_type_get_max_size(tt) };
+}
+
+pub fn wasmRtMemoryGetCurPageCount(mi: *WASMMemoryInstance, use_classic: bool): u64 {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_get_cur_page_count) return f(mi);
+        return 0;
+    }
+    return unsafe { wasm_memory_get_cur_page_count(mi) };
+}
+
+pub fn wasmRtMemoryGetMaxPageCount(mi: *WASMMemoryInstance, use_classic: bool): u64 {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_get_max_page_count) return f(mi);
+        return 0;
+    }
+    return unsafe { wasm_memory_get_max_page_count(mi) };
+}
+
+pub fn wasmRtMemoryGetBytesPerPage(mi: *WASMMemoryInstance, use_classic: bool): u64 {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_get_bytes_per_page) return f(mi);
+        return 65536;
+    }
+    return unsafe { wasm_memory_get_bytes_per_page(mi) };
+}
+
+pub fn wasmRtMemoryGetShared(mi: *WASMMemoryInstance, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_get_shared) return f(mi);
+        return false;
+    }
+    return unsafe { wasm_memory_get_shared(mi) };
+}
+
+pub fn wasmRtMemoryGetBaseAddress(mi: *WASMMemoryInstance, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_get_base_address) return f(mi);
+        return null;
+    }
+    return unsafe { wasm_memory_get_base_address(mi) };
+}
+
+pub fn wasmRtMemoryEnlarge(mi: *WASMMemoryInstance, inc: u64, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_enlarge) return f(mi, inc);
+        return false;
+    }
+    return unsafe { wasm_memory_enlarge(mi, inc) };
+}
+
+pub fn wasmRtGetExportGlobalInst(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, gi: *WasmGlobalInstT, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_get_export_global_inst) return f(inst, name, gi);
+        return false;
+    }
+    return unsafe { wasm_runtime_get_export_global_inst(inst, name, gi) };
+}
+
+pub fn wasmRtGetExportTableInst(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, ti: *WasmTableInstT, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_get_export_table_inst) return f(inst, name, ti);
+        return false;
+    }
+    return unsafe { wasm_runtime_get_export_table_inst(inst, name, ti) };
+}
+
+pub fn wasmRtValtypeNew(kind: u8, use_classic: bool): (*WasmValtypeT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.valtype_new) {
+            if (p := f(kind)) return unsafe { @as(*WasmValtypeT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_valtype_new(kind) };
+}
+
+pub fn wasmRtValtypeDelete(vt: *WasmValtypeT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.valtype_delete) f(vt);
+    } else {
+        unsafe { wasm_valtype_delete(vt); }
+    }
+}
+
+pub fn wasmRtValtypeVecNewUninitialized(out: *WasmValtypeVecT, size: usize, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.valtype_vec_new_uninitialized) f(out, size);
+    } else {
+        unsafe { wasm_valtype_vec_new_uninitialized(out, size); }
+    }
+}
+
+pub fn wasmRtValtypeVecDelete(vec: *WasmValtypeVecT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.valtype_vec_delete) f(vec);
+    } else {
+        unsafe { wasm_valtype_vec_delete(vec); }
+    }
+}
+
+pub fn wasmRtFunctypeNew(params: *WasmValtypeVecT, results: *WasmValtypeVecT, use_classic: bool): (*WasmFunctypeT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.functype_new) {
+            if (p := f(params, results)) return unsafe { @as(*WasmFunctypeT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_functype_new(params, results) };
+}
+
+pub fn wasmRtFunctypeDelete(ft: *WasmFunctypeT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.functype_delete) f(ft);
+    } else {
+        unsafe { wasm_functype_delete(ft); }
+    }
+}
+
+pub fn wasmRtGlobaltypeNew(vt: *WasmValtypeT, mutability: u8, use_classic: bool): (*WasmGlobaltypeT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.globaltype_new) {
+            if (p := f(vt, mutability)) return unsafe { @as(*WasmGlobaltypeT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_globaltype_new(vt, mutability) };
+}
+
+pub fn wasmRtGlobaltypeDelete(gt: *WasmGlobaltypeT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.globaltype_delete) f(gt);
+    } else {
+        unsafe { wasm_globaltype_delete(gt); }
+    }
+}
+
+pub fn wasmRtGlobalNew(store: *WasmStoreT, gt: *const WasmGlobaltypeT, init: *const WasmValT, use_classic: bool): (*WasmGlobalT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.global_new) {
+            if (p := f(store, gt, init)) return unsafe { @as(*WasmGlobalT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_global_new(store, gt, init) };
+}
+
+pub fn wasmRtGlobalAsExtern(g: *WasmGlobalT, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.global_as_extern) {
+            if (p := f(g)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_global_as_extern(g) };
+}
+
+pub fn wasmRtGlobalCopy(src: *const WasmGlobalT, use_classic: bool): (*WasmGlobalT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.global_copy) {
+            if (p := f(src)) return unsafe { @as(*WasmGlobalT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return null;
+}
+
+pub fn wasmRtGlobalDelete(g: *WasmGlobalT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.global_delete) f(g);
+    }
+}
+
+pub fn wasmRtMemorytypeNew(limits: *const WasmLimitsT, use_classic: bool): (*WasmMemorytypeT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.memorytype_new) {
+            if (p := f(limits)) return unsafe { @as(*WasmMemorytypeT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_memorytype_new(limits) };
+}
+
+pub fn wasmRtMemorytypeDelete(mt: *WasmMemorytypeT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.memorytype_delete) f(mt);
+    } else {
+        unsafe { wasm_memorytype_delete(mt); }
+    }
+}
+
+pub fn wasmRtMemoryNew(store: *WasmStoreT, mt: *const WasmMemorytypeT, use_classic: bool): (*WasmMemoryT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_new) {
+            if (p := f(store, mt)) return unsafe { @as(*WasmMemoryT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_memory_new(store, mt) };
+}
+
+pub fn wasmRtMemoryAsExtern(m: *WasmMemoryT, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.memory_as_extern) {
+            if (p := f(m)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_memory_as_extern(m) };
+}
+
+pub fn wasmRtTabletypeNew(vt: *WasmValtypeT, limits: *const WasmLimitsT, use_classic: bool): (*WasmTabletypeT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.tabletype_new) {
+            if (p := f(vt, limits)) return unsafe { @as(*WasmTabletypeT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_tabletype_new(vt, limits) };
+}
+
+pub fn wasmRtTabletypeDelete(tt: *WasmTabletypeT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.tabletype_delete) f(tt);
+    } else {
+        unsafe { wasm_tabletype_delete(tt); }
+    }
+}
+
+pub fn wasmRtTableNew(store: *WasmStoreT, tt: *const WasmTabletypeT, init: *!?, use_classic: bool): (*WasmTableT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.table_new) {
+            if (p := f(store, tt, init)) return unsafe { @as(*WasmTableT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_table_new(store, tt, init) };
+}
+
+pub fn wasmRtTableAsExtern(t: *WasmTableT, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.table_as_extern) {
+            if (p := f(t)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_table_as_extern(t) };
+}
+
+pub fn wasmRtFuncNewWithEnv(store: *WasmStoreT, ft: *const WasmFunctypeT, callback: *!?, env: *!?, finalizer: *!?, use_classic: bool): (*WasmFuncT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.func_new_with_env) {
+            if (p := f(store, ft, callback, env, finalizer)) return unsafe { @as(*WasmFuncT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_func_new_with_env(store, ft, callback, env, finalizer) };
+}
+
+pub fn wasmRtFuncAsExtern(func: *WasmFuncT, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.func_as_extern) {
+            if (p := f(func)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_func_as_extern(func) };
+}
+
+pub fn wasmRtExternNewEmpty(store: *WasmStoreT, kind: u8, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.extern_new_empty) {
+            if (p := f(store, kind)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_extern_new_empty(store, kind) };
+}
+
+pub fn wasmRtExternCopy(src: *const WasmExternT, use_classic: bool): (*WasmExternT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.extern_copy) {
+            if (p := f(src)) return unsafe { @as(*WasmExternT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_extern_copy(src) };
+}
+
+pub fn wasmRtExternDelete(external: *WasmExternT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.extern_delete) f(external);
+    } else {
+        unsafe { wasm_extern_delete(external); }
+    }
+}
+
+pub fn wasmRtExternVecNewUninitialized(out: *WasmExternVecT, size: usize, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.extern_vec_new_uninitialized) f(out, size);
+    } else {
+        unsafe { wasm_extern_vec_new_uninitialized(out, size); }
+    }
+}
+
+pub fn wasmRtExternVecDelete(vec: *WasmExternVecT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.extern_vec_delete) f(vec);
+    } else {
+        unsafe { wasm_extern_vec_delete(vec); }
+    }
+}
+
+pub fn wasmRtInstanceExports(inst: *const WasmInstanceT, out: *WasmExternVecT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.instance_exports) f(inst, out);
+    } else {
+        unsafe { wasm_instance_exports(inst, out); }
+    }
+}
+
+fn wasmRtCreateExecEnv(inst: *WASMModuleInstanceCommon, stack_size: u32, use_classic: bool): (*WASMExecEnv)? {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_create_exec_env) {
+            const res = f(inst, stack_size);
+            if (p := res) return unsafe { @as(*WASMExecEnv, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+}
+
+fn wasmRtDestroyExecEnv(ee: *WASMExecEnv, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_destroy_exec_env) f(ee);
+    } else {
+        unsafe { wasm_runtime_destroy_exec_env(ee); }
+    }
+}
+
+fn wasmRtInstantiateRaw(mod: *WASMModuleCommon, stack_size: u32, heap_size: u32, error_buf: [*]u8!, error_buf_size: u32, use_classic: bool): (*WASMModuleInstanceCommon)? {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_instantiate) {
+            const res = f(mod, stack_size, heap_size, error_buf, error_buf_size);
+            if (p := res) return unsafe { @as(*WASMModuleInstanceCommon, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_runtime_instantiate(mod, stack_size, heap_size, error_buf, error_buf_size) };
+}
+
+fn wasmRtDeinstantiate(inst: *WASMModuleInstanceCommon, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_deinstantiate) f(inst);
+    } else {
+        unsafe { wasm_runtime_deinstantiate(inst); }
+    }
+}
+
+fn wasmRtInstanceNewWithArgs(
+    store: *WasmStoreT,
+    module: *const (*WASMModuleCommon)?,
+    imports: *const WasmExternVecT,
+    trap: *((*WasmTrapT)?),
+    stack_size: u32,
+    heap_size: u32,
+    use_classic: bool,
+): (*WasmInstanceT)? {
+    if (use_classic) {
+        if (f := g_classic_vt.instance_new_with_args) {
+            const res = f(store, unsafe { @as(*!?, @ptrCast(@constCast(module))) }, imports, unsafe { @as(*!?, @ptrCast(trap)) }, stack_size, heap_size);
+            if (p := res) return unsafe { @as(*WasmInstanceT, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_instance_new_with_args(store, module, imports, trap, stack_size, heap_size) };
+}
+
+fn wasmRtInstanceDelete(ci: *WasmInstanceT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.instance_delete) f(ci);
+    } else {
+        unsafe { wasm_instance_delete(ci); }
+    }
+}
+
+fn wasmRtTrapMessage(trap: *const WasmTrapT, out: *WasmByteVecT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.trap_message) f(trap, out);
+    } else {
+        unsafe { wasm_trap_message(trap, out); }
+    }
+}
+
+fn wasmRtByteVecDelete(vec: *WasmByteVecT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.byte_vec_delete) f(vec);
+    } else {
+        unsafe { wasm_byte_vec_delete(vec); }
+    }
+}
+
+fn wasmRtTrapDelete(trap: *WasmTrapT, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.trap_delete) f(trap);
+    } else {
+        unsafe { wasm_trap_delete(trap); }
+    }
+}
+
+fn wasmRtLookupFunction(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, use_classic: bool): *!? {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_lookup_function) return f(inst, name);
+        return null;
+    }
+    return unsafe { wasm_runtime_lookup_function(inst, name) };
+}
+
+fn wasmRtLookupMemory(inst: *WASMModuleInstanceCommon, name: [*:0]const u8, use_classic: bool): (*WASMMemoryInstance)? {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_lookup_memory) {
+            const res = f(inst, name);
+            if (p := res) return unsafe { @as(*WASMMemoryInstance, @ptrCast(p)) };
+        }
+        return null;
+    }
+    return unsafe { wasm_runtime_lookup_memory(inst, name) };
+}
+
+fn wasmRtGetException(inst: *WASMModuleInstanceCommon, use_classic: bool): ([*:0]const u8)? {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_get_exception) return f(inst);
+        return null;
+    }
+    return unsafe { wasm_runtime_get_exception(inst) };
+}
+
+fn wasmRtClearException(inst: *WASMModuleInstanceCommon, use_classic: bool) {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_clear_exception) f(inst);
+    } else {
+        unsafe { wasm_runtime_clear_exception(inst); }
+    }
+}
+
+fn wasmRtCallWasmA(ee: *WASMExecEnv, func_inst: *!?, num_results: u32, results: [*]WasmValT!, num_args: u32, args: [*]WasmValT!, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_call_wasm_a) return f(ee, func_inst, num_results, results, num_args, args);
+        return false;
+    }
+    return unsafe { wasm_runtime_call_wasm_a(ee, func_inst, num_results, results, num_args, args) };
+}
+
+fn wasmRtCallWasm(ee: *WASMExecEnv, func_inst: *!?, argc: u32, argv: [*]u32!, use_classic: bool): bool {
+    if (use_classic) {
+        if (f := g_classic_vt.runtime_call_wasm) return f(ee, func_inst, argc, argv);
+        return false;
+    }
+    return unsafe { wasm_runtime_call_wasm(ee, func_inst, argc, argv) };
+}
+
+pub fn wasmRtClassicCreateTrap(msg: []const u8): (*WasmTrapT)? {
+    const store_opt = wasmRtClassicStore();
+    if (store_opt == null) return null;
+    if (bv_new := g_classic_vt.byte_vec_new) {
+        if (bv_del := g_classic_vt.byte_vec_delete) {
+            if (trap_new := g_classic_vt.trap_new) {
+                let bv = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                if (msg.len > 0) {
+                    bv_new(&bv, msg.len, msg.ptr);
+                } else {
+                    const fallback = "Wasm trap";
+                    bv_new(&bv, fallback.len, fallback.ptr);
+                }
+                const t = trap_new(store_opt.?, &bv);
+                bv_del(&bv);
+                if (p := t) return unsafe { @as(*WasmTrapT, @ptrCast(p)) };
+                return null;
+            }
+        }
+    }
+    return null;
 }
 
 // ============================================================================
@@ -332,6 +1401,17 @@ pub fn wasmRtStore(): (*WasmStoreT)? {
 }
 
 pub fn wasmRtDestroy() {
+    if (g_classic_inited) {
+        if (s := g_classic_store) {
+            if (f := g_classic_vt.store_delete) f(s);
+            g_classic_store = null;
+        }
+        if (e := g_classic_engine) {
+            if (f := g_classic_vt.engine_delete) f(e);
+            g_classic_engine = null;
+        }
+        g_classic_inited = false;
+    }
     if (!g_wamr_initialized) return;
     if (s := g_wamr_store) {
         unsafe { wasm_store_delete(s); }
@@ -352,6 +1432,9 @@ pub fn wasmRtInitThread(): bool {
 }
 
 pub fn wasmRtDestroyThread() {
+    if (g_classic_inited) {
+        if (f := g_classic_vt.runtime_destroy_thread_env) * = f();
+    }
     if (!g_wamr_initialized) return;
     unsafe { wasm_runtime_destroy_thread_env(); }
 }
@@ -432,6 +1515,7 @@ pub struct WasmModuleHandle {
     // Pristine copy of original bytecode preserved only when the module has v128 function imports
     // so wasmRewriteV128ImportModule can parse unmodified sections/LEB128 at instantiation time.
     orig_bytecode: []u8;
+    use_classic: bool = false;
 
     fn isValid(): bool {
         return _.raw != null;
@@ -439,13 +1523,16 @@ pub struct WasmModuleHandle {
 
     fn exportCount(): i32 {
         if (m := _.raw) {
-            return unsafe { wasm_runtime_get_export_count(m) };
+            return wasmRtGetExportCount(m, _.use_classic);
         }
         return 0;
     }
 
     fn importCount(): i32 {
         if (m := _.raw) {
+            if (_.use_classic) {
+                return wasmRtClassicGetImportCount(m);
+            }
             return unsafe { wasm_runtime_get_import_count(m) };
         }
         return 0;
@@ -453,8 +1540,9 @@ pub struct WasmModuleHandle {
 
     fn unload(*_, alloc: std.mem.Allocator) {
         if (m := _.raw) {
-            unsafe { wasm_runtime_unload(m); }
+            wasmRtUnloadMod(m, _.use_classic);
             _.raw = null;
+            _.use_classic = false;
         }
         if (_.bytecode.len > 0) {
             alloc.free(_.bytecode);
@@ -471,6 +1559,7 @@ pub struct WasmInstanceHandle {
     raw: (*WASMModuleInstanceCommon)?;
     exec_env: (*WASMExecEnv)?;
     c_inst: (*WasmInstanceT)?;
+    use_classic: bool = false;
 
     fn isValid(): bool {
         return _.raw != null && _.exec_env != null;
@@ -478,28 +1567,28 @@ pub struct WasmInstanceHandle {
 
     fn lookupFunction(name: [*:0]const u8): *!? {
         if (inst := _.raw) {
-            return unsafe { wasm_runtime_lookup_function(inst, name) };
+            return wasmRtLookupFunction(inst, name, _.use_classic);
         }
         return null;
     }
 
     fn lookupMemory(name: [*:0]const u8): (*WASMMemoryInstance)? {
         if (inst := _.raw) {
-            return unsafe { wasm_runtime_lookup_memory(inst, name) };
+            return wasmRtLookupMemory(inst, name, _.use_classic);
         }
         return null;
     }
 
     fn getException(): ([*:0]const u8)? {
         if (inst := _.raw) {
-            return unsafe { wasm_runtime_get_exception(inst) };
+            return wasmRtGetException(inst, _.use_classic);
         }
         return null;
     }
 
     fn clearException() {
         if (inst := _.raw) {
-            unsafe { wasm_runtime_clear_exception(inst); }
+            wasmRtClearException(inst, _.use_classic);
         }
     }
 
@@ -512,6 +1601,9 @@ pub struct WasmInstanceHandle {
     ): bool {
         if (ee := _.exec_env) {
             if (func_inst == null) return false;
+            if (_.use_classic) {
+                return wasmRtCallWasmA(ee, func_inst, num_results, results, num_args, args, true);
+            }
             const prev_ee = unsafe { wasm_runtime_get_exec_env_tls() };
             const switched = prev_ee != null && prev_ee != ee;
             if (switched) {
@@ -532,6 +1624,9 @@ pub struct WasmInstanceHandle {
     ): bool {
         if (ee := _.exec_env) {
             if (func_inst == null) return false;
+            if (_.use_classic) {
+                return wasmRtCallWasm(ee, func_inst, argc_cells, argv_cells, true);
+            }
             const prev_ee = unsafe { wasm_runtime_get_exec_env_tls() };
             const switched = prev_ee != null && prev_ee != ee;
             if (switched) {
@@ -547,18 +1642,20 @@ pub struct WasmInstanceHandle {
 
     fn destroy(*_) {
         const raw_key = _.raw;
+        const uc = _.use_classic;
         if (ee := _.exec_env) {
-            unsafe { wasm_runtime_destroy_exec_env(ee); }
+            wasmRtDestroyExecEnv(ee, uc);
             _.exec_env = null;
         }
         if (ci := _.c_inst) {
-            unsafe { wasm_instance_delete(ci); }
+            wasmRtInstanceDelete(ci, uc);
             _.c_inst = null;
             _.raw = null;
         } else if (inst := _.raw) {
-            unsafe { wasm_runtime_deinstantiate(inst); }
+            wasmRtDeinstantiate(inst, uc);
             _.raw = null;
         }
+        _.use_classic = false;
         if (rk := raw_key) {
             wasmRtReleaseAuxModule(rk);
         }
@@ -569,15 +1666,17 @@ struct WasmOwnedAuxModule {
     inst_raw: *WASMModuleInstanceCommon;
     mod_raw: *WASMModuleCommon;
     bytecode: []u8;
+    use_classic: bool;
 }
 
 let g_wasm_aux_modules: std.ArrayList(WasmOwnedAuxModule) = .empty;
 
-fn wasmRtRegisterAuxModule(inst_raw: *WASMModuleInstanceCommon, mod_raw: *WASMModuleCommon, bytecode: []u8) {
+fn wasmRtRegisterAuxModule(inst_raw: *WASMModuleInstanceCommon, mod_raw: *WASMModuleCommon, bytecode: []u8, use_classic: bool) {
     g_wasm_aux_modules.append(std.heap.c_allocator, WasmOwnedAuxModule{
         inst_raw: inst_raw,
         mod_raw: mod_raw,
         bytecode: bytecode,
+        use_classic: use_classic,
     }) catch {};
 }
 
@@ -586,7 +1685,7 @@ fn wasmRtReleaseAuxModule(inst_raw: *WASMModuleInstanceCommon) {
     while (i < g_wasm_aux_modules.items.len) : (i += 1) {
         if (g_wasm_aux_modules.items[i].inst_raw == inst_raw) {
             const entry = g_wasm_aux_modules.swapRemove(i);
-            unsafe { wasm_runtime_unload(entry.mod_raw); }
+            wasmRtUnloadMod(entry.mod_raw, entry.use_classic);
             if (entry.bytecode.len > 0) {
                 std.heap.c_allocator.free(entry.bytecode);
             }
@@ -1011,6 +2110,22 @@ pub fn wasmValidateBytes(bytes: []const u8): bool {
         unsafe { wasm_runtime_unload(mod); }
         return wasmValidateBranchLabelTypes(alloc, copy);
     }
+    if (wasmRtErrorNeedsClassicFallback(err_buf[0..128])) {
+        let c_copy = alloc.alloc(u8, bytes.len) catch return false;
+        defer alloc.free(c_copy);
+        if (s := san_opt) {
+            if (c_copy.len == s.len) @memcpy(c_copy, s) else @memcpy(c_copy, bytes);
+        } else {
+            @memcpy(c_copy, bytes);
+        }
+        wasmDowngradeRelaxedSimdInPlace(c_copy);
+        let c_err: [128]u8 = @splat(0);
+        const c_mod_opt = wasmRtClassicLoad(c_copy.ptr, @as(u32, @intCast(c_copy.len)), unsafe { @ptrCast(&c_err[0]) }, 128);
+        if (cm := c_mod_opt) {
+            wasmRtClassicUnload(cm);
+            return wasmValidateBranchLabelTypes(alloc, c_copy);
+        }
+    }
     return false;
 }
 
@@ -1056,18 +2171,41 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
     }
     wasmDowngradeRelaxedSimdInPlace(owned);
     const err_len: u32 = @as(u32, @intCast(err_out.len));
-    const mod_opt = unsafe { wasm_runtime_load(owned.ptr, @as(u32, @intCast(owned.len)), err_out.ptr, err_len) };
+    let mod_opt = unsafe { wasm_runtime_load(owned.ptr, @as(u32, @intCast(owned.len)), err_out.ptr, err_len) };
+    let used_classic: bool = false;
+    if (mod_opt == null && wasmRtErrorNeedsClassicFallback(err_out)) {
+        const c_san_opt = wasmSanitizeCustomSections(alloc, bytes);
+        let c_owned: []u8 = [];
+        if (cs := c_san_opt) {
+            c_owned = cs;
+        } else {
+            c_owned = alloc.alloc(u8, bytes.len) catch [];
+            if (c_owned.len == bytes.len && bytes.len > 0) @memcpy(c_owned, bytes);
+        }
+        if (c_owned.len > 0) {
+            wasmDowngradeRelaxedSimdInPlace(c_owned);
+            const c_mod_opt = wasmRtClassicLoad(c_owned.ptr, @as(u32, @intCast(c_owned.len)), err_out.ptr, err_len);
+            if (c_mod_opt != null) {
+                alloc.free(owned);
+                owned = c_owned;
+                mod_opt = c_mod_opt;
+                used_classic = true;
+            } else {
+                alloc.free(c_owned);
+            }
+        }
+    }
     if (mod_opt == null) {
         alloc.free(owned);
-        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
+        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
     }
     if (!wasmValidateBranchLabelTypes(alloc, owned)) {
-        unsafe { wasm_runtime_unload(mod_opt.?); }
+        wasmRtUnloadMod(mod_opt.?, used_classic);
         alloc.free(owned);
         const msg = "ValidationError: branch target type mismatch";
         const n = @min(msg.len, err_out.len);
         if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
-        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
+        return WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [], use_classic: false };
     }
     let orig_copy: []u8 = [];
     if (bytes.len > 0) {
@@ -1077,7 +2215,7 @@ pub fn wasmLoadModule(alloc: std.mem.Allocator, bytes: []const u8, err_out: []u8
             orig_copy = c;
         }
     }
-    return WasmModuleHandle{ raw: mod_opt, bytecode: owned, orig_bytecode: orig_copy };
+    return WasmModuleHandle{ raw: mod_opt, bytecode: owned, orig_bytecode: orig_copy, use_classic: used_classic };
 }
 
 fn wasmIsWamrBuiltinModName(name: []const u8): bool {
@@ -1953,8 +3091,9 @@ fn wasmRewriteForInstantiate(
 
 pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: u32, err_out: []u8): WasmInstanceHandle {
     const m = mod.raw;
-    if (m == null) return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+    if (m == null) return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
 
+    const uc = mod.use_classic;
     const alloc = std.heap.c_allocator;
     let active_mod: *WASMModuleCommon = m.?;
     let is_aux: bool = false;
@@ -1965,7 +3104,7 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
         if (rw := rw_opt) {
             if (rw.removed_imp_slots.len > 0) alloc.free(rw.removed_imp_slots);
             let rw_err: [128]u8 = @splat(0);
-            const loaded = unsafe { wasm_runtime_load(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), @ptrCast(&rw_err[0]), 128) };
+            const loaded = wasmRtLoadMod(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), unsafe { @ptrCast(&rw_err[0]) }, 128, uc);
             if (lm := loaded) {
                 active_mod = lm;
                 is_aux = true;
@@ -1977,32 +3116,33 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
     }
 
     let has_export_table: bool = false;
-    const exp_cnt = unsafe { wasm_runtime_get_export_count(active_mod) };
+    const exp_cnt = wasmRtGetExportCount(active_mod, uc);
     let eci: i32 = 0;
     while (eci < exp_cnt) : (eci += 1) {
         let et = WasmExportT{ name: null, kind: 0, type_ptr: null };
-        unsafe { wasm_runtime_get_export_type(active_mod, eci, &et); }
+        wasmRtGetExportType(active_mod, eci, &et, uc);
         if (et.kind == WASM_KIND_TABLE) {
             has_export_table = true;
             break;
         }
     }
     if (has_export_table) {
-        if (store_ptr := wasmRtStore()) {
+        const store_opt = if (uc) wasmRtClassicStore() else wasmRtStore();
+        if (store_ptr := store_opt) {
             let empty_imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
             let trap: (*WasmTrapT)? = null;
             let mod_ptr_opt: (*WASMModuleCommon)? = active_mod;
-            const prev_ee_t = unsafe { wasm_runtime_get_exec_env_tls() };
-            if (prev_ee_t != null) {
+            const prev_ee_t = if (uc) null else unsafe { wasm_runtime_get_exec_env_tls() };
+            if (!uc && prev_ee_t != null) {
                 unsafe { wasm_runtime_set_exec_env_tls(null); }
             }
-            const ci_opt = unsafe { wasm_instance_new_with_args(store_ptr, &mod_ptr_opt, &empty_imports, &trap, stack_size, heap_size) };
-            if (prev_ee_t != null) {
+            const ci_opt = wasmRtInstanceNewWithArgs(store_ptr, &mod_ptr_opt, &empty_imports, &trap, stack_size, heap_size, uc);
+            if (!uc && prev_ee_t != null) {
                 unsafe { wasm_runtime_set_exec_env_tls(prev_ee_t); }
             }
             if (t := trap) {
                 let msg_vec = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-                unsafe { wasm_trap_message(t, &msg_vec); }
+                wasmRtTrapMessage(t, &msg_vec, uc);
                 const msg_len = if (msg_vec.num_elems > 0) msg_vec.num_elems else msg_vec.size;
                 if (msg_vec.data != null && msg_len > 0 && err_out.len > 0) {
                     const src = unsafe { @as([*]const u8!, @ptrCast(msg_vec.data.?)) };
@@ -2012,58 +3152,58 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
                         err_out[n] = 0;
                     }
                 }
-                unsafe { wasm_byte_vec_delete(&msg_vec); }
-                unsafe { wasm_trap_delete(t); }
+                wasmRtByteVecDelete(&msg_vec, uc);
+                wasmRtTrapDelete(t, uc);
             }
             if (ci := ci_opt) {
                 if (inst := ci.inst_comm_rt) {
-                    const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+                    const ee_opt = wasmRtCreateExecEnv(inst, stack_size, uc);
                     if (ee_opt != null) {
                         if (is_aux) {
-                            wasmRtRegisterAuxModule(inst, active_mod, aux_bytes);
+                            wasmRtRegisterAuxModule(inst, active_mod, aux_bytes, uc);
                         }
-                        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci };
+                        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci, use_classic: uc };
                     }
                 }
-                unsafe { wasm_instance_delete(ci); }
+                wasmRtInstanceDelete(ci, uc);
             }
             if (is_aux) {
-                unsafe { wasm_runtime_unload(active_mod); }
+                wasmRtUnloadMod(active_mod, uc);
                 if (aux_bytes.len > 0) alloc.free(aux_bytes);
             }
-            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
         }
     }
 
     const err_len: u32 = @as(u32, @intCast(err_out.len));
-    const prev_ee = unsafe { wasm_runtime_get_exec_env_tls() };
-    if (prev_ee != null) {
+    const prev_ee = if (uc) null else unsafe { wasm_runtime_get_exec_env_tls() };
+    if (!uc && prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(null); }
     }
-    const inst_opt = unsafe { wasm_runtime_instantiate(active_mod, stack_size, heap_size, err_out.ptr, err_len) };
-    if (prev_ee != null) {
+    const inst_opt = wasmRtInstantiateRaw(active_mod, stack_size, heap_size, err_out.ptr, err_len, uc);
+    if (!uc && prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(prev_ee); }
     }
     if (inst := inst_opt) {
-        const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+        const ee_opt = wasmRtCreateExecEnv(inst, stack_size, uc);
         if (ee_opt == null) {
-            unsafe { wasm_runtime_deinstantiate(inst); }
+            wasmRtDeinstantiate(inst, uc);
             if (is_aux) {
-                unsafe { wasm_runtime_unload(active_mod); }
+                wasmRtUnloadMod(active_mod, uc);
                 if (aux_bytes.len > 0) alloc.free(aux_bytes);
             }
-            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
         }
         if (is_aux) {
-            wasmRtRegisterAuxModule(inst, active_mod, aux_bytes);
+            wasmRtRegisterAuxModule(inst, active_mod, aux_bytes, uc);
         }
-        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: null };
+        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: null, use_classic: uc };
     }
     if (is_aux) {
-        unsafe { wasm_runtime_unload(active_mod); }
+        wasmRtUnloadMod(active_mod, uc);
         if (aux_bytes.len > 0) alloc.free(aux_bytes);
     }
-    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
 }
 
 pub fn wasmInstantiateModuleWithImports(
@@ -2073,12 +3213,13 @@ pub fn wasmInstantiateModuleWithImports(
     heap_size: u32,
     err_out: []u8,
 ): WasmInstanceHandle {
-    const store_opt = wasmRtStore();
+    const uc = mod.use_classic;
+    const store_opt = if (uc) wasmRtClassicStore() else wasmRtStore();
     if (store_opt == null || mod.raw == null) {
         const msg = "WAMR store not initialized";
         const n = @min(msg.len, err_out.len);
         if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
-        return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+        return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
     }
 
     const alloc = std.heap.c_allocator;
@@ -2103,7 +3244,7 @@ pub fn wasmInstantiateModuleWithImports(
         const rw_opt = wasmRewriteForInstantiate(alloc, src_bytes, true);
         if (rw := rw_opt) {
             let rw_err: [128]u8 = @splat(0);
-            const loaded = unsafe { wasm_runtime_load(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), @ptrCast(&rw_err[0]), 128) };
+            const loaded = wasmRtLoadMod(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), unsafe { @ptrCast(&rw_err[0]) }, 128, uc);
             if (loaded != null) {
                 mod_raw = loaded;
                 is_aux = true;
@@ -2163,18 +3304,18 @@ pub fn wasmInstantiateModuleWithImports(
     }
 
     let trap: (*WasmTrapT)? = null;
-    const prev_ee = unsafe { wasm_runtime_get_exec_env_tls() };
-    if (prev_ee != null) {
+    const prev_ee = if (uc) null else unsafe { wasm_runtime_get_exec_env_tls() };
+    if (!uc && prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(null); }
     }
-    const ci_opt = unsafe { wasm_instance_new_with_args(store_opt.?, &mod_raw, active_imports, &trap, stack_size, heap_size) };
-    if (prev_ee != null) {
+    const ci_opt = wasmRtInstanceNewWithArgs(store_opt.?, &mod_raw, active_imports, &trap, stack_size, heap_size, uc);
+    if (!uc && prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(prev_ee); }
     }
     let copied_err: bool = false;
     if (t := trap) {
         let msg_vec = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
-        unsafe { wasm_trap_message(t, &msg_vec); }
+        wasmRtTrapMessage(t, &msg_vec, uc);
         const msg_len = if (msg_vec.num_elems > 0) msg_vec.num_elems else msg_vec.size;
         if (msg_vec.data != null && msg_len > 0 && err_out.len > 0) {
             const src = unsafe { @as([*]const u8!, @ptrCast(msg_vec.data.?)) };
@@ -2185,39 +3326,39 @@ pub fn wasmInstantiateModuleWithImports(
                 copied_err = true;
             }
         }
-        unsafe { wasm_byte_vec_delete(&msg_vec); }
-        unsafe { wasm_trap_delete(t); }
+        wasmRtByteVecDelete(&msg_vec, uc);
+        wasmRtTrapDelete(t, uc);
     }
     if (ci := ci_opt) {
         const inst_opt = ci.inst_comm_rt;
         if (inst := inst_opt) {
-            const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+            const ee_opt = wasmRtCreateExecEnv(inst, stack_size, uc);
             if (ee_opt == null) {
-                unsafe { wasm_instance_delete(ci); }
+                wasmRtInstanceDelete(ci, uc);
                 if (is_aux && mod_raw != null) {
-                    unsafe { wasm_runtime_unload(mod_raw.?); }
+                    wasmRtUnloadMod(mod_raw.?, uc);
                     if (aux_bytes.len > 0) alloc.free(aux_bytes);
                 }
-                return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+                return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
             }
             if (deferred_start) {
-                const start_fn = unsafe { wasm_runtime_lookup_function(inst, "__cap_wasm_start_fn__") };
+                const start_fn = wasmRtLookupFunction(inst, "__cap_wasm_start_fn__", uc);
                 if (start_fn != null) {
                     let dummy_a: [1]WasmValT = [ wasmValI32(0) ];
                     let dummy_r: [1]WasmValT = [ wasmValI32(0) ];
                     const a_ptr: [*]WasmValT! = unsafe { @ptrCast(&dummy_a[0]) };
                     const r_ptr: [*]WasmValT! = unsafe { @ptrCast(&dummy_r[0]) };
-                    const prev_ee2 = unsafe { wasm_runtime_get_exec_env_tls() };
-                    const switched2 = prev_ee2 != null && prev_ee2 != ee_opt.?;
+                    const prev_ee2 = if (uc) null else unsafe { wasm_runtime_get_exec_env_tls() };
+                    const switched2 = !uc && prev_ee2 != null && prev_ee2 != ee_opt.?;
                     if (switched2) {
                         unsafe { wasm_runtime_set_exec_env_tls(null); }
                     }
-                    const start_ok = unsafe { wasm_runtime_call_wasm_a(ee_opt.?, start_fn, 0, r_ptr, 0, a_ptr) };
+                    const start_ok = wasmRtCallWasmA(ee_opt.?, start_fn, 0, r_ptr, 0, a_ptr, uc);
                     if (switched2) {
                         unsafe { wasm_runtime_set_exec_env_tls(prev_ee2); }
                     }
                     if (!start_ok) {
-                        const exc_opt = unsafe { wasm_runtime_get_exception(inst) };
+                        const exc_opt = wasmRtGetException(inst, uc);
                         if (exc_p := exc_opt) {
                             const exc_s = unsafe { std.mem.span(exc_p) };
                             if (err_out.len > 0 && exc_s.len > 0) {
@@ -2231,25 +3372,25 @@ pub fn wasmInstantiateModuleWithImports(
                             @memcpy(err_out[0..n], msg[0..n]);
                             err_out[n] = 0;
                         }
-                        unsafe { wasm_runtime_destroy_exec_env(ee_opt.?); }
-                        unsafe { wasm_instance_delete(ci); }
+                        wasmRtDestroyExecEnv(ee_opt.?, uc);
+                        wasmRtInstanceDelete(ci, uc);
                         if (is_aux && mod_raw != null) {
-                            unsafe { wasm_runtime_unload(mod_raw.?); }
+                            wasmRtUnloadMod(mod_raw.?, uc);
                             if (aux_bytes.len > 0) alloc.free(aux_bytes);
                         }
-                        return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+                        return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
                     }
                 }
             }
             if (is_aux && mod_raw != null) {
-                wasmRtRegisterAuxModule(inst, mod_raw.?, aux_bytes);
+                wasmRtRegisterAuxModule(inst, mod_raw.?, aux_bytes, uc);
             }
-            return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci };
+            return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci, use_classic: uc };
         }
-        unsafe { wasm_instance_delete(ci); }
+        wasmRtInstanceDelete(ci, uc);
     }
     if (is_aux && mod_raw != null) {
-        unsafe { wasm_runtime_unload(mod_raw.?); }
+        wasmRtUnloadMod(mod_raw.?, uc);
         if (aux_bytes.len > 0) alloc.free(aux_bytes);
     }
     if (!copied_err) {
@@ -2257,7 +3398,7 @@ pub fn wasmInstantiateModuleWithImports(
         const n = @min(msg.len, err_out.len);
         if (n > 0) @memcpy(err_out[0..n], msg[0..n]);
     }
-    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+    return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null, use_classic: false };
 }
 
 pub fn wasmCreateTrap(msg: []const u8): (*WasmTrapT)? {

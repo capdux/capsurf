@@ -1274,3 +1274,7 @@
 ### P2297 — Double `0px PASS` (`overflowing-block-002-print` + `grid-baseline-justify-001`)
 - `cascade.cp` (`PROP_WORD_BREAK`, inheritance, `applyDeclaration`) + `moli_adapter.cp` (`ma_mapWordBreak`) + `taffy_driver.cp` (`td_measureAhemText` `break_all` with ancestor lookup) closed `css/css-break/overflowing-block-002-print.html` (`48,384px -> 0px PASS`, `93ms`).
 - `painter.cp:1693,1744`: Ahem `&nbsp;` (`U+00A0`) and `U+3000` advance 1em with zero ink, matching normal text rendering; closed `css/css-grid/alignment/grid-baseline-justify-001.html` (`12,994px -> 0px PASS`, `104ms`).
+### P2303 — Dual-Library WAMR Classic `dlopen` Backend (`+47` new `wasm/` `PASS`es, `FAIL: 259 -> 212`)
+- WAMR 2.4.3 forbids `FAST_INTERP+SIMD` and `CLASSIC_INTERP+MULTI_MEMORY/MEMORY64/EXCE_HANDLING` in the same library. Built `libiwasm.so` (587KB, 453 exports) in `vendor/wasm-micro-runtime/build-capsurf-classic`, loaded lazily with `RTLD_NOW_LOCAL` inside `wasm_rt.cp` (`ClassicWasmVTable`), and routed all classic module/instance/import/export/memory/table/global calls in `window_tail_globals_impl.cp` with strict `use_classic` isolation.
+- Flipped **47** new WPT tests to `PASS` in a single build (`17` `memory64/` + `30` `multi-memory/`) with zero regression on `simd_i32x4_arith.wast.js.html` (`754/754`).
+- Remaining follow-ups: 10 `multi-memory` (`imports{2,3,4}`, `linking{0,1,2,3}`, `load1`, `memory_grow`, `memory_size_import`), 4 `memory64` (`table_{fill,get,grow,set}64` RC=134), and `exceptions/` (4).

@@ -4451,6 +4451,8 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     let ci: usize = 0;
     let run_tx: f32 = 0.0;
     let run_ty: f32 = 0.0;
+    let run_sx: f32 = 1.0;
+    let run_sy: f32 = 1.0;
     while (ci < depth) : (ci += 1) {
         const nid = rev_chain[depth - 1 - ci];
         chain[ci] = nid;
@@ -4468,6 +4470,10 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                 if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
                     const lty = cs.transform_ty.resolvePx(nb.rect.height, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
                     if (std.math.isFinite(lty)) run_ty += lty;
+                }
+                if (cs.has_transform_scale) {
+                    if (std.math.isFinite(cs.transform_sx)) run_sx *= cs.transform_sx;
+                    if (std.math.isFinite(cs.transform_sy)) run_sy *= cs.transform_sy;
                 }
             }
         }
@@ -4714,10 +4720,10 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
 
     const last_box = &lt.boxes.items[@as(usize, node_id)];
     info.rect = Rect {
-        x: vp_x[depth - 1],
-        y: vp_y[depth - 1],
-        width: last_box.rect.width,
-        height: last_box.rect.height,
+        x: vp_x[depth - 1] * run_sx,
+        y: vp_y[depth - 1] * run_sy,
+        width: last_box.rect.width * run_sx,
+        height: last_box.rect.height * run_sy,
         visible: last_box.rect.visible,
     };
     info.anc_scroll_x = anc_scroll_x;
