@@ -3802,18 +3802,7 @@ fn getNodeAlignmentValue(ctx: *JSContext, node: JSValue): []const u8 {
     while (jsIsObj(cur)) {
         if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
         const style_obj = getPropCStr(ctx, cur, "style");
-        let skip_inline = false;
-        if (jsIsObj(style_obj)) {
-            const disp = getPropCStr(ctx, style_obj, "display");
-            if (ds := valueToLowerSlice(ctx, disp, alloc)) {
-                const dt = std.mem.trim(u8, ds, " \t\r\n");
-                if (std.mem.eql(u8, dt, "inline") || std.mem.eql(u8, dt, "none")) {
-                    skip_inline = true;
-                }
-                alloc.free(ds);
-            }
-            JS_FreeValue(ctx, disp);
-        }
+        const skip_inline = !isBlockNodeForEditing(ctx, cur);
 
         if (!skip_inline) {
             if (jsIsObj(style_obj)) {
@@ -4531,6 +4520,9 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
         }
     }
 
+    const orig_klen = @as(i32, @intCast(kids.items.len));
+    const tail_after_end = orig_klen - end_idx;
+
     // Pass 1: strip existing align/style.text-align/center within selected nodes
     let si: i32 = start_idx;
     while (si < end_idx) : (si += 1) {
@@ -4543,10 +4535,14 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     collectNodeChildren(ctx, parent, &kids);
     if (kids.items.len == 0) return;
 
-    // Clamp range to new child list
+    // Adjust end_idx to preserve the exact number of trailing unselected siblings
     const nklen = @as(i32, @intCast(kids.items.len));
+    if (nklen >= tail_after_end) {
+        end_idx = nklen - tail_after_end;
+    }
     if (start_idx >= nklen) return;
     if (end_idx > nklen) end_idx = nklen;
+    if (end_idx < start_idx) end_idx = start_idx;
 
     // Extend across adjacent editable whitespace-only text nodes so surrounding
     // align-only <div>/<center> wrappers can merge cleanly per W3C editing block-extend.
@@ -11225,11 +11221,26 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, ca, &kids);
     if (kids.items.len == 0) {
-        if (!jsStrictEq(ca, host) && isNodeEditable(ctx, ca) && getPropInt(ctx, ca, "nodeType", 0) == 1) {
+        if (isNodeEditable(ctx, ca) && getPropInt(ctx, ca, "nodeType", 0) == 1) {
             const cat_e = getNodeTagLower(ctx, ca, alloc);
-            const ca_e_pd = std.mem.eql(u8, cat_e, "p") || std.mem.eql(u8, cat_e, "div");
+            const ca_e_p = std.mem.eql(u8, cat_e, "p");
+            const ca_e_div = std.mem.eql(u8, cat_e, "div");
             if (cat_e.len > 0) alloc.free(cat_e);
-            if (ca_e_pd) {
+            if (jsStrictEq(ca, host) || ca_e_div) {
+                const list_e = fbCreateElem(ctx, doc, ce_fn, target_tag);
+                const li_e = fbCreateElem(ctx, doc, ce_fn, "li");
+                if (jsIsObj(list_e) && jsIsObj(li_e)) {
+                    delAppendChild(ctx, list_e, li_e);
+                    delAppendChild(ctx, ca, list_e);
+                    listMergeWithAdjacentSameTag(ctx, list_e, target_tag, alloc);
+                    setRangeEndpoints(ctx, range, li_e, 0, li_e, 0);
+                    JS_FreeValue(ctx, li_e);
+                    JS_FreeValue(ctx, list_e);
+                    return true;
+                }
+                JS_FreeValue(ctx, li_e);
+                JS_FreeValue(ctx, list_e);
+            } else if (ca_e_p) {
                 const ca_p = getPropCStr(ctx, ca, "parentNode");
                 defer JS_FreeValue(ctx, ca_p);
                 if (jsIsObj(ca_p)) {
@@ -12254,9 +12265,8 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
             if (c_so == 0 && c_eo == flen) {
                 const ptag_a = getNodeTagLower(ctx, parent, alloc);
                 const is_pure_p = isPureInlineValueElem(ctx, parent, ptag_a, cmd, alloc);
-                const tag_mismatch_fc = std.mem.eql(u8, cmd, "forecolor") && !std.mem.eql(u8, ptag_a, wrap_tag);
                 if (ptag_a.len > 0) alloc.free(ptag_a);
-                if (is_pure_p && !tag_mismatch_fc && ancestorMatchesInlineValue(ctx, parent, cmd, val, alloc)) {
+                if (is_pure_p && ancestorMatchesInlineValue(ctx, parent, cmd, val, alloc)) {
                     const pfc_a = getPropCStr(ctx, parent, "firstChild");
                     const plc_a = getPropCStr(ctx, parent, "lastChild");
                     const sole_a = jsIsObj(pfc_a) && jsIsObj(plc_a) && jsStrictEq(pfc_a, plc_a);
