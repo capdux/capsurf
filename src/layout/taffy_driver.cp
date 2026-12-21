@@ -18422,6 +18422,7 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
 
         let col_idx: u32 = 0;
         let cur_pos: f32 = 0.0;
+        let prev_m_end: f32 = 0.0;
 
         let cid = m_box.first_child;
         let guard: u32 = 0;
@@ -18446,19 +18447,25 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                 if (cur_pos >= col_block - 0.001) {
                     col_idx += 1;
                     cur_pos = 0.0;
+                    prev_m_end = 0.0;
                 }
 
-                if (c_m_start > 0.0 && (cur_pos > 0.001 || col_idx == 0)) {
-                    cur_pos += c_m_start;
+                // CSS Break 3 / CSS 2.1: collapse adjacent sibling block margins;
+                // a column break truncates the trailing margin (prev_m_end = 0).
+                const eff_m_start = if (cur_pos > 0.001) @max(0.0, c_m_start - prev_m_end) else c_m_start;
+                if (eff_m_start > 0.0 && (cur_pos > 0.001 || col_idx == 0)) {
+                    cur_pos += eff_m_start;
                     if (cur_pos >= col_block - 0.001) {
                         col_idx += 1;
                         cur_pos = 0.0;
                     }
                 }
+                prev_m_end = 0.0;
 
                 if (avoid_inside && cur_pos > 0.001 && cur_pos + c_block > col_block + 0.001) {
                     col_idx += 1;
                     cur_pos = 0.0;
+                    prev_m_end = 0.0;
                 }
 
                 const col_off = @as(f32, @floatFromInt(col_idx)) * col_stride;
@@ -18507,8 +18514,10 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     if (cur_pos + c_m_end >= col_block - 0.001) {
                         col_idx += 1;
                         cur_pos = 0.0;
+                        prev_m_end = 0.0;
                     } else {
                         cur_pos += c_m_end;
+                        prev_m_end = c_m_end;
                     }
                 }
             }

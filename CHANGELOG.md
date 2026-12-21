@@ -2149,3 +2149,4 @@
 - **P2317**: Fixed `wasm/core/multi-memory/linking1` (29/29); advanced `linking3` to 29/30 and `imports4` to 22/25; wired `ugNormalLineHeightPxForEl` into `window_css_used_geom_impl.cp`.
 - **P2321**: Fixed `wasm/core/multi-memory/imports4` (25/25, `9/9` regressions green); aligned `WASM_KIND_TABLE` across Fast/Classic engines and added `.ListItem`/`.FlowRoot` to `taffy_driver.cp` float projection.
 - **P2323**: Fixed `css/css-values/lh-unit-003.html` (2/2, `5/5` regressions green) via native `@tls` webfont vertical metrics bridge (`src/css/webfont_metrics.cp`) and `__capsurf_cssom_epoch` invalidation in `dom_binding.cp`.
+- **P2324**: Added sibling vertical margin collapsing and column-break truncation in `td_layoutMulticolBoxes` (`grid-item-mixed-baseline-004.html` `2,014px -> 1,323px`, `-34%`, `5/5` regressions green).
