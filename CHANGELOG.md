@@ -2165,3 +2165,4 @@
 - **P2351**: Crossed `98.00%` milestone (`PASS = 11,567 / 11,801 = 98.02%`, `FAIL = 176`) and closed 65th 100.0% directory `/wasm/core/memory64/` (25/25 PASS). Fixed `binary_leb128_64` (7/7), `memory64` (107/107), and `table64` (41/41).
 - **P2352**: Fixed `wasm/jsapi/gc/i31.tentative.any.html` (`0/6 -> 6/6 PASS`, `8/8` green; `FAIL = 175`, `PASS = 11,568 / 11,801 = 98.03%`).
 - **P2353**: Implemented WAMR `WASM_OP_ARRAY_NEW_ELEM` (`0xfb 0x0a`); fixed `wasm/core/gc/array_new_elem.wast.js.html` (36/36 PASS, `FAIL = 174`, `PASS = 11,569 / 11,801 = 98.03%`).
+- **P2354**: Fixed `wasm/jsapi/gc/casts.tentative.any.html` (`0/11 -> 11/11 PASS`, `10/10` green; `FAIL = 173`, `PASS = 11,570 / 11,801 = 98.04%`).
