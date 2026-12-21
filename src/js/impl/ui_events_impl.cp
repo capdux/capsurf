@@ -351,12 +351,14 @@ fn registerUiEventClass(
 
 struct UIEventData {
     view: JSValue,
+    pseudo_target: JSValue,
     detail: f64,
     which: f64,
 }
 
 fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool): bool {
     ui.view = jsNull();
+    ui.pseudo_target = jsNull();
     ui.detail = 0.0;
     ui.which = 0.0;
 
@@ -390,6 +392,7 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     if (ptr := JS_GetOpaque(val, g_uievent_class_id)) {
         const data = unsafe { @as(*UIEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.view);
+        JS_FreeValueRT(rt, data.pseudo_target);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -398,6 +401,7 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     if (ptr := JS_GetOpaque(val, g_uievent_class_id)) {
         const data = unsafe { @as(*UIEventData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.view, mark_func);
+        JS_MarkValue(rt, data.pseudo_target, mark_func);
     }
 }
 
@@ -421,6 +425,7 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     let ok = true;
     if (!initUIEventData(ctx, data, opts, &ok)) {
         JS_FreeValue(ctx, data.view);
+        JS_FreeValue(ctx, data.pseudo_target);
         alloc.destroy(data);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -457,7 +462,17 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_uievent_class_id);
     if (ptr == null) return jsException();
-    return jsNull();
+    const d = unsafe { @as(*UIEventData, @ptrCast(ptr.?)) };
+    if (!jsIsNull(d.pseudo_target) && !jsIsUndefined(d.pseudo_target)) {
+        return JS_DupValue(ctx, d.pseudo_target);
+    }
+    const prop = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurfPseudoTarget") };
+    if (jsIsException(prop)) return jsNull();
+    if (jsIsUndefined(prop) || jsIsNull(prop)) {
+        JS_FreeValue(ctx, prop);
+        return jsNull();
+    }
+    return prop;
 }
 
 fn isEventDispatching(ctx: *JSContext, this_val: JSValue): bool {
@@ -575,6 +590,7 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
     if (ptr := JS_GetOpaque(val, g_mouseevent_class_id)) {
         const data = unsafe { @as(*MouseEventData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.ui.view);
+        JS_FreeValueRT(rt, data.ui.pseudo_target);
         JS_FreeValueRT(rt, data.related_target);
         std.heap.c_allocator.destroy(data);
     }
@@ -584,6 +600,7 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
     if (ptr := JS_GetOpaque(val, g_mouseevent_class_id)) {
         const data = unsafe { @as(*MouseEventData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.ui.view, mark_func);
+        JS_MarkValue(rt, data.ui.pseudo_target, mark_func);
         JS_MarkValue(rt, data.related_target, mark_func);
     }
 }

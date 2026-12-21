@@ -2389,6 +2389,45 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          metaKey: kMod.metaKey\n" ++
     "        });\n" ++
     "      }\n" ++
+    "      function _hitPseudo(el, x, y) {\n" ++
+    "        if (!el || el.nodeType !== 1 || typeof el.pseudo !== 'function') return null;\n" ++
+    "        if (typeof root.getComputedStyle !== 'function') return null;\n" ++
+    "        var r = null;\n" ++
+    "        try { r = (typeof el.getBoundingClientRect === 'function') ? el.getBoundingClientRect() : null; } catch (_eR) {}\n" ++
+    "        var pseudos = ['::after', '::before'];\n" ++
+    "        for (var pi = 0; pi < pseudos.length; pi++) {\n" ++
+    "          var pn = pseudos[pi];\n" ++
+    "          var ps = null;\n" ++
+    "          try { ps = root.getComputedStyle(el, pn); } catch (_ePs) {}\n" ++
+    "          if (!ps) continue;\n" ++
+    "          var cnt = ps.content;\n" ++
+    "          if (!cnt || cnt === 'none' || cnt === 'normal' || cnt === '') continue;\n" ++
+    "          if (ps.display === 'none' || ps.visibility === 'hidden' || ps.pointerEvents === 'none') continue;\n" ++
+    "          var pw = parseFloat(ps.width);\n" ++
+    "          var ph = parseFloat(ps.height);\n" ++
+    "          if (r && isFinite(pw) && isFinite(ph) && (pw <= 0 || ph <= 0)) continue;\n" ++
+    "          if (r) {\n" ++
+    "            var pos = ps.position || '';\n" ++
+    "            if (pos === 'absolute' || pos === 'fixed') {\n" ++
+    "              var pl = parseFloat(ps.left);\n" ++
+    "              var pt = parseFloat(ps.top);\n" ++
+    "              var pr = parseFloat(ps.right);\n" ++
+    "              var pb = parseFloat(ps.bottom);\n" ++
+    "              var bx = isFinite(pl) ? (r.left + pl) : (isFinite(pr) && isFinite(pw) ? (r.right - pr - pw) : r.left);\n" ++
+    "              var by = isFinite(pt) ? (r.top + pt) : (isFinite(pb) && isFinite(ph) ? (r.bottom - pb - ph) : r.top);\n" ++
+    "              var bw = isFinite(pw) ? pw : r.width;\n" ++
+    "              var bh = isFinite(ph) ? ph : r.height;\n" ++
+    "              if (x < bx || x > bx + bw || y < by || y > by + bh) continue;\n" ++
+    "            } else {\n" ++
+    "              if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          var pObj = null;\n" ++
+    "          try { pObj = el.pseudo(pn); } catch (_ePO) {}\n" ++
+    "          if (pObj) return pObj;\n" ++
+    "        }\n" ++
+    "        return null;\n" ++
+    "      }\n" ++
     "      function _isLinkAncestor(el) {\n" ++
     "        var n = el;\n" ++
     "        var guard = 0;\n" ++
@@ -2798,12 +2837,15 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var nextCount = clickCount + 1;\n" ++
     "            var mdPrev = false;\n" ++
     "            if (downTarget) {\n" ++
+    "              var downPseudo = _hitPseudo(downTarget, curX, curY);\n" ++
     "              var pd = _mkPointer('pointerdown', true, true, curX, curY, btnD, nextCount, null);\n" ++
+    "              if (downPseudo) pd.__capsurfPseudoTarget = downPseudo;\n" ++
     "              disp(downTarget, pd);\n" ++
     "              var pdPrev = !!pd.defaultPrevented;\n" ++
     "              mdPrev = pdPrev;\n" ++
     "              if (!pdPrev) {\n" ++
     "                var md = _mkMouse('mousedown', true, true, curX, curY, btnD, nextCount, null);\n" ++
+    "                if (downPseudo) md.__capsurfPseudoTarget = downPseudo;\n" ++
     "                disp(downTarget, md);\n" ++
     "                mdPrev = !!md.defaultPrevented;\n" ++
     "              }\n" ++
@@ -2861,13 +2903,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var clickTarget = (downTarget && upTarget && downTarget === upTarget) ? upTarget : _findLca(downTarget, upTarget);\n" ++
     "            var upDetail = (clickTarget && clickTarget === lastClickTarget) ? (clickCount + 1) : 1;\n" ++
     "            if (upTarget) {\n" ++
-    "              disp(upTarget, _mkPointer('pointerup', true, true, curX, curY, btnU, upDetail, null));\n" ++
-    "              disp(upTarget, _mkMouse('mouseup', true, true, curX, curY, btnU, upDetail, null));\n" ++
+    "              var upPseudo = _hitPseudo(upTarget, curX, curY);\n" ++
+    "              var pu = _mkPointer('pointerup', true, true, curX, curY, btnU, upDetail, null);\n" ++
+    "              if (upPseudo) pu.__capsurfPseudoTarget = upPseudo;\n" ++
+    "              disp(upTarget, pu);\n" ++
+    "              var mu = _mkMouse('mouseup', true, true, curX, curY, btnU, upDetail, null);\n" ++
+    "              if (upPseudo) mu.__capsurfPseudoTarget = upPseudo;\n" ++
+    "              disp(upTarget, mu);\n" ++
     "            }\n" ++
     "            if (btnU === 0 && clickTarget) {\n" ++
     "              if (clickTarget === lastClickTarget) clickCount += 1;\n" ++
     "              else { clickCount = 1; lastClickTarget = clickTarget; }\n" ++
-    "              disp(clickTarget, _mkMouse('click', true, true, curX, curY, btnU, clickCount, null));\n" ++
+    "              var clickPseudo = _hitPseudo(clickTarget, curX, curY);\n" ++
+    "              var ck = _mkMouse('click', true, true, curX, curY, btnU, clickCount, null);\n" ++
+    "              if (clickPseudo) ck.__capsurfPseudoTarget = clickPseudo;\n" ++
+    "              disp(clickTarget, ck);\n" ++
     "              var _dlOpt = null, _dlEl = null, _dlCur = clickTarget, _dlG = 0;\n" ++
     "              while (_dlCur && _dlCur.nodeType === 1 && _dlG++ < 16) {\n" ++
     "                var _dlTag = String(_dlCur.tagName || '').toLowerCase();\n" ++

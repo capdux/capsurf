@@ -6203,6 +6203,173 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         }
     }
 
+    // Validate tag imports (kind == 4) from original bytecode since WAMR wasm_module_imports omits them.
+    if (mod_data.handle.orig_bytecode.len > 0) {
+        const pre_bin_imports = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
+        defer if (pre_bin_imports.len > 0) alloc.free(pre_bin_imports);
+        let has_tag_imp: bool = false;
+        for (pbi of pre_bin_imports) {
+            if (pbi.kind == 4) { has_tag_imp = true; break; }
+        }
+        if (has_tag_imp) {
+            if (!wtgIsObj(import_obj)) {
+                if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                return webidlThrowTypeError(ctx, "WebAssembly.Instance: importObject must be an object");
+            }
+            // Locate type section (id == 1) and import section (id == 2) in orig_bytecode for tag signature checking
+            let ts_bytes: []const u8 = [];
+            let is_bytes: []const u8 = [];
+            let scan_p: usize = 8;
+            while (scan_p < mod_data.handle.orig_bytecode.len) {
+                const sid = mod_data.handle.orig_bytecode[scan_p];
+                scan_p += 1;
+                let slen: u32 = 0;
+                let sshift: u5 = 0;
+                while (scan_p < mod_data.handle.orig_bytecode.len) {
+                    const b = mod_data.handle.orig_bytecode[scan_p];
+                    scan_p += 1;
+                    slen |= (@as(u32, b & 0x7f) << sshift);
+                    if ((b & 0x80) == 0) break;
+                    if (sshift < 28) sshift += 7 else break;
+                }
+                if (scan_p + @as(usize, slen) > mod_data.handle.orig_bytecode.len) break;
+                const spay = mod_data.handle.orig_bytecode[scan_p .. scan_p + @as(usize, slen)];
+                if (sid == 1) ts_bytes = spay;
+                if (sid == 2) is_bytes = spay;
+                scan_p += @as(usize, slen);
+            }
+            // Walk import section to validate each kind == 4 entry
+            if (is_bytes.len > 0) {
+                let ip_t: usize = 0;
+                let ic_t: u32 = 0;
+                let sh_t: u5 = 0;
+                while (ip_t < is_bytes.len) {
+                    const b = is_bytes[ip_t]; ip_t += 1;
+                    ic_t |= (@as(u32, b & 0x7f) << sh_t);
+                    if ((b & 0x80) == 0) break;
+                    if (sh_t < 28) sh_t += 7 else break;
+                }
+                let ii_t: u32 = 0;
+                while (ii_t < ic_t) : (ii_t += 1) {
+                    let mlen_t: u32 = 0; let shm: u5 = 0;
+                    while (ip_t < is_bytes.len) { const b = is_bytes[ip_t]; ip_t += 1; mlen_t |= (@as(u32, b & 0x7f) << shm); if ((b & 0x80) == 0) break; if (shm < 28) shm += 7 else break; }
+                    if (ip_t + @as(usize, mlen_t) > is_bytes.len) break;
+                    const m_slice = is_bytes[ip_t .. ip_t + @as(usize, mlen_t)];
+                    ip_t += @as(usize, mlen_t);
+                    let nlen_t: u32 = 0; let shn: u5 = 0;
+                    while (ip_t < is_bytes.len) { const b = is_bytes[ip_t]; ip_t += 1; nlen_t |= (@as(u32, b & 0x7f) << shn); if ((b & 0x80) == 0) break; if (shn < 28) shn += 7 else break; }
+                    if (ip_t + @as(usize, nlen_t) > is_bytes.len) break;
+                    const n_slice = is_bytes[ip_t .. ip_t + @as(usize, nlen_t)];
+                    ip_t += @as(usize, nlen_t);
+                    if (ip_t >= is_bytes.len) break;
+                    const kind_t = is_bytes[ip_t]; ip_t += 1;
+                    if (kind_t == 0) {
+                        while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {}
+                        if (ip_t < is_bytes.len) ip_t += 1;
+                    } else if (kind_t == 1) {
+                        if (ip_t < is_bytes.len) ip_t += 1;
+                        let lf: u8 = 0;
+                        if (ip_t < is_bytes.len) { lf = is_bytes[ip_t]; ip_t += 1; }
+                        while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {}
+                        if (ip_t < is_bytes.len) ip_t += 1;
+                        if ((lf & 1) != 0) { while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {} if (ip_t < is_bytes.len) ip_t += 1; }
+                    } else if (kind_t == 2) {
+                        let mf: u8 = 0;
+                        if (ip_t < is_bytes.len) { mf = is_bytes[ip_t]; ip_t += 1; }
+                        while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {}
+                        if (ip_t < is_bytes.len) ip_t += 1;
+                        if ((mf & 1) != 0) { while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {} if (ip_t < is_bytes.len) ip_t += 1; }
+                    } else if (kind_t == 3) {
+                        if (ip_t < is_bytes.len) {
+                            const gvt_b = is_bytes[ip_t]; ip_t += 1;
+                            if (gvt_b == 0x63 || gvt_b == 0x64) { while (ip_t < is_bytes.len && (is_bytes[ip_t] & 0x80) != 0) : (ip_t += 1) {} if (ip_t < is_bytes.len) ip_t += 1; }
+                        }
+                        if (ip_t < is_bytes.len) ip_t += 1;
+                    } else if (kind_t == 4) {
+                        if (ip_t < is_bytes.len) ip_t += 1; // attribute byte
+                        let tidx_t: u32 = 0; let sht: u5 = 0;
+                        while (ip_t < is_bytes.len) { const b = is_bytes[ip_t]; ip_t += 1; tidx_t |= (@as(u32, b & 0x7f) << sht); if ((b & 0x80) == 0) break; if (sht < 28) sht += 7 else break; }
+                        let mn_buf: [256]u8 = @splat(0);
+                        let fn_buf: [256]u8 = @splat(0);
+                        if (m_slice.len >= 256 || n_slice.len >= 256) {
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return wtgWasmThrowLinkError(ctx, "Imported tag name too long");
+                        }
+                        @memcpy(mn_buf[0..m_slice.len], m_slice);
+                        @memcpy(fn_buf[0..n_slice.len], n_slice);
+                        const mod_ns_t = unsafe { JS_GetPropertyStr(ctx, import_obj, @ptrCast(&mn_buf[0])) };
+                        if (jsIsException(mod_ns_t)) {
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return jsException();
+                        }
+                        if (!wtgIsObj(mod_ns_t)) {
+                            JS_FreeValue(ctx, mod_ns_t);
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return webidlThrowTypeError(ctx, "Missing import module namespace for tag");
+                        }
+                        const imp_tag_v = unsafe { JS_GetPropertyStr(ctx, mod_ns_t, @ptrCast(&fn_buf[0])) };
+                        JS_FreeValue(ctx, mod_ns_t);
+                        if (jsIsException(imp_tag_v)) {
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return jsException();
+                        }
+                        const tag_op = if (wtgIsObj(imp_tag_v)) JS_GetOpaque(imp_tag_v, g_wasm_tag_class_id) else null;
+                        if (tag_op == null) {
+                            JS_FreeValue(ctx, imp_tag_v);
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return wtgWasmThrowLinkError(ctx, "Imported tag is not a WebAssembly.Tag");
+                        }
+                        const tag_d = unsafe { @as(*WasmTagObjData, @ptrCast(tag_op.?)) };
+                        // Match tag_d.params against type tidx_t in ts_bytes
+                        let sig_ok: bool = false;
+                        if (ts_bytes.len > 0) {
+                            let tp: usize = 0; let tc: u32 = 0; let shc: u5 = 0;
+                            while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; tc |= (@as(u32, b & 0x7f) << shc); if ((b & 0x80) == 0) break; if (shc < 28) shc += 7 else break; }
+                            let ti: u32 = 0;
+                            while (ti < tc && tp < ts_bytes.len) : (ti += 1) {
+                                const form = ts_bytes[tp]; tp += 1;
+                                if (form != 0x60) break;
+                                let pcnt: u32 = 0; let shp: u5 = 0;
+                                while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; pcnt |= (@as(u32, b & 0x7f) << shp); if ((b & 0x80) == 0) break; if (shp < 28) shp += 7 else break; }
+                                if (tp + @as(usize, pcnt) > ts_bytes.len) break;
+                                const pslice = ts_bytes[tp .. tp + @as(usize, pcnt)];
+                                tp += @as(usize, pcnt);
+                                let rcnt: u32 = 0; let shr: u5 = 0;
+                                while (tp < ts_bytes.len) { const b = ts_bytes[tp]; tp += 1; rcnt |= (@as(u32, b & 0x7f) << shr); if ((b & 0x80) == 0) break; if (shr < 28) shr += 7 else break; }
+                                if (tp + @as(usize, rcnt) > ts_bytes.len) break;
+                                tp += @as(usize, rcnt);
+                                if (ti == tidx_t) {
+                                    if (rcnt == 0 && pslice.len == tag_d.params.len) {
+                                        sig_ok = true;
+                                        let pi: usize = 0;
+                                        while (pi < pslice.len) : (pi += 1) {
+                                            const pb = pslice[pi];
+                                            const pvk: u8 = if (pb == 0x7f) WASM_VALKIND_I32
+                                                else if (pb == 0x7e) WASM_VALKIND_I64
+                                                else if (pb == 0x7d) WASM_VALKIND_F32
+                                                else if (pb == 0x7c) WASM_VALKIND_F64
+                                                else if (pb == 0x7b) WASM_GLOBAL_KIND_V128
+                                                else if (pb == 0x70) WASM_GLOBAL_KIND_FUNCREF
+                                                else if (pb == 0x6f) WASM_GLOBAL_KIND_EXTERNREF
+                                                else 255;
+                                            if (pvk != tag_d.params[pi]) { sig_ok = false; break; }
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, imp_tag_v);
+                        if (!sig_ok) {
+                            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+                            return wtgWasmThrowLinkError(ctx, "Imported tag signature mismatch");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (active_imp_count > 0) {
         const store_opt = if (active_uc) wasmRtClassicStore() else wasmRtStore();
         if (store_opt == null) {
@@ -6611,8 +6778,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
 
                 const gt_raw = unsafe { @as(*WASMGlobalType, @ptrCast(imp_t.type_ptr.?)) };
-                const vk = wasmRtGlobalTypeGetValkind(gt_raw, active_uc);
+                let vk = wasmRtGlobalTypeGetValkind(gt_raw, active_uc);
                 const is_mut = wasmRtGlobalTypeGetMutable(gt_raw, active_uc);
+                if (use_bin_order) {
+                    const bi_gvk = bin_imports[@as(usize, @intCast(ii))];
+                    if (bi_gvk.val_type == 0x63 || bi_gvk.val_type == 0x64) {
+                        vk = WASM_VALKIND_FUNCREF;
+                    }
+                }
 
                 // Validate WebAssembly.Global kind & mutability when provided
                 let is_wasm_global_obj: bool = false;
@@ -7902,11 +8075,18 @@ fn wtgWasmCreateBackingMemory(pages: u32, max_pages: u32, has_max: bool): WasmBa
         wtgWasmWriteUleb32(payload[0..24], &plen, max_pages);
     }
 
-    let wasm_buf: [64]u8 = @splat(0);
+    let wasm_buf: [96]u8 = @splat(0);
     let pos: usize = 0;
     wasm_buf[0] = 0x00; wasm_buf[1] = 0x61; wasm_buf[2] = 0x73; wasm_buf[3] = 0x6D;
     wasm_buf[4] = 0x01; wasm_buf[5] = 0x00; wasm_buf[6] = 0x00; wasm_buf[7] = 0x00;
     pos = 8;
+    // Type section (1): () -> ()
+    wasm_buf[pos] = 0x01; pos += 1; wasm_buf[pos] = 0x04; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1; wasm_buf[pos] = 0x60; pos += 1;
+    wasm_buf[pos] = 0x00; pos += 1; wasm_buf[pos] = 0x00; pos += 1;
+    // Function section (3): func 0 has type 0
+    wasm_buf[pos] = 0x03; pos += 1; wasm_buf[pos] = 0x02; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1; wasm_buf[pos] = 0x00; pos += 1;
     // Memory section (id = 5)
     wasm_buf[pos] = 0x05; pos += 1;
     wasm_buf[pos] = @as(u8, @intCast(plen)); pos += 1;
@@ -7923,6 +8103,12 @@ fn wtgWasmCreateBackingMemory(pages: u32, max_pages: u32, has_max: bool): WasmBa
     wasm_buf[pos] = 0x6D; pos += 1; // 'm'
     wasm_buf[pos] = 0x02; pos += 1; // memory
     wasm_buf[pos] = 0x00; pos += 1; // index 0
+    // Code section (10): (memory.size 0) (drop) -> prevents WAMR from folding max_page_count to 1
+    wasm_buf[pos] = 0x0A; pos += 1; wasm_buf[pos] = 0x07; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1; wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = 0x00; pos += 1;
+    wasm_buf[pos] = 0x3F; pos += 1; wasm_buf[pos] = 0x00; pos += 1;
+    wasm_buf[pos] = 0x1A; pos += 1; wasm_buf[pos] = 0x0B; pos += 1;
 
     let err_buf: [128]u8 = @splat(0);
     const mod_opt = unsafe { wasm_runtime_load(@ptrCast(&wasm_buf[0]), @as(u32, @intCast(pos)), @ptrCast(&err_buf[0]), 128) };
