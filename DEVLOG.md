@@ -1529,3 +1529,6 @@
 ### P2505 (2026-12-22)
 - Reached **54 consecutive positive `idlharness` batches** (**`+1,780` cumulative**: `5,062/5,822` & `2,277/2,831`).
 - `[WPT_IO]` pinpointed `same-origin-grand-child-iframe.sub.html` hanging inside `isIoNodeBoxless(ctx, target)` right after `is_conn=true`.
+
+### P2506 (2026-12-22)
+- Crossed **`+1,800` cumulative** (**`+1,807` across 55 consecutive positive batches**: `idlharness.https.html` **`5,087/5,822`**, `idlharness.any.html` `2,279/2,831`) after fixing `HTMLInputElement.select.name` and adding `showPicker`.

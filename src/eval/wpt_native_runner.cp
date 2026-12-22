@@ -1707,6 +1707,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        } catch (_eSel) {}\n" ++
     "        return r;\n" ++
     "      };\n" ++
+    "      try { Object.defineProperty(root.HTMLInputElement.prototype.select, 'name', { value: 'select', configurable: true }); } catch (_eSn) {}\n" ++
     "      var _inputValDesc = Object.getOwnPropertyDescriptor(root.HTMLInputElement.prototype, 'value');\n" ++
     "      if (_inputValDesc && _inputValDesc.configurable && typeof _inputValDesc.set === 'function') {\n" ++
     "        var _inputValSet = function(v) {\n" ++

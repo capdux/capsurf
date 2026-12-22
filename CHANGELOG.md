@@ -2540,3 +2540,9 @@
 - `src/js/impl/html_input_impl.cp`: define own branded `labels` accessor on `HTMLInputElement.prototype`.
 - `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` `pre-conn`/`post-conn` logs.
 - Result: `html/dom/idlharness.https.html` `5,060 -> 5,062/5,822` (`+2`), `html/dom/idlharness.any.html` `2,275 -> 2,277/2,831` (`+2`); **54 consecutive positive batches (`+1,780` cumulative, P2438–P2505).** `[WPT_IO]` proved `same-origin-grand-child-iframe.sub.html` hangs inside `isIoNodeBoxless`.
+
+### P2506 (2026-12-22)
+- `src/eval/wpt_native_runner.cp`: set `.name = "select"` on `HTMLInputElement.prototype.select` wrapper.
+- `src/js/impl/html_input_impl.cp`: add branded `HTMLInputElement.prototype.showPicker`.
+- `src/js/impl/observer_impl.cp`: add `depth < 128` to `isIoNodeBoxless` and `sameJsObject(next, cur)` cycle guards to 6 parent-walk loops.
+- Result: **`html/dom/idlharness.https.html` `5,062 -> 5,087/5,822` (`+25`)**, `html/dom/idlharness.any.html` `2,277 -> 2,279/2,831` (`+2`); **crossed `+1,800` cumulative (`+1,807` across 55 consecutive positive batches, P2438–P2506).**

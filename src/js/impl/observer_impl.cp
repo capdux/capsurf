@@ -988,7 +988,8 @@ fn callGetBoundingClientRect(ctx: *JSContext, el: JSValue): IoRect {
 
 fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
     let cur = JS_DupValue(ctx, el);
-    while (isJsObject(cur)) {
+    let depth: usize = 0;
+    while (isJsObject(cur) && depth < 128) : (depth += 1) {
         const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
         let nt: f64 = 0.0;
         if (jsIsException(nt_v)) {
@@ -1024,6 +1025,10 @@ fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
                 clearPendingException(ctx);
                 next = jsNull();
             }
+        }
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
         }
         JS_FreeValue(ctx, cur);
         cur = next;
@@ -1569,6 +1574,10 @@ fn isInContainingBlockChain(ctx: *JSContext, target: JSValue, root: JSValue): bo
             return true;
         }
         const next = getContainingBlockParent(ctx, cur);
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
+        }
         JS_FreeValue(ctx, cur);
         cur = next;
     }
@@ -3473,6 +3482,10 @@ fn hasAncestorVisualEffect(ctx: *JSContext, el: JSValue): bool {
             clearPendingException(ctx);
             next = jsNull();
         }
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
+        }
         JS_FreeValue(ctx, cur);
         cur = next;
     }
@@ -3504,6 +3517,10 @@ fn getEffectiveZIndex(ctx: *JSContext, el: JSValue): i32 {
             clearPendingException(ctx);
             next = jsNull();
         }
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
+        }
         JS_FreeValue(ctx, cur);
         cur = next;
     }
@@ -3522,6 +3539,10 @@ fn isNodeAncestorOf(ctx: *JSContext, anc: JSValue, desc: JSValue): bool {
         if (jsIsException(next)) {
             clearPendingException(ctx);
             next = jsNull();
+        }
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
         }
         JS_FreeValue(ctx, cur);
         cur = next;
@@ -3567,6 +3588,10 @@ fn getNearestSvgRect(ctx: *JSContext, el: JSValue): IoRect {
         if (jsIsException(next)) {
             clearPendingException(ctx);
             next = jsNull();
+        }
+        if (sameJsObject(next, cur)) {
+            JS_FreeValue(ctx, next);
+            break;
         }
         JS_FreeValue(ctx, cur);
         cur = next;

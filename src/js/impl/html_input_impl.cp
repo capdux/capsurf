@@ -3818,7 +3818,14 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, proto, "setCustomValidity", qjs_input_set_custom_validity, 1);
     webidlDefineMethod(ctx, proto, "checkValidity", qjs_input_check_validity, 0);
     webidlDefineMethod(ctx, proto, "reportValidity", qjs_input_report_validity, 0);
+    webidlDefineMethod(ctx, proto, "showPicker", qjs_input_show_picker, 0);
     webidlDefineGetterSetter(ctx, proto, "popoverTargetElement", qjs_input_get_popover_target, qjs_input_set_popover_target);
+}
+
+@c fn qjs_input_show_picker(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
 }
 
 @c fn qjs_register_html_input(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
