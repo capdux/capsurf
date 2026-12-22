@@ -1511,13 +1511,26 @@ fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url
 }
 
 fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]const JSValue!, is_replace: bool): JSValue {
+    const method_name: []const u8 = if (is_replace) "replaceState" else "pushState";
+    if (argc < 2) {
+        if (is_replace) {
+            return webidlThrowTypeError(ctx, if (argc == 0)
+                "Failed to execute 'replaceState' on 'History': 2 arguments required, but only 0 present."
+            else
+                "Failed to execute 'replaceState' on 'History': 2 arguments required, but only 1 present.");
+        }
+        return webidlThrowTypeError(ctx, if (argc == 0)
+            "Failed to execute 'pushState' on 'History': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'pushState' on 'History': 2 arguments required, but only 1 present.");
+    }
+
     const alloc = std.heap.c_allocator;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    const st = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const st = unsafe { argv[0] };
     const raw_url = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
-    const method_name: []const u8 = if (is_replace) "replaceState" else "pushState";
 
     let target_buf = OwnedBytes.init(alloc);
     defer target_buf.deinit();

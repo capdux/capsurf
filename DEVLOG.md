@@ -1646,3 +1646,6 @@
 ### P2538 (2026-12-22)
 - Cleared **`Location`** 100% (`5,467/5,823`, **87 consecutive positive batches, `+2,447` cumulative**).
 - `WPT_DEBUG_PCT` proved `quirks/percentage-height-calculation.html` XML tests call `qjs_de_doc_replace_child` (never `ps_replace`), with `old_tag=HTML` on all 27 calls.
+
+### P2539 (2026-12-22)
+- Cleared **`History`** and **`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`** (`5,469/5,823` & `2,543/2,831`, **88 consecutive positive batches, `+2,453` cumulative**).

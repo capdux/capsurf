@@ -2731,3 +2731,10 @@
 - `src/js/impl/timers_raf_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`: set timer `.length` (`setTimeout`/`setInterval` -> `1`, `clearTimeout`/`clearInterval` -> `0`).
 - `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/dom_binding_tail_impl.cp`: add zero-overhead `WPT_DEBUG_PCT` probe.
 - Result: **`html/dom/idlharness.https.html` `5,467/5,823` (`+2`, `Location` 100% green!)**; **87 consecutive positive batches (`+2,447` cumulative).**
+
+### P2539 (2026-12-22)
+- `src/js/impl/history_location_impl.cp`: throw `TypeError` when `argc < 2` in `History.{pushState, replaceState}`.
+- `src/cdp/session_hooks.cp`: fix timer `.length` in worker bootstrap (`setTimeout`/`setInterval` -> `1`, `clearTimeout`/`clearInterval` -> `0`).
+- `src/js/impl/index_doc_ext_impl.cp`: add `deDocReplaceInChildrenMap` and check `root` itself in `deFindLightElementById`.
+- Removed temporary `WPT_DEBUG_PCT` trace blocks from `index_doc_ext_impl.cp`, `html_shim_parser_impl.cp`, and `dom_binding_tail_impl.cp`.
+- Result: **`html/dom/idlharness.https.html` `5,469/5,823` (`+2`)**, **`html/dom/idlharness.any.html` `2,543/2,831` (`+4`)**; **88 consecutive positive batches (`+2,453` cumulative).**

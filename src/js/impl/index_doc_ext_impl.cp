@@ -1448,8 +1448,49 @@ fn deIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
     return false;
 }
 
+fn deElemMatchesId(ctx: *JSContext, el: JSValue, target_id: []const u8): bool {
+    const arena = std.heap.page_allocator;
+    let matched = false;
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    if (JS_IsFunction(ctx, ga)) {
+        const id_key = jsNewString(ctx, "id");
+        let gargs: [1]JSValue = [id_key];
+        const attr_id = deClearException(ctx, JS_Call(ctx, ga, el, 1, &gargs));
+        JS_FreeValue(ctx, id_key);
+        if (!jsIsNull(attr_id) && !jsIsUndefined(attr_id)) {
+            const s = deToOwnedSlice(ctx, arena, attr_id) catch "";
+            if (s.len > 0 || deIsStr(attr_id)) {
+                if (std.mem.eql(u8, s, target_id)) matched = true;
+                unsafe { arena.free(s); }
+            }
+        } else if (jsIsUndefined(attr_id)) {
+            const kid = JS_GetPropertyStr(ctx, el, "id");
+            if (deIsStr(kid)) {
+                const ks = deToOwnedSlice(ctx, arena, kid) catch "";
+                if (std.mem.eql(u8, ks, target_id)) matched = true;
+                unsafe { arena.free(ks); }
+            }
+            JS_FreeValue(ctx, kid);
+        }
+        JS_FreeValue(ctx, attr_id);
+    } else {
+        const kid = JS_GetPropertyStr(ctx, el, "id");
+        if (deIsStr(kid)) {
+            const ks = deToOwnedSlice(ctx, arena, kid) catch "";
+            if (std.mem.eql(u8, ks, target_id)) matched = true;
+            unsafe { arena.free(ks); }
+        }
+        JS_FreeValue(ctx, kid);
+    }
+    JS_FreeValue(ctx, ga);
+    return matched;
+}
+
 fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, target_id: []const u8): JSValue {
     if (!deIsObj(root)) return jsNull();
+    if (deGetNodeType(ctx, root) == 1 && deElemMatchesId(ctx, root, target_id)) {
+        return JS_DupValue(ctx, root);
+    }
 
     let use_cn = false;
     if (!deIsJsDocument(ctx, root)) {
@@ -1478,7 +1519,6 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
     if (!deIsObj(kids)) return jsNull();
 
     const klen = deGetArrayLen(ctx, kids);
-    const arena = std.heap.page_allocator;
     let i: i32 = 0;
     while (i < klen) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, i));
@@ -1486,41 +1526,6 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
             JS_FreeValue(ctx, k);
             continue;
         }
-        let matched = false;
-        const ga = JS_GetPropertyStr(ctx, k, "getAttribute");
-        if (JS_IsFunction(ctx, ga)) {
-            const id_key = jsNewString(ctx, "id");
-            let gargs: [1]JSValue = [id_key];
-            const attr_id = deClearException(ctx, JS_Call(ctx, ga, k, 1, &gargs));
-            JS_FreeValue(ctx, id_key);
-            if (!jsIsNull(attr_id) && !jsIsUndefined(attr_id)) {
-                const s = deToOwnedSlice(ctx, arena, attr_id) catch "";
-                if (s.len > 0 || deIsStr(attr_id)) {
-                    if (std.mem.eql(u8, s, target_id)) matched = true;
-                    unsafe { arena.free(s); }
-                }
-            } else if (jsIsUndefined(attr_id)) {
-                const kid = JS_GetPropertyStr(ctx, k, "id");
-                if (deIsStr(kid)) {
-                    const ks = deToOwnedSlice(ctx, arena, kid) catch "";
-                    if (std.mem.eql(u8, ks, target_id)) matched = true;
-                    unsafe { arena.free(ks); }
-                }
-                JS_FreeValue(ctx, kid);
-            }
-            JS_FreeValue(ctx, attr_id);
-        } else {
-            const kid = JS_GetPropertyStr(ctx, k, "id");
-            if (deIsStr(kid)) {
-                const ks = deToOwnedSlice(ctx, arena, kid) catch "";
-                if (std.mem.eql(u8, ks, target_id)) matched = true;
-                unsafe { arena.free(ks); }
-            }
-            JS_FreeValue(ctx, kid);
-        }
-        JS_FreeValue(ctx, ga);
-
-        if (matched) return k;
         const found = deFindLightElementById(ctx, global, k, target_id);
         JS_FreeValue(ctx, k);
         if (deIsObj(found)) return found;
@@ -3497,6 +3502,24 @@ fn deSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSVal
     deSyncWinNamedPropsSubtree(ctx, win, new_child, false, 0);
 }
 
+fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, old_child: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ncm = JS_GetPropertyStr(ctx, global, "__capsurf_nodeChildrenMap");
+    defer JS_FreeValue(ctx, ncm);
+    if (!deIsObj(ncm)) return;
+    const wm_get = JS_GetPropertyStr(ctx, ncm, "get");
+    defer JS_FreeValue(ctx, wm_get);
+    if (!JS_IsFunction(ctx, wm_get)) return;
+    let gargs: [1]JSValue = [doc];
+    const wm_kids = deClearException(ctx, JS_Call(ctx, wm_get, ncm, 1, &gargs));
+    defer JS_FreeValue(ctx, wm_kids);
+    if (JS_IsArray(wm_kids)) {
+        deDocChildrenInsertBefore(ctx, wm_kids, new_child, old_child);
+        deDocChildrenRemove(ctx, wm_kids, old_child);
+    }
+}
+
 @c fn qjs_de_doc_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3512,23 +3535,6 @@ fn deSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSVal
         const new_child = unsafe { argv[0] };
         const old_child = unsafe { argv[1] };
         if (deIsObj(new_child) && deIsObj(old_child)) {
-            if (std.c.getenv("WPT_DEBUG_PCT") != null) {
-                const ot = JS_GetPropertyStr(ctx, old_child, "tagName");
-                const nt = JS_GetPropertyStr(ctx, new_child, "tagName");
-                defer JS_FreeValue(ctx, ot);
-                defer JS_FreeValue(ctx, nt);
-                let ol: usize = 0;
-                let nl: usize = 0;
-                const op = JS_ToCStringLen2(ctx, &ol, ot, 0);
-                const np = JS_ToCStringLen2(ctx, &nl, nt, 0);
-                defer if (op != null) JS_FreeCString(ctx, op);
-                defer if (np != null) JS_FreeCString(ctx, np);
-                let os: []const u8 = "?";
-                let ns: []const u8 = "?";
-                if (p := op) { os = unsafe { p[0..ol] }; }
-                if (p := np) { ns = unsafe { p[0..nl] }; }
-                std.debug.print("[WPT_PCT] de_replace old_tag={s} new_tag={s}\n", .{ os, ns });
-            }
             if (deIsObj(old_parent) && !deSameObj(old_parent, this_val)) {
                 deDocRemoveFromParentCache(ctx, old_parent, new_child);
             }
@@ -3536,6 +3542,7 @@ fn deSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSVal
             deDocChildrenInsertBefore(ctx, kids, new_child, old_child);
             deDocChildrenRemove(ctx, kids, old_child);
             JS_FreeValue(ctx, kids);
+            deDocReplaceInChildrenMap(ctx, this_val, new_child, old_child);
             deDocSyncChildMeta(ctx, this_val, new_child);
             * = JS_SetPropertyStr(ctx, this_val, "_capsurfIdDirty", jsBool(true));
             const de_atom = JS_NewAtom(ctx, "documentElement");

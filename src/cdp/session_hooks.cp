@@ -2681,7 +2681,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    get timeOrigin() { return _timeOrigin; },\n" ++
     "    now: function() { return Math.max(0.01, g.__capsurf_hr_now() - _startHr); }\n" ++
     "  };\n" ++
-    "  g.setTimeout = function(fn, ms) {\n" ++
+    "  g.setTimeout = function(fn) {\n" ++
+    "    var ms = arguments[1];\n" ++
     "    var id = _nextTimerId++;\n" ++
     "    if (_closing) return id;\n" ++
     "    var due = g.__capsurf_hr_now() + Math.max(0, Number(ms) || 0);\n" ++
@@ -2689,8 +2690,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    _timers.push({ id: id, fn: fn, args: args, due: due, interval: 0, cancelled: false });\n" ++
     "    return id;\n" ++
     "  };\n" ++
-    "  g.clearTimeout = function(id) { for (var i = 0; i < _timers.length; i++) if (_timers[i].id === id) _timers[i].cancelled = true; };\n" ++
-    "  g.setInterval = function(fn, ms) {\n" ++
+    "  g.clearTimeout = function() { var id = arguments[0]; for (var i = 0; i < _timers.length; i++) if (_timers[i].id === id) _timers[i].cancelled = true; };\n" ++
+    "  g.setInterval = function(fn) {\n" ++
+    "    var ms = arguments[1];\n" ++
     "    var id = _nextTimerId++;\n" ++
     "    if (_closing) return id;\n" ++
     "    var iv = Math.max(1, Number(ms) || 0);\n" ++
@@ -4850,7 +4852,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "  if (typeof OrigSetTimeout === 'function') {\n" ++
     "    g.__capsurf_defer_timers = false;\n" ++
     "    g.__capsurf_deferred_timers = [];\n" ++
-    "    var wrappedSetTimeout = function() {\n" ++
+    "    var wrappedSetTimeout = function(handler) {\n" ++
     "      if (g.__capsurf_defer_timers) {\n" ++
     "        g.__capsurf_deferred_timers.push((_OrigArray || Array).prototype.slice.call(arguments));\n" ++
     "        return 900000 + g.__capsurf_deferred_timers.length;\n" ++

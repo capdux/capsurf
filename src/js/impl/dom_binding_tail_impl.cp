@@ -6112,45 +6112,6 @@ fn dtlWalkGetElementById(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValu
     defer if (want_id.len > 0) { unsafe { alloc.free(want_id); } } // QuickJS/cross-fn owned slice free
     if (want_id.len == 0) return jsNull();
     const res = dtlWalkGetElementById(ctx, alloc, this_val, want_id, 0);
-    if (std.c.getenv("WPT_DEBUG_PCT") != null && std.mem.eql(u8, want_id, "test")) {
-        let ftag: []const u8 = "null";
-        let ptag: []const u8 = "-";
-        let pns: []const u8 = "-";
-        let ft_v = jsUndefined();
-        let par_v = jsUndefined();
-        let pt_v = jsUndefined();
-        let pn_v = jsUndefined();
-        let fp: ([*]const u8)? = null;
-        let pp: ([*]const u8)? = null;
-        let np: ([*]const u8)? = null;
-        defer {
-            if (fp != null) JS_FreeCString(ctx, fp);
-            if (pp != null) JS_FreeCString(ctx, pp);
-            if (np != null) JS_FreeCString(ctx, np);
-            JS_FreeValue(ctx, ft_v);
-            JS_FreeValue(ctx, pt_v);
-            JS_FreeValue(ctx, pn_v);
-            JS_FreeValue(ctx, par_v);
-        }
-        if (dtlIsObj(res)) {
-            ft_v = JS_GetPropertyStr(ctx, res, "tagName");
-            let fl: usize = 0;
-            fp = JS_ToCStringLen2(ctx, &fl, ft_v, 0);
-            if (p := fp) { ftag = unsafe { p[0..fl] }; }
-            par_v = JS_GetPropertyStr(ctx, res, "parentNode");
-            if (dtlIsObj(par_v)) {
-                pt_v = JS_GetPropertyStr(ctx, par_v, "tagName");
-                pn_v = JS_GetPropertyStr(ctx, par_v, "namespaceURI");
-                let pl: usize = 0;
-                let nl: usize = 0;
-                pp = JS_ToCStringLen2(ctx, &pl, pt_v, 0);
-                np = JS_ToCStringLen2(ctx, &nl, pn_v, 0);
-                if (p := pp) { ptag = unsafe { p[0..pl] }; }
-                if (p := np) { pns = unsafe { p[0..nl] }; }
-            }
-        }
-        std.debug.print("[WPT_PCT] getById(test) found_tag={s} parent_tag={s} parent_ns={s}\n", .{ ftag, ptag, pns });
-    }
     return res;
 }
 

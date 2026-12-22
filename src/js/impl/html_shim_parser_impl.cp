@@ -4874,24 +4874,6 @@ fn psSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSVal
     if (!jsIsException(rm)) {
         psSyncWinNamedPropsForReplace(ctx, this_val, old_child, new_child);
     }
-    if (std.c.getenv("WPT_DEBUG_PCT") != null) {
-        const ot = JS_GetPropertyStr(ctx, old_child, "tagName");
-        const nt = JS_GetPropertyStr(ctx, new_child, "tagName");
-        defer JS_FreeValue(ctx, ot);
-        defer JS_FreeValue(ctx, nt);
-        let ol: usize = 0;
-        let nl: usize = 0;
-        const clen = jsArrayLen(ctx, kids);
-        const op = JS_ToCStringLen2(ctx, &ol, ot, 0);
-        const np = JS_ToCStringLen2(ctx, &nl, nt, 0);
-        defer if (op != null) JS_FreeCString(ctx, op);
-        defer if (np != null) JS_FreeCString(ctx, np);
-        let os: []const u8 = "?";
-        let ns: []const u8 = "?";
-        if (p := op) { os = unsafe { p[0..ol] }; }
-        if (p := np) { ns = unsafe { p[0..nl] }; }
-        std.debug.print("[WPT_PCT] ps_replace old_tag={s} new_tag={s} child_len={d}\n", .{ os, ns, clen });
-    }
     return rm;
 }
 
