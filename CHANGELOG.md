@@ -2708,3 +2708,8 @@
 - `src/js/impl/ui_events_impl.cp`: set `ctor.__proto__ = base_ctor` in `registerUiEventClass` (fixing `DragEvent` and 10 sibling `UIEvent` subclasses).
 - `src/js/impl/window_css_used_geom_impl.cp`: add zero-overhead `WPT_DEBUG_PCT`-gated ancestor walk trace to `ugResolveQuirksPctCbHeight`.
 - Result: **`html/dom/idlharness.https.html` `5,444/5,823` (`+2`)**, **`html/dom/idlharness.any.html` `2,515/2,831` (`+2`)**; **83 consecutive positive batches, `+2,400` cumulative!**
+
+### P2535 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: register `Origin` interface (`opaque`, `from`, `isSameOrigin`, `isSameSite`, `Symbol.toStringTag`).
+- `src/js/impl/window_css_used_geom_impl.cp`: require HTML namespace and exact lowercase `body` localName in `ugResolveQuirksPctCbHeight`.
+- Result: **`html/dom/idlharness.https.html` `5,454/5,823` (`+10`)**, **`html/dom/idlharness.any.html` `2,534/2,831` (`+19`)**; **84 consecutive positive batches (`+2,429` cumulative).**

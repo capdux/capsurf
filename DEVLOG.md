@@ -1632,3 +1632,6 @@
 ### P2534 (2026-12-22)
 - **Milestone**: Hit **`+2,400` cumulative `idlharness` subtests** (`5,444/5,823` & `2,515/2,831`, **83 consecutive positive batches**).
 - `WPT_DEBUG_PCT=1` proved all 5 failing XML tests in `quirks/percentage-height-calculation.html` still read the stale `div -> body -> html` HTML tree after `replaceChild`.
+
+### P2535 (2026-12-22)
+- Cleared `Origin` (`+29` in 1 batch: `5,454/5,823` & `2,534/2,831`, **84 consecutive positive batches, `+2,429` cumulative**); `.https` reached `Location`, `.any` reached `Window`!

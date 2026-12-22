@@ -2835,17 +2835,19 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
         const is_doc_el = ugIsValidObj(doc_el) && ugSameJsValue(cur, doc_el);
         const cur_tag = ugGetElTagLower(uctx, cur);
         if (std.mem.eql(u8, cur_tag, "body") && !is_doc_el) {
+            const cur_ns = ugGetStrProp(uctx, cur, "namespaceURI");
+            const cur_ln = ugGetStrProp(uctx, cur, "localName");
+            const is_html_ns = std.mem.eql(u8, cur_ns, "http://www.w3.org/1999/xhtml");
+            const is_exact_body = if (cur_ln.len > 0) std.mem.eql(u8, cur_ln, "body") else true;
             const cur_par = ugGetParentElOrNode(uctx.ctx, cur);
             const par_is_doc_el = ugIsValidObj(doc_el) && ugIsValidObj(cur_par) && ugSameJsValue(cur_par, doc_el);
             JS_FreeValue(uctx.ctx, cur_par);
-            if (!par_is_doc_el) {
+            if (!par_is_doc_el || !is_html_ns || !is_exact_body) {
                 if (dbg_pct) {
-                    const ns = ugGetStrProp(uctx, cur, "namespaceURI");
-                    const ln = ugGetStrProp(uctx, cur, "localName");
                     const p_obj = ugGetParentElOrNode(uctx.ctx, cur);
                     const p_tag = if (ugIsValidObj(p_obj)) ugGetElTagLower(uctx, p_obj) else "";
                     JS_FreeValue(uctx.ctx, p_obj);
-                    std.debug.print("[WPT_PCT] early_body step={d} tag={s} ns={s} local={s} parent={s} same_par_doc={any} loss=0 acc={d:.2} vh={d:.2}\n", .{ steps, cur_tag, ns, ln, p_tag, par_is_doc_el, subtract, vh });
+                    std.debug.print("[WPT_PCT] early_body step={d} tag={s} ns={s} local={s} parent={s} same_par_doc={any} is_html_ns={any} is_exact={any} loss=0 acc={d:.2} vh={d:.2}\n", .{ steps, cur_tag, cur_ns, cur_ln, p_tag, par_is_doc_el, is_html_ns, is_exact_body, subtract, vh });
                 }
                 JS_FreeValue(uctx.ctx, c_map);
                 JS_FreeValue(uctx.ctx, cur);

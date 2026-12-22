@@ -97,6 +97,8 @@ let g_cookie_store_class_id: u32 = 0;
 let g_clipboard_class_id: u32 = 0;
 let g_trusted_html_class_id: u32 = 0;
 let g_close_watcher_class_id: u32 = 0;
+let g_origin_class_id: u32 = 0;
+let g_origin_next_opaque_id: i32 = 1;
 
 fn cwGetFlag(ctx: *JSContext, obj: JSValue, key: [*:0]const u8): bool {
     const v = unsafe { JS_GetPropertyStr(ctx, obj, key) };
@@ -1478,6 +1480,32 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, cw_ctor);
     JS_FreeValue(ctx, cw_proto);
 
+    // 10b. Origin (HTML Living Standard)
+    if (g_origin_class_id == 0) * = JS_NewClassID(rt, &g_origin_class_id);
+    let origin_def = JSClassDef{ class_name: "Origin", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_origin_class_id, &origin_def);
+    webidlRegisterDescriptor(g_origin_class_id, 0, "Origin");
+    const origin_proto = JS_NewObject(ctx);
+    const origin_opaque_atom = unsafe { JS_NewAtom(ctx, "opaque") };
+    const origin_opaque_get = unsafe { JS_NewCFunction2(ctx, qjs_origin_get_opaque, "get opaque", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, origin_proto, origin_opaque_atom, origin_opaque_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    JS_FreeAtom(ctx, origin_opaque_atom);
+    webidlDefineMethod(ctx, origin_proto, "isSameOrigin", qjs_origin_is_same_origin, 1);
+    webidlDefineMethod(ctx, origin_proto, "isSameSite", qjs_origin_is_same_site, 1);
+    webidlDefineToStringTag(ctx, origin_proto, "Origin");
+    JS_SetClassProto(ctx, g_origin_class_id, JS_DupValue(ctx, origin_proto));
+    const origin_ctor = unsafe { JS_NewCFunction2(ctx, qjs_origin_ctor, "Origin", 0, JS_CFUNC_constructor, 0) };
+    webidlDefineMethod(ctx, origin_ctor, "from", qjs_origin_from, 1);
+    * = JS_SetConstructor(ctx, origin_ctor, origin_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Origin", JS_DupValue(ctx, origin_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    const win_orig = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (!jsIsUndefined(win_orig) && !jsIsNull(win_orig) && win_orig.tag == JS_TAG_OBJECT && !wmSameObj(win_orig, global_obj)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win_orig, "Origin", JS_DupValue(ctx, origin_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    JS_FreeValue(ctx, win_orig);
+    JS_FreeValue(ctx, origin_ctor);
+    JS_FreeValue(ctx, origin_proto);
+
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };
     const st_get = unsafe { JS_NewCFunction2(ctx, qjs_window_get_status, "get status", 0, JS_CFUNC_generic, 0) };
@@ -2536,4 +2564,151 @@ fn wmInstallNodeNameGetter(ctx: *JSContext, global_obj: JSValue, ctor_name: [*:0
         }
     }
     return jsUndefined();
+}
+
+// ============================================================================
+// Origin (HTML Living Standard)
+// ============================================================================
+
+fn originCreateObject(ctx: *JSContext, is_opaque: bool, opaque_id: i32, origin_val: JSValue): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_origin_class_id);
+    if (jsIsException(obj)) return obj;
+    unsafe {
+        JS_SetOpaque(obj, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, obj, "__origin_opaque", jsBool(is_opaque), 0);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__origin_id", jsInt(opaque_id), 0);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__origin_value", JS_DupValue(ctx, origin_val), 0);
+    }
+    return obj;
+}
+
+fn originIsOpaque(ctx: *JSContext, obj: JSValue): bool {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, "__origin_opaque") };
+    const b = jsToBool(ctx, v);
+    JS_FreeValue(ctx, v);
+    return b;
+}
+
+fn originGetId(ctx: *JSContext, obj: JSValue): i32 {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, "__origin_id") };
+    let out: i32 = 0;
+    * = unsafe { JS_ToInt32(ctx, &out, v) };
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+fn originStringsEqual(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    let alen: usize = 0;
+    let blen: usize = 0;
+    const ap_opt = wmToStringSlice(ctx, a, &alen);
+    if (ap_opt == null) return false;
+    const bp_opt = wmToStringSlice(ctx, b, &blen);
+    if (bp_opt == null) {
+        if (ap := ap_opt) unsafe { JS_FreeCString(ctx, @ptrCast(ap)); }
+        return false;
+    }
+    let eq = false;
+    if (ap := ap_opt) {
+        if (bp := bp_opt) {
+            if (alen == blen) {
+                eq = unsafe { std.mem.eql(u8, ap[0..alen], bp[0..blen]) };
+            }
+            unsafe { JS_FreeCString(ctx, @ptrCast(bp)); }
+        }
+        unsafe { JS_FreeCString(ctx, @ptrCast(ap)); }
+    }
+    return eq;
+}
+
+fn originCompareSameOrigin(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    const ao = originIsOpaque(ctx, a);
+    const bo = originIsOpaque(ctx, b);
+    if (ao != bo) return false;
+    if (ao) {
+        return originGetId(ctx, a) == originGetId(ctx, b);
+    }
+    const av = unsafe { JS_GetPropertyStr(ctx, a, "__origin_value") };
+    const bv = unsafe { JS_GetPropertyStr(ctx, b, "__origin_value") };
+    const eq = originStringsEqual(ctx, av, bv);
+    JS_FreeValue(ctx, av);
+    JS_FreeValue(ctx, bv);
+    return eq;
+}
+
+@c fn qjs_origin_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    const id = g_origin_next_opaque_id;
+    g_origin_next_opaque_id += 1;
+    const empty = jsNewString(ctx, "");
+    const obj = originCreateObject(ctx, true, id, empty);
+    JS_FreeValue(ctx, empty);
+    return obj;
+}
+
+@c fn qjs_origin_from(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'from' on 'Origin': 1 argument required, but only 0 present.");
+    }
+    const val = wmGetArg(argc, argv, 0);
+    if (val.tag == JS_TAG_OBJECT) {
+        if (JS_GetOpaque(val, g_origin_class_id) != null) {
+            const is_op = originIsOpaque(ctx, val);
+            const oid = originGetId(ctx, val);
+            const ov = unsafe { JS_GetPropertyStr(ctx, val, "__origin_value") };
+            const copy = originCreateObject(ctx, is_op, oid, ov);
+            JS_FreeValue(ctx, ov);
+            return copy;
+        }
+        const orig_prop = unsafe { JS_GetPropertyStr(ctx, val, "origin") };
+        if (orig_prop.tag == JS_TAG_STRING) {
+            let olen: usize = 0;
+            const op_opt = wmToStringSlice(ctx, orig_prop, &olen);
+            let is_null_str = false;
+            if (op := op_opt) {
+                is_null_str = unsafe { std.mem.eql(u8, op[0..olen], "null") };
+                unsafe { JS_FreeCString(ctx, @ptrCast(op)); }
+            }
+            if (is_null_str) {
+                JS_FreeValue(ctx, orig_prop);
+                const id = g_origin_next_opaque_id;
+                g_origin_next_opaque_id += 1;
+                const empty = jsNewString(ctx, "");
+                const obj = originCreateObject(ctx, true, id, empty);
+                JS_FreeValue(ctx, empty);
+                return obj;
+            }
+            const obj = originCreateObject(ctx, false, 0, orig_prop);
+            JS_FreeValue(ctx, orig_prop);
+            return obj;
+        }
+        JS_FreeValue(ctx, orig_prop);
+    }
+    return webidlThrowTypeError(ctx, "Cannot extract origin from value");
+}
+
+@c fn qjs_origin_get_opaque(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_origin_class_id) == null) return jsException();
+    return jsBool(originIsOpaque(ctx, this_val));
+}
+
+@c fn qjs_origin_is_same_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_origin_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'isSameOrigin' on 'Origin': 1 argument required, but only 0 present.");
+    }
+    const other = wmGetArg(argc, argv, 0);
+    if (webidlCheckBrand(ctx, other, g_origin_class_id) == null) return jsException();
+    return jsBool(originCompareSameOrigin(ctx, this_val, other));
+}
+
+@c fn qjs_origin_is_same_site(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_origin_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'isSameSite' on 'Origin': 1 argument required, but only 0 present.");
+    }
+    const other = wmGetArg(argc, argv, 0);
+    if (webidlCheckBrand(ctx, other, g_origin_class_id) == null) return jsException();
+    return jsBool(originCompareSameOrigin(ctx, this_val, other));
 }
