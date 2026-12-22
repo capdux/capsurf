@@ -1497,3 +1497,6 @@
 ### P2496 (2026-12-22)
 - Reached `4,999/5,822` on `idlharness.https.html` (1 away from **5,000**!) and `2,253/2,831` on `idlharness.any.html` (**`+1,693` cumulative** across 45 consecutive positive batches).
 - `[WPT_IO]` confirmed `grandchild_iframe.ownerDocument` returns `top_doc` instead of `child_doc`.
+
+### P2497 (2026-12-22)
+- Double milestone: crossed **`5,000`** on `idlharness.https.html` (`5,008/5,822`) and **`+1,700` cumulative** (`+1,707` across 46 consecutive positive batches; `idlharness.any.html` `2,258/2,831`, `TextTrackCueList` 100% green).

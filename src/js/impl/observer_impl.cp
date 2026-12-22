@@ -4401,7 +4401,15 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                     };
                 }
 
-                const parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+                let parent_doc_for_clip = JS_GetPropertyStr(ctx, cur_doc, "_parentDocument");
+                if (jsIsException(parent_doc_for_clip) || !isJsObject(parent_doc_for_clip)) {
+                    if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
+                    parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "_ownerDocument");
+                }
+                if (jsIsException(parent_doc_for_clip) || !isJsObject(parent_doc_for_clip)) {
+                    if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
+                    parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+                }
                 if (allow_scroll_margin) {
                     if (ioIframeHasOpaqueSandbox(ctx, fe)) {
                         allow_scroll_margin = false;

@@ -5849,6 +5849,13 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    newDoc._iframeElement = iframeEl;
             \\    iframeEl._contentDocument = newDoc;
             \\    iframeEl._hasLoadedDocument = true;
+            \\    try {
+            \\      var _pDoc = (iframeEl._contentWindow && iframeEl._contentWindow.parent && iframeEl._contentWindow.parent.document) ||
+            \\        iframeEl._parentDoc || iframeEl._ownerDocument || iframeEl.ownerDocument;
+            \\      if (_pDoc && typeof _pDoc === "object" && _pDoc !== newDoc) {
+            \\        newDoc._parentDocument = _pDoc;
+            \\      }
+            \\    } catch (_ePd) {}
             \\    if (iframeEl._contentWindow && typeof newDoc.querySelectorAll === "function") {
             \\      try {
             \\        var namedEls = newDoc.querySelectorAll("[id], embed[name], form[name], iframe[name], img[name], object[name]");
@@ -5869,6 +5876,8 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          var nf = nestedFrames[nfi];
             \\          if (nf) {
             \\            try {
+            \\              Object.defineProperty(nf, "_ownerDocument", { value: newDoc, writable: true, configurable: true });
+            \\              nf._parentDoc = newDoc;
             \\              if (newDoc !== globalThis.document && nf.ownerDocument !== newDoc) {
             \\                Object.defineProperty(nf, "ownerDocument", { value: newDoc, writable: true, configurable: true });
             \\              }

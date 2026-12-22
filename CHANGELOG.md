@@ -2482,3 +2482,10 @@
 - `src/js/impl/html_media_track_impl.cp`: make `TextTrackCueList` non-constructible (`length = 0`) and brand `length`/`getCueById`.
 - `src/js/impl/observer_impl.cp`: extend `WPT_DEBUG_IO` transition log with `cur`/`par` URLs.
 - Result: `html/dom/idlharness.https.html` `4,995 -> 4,999/5,822` (`+4`, 1 away from **5,000**), `html/dom/idlharness.any.html` `2,251 -> 2,253/2,831` (`+2`); **`+1,693` cumulative** across 45 consecutive positive batches (P2438–P2496).
+
+### P2497 (2026-12-22)
+- `src/js/impl/html_classes_batch2_impl.cp`: remove non-spec `HTMLLinkElement.prototype.toString` (now returns `"[object HTMLLinkElement]"`).
+- `src/js/impl/html_media_track_impl.cp`: explicitly create `TextTrackCueList.prototype` with `constructor` and `Symbol.toStringTag`.
+- `src/js/impl/html_image_iframe_impl.cp`: record `newDoc._parentDocument` and stamp `nf._ownerDocument`/`nf._parentDoc` on nested iframes.
+- `src/js/impl/observer_impl.cp`: prefer `cur_doc._parentDocument` then `fe._ownerDocument` before `fe.ownerDocument`.
+- Result: **`html/dom/idlharness.https.html` `4,999 -> 5,008/5,822` (`+9`, crossed `5,000`!)**, `html/dom/idlharness.any.html` `2,253 -> 2,258/2,831` (`+5`, `TextTrackCueList` 100% green); **crossed `+1,700` cumulative (`+1,707` across 46 consecutive positive batches, P2438–P2497).**

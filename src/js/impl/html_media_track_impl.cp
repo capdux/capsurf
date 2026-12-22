@@ -2923,7 +2923,10 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 1. TextTrackCueList
     const ttcl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "TextTrackCueList", 0, JS_CFUNC_constructor, 0) };
-    const ttcl_proto = unsafe { JS_GetPropertyStr(ctx, ttcl_ctor, "prototype") };
+    const ttcl_proto = JS_NewObject(ctx);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, ttcl_proto, "constructor", JS_DupValue(ctx, ttcl_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, ttcl_ctor, "prototype", JS_DupValue(ctx, ttcl_proto), 0); }
+    webidlDefineToStringTag(ctx, ttcl_proto, "TextTrackCueList");
     webidlDefineGetterSetter(ctx, ttcl_proto, "length", qjs_ttcl_length_get, null);
     webidlDefineMethod(ctx, ttcl_proto, "getCueById", qjs_ttcl_get_cue_by_id, 1);
     JS_FreeValue(ctx, ttcl_proto);

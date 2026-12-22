@@ -1416,10 +1416,6 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return qjs_hyperlink_href_set(ctx, this_val, argc, argv);
 }
-@c fn qjs_link_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    return qjs_hyperlink_tostring(ctx, this_val, argc, argv);
-}
 @c fn qjs_link_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return qjs_reflect_bool_disabled_get(ctx, this_val, argc, argv);
@@ -1492,7 +1488,7 @@ fn installHyperlinkDecompositionBranded(ctx: *JSContext, proto: JSValue, brand: 
     } else if (brand == B2_BRAND_AREA) {
         webidlDefineMethod(ctx, proto, "toString", qjs_area_tostring, 0);
     } else if (brand == B2_BRAND_LINK) {
-        webidlDefineMethod(ctx, proto, "toString", qjs_link_tostring, 0);
+        // HTMLLinkElement has no stringifier in the HTML spec; inherit Object.prototype.toString.
     } else {
         webidlDefineMethod(ctx, proto, "toString", qjs_hyperlink_tostring, 0);
     }
