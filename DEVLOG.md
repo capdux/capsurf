@@ -1811,3 +1811,6 @@
 
 ### P2606 (2026-12-23)
 - Removed public setters on 4 readonly `ShadowRoot.prototype` attributes and brand-checked `elementFromPoint`/`elementsFromPoint` (`fragment_shadow_impl.cp` + `element_core_impl.cp`): `dom/idlharness.any` `672/757` (`+165` vs DB, 85 left), `dom/idlharness.window` `1,810/1,960` (`+291` vs DB, 150 left).
+
+### P2607 (2026-12-23)
+- Added `ShadowRoot.prototype.{onslotchange,customElementRegistry}` (`fragment_shadow_impl.cp`): **`ShadowRoot` 100% green in `dom/idlharness.any` (`674/757`, `+167` vs DB, 83 left -> `Element`!)**, `dom/idlharness.window` `1,812/1,960` (`+293` vs DB, 148 left).

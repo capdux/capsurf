@@ -107,6 +107,7 @@ struct ShadowRootData {
     serializable: bool;
     clonable: bool;
     nid: JSValue;
+    onslotchange: JSValue;
 }
 
 // ============================================================================
@@ -126,6 +127,7 @@ struct ShadowRootData {
         JS_FreeValueRT(rt, s.children);
         JS_FreeValueRT(rt, s.slot_assignment);
         JS_FreeValueRT(rt, s.nid);
+        JS_FreeValueRT(rt, s.onslotchange);
         unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
@@ -138,6 +140,7 @@ struct ShadowRootData {
         JS_MarkValue(rt, s.children, mark_func);
         JS_MarkValue(rt, s.slot_assignment, mark_func);
         JS_MarkValue(rt, s.nid, mark_func);
+        JS_MarkValue(rt, s.onslotchange, mark_func);
     }
 }
 
@@ -2068,6 +2071,7 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
         serializable: false,
         clonable: false,
         nid: jsUndefined(),
+        onslotchange: jsNull(),
     };
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
     if (host_val.tag == JS_TAG_OBJECT) {
@@ -2228,6 +2232,83 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
         return unsafe { JS_Call(ctx, fn_v, global, 1, @ptrCast(&args[0])) };
     }
     return JS_NewArray(ctx);
+}
+
+@c fn qjs_sr_get_onslotchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const st = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return JS_DupValue(ctx, st.onslotchange);
+}
+
+@c fn qjs_sr_set_onslotchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const st = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const old_val = st.onslotchange;
+    if (JS_IsFunction(ctx, old_val)) {
+        const ev_name = jsNewString(ctx, "slotchange");
+        const rr = fsCallMethod2(ctx, this_val, "removeEventListener", ev_name, old_val);
+        JS_FreeValue(ctx, ev_name);
+        if (jsIsException(rr)) fsClearException(ctx) else JS_FreeValue(ctx, rr);
+    }
+    JS_FreeValue(ctx, old_val);
+    if (JS_IsFunction(ctx, raw)) {
+        st.onslotchange = JS_DupValue(ctx, raw);
+        const ev_name = jsNewString(ctx, "slotchange");
+        const ar = fsCallMethod2(ctx, this_val, "addEventListener", ev_name, raw);
+        JS_FreeValue(ctx, ev_name);
+        if (jsIsException(ar)) fsClearException(ctx) else JS_FreeValue(ctx, ar);
+    } else {
+        st.onslotchange = jsNull();
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_sr_get_custom_element_registry(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const st = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (st.host.tag != JS_TAG_OBJECT) return jsNull();
+    const doc = JS_GetPropertyStr(ctx, st.host, "ownerDocument");
+    if (jsIsException(doc)) return doc;
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        return jsNull();
+    }
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    JS_FreeValue(ctx, doc);
+    if (jsIsException(dv)) return dv;
+    if (dv.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, dv);
+        return jsNull();
+    }
+    const ce = JS_GetPropertyStr(ctx, dv, "customElements");
+    JS_FreeValue(ctx, dv);
+    if (jsIsException(ce)) return ce;
+    if (jsIsUndefined(ce) || jsIsNull(ce)) {
+        JS_FreeValue(ctx, ce);
+        return jsNull();
+    }
+    return ce;
+}
+
+fn fsDefineAccessor(
+    ctx: *JSContext,
+    proto: JSValue,
+    name: [*:0]const u8,
+    get_name: [*:0]const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    set_name: [*:0]const u8,
+    setter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue)?,
+) {
+    const atom = JS_NewAtom(ctx, name);
+    defer JS_FreeAtom(ctx, atom);
+    const g_fn = JS_NewCFunction2(ctx, getter, get_name, 0, JS_CFUNC_generic, 0);
+    let s_fn = jsUndefined();
+    if (s := setter) {
+        s_fn = JS_NewCFunction2(ctx, s, set_name, 1, JS_CFUNC_generic, 0);
+    }
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g_fn, s_fn, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 }
 
 @c fn qjs_sr_get_active_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4882,6 +4963,8 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, sr_proto, "_children", qjs_sr_get_children, qjs_sr_set_children);
     webidlDefineGetterSetter(ctx, sr_proto, "styleSheets", qjs_sr_get_style_sheets, null);
     webidlDefineGetterSetter(ctx, sr_proto, "activeElement", qjs_sr_get_active_element, null);
+    fsDefineAccessor(ctx, sr_proto, "onslotchange", "get onslotchange", qjs_sr_get_onslotchange, "set onslotchange", qjs_sr_set_onslotchange);
+    fsDefineAccessor(ctx, sr_proto, "customElementRegistry", "get customElementRegistry", qjs_sr_get_custom_element_registry, "", null);
     webidlDefineMethod(ctx, sr_proto, "elementFromPoint", qjs_sr_element_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "elementsFromPoint", qjs_sr_elements_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 0);

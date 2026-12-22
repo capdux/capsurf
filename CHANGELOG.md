@@ -2973,3 +2973,7 @@
 ### P2606 (2026-12-23)
 - `src/js/impl/fragment_shadow_impl.cp` & `src/js/impl/element_core_impl.cp`: remove public setters on `ShadowRoot.prototype.{slotAssignment,delegatesFocus,serializable,clonable}` (moving internal setters to `_slotAssignment`/`_delegatesFocus`/`_serializable`/`_clonable`), and brand-check `elementFromPoint`/`elementsFromPoint`.
 - Result: **`dom/idlharness.any.html` `668 -> 672/757` (`+4`, `+165` vs DB, 85 left)**, **`dom/idlharness.window.html` `1,806 -> 1,810/1,960` (`+4`, `+291` vs DB, 150 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2607 (2026-12-23)
+- `src/js/impl/fragment_shadow_impl.cp`: implement `ShadowRoot.prototype.onslotchange` (with GC mark/finalizer and `slotchange` listener wiring) and readonly `ShadowRoot.prototype.customElementRegistry` with `getShadowRootData` brand checks.
+- Result: **`ShadowRoot` 100% GREEN in `dom/idlharness.any.html`!** — **`dom/idlharness.any.html` `672 -> 674/757` (`+2`, `+167` vs DB, 83 left -> `Element`!)**, **`dom/idlharness.window.html` `1,810 -> 1,812/1,960` (`+2`, `+293` vs DB, 148 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!
