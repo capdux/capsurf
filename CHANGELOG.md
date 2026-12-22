@@ -2276,3 +2276,10 @@
 - `src/js/impl/html_element_impl.cp`: add `JS_PROP_ENUMERABLE` to `heDefineGetterSetterFlags` and `ElementInternals` ARIA attributes.
 - `src/js/impl/html_reflect_impl.cp`, `src/js/gen/html_reflect_idl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: add case-insensitive `localName` brand checks for `HTMLDetailsElement`, `HTMLSlotElement`, and `HTMLVideoElement`.
 - Result: `html/dom/idlharness.https.html` `4,530 -> 4,555/5,823` (`+25`), `html/dom/idlharness.any.html` `1,886 -> 1,909/2,831` (`+23`); **`+905` cumulative** across P2438–P2449.
+
+## P2450 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `window.blur()` and `wmCheckGlobalThis` on `window.stop()`.
+- `src/js/impl/html_innertext_slot_impl.cp`: add `itsRequireElementBrand` and `JS_PROP_ENUMERABLE` on `HTMLElement.prototype.draggable`.
+- `src/js/impl/html_element_impl.cp`: add `HTMLElement.prototype.autocapitalize` getter/setter with brand check and `JS_PROP_ENUMERABLE`.
+- `src/js/impl/html_classes_batch1_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableSectionElement`, `HTMLTableRowElement`, `HTMLTableCellElement`, and `HTMLTableColElement`.
+- Result: `html/dom/idlharness.https.html` `4,555 -> 4,598/5,823` (`+43`), `html/dom/idlharness.any.html` `1,909 -> 1,950/2,831` (`+41`); **`+989` cumulative** across P2438–P2450.

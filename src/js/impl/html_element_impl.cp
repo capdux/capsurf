@@ -3859,6 +3859,32 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     return heSetAttrStringified(ctx, this_val, "inputmode", argc, argv);
 }
 
+@c fn qjs_he_get_autocapitalize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = heElGetAttr(ctx, this_val, "autocapitalize");
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    const alloc = std.heap.c_allocator;
+    const low = heJsValToLowerSlice(ctx, raw, alloc);
+    JS_FreeValue(ctx, raw);
+    if (ls := low) {
+        defer heFree(alloc, ls);
+        if (std.mem.eql(u8, ls, "none") || std.mem.eql(u8, ls, "off")) return jsNewString(ctx, "none");
+        if (std.mem.eql(u8, ls, "sentences") || std.mem.eql(u8, ls, "on")) return jsNewString(ctx, "sentences");
+        if (std.mem.eql(u8, ls, "words")) return jsNewString(ctx, "words");
+        if (std.mem.eql(u8, ls, "characters")) return jsNewString(ctx, "characters");
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_he_set_autocapitalize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return heSetAttrStringified(ctx, this_val, "autocapitalize", argc, argv);
+}
+
 @c fn qjs_he_get_enter_key_hint(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5658,6 +5684,7 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineGetterSetterFlags(ctx, proto, "accessKeyLabel", qjs_he_get_access_key_label, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "nonce", qjs_he_get_nonce, qjs_he_set_nonce, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "inputMode", qjs_he_get_input_mode, qjs_he_set_input_mode, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "autocapitalize", qjs_he_get_autocapitalize, qjs_he_set_autocapitalize, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "enterKeyHint", qjs_he_get_enter_key_hint, qjs_he_set_enter_key_hint, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "contentEditable", qjs_he_get_content_editable, qjs_he_set_content_editable, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "isContentEditable", qjs_he_get_is_content_editable, null, JS_PROP_CONFIGURABLE);

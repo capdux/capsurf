@@ -2899,9 +2899,32 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn itsRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!itsIsObject(this_val)) return false;
+    if (itsHasOwnPropStr(ctx, this_val, "constructor")) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        itsClearException(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        itsClearException(ctx);
+        return false;
+    }
+    return nt == 1;
+}
+
 @c fn qjs_its_draggable_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const get_attr = unsafe { JS_GetPropertyStr(ctx, this_val, "getAttribute") };
     defer JS_FreeValue(ctx, get_attr);
@@ -2947,6 +2970,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
 }
 
 @c fn qjs_its_draggable_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = if (itsIsTruthy(ctx, val)) jsNewString(ctx, "true") else jsNewString(ctx, "false");
     defer JS_FreeValue(ctx, s);
@@ -4385,7 +4409,11 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
 
     // innerText, draggable, outerText on HTMLElement.prototype
     webidlDefineGetterSetter(ctx, html_proto, "innerText", qjs_its_inner_text_get, qjs_its_inner_text_set);
-    webidlDefineGetterSetter(ctx, html_proto, "draggable", qjs_its_draggable_get, qjs_its_draggable_set);
+    const drag_atom = unsafe { JS_NewAtom(ctx, "draggable") };
+    defer JS_FreeAtom(ctx, drag_atom);
+    const drag_get = unsafe { JS_NewCFunction2(ctx, qjs_its_draggable_get, "get draggable", 0, JS_CFUNC_generic, 0) };
+    const drag_set = unsafe { JS_NewCFunction2(ctx, qjs_its_draggable_set, "set draggable", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, html_proto, drag_atom, drag_get, drag_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     webidlDefineGetterSetter(ctx, html_proto, "outerText", qjs_its_outer_text_get, qjs_its_outer_text_set);
 
     // Rendering helpers exported on global

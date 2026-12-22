@@ -436,7 +436,7 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     * = func_data;
     const brand = magic >> 8;
     const idx = @as(usize, @intCast(magic & 0xFF));
-    if (brand == 1 && !b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1CheckReflectBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
     if (idx == 13) {
         const raw = htmlReflectGetStr(ctx, this_val, "scope");
@@ -464,7 +464,7 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     * = func_data;
     const brand = magic >> 8;
     const idx = @as(usize, @intCast(magic & 0xFF));
-    if (brand == 1 && !b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1CheckReflectBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if ((idx == 6 || idx == 7 || idx == 8) && jsIsNull(v)) {
@@ -496,6 +496,7 @@ const REFLECT_BOOL_ATTRS: [5][]const u8 = [
     * = func_data;
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    if (idx == 0 && !b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx]);
 }
@@ -511,6 +512,7 @@ const REFLECT_BOOL_ATTRS: [5][]const u8 = [
     * = func_data;
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    if (idx == 0 && !b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx], v);
@@ -702,6 +704,35 @@ fn b1RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []con
 
 fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
     return b1RequireLocalBrand(ctx, this_val, "table");
+}
+
+fn b1RequireSectionBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "thead") ||
+        b1RequireLocalBrand(ctx, this_val, "tbody") ||
+        b1RequireLocalBrand(ctx, this_val, "tfoot");
+}
+
+fn b1RequireRowBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "tr");
+}
+
+fn b1RequireCellBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "td") ||
+        b1RequireLocalBrand(ctx, this_val, "th");
+}
+
+fn b1RequireColBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "col") ||
+        b1RequireLocalBrand(ctx, this_val, "colgroup");
+}
+
+fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
+    if (brand == 1) return b1RequireTableBrand(ctx, this_val);
+    if (brand == 2) return b1RequireSectionBrand(ctx, this_val);
+    if (brand == 3) return b1RequireRowBrand(ctx, this_val);
+    if (brand == 4) return b1RequireCellBrand(ctx, this_val);
+    if (brand == 5) return b1RequireColBrand(ctx, this_val);
+    return true;
 }
 
 @c fn qjs_table_tbodies_source(
@@ -1094,12 +1125,12 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 @c fn qjs_section_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireSectionBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return makeLiveHtmlCollection(ctx, this_val, qjs_section_rows_source);
 }
 
 @c fn qjs_section_insert_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireSectionBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = -1;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1125,7 +1156,7 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 @c fn qjs_section_delete_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireSectionBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1169,14 +1200,14 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 @c fn qjs_row_get_cells(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return makeLiveHtmlCollection(ctx, this_val, qjs_row_cells_source);
 }
 
 @c fn qjs_row_get_row_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let p = unsafe { JS_GetPropertyStr(ctx, this_val, "parentNode") };
     let buf: [64]u8 = undefined;
     let guard: usize = 0;
@@ -1211,7 +1242,7 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 @c fn qjs_row_get_section_row_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const p = unsafe { JS_GetPropertyStr(ctx, this_val, "parentNode") };
     defer JS_FreeValue(ctx, p);
     if (!isObjectOrFunction(p)) return jsInt(-1);
@@ -1235,7 +1266,7 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 @c fn qjs_row_insert_cell(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = -1;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1261,7 +1292,7 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 @c fn qjs_row_delete_cell(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1315,7 +1346,7 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_cell_get_cell_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const p = unsafe { JS_GetPropertyStr(ctx, this_val, "parentNode") };
     defer JS_FreeValue(ctx, p);
     let buf: [64]u8 = undefined;
@@ -1338,12 +1369,12 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_cell_get_col_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(parseClampedAttrInt(ctx, this_val, "colspan", 1, 1, 1000));
 }
 
 @c fn qjs_cell_set_col_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     setClampedAttrInt(ctx, this_val, "colspan", v, 1, 1, 1000);
     return jsUndefined();
@@ -1352,12 +1383,12 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_cell_get_row_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(parseClampedAttrInt(ctx, this_val, "rowspan", 1, 0, 65534));
 }
 
 @c fn qjs_cell_set_row_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     setClampedAttrInt(ctx, this_val, "rowspan", v, 1, 0, 65534);
     return jsUndefined();
@@ -1366,12 +1397,12 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_col_get_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireColBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(parseClampedAttrInt(ctx, this_val, "span", 1, 1, 1000));
 }
 
 @c fn qjs_col_set_span(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireColBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     setClampedAttrInt(ctx, this_val, "span", v, 1, 1, 1000);
     return jsUndefined();
@@ -2079,10 +2110,10 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, sec_proto, "rows", qjs_section_get_rows, null);
     webidlDefineMethod(ctx, sec_proto, "insertRow", qjs_section_insert_row, 0);
     webidlDefineMethod(ctx, sec_proto, "deleteRow", qjs_section_delete_row, 1);
-    defineReflectStr(ctx, sec_proto, "align", 0);
-    defineReflectStr(ctx, sec_proto, "ch", 9);
-    defineReflectStr(ctx, sec_proto, "chOff", 10);
-    defineReflectStr(ctx, sec_proto, "vAlign", 11);
+    defineReflectStrBranded(ctx, sec_proto, "align", 0, 2);
+    defineReflectStrBranded(ctx, sec_proto, "ch", 9, 2);
+    defineReflectStrBranded(ctx, sec_proto, "chOff", 10, 2);
+    defineReflectStrBranded(ctx, sec_proto, "vAlign", 11, 2);
 
     // 3. HTMLTableRowElement
     const row_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_row_element_class_id, "HTMLTableRowElement", "HTMLTableRowElement", html_el_ctor, html_el_proto);
@@ -2092,11 +2123,11 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, row_proto, "cells", qjs_row_get_cells, null);
     webidlDefineMethod(ctx, row_proto, "insertCell", qjs_row_insert_cell, 0);
     webidlDefineMethod(ctx, row_proto, "deleteCell", qjs_row_delete_cell, 1);
-    defineReflectStr(ctx, row_proto, "align", 0);
-    defineReflectStr(ctx, row_proto, "ch", 9);
-    defineReflectStr(ctx, row_proto, "chOff", 10);
-    defineReflectStr(ctx, row_proto, "vAlign", 11);
-    defineReflectStr(ctx, row_proto, "bgColor", 6);
+    defineReflectStrBranded(ctx, row_proto, "align", 0, 3);
+    defineReflectStrBranded(ctx, row_proto, "ch", 9, 3);
+    defineReflectStrBranded(ctx, row_proto, "chOff", 10, 3);
+    defineReflectStrBranded(ctx, row_proto, "vAlign", 11, 3);
+    defineReflectStrBranded(ctx, row_proto, "bgColor", 6, 3);
 
     // 4. HTMLTableCellElement
     const cell_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_cell_element_class_id, "HTMLTableCellElement", "HTMLTableCellElement", html_el_ctor, html_el_proto);
@@ -2104,28 +2135,28 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, cell_proto, "colSpan", qjs_cell_get_col_span, qjs_cell_set_col_span);
     webidlDefineGetterSetter(ctx, cell_proto, "rowSpan", qjs_cell_get_row_span, qjs_cell_set_row_span);
     webidlDefineGetterSetter(ctx, cell_proto, "cellIndex", qjs_cell_get_cell_index, null);
-    defineReflectStr(ctx, cell_proto, "abbr", 12);
-    defineReflectStr(ctx, cell_proto, "scope", 13);
-    defineReflectStr(ctx, cell_proto, "headers", 14);
-    defineReflectStr(ctx, cell_proto, "align", 0);
-    defineReflectStr(ctx, cell_proto, "axis", 15);
-    defineReflectStr(ctx, cell_proto, "bgColor", 6);
-    defineReflectStr(ctx, cell_proto, "ch", 9);
-    defineReflectStr(ctx, cell_proto, "chOff", 10);
-    defineReflectStr(ctx, cell_proto, "height", 16);
+    defineReflectStrBranded(ctx, cell_proto, "abbr", 12, 4);
+    defineReflectStrBranded(ctx, cell_proto, "scope", 13, 4);
+    defineReflectStrBranded(ctx, cell_proto, "headers", 14, 4);
+    defineReflectStrBranded(ctx, cell_proto, "align", 0, 4);
+    defineReflectStrBranded(ctx, cell_proto, "axis", 15, 4);
+    defineReflectStrBranded(ctx, cell_proto, "bgColor", 6, 4);
+    defineReflectStrBranded(ctx, cell_proto, "ch", 9, 4);
+    defineReflectStrBranded(ctx, cell_proto, "chOff", 10, 4);
+    defineReflectStrBranded(ctx, cell_proto, "height", 16, 4);
     defineReflectBool(ctx, cell_proto, "noWrap", 0);
-    defineReflectStr(ctx, cell_proto, "vAlign", 11);
-    defineReflectStr(ctx, cell_proto, "width", 5);
+    defineReflectStrBranded(ctx, cell_proto, "vAlign", 11, 4);
+    defineReflectStrBranded(ctx, cell_proto, "width", 5, 4);
 
     // 5. HTMLTableColElement
     const col_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_col_element_class_id, "HTMLTableColElement", "HTMLTableColElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, col_proto);
     webidlDefineGetterSetter(ctx, col_proto, "span", qjs_col_get_span, qjs_col_set_span);
-    defineReflectStr(ctx, col_proto, "align", 0);
-    defineReflectStr(ctx, col_proto, "ch", 9);
-    defineReflectStr(ctx, col_proto, "chOff", 10);
-    defineReflectStr(ctx, col_proto, "vAlign", 11);
-    defineReflectStr(ctx, col_proto, "width", 5);
+    defineReflectStrBranded(ctx, col_proto, "align", 0, 5);
+    defineReflectStrBranded(ctx, col_proto, "ch", 9, 5);
+    defineReflectStrBranded(ctx, col_proto, "chOff", 10, 5);
+    defineReflectStrBranded(ctx, col_proto, "vAlign", 11, 5);
+    defineReflectStrBranded(ctx, col_proto, "width", 5, 5);
 
     // 6. HTMLTableCaptionElement
     const cap_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_caption_element_class_id, "HTMLTableCaptionElement", "HTMLTableCaptionElement", html_el_ctor, html_el_proto);
