@@ -1652,3 +1652,6 @@
 
 ### P2540 (2026-12-22)
 - Cleared `Window` (`rAF`/`cAF`) and all `Navigation` prototype members (`+34` in 1 batch: `5,485/5,823` & `2,561/2,831`, **89 consecutive positive batches, `+2,487` cumulative**).
+
+### P2541 (2026-12-22)
+- **Triple Milestone**: **90 consecutive positive `idlharness` batches**, crossed **`5,500`** on `.https` (`5,517/5,823`), and crossed **`+2,500` cumulative** (`+2,551`: `8,110/8,654 = 93.7%`!).

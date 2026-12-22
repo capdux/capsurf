@@ -92,6 +92,9 @@ let g_external_class_id: u32 = 0;
 let g_vtt_region_class_id: u32 = 0;
 let g_navigate_event_class_id: u32 = 0;
 let g_navigation_class_id: u32 = 0;
+let g_nav_history_entry_class_id: u32 = 0;
+let g_nav_transition_class_id: u32 = 0;
+let g_nav_activation_class_id: u32 = 0;
 let g_cookie_change_event_class_id: u32 = 0;
 let g_cookie_store_class_id: u32 = 0;
 let g_clipboard_class_id: u32 = 0;
@@ -1134,15 +1137,141 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 }
 
 @c fn qjs_navigation_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+// ============================================================================
+// 6b. NavigationHistoryEntry, NavigationTransition, NavigationActivation
+// ============================================================================
+
+@c fn qjs_nav_history_entry_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_nhe_get_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    const obj = JS_NewObjectClass(ctx, g_navigation_class_id);
-    if (jsIsException(obj)) return obj;
-    unsafe { JS_SetOpaque(obj, @ptrFromInt(1)); }
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    wmCallEventTargetInit(ctx, g, obj);
-    return obj;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_nhe_get_empty_str(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_nhe_get_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    return jsInt(-1);
+}
+
+@c fn qjs_nhe_get_same_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    return jsBool(false);
+}
+
+@c fn qjs_nhe_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    return jsUndefined();
+}
+
+@c fn qjs_nhe_get_ondispose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nhe_ondispose") };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_nhe_set_ondispose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, "__nhe_ondispose") };
+    if (JS_IsFunction(ctx, prev)) {
+        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem)) {
+            let rargs: [2]JSValue = [jsNewString(ctx, "dispose"), prev];
+            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, rargs[0]);
+        }
+        JS_FreeValue(ctx, rem);
+    }
+    JS_FreeValue(ctx, prev);
+    const val = wmGetArg(argc, argv, 0);
+    if (JS_IsFunction(ctx, val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "__nhe_ondispose", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
+        if (JS_IsFunction(ctx, add)) {
+            let aargs: [2]JSValue = [jsNewString(ctx, "dispose"), val];
+            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, aargs[0]);
+        }
+        JS_FreeValue(ctx, add);
+    } else {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "__nhe_ondispose", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_nav_transition_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_nav_transition_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_transition_class_id) == null) return jsException();
+    return jsNewString(ctx, "push");
+}
+
+@c fn qjs_nav_transition_get_null(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_transition_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_nav_transition_get_promise(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_transition_class_id) == null) return jsException();
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (!jsIsException(p)) {
+        let a: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
+@c fn qjs_nav_activation_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_nav_activation_get_null(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_activation_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_nav_activation_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_activation_class_id) == null) return jsException();
+    return jsNewString(ctx, "push");
 }
 
 // ============================================================================
@@ -1511,6 +1640,65 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     let dummy: [1]JSValue = [jsUndefined()];
     JS_FreeValue(ctx, nav_ctor);
     JS_FreeValue(ctx, nav_proto);
+
+    // 6b. NavigationHistoryEntry, NavigationTransition, NavigationActivation
+    if (g_nav_history_entry_class_id == 0) * = JS_NewClassID(rt, &g_nav_history_entry_class_id);
+    let nhe_def = JSClassDef{ class_name: "NavigationHistoryEntry", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_nav_history_entry_class_id, &nhe_def);
+    webidlRegisterDescriptor(g_nav_history_entry_class_id, 0, "NavigationHistoryEntry");
+    const nhe_proto = JS_NewObject(ctx);
+    if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, nhe_proto, et_proto);
+    webidlDefineGetterSetter(ctx, nhe_proto, "url", qjs_nhe_get_url, null);
+    webidlDefineGetterSetter(ctx, nhe_proto, "key", qjs_nhe_get_empty_str, null);
+    webidlDefineGetterSetter(ctx, nhe_proto, "id", qjs_nhe_get_empty_str, null);
+    webidlDefineGetterSetter(ctx, nhe_proto, "index", qjs_nhe_get_index, null);
+    webidlDefineGetterSetter(ctx, nhe_proto, "sameDocument", qjs_nhe_get_same_document, null);
+    webidlDefineMethod(ctx, nhe_proto, "getState", qjs_nhe_get_state, 0);
+    webidlDefineGetterSetter(ctx, nhe_proto, "ondispose", qjs_nhe_get_ondispose, qjs_nhe_set_ondispose);
+    webidlDefineToStringTag(ctx, nhe_proto, "NavigationHistoryEntry");
+    JS_SetClassProto(ctx, g_nav_history_entry_class_id, JS_DupValue(ctx, nhe_proto));
+    const nhe_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nav_history_entry_ctor, "NavigationHistoryEntry", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, nhe_ctor, nhe_proto);
+    const et_ctor_nhe = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor_nhe)) * = JS_SetPrototype(ctx, nhe_ctor, et_ctor_nhe);
+    JS_FreeValue(ctx, et_ctor_nhe);
+    wmInstallGlobalAlias(ctx, global_obj, "NavigationHistoryEntry", nhe_ctor);
+    JS_FreeValue(ctx, nhe_ctor);
+    JS_FreeValue(ctx, nhe_proto);
+
+    if (g_nav_transition_class_id == 0) * = JS_NewClassID(rt, &g_nav_transition_class_id);
+    let nt_def = JSClassDef{ class_name: "NavigationTransition", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_nav_transition_class_id, &nt_def);
+    webidlRegisterDescriptor(g_nav_transition_class_id, 0, "NavigationTransition");
+    const nt_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, nt_proto, "navigationType", qjs_nav_transition_get_type, null);
+    webidlDefineGetterSetter(ctx, nt_proto, "from", qjs_nav_transition_get_null, null);
+    webidlDefineGetterSetter(ctx, nt_proto, "to", qjs_nav_transition_get_null, null);
+    webidlDefineGetterSetter(ctx, nt_proto, "committed", qjs_nav_transition_get_promise, null);
+    webidlDefineGetterSetter(ctx, nt_proto, "finished", qjs_nav_transition_get_promise, null);
+    webidlDefineToStringTag(ctx, nt_proto, "NavigationTransition");
+    JS_SetClassProto(ctx, g_nav_transition_class_id, JS_DupValue(ctx, nt_proto));
+    const nt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nav_transition_ctor, "NavigationTransition", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, nt_ctor, nt_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "NavigationTransition", nt_ctor);
+    JS_FreeValue(ctx, nt_ctor);
+    JS_FreeValue(ctx, nt_proto);
+
+    if (g_nav_activation_class_id == 0) * = JS_NewClassID(rt, &g_nav_activation_class_id);
+    let na_def = JSClassDef{ class_name: "NavigationActivation", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_nav_activation_class_id, &na_def);
+    webidlRegisterDescriptor(g_nav_activation_class_id, 0, "NavigationActivation");
+    const na_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, na_proto, "from", qjs_nav_activation_get_null, null);
+    webidlDefineGetterSetter(ctx, na_proto, "entry", qjs_nav_activation_get_null, null);
+    webidlDefineGetterSetter(ctx, na_proto, "navigationType", qjs_nav_activation_get_type, null);
+    webidlDefineToStringTag(ctx, na_proto, "NavigationActivation");
+    JS_SetClassProto(ctx, g_nav_activation_class_id, JS_DupValue(ctx, na_proto));
+    const na_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nav_activation_ctor, "NavigationActivation", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, na_ctor, na_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "NavigationActivation", na_ctor);
+    JS_FreeValue(ctx, na_ctor);
+    JS_FreeValue(ctx, na_proto);
 
     // 7. CookieChangeEvent
     if (g_cookie_change_event_class_id == 0) * = JS_NewClassID(rt, &g_cookie_change_event_class_id);

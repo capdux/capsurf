@@ -2743,3 +2743,7 @@
 - `src/js/impl/web_apis_misc_impl.cp`: complete `Navigation` prototype operations/getters and `EventTarget` ctor proto chain.
 - `src/js/impl/timers_raf_impl.cp`: brand-check `this_val` in `requestAnimationFrame` and `cancelAnimationFrame`.
 - Result: **`html/dom/idlharness.https.html` `5,485/5,823` (`+16`)**, **`html/dom/idlharness.any.html` `2,561/2,831` (`+18`, `Window` green!)**; **89 consecutive positive batches (`+2,487` cumulative).**
+
+### P2541 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: make `Navigation` throw `Illegal constructor`, and register `NavigationHistoryEntry`, `NavigationTransition`, and `NavigationActivation`.
+- Result: **`html/dom/idlharness.https.html` `5,517/5,823` (`+32`, crossed `5,500`!)**, **`html/dom/idlharness.any.html` `2,593/2,831` (`+32`)**; **90 consecutive positive batches, `+2,551` cumulative (`8,110/8,654`)!**
