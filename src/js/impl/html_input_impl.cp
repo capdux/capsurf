@@ -3195,6 +3195,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 
 @c fn qjs_input_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLInputElement': 1 argument required, but only 0 present.");
     const msg_v = argAt(argc, argv, 0);
     if (jsIsNull(msg_v) || jsIsUndefined(msg_v)) {
         setPropStrVal(ctx, this_val, "_customValidityMessage", jsNewString(ctx, ""));

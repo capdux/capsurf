@@ -1504,3 +1504,6 @@
 ### P2498 (2026-12-22)
 - Reached `5,015/5,822` on `idlharness.https.html` and `2,264/2,831` on `idlharness.any.html` (**`+1,720` cumulative** across 47 consecutive positive batches).
 - Root cause of `same-origin-grand-child-iframe.sub.html`: `iiExecuteIframeInlineScripts` runs `<script>iframe.src = ...</script>` before the `nestedFrames` `_parentDoc`/`_ownerDocument` stamping loop in `iiApplyLoadedIframeHtml`.
+
+### P2499 (2026-12-22)
+- Hit `5,044/5,822` on `idlharness.https.html` (`+29`) and cleared all `TextTrackCue` checks on `idlharness.any.html` (`2,266/2,831`, **`+1,751` cumulative** across 48 consecutive positive batches).

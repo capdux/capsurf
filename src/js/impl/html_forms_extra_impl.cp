@@ -3189,6 +3189,7 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLButtonElement': 1 argument required, but only 0 present.");
     const raw: []u8 = if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] }))
         (feJsValToAlloc(ctx, unsafe { argv[0] }) ?? g_fe_empty_mut[0..0])
     else

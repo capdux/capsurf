@@ -2772,7 +2772,7 @@ fn codecAllowedForContainer(mime_lower: []const u8, base_codec: []const u8): boo
 
 @c fn qjs_media_can_play_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsNewString(ctx, "");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
     const tv = toJsStringVal(ctx, unsafe { argv[0] });
     defer JS_FreeValue(ctx, tv);
     let len: usize = 0;

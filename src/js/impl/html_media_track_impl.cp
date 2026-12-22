@@ -835,7 +835,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
     const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_ttc_ev_prop_get, "", 0, 0, 1, @ptrCast(&gdata[0])) };
     const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_ttc_ev_prop_set, "", 1, 0, 3, @ptrCast(&sdata[0])) };
     const atom = JS_NewAtom(ctx, prop_name.ptr);
-    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
 }
 

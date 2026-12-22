@@ -2496,3 +2496,10 @@
 - `src/js/impl/html_image_iframe_impl.cp`: prefer `iframeEl._parentDoc`/`_ownerDocument` when resolving `_pDoc` and `parentWin`.
 - `src/js/impl/observer_impl.cp`: prefer `fe._parentDoc`/`_ownerDocument` before `cur_doc._parentDocument`/`fe.ownerDocument`.
 - Result: `html/dom/idlharness.https.html` `5,008 -> 5,015/5,822` (`+7`), `html/dom/idlharness.any.html` `2,258 -> 2,264/2,831` (`+6`); **`+13` in 1 batch, `+1,720` cumulative** across 47 consecutive positive batches (P2438–P2498).
+
+### P2499 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: mark `TextTrackCue.prototype.{onenter,onexit}` enumerable.
+- `src/js/impl/html_classes_batch3_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLMediaElement.canPlayType`.
+- `src/js/impl/html_forms_extra_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLButtonElement.setCustomValidity`.
+- `src/js/impl/html_input_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLInputElement.setCustomValidity`.
+- Result: **`html/dom/idlharness.https.html` `5,015 -> 5,044/5,822` (`+29`)**, `html/dom/idlharness.any.html` `2,264 -> 2,266/2,831` (`+2`, `TextTrackCue` 100% green); **`+31` in 1 batch, `+1,751` cumulative** across 48 consecutive positive batches (P2438–P2499).
