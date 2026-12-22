@@ -910,10 +910,11 @@ fn initEventStateForObj(
 @c fn qjs_event_get_return_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(!s.canceled);
-    return jsTrue();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_set_return_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (getEventState(ctx, this_val) == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsTrue();
     if (jsSameObj(val, jsFalse())) {
         const pd = getPropStr(ctx, this_val, "preventDefault");
@@ -930,15 +931,16 @@ fn initEventStateForObj(
 @c fn qjs_event_get_cancel_bubble(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(s.stop_propagation);
-    return jsFalse();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_set_cancel_bubble(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const val = if (argc >= 1) unsafe { argv[0] } else jsFalse();
     if (s := getEventState(ctx, this_val)) {
         if (jsToBool(ctx, val)) s.stop_propagation = true;
+        return jsUndefined();
     }
-    return jsUndefined();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_stopped(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1040,8 +1042,11 @@ fn initEventStateForObj(
 
 @c fn qjs_event_stop_propagation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (s := getEventState(ctx, this_val)) s.stop_propagation = true;
-    return jsUndefined();
+    if (s := getEventState(ctx, this_val)) {
+        s.stop_propagation = true;
+        return jsUndefined();
+    }
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_stop_immediate_propagation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1049,21 +1054,23 @@ fn initEventStateForObj(
     if (s := getEventState(ctx, this_val)) {
         s.stop_propagation = true;
         s.stop_immediate_propagation = true;
+        return jsUndefined();
     }
-    return jsUndefined();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_prevent_default(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) {
         if (s.cancelable && !s.in_passive_listener) s.canceled = true;
+        return jsUndefined();
     }
-    return jsUndefined();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_init_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return webidlThrowTypeError(ctx, "Event.initEvent: type argument is required");
     if (s := getEventState(ctx, this_val)) {
+        if (argc < 1) return webidlThrowTypeError(ctx, "Event.initEvent: type argument is required");
         if (s.is_dispatching) return jsUndefined();
         const alloc = std.heap.c_allocator;
         const type_opt = jsValToString(ctx, unsafe { argv[0] }, alloc);
@@ -1080,8 +1087,9 @@ fn initEventStateForObj(
         JS_FreeValue(ctx, s.target);
         s.target = jsNull();
         s.initialized = true;
+        return jsUndefined();
     }
-    return jsUndefined();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 // ---------------------------------------------------------------------------
@@ -1417,8 +1425,9 @@ fn filterComposedPathNative(ctx: *JSContext, full_path: JSValue, current_target:
         if (JS_IsArray(s.path) && getArrayLength(ctx, s.path) > 0) {
             return filterComposedPathNative(ctx, s.path, s.current_target, s.closed_roots_snapshot);
         }
+        return JS_NewArray(ctx);
     }
-    return JS_NewArray(ctx);
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_capsurf_filter_composed_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

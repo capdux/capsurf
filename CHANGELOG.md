@@ -2846,3 +2846,9 @@
 - `src/js/impl/events_core_impl.cp`: throw `TypeError("Illegal invocation")` when `getEventState` is null across 9 `Event` getters (`type`, `bubbles`, `cancelable`, `composed`, `timeStamp`, `target`, `currentTarget`, `eventPhase`, `defaultPrevented`), and set readonly setters for `target`/`currentTarget`/`eventPhase` to `null`.
 - `src/js/dom_binding.cp`: remove setter from `el_proto.nodeType` (readonly).
 - Result: **`dom/idlharness.any.html` `507 -> 542/757` (`+35` vs DB, `+11` this batch)**, **`dom/idlharness.window.html` `1,519 -> 1,547/1,960` (`+28` vs DB, `+11` this batch)**; zero regression on `html/dom/idlharness.https.html` (`5,823/5,823`) and `html/dom/idlharness.any.html` (`2,776/2,831`)!
+
+### P2575 (2026-12-23)
+- `src/js/impl/events_core_impl.cp`: add `Illegal invocation` brand checks to `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `composedPath`, `initEvent`, `returnValue`, and `cancelBubble`.
+- `src/js/impl/node_dom_core_impl.cp`: throw `TypeError("Illegal constructor")` when calling/constructing `Node` directly.
+- `src/js/impl/web_apis_misc_impl.cp`: add receiver/nodeType brand check to `qjs_node_name_node`.
+- Result: **`dom/idlharness.any.html` `542 -> 549/757` (`+7`)**, **`dom/idlharness.window.html` `1,547 -> 1,554/1,960` (`+7`)**; zero regression on `html/dom/idlharness.{https,any}.html` (`5,823/5,823`, `2,776/2,831`)!

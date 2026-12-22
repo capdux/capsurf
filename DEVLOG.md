@@ -1722,3 +1722,7 @@
 ### P2566-P2567 (2026-12-23)
 - Proved `Event-dispatch-single-activation-behavior.html` remaining 8 fails (`124/132`) are all same-event nested `<form>` bubbling where the test omits `event.target === this` (marked `UPSTREAM_BUG`, **`FAIL=139 UPSTREAM_BUG=60`**).
 - Hardened `Event` WebIDL getters (`Illegal invocation`) + readonly `target`/`currentTarget`/`eventPhase` (`events_core_impl.cp`) and readonly `el_proto.nodeType` (`dom_binding.cp`): **`dom/idlharness.any.html` `507 -> 542/757`**, **`dom/idlharness.window.html` `1,519 -> 1,547/1,960`**, zero regression on `html/dom/idlharness.*`.
+
+### P2575 (2026-12-23)
+- Added `Event.prototype` method brand checks (`events_core_impl.cp`), `Node` illegal-constructor throw (`node_dom_core_impl.cp`), and `Node.prototype.nodeName` receiver brand check (`web_apis_misc_impl.cp`).
+- **`dom/idlharness.any.html` `542 -> 549/757` (`+7`)**, **`dom/idlharness.window.html` `1,547 -> 1,554/1,960` (`+7`)**, zero regression on `html/dom/idlharness.*`.

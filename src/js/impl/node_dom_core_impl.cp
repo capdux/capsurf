@@ -651,31 +651,15 @@ fn isGenuineNodeHelper(ctx: *JSContext, obj: JSValue): bool {
 
 @c fn qjs_ndc_node_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    // WebIDL: Node has no constructor; new Node() and Node() must throw TypeError.
+    // Internal subclass initializers (Text/Comment/DocumentFragment/Document) invoke
+    // Node.call(obj) with this_val as the pre-allocated object instance.
+    if (JS_IsFunction(ctx, this_val) || this_val.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    let obj = jsUndefined();
-    let is_new = false;
-    if (JS_IsFunction(ctx, this_val)) {
-        is_new = true;
-        const proto = JS_GetPropertyStr(ctx, this_val, "prototype");
-        obj = JS_NewObject(ctx);
-        if (proto.tag == JS_TAG_OBJECT) {
-            * = JS_SetPrototype(ctx, obj, proto);
-        }
-        JS_FreeValue(ctx, proto);
-    } else if (this_val.tag == JS_TAG_OBJECT) {
-        obj = JS_DupValue(ctx, this_val);
-    } else {
-        const node_ctor = JS_GetPropertyStr(ctx, g, "Node");
-        const proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
-        JS_FreeValue(ctx, node_ctor);
-        obj = JS_NewObject(ctx);
-        if (proto.tag == JS_TAG_OBJECT) {
-            * = JS_SetPrototype(ctx, obj, proto);
-        }
-        JS_FreeValue(ctx, proto);
-        is_new = true;
-    }
+    const obj = JS_DupValue(ctx, this_val);
 
     const et_ctor = JS_GetPropertyStr(ctx, g, "EventTarget");
     if (JS_IsFunction(ctx, et_ctor)) {
@@ -686,7 +670,6 @@ fn isGenuineNodeHelper(ctx: *JSContext, obj: JSValue): bool {
     JS_FreeValue(ctx, et_ctor);
 
     * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
-    if (is_new) return obj;
     JS_FreeValue(ctx, obj);
     return jsUndefined();
 }
