@@ -1521,3 +1521,7 @@
 ### P2503 (2026-12-22)
 - Cleared `HTMLFormElement` on `idlharness.any.html` (`2,275/2,831`) and reached `5,059/5,822` on `idlharness.https.html` (**52 consecutive positive batches, `+1,775` cumulative**).
 - Narrowed `same-origin-grand-child-iframe.sub.html` hang to between `qjs_io_observe` and `evaluateIntersectionObserverWithTime:4115`.
+
+### P2504 (2026-12-22)
+- Cleared `HTMLFormElement` in both `idlharness.{https,any}.html` (`5,060/5,822` & `2,275/2,831`, **53 consecutive positive batches, `+1,776` cumulative**).
+- Cornered `same-origin-grand-child-iframe.sub.html` inside `observer_impl.cp:3997-4115`.

@@ -3995,6 +3995,9 @@ fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData
 }
 
 fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data: *IoData, now_ms: f64) {
+    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+        std.debug.print("[WPT_IO] enter evaluateIO targets={d} delay={d} last={d:.1} now={d:.1}\n", .{ data.targets.items.len, data.delay, data.last_eval_ms, now_ms });
+    }
     if (data.targets.items.len == 0) return;
 
     if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) <= f64(data.delay)) {
@@ -4683,8 +4686,12 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
 @c fn qjs_io_microtask_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsInt(0);
     const obs_val = getArg(argc, argv, 0);
-    if (ptr := JS_GetOpaque(obs_val, g_io_class_id)) {
-        const data = unsafe { @as(*IoData, @ptrCast(ptr)) };
+    const ptr = JS_GetOpaque(obs_val, g_io_class_id);
+    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+        std.debug.print("[WPT_IO] enter qjs_io_microtask_job has_ptr={any}\n", .{ptr != null});
+    }
+    if (p := ptr) {
+        const data = unsafe { @as(*IoData, @ptrCast(p)) };
         data.pending_microtask = false;
         evaluateIntersectionObserver(ctx, obs_val, data);
     }

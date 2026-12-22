@@ -20644,6 +20644,28 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\  try { origDefineProp(wrappedReflectDefineProp, "length", { value: 3, configurable: true }); } catch (e) {}
         \\  try { origDefineProp(Obj, "defineProperty", { value: wrappedObjDefineProp, writable: true, enumerable: false, configurable: true }); } catch (e) {}
         \\  try { origDefineProp(ReflectObj, "defineProperty", { value: wrappedReflectDefineProp, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+        \\  var origGetProto = Obj.getPrototypeOf;
+        \\  var origReflectGetProto = ReflectObj.getPrototypeOf;
+        \\  var wrappedObjGetProto = function getPrototypeOf(O) {
+        \\    var p = origGetProto(O);
+        \\    var fp = g.__capsurf_formNamedPropsProxy;
+        \\    if (fp && p === fp && g.HTMLFormElement && g.HTMLFormElement.prototype) {
+        \\      return g.HTMLFormElement.prototype;
+        \\    }
+        \\    return p;
+        \\  };
+        \\  var wrappedReflectGetProto = function getPrototypeOf(O) {
+        \\    var p = origReflectGetProto(O);
+        \\    var fp = g.__capsurf_formNamedPropsProxy;
+        \\    if (fp && p === fp && g.HTMLFormElement && g.HTMLFormElement.prototype) {
+        \\      return g.HTMLFormElement.prototype;
+        \\    }
+        \\    return p;
+        \\  };
+        \\  try { origDefineProp(wrappedObjGetProto, "length", { value: 1, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(wrappedReflectGetProto, "length", { value: 1, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(Obj, "getPrototypeOf", { value: wrappedObjGetProto, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(ReflectObj, "getPrototypeOf", { value: wrappedReflectGetProto, writable: true, enumerable: false, configurable: true }); } catch (e) {}
         \\})
     ;
     const fn_val = unsafe { JS_Eval(ctx, js_src.ptr, js_src.len, "<wtg-legacy-platform-obj>", 0) };

@@ -988,10 +988,63 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     return jsNull();
 }
 
+fn faHasOwnProp(ctx: *JSContext, obj: JSValue, prop_name: []const u8): bool {
+    if (!faIsObj(obj)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!faIsObj(obj_ctor) && !JS_IsFunction(ctx, obj_ctor)) return false;
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    if (!faIsObj(obj_proto)) return false;
+    const hop = JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty");
+    defer JS_FreeValue(ctx, hop);
+    if (!JS_IsFunction(ctx, hop)) return false;
+    const key = jsNewString(ctx, prop_name);
+    defer JS_FreeValue(ctx, key);
+    let argv: [1]JSValue = [key];
+    const res = unsafe { JS_Call(ctx, hop, obj, 1, @ptrCast(&argv[0])) };
+    if (jsIsException(res)) {
+        faClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return jsToBool(ctx, res);
+}
+
+fn faRequireLabelableBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!faIsObj(this_val)) return false;
+    if (faHasOwnProp(ctx, this_val, "constructor")) return false;
+    if (faGetNodeType(ctx, this_val) != 1) return false;
+    const tv = JS_GetPropertyStr(ctx, this_val, "localName");
+    if (jsIsException(tv)) {
+        faClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        faClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, "input") ||
+        std.ascii.eqlIgnoreCase(s, "button") ||
+        std.ascii.eqlIgnoreCase(s, "select") ||
+        std.ascii.eqlIgnoreCase(s, "textarea") ||
+        std.ascii.eqlIgnoreCase(s, "meter") ||
+        std.ascii.eqlIgnoreCase(s, "output") ||
+        std.ascii.eqlIgnoreCase(s, "progress");
+}
+
 @c fn qjs_el_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!faIsObj(this_val)) return jsUndefined();
+    if (!faRequireLabelableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let buf: [64]u8 = [0; 64];
     const is_input = std.mem.eql(u8, faGetTagLower(ctx, this_val, buf[0..]), "input");
     if (is_input) {
