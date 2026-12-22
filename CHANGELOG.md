@@ -2431,3 +2431,9 @@
 - `src/js/impl/html_image_iframe_impl.cp`: fix `winProto` fallback in `__capsurf_createIframeWindowObj` to `g.Window.prototype` (fixes `iframe.contentDocument.defaultView instanceof Window`).
 - `src/js/impl/html_classes_batch3_impl.cp`: register `AudioTrackList` and `VideoTrackList` interface objects (inheriting from `EventTarget`).
 - Result: `html/dom/idlharness.https.html` `4,922 -> 4,937/5,822` (`+15`), `html/dom/idlharness.any.html` `2,189 -> 2,203/2,831` (`+14`, crossed **2,200**); **`+29` in 1 batch, `+1,581` cumulative** across 38 consecutive positive batches (P2438–P2485).
+
+### P2486–P2487 (2026-12-22)
+- `src/js/impl/window_lifecycle_doc_impl.cp`: explicitly lock `get location` / `set location` names via `wldMarkNative`.
+- `src/js/impl/html_classes_batch3_impl.cp`: add `b3RequireTrackListBrand` brand checks to `AudioTrackList` and `VideoTrackList`.
+- `src/js/impl/html_image_iframe_impl.cp`: add `WPT_DEBUG_IFRAME`-gated `fireLoad` entry/skip traces in `iiFireIframeLoadEvent` and `iiHandleIframeNavigation`.
+- Result: `html/dom/idlharness.https.html` `4,937 -> 4,947/5,822` (`+10`, `?include=(Document|Window)` 100% green), `html/dom/idlharness.any.html` `2,203 -> 2,211/2,831` (`+8`, `AudioTrackList`/`VideoTrackList` 100% green); **`+18` in 1 batch, `+1,599` cumulative** across 39 consecutive positive batches (P2438–P2487).

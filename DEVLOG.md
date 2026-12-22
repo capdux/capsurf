@@ -1467,3 +1467,6 @@
 
 ### P2485 (2026-12-22)
 - Crossed **2,200** on `idlharness.any.html` (`2,203/2,831`) and hit `4,937/5,822` on `idlharness.https.html` (**`+1,581` cumulative** across 38 consecutive positive batches) by fixing `winProto` fallback to `Window.prototype`, branding `Document.location`, and registering `AudioTrackList`/`VideoTrackList`.
+
+### P2486–P2487 (2026-12-22)
+- Cleared all `?include=(Document|Window)` checks on `idlharness.https.html` (`4,947/5,822`) and `AudioTrackList`/`VideoTrackList` on `idlharness.any.html` (`2,211/2,831`, **`+1,599` cumulative** across 39 consecutive positive batches).

@@ -4295,10 +4295,22 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_hasLoadedDocument", jsBool(true)); }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const dbg_iframe = std.c.getenv("WPT_DEBUG_IFRAME") != null;
     const defer_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_deferLoad") };
     const should_defer = iiIsTruthy(ctx, defer_v);
     JS_FreeValue(ctx, defer_v);
     if (should_defer) {
+        if (dbg_iframe) {
+            const dbg_alloc = std.heap.c_allocator;
+            let dbg_src_slice: []const u8 = "";
+            let dbg_src_owned: ([]u8)? = null;
+            if (s := iiGetAttrSlice(ctx, iframe_el, "src", dbg_alloc)) {
+                dbg_src_owned = s;
+                dbg_src_slice = s;
+            }
+            std.debug.print("[WPT_IFRAME] fireLoad entry src={s} should_defer=true\n", .{dbg_src_slice});
+            if (s := dbg_src_owned) unsafe { dbg_alloc.free(s); }
+        }
         let q = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_deferred_iframe_loads") };
         if (!JS_IsArray(q)) {
             JS_FreeValue(ctx, q);
@@ -4313,6 +4325,9 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
     if (!JS_IsFunction(ctx, ev_ctor)) {
+        if (dbg_iframe) {
+            std.debug.print("[WPT_IFRAME] fireLoad entry should_defer=false ev_ctor_fn=false\n", .{});
+        }
         unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_loadEventFired", jsBool(true)); }
         return;
     }
@@ -4326,9 +4341,31 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
 
     const win = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_contentWindow") };
     defer JS_FreeValue(ctx, win);
+    if (dbg_iframe && !iiIsObjectOrFunction(win)) {
+        const dbg_alloc = std.heap.c_allocator;
+        let dbg_src_slice: []const u8 = "";
+        let dbg_src_owned: ([]u8)? = null;
+        if (s := iiGetAttrSlice(ctx, iframe_el, "src", dbg_alloc)) {
+            dbg_src_owned = s;
+            dbg_src_slice = s;
+        }
+        std.debug.print("[WPT_IFRAME] fireLoad entry src={s} should_defer=false win_obj=false\n", .{dbg_src_slice});
+        if (s := dbg_src_owned) unsafe { dbg_alloc.free(s); }
+    }
     if (iiIsObjectOrFunction(win)) {
         const disp = unsafe { JS_GetPropertyStr(ctx, win, "dispatchEvent") };
         defer JS_FreeValue(ctx, disp);
+        if (dbg_iframe && !JS_IsFunction(ctx, disp)) {
+            const dbg_alloc = std.heap.c_allocator;
+            let dbg_src_slice: []const u8 = "";
+            let dbg_src_owned: ([]u8)? = null;
+            if (s := iiGetAttrSlice(ctx, iframe_el, "src", dbg_alloc)) {
+                dbg_src_owned = s;
+                dbg_src_slice = s;
+            }
+            std.debug.print("[WPT_IFRAME] fireLoad entry src={s} should_defer=false win_obj=true disp_fn=false\n", .{dbg_src_slice});
+            if (s := dbg_src_owned) unsafe { dbg_alloc.free(s); }
+        }
         if (JS_IsFunction(ctx, disp)) {
             let eargs: [2]JSValue = [ev_name, ev_opts];
             const win_evt = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&eargs[0])) };
@@ -4339,6 +4376,20 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                 const handled_v = unsafe { JS_GetPropertyStr(ctx, win_evt, "_handledByOnProp") };
                 const handled_by_on_prop = iiIsTruthy(ctx, handled_v);
                 JS_FreeValue(ctx, handled_v);
+                if (dbg_iframe) {
+                    const dbg_alloc = std.heap.c_allocator;
+                    let dbg_src_slice: []const u8 = "";
+                    let dbg_src_owned: ([]u8)? = null;
+                    if (s := iiGetAttrSlice(ctx, iframe_el, "src", dbg_alloc)) {
+                        dbg_src_owned = s;
+                        dbg_src_slice = s;
+                    }
+                    const dbg_w_onload = unsafe { JS_GetPropertyStr(ctx, win, "onload") };
+                    const dbg_w_onload_fn = JS_IsFunction(ctx, dbg_w_onload);
+                    JS_FreeValue(ctx, dbg_w_onload);
+                    std.debug.print("[WPT_IFRAME] fireLoad entry src={s} should_defer={} _handledByOnProp={} w_onload_fn={}\n", .{ dbg_src_slice, should_defer, handled_by_on_prop, dbg_w_onload_fn });
+                    if (s := dbg_src_owned) unsafe { dbg_alloc.free(s); }
+                }
                 if (!handled_by_on_prop) {
                     const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
                     let pushed_stk = false;
@@ -6096,6 +6147,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    if (std.c.getenv("WPT_DEBUG_IFRAME") != null) {
+        const existing_dbg = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_debug_iframe_log") };
+        if (!JS_IsFunction(ctx, existing_dbg)) {
+            iiDefineGlobalBothMethod(ctx, g, "__capsurf_debug_iframe_log", qjs_ii_debug_iframe_log, 1);
+        }
+        JS_FreeValue(ctx, existing_dbg);
+    }
     let helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_handleIframeNavigationImpl") };
     if (!JS_IsFunction(ctx, helper)) {
         JS_FreeValue(ctx, helper);
@@ -6680,7 +6738,12 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\      if (typeof setTimeout === "function") {
             \\        setTimeout(function () {
-            \\          if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
+            \\          if (iframeEl._navSeq !== seq || !iframeEl.isConnected) {
+            \\            if (typeof globalThis.__capsurf_debug_iframe_log === "function") {
+            \\              globalThis.__capsurf_debug_iframe_log("fireLoad SKIP src=" + (iframeEl.getAttribute ? iframeEl.getAttribute("src") : "") + " navSeq=" + iframeEl._navSeq + " seq=" + seq + " isConnected=" + iframeEl.isConnected);
+            \\            }
+            \\            return;
+            \\          }
             \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\        }, 0);
             \\      } else if (iframeEl.isConnected) {

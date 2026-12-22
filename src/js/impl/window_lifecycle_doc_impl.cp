@@ -1371,12 +1371,14 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         if (!JS_IsFunction(ctx, g_fn)) {
             JS_FreeValue(ctx, g_fn);
             g_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_get, "get location", 0, JS_CFUNC_generic, 0) };
+            wldMarkNative(ctx, g, g_fn, "get location");
             unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_get", JS_DupValue(ctx, g_fn), 0); }
         }
         let s_fn = unsafe { JS_GetPropertyStr(ctx, g, "__wld_doc_loc_set") };
         if (!JS_IsFunction(ctx, s_fn)) {
             JS_FreeValue(ctx, s_fn);
             s_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_set, "set location", 1, JS_CFUNC_generic, 0) };
+            wldMarkNative(ctx, g, s_fn, "set location");
             unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_set", JS_DupValue(ctx, s_fn), 0); }
         }
         const atom = JS_NewAtom(ctx, "location");
