@@ -1511,3 +1511,6 @@
 ### P2500 (2026-12-22)
 - Cleared all `TimeRanges` checks and added `HTMLMapElement.areas` (**`5,050/5,822`** & **`2,271/2,831`**, **`+1,762` cumulative** across 49 consecutive positive batches).
 - `[WPT_IO]` proved `nf[0]` (from `querySelectorAll`) is stamped with `_parentDoc`/`_ownerDocument`, while `fe` (from `nWin["iframe"]` used by inline script) is a distinct JS wrapper lacking both properties.
+
+### P2501 (2026-12-22)
+- Reached **50 consecutive positive `idlharness` batches** (**`+1,771` cumulative**: `idlharness.https.html` `5,057/5,822`, `idlharness.any.html` `2,273/2,831`). Both files now converge on `HTMLFormElement.{relList,requestSubmit}`.

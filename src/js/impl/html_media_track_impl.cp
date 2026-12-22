@@ -1001,6 +1001,25 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 // 3. TrackEvent
 // ============================================================================
 
+fn hmtRequireTrackEventBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_isTrackEvent") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_ToBool(ctx, own_desc.value) > 0;
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
 @c fn qjs_track_event_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to construct 'TrackEvent': 1 argument required.");
@@ -1044,6 +1063,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
             JS_FreeValue(ctx, tv);
         }
     }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "_isTrackEvent", jsBool(true), 0); }
     unsafe { * = JS_SetPropertyStr(ctx, obj, "_track", track_val); }
     return obj;
 }
@@ -1051,6 +1071,9 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_track_event_track_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTrackEventBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_track") };
     if (jsIsUndefined(v)) {
         JS_FreeValue(ctx, v);
@@ -2995,6 +3018,9 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 4. TrackEvent
     const te_ctor = unsafe { JS_NewCFunction2(ctx, qjs_track_event_ctor, "TrackEvent", 1, JS_CFUNC_constructor, 0) };
+    if (hmtIsObj(ev_ctor)) {
+        * = JS_SetPrototype(ctx, te_ctor, ev_ctor);
+    }
     const te_proto = if (hmtIsObj(ev_proto) && JS_IsFunction(ctx, obj_create))
         hmtCall1(ctx, obj_create, obj_ctor, ev_proto)
     else

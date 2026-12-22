@@ -2510,3 +2510,9 @@
 - `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLMapElement.prototype.areas`.
 - `src/js/impl/html_image_iframe_impl.cp` & `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` tracing for `nestedFrames` stamping & `pdoc_src`.
 - Result: **`html/dom/idlharness.https.html` `5,044 -> 5,050/5,822` (`+6`)**, `html/dom/idlharness.any.html` `2,266 -> 2,271/2,831` (`+5`, `TimeRanges` 100% green); **`+11` in 1 batch, `+1,762` cumulative** across 49 consecutive positive batches (P2438–P2500).
+
+### P2501 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: link `TrackEvent` ctor prototype to `Event` and brand `TrackEvent.prototype.track`.
+- `src/js/impl/html_classes_batch1_impl.cp`: throw `TypeError` when `argc < 1` on `deleteRow` (`HTMLTableElement`/`HTMLTableSectionElement`) and `deleteCell` (`HTMLTableRowElement`).
+- `src/js/impl/html_image_iframe_impl.cp`: backfill `iframeEl._parentDoc`/`_ownerDocument` and stamp `namedEls` iframe wrappers before `nWin[name]`.
+- Result: **`html/dom/idlharness.https.html` `5,050 -> 5,057/5,822` (`+7`)**, `html/dom/idlharness.any.html` `2,271 -> 2,273/2,831` (`+2`, `TrackEvent` 100% green); **`50` consecutive positive batches (`+1,771` cumulative, P2438–P2501).**

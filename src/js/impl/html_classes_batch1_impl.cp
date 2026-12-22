@@ -1105,6 +1105,7 @@ fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
 
 @c fn qjs_table_delete_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'deleteRow' on 'HTMLTableElement': 1 argument required, but only 0 present.");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1184,6 +1185,7 @@ fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
 
 @c fn qjs_section_delete_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b1RequireSectionBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'deleteRow' on 'HTMLTableSectionElement': 1 argument required, but only 0 present.");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1320,6 +1322,7 @@ fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
 
 @c fn qjs_row_delete_cell(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b1RequireRowBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'deleteCell' on 'HTMLTableRowElement': 1 argument required, but only 0 present.");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });

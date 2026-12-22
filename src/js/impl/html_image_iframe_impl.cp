@@ -5874,6 +5874,12 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        iframeEl.ownerDocument;
             \\      if (_pDoc && typeof _pDoc === "object" && _pDoc !== newDoc) {
             \\        newDoc._parentDocument = _pDoc;
+            \\        if (!iframeEl._parentDoc) {
+            \\          try { iframeEl._parentDoc = _pDoc; } catch (_ePd1) {}
+            \\        }
+            \\        if (!iframeEl._ownerDocument) {
+            \\          try { Object.defineProperty(iframeEl, "_ownerDocument", { value: _pDoc, writable: true, configurable: true }); } catch (_ePd2) {}
+            \\        }
             \\      }
             \\    } catch (_ePd) {}
             \\    if (iframeEl._contentWindow && typeof newDoc.querySelectorAll === "function") {
@@ -5882,6 +5888,16 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        var nWin = iframeEl._contentWindow;
             \\        for (var nei = 0; nei < namedEls.length; nei++) {
             \\          var nel = namedEls[nei];
+            \\          var ntag = nel && nel.tagName ? String(nel.tagName).toUpperCase() : "";
+            \\          if (ntag === "IFRAME" || ntag === "FRAME") {
+            \\            try {
+            \\              Object.defineProperty(nel, "_ownerDocument", { value: newDoc, writable: true, configurable: true });
+            \\              nel._parentDoc = newDoc;
+            \\              if (newDoc !== globalThis.document && nel.ownerDocument !== newDoc) {
+            \\                Object.defineProperty(nel, "ownerDocument", { value: newDoc, writable: true, configurable: true });
+            \\              }
+            \\            } catch (_eNOd) {}
+            \\          }
             \\          var nid = nel && nel.getAttribute ? nel.getAttribute("id") : "";
             \\          if (nid && nWin[nid] === undefined) nWin[nid] = nel;
             \\          var nname = nel && nel.getAttribute ? nel.getAttribute("name") : "";
