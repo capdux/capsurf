@@ -2318,3 +2318,9 @@
 - `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLHtmlElement.version` and `HTMLTitleElement.text`.
 - `src/js/gen/html_reflect_idl.cp`: add `htmlReflectRequireLocalBrand` to all 68 remaining accessors (**`80/80` covered**).
 - Result: `html/dom/idlharness.https.html` `4,684 -> 4,700/5,823` (`+16`), `html/dom/idlharness.any.html` `2,027 -> 2,043/2,831` (`+16`); **`+1,184` cumulative** across P2438–P2456.
+
+## P2457 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `window.print()` with `wmCheckGlobalThis`.
+- `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLLinkElement.{imageSrcset,imageSizes}`, `HTMLDataElement.value`, and `HTML{Image,Script}Element.{attributionSrc,fetchPriority}`.
+- `src/js/impl/html_media_track_impl.cp`: add branded `HTMLMetaElement.name`.
+- Result: `html/dom/idlharness.https.html` `4,700 -> 4,714/5,823` (`+14`), `html/dom/idlharness.any.html` `2,043 -> 2,050/2,831` (`+7`); **`+1,205` cumulative** across P2438–P2457.

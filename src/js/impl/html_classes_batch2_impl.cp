@@ -495,7 +495,7 @@ const REFLECT_STR_ATTRS: [12][]const u8 = [
     "integrity",      // 11
 ];
 
-const REFLECT_STR_ATTRS_2: [16][]const u8 = [
+const REFLECT_STR_ATTRS_2: [21][]const u8 = [
     "as",             // 0 (12)
     "srcset",         // 1 (13)
     "sizes",          // 2 (14)
@@ -512,6 +512,11 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     "standby",        // 13 (25)
     "codetype",       // 14 (26)
     "name",           // 15 (27)
+    "imagesrcset",    // 16 (28)
+    "imagesizes",     // 17 (29)
+    "value",          // 18 (30)
+    "attributionsrc", // 19 (31)
+    "fetchpriority",  // 20 (32)
 ];
 
 const B2_BRAND_NONE: i32 = 0;
@@ -523,6 +528,7 @@ const B2_BRAND_STYLE: i32 = 5;
 const B2_BRAND_LINK: i32 = 6;
 const B2_BRAND_OBJECT: i32 = 7;
 const B2_BRAND_BASE: i32 = 8;
+const B2_BRAND_DATA: i32 = 9;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -616,6 +622,7 @@ fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_LINK) return b2RequireLocalBrand(ctx, this_val, "link");
     if (brand == B2_BRAND_OBJECT) return b2RequireLocalBrand(ctx, this_val, "object");
     if (brand == B2_BRAND_BASE) return b2RequireLocalBrand(ctx, this_val, "base");
+    if (brand == B2_BRAND_DATA) return b2RequireLocalBrand(ctx, this_val, "data");
     return true;
 }
 
@@ -3412,6 +3419,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectUrlBranded(ctx, img_proto, "longDesc", 1, B2_BRAND_IMG);
     defineReflectUintBranded(ctx, img_proto, "hspace", 0, B2_BRAND_IMG);
     defineReflectUintBranded(ctx, img_proto, "vspace", 1, B2_BRAND_IMG);
+    defineReflectStrBranded(ctx, img_proto, "attributionSrc", 31, B2_BRAND_IMG);
+    defineReflectStrBranded(ctx, img_proto, "fetchPriority", 32, B2_BRAND_IMG);
     webidlDefineMethod(ctx, img_proto, "decode", qjs_img_decode, 0);
     webidlDefineMethod(ctx, img_proto, "getBoundingClientRect", qjs_img_get_bounding_client_rect, 0);
 
@@ -3452,6 +3461,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStrBranded(ctx, script_proto, "htmlFor", 18, B2_BRAND_SCRIPT);
     webidlDefineGetterSetter(ctx, script_proto, "referrerPolicy", qjs_script_referrer_policy_get, qjs_script_referrer_policy_set);
     defineAttrTokenListBranded(ctx, script_proto, "blocking", 2, B2_BRAND_SCRIPT);
+    defineReflectStrBranded(ctx, script_proto, "attributionSrc", 31, B2_BRAND_SCRIPT);
+    defineReflectStrBranded(ctx, script_proto, "fetchPriority", 32, B2_BRAND_SCRIPT);
     const script_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLScriptElement") };
     defer JS_FreeValue(ctx, script_ctor);
     if (isObjectOrFunction(script_ctor)) {
@@ -3485,6 +3496,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStrBranded(ctx, link_proto, "target", 0, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "referrerPolicy", qjs_link_referrer_policy_get, qjs_link_referrer_policy_set);
     defineAttrTokenListBranded(ctx, link_proto, "sizes", 1, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "imageSrcset", 28, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "imageSizes", 29, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "sheet", qjs_link_sheet_get, null);
     defineAttrTokenListBranded(ctx, link_proto, "blocking", 2, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "fetchPriority", qjs_link_fetch_priority_get, qjs_link_fetch_priority_set);
@@ -3492,6 +3505,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 9. HTMLDataElement
     const data_proto = initBatch2Class(ctx, rt, global_obj, &g_html_data_element_class_id, "HTMLDataElement", "HTMLDataElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, data_proto);
+    defineReflectStrBranded(ctx, data_proto, "value", 30, B2_BRAND_DATA);
 
     // 10. HTMLDirectoryElement
     const dir_proto = initBatch2Class(ctx, rt, global_obj, &g_html_directory_element_class_id, "HTMLDirectoryElement", "HTMLDirectoryElement", html_el_ctor, html_el_proto);

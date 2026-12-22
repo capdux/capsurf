@@ -1131,6 +1131,9 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const blur_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_blur, "blur", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "blur", blur_fn);
     JS_FreeValue(ctx, blur_fn);
+    const print_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_print, "print", 0, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "print", print_fn);
+    JS_FreeValue(ctx, print_fn);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };
@@ -1300,6 +1303,13 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
 }
 
 @c fn qjs_window_blur(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
+@c fn qjs_window_print(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");

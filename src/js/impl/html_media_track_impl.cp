@@ -2860,6 +2860,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLMetaElement");
         if (hmtIsObj(p)) {
+            hmtDefineMetaReflectStr(ctx, p, "name", "name", false);
             hmtDefineMetaReflectStr(ctx, p, "httpEquiv", "http-equiv", false);
             hmtDefineMetaReflectStr(ctx, p, "content", "content", false);
             hmtDefineMetaReflectStr(ctx, p, "media", "media", false);
