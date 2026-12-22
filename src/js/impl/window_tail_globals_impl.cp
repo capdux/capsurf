@@ -18094,6 +18094,22 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         wheel_tx_doc = cdoc;
                         wheel_tx_win = cwin;
                         hit = wtgTdHitTestDeep(ctx, alloc, wheel_tx_doc, cur_client_x, cur_client_y);
+                        // Guard against iframe elementFromPoint leaking hits from the parent document
+                        if (wtgIsObj(hit)) {
+                            const h_od = unsafe { JS_GetPropertyStr(ctx, hit, "ownerDocument") };
+                            const wrong_doc = wtgIsObj(h_od) && !wtgSameObj(h_od, wheel_tx_doc);
+                            JS_FreeValue(ctx, h_od);
+                            if (wrong_doc) {
+                                JS_FreeValue(ctx, hit);
+                                let fb = unsafe { JS_GetPropertyStr(ctx, wheel_tx_doc, "body") };
+                                if (!wtgIsObj(fb)) {
+                                    JS_FreeValue(ctx, fb);
+                                    fb = unsafe { JS_GetPropertyStr(ctx, wheel_tx_doc, "documentElement") };
+                                }
+                                hit = fb;
+                                break;
+                            }
+                        }
                     }
                     // Wheel event transactions target elements, not text nodes
                     if (wtgIsObj(hit) && wtgTdGetNumProp(ctx, hit, "nodeType", 1.0) != 1.0) {

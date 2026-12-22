@@ -2920,3 +2920,9 @@
 ### P2595 (2026-12-23)
 - `src/js/impl/node_core_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`: fix `Document.prototype` & `ParsedDocument.prototype` method `.length` (`importNode` `2->1`, `createTreeWalker` `3->1`, `createNodeIterator` `3->1`, `evaluate` `5->2`, `createExpression` `2->1`, `addEventListener`/`removeEventListener` `3->2`) and add `argc < 1` checks.
 - Result: **`dom/idlharness.any.html` `622 -> 627/757` (`+5`, `+120` vs DB, `Document` -> `XMLDocument`!)**, **`dom/idlharness.window.html` `1,726 -> 1,731/1,960` (`+5`, `+212` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2594-P2596 (2026-12-23)
+- `src/js/impl/window_tail_globals_impl.cp`: guard `wtgTdActionSequenceRun` nested iframe hit-testing with `hit.ownerDocument == wheel_tx_doc` so `iframe2`'s `elementFromPoint` cannot leak to sibling `target-iframe1`.
+- `src/js/impl/index_doc_ext_impl.cp`: add readonly `Document.prototype.customElementRegistry` and `Symbol.unscopables.fullscreen`.
+- `src/eval/wpt_native_runner.cp`: make `window.XMLDocument` non-enumerable.
+- Result: **`dom/events/scrolling/scroll-cross-origin-iframes.html` `0/1 -> 1/1 PASS (1,173ms)` (`PASS=11,603 (98.32%) FAIL=138 UPSTREAM_BUG=60`, `scrolling/` down to 2 FAILs!)**, **`dom/idlharness.window.html` `1,731 -> 1,734/1,960` (`+215` vs DB)**, zero regression on `html/dom/idlharness.{https,any}.html` & `scrollend-event-fired-after-snap.html` (`2/2`)!

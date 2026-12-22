@@ -3156,6 +3156,26 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     return jsBool(true);
 }
 
+@c fn qjs_de_doc_custom_element_registry_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
+    if (jsIsException(dv)) return dv;
+    if (jsIsNull(dv) || jsIsUndefined(dv)) {
+        JS_FreeValue(ctx, dv);
+        return jsNull();
+    }
+    const ce = JS_GetPropertyStr(ctx, dv, "customElements");
+    JS_FreeValue(ctx, dv);
+    if (jsIsException(ce)) return ce;
+    if (jsIsUndefined(ce) || jsIsNull(ce)) {
+        JS_FreeValue(ctx, ce);
+        return jsNull();
+    }
+    return ce;
+}
+
 // ============================================================================
 // Section 8: append, prepend, replaceChildren
 // ============================================================================
@@ -6189,6 +6209,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
                 * = JS_SetPropertyStr(ctx, existing_unsc, "prepend", jsBool(true));
                 * = JS_SetPropertyStr(ctx, existing_unsc, "append", jsBool(true));
                 * = JS_SetPropertyStr(ctx, existing_unsc, "replaceChildren", jsBool(true));
+                * = JS_SetPropertyStr(ctx, existing_unsc, "fullscreen", jsBool(true));
                 JS_FreeValue(ctx, existing_unsc);
             } else {
                 JS_FreeValue(ctx, existing_unsc);
@@ -6197,6 +6218,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
                 * = JS_SetPropertyStr(ctx, unsc_obj, "prepend", jsBool(true));
                 * = JS_SetPropertyStr(ctx, unsc_obj, "append", jsBool(true));
                 * = JS_SetPropertyStr(ctx, unsc_obj, "replaceChildren", jsBool(true));
+                * = JS_SetPropertyStr(ctx, unsc_obj, "fullscreen", jsBool(true));
                 * = JS_DefinePropertyValue(ctx, doc_proto, unsc_atom, unsc_obj, JS_PROP_CONFIGURABLE);
             }
             JS_FreeAtom(ctx, unsc_atom);
@@ -6218,6 +6240,12 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     if (!deHasOwnProp(ctx, global, doc_proto, "all")) {
         const all_get = JS_NewCFunctionData2(ctx, qjs_de_doc_all_get, "get all", 0, 0, 1, &ce_data);
         deDefineGetSet(ctx, doc_proto, "all", all_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    }
+
+    // customElementRegistry
+    if (!deHasOwnProp(ctx, global, doc_proto, "customElementRegistry")) {
+        const cer_get = JS_NewCFunction2(ctx, qjs_de_doc_custom_element_registry_get, "get customElementRegistry", 0, JS_CFUNC_generic, 0);
+        deDefineGetSet(ctx, doc_proto, "customElementRegistry", cer_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     // children, firstElementChild, lastElementChild, childElementCount
