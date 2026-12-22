@@ -2894,3 +2894,8 @@
 - `src/eval/wpt_native_runner.cp`: lock `WrappedMO.prototype` non-writable/non-configurable, restore `prototype.constructor === MutationObserver`, and throw `TypeError` without `new`.
 - `src/js/impl/node_core_impl.cp` + 5 call sites (`element_core`, `element_ext`, `node_dom_core`, `fragment_shadow`, `html_shim_parser`): make `MutationRecord` throw `Illegal constructor`, `length=0`, remove setters on 9 readonly fields (with `__capsurf_createMutationRecord`/`__capsurf_mrSetField` internal helpers), set `observe.length=1`, and add `Symbol.toStringTag`.
 - Result: **`MutationObserver` + `MutationRecord` 100% GREEN** — **`dom/idlharness.any.html` `590 -> 603/757` (`+13`, `+96` vs DB, crossed `600`!)**, **`dom/idlharness.window.html` `1,694 -> 1,707/1,960` (`+13`, `+188` vs DB, crossed `1,700`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2590 (2026-12-23)
+- `src/js/impl/window_lifecycle_doc_impl.cp`: switch `qjs_wld_wrapped_doc_ctor` to `JS_CFUNC_constructor` (so non-`new` calls throw `TypeError`) and preserve `Node` constructor prototype chain.
+- `src/js/impl/index_doc_ext_impl.cp`: define `Document.prototype[Symbol.unscopables]` (`{ prepend: true, append: true, replaceChildren: true }`).
+- Result: **`dom/idlharness.any.html` `603 -> 608/757` (`+5`, `+101` vs DB!)**, **`dom/idlharness.window.html` `1,707 -> 1,712/1,960` (`+5`, `+193` vs DB!)**; zero regression on `html/dom/idlharness.{https,any}.html`!

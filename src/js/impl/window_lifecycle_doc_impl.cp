@@ -1450,9 +1450,12 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     return inst;
 }
 
-@c fn qjs_wld_wrapped_doc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = argc; * = argv; * = magic;
-    const orig_ctor = unsafe { func_data[0] };
+@c fn qjs_wld_wrapped_doc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const orig_ctor = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_origDocumentCtor") };
+    defer JS_FreeValue(ctx, orig_ctor);
     let d_a: [1]JSValue = [jsUndefined()];
     const target = if (jsIsUndefined(new_target)) orig_ctor else new_target;
     const inst = unsafe { JS_CallConstructor2(ctx, orig_ctor, target, 0, @ptrCast(&d_a[0])) };
@@ -1460,8 +1463,6 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     if (wldIsObj(inst) && !wldGetPropBool(ctx, inst, "_nid")) {
         unsafe { * = JS_SetPropertyStr(ctx, inst, "_isJsDocument", jsBool(true)); }
     }
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
     wldDefineDocLocation(ctx, g, inst);
     return inst;
 }
@@ -3346,12 +3347,20 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     let doc_proto = jsUndefined();
     if (JS_IsFunction(ctx, existing_doc_ctor)) {
         doc_proto = unsafe { JS_GetPropertyStr(ctx, existing_doc_ctor, "prototype") };
-        let fdata: [1]JSValue = [existing_doc_ctor];
-        const wrapped_ctor = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_wrapped_doc_ctor, "Document", 0, 0, 1, @ptrCast(&fdata[0])) };
-        * = unsafe { JS_SetConstructorBit(ctx, wrapped_ctor, true) };
+        const prev_orig = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_origDocumentCtor") };
+        if (!JS_IsFunction(ctx, prev_orig)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__capsurf_origDocumentCtor", JS_DupValue(ctx, existing_doc_ctor), JS_PROP_CONFIGURABLE); }
+        }
+        JS_FreeValue(ctx, prev_orig);
+        const wrapped_ctor = unsafe { JS_NewCFunction2(ctx, qjs_wld_wrapped_doc_ctor, "Document", 0, JS_CFUNC_constructor, 0) };
         if (wldIsObj(doc_proto)) {
             * = JS_SetConstructor(ctx, wrapped_ctor, doc_proto);
         }
+        const node_ctor_p = unsafe { JS_GetPropertyStr(ctx, g, "Node") };
+        if (JS_IsFunction(ctx, node_ctor_p)) {
+            * = JS_SetPrototype(ctx, wrapped_ctor, node_ctor_p);
+        }
+        JS_FreeValue(ctx, node_ctor_p);
         const phu_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_parse_html_unsafe, "parseHTMLUnsafe", 1, JS_CFUNC_generic, 0) };
         wldMarkNative(ctx, g, phu_fn, "parseHTMLUnsafe");
         unsafe { * = JS_DefinePropertyValueStr(ctx, wrapped_ctor, "parseHTMLUnsafe", phu_fn, JS_PROP_C_W_E); }

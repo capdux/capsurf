@@ -1758,3 +1758,7 @@
 ### P2588 (2026-12-23)
 - Fixed `WrappedMO` prototype descriptor/constructor identity (`wpt_native_runner.cp`) and hardened `MutationRecord`/`MutationObserver` WebIDL conformance across 6 `src/js/impl/*` files.
 - **`MutationObserver` + `MutationRecord` 100% green**: `dom/idlharness.any.html` `603/757` (`+96` vs DB, crossed `600`!), `dom/idlharness.window.html` `1,707/1,960` (`+188` vs DB, crossed `1,700`!), zero regression on `html/dom/idlharness.*`.
+
+### P2590 (2026-12-23)
+- Switched `Document` wrapper ctor to `JS_CFUNC_constructor` (`window_lifecycle_doc_impl.cp`) and added `Document.prototype[Symbol.unscopables]` (`index_doc_ext_impl.cp`).
+- **`dom/idlharness.any.html` `608/757` (`+101` vs DB!)**, **`dom/idlharness.window.html` `1,712/1,960` (`+193` vs DB!)**, zero regression on `html/dom/idlharness.*`.

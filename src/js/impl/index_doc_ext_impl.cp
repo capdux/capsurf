@@ -6194,6 +6194,33 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     deMarkNative(ctx, global, rc_fn, "replaceChildren");
     * = JS_SetPropertyStr(ctx, doc_proto, "replaceChildren", rc_fn);
 
+    // Document.prototype[Symbol.unscopables] (ParentNode mixin)
+    {
+        const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
+        const unsc_sym = JS_GetPropertyStr(ctx, sym_ctor, "unscopables");
+        if (!jsIsUndefined(unsc_sym) && !jsIsNull(unsc_sym)) {
+            const unsc_atom = JS_ValueToAtom(ctx, unsc_sym);
+            const existing_unsc = JS_GetProperty(ctx, doc_proto, unsc_atom);
+            if (existing_unsc.tag == JS_TAG_OBJECT) {
+                * = JS_SetPropertyStr(ctx, existing_unsc, "prepend", jsBool(true));
+                * = JS_SetPropertyStr(ctx, existing_unsc, "append", jsBool(true));
+                * = JS_SetPropertyStr(ctx, existing_unsc, "replaceChildren", jsBool(true));
+                JS_FreeValue(ctx, existing_unsc);
+            } else {
+                JS_FreeValue(ctx, existing_unsc);
+                const unsc_obj = JS_NewObject(ctx);
+                * = JS_SetPrototype(ctx, unsc_obj, jsNull());
+                * = JS_SetPropertyStr(ctx, unsc_obj, "prepend", jsBool(true));
+                * = JS_SetPropertyStr(ctx, unsc_obj, "append", jsBool(true));
+                * = JS_SetPropertyStr(ctx, unsc_obj, "replaceChildren", jsBool(true));
+                * = JS_DefinePropertyValue(ctx, doc_proto, unsc_atom, unsc_obj, JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeAtom(ctx, unsc_atom);
+        }
+        JS_FreeValue(ctx, unsc_sym);
+        JS_FreeValue(ctx, sym_ctor);
+    }
+
     // childNodes (cached live NodeList on Document.prototype)
     const cn_desc = deGetOwnPropDesc(ctx, global, doc_proto, "childNodes");
     const cn_orig_get = if (deIsObj(cn_desc)) JS_GetPropertyStr(ctx, cn_desc, "get") else jsNull();
