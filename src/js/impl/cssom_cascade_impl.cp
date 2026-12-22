@@ -1865,7 +1865,7 @@ fn walkAdoptedStyleSheets(
                     sbuf.appendByte('\n') catch {};
                 }
             }
-            sheet_css = sbuf.items;
+            sheet_css = sbuf.toOwnedSlice() catch "";
         }
         if (sheet_css.len > 0) {
             const ns_map = newNsMap(cctx, data);
@@ -2862,7 +2862,7 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
                 while (r < depth - 1) : (r += 1) {
                     fb_buf.appendByte(')') catch {};
                 }
-                fb = fb_buf.items;
+                fb = fb_buf.toOwnedSlice() catch "";
             }
             return VarCall{
                 is_env: is_env,
@@ -3673,7 +3673,7 @@ fn ccResolveAttrExpressionsDepth(
                 while (pi < depth_p) : (pi += 1) {
                     cbuf.appendByte(')') catch {};
                 }
-                expr = cbuf.items;
+                expr = cbuf.toOwnedSlice() catch "";
             }
             const inner = expr[5 .. expr.len - 1];
             let comma_pos_opt: usize? = null;
@@ -3715,7 +3715,7 @@ fn ccResolveAttrExpressionsDepth(
                     ebuf.appendSlice(fb_raw) catch {};
                 }
                 ebuf.appendByte(')') catch {};
-                expr = ebuf.items;
+                expr = ebuf.toOwnedSlice() catch "";
             }
 
             const parsed = parseAttrExpr(expr);

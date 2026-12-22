@@ -1516,7 +1516,7 @@ fn wcrRewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8
         out.appendByte(raw[i]) catch return null;
         i += 1;
     }
-    return if (changed) out.items else null;
+    return if (changed) (out.toOwnedSlice() catch null) else null;
 }
 
 fn wcrIsValidStandardColor(wctx: WcrCtx, tok: []const u8): bool {
@@ -3590,7 +3590,7 @@ fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, 
         out.appendByte(query[i]) catch return query;
         i += 1;
     }
-    return if (changed) out.items else query;
+    return if (changed) (out.toOwnedSlice() catch "") else query;
 }
 
 fn wcrParseNonNegInt(s_raw: []const u8): i64? {
@@ -3715,7 +3715,7 @@ fn wcrNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): 
         out.appendByte(query[i]) catch return query;
         i += 1;
     }
-    return if (changed) out.items else query;
+    return if (changed) (out.toOwnedSlice() catch "") else query;
 }
 
 fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query_raw: []const u8): bool {

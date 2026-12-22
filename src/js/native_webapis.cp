@@ -157,7 +157,7 @@ fn readOptionalStrProp(ctx: *JSContext, obj: JSValue, key: [*:0]const u8, out: *
 }
 
 fn readUrlPatternOptions(ctx: *JSContext, val: JSValue, out_opts: *URLPatternOptions): bool {
-    if (jsIsUndefined(val)) {
+    if (jsIsUndefined(val) || jsIsNull(val)) {
         out_opts.* = URLPatternOptions{};
         return true;
     }
@@ -211,7 +211,7 @@ fn sliceFromTemp(t: TempCStr): string? {
             is_init = true;
             if (argc >= 2) {
                 const arg1 = unsafe { argv[1] };
-                if (!jsIsUndefined(arg1) && arg1.tag != JS_TAG_OBJECT) {
+                if (!jsIsUndefined(arg1) && !jsIsNull(arg1) && arg1.tag != JS_TAG_OBJECT) {
                     return webidlThrowTypeError(ctx, "Failed to construct 'URLPattern': baseURL cannot be provided when input is an object.");
                 }
                 if (!readUrlPatternOptions(ctx, arg1, &opts)) {

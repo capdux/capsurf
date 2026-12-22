@@ -2342,6 +2342,24 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var lastClickTarget = null;\n" ++
     "      var clickCount = 0;\n" ++
     "      var ptrButtons = 0;\n" ++
+    "      var _snapSuppressedNodes = [];\n" ++
+    "      function _reconcileSnapSuppressed() {\n" ++
+    "        for (var _ssi = 0; _ssi < _snapSuppressedNodes.length; _ssi++) {\n" ++
+    "          var _ssn = _snapSuppressedNodes[_ssi];\n" ++
+    "          if (!_ssn) continue;\n" ++
+    "          var _ssAxes = _ssn.__capsurfSnapAxes || 0;\n" ++
+    "          _ssn._suppressScrollSnap = false;\n" ++
+    "          try { delete _ssn._suppressScrollSnap; } catch (_eDelSs) {}\n" ++
+    "          try { delete _ssn.__capsurfSnapAxes; } catch (_eDelSa) {}\n" ++
+    "          if (_ssAxes & 1) {\n" ++
+    "            try { _ssn.scrollLeft = _ssn.scrollLeft; } catch (_eRecSl) {}\n" ++
+    "          }\n" ++
+    "          if (_ssAxes & 2) {\n" ++
+    "            try { _ssn.scrollTop = _ssn.scrollTop; } catch (_eRecSt) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        _snapSuppressedNodes.length = 0;\n" ++
+    "      }\n" ++
     "      var startActive = (doc && doc.activeElement) || null;\n" ++
     "      var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
     "      var ME = typeof root.MouseEvent === 'function' ? root.MouseEvent : (typeof MouseEvent === 'function' ? MouseEvent : root.Event);\n" ++
@@ -2735,6 +2753,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          maxTicks = mseq.actions.length;\n" ++
     "        }\n" ++
     "      }\n" ++
+    "      try {\n" ++
     "      for (var ti = 0; ti < maxTicks; ti++) {\n" ++
     "        for (var ai = 0; ai < actions.length; ai++) {\n" ++
     "          var seq = actions[ai];\n" ++
@@ -2828,7 +2847,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  if (_scSw > _scCw && _scCw > 0) {\n" ++
     "                    var _scSl0 = Number(_scNode.scrollLeft || 0);\n" ++
     "                    var _scSl1 = Math.max(0, Math.min(_scSw - _scCw, _scSl0 + _tdx));\n" ++
-    "                    if (_scSl1 !== _scSl0) { _scNode.scrollLeft = _scSl1; _tdx -= (Number(_scNode.scrollLeft || _scSl1) - _scSl0); }\n" ++
+    "                    if (_scSl1 !== _scSl0) {\n" ++
+    "                      if (!_scNode._suppressScrollSnap) { _scNode._suppressScrollSnap = true; _snapSuppressedNodes.push(_scNode); }\n" ++
+    "                      _scNode.__capsurfSnapAxes = (_scNode.__capsurfSnapAxes || 0) | 1;\n" ++
+    "                      _scNode.scrollLeft = _scSl1;\n" ++
+    "                      _tdx -= (Number(_scNode.scrollLeft || _scSl1) - _scSl0);\n" ++
+    "                    }\n" ++
     "                  }\n" ++
     "                }\n" ++
     "                if ((_scOy === 'auto' || _scOy === 'scroll') && _tdy !== 0) {\n" ++
@@ -2836,7 +2860,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  if (_scSh > _scCh && _scCh > 0) {\n" ++
     "                    var _scSt0 = Number(_scNode.scrollTop || 0);\n" ++
     "                    var _scSt1 = Math.max(0, Math.min(_scSh - _scCh, _scSt0 + _tdy));\n" ++
-    "                    if (_scSt1 !== _scSt0) { _scNode.scrollTop = _scSt1; _tdy -= (Number(_scNode.scrollTop || _scSt1) - _scSt0); }\n" ++
+    "                    if (_scSt1 !== _scSt0) {\n" ++
+    "                      if (!_scNode._suppressScrollSnap) { _scNode._suppressScrollSnap = true; _snapSuppressedNodes.push(_scNode); }\n" ++
+    "                      _scNode.__capsurfSnapAxes = (_scNode.__capsurfSnapAxes || 0) | 2;\n" ++
+    "                      _scNode.scrollTop = _scSt1;\n" ++
+    "                      _tdy -= (Number(_scNode.scrollTop || _scSt1) - _scSt0);\n" ++
+    "                    }\n" ++
     "                  }\n" ++
     "                }\n" ++
     "                _scNode = _scNode.parentElement || _scNode.parentNode;\n" ++
@@ -2966,6 +2995,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var btnU = (typeof act.button === 'number') ? act.button : 0;\n" ++
     "            ptrButtons &= ~_btnMask(btnU);\n" ++
     "            ptrDown = false;\n" ++
+    "            if (ptrType === 'touch' && _snapSuppressedNodes.length > 0) {\n" ++
+    "              _reconcileSnapSuppressed();\n" ++
+    "            }\n" ++
     "            var upTarget = curTarget || downTarget || ptrOrigin || _hitTarget(curX, curY, null);\n" ++
     "            var clickTarget = (downTarget && upTarget && downTarget === upTarget) ? upTarget : _findLca(downTarget, upTarget);\n" ++
     "            var upDetail = (clickTarget && clickTarget === lastClickTarget) ? (clickCount + 1) : 1;\n" ++
@@ -3016,6 +3048,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _syncRemovedTarget(curX, curY);\n" ++
     "          }\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "      } finally {\n" ++
+    "        _reconcileSnapSuppressed();\n" ++
     "      }\n" ++
     "      };\n" ++
     "      var _tdRs = root.document ? (root.document._readyState || root.document.readyState || '') : '';\n" ++

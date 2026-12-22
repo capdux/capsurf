@@ -178,18 +178,74 @@ const REPLACED_INLINE_TAGS: [12][]const u8 = [
     "img", "input", "button", "select", "textarea", "canvas", "svg", "video", "audio", "iframe", "object", "embed"
 ];
 
-fn isStandardComputedLonghand(s: []const u8): bool {
-    for (item of STANDARD_COMPUTED_LONGHANDS) {
-        if (std.mem.eql(u8, item, s)) return true;
+@tls let g_std_lh_table_init: bool = false;
+@tls let g_std_lh_table: [1024]u16 = undefined;
+@tls let g_known_sh_table_init: bool = false;
+@tls let g_known_sh_table: [256]u16 = undefined;
+
+fn gcsPropFnv1a(s: []const u8): u32 {
+    let h: u32 = 2166136261;
+    for (c of s) {
+        h ^= u32(c);
+        h *%= 16777619;
     }
-    return false;
+    return h;
+}
+
+fn ensureStdLonghandTable() {
+    if (g_std_lh_table_init) return;
+    let k: usize = 0;
+    while (k < 1024) : (k += 1) {
+        g_std_lh_table[k] = 0;
+    }
+    let i: usize = 0;
+    while (i < STANDARD_COMPUTED_LONGHANDS.len) : (i += 1) {
+        let slot: usize = usize(gcsPropFnv1a(STANDARD_COMPUTED_LONGHANDS[i]) & 1023);
+        while (g_std_lh_table[slot] != 0) {
+            slot = (slot + 1) & 1023;
+        }
+        g_std_lh_table[slot] = u16(i + 1);
+    }
+    g_std_lh_table_init = true;
+}
+
+fn ensureKnownShorthandTable() {
+    if (g_known_sh_table_init) return;
+    let k: usize = 0;
+    while (k < 256) : (k += 1) {
+        g_known_sh_table[k] = 0;
+    }
+    let i: usize = 0;
+    while (i < KNOWN_COMPUTED_SHORTHANDS.len) : (i += 1) {
+        let slot: usize = usize(gcsPropFnv1a(KNOWN_COMPUTED_SHORTHANDS[i]) & 255);
+        while (g_known_sh_table[slot] != 0) {
+            slot = (slot + 1) & 255;
+        }
+        g_known_sh_table[slot] = u16(i + 1);
+    }
+    g_known_sh_table_init = true;
+}
+
+fn isStandardComputedLonghand(s: []const u8): bool {
+    ensureStdLonghandTable();
+    let slot: usize = usize(gcsPropFnv1a(s) & 1023);
+    while (true) {
+        const entry = g_std_lh_table[slot];
+        if (entry == 0) return false;
+        if (std.mem.eql(u8, STANDARD_COMPUTED_LONGHANDS[usize(entry - 1)], s)) return true;
+        slot = (slot + 1) & 1023;
+    }
 }
 
 fn isKnownComputedShorthand(s: []const u8): bool {
-    for (item of KNOWN_COMPUTED_SHORTHANDS) {
-        if (std.mem.eql(u8, item, s)) return true;
+    ensureKnownShorthandTable();
+    let slot: usize = usize(gcsPropFnv1a(s) & 255);
+    while (true) {
+        const entry = g_known_sh_table[slot];
+        if (entry == 0) return false;
+        if (std.mem.eql(u8, KNOWN_COMPUTED_SHORTHANDS[usize(entry - 1)], s)) return true;
+        slot = (slot + 1) & 255;
     }
-    return false;
 }
 
 fn isAlignFastProp(s: []const u8): bool {

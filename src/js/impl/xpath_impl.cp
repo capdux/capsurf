@@ -129,7 +129,7 @@ fn jsToSliceDefault(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []
     defer JS_FreeCString(ctx, ptr);
     let buf = OwnedBytes.init(alloc);
     * = buf.appendSlice(unsafe { ptr.?[0..len] }) catch return "";
-    return buf.items;
+    return buf.toOwnedSlice() catch "";
 }
 
 fn getNodeType(ctx: *JSContext, node: JSValue): i32 {
@@ -540,7 +540,7 @@ fn lexXPath(alloc: std.mem.Allocator, src: []const u8): ([]Token)? {
         }
     }
     * = toks.push(Token{ kind: .tok_eof, val: "" }) catch return null;
-    return toks.items;
+    return toks.toOwnedSlice() catch null;
 }
 
 // ---- AST & Parser ----
@@ -925,7 +925,7 @@ struct Parser {
         if (_.isToken(.tok_op, "/") || _.isToken(.tok_op, "//")) {
             let steps = ManagedVec<Step>.init(_.alloc);
             if (!_.relativePath(&steps, true)) return null;
-            e = _.newExpr(Expr{ kind: .ex_path, path_start: .ps_expr, left: e, steps: steps.items }) orelse return null;
+            e = _.newExpr(Expr{ kind: .ex_path, path_start: .ps_expr, left: e, steps: steps.toOwnedSlice() catch return null }) orelse return null;
         }
         return e;
     }
@@ -978,7 +978,7 @@ struct Parser {
                 _.err_kind = .syntax_error;
                 return null;
             }
-            return _.newExpr(Expr{ kind: .ex_fn, fn_id: meta.id, args: args.items });
+            return _.newExpr(Expr{ kind: .ex_fn, fn_id: meta.id, args: args.toOwnedSlice() catch return null });
         }
         _.err_kind = .syntax_error;
         return null;
@@ -995,7 +995,7 @@ struct Parser {
                 return null;
             };
         }
-        return preds.items;
+        return preds.toOwnedSlice() catch null;
     }
 
     fn startsStep(): bool {
@@ -1014,14 +1014,14 @@ struct Parser {
             if (_.startsStep()) {
                 if (!_.relativePath(&steps, false)) return null;
             }
-            return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_root, steps: steps.items });
+            return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_root, steps: steps.toOwnedSlice() catch return null });
         }
         if (_.isToken(.tok_op, "//")) {
             if (!_.relativePath(&steps, true)) return null;
-            return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_root, steps: steps.items });
+            return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_root, steps: steps.toOwnedSlice() catch return null });
         }
         if (!_.relativePath(&steps, false)) return null;
-        return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_context, steps: steps.items });
+        return _.newExpr(Expr{ kind: .ex_path, path_start: .ps_context, steps: steps.toOwnedSlice() catch return null });
     }
 
     fn relativePath(*_, steps: *ManagedVec<Step>, leading_sep: bool): bool {
@@ -1177,7 +1177,7 @@ struct EvalContext {
         * = buf.appendSlice(unsafe { ptr.?[0..len] }) catch {};
         JS_FreeCString(_.ctx, ptr);
         JS_FreeValue(_.ctx, raw_val);
-        return buf.items;
+        return buf.toOwnedSlice() catch "";
     }
 
     fn isAttr(*_, n: JSValue): bool {
@@ -1352,7 +1352,7 @@ struct EvalContext {
             let a = n;
             if (_.isAttr(n)) {
                 a = _.getPropObj(n, "ownerElement");
-                if (!jsIsObj(a)) return out.items;
+                if (!jsIsObj(a)) return out.toOwnedSlice() catch [];
                 _.descendants(a, &out);
             }
             while (jsIsObj(a)) {
@@ -1378,7 +1378,7 @@ struct EvalContext {
         } else if (ax == .ax_attribute) {
             _.attributesOf(n, &out);
         }
-        return out.items;
+        return out.toOwnedSlice() catch [];
     }
 
     fn rootOf(*_, node: JSValue): JSValue {
@@ -1434,7 +1434,7 @@ struct EvalContext {
                 * = unique.push(n) catch {};
             }
         }
-        if (unique.items.len < 2) return unique.items;
+        if (unique.items.len < 2) return unique.toOwnedSlice() catch [];
         _.buildOrder();
         // Insertion/merge sort by orderKey (simple and avoids closure/context issues)
         let i: usize = 1;
@@ -1448,7 +1448,7 @@ struct EvalContext {
             }
             unique.items[j] = cur;
         }
-        return unique.items;
+        return unique.toOwnedSlice() catch [];
     }
 
     fn isHtmlDocumentNode(*_, el: JSValue): bool {
@@ -1568,7 +1568,7 @@ struct EvalContext {
                 }
                 c = _.nextSibling(c);
             }
-            return buf.items;
+            return buf.toOwnedSlice() catch "";
         }
         if (t == 2) {
             return _.getPropStr(n, "value") orelse "";
@@ -1682,7 +1682,7 @@ fn numberToString(ev: *EvalContext, x: f64): []const u8 {
         * = out.appendByte('.') catch {};
         * = out.appendSlice(digits.items[split_at..]) catch {};
     }
-    return out.items;
+    return out.toOwnedSlice() catch s;
 }
 
 fn toBoolean(v: XVal): bool {
@@ -1802,7 +1802,7 @@ fn filterByPredicates(ev: *EvalContext, nodes: []JSValue, preds: []const *Expr!)
                 * = next_list.push(cur[i]) catch {};
             }
         }
-        cur = next_list.items;
+        cur = next_list.toOwnedSlice() catch [];
     }
     return cur;
 }
@@ -1827,7 +1827,7 @@ fn applyStep(ev: *EvalContext, step: Step, contexts: []const JSValue): []JSValue
         if (isReverseAxis(step.axis) && out.items.len > 1) {
             std.mem.reverse(JSValue, out.items);
         }
-        return out.items;
+        return out.toOwnedSlice() catch [];
     }
     return ev.sortNodes(out.items);
 }
@@ -1918,7 +1918,7 @@ fn decodeCodepoints(alloc: std.mem.Allocator, s: []const u8): []i32 {
         * = cps.push(if (cp >= 0) cp else @as(i32, s[i])) catch {};
         i += if (blen > 0) blen else 1;
     }
-    return cps.items;
+    return cps.toOwnedSlice() catch [];
 }
 
 fn encodeCodepoint(alloc: std.mem.Allocator, buf: *OwnedBytes, cp: i32) {
@@ -2006,7 +2006,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
             if (ev.eval_err) return xvalStr("");
             * = buf.appendSlice(toStringValue(ev, v)) catch {};
         }
-        return xvalStr(buf.items);
+        return xvalStr(buf.toOwnedSlice() catch "");
     }
     if (fn_id == .fn_starts_with) {
         let b0 = OwnedBytes.init(ev.alloc);
@@ -2070,7 +2070,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
                 encodeCodepoint(ev.alloc, &buf, cps[idx]);
             }
         }
-        return xvalStr(buf.items);
+        return xvalStr(buf.toOwnedSlice() catch "");
     }
     if (fn_id == .fn_string_length) {
         const s = if (args.len > 0)
@@ -2103,7 +2103,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
         if (buf.items.len > 0 && buf.items[buf.items.len - 1] == ' ') {
             buf.truncate(buf.items.len - 1);
         }
-        return xvalStr(buf.items);
+        return xvalStr(buf.toOwnedSlice() catch "");
     }
     if (fn_id == .fn_translate) {
         let b0 = OwnedBytes.init(ev.alloc);
@@ -2136,7 +2136,7 @@ fn evalFn(ev: *EvalContext, fn_id: FnId, args: []const *Expr!, node: JSValue, po
                 encodeCodepoint(ev.alloc, &buf, ch);
             }
         }
-        return xvalStr(buf.items);
+        return xvalStr(buf.toOwnedSlice() catch "");
     }
     if (fn_id == .fn_boolean) {
         const v = evalExpr(ev, args[0], node, pos, size);

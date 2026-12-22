@@ -6626,6 +6626,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
 
     let dummy_js: [1]JSValue = [ jsUndefined() ];
     const js_argv: [*]JSValue! = if (p_count > 0) js_args.ptr else unsafe { @ptrCast(&dummy_js[0]) };
+    const saved_jspi_depth = g_wasm_jspi_depth;
+    g_wasm_jspi_depth = 0;
+    defer {
+        g_wasm_jspi_depth = saved_jspi_depth;
+    }
     const js_res = unsafe { JS_Call(ctx, env.js_fn, jsUndefined(), @as(i32, @intCast(p_count)), js_argv) };
     if (jsIsException(js_res)) {
         wtgWasmSavePendingJsExc(ctx);

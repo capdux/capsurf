@@ -2193,3 +2193,14 @@
 - `src/js/impl/animations_css_impl.cp`: accept unitless `"0"` in `animParseCalcSizeVal`.
 - `src/js/impl/html_image_iframe_impl.cp`: zero-cost `WPT_DEBUG_IFRAME` env probe.
 - `test/wpt/wpt_native_cli.cp`: add `WPT_FULL_MSG=1` env toggle (4096-byte failure message cap).
+
+## P2402-P2423 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: save/reset/restore `g_wasm_jspi_depth` across JS host-call trampoline (`wasm/jsapi/jspi/rejects.any.html` `5/5 PASS`).
+- `src/js/impl/streams_core_impl.cp`, `src/js/impl/messaging_impl.cp`: add `ReadableStream` transfer support (`structured-clone.any.html` `152/152 PASS`, closes dir `#70`) + copy `pending_close` across `MessagePort` transfer.
+- `src/js/impl/request_response_impl.cp`: WHATWG MIME Sniffing parse+serialize (`mimesniff/mime-types/parsing.any.html` `524 -> 1,296/1,898`).
+- `src/js/native_webapis.cp`: accept `null` options dictionary in `URLPattern` constructor.
+- `src/js/impl/window_css_gcs_impl.cp`: replace 436+80 entry linear scans with zero-heap `@tls` FNV-1a hash tables.
+- `src/js/impl/observer_impl.cp`: stack buffers for `isIoNodeBoxless`/`isOverflowClipped` and hoist `ownerDocument` lookup.
+- `src/js/impl/element_ext_impl.cp`, `src/eval/wpt_native_runner.cp`: defer mandatory scroll-snap during intermediate touch `pointerMove` steps.
+- `src/js/impl/css_values_valid_impl.cp`: recognize scoped `random()` keywords + fix 3 dangling `OwnedBytes.items` returns.
+- Fixed 54 additional dangling RAII `.items` returns / block-scoped escapes across `cssom_norm_impl.cp`, `cssom_computed_impl.cp`, `cssom_cascade_impl.cp`, `window_css_rawmap_impl.cp`, `window_css_rules_impl.cp`, `window_css_used_mid_impl.cp`, `window_css_used_p1_impl.cp`, `window_css_used_p2_impl.cp`, and `xpath_impl.cp` (eliminating `random-computed.tentative.html` `@memcpy arguments alias` crash).

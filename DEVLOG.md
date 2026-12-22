@@ -1333,3 +1333,8 @@
 - Routing pure `pointerMove` sequences through `wtgTdActionSequenceRun` unlocked persistent hover tracking & `rAF` sync for `mouse_boundary_events_after_reappending_last_over_target.tentative.html` (11/11 PASS).
 - Deferring parse-time `action_sequence` past `load` + syncing `__capsurf_hovered_nid` in the JS shim fixed `layout_change_should_fire_mouseover.html` (1/1 PASS).
 - Note: `iframe_sandbox_popups_` (`0/6`) and `auto-track-sizing-002.html` (`2,247px`) already fail even with current reverts — likely pre-existing regression from `069c4a73`/`d97ac79a` needing targeted bisect/fix.
+
+### P2402-P2423 (2026-12-22)
+- Completed 100% repo-wide audit for `069c4a73` RAII dangling `.items` returns & block-scoped escapes: 57 confirmed bugs fixed across 10 `src/js/impl/` files (0 remaining in `src/{layout,css,html,render,eval,net,cdp}/`), eliminating the `random-computed.tentative.html` `@memcpy arguments alias` crash in `normalizeSingleRandomCall`.
+- `cp_agy` resolved `task-capsurf-20261222-urlpattern-wpt` in 4m22s (`urlpattern.any.html` `182->223/370`, `451/745` overall, acked).
+- Two new `PASS` files: `wasm/jsapi/jspi/rejects.any.html` (5/5) and `structured-clone.any.html` (152/152, dir #70 100.0%).

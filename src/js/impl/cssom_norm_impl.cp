@@ -1444,7 +1444,7 @@ fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside:
             if (ob.items.len > 0) ob.appendByte(' ') catch {};
             ob.appendSlice(std.fmt.allocPrint(alloc, "ua-{s}", .{prop}) catch "") catch {};
         }
-        opt_out = ob.items;
+        opt_out = ob.toOwnedSlice() catch "";
     }
 
     const min_n = normRandomArgExpr(alloc, min_raw);
@@ -4309,7 +4309,7 @@ fn parseMaskLayers(nctx: NormCtx, raw: []const u8, out: *ManagedVec<MaskLayer>):
             buf.appendSlice(s) catch {};
             let k: i32 = 0;
             while (k < pd) : (k += 1) buf.appendByte(')') catch {};
-            s = buf.items;
+            s = buf.toOwnedSlice() catch "";
         }
     }
     const layers = splitTopLevelComma(nctx.alloc, s);
@@ -5408,7 +5408,7 @@ fn normLenTokens(alloc: std.mem.Allocator, s: []const u8, do_len: bool): []const
         }
         plist.push(v) catch {};
     }
-    return plist.toOwnedSlice() catch EMPTY_STR_LIST[0..0];
+    return plist.toOwnedSlice() catch [];
 }
 
 fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
@@ -5427,7 +5427,7 @@ fn normScaleTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 
         }
         plist.push(v) catch {};
     }
-    return plist.toOwnedSlice() catch EMPTY_STR_LIST[0..0];
+    return plist.toOwnedSlice() catch [];
 }
 
 fn isGradNonLegacyColorTok(tk: []const u8): bool {
@@ -7494,7 +7494,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 buf.appendSlice(sl) catch {};
                 let k: i32 = 0;
                 while (k < bal) : (k += 1) buf.appendByte(')') catch {};
-                sl = buf.items;
+                sl = buf.toOwnedSlice() catch "";
             }
         }
         return sl;
@@ -7962,7 +7962,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             buf.appendSlice(s) catch {};
             let k: i32 = 0;
             while (k < open_cnt - close_cnt) : (k += 1) buf.appendByte(')') catch {};
-            res = buf.items;
+            res = buf.toOwnedSlice() catch "";
         }
         const layers = splitTopLevelComma(nctx.alloc, res);
         let out = ManagedVec<[]const u8>.init(nctx.alloc);

@@ -5071,6 +5071,10 @@ fn extWalkScrollSnapCandidates(
 }
 
 fn extApplyScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue, target: f64, max_scroll: f64, is_vertical: bool, is_neg: bool): f64 {
+    const sup_v = JS_GetPropertyStr(ctx, el, "_suppressScrollSnap");
+    const suppressed = extIsTruthy(ctx, sup_v);
+    JS_FreeValue(ctx, sup_v);
+    if (suppressed) return target;
     const st = getExtState(ctx) orelse return target;
     if (!JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) return target;
     const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");

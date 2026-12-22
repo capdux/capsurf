@@ -87,6 +87,7 @@ import {
 } from "../webidl_runtime.cp";
 import { cloneBlobOrFileJS, encodeBlobToPayloadJS, createFileListJS } from "./blob_file_impl.cp";
 import { getImageBitmapClassId, transferImageBitmapJS, cloneImageBitmapJS } from "./canvas2d_impl.cp";
+import { getReadableStreamClassId, transferReadableStreamJS } from "./streams_core_impl.cp";
 
 @c {
     fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
@@ -1684,6 +1685,15 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 state.transfer_map.push(ClonePair{ key_ptr: key, val: cloned_ib }) catch {
                     JS_FreeValue(ctx, cloned_ib);
                 };
+            } else if (getReadableStreamClassId() != 0 && JS_GetOpaque(item, getReadableStreamClassId()) != null) {
+                const cloned_rs = transferReadableStreamJS(ctx, item);
+                JS_FreeValue(ctx, item);
+                if (jsIsException(cloned_rs)) {
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                state.transfer_map.push(ClonePair{ key_ptr: key, val: cloned_rs }) catch {
+                    JS_FreeValue(ctx, cloned_rs);
+                };
             } else if (isInstanceOfGlobal(ctx, item, "OffscreenCanvas")) {
                 const w_val = unsafe { JS_GetPropertyStr(ctx, item, "width") };
                 const h_val = unsafe { JS_GetPropertyStr(ctx, item, "height") };
@@ -1740,6 +1750,10 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 cdata.queue.push(qitem) catch {};
             }
             odata.queue.clearRetainingCapacity();
+            if (odata.pending_close) {
+                cdata.pending_close = true;
+                odata.pending_close = false;
+            }
             const peer_slot_id = odata.entangled_slot;
             if (pslot := getPortSlot(peer_slot_id)) {
                 if (pdata := pslot.data_ptr) {

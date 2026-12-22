@@ -279,7 +279,8 @@ fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): 
         out.appendByte(raw[i]) catch return null;
         i += 1;
     }
-    return if (changed) out.items else null;
+    if (!changed) return null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
@@ -305,6 +306,11 @@ fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8):
                 startsWithIgnoreCase(p0, "element-shared") ||
                 startsWithIgnoreCase(p0, "per-element") ||
                 startsWithIgnoreCase(p0, "match-element") ||
+                startsWithIgnoreCase(p0, "property-index-scoped") ||
+                startsWithIgnoreCase(p0, "property-scoped") ||
+                startsWithIgnoreCase(p0, "element-scoped") ||
+                eqlIgnoreCase(p0, "auto") ||
+                startsWithIgnoreCase(p0, "ua-") ||
                 startsWith(p0, "--")) {
                 val_idx = 1;
             }
@@ -322,7 +328,8 @@ fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8):
         out.appendByte(raw[i]) catch return null;
         i += 1;
     }
-    return if (changed) out.items else null;
+    if (!changed) return null;
+    return out.toOwnedSlice() catch null;
 }
 
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
@@ -5314,7 +5321,7 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         out.appendByte(ch) catch return s;
         i += 1;
     }
-    return trimCss(out.items);
+    return trimCss(out.toOwnedSlice() catch return s);
 }
 
 fn isValidUrlIdentStart(c: u8): bool {

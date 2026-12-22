@@ -1003,22 +1003,12 @@ fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
         }
         const cs = callGetComputedStyle(ctx, cur);
         if (isJsObject(cs)) {
-            const disp = JS_GetPropertyStr(ctx, cs, "display");
-            if (!jsIsException(disp)) {
-                if (s := jsValToAllocString(ctx, disp)) {
-                    const trimmed = std.mem.trim(u8, s, " \t\n\r");
-                    const is_none = eqIgnoreCase(trimmed, "none");
-                    unsafe { std.heap.c_allocator.free(s); }
-                    if (is_none) {
-                        JS_FreeValue(ctx, disp);
-                        JS_FreeValue(ctx, cs);
-                        JS_FreeValue(ctx, cur);
-                        return true;
-                    }
-                }
-                JS_FreeValue(ctx, disp);
-            } else {
-                clearPendingException(ctx);
+            let dbuf: [24]u8 = undefined;
+            const disp = getCssPropTrimmedLower(ctx, cs, "display", dbuf[0..]);
+            if (std.mem.eql(u8, disp, "none")) {
+                JS_FreeValue(ctx, cs);
+                JS_FreeValue(ctx, cur);
+                return true;
             }
             JS_FreeValue(ctx, cs);
         } else {
@@ -1051,17 +1041,12 @@ fn isOverflowClippedStr(s: []const u8): bool {
 }
 
 fn isOverflowClipped(ctx: *JSContext, cs: JSValue, prop: [*c]const u8): bool {
-    const v = JS_GetPropertyStr(ctx, cs, prop);
-    if (jsIsException(v)) {
-        clearPendingException(ctx);
-        return false;
-    }
-    defer JS_FreeValue(ctx, v);
-    if (s := jsValToAllocString(ctx, v)) {
-        defer unsafe { std.heap.c_allocator.free(s); }
-        return isOverflowClippedStr(s);
-    }
-    return false;
+    let buf: [16]u8 = undefined;
+    const val = getCssPropTrimmedLower(ctx, cs, prop, buf[0..]);
+    return std.mem.eql(u8, val, "hidden") ||
+        std.mem.eql(u8, val, "scroll") ||
+        std.mem.eql(u8, val, "auto") ||
+        std.mem.eql(u8, val, "clip");
 }
 
 fn parseClipPathInsetStr(raw: []const u8, ref_w: f64, ref_h: f64, out: *[4]f64): bool {
@@ -4223,12 +4208,15 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
 
                 const anc_cs = callGetComputedStyle(ctx, anc);
                 if (isJsObject(anc_cs)) {
-                    const anc_skip_clip = isDisplayTable(ctx, anc_cs) || isOverflowPropagatedToViewport(ctx, anc, target_doc);
-                    let clip_x = if (anc_skip_clip) false else isOverflowClipped(ctx, anc_cs, "overflowX");
-                    let clip_y = if (anc_skip_clip) false else isOverflowClipped(ctx, anc_cs, "overflowY");
-                    if (!anc_skip_clip && !clip_x && !clip_y && isOverflowClipped(ctx, anc_cs, "overflow")) {
+                    let clip_x = isOverflowClipped(ctx, anc_cs, "overflowX");
+                    let clip_y = isOverflowClipped(ctx, anc_cs, "overflowY");
+                    if (!clip_x && !clip_y && isOverflowClipped(ctx, anc_cs, "overflow")) {
                         clip_x = true;
                         clip_y = true;
+                    }
+                    if ((clip_x || clip_y) && (isDisplayTable(ctx, anc_cs) || isOverflowPropagatedToViewport(ctx, anc, target_doc))) {
+                        clip_x = false;
+                        clip_y = false;
                     }
                     if (anc_is_svg && !clip_x && !clip_y) {
                         // Per SVG 2 / HTML UA stylesheet, <svg> defaults to overflow: hidden
@@ -4413,14 +4401,17 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                     if (pnt != 1.0) break;
                     const panc_cs = callGetComputedStyle(ctx, panc);
                     if (isJsObject(panc_cs)) {
-                        const panc_skip_clip = isDisplayTable(ctx, panc_cs) ||
-                            (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip) &&
-                            isOverflowPropagatedToViewport(ctx, panc, parent_doc_for_clip));
-                        let p_clip_x = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowX");
-                        let p_clip_y = if (panc_skip_clip) false else isOverflowClipped(ctx, panc_cs, "overflowY");
-                        if (!panc_skip_clip && !p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
+                        let p_clip_x = isOverflowClipped(ctx, panc_cs, "overflowX");
+                        let p_clip_y = isOverflowClipped(ctx, panc_cs, "overflowY");
+                        if (!p_clip_x && !p_clip_y && isOverflowClipped(ctx, panc_cs, "overflow")) {
                             p_clip_x = true;
                             p_clip_y = true;
+                        }
+                        if ((p_clip_x || p_clip_y) && (isDisplayTable(ctx, panc_cs) ||
+                            (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip) &&
+                            isOverflowPropagatedToViewport(ctx, panc, parent_doc_for_clip)))) {
+                            p_clip_x = false;
+                            p_clip_y = false;
                         }
                         if (p_clip_x || p_clip_y) {
                             const par = getOverflowClipBox(ctx, panc);
@@ -4449,15 +4440,12 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                     panc = next_panc;
                 }
                 JS_FreeValue(ctx, panc);
-                if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
-
-                const parent_doc = JS_GetPropertyStr(ctx, fe, "ownerDocument");
                 JS_FreeValue(ctx, fe);
-                if (!jsIsException(parent_doc) && isJsObject(parent_doc)) {
+                if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
                     JS_FreeValue(ctx, cur_doc);
-                    cur_doc = parent_doc;
+                    cur_doc = parent_doc_for_clip;
                 } else {
-                    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+                    if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
                     break;
                 }
             }

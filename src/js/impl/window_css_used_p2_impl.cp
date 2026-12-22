@@ -722,7 +722,7 @@ fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
         out.appendByte(ch) catch return expr;
         i += 1;
     }
-    return if (changed) out.items else expr;
+    return if (changed) (out.toOwnedSlice() catch "") else expr;
 }
 
 fn p2EvalCssLengthExpr(p: P2Ctx, expr: []const u8, pct_base: f64?, font_size: f64): f64? {
@@ -1076,7 +1076,7 @@ fn p2ExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
         out.appendByte(trimmed[i]) catch return val;
         i += 1;
     }
-    return if (changed) out.items else val;
+    return if (changed) (out.toOwnedSlice() catch "") else val;
 }
 
 fn p2ResolveSysColorForScheme(alloc: std.mem.Allocator, is_dark: bool, val: []const u8): []const u8 {
@@ -1236,7 +1236,7 @@ fn p2EvalCalcTokensInColor(p: P2Ctx, col: []const u8): []const u8 {
         out.appendByte(with_sign[i]) catch return with_sign;
         i += 1;
     }
-    return if (changed) out.items else with_sign;
+    return if (changed) (out.toOwnedSlice() catch "") else with_sign;
 }
 
 fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
@@ -1304,7 +1304,7 @@ fn p2DesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
         out.appendByte(col[i]) catch return col;
         i += 1;
     }
-    return if (changed) out.items else col;
+    return if (changed) (out.toOwnedSlice() catch "") else col;
 }
 
 fn p2NormCol(p: P2Ctx, col: []const u8): []const u8 {
@@ -1950,7 +1950,7 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                     ebuf.appendSlice(expr) catch {};
                     let k: i32 = 0;
                     while (k < open) : (k += 1) ebuf.appendByte(')') catch {};
-                    expr = ebuf.items;
+                    expr = ebuf.toOwnedSlice() catch "";
                 }
                 sec = p2EvalCssMathGlobal(p, expr);
             }
@@ -2235,7 +2235,7 @@ fn p2ReplaceWordIC(alloc: std.mem.Allocator, s: []const u8, word: []const u8, re
         out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return if (changed) out.items else s;
+    return if (changed) (out.toOwnedSlice() catch "") else s;
 }
 
 fn p2HasWordIC(s: []const u8, word: []const u8): bool {
@@ -2554,7 +2554,7 @@ fn p2ProcessBorderImageProps(p: P2Ctx) {
                     ebuf.appendSlice(tc) catch {};
                     let oi: i32 = 0;
                     while (oi < op) : (oi += 1) ebuf.appendByte(')') catch {};
-                    tc = ebuf.items;
+                    tc = ebuf.toOwnedSlice() catch "";
                 }
                 const tl = p2ToLowerAlloc(p.alloc, tc);
                 if (p2IsSimpleNumber(tl)) {

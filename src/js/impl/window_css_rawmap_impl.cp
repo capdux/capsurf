@@ -5822,7 +5822,7 @@ fn rwParseFunctionParams(alloc: std.mem.Allocator, raw_params: []const u8): []co
         }) catch {};
     }
     const empty_params: [0]RwCssFuncParam = [];
-    return out.toOwnedSlice() catch empty_params[0..0];
+    return out.toOwnedSlice() catch [];
 }
 
 fn rwEvalAtSupportsCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
@@ -6381,7 +6381,7 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
                             break;
                         }
                     }
-                    if (all_ok) return out.toOwnedSlice() catch "";
+                    if (all_ok) return out.toOwnedSlice() catch [];
                 }
                 continue;
             }
@@ -7035,7 +7035,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 while (r < d - 1) : (r += 1) {
                     fb_buf.appendByte(')') catch return null;
                 }
-                fallback = fb_buf.items;
+                fallback = fb_buf.toOwnedSlice() catch "";
             }
         }
 
@@ -9810,7 +9810,7 @@ fn rwResolveVarStringQuick(
             }
             i = j + 1;
         }
-        cur = out.items;
+        cur = out.toOwnedSlice() catch "";
         if (!changed) break;
     }
     return cur;
@@ -10165,7 +10165,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             sk_buf.appendSlice(rwU32ToBase36(alloc, h)) catch {};
             sk_buf.appendByte('|') catch {};
         }
-        sheet_key = sk_buf.items;
+        sheet_key = sk_buf.toOwnedSlice() catch "";
 
         const cur_vp = rwGetElementViewDims(ctx, global_obj, element);
         if (can_use_full_cache && rwIsValidObj(element)) {

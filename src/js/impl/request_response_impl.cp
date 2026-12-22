@@ -463,6 +463,192 @@ fn rrHeadersSet(ctx: *JSContext, headers_obj: JSValue, name: [*:0]const u8, val:
     return true;
 }
 
+fn rrIsHttpWhitespace(c: u8): bool {
+    return c == 0x09 || c == 0x0a || c == 0x0d || c == 0x20;
+}
+
+fn rrIsHttpTokenByte(c: u8): bool {
+    if (c >= 'a' && c <= 'z') return true;
+    if (c >= 'A' && c <= 'Z') return true;
+    if (c >= '0' && c <= '9') return true;
+    return switch (c) {
+        '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' => true,
+        * => false,
+    };
+}
+
+fn rrIsAllHttpToken(s: []const u8): bool {
+    if (s.len == 0) return false;
+    for (c of s) {
+        if (!rrIsHttpTokenByte(c)) return false;
+    }
+    return true;
+}
+
+fn rrIsAllHttpQuotedStringTokenUtf8(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        const b0 = s[i];
+        if (b0 < 0x80) {
+            if (b0 != 0x09 && (b0 < 0x20 || b0 > 0x7e)) return false;
+            i += 1;
+        } else if ((b0 == 0xc2 || b0 == 0xc3) && i + 1 < s.len && (s[i + 1] & 0xc0) == 0x80) {
+            // UTF-8 encoding of U+0080..U+00FF (valid HTTP quoted-string token code points)
+            i += 2;
+        } else {
+            // Code point > 0xFF or invalid UTF-8
+            return false;
+        }
+    }
+    return true;
+}
+
+fn rrSeenNamesContains(seen_buf: []const u8, name: []const u8): bool {
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= seen_buf.len) : (i += 1) {
+        if (i == seen_buf.len || seen_buf[i] == 0) {
+            if (i > start && std.mem.eql(u8, seen_buf[start..i], name)) return true;
+            start = i + 1;
+        }
+    }
+    return false;
+}
+
+fn rrParseAndSerializeMime(alloc: std.mem.Allocator, raw: []const u8): []u8 {
+    // WHATWG MIME Sniffing: parse a MIME type + serialize a MIME type
+    let s_start: usize = 0;
+    while (s_start < raw.len && rrIsHttpWhitespace(raw[s_start])) : (s_start += 1) {}
+    let s_end: usize = raw.len;
+    while (s_end > s_start && rrIsHttpWhitespace(raw[s_end - 1])) : (s_end -= 1) {}
+    if (s_start >= s_end) return rrAllocCopy(alloc, "");
+    const input = raw[s_start..s_end];
+
+    // 1. Collect type until '/'
+    let pos: usize = 0;
+    while (pos < input.len && input[pos] != '/') : (pos += 1) {}
+    const type_part = input[0..pos];
+    if (!rrIsAllHttpToken(type_part)) return rrAllocCopy(alloc, "");
+    if (pos >= input.len) return rrAllocCopy(alloc, "");
+    pos += 1; // skip '/'
+
+    // 2. Collect subtype until ';'
+    const sub_start = pos;
+    while (pos < input.len && input[pos] != ';') : (pos += 1) {}
+    let sub_end = pos;
+    while (sub_end > sub_start && rrIsHttpWhitespace(input[sub_end - 1])) : (sub_end -= 1) {}
+    const subtype_part = input[sub_start..sub_end];
+    if (!rrIsAllHttpToken(subtype_part)) return rrAllocCopy(alloc, "");
+
+    let out = OwnedBytes.init(alloc);
+    out.reserve(input.len + 16) catch return rrAllocCopy(alloc, "");
+    for (c of type_part) {
+        out.appendByte(std.ascii.toLower(c)) catch return rrAllocCopy(alloc, "");
+    }
+    out.appendByte('/') catch return rrAllocCopy(alloc, "");
+    for (c of subtype_part) {
+        out.appendByte(std.ascii.toLower(c)) catch return rrAllocCopy(alloc, "");
+    }
+
+    let seen_names = OwnedBytes.init(alloc);
+    let name_buf = OwnedBytes.init(alloc);
+    let val_buf = OwnedBytes.init(alloc);
+
+    // 3. Parse parameters
+    while (pos < input.len) {
+        // Advance past ';'
+        pos += 1;
+        // Skip HTTP whitespace
+        while (pos < input.len && rrIsHttpWhitespace(input[pos])) : (pos += 1) {}
+
+        // Collect parameter name until ';' or '='
+        name_buf.clear();
+        while (pos < input.len && input[pos] != ';' && input[pos] != '=') : (pos += 1) {
+            name_buf.appendByte(std.ascii.toLower(input[pos])) catch return rrAllocCopy(alloc, "");
+        }
+        if (pos < input.len) {
+            if (input[pos] == ';') continue;
+            pos += 1; // skip '='
+        }
+        if (pos >= input.len) break;
+
+        // Collect parameter value
+        val_buf.clear();
+        if (input[pos] == '"') {
+            pos += 1; // skip opening '"'
+            while (pos < input.len) {
+                const ch = input[pos];
+                if (ch == '"') {
+                    pos += 1;
+                    break;
+                }
+                if (ch == '\\') {
+                    pos += 1;
+                    if (pos >= input.len) {
+                        val_buf.appendByte('\\') catch return rrAllocCopy(alloc, "");
+                        break;
+                    }
+                    // Copy the escaped code point (full UTF-8 sequence)
+                    const eb = input[pos];
+                    let seq_len: usize = 1;
+                    if ((eb & 0xe0) == 0xc0 && pos + 1 < input.len) {
+                        seq_len = 2;
+                    } else if ((eb & 0xf0) == 0xe0 && pos + 2 < input.len) {
+                        seq_len = 3;
+                    } else if ((eb & 0xf8) == 0xf0 && pos + 3 < input.len) {
+                        seq_len = 4;
+                    }
+                    val_buf.appendSlice(input[pos .. pos + seq_len]) catch return rrAllocCopy(alloc, "");
+                    pos += seq_len;
+                } else {
+                    val_buf.appendByte(ch) catch return rrAllocCopy(alloc, "");
+                    pos += 1;
+                }
+            }
+            // Skip trailing junk until ';'
+            while (pos < input.len && input[pos] != ';') : (pos += 1) {}
+        } else {
+            const v_start = pos;
+            while (pos < input.len && input[pos] != ';') : (pos += 1) {}
+            let v_end = pos;
+            while (v_end > v_start && rrIsHttpWhitespace(input[v_end - 1])) : (v_end -= 1) {}
+            if (v_end <= v_start) continue;
+            val_buf.appendSlice(input[v_start..v_end]) catch return rrAllocCopy(alloc, "");
+        }
+
+        const param_name = name_buf.items;
+        const param_val = val_buf.items;
+        if (param_name.len == 0) continue;
+        if (!rrIsAllHttpToken(param_name)) continue;
+        if (!rrIsAllHttpQuotedStringTokenUtf8(param_val)) continue;
+        if (rrSeenNamesContains(seen_names.items, param_name)) continue;
+
+        seen_names.appendSlice(param_name) catch return rrAllocCopy(alloc, "");
+        seen_names.appendByte(0) catch return rrAllocCopy(alloc, "");
+
+        // Serialize parameter
+        out.appendByte(';') catch return rrAllocCopy(alloc, "");
+        out.appendSlice(param_name) catch return rrAllocCopy(alloc, "");
+        out.appendByte('=') catch return rrAllocCopy(alloc, "");
+        if (rrIsAllHttpToken(param_val)) {
+            out.appendSlice(param_val) catch return rrAllocCopy(alloc, "");
+        } else {
+            out.appendByte('"') catch return rrAllocCopy(alloc, "");
+            for (b of param_val) {
+                if (b == '"' || b == '\\') {
+                    out.appendByte('\\') catch return rrAllocCopy(alloc, "");
+                }
+                out.appendByte(b) catch return rrAllocCopy(alloc, "");
+            }
+            out.appendByte('"') catch return rrAllocCopy(alloc, "");
+        }
+    }
+
+    let empty_bytes: [0]u8 = [];
+    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
+    return owned;
+}
+
 fn rrExtractMimeFromHeaders(ctx: *JSContext, headers_obj: JSValue, alloc: std.mem.Allocator): []u8 {
     const ct_val = rrHeadersGet(ctx, headers_obj, "content-type");
     defer JS_FreeValue(ctx, ct_val);
@@ -474,31 +660,7 @@ fn rrExtractMimeFromHeaders(ctx: *JSContext, headers_obj: JSValue, alloc: std.me
     if (ptr == null) return rrAllocCopy(alloc, "");
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    // Lowercase and strip whitespace per MIME essence/raw type
-    const trimmed = std.mem.trim(u8, s, " \t\r\n");
-    let out = OwnedBytes.init(alloc);
-    out.reserve(trimmed.len) catch return rrAllocCopy(alloc, "");
-    let in_param_val = false;
-    let seen_semi = false;
-    let i: usize = 0;
-    while (i < trimmed.len) : (i += 1) {
-        const ch = trimmed[i];
-        if (ch == ';') {
-            seen_semi = true;
-            in_param_val = false;
-            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
-        } else if (seen_semi && !in_param_val && ch == '=') {
-            in_param_val = true;
-            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
-        } else if (in_param_val) {
-            out.appendByte(ch) catch return rrAllocCopy(alloc, "");
-        } else {
-            out.appendByte(std.ascii.toLower(ch)) catch return rrAllocCopy(alloc, "");
-        }
-    }
-    let empty_bytes: [0]u8 = [];
-    const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
-    return owned;
+    return rrParseAndSerializeMime(alloc, s);
 }
 
 fn rrGetBaseUrl(ctx: *JSContext): JSValue {

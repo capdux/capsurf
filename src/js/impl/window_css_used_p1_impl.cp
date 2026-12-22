@@ -567,7 +567,7 @@ fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
         out.appendByte(ch) catch return expr;
         i += 1;
     }
-    return if (changed) out.items else expr;
+    return if (changed) (out.toOwnedSlice() catch "") else expr;
 }
 
 fn wpEvalCssLengthExpr(wctx: WpCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
@@ -947,7 +947,7 @@ fn wpDesugarClampInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 
         out.appendByte(col[i]) catch return col;
         i += 1;
     }
-    return if (changed) out.items else col;
+    return if (changed) (out.toOwnedSlice() catch "") else col;
 }
 
 fn wpNormalizeSingleColor(wctx: WpCtx, col: []const u8): []const u8 {
@@ -1402,7 +1402,7 @@ fn wpEvalTrigCallsWithAngles(alloc: std.mem.Allocator, raw: []const u8): []const
             i += 1;
         }
         if (!changed) break;
-        cur = out.items;
+        cur = out.toOwnedSlice() catch "";
     }
     return cur;
 }
@@ -1995,7 +1995,7 @@ fn wpExpandLightDarkAll(alloc: std.mem.Allocator, is_dark: bool, val: []const u8
         out.appendByte(trimmed[i]) catch return val;
         i += 1;
     }
-    return if (changed) out.items else val;
+    return if (changed) (out.toOwnedSlice() catch "") else val;
 }
 
 fn wpResolveSysColorForScheme(wctx: WpCtx, is_dark: bool, val: []const u8): []const u8 {
@@ -2429,7 +2429,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                         while (rj < toks.len) : (rj += 1) {
                             if (rj < idx || rj >= idx + 2) rem.push(toks[rj]) catch break;
                         }
-                        toks = rem.items;
+                        toks = rem.toOwnedSlice() catch [];
                     } else if (wpIsPolarColorSpace(sp_l)) {
                         let end_idx = idx + 2;
                         let hue_part: []const u8 = "";
@@ -2452,7 +2452,7 @@ fn wpEvalGradientComputed(wctx: WpCtx, font_size: f64, is_dark: bool, grad_raw: 
                         while (rj < toks.len) : (rj += 1) {
                             if (rj < idx || rj >= end_idx) rem.push(toks[rj]) catch break;
                         }
-                        toks = rem.items;
+                        toks = rem.toOwnedSlice() catch [];
                     }
                     if ((!has_non_legacy && std.mem.eql(u8, interp_str, "in srgb")) ||
                         (has_non_legacy && std.mem.eql(u8, interp_str, "in oklab")))
@@ -2717,7 +2717,7 @@ fn wpResolveContentGradients(wctx: WpCtx, font_size: f64, is_dark: bool) {
                 depth -= 1;
                 cur.appendByte(ch) catch break;
             } else if (ch == ',' && depth == 0) {
-                const lt = wpTrim(cur.toOwnedSlice() catch break);
+                const lt = wpTrim(cur.toOwnedSlice() catch "");
                 if (lt.len > 0) layers.push(lt) catch break;
             } else {
                 cur.appendByte(ch) catch break;
@@ -3468,7 +3468,7 @@ fn wpResolveInheritInStr(wctx: WpCtx, el: JSValue, raw: []const u8, depth: i32):
         out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
-    return wpTrim(out.items);
+    return wpTrim(out.toOwnedSlice() catch "");
 }
 
 fn wpEvalSimpleCssIf(wctx: WpCtx, raw: []const u8): ([]const u8)? {
@@ -3628,7 +3628,7 @@ fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const 
         out.appendByte(raw[i]) catch return raw;
         i += 1;
     }
-    return wpTrim(out.items);
+    return wpTrim(out.toOwnedSlice() catch "");
 }
 
 fn wpApplyRandomItemFunctions(wctx: WpCtx) {
@@ -5550,7 +5550,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 buf.appendSlice(tf_val) catch return true;
                 let p: i32 = 0;
                 while (p < td) : (p += 1) buf.appendByte(')') catch break;
-                tf_val = buf.items;
+                tf_val = buf.toOwnedSlice() catch "";
             }
         }
         if (wpContainsIgnoreCase(tf_val, "calc(") ||

@@ -2661,7 +2661,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                 while (bi < bal) : (bi += 1) {
                     b_buf.appendByte(')') catch {};
                 }
-                sv_bal = b_buf.items;
+                sv_bal = b_buf.toOwnedSlice() catch "";
             }
             if (sv_bal.len > 6) {
                 const inner = wmTrim(sv_bal[5 .. sv_bal.len - 1]);

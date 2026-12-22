@@ -76,6 +76,7 @@ import {
     webidlCheckBrand,
     webidlThrowTypeError,
     webidlThrowRangeError,
+    webidlThrowDOMException,
     webidlDefineMethod,
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
@@ -6997,4 +6998,75 @@ pub fn registerStreamsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_SetConstructor(ctx, ts_ctor, ts_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TransformStream", ts_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ts_proto);
+}
+
+pub fn getReadableStreamClassId(): u32 {
+    return g_rs_class_id;
+}
+
+pub fn transferReadableStreamJS(ctx: *JSContext, val: JSValue): JSValue {
+    const ptr = JS_GetOpaque(val, g_rs_class_id);
+    if (ptr == null) return jsUndefined();
+    let src = unsafe { @as(*ReadableStreamData, @ptrCast(ptr.?)) };
+    if (!jsIsNull(src.reader_obj) && !jsIsUndefined(src.reader_obj)) {
+        return webidlThrowDOMException(ctx, "Cannot transfer a locked ReadableStream.", "DataCloneError");
+    }
+    const cloned = JS_NewObjectClass(ctx, g_rs_class_id);
+    if (jsIsException(cloned)) return cloned;
+    // QuickJS opaque Stream state; released in GC finalizer.
+    let dst = unsafe { std.heap.c_allocator.create(ReadableStreamData) } catch {
+        JS_FreeValue(ctx, cloned);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    dst.* = ReadableStreamData{
+        underlying_source: src.underlying_source,
+        pull_fn: src.pull_fn,
+        cancel_fn: src.cancel_fn,
+        size_fn: src.size_fn,
+        controller_obj: src.controller_obj,
+        reader_obj: jsNull(),
+        stored_error: src.stored_error,
+        pending_byob_req_obj: src.pending_byob_req_obj,
+        queue: src.queue,
+        read_requests: src.read_requests,
+        byob_requests: src.byob_requests,
+        high_water_mark: src.high_water_mark,
+        queue_total_size: src.queue_total_size,
+        auto_allocate_chunk_size: src.auto_allocate_chunk_size,
+        state: src.state,
+        is_byte_stream: src.is_byte_stream,
+        disturbed: src.disturbed,
+        close_requested: src.close_requested,
+        started: src.started,
+        pulling: src.pulling,
+        pull_again: src.pull_again,
+        was_canceled: src.was_canceled,
+    };
+    if (!jsIsNull(dst.controller_obj) && !jsIsUndefined(dst.controller_obj)) {
+        if (cptr := JS_GetOpaque(dst.controller_obj, g_rs_byte_ctrl_class_id)) {
+            let cdata = unsafe { @as(*RSByteControllerData, @ptrCast(cptr)) };
+            JS_FreeValue(ctx, cdata.stream_obj);
+            cdata.stream_obj = JS_DupValue(ctx, cloned);
+        } else if (cptr2 := JS_GetOpaque(dst.controller_obj, g_rs_ctrl_class_id)) {
+            let cdata2 = unsafe { @as(*RSDefaultControllerData, @ptrCast(cptr2)) };
+            JS_FreeValue(ctx, cdata2.stream_obj);
+            cdata2.stream_obj = JS_DupValue(ctx, cloned);
+        }
+    }
+    src.underlying_source = jsUndefined();
+    src.pull_fn = jsUndefined();
+    src.cancel_fn = jsUndefined();
+    src.size_fn = jsUndefined();
+    src.controller_obj = jsNull();
+    src.reader_obj = jsBool(true);
+    src.stored_error = jsUndefined();
+    src.pending_byob_req_obj = jsNull();
+    src.queue = ManagedVec<QueueItem>.init(std.heap.c_allocator);
+    src.read_requests = ManagedVec<ReadRequest>.init(std.heap.c_allocator);
+    src.byob_requests = ManagedVec<ByobReadRequest>.init(std.heap.c_allocator);
+    src.queue_total_size = 0.0;
+    src.state = .closed;
+    src.disturbed = true;
+    * = JS_SetOpaque(cloned, dst);
+    return cloned;
 }

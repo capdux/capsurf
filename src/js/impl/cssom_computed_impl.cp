@@ -2387,7 +2387,7 @@ fn cmDesugarClampNoneInColor(alloc: std.mem.Allocator, col: []const u8): []const
         out.push(col[i]) catch return col;
         i += 1;
     }
-    return if (changed) (out.toOwnedSlice() catch col) else col;
+    return if (changed) (out.toOwnedSlice() catch "") else col;
 }
 
 fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val: []const u8, cur_color: []const u8): []const u8 {
@@ -2557,7 +2557,7 @@ fn resolveVarsWithOverrides(
                 i = v_idx + 4;
             }
             if (!changed) break;
-            cur = out.items;
+            cur = out.toOwnedSlice() catch "";
         }
     }
     return cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, cur);
