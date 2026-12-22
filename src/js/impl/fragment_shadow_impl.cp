@@ -2292,6 +2292,45 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
     return ce;
 }
 
+@c fn qjs_sr_get_fullscreen_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const st = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (st.host.tag != JS_TAG_OBJECT) return jsNull();
+    const doc = JS_GetPropertyStr(ctx, st.host, "ownerDocument");
+    if (jsIsException(doc)) return doc;
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        return jsNull();
+    }
+    const fe = JS_GetPropertyStr(ctx, doc, "fullscreenElement");
+    JS_FreeValue(ctx, doc);
+    if (jsIsException(fe)) return fe;
+    if (fe.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, fe);
+        return jsNull();
+    }
+    const root_fn = JS_GetPropertyStr(ctx, fe, "getRootNode");
+    if (JS_IsFunction(ctx, root_fn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, root_fn, fe, 0, @ptrCast(&dummy[0])) };
+        JS_FreeValue(ctx, root_fn);
+        if (jsIsException(r)) {
+            fsClearException(ctx);
+            JS_FreeValue(ctx, fe);
+            return jsNull();
+        }
+        const in_shadow = (r.tag == JS_TAG_OBJECT && unsafe { r.u.uint64 == this_val.u.uint64 });
+        JS_FreeValue(ctx, r);
+        if (in_shadow) return fe;
+        JS_FreeValue(ctx, fe);
+        return jsNull();
+    }
+    JS_FreeValue(ctx, root_fn);
+    JS_FreeValue(ctx, fe);
+    return jsNull();
+}
+
 fn fsDefineAccessor(
     ctx: *JSContext,
     proto: JSValue,
@@ -4965,6 +5004,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, sr_proto, "activeElement", qjs_sr_get_active_element, null);
     fsDefineAccessor(ctx, sr_proto, "onslotchange", "get onslotchange", qjs_sr_get_onslotchange, "set onslotchange", qjs_sr_set_onslotchange);
     fsDefineAccessor(ctx, sr_proto, "customElementRegistry", "get customElementRegistry", qjs_sr_get_custom_element_registry, "", null);
+    fsDefineAccessor(ctx, sr_proto, "fullscreenElement", "get fullscreenElement", qjs_sr_get_fullscreen_element, "", null);
     webidlDefineMethod(ctx, sr_proto, "elementFromPoint", qjs_sr_element_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "elementsFromPoint", qjs_sr_elements_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 0);

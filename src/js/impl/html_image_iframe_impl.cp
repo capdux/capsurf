@@ -3203,18 +3203,22 @@ fn iiEnsureParsedElementLayoutProps(ctx: *JSContext, doc: JSValue) {
             \\    var rootEl = doc && (doc.documentElement || doc.body);
             \\    var peProto = rootEl ? Object.getPrototypeOf(rootEl) : null;
             \\    if (!peProto || typeof Element === "undefined" || !Element.prototype || peProto === Element.prototype) return;
-            \\    try {
-            \\      if (Object.getPrototypeOf(peProto) === Object.prototype) {
-            \\        Object.setPrototypeOf(peProto, Element.prototype);
-            \\      }
-            \\    } catch (e) {}
-            \\    var styleDesc = Object.getOwnPropertyDescriptor(Element.prototype, "style");
-            \\    if (styleDesc && !Object.getOwnPropertyDescriptor(peProto, "style")) {
-            \\      Object.defineProperty(peProto, "style", styleDesc);
+            \\    var isHtmlSub = (typeof HTMLElement !== "undefined" && HTMLElement.prototype && peProto !== HTMLElement.prototype && HTMLElement.prototype.isPrototypeOf(peProto));
+            \\    var targetProto = isHtmlSub ? HTMLElement.prototype : peProto;
+            \\    if (!isHtmlSub) {
+            \\      try {
+            \\        if (Object.getPrototypeOf(peProto) === Object.prototype) {
+            \\          Object.setPrototypeOf(peProto, Element.prototype);
+            \\        }
+            \\      } catch (e) {}
             \\    }
-            \\    if (peProto.__capsurf_pe_layout_props_installed) return;
+            \\    var styleDesc = Object.getOwnPropertyDescriptor(Element.prototype, "style");
+            \\    if (styleDesc && !Object.getOwnPropertyDescriptor(targetProto, "style")) {
+            \\      Object.defineProperty(targetProto, "style", styleDesc);
+            \\    }
+            \\    if (targetProto.__capsurf_pe_layout_props_installed) return;
             \\    try {
-            \\      Object.defineProperty(peProto, "__capsurf_pe_layout_props_installed", { value: true, configurable: true, enumerable: false });
+            \\      Object.defineProperty(targetProto, "__capsurf_pe_layout_props_installed", { value: true, configurable: true, enumerable: false });
             \\    } catch (e) {}
             \\    var inPeLayout = false;
             \\    function peParsePx(v) {
@@ -3330,8 +3334,20 @@ fn iiEnsureParsedElementLayoutProps(ctx: *JSContext, doc: JSValue) {
             \\    };
             \\    var keys = Object.keys(props);
             \\    for (var k = 0; k < keys.length; k++) {
-            \\      var name = keys[k];
-            \\      Object.defineProperty(peProto, name, { get: props[name], configurable: true });
+            \\      (function(name, fallbackFn) {
+            \\        var origDesc = Object.getOwnPropertyDescriptor(targetProto, name) || Object.getOwnPropertyDescriptor(Element.prototype, name);
+            \\        var origGet = (origDesc && typeof origDesc.get === "function") ? origDesc.get : null;
+            \\        var getter = isHtmlSub
+            \\          ? function() {
+            \\              var d = this && this.ownerDocument;
+            \\              if (!(d && d._iframeElement)) {
+            \\                return origGet ? origGet.call(this) : 0;
+            \\              }
+            \\              return fallbackFn.call(this);
+            \\            }
+            \\          : fallbackFn;
+            \\        Object.defineProperty(targetProto, name, { get: getter, configurable: true });
+            \\      })(keys[k], props[keys[k]]);
             \\    }
             \\  } catch (e) {}
             \\})

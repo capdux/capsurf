@@ -1817,3 +1817,7 @@
 
 ### P2608 (2026-12-23)
 - Added 15+ `Element.prototype` brand checks + readonly `namespaceURI` (`element_ext_impl.cp`, `element_core_impl.cp`, `dom_binding.cp`) and `ParsedElement.prototype` box getters (`html_image_iframe_impl.cp`): **`dom/idlharness.window` `1,828/1,960` (`+309` vs DB, crossed `+300`!)**, `dom/idlharness.any` `675/757` (`+168` vs DB, 82 left), TOTAL `idlharness` **`11,102/11,371`**.
+
+### P2609-P2610 (2026-12-23)
+- Moved `ParsedElement` box getters to `HTMLElement.prototype` (`html_image_iframe_impl.cp`), made `extDefineGetter*` enumerable with proper accessor names + added `Element.customElementRegistry` (`element_ext_impl.cp`), and added `ShadowRoot.fullscreenElement` (`fragment_shadow_impl.cp`).
+- **`dom/idlharness.any` `684/757` (`+177` vs DB, 73 left)**, **`dom/idlharness.window` `1,838/1,960` (`+319` vs DB, 122 left)**.

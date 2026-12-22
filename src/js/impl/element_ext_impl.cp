@@ -528,6 +528,23 @@ fn extContainsAsciiIgnoreCase(hay: []const u8, needle: []const u8): bool {
     return false;
 }
 
+fn extFormatAccessorName(buf: *[128]u8, prefix: []const u8, prop_name: [*c]const u8): [*c]const u8 {
+    const plen = std.mem.len(prop_name);
+    if (prefix.len + plen >= 128) return prop_name;
+    let i: usize = 0;
+    while (i < prefix.len) : (i += 1) {
+        buf[i] = prefix[i];
+    }
+    let j: usize = 0;
+    unsafe {
+        while (j < plen) : (j += 1) {
+            buf[prefix.len + j] = prop_name[j];
+        }
+    }
+    buf[prefix.len + plen] = 0;
+    return unsafe { @ptrCast(&buf[0]) };
+}
+
 fn extDefineGetter(
     ctx: *JSContext,
     obj: JSValue,
@@ -537,8 +554,10 @@ fn extDefineGetter(
 ) {
     const atom = JS_NewAtom(ctx, prop_name);
     defer JS_FreeAtom(ctx, atom);
-    const g = JS_NewCFunction2(ctx, getter_fn, prop_name, 0, JS_CFUNC_generic, 0);
-    * = JS_DefinePropertyGetSet(ctx, obj, atom, g, jsUndefined(), flags);
+    let name_buf: [128]u8 = undefined;
+    const gname = extFormatAccessorName(&name_buf, "get ", prop_name);
+    const g = JS_NewCFunction2(ctx, getter_fn, gname, 0, JS_CFUNC_generic, 0);
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g, jsUndefined(), flags | JS_PROP_ENUMERABLE);
 }
 
 fn extDefineGetterSetter(
@@ -551,9 +570,13 @@ fn extDefineGetterSetter(
 ) {
     const atom = JS_NewAtom(ctx, prop_name);
     defer JS_FreeAtom(ctx, atom);
-    const g = JS_NewCFunction2(ctx, getter_fn, prop_name, 0, JS_CFUNC_generic, 0);
-    const s = JS_NewCFunction2(ctx, setter_fn, prop_name, 1, JS_CFUNC_generic, 0);
-    * = JS_DefinePropertyGetSet(ctx, obj, atom, g, s, flags);
+    let gbuf: [128]u8 = undefined;
+    let sbuf: [128]u8 = undefined;
+    const gname = extFormatAccessorName(&gbuf, "get ", prop_name);
+    const sname = extFormatAccessorName(&sbuf, "set ", prop_name);
+    const g = JS_NewCFunction2(ctx, getter_fn, gname, 0, JS_CFUNC_generic, 0);
+    const s = JS_NewCFunction2(ctx, setter_fn, sname, 1, JS_CFUNC_generic, 0);
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g, s, flags | JS_PROP_ENUMERABLE);
 }
 
 fn extGetPropDesc(ctx: *JSContext, st: *ElementExtState, obj: JSValue, prop_name: [*c]const u8): JSValue {
@@ -1062,6 +1085,33 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
         return jsNewString(ctx, tslice[0..colon]);
     }
     return jsNull();
+}
+
+@c fn qjs_element_get_custom_element_registry(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    if (jsIsException(doc)) return doc;
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        return jsNull();
+    }
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    JS_FreeValue(ctx, doc);
+    if (jsIsException(dv)) return dv;
+    if (dv.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, dv);
+        return jsNull();
+    }
+    const ce = JS_GetPropertyStr(ctx, dv, "customElements");
+    JS_FreeValue(ctx, dv);
+    if (jsIsException(ce)) return ce;
+    if (jsIsUndefined(ce) || jsIsNull(ce)) {
+        JS_FreeValue(ctx, ce);
+        return jsNull();
+    }
+    return ce;
 }
 
 @c fn qjs_element_get_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -8986,6 +9036,7 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     extDefineGetter(ctx, proto, "localName", qjs_element_get_local_name, JS_PROP_CONFIGURABLE);
     extDefineGetter(ctx, proto, "prefix", qjs_element_get_prefix, JS_PROP_CONFIGURABLE);
     extDefineGetter(ctx, proto, "namespaceURI", qjs_element_get_namespace_uri, JS_PROP_CONFIGURABLE);
+    extDefineGetter(ctx, proto, "customElementRegistry", qjs_element_get_custom_element_registry, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     extDefineGetterSetter(ctx, proto, "data", qjs_element_get_data, qjs_element_set_data, JS_PROP_CONFIGURABLE);
 
     if (node_proto.tag == JS_TAG_OBJECT) {

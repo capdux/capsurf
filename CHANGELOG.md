@@ -2982,3 +2982,9 @@
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/element_core_impl.cp`, `src/js/dom_binding.cp`: add `Element` brand checks across 15+ `Element.prototype` properties (`namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, `classList`, `part`, `attributes`, `slot`, `shadowRoot`) and make `namespaceURI` readonly.
 - `src/js/impl/html_image_iframe_impl.cp`: add `offsetWidth`/`offsetHeight`/`clientWidth`/`clientHeight`/`scrollWidth`/`scrollHeight` fallback getters on `ParsedElement.prototype`.
 - Result: **`dom/idlharness.window.html` crossed `+300` (`1,812 -> 1,828/1,960`, `+16`, `+309` vs DB, 132 left)**, **`dom/idlharness.any.html` `674 -> 675/757` (`+1`, `+168` vs DB, 82 left)**, TOTAL `idlharness` **`11,102/11,371`**, zero regression on `html/dom/idlharness.*` & `scroll-cross-origin-iframes.html` & `iframe_sandbox_popups_nonescaping-1.html`!
+
+### P2609-P2610 (2026-12-23)
+- `src/js/impl/html_image_iframe_impl.cp`: install `ParsedElement` box-model fallback getters (`offsetWidth`/`offsetHeight`/`clientWidth`/`clientHeight`/`scrollWidth`/`scrollHeight`) on `HTMLElement.prototype` (passing through to `origGet` for non-iframe documents).
+- `src/js/impl/element_ext_impl.cp`: mark `extDefineGetter`/`extDefineGetterSetter` `JS_PROP_ENUMERABLE`, format accessor `.name` as `"get <name>"` / `"set <name>"` (zero-alloc stack buffer), and add readonly `Element.prototype.customElementRegistry`.
+- `src/js/impl/fragment_shadow_impl.cp`: add readonly `ShadowRoot.prototype.fullscreenElement` (using `r.u.uint64 == this_val.u.uint64`).
+- Result: **`dom/idlharness.any.html` `675 -> 684/757` (`+9`, `+177` vs DB, 73 left!)**, **`dom/idlharness.window.html` `1,828 -> 1,838/1,960` (`+10`, `+319` vs DB, 122 left!)**, zero regression on `html/dom/idlharness.*` & `scroll-cross-origin-iframes.html`!
