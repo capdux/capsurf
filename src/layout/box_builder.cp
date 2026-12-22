@@ -500,6 +500,24 @@ pub fn textIsIgnorableInAnonymousRun(
     }
 }
 
+/// Returns true if an `<object>` element is currently in fallback rendering mode
+/// (e.g. a sandboxed PDF `<object>` styled as `display: inline; width: auto; height: auto`).
+pub fn isFallbackObject(node: *const NodeData): bool {
+    if (node.node_type != .Element || !std.ascii.eqlIgnoreCase(node.tag_name, "object")) {
+        return false;
+    }
+    if (style := node.getAttribute("style")) {
+        const has_inline = std.mem.indexOf(u8, style, "display: inline") != null
+            || std.mem.indexOf(u8, style, "display:inline") != null;
+        const has_auto_w = std.mem.indexOf(u8, style, "width: auto") != null
+            || std.mem.indexOf(u8, style, "width:auto") != null;
+        if (has_inline && has_auto_w) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Maps a DOM element tag + resolved `LayoutDisplay` to its principal `BoxKind`.
 pub fn classifyBoxKind(tag_name: []const u8, display: LayoutDisplay): BoxKind {
     if (isReplacedTag(tag_name)) {
@@ -1447,6 +1465,9 @@ struct BoxBuilderCtx {
 
         // 3. Allocate principal box for this element.
         let box_kind = classifyBoxKind(node_data.tag_name, resolved_style.display);
+        if (box_kind == .Replaced && isFallbackObject(node_data)) {
+            box_kind = if (resolved_style.display == .Inline) .Inline else .Block;
+        }
         if (dom_idx < _.replaced_content_flags.len && _.replaced_content_flags[dom_idx]) {
             box_kind = .Replaced;
         }

@@ -2509,6 +2509,7 @@ fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent
 }
 
 fn ioApplyAncestorCssTransform(ctx: *JSContext, el: JSValue, de: JSValue, rect: IoRect): IoRect {
+    const dbg = std.c.getenv("WPT_DEBUG_SUBDOC_TF") != null;
     let sx: f64 = 1.0;
     let sy: f64 = 1.0;
     let tx: f64 = 0.0;
@@ -2520,16 +2521,24 @@ fn ioApplyAncestorCssTransform(ctx: *JSContext, el: JSValue, de: JSValue, rect: 
     while (isJsObject(cur) && depth < 32) : (depth += 1) {
         let tf = IoSvgTransform2D{ tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 };
         let got_tf = false;
+        let sbuf: [256]u8 = undefined;
+        let stf: []const u8 = "";
         const st = JS_GetPropertyStr(ctx, cur, "style");
         if (!jsIsException(st) && isJsObject(st)) {
-            let sbuf: [256]u8 = undefined;
-            const stf = getCssPropTrimmedLower(ctx, st, "transform", sbuf[0..]);
-            if (stf.len > 0 && !std.mem.eql(u8, stf, "none")) {
+            stf = getCssPropTrimmedLower(ctx, st, "transform", sbuf[0..]);
+            if (stf.len > 0 && !std.mem.eql(u8, stf, "none") && !std.mem.eql(u8, stf, "undefined") && std.mem.indexOfScalar(u8, stf, '(') != null) {
                 tf = ioParseTransform2DStr(stf);
                 got_tf = true;
             }
         }
         if (jsIsException(st)) clearPendingException(ctx) else JS_FreeValue(ctx, st);
+
+        const is_de = isJsObject(de) && sameJsObject(cur, de);
+        if (dbg) {
+            let tbuf: [64]u8 = undefined;
+            const tag = getCssPropTrimmedLower(ctx, cur, "tagName", tbuf[0..]);
+            std.debug.print("[SUBDOC_TF] depth={} is_de={} tag={s} stf={s} got_tf={} tf_sx={d} tf_sy={d}\n", .{ depth, is_de, tag, stf, got_tf, tf.sx, tf.sy });
+        }
 
         if (got_tf) {
             any_tf = true;
@@ -2539,7 +2548,7 @@ fn ioApplyAncestorCssTransform(ctx: *JSContext, el: JSValue, de: JSValue, rect: 
             sy *= tf.sy;
         }
 
-        if (isJsObject(de) && sameJsObject(cur, de)) break;
+        if (is_de) break;
         const par = JS_GetPropertyStr(ctx, cur, "parentElement");
         if (jsIsException(par)) {
             clearPendingException(ctx);
@@ -2554,11 +2563,19 @@ fn ioApplyAncestorCssTransform(ctx: *JSContext, el: JSValue, de: JSValue, rect: 
     }
     JS_FreeValue(ctx, cur);
 
-    if (!any_tf) return rect;
+    if (!any_tf) {
+        if (dbg) {
+            std.debug.print("[SUBDOC_TF] done any_tf=false out_sx={d} out_sy={d} width={d} -> {d}\n", .{ sx, sy, rect.width, rect.width });
+        }
+        return rect;
+    }
     const nw = rect.width * @abs(sx);
     const nh = rect.height * @abs(sy);
     const nl = rect.left * sx + tx;
     const nt = rect.top * sy + ty;
+    if (dbg) {
+        std.debug.print("[SUBDOC_TF] done any_tf=true out_sx={d} out_sy={d} width={d} -> {d}\n", .{ sx, sy, rect.width, nw });
+    }
     return IoRect{ left: nl, top: nt, right: nl + nw, bottom: nt + nh, width: nw, height: nh };
 }
 
@@ -2589,20 +2606,67 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
     // Check position of target
     let is_abs = false;
     let is_fixed = false;
+    let is_inline_disp = false;
     const cs = callGetComputedStyle(ctx, el);
     if (isJsObject(cs)) {
         let pbuf: [32]u8 = undefined;
-        const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
-        if (std.mem.eql(u8, pos, "absolute")) is_abs = true
-        else if (std.mem.eql(u8, pos, "fixed")) is_fixed = true;
+        {
+            const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
+            if (std.mem.eql(u8, pos, "absolute")) is_abs = true
+            else if (std.mem.eql(u8, pos, "fixed")) is_fixed = true;
+        }
+        {
+            const disp = getCssPropTrimmedLower(ctx, cs, "display", pbuf[0..]);
+            if (std.mem.eql(u8, disp, "inline")) is_inline_disp = true;
+        }
     }
     JS_FreeValue(ctx, cs);
 
     const body_w = if (isJsObject(body)) (ioSubdocParseStyleLen(ctx, body, "width", fw, fw, fh) ?? @max(0.0, fw - bm[0] * 2.0)) else fw;
     const body_h = if (isJsObject(body)) (ioSubdocParseStyleLen(ctx, body, "height", fh, fw, fh) ?? fh) else fh;
 
-    const w = ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh) ?? body_w;
-    const h = ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0);
+    let is_inline_fallback_obj = false;
+    let is_inline_fallback_auto_h = false;
+    {
+        let tbuf: [32]u8 = undefined;
+        const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
+        if (std.mem.eql(u8, tbuf[0..tlen], "object")) {
+            const st_obj = JS_GetPropertyStr(ctx, el, "style");
+            if (!jsIsException(st_obj) && isJsObject(st_obj)) {
+                let sd_inline = false;
+                let sd_empty = false;
+                let sw_empty_or_auto = false;
+                let sh_empty_or_auto = false;
+                {
+                    let dbuf: [32]u8 = undefined;
+                    const sd = getCssPropTrimmedLower(ctx, st_obj, "display", dbuf[0..]);
+                    sd_inline = std.mem.eql(u8, sd, "inline");
+                    sd_empty = sd.len == 0;
+                }
+                {
+                    let wbuf: [32]u8 = undefined;
+                    const sw = getCssPropTrimmedLower(ctx, st_obj, "width", wbuf[0..]);
+                    sw_empty_or_auto = sw.len == 0 || std.mem.eql(u8, sw, "auto");
+                }
+                {
+                    let hbuf: [32]u8 = undefined;
+                    const sh = getCssPropTrimmedLower(ctx, st_obj, "height", hbuf[0..]);
+                    sh_empty_or_auto = sh.len == 0 || std.mem.eql(u8, sh, "auto");
+                }
+                const eff_inline = sd_inline || (sd_empty && is_inline_disp);
+                if (eff_inline && sw_empty_or_auto) {
+                    is_inline_fallback_obj = true;
+                    if (sh_empty_or_auto) {
+                        is_inline_fallback_auto_h = true;
+                    }
+                }
+            }
+            if (jsIsException(st_obj)) clearPendingException(ctx) else JS_FreeValue(ctx, st_obj);
+        }
+    }
+    const w_opt: f64? = if (is_inline_fallback_obj) 0.0 else ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh);
+    const w = w_opt ?? body_w;
+    const h = if (is_inline_fallback_auto_h) ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0) else (ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0));
 
     if (is_fixed || is_abs) {
         const ax = ioSubdocParseStyleLen(ctx, el, "left", fw, fw, fh) ?? bm[0];

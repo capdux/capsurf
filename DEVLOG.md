@@ -1322,3 +1322,9 @@
 - Caught and fixed two real safety classes during full-binary bring-up:
   1. `cpc` RAII double-free when copying an optional RAII struct via `let v = v_opt.?; ` (does not set `__v_opt_moved = true`) — fixed 7 sites in `selector_impl.cp` via `orelse` and submitted minimal repro `task-capsurf-20261221-opt-unwrap-double-free` to `cp_agy`.
   2. 6 self-recursive `unsafe { *Free(...); }` wrappers (`wkfFreeSlice`, `axFreeBytes`, `ceFree`, `ceCFree`, `heFree`, `hfCFree`) found via `gdb` + repo-wide regex scan and restored to direct `alloc.free`.
+
+### P2381–P2388 (2026-12-22) — +2 PASS (FAIL=159), cssom_norm UAF & document/tagName fast path
+- Full re-transpile with `cp_agy`'s `extract_raii_move_source` fix eliminated all `@memcpy arguments alias` / tcache crashes on `editing/run/`.
+- `srcdoc-lifecycle-crash-crbug-1472607.https.html` **2/2 PASS**, `sandbox_004.htm` **1/1 PASS**.
+- `WPT_DEBUG_SUBDOC_TF=1` exposed `0xAA` dangling memory in `body.style.transform`, tracing to 9x `out.push(cur.items)` sites in `cssom_norm_impl.cp` (plus 4x in `css_values_valid`/`used_p1`/`used_p2`). Fixed via `.toOwnedSlice()`; `scale(0.01..0.05)` verified exact (`150 -> 1.5..7.5`).
+- `shim_boot_bridges_impl.cp` + `dom_binding.cp` fast paths cut `viewport-relative-lengths-scaled-viewport.html` from `>90s` to `3.4s` (26x+).

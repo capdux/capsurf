@@ -1475,6 +1475,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  (function ensureDomCompat() {\n" ++
     "    var doc = typeof document !== 'undefined' ? document : null;\n" ++
     "    var docProto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : (doc ? Object.getPrototypeOf(doc) : null);\n" ++
+    "    if (docProto && typeof docProto.requestStorageAccess !== 'function') {\n" ++
+    "      docProto.requestStorageAccess = function() { return Promise.resolve(); };\n" ++
+    "    }\n" ++
     "    var impl = doc && doc.implementation ? doc.implementation : null;\n" ++
     "    if (impl) {\n" ++
     "      if (Object.getPrototypeOf(impl) === Object.prototype) {\n" ++
@@ -2313,6 +2316,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return Promise.resolve('');\n" ++
     "      }\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_set_permission = function(permission_params) {\n" ++
+    "      return Promise.resolve();\n" ++
+    "    };\n" ++
     "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
@@ -2320,6 +2326,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "    _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "    _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
+    "    _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
@@ -3017,6 +3024,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "            _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "            _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
+    "            _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++
@@ -3366,13 +3374,31 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
     "          var tgt = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
     "          var isDlUrl = String(rawHref).indexOf('download_stash.py') !== -1;\n" ++
-    "          if (rawHref && (hasDl || tgt === '_blank' || isDlUrl)) {\n" ++
+    "          var tgtLow = String(tgt).toLowerCase();\n" ++
+    "          if (rawHref && (hasDl || isDlUrl)) {\n" ++
     "            var oDoc = this.ownerDocument || document;\n" ++
     "            if (isDownloadBlockedBySandbox(oDoc)) return;\n" ++
     "            var base = (oDoc && oDoc.baseURI && oDoc.baseURI !== 'about:blank') ? oDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
     "            var resolved = new URL(rawHref, base).href;\n" ++
     "            if (typeof root.fetch === 'function') root.fetch(resolved).catch(function(){});\n" ++
     "            return;\n" ++
+    "          }\n" ++
+    "          if (rawHref && tgtLow === '_blank') {\n" ++
+    "            var oDoc2 = this.ownerDocument || document;\n" ++
+    "            var base2 = (oDoc2 && oDoc2.baseURI && oDoc2.baseURI !== 'about:blank') ? oDoc2.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "            var resolved2 = new URL(rawHref, base2).href;\n" ++
+    "            var relStr = String((typeof this.getAttribute === 'function' ? this.getAttribute('rel') : '') || this.rel || '').toLowerCase();\n" ++
+    "            var relToks = relStr ? relStr.split(/\\s+/) : [];\n" ++
+    "            var hasNoopener = relToks.indexOf('noopener') !== -1;\n" ++
+    "            var view = (oDoc2 && oDoc2.defaultView) || null;\n" ++
+    "            if (!hasNoopener && view && typeof view.open === 'function') {\n" ++
+    "              view.open(resolved2, '_blank');\n" ++
+    "              return;\n" ++
+    "            }\n" ++
+    "            if (typeof root.__capsurf_open_popup === 'function') {\n" ++
+    "              root.__capsurf_open_popup(resolved2, hasNoopener, view);\n" ++
+    "              return;\n" ++
+    "            }\n" ++
     "          }\n" ++
     "        } catch (_eAc) {}\n" ++
     "        if (typeof origAnchorClick === 'function') return origAnchorClick.apply(this, arguments);\n" ++

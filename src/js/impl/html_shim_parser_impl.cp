@@ -1299,6 +1299,14 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     return newEmptyNodeList(ctx);
 }
 
+@c fn qjs_get_false(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsBool(false);
+}
+
 // ============================================================================
 // ParsedFragment
 // ============================================================================
@@ -3866,6 +3874,49 @@ fn hasScopePseudo(s: []const u8): bool {
 
 @c fn qjs_delegate_html_element_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = func_data;
+    if (magic == 0) {
+        const tag_v = JS_GetPropertyStr(ctx, this_val, "tagName");
+        if (jsIsException(tag_v)) return tag_v;
+        let is_anchor = false;
+        if (jsIsString(tag_v)) {
+            let tlen: usize = 0;
+            if (tptr := JS_ToCStringLen2(ctx, &tlen, tag_v, 0)) {
+                defer JS_FreeCString(ctx, tptr);
+                if (tlen == 1) {
+                    const ch = unsafe { tptr[0] };
+                    is_anchor = (ch == 'A' || ch == 'a');
+                }
+            }
+        }
+        JS_FreeValue(ctx, tag_v);
+        if (is_anchor) {
+            const g = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, g);
+            if (jsIsObject(g)) {
+                const a_ctor = JS_GetPropertyStr(ctx, g, "HTMLAnchorElement");
+                defer JS_FreeValue(ctx, a_ctor);
+                if (jsIsException(a_ctor)) return a_ctor;
+                if (JS_IsFunction(ctx, a_ctor)) {
+                    const a_proto = JS_GetPropertyStr(ctx, a_ctor, "prototype");
+                    defer JS_FreeValue(ctx, a_proto);
+                    if (jsIsException(a_proto)) return a_proto;
+                    if (jsIsObject(a_proto)) {
+                        const a_click = JS_GetPropertyStr(ctx, a_proto, "click");
+                        defer JS_FreeValue(ctx, a_click);
+                        if (jsIsException(a_click)) return a_click;
+                        if (JS_IsFunction(ctx, a_click)) {
+                            const self_click = JS_GetPropertyStr(ctx, this_val, "click");
+                            defer JS_FreeValue(ctx, self_click);
+                            if (jsIsException(self_click)) return self_click;
+                            if (!jsSameValue(a_click, self_click)) {
+                                return JS_Call(ctx, a_click, this_val, argc, argv);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     const html_ctor = getGlobalProp(ctx, "HTMLElement");
     defer JS_FreeValue(ctx, html_ctor);
     if (JS_IsFunction(ctx, html_ctor)) {
@@ -5503,6 +5554,8 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pt_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pt_proto, "tagName", qjs_get_undefined, null);
     webidlDefineGetterSetter(ctx, pt_proto, "childNodes", qjs_get_empty_nodelist, null);
+    webidlDefineMethod(ctx, pt_proto, "hasChildNodes", qjs_get_false, 0);
+    webidlDefineMethod(ctx, pt_proto, "remove", qjs_parsed_element_remove, 0);
     webidlDefineMethod(ctx, pt_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     const pt_ctor = JS_NewCFunction2(ctx, qjs_parsed_text_ctor, "ParsedText", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pt_ctor, pt_proto);
@@ -5516,6 +5569,8 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pc_proto, "length", qjs_char_data_get_length, null);
     webidlDefineGetterSetter(ctx, pc_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pc_proto, "childNodes", qjs_get_empty_nodelist, null);
+    webidlDefineMethod(ctx, pc_proto, "hasChildNodes", qjs_get_false, 0);
+    webidlDefineMethod(ctx, pc_proto, "remove", qjs_parsed_element_remove, 0);
     webidlDefineMethod(ctx, pc_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     const pc_ctor = JS_NewCFunction2(ctx, qjs_parsed_comment_ctor, "ParsedComment", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pc_ctor, pc_proto);
@@ -5532,6 +5587,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
 
     // 4. ParsedFragment
     const pf_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, pf_proto, "hasChildNodes", qjs_parsed_document_has_child_nodes, 0);
     webidlDefineMethod(ctx, pf_proto, "appendChild", qjs_parsed_fragment_append_child, 1);
     webidlDefineMethod(ctx, pf_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     webidlDefineMethod(ctx, pf_proto, "replaceChild", qjs_parsed_element_replace_child, 2);
@@ -5590,6 +5646,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, pe_proto, "getAttributeNames", qjs_parsed_element_get_attribute_names, 0);
     webidlDefineMethod(ctx, pe_proto, "getAttributeNode", qjs_parsed_element_get_attribute_node, 1);
     webidlDefineMethod(ctx, pe_proto, "lookupNamespaceURI", qjs_parsed_element_lookup_namespace_uri, 1);
+    webidlDefineMethod(ctx, pe_proto, "hasChildNodes", qjs_parsed_document_has_child_nodes, 0);
     webidlDefineMethod(ctx, pe_proto, "appendChild", qjs_parsed_element_append_child, 1);
     webidlDefineMethod(ctx, pe_proto, "removeChild", qjs_parsed_element_remove_child, 1);
     webidlDefineMethod(ctx, pe_proto, "remove", qjs_parsed_element_remove, 0);

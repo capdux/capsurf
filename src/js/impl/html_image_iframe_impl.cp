@@ -5798,6 +5798,10 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          var objDataLow = objData.toLowerCase();
             \\          if (hasSandbox && (objType.indexOf("pdf") !== -1 || /\.pdf(?:[?#]|$)/i.test(objData))) {
             \\            try {
+            \\              if (typeof objEl.removeAttribute === "function") {
+            \\                objEl.removeAttribute("width");
+            \\                objEl.removeAttribute("height");
+            \\              }
             \\              if (objEl.style && !objEl.style.display) {
             \\                objEl.style.display = "inline";
             \\                objEl.style.width = "auto";
@@ -6009,13 +6013,15 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
-            \\  Promise.resolve().then(function () {
+            \\  function _commitSrcdoc() {
             \\    if (iframeEl._navSeq !== seq) return;
             \\    Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, "about:srcdoc", String(html), { isSrcdoc: true })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\    });
-            \\  });
+            \\  }
+            \\  if (typeof setTimeout === "function") setTimeout(_commitSrcdoc, 0);
+            \\  else Promise.resolve().then(_commitSrcdoc);
             \\})
         ;
         helper = iiEvalCode(ctx, js_src, "capsurf_iframe_srcdoc_nav.js");

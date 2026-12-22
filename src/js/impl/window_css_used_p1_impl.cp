@@ -214,7 +214,7 @@ fn wpSplitTopLevelWs(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
         }
     }
     if (cur.items.len > 0) {
-        list.push(cur.items) catch return [];
+        list.push(cur.toOwnedSlice() catch return []) catch return [];
     }
     return list.toOwnedSlice() catch [];
 }

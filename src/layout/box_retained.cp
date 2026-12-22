@@ -29,6 +29,7 @@ import {
     buildBoxTree,
     isNonRenderedTag,
     isReplacedTag,
+    isFallbackObject,
     htmlDisplayContentsIsNone,
     isHiddenInput,
     isListContainerTag,
@@ -1141,7 +1142,13 @@ pub fn classifyReplacedSourceKind(node: *const NodeData): ReplacedSourceKind {
     if (std.ascii.eqlIgnoreCase(tag, "iframe") || std.ascii.eqlIgnoreCase(tag, "frame")) {
         return .Iframe;
     }
-    if (std.ascii.eqlIgnoreCase(tag, "object") || std.ascii.eqlIgnoreCase(tag, "embed")) {
+    if (std.ascii.eqlIgnoreCase(tag, "object")) {
+        if (isFallbackObject(node)) {
+            return .None;
+        }
+        return .Object;
+    }
+    if (std.ascii.eqlIgnoreCase(tag, "embed")) {
         return .Object;
     }
     if (std.ascii.eqlIgnoreCase(tag, "hr")) {

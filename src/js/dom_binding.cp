@@ -138,6 +138,7 @@ import {
     JS_SetOpaque,
     JS_GetOpaque,
     JS_SetPropertyStr,
+    JS_GetProperty,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPrototype,
@@ -5403,6 +5404,42 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return doc;
 }
 
+@tls let g_tag_ctx_key: usize = 0;
+@tls let g_tag_ns_atom: u32 = 0;
+@tls let g_tag_owner_doc_atom: u32 = 0;
+@tls let g_tag_ct_atom: u32 = 0;
+@tls let g_tag_doc_atom: u32 = 0;
+
+fn ensureTagNameAtoms(ctx: *JSContext) {
+    const ck = unsafe { @intFromPtr(ctx) };
+    if (g_tag_ctx_key != ck || g_tag_ns_atom == 0) {
+        g_tag_ctx_key = ck;
+        g_tag_ns_atom = JS_NewAtom(ctx, "_namespaceURI");
+        g_tag_owner_doc_atom = JS_NewAtom(ctx, "_ownerDocument");
+        g_tag_ct_atom = JS_NewAtom(ctx, "_contentType");
+        g_tag_doc_atom = JS_NewAtom(ctx, "document");
+    }
+}
+
+fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
+    let desc: JSPropertyDescriptor = undefined;
+    const rc = JS_GetOwnProperty(ctx, &desc, obj, atom);
+    if (rc < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    if (rc == 0) {
+        return jsUndefined();
+    }
+    JS_FreeValue(ctx, desc.getter);
+    JS_FreeValue(ctx, desc.setter);
+    if ((desc.flags & (1 << 4)) != 0) {
+        JS_FreeValue(ctx, desc.value);
+        return jsUndefined();
+    }
+    return desc.value;
+}
+
 @c fn js_element_get_tag_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5412,9 +5449,13 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsNewString(ctx, "");
     const doc = el.dom_ctx.doc;
     const node = &doc.nodes.items[@as(usize, el.node_id)];
+    if (node.node_type == NodeType.Element && (std.ascii.eqlIgnoreCase(node.tag_name, "svg") || std.ascii.eqlIgnoreCase(node.tag_name, "math"))) {
+        return jsNewString(ctx, node.tag_name);
+    }
+    ensureTagNameAtoms(ctx);
     let is_html_ns = true;
     let explicit_ns = false;
-    const ns_prop = getOwnDataPropStr(ctx, this_val, "_namespaceURI");
+    const ns_prop = getOwnDataPropAtom(ctx, this_val, g_tag_ns_atom);
     if (ns_prop.tag == -7) {
         explicit_ns = true;
         let ns_len: usize = 0;
@@ -5432,19 +5473,19 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     }
     JS_FreeValue(ctx, ns_prop);
     if (is_html_ns && !explicit_ns) {
-        let owner_doc = getOwnDataPropStr(ctx, this_val, "_ownerDocument");
+        let owner_doc = getOwnDataPropAtom(ctx, this_val, g_tag_owner_doc_atom);
         let used_main_doc = false;
         let main_doc = jsUndefined();
         if (owner_doc.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, owner_doc);
             const g = JS_GetGlobalObject(ctx);
-            owner_doc = JS_GetPropertyStr(ctx, g, "document");
+            owner_doc = JS_GetProperty(ctx, g, g_tag_doc_atom);
             JS_FreeValue(ctx, g);
             main_doc = owner_doc;
             used_main_doc = true;
         }
         if (owner_doc.tag == JS_TAG_OBJECT) {
-            const ct = getOwnDataPropStr(ctx, owner_doc, "_contentType");
+            const ct = getOwnDataPropAtom(ctx, owner_doc, g_tag_ct_atom);
             if (ct.tag == -7) {
                 let ct_len: usize = 0;
                 const ct_cstr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
@@ -5460,7 +5501,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 JS_FreeValue(ctx, ct);
                 if (!used_main_doc) {
                     const g = JS_GetGlobalObject(ctx);
-                    const g_doc = JS_GetPropertyStr(ctx, g, "document");
+                    const g_doc = JS_GetProperty(ctx, g, g_tag_doc_atom);
                     JS_FreeValue(ctx, g);
                     const is_main = (g_doc.tag == JS_TAG_OBJECT && unsafe { owner_doc.u.uint64 == g_doc.u.uint64 });
                     JS_FreeValue(ctx, g_doc);

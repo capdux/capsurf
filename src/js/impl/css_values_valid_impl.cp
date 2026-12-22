@@ -3719,7 +3719,7 @@ fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool
             buf.appendByte(ch) catch return false;
         }
         if (!closed) return false;
-        str_toks.push(buf.items) catch return false;
+        str_toks.push(buf.toOwnedSlice() catch return false) catch return false;
     }
     if (str_toks.items.len == 0) return false;
 
@@ -3767,7 +3767,7 @@ fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool
                 map.put(cell, AreaInfo{ min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch return false;
             }
         }
-        rows.push(cells.items) catch return false;
+        rows.push(cells.toOwnedSlice() catch return false) catch return false;
     }
 
     let it = map.iterator();

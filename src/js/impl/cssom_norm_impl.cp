@@ -323,7 +323,7 @@ fn splitCssTokens(alloc: std.mem.Allocator, s: []const u8): []const []const u8 {
         }
     }
     if (cur.items.len > 0) {
-        out.push(cur.items) catch {};
+        out.push(cur.toOwnedSlice() catch &.{}) catch {};
     }
     return out.toOwnedSlice() catch [];
 }
@@ -730,7 +730,9 @@ fn formatLinearMap(alloc: std.mem.Allocator, combined: []const UnitEntry, wrap_c
         }
     }
     if (wrap_calc) {
-        return std.fmt.allocPrint(alloc, "calc({s})", .{ out.items }) catch out.items;
+        return std.fmt.allocPrint(alloc, "calc({s})", .{ out.items }) catch {
+            return out.toOwnedSlice() catch "";
+        };
     }
     return out.toOwnedSlice() catch "";
 }
@@ -2851,7 +2853,7 @@ fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, inner:
             const st = splitCssTokens(alloc, seg);
             let nt = ManagedVec<[]const u8>.init(alloc);
             for (t of st) nt.push(normShapeLenTok(alloc, t)) catch {};
-            segs.push(nt.items) catch {};
+            segs.push(nt.toOwnedSlice() catch &.{}) catch {};
         }
         if (segs.items.len > 1) {
             let s0 = ManagedVec<[]const u8>.init(alloc);
@@ -3301,7 +3303,7 @@ fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *
             inner.appendByte(ch) catch {};
         }
         if (!closed) return false;
-        str_toks.push(inner.items) catch {};
+        str_toks.push(inner.toOwnedSlice() catch &.{}) catch {};
     }
     if (str_toks.items.len == 0) return false;
     let cols: usize? = null;
@@ -3351,7 +3353,7 @@ fn parseGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8, rows: *
                 areas.push(GridAreaInfo{ name: cell, min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch {};
             }
         }
-        rows.push(cells.items) catch {};
+        rows.push(cells.toOwnedSlice() catch &.{}) catch {};
     }
     for (info of areas.items) {
         const rect_sz = (info.max_r - info.min_r + 1) * (info.max_c - info.min_c + 1);
@@ -3597,7 +3599,7 @@ fn parseAndNormalizeFontShorthand(nctx: NormCtx, trimmed: []const u8): ([]const 
         }
         cur.appendByte(ch) catch {};
     }
-    if (cur.items.len > 0) toks.push(cur.items) catch {};
+    if (cur.items.len > 0) toks.push(cur.toOwnedSlice() catch &.{}) catch {};
     if (q != 0 || d != 0 || toks.items.len < 2) return null;
 
     let idx: usize = 0;
@@ -3785,7 +3787,7 @@ fn tokGridTemplate(alloc: std.mem.Allocator, str: []const u8): []const []const u
             c.appendByte(ch) catch {};
         }
     }
-    if (c.items.len > 0) out.push(c.items) catch {};
+    if (c.items.len > 0) out.push(c.toOwnedSlice() catch &.{}) catch {};
     return out.toOwnedSlice() catch [];
 }
 
@@ -3814,7 +3816,7 @@ fn splitGridBracketSlash(alloc: std.mem.Allocator, trimmed: []const u8, parts: *
             cur.appendByte(ch) catch {};
         }
     }
-    parts.push(trimCss(cur.items)) catch {};
+    parts.push(trimCss(cur.toOwnedSlice() catch &.{})) catch {};
     return q == 0 && pd == 0 && bd == 0;
 }
 
@@ -4770,7 +4772,7 @@ fn stripComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         out.appendByte(s[i]) catch {};
         i += 1;
     }
-    return trimCss(out.items);
+    return trimCss(out.toOwnedSlice() catch "");
 }
 
 fn isGenericFontFamily(w: []const u8): bool {

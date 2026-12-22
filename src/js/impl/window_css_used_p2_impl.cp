@@ -3401,7 +3401,7 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
                         }
                     }
                     qbuf.appendByte('"') catch {};
-                    norm_parts.push(qbuf.items) catch {};
+                    norm_parts.push(qbuf.toOwnedSlice() catch "") catch {};
                 }
             } else {
                 norm_parts.push(pt) catch {};

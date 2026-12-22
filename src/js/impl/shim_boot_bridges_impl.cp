@@ -7,6 +7,7 @@
 import {
     JSContext,
     JSValue,
+    JSPropertyDescriptor,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
     JS_DefinePropertyValueStr,
@@ -36,9 +37,26 @@ import {
     jsException,
     jsIsException,
     jsIsUndefined,
+    jsIsNull,
     jsToBool,
     jsNewString,
 } from "../qjs_engine.cp";
+
+@c {
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+}
+
+@tls let g_sb_ctx_key: usize = 0;
+@tls let g_sb_in_mod_atom: u32 = 0;
+
+fn sbEnsureInModAtom(ctx: *JSContext): u32 {
+    const ck = unsafe { @intFromPtr(ctx) };
+    if (g_sb_ctx_key != ck || g_sb_in_mod_atom == 0) {
+        g_sb_ctx_key = ck;
+        g_sb_in_mod_atom = JS_NewAtom(ctx, "__capsurf_in_module_script");
+    }
+    return g_sb_in_mod_atom;
+}
 
 // ============================================================================
 // Internal Helpers
@@ -229,19 +247,39 @@ fn sbIsDescConfigurable(ctx: *JSContext, global: JSValue, prop_name: []const u8)
     const global_val = unsafe { func_data[0] };
     const doc_ref = unsafe { func_data[1] };
 
-    const chk_fn = JS_GetPropertyStr(ctx, global_val, "__capsurf_checkGlobalThis");
-    defer JS_FreeValue(ctx, chk_fn);
-    if (JS_IsFunction(ctx, chk_fn)) {
-        let cargs: [1]JSValue = [this_val];
-        const cr = unsafe { JS_Call(ctx, chk_fn, global_val, 1, @ptrCast(&cargs[0])) };
-        if (jsIsException(cr)) return jsException();
-        JS_FreeValue(ctx, cr);
+    // Fast path: matches wceCheckGlobalThis (global/undefined/null always pass).
+    if (!sbSameVal(this_val, global_val) && !jsIsUndefined(this_val) && !jsIsNull(this_val)) {
+        const chk_fn = JS_GetPropertyStr(ctx, global_val, "__capsurf_checkGlobalThis");
+        defer JS_FreeValue(ctx, chk_fn);
+        if (JS_IsFunction(ctx, chk_fn)) {
+            let cargs: [1]JSValue = [this_val];
+            const cr = unsafe { JS_Call(ctx, chk_fn, global_val, 1, @ptrCast(&cargs[0])) };
+            if (jsIsException(cr)) return jsException();
+            JS_FreeValue(ctx, cr);
+        }
     }
 
-    const in_mod_v = JS_GetPropertyStr(ctx, global_val, "__capsurf_in_module_script");
+    // Own-property check avoids walking prototype/Proxy traps when not in a module script.
     let in_mod: i32 = 0;
-    * = JS_ToInt32(ctx, &in_mod, in_mod_v);
-    JS_FreeValue(ctx, in_mod_v);
+    let in_mod_desc: JSPropertyDescriptor = undefined;
+    const in_mod_rc = JS_GetOwnProperty(ctx, &in_mod_desc, global_val, sbEnsureInModAtom(ctx));
+    if (in_mod_rc < 0) {
+        sbClearExc(ctx);
+        return JS_DupValue(ctx, doc_ref);
+    }
+    if (in_mod_rc > 0) {
+        JS_FreeValue(ctx, in_mod_desc.getter);
+        JS_FreeValue(ctx, in_mod_desc.setter);
+        if ((in_mod_desc.flags & (1 << 4)) == 0) {
+            * = JS_ToInt32(ctx, &in_mod, in_mod_desc.value);
+            JS_FreeValue(ctx, in_mod_desc.value);
+        } else {
+            JS_FreeValue(ctx, in_mod_desc.value);
+            const in_mod_v = JS_GetPropertyStr(ctx, global_val, "__capsurf_in_module_script");
+            * = JS_ToInt32(ctx, &in_mod, in_mod_v);
+            JS_FreeValue(ctx, in_mod_v);
+        }
+    }
     if (in_mod > 0) {
         const stack = JS_GetPropertyStr(ctx, global_val, "__capsurf_active_window_stack");
         defer JS_FreeValue(ctx, stack);
@@ -283,13 +321,15 @@ fn sbIsDescConfigurable(ctx: *JSContext, global: JSValue, prop_name: []const u8)
     * = magic;
     const global_val = unsafe { func_data[0] };
 
-    const chk_fn = JS_GetPropertyStr(ctx, global_val, "__capsurf_checkGlobalThis");
-    defer JS_FreeValue(ctx, chk_fn);
-    if (JS_IsFunction(ctx, chk_fn)) {
-        let cargs: [1]JSValue = [this_val];
-        const cr = unsafe { JS_Call(ctx, chk_fn, global_val, 1, @ptrCast(&cargs[0])) };
-        if (jsIsException(cr)) return jsException();
-        JS_FreeValue(ctx, cr);
+    if (!sbSameVal(this_val, global_val) && !jsIsUndefined(this_val) && !jsIsNull(this_val)) {
+        const chk_fn = JS_GetPropertyStr(ctx, global_val, "__capsurf_checkGlobalThis");
+        defer JS_FreeValue(ctx, chk_fn);
+        if (JS_IsFunction(ctx, chk_fn)) {
+            let cargs: [1]JSValue = [this_val];
+            const cr = unsafe { JS_Call(ctx, chk_fn, global_val, 1, @ptrCast(&cargs[0])) };
+            if (jsIsException(cr)) return jsException();
+            JS_FreeValue(ctx, cr);
+        }
     }
 
     return JS_DupValue(ctx, global_val);
