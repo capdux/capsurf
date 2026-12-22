@@ -578,12 +578,16 @@ const B3_BRAND_EMBED: i32 = 1;
 const B3_BRAND_TEMPLATE: i32 = 2;
 const B3_BRAND_SOURCE: i32 = 3;
 const B3_BRAND_TRACK: i32 = 4;
+const B3_BRAND_SLOT: i32 = 5;
+const B3_BRAND_VIDEO: i32 = 6;
 
 fn b3CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B3_BRAND_EMBED) return b3RequireLocalBrand(ctx, this_val, "embed");
     if (brand == B3_BRAND_TEMPLATE) return b3RequireLocalBrand(ctx, this_val, "template");
     if (brand == B3_BRAND_SOURCE) return b3RequireLocalBrand(ctx, this_val, "source");
     if (brand == B3_BRAND_TRACK) return b3RequireLocalBrand(ctx, this_val, "track");
+    if (brand == B3_BRAND_SLOT) return b3RequireLocalBrand(ctx, this_val, "slot");
+    if (brand == B3_BRAND_VIDEO) return b3RequireLocalBrand(ctx, this_val, "video");
     return true;
 }
 
@@ -787,7 +791,7 @@ fn b3RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []con
 @c fn qjs_b3_media_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "video") && !b3RequireLocalBrand(ctx, this_val, "audio")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "loading");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "eager");
@@ -801,6 +805,7 @@ fn b3RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []con
 }
 
 @c fn qjs_b3_media_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "video") && !b3RequireLocalBrand(ctx, this_val, "audio")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "loading", v);
 }
@@ -1026,7 +1031,7 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 }
 
 @c fn qjs_slot_assign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "slot")) return webidlThrowTypeError(ctx, "Illegal invocation");
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
         const n = unsafe { argv[i] };
@@ -1247,7 +1252,7 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 }
 
 @c fn qjs_slot_assigned_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "slot")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const assigned = computeAssignedNodesForSlotJS(ctx, this_val);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lastAssignedNodes", JS_DupValue(ctx, assigned)); }
 
@@ -1352,7 +1357,7 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 }
 
 @c fn qjs_slot_assigned_elements(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "slot")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const an_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "assignedNodes") };
     defer JS_FreeValue(ctx, an_fn);
     let nodes = jsUndefined();
@@ -1437,8 +1442,11 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     * = argc;
     * = argv;
     * = func_data;
-    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const attr: []const u8 = if (magic == 0) "width" else "height";
+    const brand = magic >> 8;
+    const is_height = (magic & 0xFF) != 0;
+    const ok_brand = if (brand == 0) b3RequireLocalBrand(ctx, this_val, "source") else b3CheckBrand(ctx, this_val, brand);
+    if (!ok_brand) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr: []const u8 = if (!is_height) "width" else "height";
     const raw = callGetAttribute(ctx, this_val, attr);
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(0);
@@ -1476,8 +1484,11 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const attr: []const u8 = if (magic == 0) "width" else "height";
+    const brand = magic >> 8;
+    const is_height = (magic & 0xFF) != 0;
+    const ok_brand = if (brand == 0) b3RequireLocalBrand(ctx, this_val, "source") else b3CheckBrand(ctx, this_val, brand);
+    if (!ok_brand) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const attr: []const u8 = if (!is_height) "width" else "height";
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let f: f64 = 0.0;
     if (JS_ToFloat64(ctx, &f, v) != 0) return jsException();
@@ -3104,7 +3115,7 @@ fn isAllDigits(s: []const u8): bool {
 @c fn qjs_video_poster_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "video")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "poster");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -3112,7 +3123,7 @@ fn isAllDigits(s: []const u8): bool {
 }
 
 @c fn qjs_video_poster_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "video")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const r = callSetAttribute(ctx, this_val, "poster", v);
     JS_FreeValue(ctx, r);
@@ -3120,10 +3131,9 @@ fn isAllDigits(s: []const u8): bool {
 }
 
 @c fn qjs_zero_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (!b3RequireLocalBrand(ctx, this_val, "video")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(0);
 }
 
@@ -3719,7 +3729,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 1. HTMLSlotElement
     const slot_proto = initBatch3Class(ctx, rt, global_obj, &g_html_slot_element_class_id, "HTMLSlotElement", "HTMLSlotElement", html_el_ctor, html_el_proto, qjs_html_batch3_elem_ctor);
     defer JS_FreeValue(ctx, slot_proto);
-    defineB3ReflectStr(ctx, slot_proto, "name", 0);
+    defineB3ReflectStrBranded(ctx, slot_proto, "name", 0, B3_BRAND_SLOT);
     webidlDefineMethod(ctx, slot_proto, "assign", qjs_slot_assign, 0);
     webidlDefineMethod(ctx, slot_proto, "assignedNodes", qjs_slot_assigned_nodes, 0);
     webidlDefineMethod(ctx, slot_proto, "assignedElements", qjs_slot_assigned_elements, 0);
@@ -3835,19 +3845,19 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, video_proto, "poster", qjs_video_poster_get, qjs_video_poster_set);
     webidlDefineGetterSetter(ctx, video_proto, "videoWidth", qjs_zero_get, null);
     webidlDefineGetterSetter(ctx, video_proto, "videoHeight", qjs_zero_get, null);
-    defineB3ReflectBool(ctx, video_proto, "playsInline", 8);
+    defineB3ReflectBoolBranded(ctx, video_proto, "playsInline", 8, B3_BRAND_VIDEO);
     webidlDefineGetterSetter(ctx, video_proto, "loading", qjs_b3_media_loading_get, qjs_b3_media_loading_set);
     {
         let dummy: [1]JSValue = [jsUndefined()];
         const w_atom = unsafe { JS_NewAtom(ctx, "width") };
-        const wg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "width", 0, 0, 0, @ptrCast(&dummy[0])) };
-        const ws = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "width", 1, 0, 0, @ptrCast(&dummy[0])) };
+        const wg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "width", 0, B3_BRAND_VIDEO << 8, 0, @ptrCast(&dummy[0])) };
+        const ws = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "width", 1, B3_BRAND_VIDEO << 8, 0, @ptrCast(&dummy[0])) };
         * = JS_DefinePropertyGetSet(ctx, video_proto, w_atom, wg, ws, JS_PROP_C_W_E);
         JS_FreeAtom(ctx, w_atom);
 
         const h_atom = unsafe { JS_NewAtom(ctx, "height") };
-        const hg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "height", 0, 1, 0, @ptrCast(&dummy[0])) };
-        const hs = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "height", 1, 1, 0, @ptrCast(&dummy[0])) };
+        const hg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "height", 0, (B3_BRAND_VIDEO << 8) | 1, 0, @ptrCast(&dummy[0])) };
+        const hs = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "height", 1, (B3_BRAND_VIDEO << 8) | 1, 0, @ptrCast(&dummy[0])) };
         * = JS_DefinePropertyGetSet(ctx, video_proto, h_atom, hg, hs, JS_PROP_C_W_E);
         JS_FreeAtom(ctx, h_atom);
     }

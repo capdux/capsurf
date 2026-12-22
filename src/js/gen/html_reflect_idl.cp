@@ -46,6 +46,7 @@ import {
     htmlReflectSetInt,
     htmlReflectGetUInt,
     htmlReflectSetUInt,
+    htmlReflectRequireLocalBrand,
 } from "../impl/html_reflect_impl.cp";
 
 pub let g_htmldivelement_class_id: u32 = 0;
@@ -1869,20 +1870,24 @@ pub fn register_htmltemplateelement_idl(ctx: *JSContext, rt: *JSRuntime, global_
 
 @c fn qjs_htmldetailselement_get_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "details")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "open");
 }
 
 @c fn qjs_htmldetailselement_set_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "details")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLDetailsElement", "set open")) return jsException();
     return htmlReflectSetBool(ctx, this_val, "open", unsafe { argv[0] });
 }
 
 @c fn qjs_htmldetailselement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "details")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 
 @c fn qjs_htmldetailselement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "details")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLDetailsElement", "set name")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
 }

@@ -70,6 +70,29 @@ fn isElementReflectReceiver(ctx: *JSContext, this_val: JSValue): bool {
     return nt == 1;
 }
 
+pub fn htmlReflectRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
+    if (!isElementReflectReceiver(ctx, this_val)) return false;
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
+}
+
 pub fn htmlReflectGetStr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
     if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const res = callElGetAttr(ctx, this_val, attr);

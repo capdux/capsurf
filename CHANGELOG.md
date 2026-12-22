@@ -2270,3 +2270,9 @@
 - `src/js/impl/web_apis_misc_impl.cp`: expose `window.close()`.
 - `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_forms_aux_impl.cp`: add case-insensitive `localName` brand checks for `HTMLSourceElement`, `HTMLTrackElement`, `HTMLProgressElement`, `HTMLMeterElement`, `HTMLLegendElement`, and `HTMLLabelElement`.
 - Result: `html/dom/idlharness.https.html` `4,487 -> 4,530/5,823` (`+43`), `html/dom/idlharness.any.html` `1,844 -> 1,886/2,831` (`+42`); **`+857` cumulative** across P2438–P2448.
+
+## P2449 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add readonly `window.closed` getter with `wmCheckGlobalThis`.
+- `src/js/impl/html_element_impl.cp`: add `JS_PROP_ENUMERABLE` to `heDefineGetterSetterFlags` and `ElementInternals` ARIA attributes.
+- `src/js/impl/html_reflect_impl.cp`, `src/js/gen/html_reflect_idl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: add case-insensitive `localName` brand checks for `HTMLDetailsElement`, `HTMLSlotElement`, and `HTMLVideoElement`.
+- Result: `html/dom/idlharness.https.html` `4,530 -> 4,555/5,823` (`+25`), `html/dom/idlharness.any.html` `1,886 -> 1,909/2,831` (`+23`); **`+905` cumulative** across P2438–P2449.

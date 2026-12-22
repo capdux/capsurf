@@ -1143,12 +1143,29 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, win_st);
     JS_FreeAtom(ctx, st_atom);
 
+    const cl_atom = unsafe { JS_NewAtom(ctx, "closed") };
+    const cl_get = unsafe { JS_NewCFunction2(ctx, qjs_window_get_closed, "get closed", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, cl_atom, cl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    const win_cl = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (!jsIsUndefined(win_cl) && !jsIsNull(win_cl) && win_cl.tag == JS_TAG_OBJECT && !wmSameObj(win_cl, global_obj)) {
+        const cl_get_w = unsafe { JS_NewCFunction2(ctx, qjs_window_get_closed, "get closed", 0, JS_CFUNC_generic, 0) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, win_cl, cl_atom, cl_get_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    }
+    JS_FreeValue(ctx, win_cl);
+    JS_FreeAtom(ctx, cl_atom);
+
     // 11. CDP Runtime.addBinding & Runtime.bindingCalled queue
     const bq = JS_NewArray(ctx);
     * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_binding_queue", bq) };
     webidlDefineMethod(ctx, global_obj, "__capsurf_call_binding", qjs_call_binding, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_drain_bindings", qjs_drain_bindings, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_window_misc_tail", qjs_install_window_misc_tail, 0);
+}
+
+@c fn qjs_window_get_closed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
 }
 
 @c fn qjs_window_get_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

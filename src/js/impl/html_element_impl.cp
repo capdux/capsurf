@@ -2492,7 +2492,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
         const atom = unsafe { JS_NewAtom(ctx, @ptrCast(prop_name.ptr)) };
         const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_getter, @ptrCast(prop_name.ptr), 0, @as(i32, @intCast(ai)), 0, @ptrCast(&dummy_fdata[0])) };
         const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_setter, @ptrCast(prop_name.ptr), 1, @as(i32, @intCast(ai)), 0, @ptrCast(&dummy_fdata[0])) };
-        * = unsafe { JS_DefinePropertyGetSet(ctx, ei_proto, atom, getter, setter, JS_PROP_CONFIGURABLE) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, ei_proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
         JS_FreeAtom(ctx, atom);
     }
 
@@ -2714,7 +2714,7 @@ fn heDefineGetterSetterFlags(
     if (s := setter) {
         s_fn = unsafe { JS_NewCFunction2(ctx, s, name, 1, JS_CFUNC_generic, 0) };
     }
-    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, flags);
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, flags | JS_PROP_ENUMERABLE);
 }
 
 fn heDefineMethodIfMissing(
