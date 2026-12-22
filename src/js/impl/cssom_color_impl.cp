@@ -1674,11 +1674,6 @@ fn parseAnyColorWithCC(alloc: std.mem.Allocator, cStr: []const u8, currentColorS
                     const c2 = parseNumOrNone(alloc, toks[2]);
                     const ca = if (slash.len == 2) parseNumOrNone(alloc, slash[1]) else @as(f64?, 1.0);
                     if (isNanOpt(c0) || isNanOpt(c1) || isNanOpt(c2) || isNanOpt(ca)) return null;
-                    if (std.mem.eql(u8, fb.fn_name, "lch") || std.mem.eql(u8, fb.fn_name, "oklch")) {
-                        if (v1 := c1) {
-                            if (v1 < 1e-6) return ParsedColor{ space: fb.fn_name, ch: [c0, c1, null, ca] };
-                        }
-                    }
                     return ParsedColor{ space: fb.fn_name, ch: [c0, c1, c2, ca] };
                 }
             }
@@ -2884,7 +2879,7 @@ fn normalizeSingleColorWithCC(alloc: std.mem.Allocator, val: []const u8, current
                     }
                     const pv1 = p1.?;
                     const pv2 = p2.?;
-                    if (pv1 >= 0.0 && pv2 >= 0.0 && pv1 + pv2 > 0.0) {
+                    if (pv1 >= 0.0 && pv2 >= 0.0) {
                         if (mixed := mixColorsWithCC(alloc, sp, hueMethod, m1.col, pv1, m2.col, pv2, currentColorStr, depth + 1)) {
                             return mixed;
                         }
@@ -3017,7 +3012,7 @@ fn substituteRelCalc(alloc: std.mem.Allocator, inner: []const u8, vars: []const 
 fn evalRelExpr(alloc: std.mem.Allocator, expr: []const u8, vars: []const RelVar, pctScale: f64, isAngle: bool): f64? {
     const e = toLowerAlloc(alloc, trimCss(expr));
     if (std.mem.eql(u8, e, "none")) return null;
-    if (rv := lookupRelVar(vars, e)) return rv.val;
+    if (rv := lookupRelVar(vars, e)) return rv.val ?? 0.0;
     if (endsWithIgnoreCase(e, "%")) {
         const n = jsParseFloat(e);
         return if (std.math.isNan(n)) 0.0 else (n / 100.0) * pctScale;
@@ -3359,6 +3354,13 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
                 lchL_opt = parsedOrigin.ch[0];
                 oC_opt = parsedOrigin.ch[1];
                 oH_opt = parsedOrigin.ch[2];
+                if (oH_opt == null) {
+                    if (fb_orig := parseColorFuncBody(originStr)) {
+                        const sl_orig = splitTopSlash(alloc, fb_orig.body);
+                        const tk_orig = splitCssTokens(alloc, sl_orig[0]);
+                        if (tk_orig.len == 3) oH_opt = parseNumOrNone(alloc, tk_orig[2]);
+                    }
+                }
             } else {
                 const oC = std.math.hypot(oaLab, obLab);
                 const oH = if (oC < 1.5e-5) 0.0 else @mod(@mod(std.math.atan2(obLab, oaLab) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);
@@ -3416,6 +3418,13 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
                 okL_opt = parsedOrigin.ch[0];
                 oC_opt = parsedOrigin.ch[1];
                 oH_opt = parsedOrigin.ch[2];
+                if (oH_opt == null) {
+                    if (fb_orig := parseColorFuncBody(originStr)) {
+                        const sl_orig = splitTopSlash(alloc, fb_orig.body);
+                        const tk_orig = splitCssTokens(alloc, sl_orig[0]);
+                        if (tk_orig.len == 3) oH_opt = parseNumOrNone(alloc, tk_orig[2]);
+                    }
+                }
             } else {
                 const oC = std.math.hypot(oaOk, obOk);
                 const oH = if (oC < 1e-6) 0.0 else @mod(@mod(std.math.atan2(obOk, oaOk) * 180.0 / std.math.pi + 360.0, 360.0), 360.0);

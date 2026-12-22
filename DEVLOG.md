@@ -1848,3 +1848,6 @@
 
 ### P2648 (2026-12-23)
 - Implemented `delPreserveInlineStyleOnMerge` and comment/whitespace skipping + boundary space stripping for `forwarddelete` cross-block merging (`editing_modelcontext_impl.cp`): **`forwarddelete.html?3001-4000` `897 -> 999/1,000` (`+102`, triaged `UPSTREAM_BUG` on shard-boundary `#2986`)**, **`forwarddelete.html?2001-3000` `868 -> 966/1,000` (`+98`)**. `test/stats.db`: **`PASS=11,606 (98.35%) | FAIL=133 | UPSTREAM_BUG=62`**.
+
+### P2651 (2026-12-23)
+- Fixed `color-mix()` `0%+0%`, preserved explicit `lch`/`oklch` hue (`cssom_color_impl.cp`), and skipped `color-mix(` in `rewriteLegacyNoneColors` (`css_style_decl_impl.cp`): **`color-computed-color-mix-function.html` `799 -> 943/956` (`+144`, 13 left)**, **`color-computed-relative-color.html` `1,107 -> 1,135/1,169` (`+28`)**, **`delete.html?4001-5000` `875 -> 981/1,000` (`+106`)**, **`forwarddelete.html?5001-6000` `851 -> 972/1,000` (`+121`)**, **`forwarddelete.html?6001-7000` `785 -> 959/1,000` (`+174`)**.

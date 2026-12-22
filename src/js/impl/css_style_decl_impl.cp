@@ -1089,6 +1089,9 @@ fn convertSingleLegacyNoneColor(alloc: std.mem.Allocator, fn_name: []const u8, i
 fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 {
     if (!containsIgnoreCase(v, "none")) return v;
     const trimmed = std.mem.trim(u8, v, " \t\n\r\x0c");
+    if (containsIgnoreCase(trimmed, "color-mix(")) {
+        return v;
+    }
     const is_top_hsl_hwb = (trimmed.len >= 4 && (std.ascii.eqlIgnoreCase(trimmed[0..4], "hsl(") || std.ascii.eqlIgnoreCase(trimmed[0..4], "hwb("))) ||
         (trimmed.len >= 5 && std.ascii.eqlIgnoreCase(trimmed[0..5], "hsla("));
     if (is_top_hsl_hwb && !containsIgnoreCase(trimmed, "color-mix(") && !containsIgnoreCase(trimmed, "from ")) {
