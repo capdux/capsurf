@@ -829,37 +829,37 @@ fn initEventStateForObj(
 @c fn qjs_event_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return newJsStr(ctx, s.event_type);
-    return newJsStr(ctx, "");
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_bubbles(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(s.bubbles);
-    return jsFalse();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_cancelable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(s.cancelable);
-    return jsFalse();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_composed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(s.composed);
-    return jsFalse();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_timestamp(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsFloat(s.time_stamp);
-    return jsInt(0);
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return JS_DupValue(ctx, s.target);
-    return jsNull();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_set_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -874,7 +874,7 @@ fn initEventStateForObj(
 @c fn qjs_event_get_current_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return JS_DupValue(ctx, s.current_target);
-    return jsNull();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_set_current_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -889,7 +889,7 @@ fn initEventStateForObj(
 @c fn qjs_event_get_event_phase(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsInt(s.event_phase);
-    return jsInt(0);
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_set_event_phase(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -904,7 +904,7 @@ fn initEventStateForObj(
 @c fn qjs_event_get_default_prevented(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (s := getEventState(ctx, this_val)) return jsBool(s.canceled);
-    return jsFalse();
+    return webidlThrowTypeError(ctx, "Illegal invocation");
 }
 
 @c fn qjs_event_get_return_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5005,10 +5005,10 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, event_proto, "cancelable", qjs_event_get_cancelable, null);
     webidlDefineGetterSetter(ctx, event_proto, "composed", qjs_event_get_composed, null);
     webidlDefineGetterSetter(ctx, event_proto, "timeStamp", qjs_event_get_timestamp, null);
-    webidlDefineGetterSetter(ctx, event_proto, "target", qjs_event_get_target, qjs_event_set_target);
+    webidlDefineGetterSetter(ctx, event_proto, "target", qjs_event_get_target, null);
     webidlDefineGetterSetter(ctx, event_proto, "srcElement", qjs_event_get_target, null);
-    webidlDefineGetterSetter(ctx, event_proto, "currentTarget", qjs_event_get_current_target, qjs_event_set_current_target);
-    webidlDefineGetterSetter(ctx, event_proto, "eventPhase", qjs_event_get_event_phase, qjs_event_set_event_phase);
+    webidlDefineGetterSetter(ctx, event_proto, "currentTarget", qjs_event_get_current_target, null);
+    webidlDefineGetterSetter(ctx, event_proto, "eventPhase", qjs_event_get_event_phase, null);
     webidlDefineGetterSetter(ctx, event_proto, "defaultPrevented", qjs_event_get_default_prevented, null);
     webidlDefineGetterSetter(ctx, event_proto, "returnValue", qjs_event_get_return_value, qjs_event_set_return_value);
     webidlDefineGetterSetter(ctx, event_proto, "cancelBubble", qjs_event_get_cancel_bubble, qjs_event_set_cancel_bubble);

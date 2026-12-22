@@ -7657,7 +7657,7 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, el_proto, "id", js_element_get_id, js_element_set_id);
     defineGetterSetter(raw_ctx, el_proto, "className", js_element_get_class_name, js_element_set_class_name);
     defineGetterSetter(raw_ctx, el_proto, "tagName", js_element_get_tag_name, null);
-    defineGetterSetter(raw_ctx, el_proto, "nodeType", js_element_get_node_type, js_node_set_node_type);
+    defineGetterSetter(raw_ctx, el_proto, "nodeType", js_element_get_node_type, null);
     defineGetterSetter(raw_ctx, el_proto, "nodeValue", js_element_get_node_value, js_element_set_node_value);
     defineGetterSetter(raw_ctx, el_proto, "textContent", js_element_get_text_content, js_element_set_text_content);
     defineGetterSetter(raw_ctx, el_proto, "innerHTML", js_element_get_inner_html, js_element_set_inner_html);

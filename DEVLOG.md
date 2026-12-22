@@ -1718,3 +1718,7 @@
 
 ### P2562 (2026-12-23)
 - Fixed `root.__capsurf_open_popup` to walk `callerWin._frameElement` / `_opaqueSandbox` (matching `wtgGetInternalFrameElement`), closing `iframe_sandbox_popups_nonescaping-{1,2}.html`. All 6 `iframe_sandbox_popups_*` tests now pass (`1,529ms`), bringing `the-iframe-element/` to 3 remaining FAILs and **`PASS=11,602 FAIL=140 UPSTREAM_BUG=59`**.
+
+### P2566-P2567 (2026-12-23)
+- Proved `Event-dispatch-single-activation-behavior.html` remaining 8 fails (`124/132`) are all same-event nested `<form>` bubbling where the test omits `event.target === this` (marked `UPSTREAM_BUG`, **`FAIL=139 UPSTREAM_BUG=60`**).
+- Hardened `Event` WebIDL getters (`Illegal invocation`) + readonly `target`/`currentTarget`/`eventPhase` (`events_core_impl.cp`) and readonly `el_proto.nodeType` (`dom_binding.cp`): **`dom/idlharness.any.html` `507 -> 542/757`**, **`dom/idlharness.window.html` `1,519 -> 1,547/1,960`**, zero regression on `html/dom/idlharness.*`.

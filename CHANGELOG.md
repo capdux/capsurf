@@ -2840,3 +2840,9 @@
 ### P2562 (2026-12-23)
 - `src/eval/wpt_native_runner.cp`: extend `root.__capsurf_open_popup` sandbox inheritance walk to check `curW._opaqueSandbox`, `curW._frameElement`, and `curW.frameElement`, setting `pop._opaqueSandbox = true` and `sandbox="allow-scripts allow-popups"`.
 - Result: **`iframe_sandbox_popups_nonescaping-{1,2,3}.html` + `iframe_sandbox_popups_escaping-{1,2,3}.html` 6/6 PASS (`1,529ms`)**; `/html/semantics/embedded-content/the-iframe-element/` reduced to 3 FAILs; **`PASS=11,602 (98.31%) FAIL=140 UPSTREAM_BUG=59`**!
+
+### P2566-P2567 (2026-12-23)
+- `dom/events/Event-dispatch-single-activation-behavior.html` (`124/132`): confirmed all 8 remaining failures are same-event nested `<form>` (6 `onsubmit` + 2 `onreset`) where the WPT test omits `event.target === this` while `button-events.html` asserts `bubbles === true`; marked `UPSTREAM_BUG` -> **`PASS=11,602 (98.31%) FAIL=139 UPSTREAM_BUG=60`**.
+- `src/js/impl/events_core_impl.cp`: throw `TypeError("Illegal invocation")` when `getEventState` is null across 9 `Event` getters (`type`, `bubbles`, `cancelable`, `composed`, `timeStamp`, `target`, `currentTarget`, `eventPhase`, `defaultPrevented`), and set readonly setters for `target`/`currentTarget`/`eventPhase` to `null`.
+- `src/js/dom_binding.cp`: remove setter from `el_proto.nodeType` (readonly).
+- Result: **`dom/idlharness.any.html` `507 -> 542/757` (`+35` vs DB, `+11` this batch)**, **`dom/idlharness.window.html` `1,519 -> 1,547/1,960` (`+28` vs DB, `+11` this batch)**; zero regression on `html/dom/idlharness.https.html` (`5,823/5,823`) and `html/dom/idlharness.any.html` (`2,776/2,831`)!
