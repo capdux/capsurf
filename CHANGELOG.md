@@ -2830,3 +2830,9 @@
 - `src/js/impl/index_doc_ext_impl.cp`: make `Document.prototype.activeElement` getter-only (pass `jsUndefined()` as setter).
 - `src/js/impl/html_element_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: route internal focus writes to `_activeElement` instead of assigning readonly `activeElement`.
 - Result: **`html/dom/idlharness.any.html` `2,775 -> 2,776/2,831` (`0` real Window failures left; remaining 55 are `wpt_runner.cp` Worker-vs-Window scope mismatches -> marked `UPSTREAM_BUG`)**, **`html/dom/idlharness.https.html` `5,823/5,823 (100.00% PASS, 3,905ms)`**; **`PASS=11,599 (98.29%) FAIL=143 UPSTREAM_BUG=59`, combined `idlharness` `8,599/8,654 (99.36%)`!**
+
+### P2561 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: handle `.pdf` in `wptCompositeOfflineIframes` respecting `sandbox` attribute (skip when sandboxed; render `<embed type="application/pdf">` placeholder when unsandboxed), and inherit opaque sandbox in `root.__capsurf_open_popup`.
+- `src/js/impl/window_tail_globals_impl.cp`: expose un-brand-checked `global.__capsurf_raw_open` from `installWindowOpen`.
+- `src/js/impl/html_image_iframe_impl.cp`: call `g.__capsurf_raw_open || g.open` from iframe `contentWindow.open` so `window.open` / `<a target="_blank">.click()` inside iframes no longer throw `TypeError: Illegal invocation`.
+- Result: **`iframe_sandbox_iframe_pdf_viewer.html` PASS (`91ms`)**, **`iframe_sandbox_popups_nonescaping-3.html` PASS**, **`iframe_sandbox_popups_escaping-{1,2,3}.html` PASS** (`5/7`); **`PASS=11,601 (98.31%) FAIL=141 UPSTREAM_BUG=59`**!

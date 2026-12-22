@@ -3430,6 +3430,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var pop = document.createElement('iframe');\n" ++
     "          pop._isTopLevelPopup = true;\n" ++
     "          pop._openerWin = isNoopener ? null : (callerWin || root);\n" ++
+    "          var inheritSb = false;\n" ++
+    "          var curD = callerDoc;\n" ++
+    "          while (curD) {\n" ++
+    "            var feP = curD._frameElement || curD.frameElement;\n" ++
+    "            if (feP && typeof feP.hasAttribute === 'function' && feP.hasAttribute('sandbox')) {\n" ++
+    "              var sbP = String(feP.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
+    "              var toksP = sbP ? sbP.split(/\\s+/) : [];\n" ++
+    "              if (toksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
+    "            }\n" ++
+    "            if (curD._cspSandbox) {\n" ++
+    "              var csbP = String(curD._cspSandbox).trim().toLowerCase();\n" ++
+    "              var ctoksP = csbP ? csbP.split(/\\s+/) : [];\n" ++
+    "              if (ctoksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
+    "            }\n" ++
+    "            if (!feP) break;\n" ++
+    "            curD = feP.ownerDocument || null;\n" ++
+    "          }\n" ++
+    "          if (inheritSb && typeof pop.setAttribute === 'function') {\n" ++
+    "            pop.setAttribute('sandbox', 'allow-scripts allow-popups');\n" ++
+    "          }\n" ++
     "          if (pop.style) pop.style.display = 'none';\n" ++
     "          pop.src = u;\n" ++
     "          var host = document.body || document.documentElement;\n" ++
@@ -6052,15 +6072,29 @@ fn wptCompositeOfflineIframes(
         const child_rel = wptResolveRelPath(allocator, rel_path, path_part) catch continue;
         defer unsafe { allocator.free(child_rel); }
         if (child_rel.len == 0 || wptEndsWithIgnoreCase(child_rel, ".py")) continue;
-        const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
-        defer unsafe { allocator.free(full_path); }
-        const child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
-        defer unsafe { allocator.free(child_html_raw); }
-        let child_sub_opt: ([]u8)? = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
+        const is_pdf = wptEndsWithIgnoreCase(child_rel, ".pdf");
+        const is_sandboxed = doc.getAttribute(@as(NodeId, @intCast(nid)), "sandbox") != null;
+        let child_html_raw: []u8 = [];
+        let owns_child_html_raw = false;
+        defer if (owns_child_html_raw) unsafe { allocator.free(child_html_raw); }
+        let child_sub_opt: ([]u8)? = null;
         defer if (cs := child_sub_opt) unsafe { allocator.free(cs); }
-        let child_html: []const u8 = child_html_raw;
-        if (cs := child_sub_opt) {
-            child_html = cs;
+        let child_html: []const u8 = "";
+        if (is_pdf) {
+            if (is_sandboxed) {
+                continue;
+            }
+            child_html = "<!doctype html><html><head></head><body style=\"margin:0;background:#525659;\"><embed type=\"application/pdf\" style=\"width:100%;height:100%;display:block;\"></embed></body></html>";
+        } else {
+            const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
+            defer unsafe { allocator.free(full_path); }
+            child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
+            owns_child_html_raw = true;
+            child_sub_opt = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
+            child_html = child_html_raw;
+            if (cs := child_sub_opt) {
+                child_html = cs;
+            }
         }
 
         const child_rgba = wptRenderHtmlToRgbaDepth(

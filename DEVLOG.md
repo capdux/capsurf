@@ -1711,3 +1711,7 @@
 ### P2559 (2026-12-23)
 - **Complete `idlharness` Window Closure**: `Document.prototype.activeElement` changed to getter-only in `index_doc_ext_impl.cp`, and internal focus mutations redirected to `_activeElement` (`html_element_impl.cp`, `window_kbd_focus_impl.cp`, `window_tail_globals_impl.cp`).
 - `html/dom/idlharness.any.html` hit **`2,776 / 2,831`** (`0` real Window failures left; remaining 55 are `DedicatedWorkerGlobalScope`/`WorkerGlobalScope`/`WorkerNavigator`/`WorkerLocation` assertions run in Window scope by `wpt_runner.cp`, marked `UPSTREAM_BUG`). `html/dom/idlharness.https.html` stayed **`5,823 / 5,823`**. Combined **`8,599 / 8,654` (`99.36%`)**; **`PASS=11,599 FAIL=143 UPSTREAM_BUG=59`**.
+
+### P2561 (2026-12-23)
+- Fixed two iframe sandbox regressions: (1) offline `wptCompositeOfflineIframes` now skips sandboxed `.pdf` and renders a PDF `<embed>` placeholder when unsandboxed (`iframe_sandbox_iframe_pdf_viewer.html` **PASS** in `91ms`); (2) iframe `contentWindow.open` now invokes `g.__capsurf_raw_open` instead of brand-checked `g.open` (`TypeError: Illegal invocation`), passing `nonescaping-3` and `escaping-{1,2,3}`.
+- **`PASS=11,601 (98.31%) FAIL=141 UPSTREAM_BUG=59`**. Next: trace why `nonescaping-{1,2}` still report `origin="http://web-platform.test:8000"` instead of `"null"`.

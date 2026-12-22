@@ -4135,6 +4135,7 @@ fn installWindowOpen(ctx: *JSContext, global: JSValue) {
     const open_fn = JS_NewCFunction2(ctx, wtgWindowOpen, "open", 0, JS_CFUNC_generic, 0);
     wtgMarkNative(ctx, global, open_fn, "open");
     wtgSetGlobalAll(ctx, global, "open", open_fn);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_raw_open", JS_DupValue(ctx, open_fn), JS_PROP_CONFIGURABLE); }
     JS_FreeValue(ctx, open_fn);
 
     const existing_nav = unsafe { JS_GetPropertyStr(ctx, global, "navigation") };

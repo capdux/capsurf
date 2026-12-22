@@ -4946,7 +4946,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\      } catch (e) {}
             \\      if (sawSb && !allowPopups) return null;
-            \\      var pOpen = g.open;
+            \\      var pOpen = g.__capsurf_raw_open || g.open;
             \\      if (typeof pOpen !== "function") return null;
             \\      var pop = pOpen.call(contentWindow, url, target, features);
             \\      if (pop && sawSb && escapeSandbox) {
