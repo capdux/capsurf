@@ -1594,8 +1594,11 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
 @c fn qjs_cer_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'get' on 'CustomElementRegistry': 1 argument required.");
+    }
     const state = getCeRealmState(ctx) orelse return jsUndefined();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const arg0 = unsafe { argv[0] };
     const s = jsToStringValue(ctx, arg0);
     if (jsIsException(s)) return s;
     defer JS_FreeValue(ctx, s);
@@ -1608,7 +1611,10 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
 @c fn qjs_cer_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
     if (ptr == null) return jsException();
-    const ctor = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'getName' on 'CustomElementRegistry': 1 argument required.");
+    }
+    const ctor = unsafe { argv[0] };
     if (!JS_IsFunction(ctx, ctor)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'CustomElementConstructor'.");
     }
@@ -1619,50 +1625,45 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     return unsafe { JS_GetPropertyStr(ctx, def, "name") };
 }
 
+fn cerRejectPendingException(ctx: *JSContext): JSValue {
+    const exc = JS_GetException(ctx);
+    let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolving[0]) });
+    const r = jsCall1(ctx, resolving[1], jsUndefined(), exc);
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, exc);
+    JS_FreeValue(ctx, resolving[0]);
+    JS_FreeValue(ctx, resolving[1]);
+    return promise;
+}
+
 @c fn qjs_cer_when_defined(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) return cerRejectPendingException(ctx);
+    if (argc < 1) {
+        * = webidlThrowTypeError(ctx, "Failed to execute 'whenDefined' on 'CustomElementRegistry': 1 argument required.");
+        return cerRejectPendingException(ctx);
+    }
     const state = getCeRealmState(ctx) orelse return jsUndefined();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const arg0 = unsafe { argv[0] };
 
     let name_len: usize = 0;
     const name_ptr = JS_ToCStringLen2(ctx, &name_len, arg0, 0);
-    if (name_ptr == null) return jsException();
+    if (name_ptr == null) return cerRejectPendingException(ctx);
     defer JS_FreeCString(ctx, name_ptr);
     const tag_name = unsafe { name_ptr.?[0..name_len] };
     const tag_name_js = jsNewString(ctx, tag_name);
     defer JS_FreeValue(ctx, tag_name_js);
 
     if (!isValidCustomElementNameSlice(tag_name)) {
-        let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
-        const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolving[0]) });
         let buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(
             buf[0..],
             "Failed to execute 'whenDefined' on 'CustomElementRegistry': '{s}' is not a valid custom element name.",
             .{tag_name},
         ) catch "Invalid custom element name.";
-        const err_val = webidlThrowDOMException(ctx, msg, "SyntaxError");
-        * = err_val;
-        const g = JS_GetGlobalObject(ctx);
-        const dom_exc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
-        let exc_obj = jsUndefined();
-        if (JS_IsFunction(ctx, dom_exc_ctor)) {
-            const msg_js = jsNewString(ctx, msg);
-            const syn_js = jsNewString(ctx, "SyntaxError");
-            let cargs: [2]JSValue = [msg_js, syn_js];
-            exc_obj = JS_CallConstructor(ctx, dom_exc_ctor, 2, unsafe { @ptrCast(&cargs[0]) });
-            JS_FreeValue(ctx, msg_js);
-            JS_FreeValue(ctx, syn_js);
-        }
-        JS_FreeValue(ctx, dom_exc_ctor);
-        JS_FreeValue(ctx, g);
-        const r = jsCall1(ctx, resolving[1], jsUndefined(), exc_obj);
-        JS_FreeValue(ctx, r);
-        JS_FreeValue(ctx, exc_obj);
-        JS_FreeValue(ctx, resolving[0]);
-        JS_FreeValue(ctx, resolving[1]);
-        return promise;
+        * = webidlThrowDOMException(ctx, msg, "SyntaxError");
+        return cerRejectPendingException(ctx);
     }
 
     if (jsCollHas(ctx, state.registry_map, tag_name_js)) {
@@ -1801,10 +1802,28 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
 @c fn qjs_cer_upgrade(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
     if (ptr == null) return jsException();
-    const root = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    if (!isObjectOrFunction(root)) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'upgrade' on 'CustomElementRegistry': 1 argument required.");
+    }
+    const root = unsafe { argv[0] };
+    if (!isObjectOrFunction(root) || getPropIntOrNeg1(ctx, root, "nodeType") < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'upgrade' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
+    }
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     upgradeVisitSubtree(ctx, state, root);
+    return jsUndefined();
+}
+
+@c fn qjs_cer_initialize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
+    if (ptr == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': 1 argument required.");
+    }
+    const root = unsafe { argv[0] };
+    if (!isObjectOrFunction(root) || getPropIntOrNeg1(ctx, root, "nodeType") < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
+    }
     return jsUndefined();
 }
 
@@ -2561,6 +2580,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineMethod(ctx, cer_proto, "getName", qjs_cer_get_name, 1);
     webidlDefineMethod(ctx, cer_proto, "whenDefined", qjs_cer_when_defined, 1);
     webidlDefineMethod(ctx, cer_proto, "upgrade", qjs_cer_upgrade, 1);
+    webidlDefineMethod(ctx, cer_proto, "initialize", qjs_cer_initialize, 1);
 
     JS_SetClassProto(ctx, g_custom_element_registry_class_id, JS_DupValue(ctx, cer_proto));
     const cer_ctor = unsafe { JS_NewCFunction2(ctx, qjs_custom_element_registry_ctor, "CustomElementRegistry", 0, JS_CFUNC_constructor, 0) };

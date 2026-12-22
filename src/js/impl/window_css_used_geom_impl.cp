@@ -2906,7 +2906,10 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
             const self_lh = ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
             const ignore_strut = ugIsQuirksOrLimitedQuirks(uctx, element);
             const ws_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "white-space")));
-            const ws_pre = std.mem.eql(u8, ws_low, "pre") || std.mem.eql(u8, ws_low, "pre-wrap") || std.mem.eql(u8, ws_low, "break-spaces");
+            const ws_pre = if (ws_low.len > 0)
+                (std.mem.eql(u8, ws_low, "pre") || std.mem.eql(u8, ws_low, "pre-wrap") || std.mem.eql(u8, ws_low, "break-spaces"))
+            else
+                std.mem.eql(u8, tag, "pre");
 
             let line_h: f64 = 0.0;
             let line_has_inline = false;

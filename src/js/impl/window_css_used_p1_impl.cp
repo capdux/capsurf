@@ -5063,7 +5063,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             } else {
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
             }
-        } else if ((h_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || h_raw.len > 0) {
+        } else if ((h_raw.len == 0 && (std.mem.eql(u8, disp, "block") || std.mem.eql(u8, disp, "table-cell") || is_replaced_img)) || h_raw.len > 0) {
             wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
         }
 

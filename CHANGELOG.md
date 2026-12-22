@@ -2654,3 +2654,10 @@
 - `src/js/impl/web_apis_misc_impl.cp` & `src/js/impl/html_classes_batch3_impl.cp`: add `createMediaError` and populate `st._error` on failed media load.
 - `src/js/impl/index_doc_ext_impl.cp`: preserve `publicId`/`systemId` in `deUpdateCompatModeFromWrite` and populate `doc._reopenDoctype`.
 - Result: **`html/dom/idlharness.https.html` `5,267 -> 5,350/5,822` (`+83`)**, **`html/dom/idlharness.any.html` `2,376 -> 2,459/2,831` (`+83`)**, **`quirks/blocks-ignore-line-height.html` `4/4 PASS` (`2,153ms`)**, **`quirks/line-height-calculation.html` `10/23 -> 19/23`**; **`PASS=11,594 FAIL=149 UPSTREAM_BUG=58`, 75 consecutive positive batches (`+2,250` cumulative)!**
+
+### P2527 (2026-12-22)
+- `src/js/impl/html_element_impl.cp`: reject Promise in `CustomElementRegistry.whenDefined`, add `initialize(root)`, and add `argc`/`Node` checks on `get`/`getName`/`upgrade`.
+- `src/js/impl/html_classes_batch3_impl.cp`: immediately fail `data:,` media loads with `MediaError(4)`.
+- `src/js/impl/window_css_used_p1_impl.cp`: include `table-cell` in `_lazyHeight`.
+- `src/js/impl/window_css_used_geom_impl.cp`: default `<pre>` `white-space` to `pre` when unset.
+- Result: `html/dom/idlharness.https.html` `5,350 -> 5,360/5,823` (`+10`), `html/dom/idlharness.any.html` `2,459 -> 2,461/2,831` (`+2`), **`quirks/line-height-calculation.html` `19/23 -> 21/23`**; **76 consecutive positive batches (`+2,262` cumulative).**

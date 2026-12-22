@@ -1602,3 +1602,7 @@
   1. Broke **`FAIL < 150`** by closing **`quirks/blocks-ignore-line-height.html`** (`4/4 PASS`, `PASS=11,594 FAIL=149`).
   2. **`+166` idlharness subtests in 1 batch** (`OffscreenCanvasRenderingContext2D` mixin refactor): crossed **`5,300`** (`5,350/5,822`) and **`2,400`** (`2,459/2,831`) — **75 consecutive positive batches, `+2,250` cumulative!**
   3. `deUpdateCompatModeFromWrite` populating `doc._reopenDoctype` jumped `quirks/line-height-calculation.html` `10/23 -> 19/23`.
+
+### P2527 (2026-12-22)
+- Cleared `MediaError` and `CustomElementRegistry` (`5,360/5,823` & `2,461/2,831`, **76 consecutive positive batches, `+2,262` cumulative**).
+- `quirks/line-height-calculation.html` reached `21/23` (2 subtests left).

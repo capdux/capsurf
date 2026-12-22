@@ -2378,6 +2378,17 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     JS_FreeValue(ctx, cur_v);
     if (cur_seq != magic) return jsUndefined();
 
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(ctx, &rlen, resolved_js, 0);
+    if (rptr != null) {
+        const is_invalid_data = std.mem.eql(u8, unsafe { rptr.?[0..rlen] }, "data:,");
+        JS_FreeCString(ctx, rptr);
+        if (is_invalid_data) {
+            finishMediaLoadJS(ctx, el, st, magic, false);
+            return jsUndefined();
+        }
+    }
+
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     let fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch") };
