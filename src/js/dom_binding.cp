@@ -4971,6 +4971,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 }
 
 @c fn js_document_caret_position_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return jsNull();
     let px_f64: f64 = 0.0;
     let py_f64: f64 = 0.0;
@@ -5033,7 +5034,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 }
 
 @c fn js_document_element_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return jsNull();
     const opaque_ptr = JS_GetContextOpaque(ctx);
     if (opaque_ptr == null) return jsNull();
@@ -6150,6 +6151,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 }
 
 @c fn js_document_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
@@ -6164,6 +6166,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 }
 
 @c fn js_document_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return JS_NewArray(ctx);
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return JS_NewArray(ctx);
@@ -6273,6 +6276,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 }
 
 @c fn js_document_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
@@ -6311,6 +6315,7 @@ fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValu
 }
 
 @c fn js_document_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
@@ -6331,6 +6336,7 @@ fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValu
 @c fn js_document_create_document_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6340,17 +6346,25 @@ fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValu
     return frag;
 }
 
+fn requireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (JS_GetOpaque(this_val, g_document_class_id) != null) return true;
+    if (!jsIsObject(this_val)) return false;
+    const is_js_doc = JS_GetPropertyStr(ctx, this_val, "_isJsDocument");
+    defer JS_FreeValue(ctx, is_js_doc);
+    return jsToBool(ctx, is_js_doc);
+}
+
 @c fn js_document_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNull();
 }
 
 @c fn js_document_get_body(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6420,6 +6434,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 @c fn js_document_get_title(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNewString(ctx, "");
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6462,6 +6477,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 }
 
 @c fn js_document_set_title(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsUndefined();
@@ -6488,6 +6504,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 @c fn js_document_get_compat_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNewString(ctx, "CSS1Compat");
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6500,6 +6517,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 @c fn js_document_get_document_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6515,6 +6533,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 }
 
 @c fn js_document_get_elements_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const arr = JS_NewArray(ctx);
     if (argc < 1) return arr;
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -6535,6 +6554,7 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 @c fn js_document_get_head(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6751,26 +6771,25 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
 }
 
 @c fn js_document_get_implementation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const impl_obj = JS_NewObject(ctx);
     defineMethod(ctx, impl_obj, "createHTMLDocument", js_implementation_create_html_document, 1);
     return impl_obj;
 }
 
 @c fn js_document_get_node_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(9); // Node.DOCUMENT_NODE
 }
 
 @c fn js_document_get_node_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
+    if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, "#document");
 }
 

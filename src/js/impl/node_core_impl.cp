@@ -5196,13 +5196,51 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
 // Document.prototype textContent / createTextNode / createComment / createDocumentFragment / importNode
 // ============================================================================
 
+fn ncRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    const has_own_fn = JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty");
+    defer JS_FreeValue(ctx, has_own_fn);
+    if (JS_IsFunction(ctx, has_own_fn)) {
+        const key_val = jsNewString(ctx, "constructor");
+        let args: [1]JSValue = [key_val];
+        const has_own = unsafe { JS_Call(ctx, has_own_fn, this_val, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, key_val);
+        const is_proto = jsToBool(ctx, has_own);
+        JS_FreeValue(ctx, has_own);
+        if (is_proto) return false;
+    }
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt_v);
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) return false;
+    let nt_i: i32 = 0;
+    if (JS_ToInt32(ctx, &nt_i, nt_v) != 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    return nt_i == 9;
+}
+
 @c fn qjs_nc_doc_text_content_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNull();
 }
 
 @c fn qjs_nc_doc_text_content_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsUndefined();
 }
 
@@ -5219,6 +5257,7 @@ fn ncAttachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSVa
 }
 
 @c fn qjs_nc_doc_create_text_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -5236,6 +5275,7 @@ fn ncAttachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSVa
 }
 
 @c fn qjs_nc_doc_create_comment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -5254,6 +5294,7 @@ fn ncAttachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSVa
 
 @c fn qjs_nc_doc_create_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const ctor = JS_GetPropertyStr(ctx, g, "DocumentFragment");
@@ -5304,6 +5345,7 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
 
 @c fn qjs_nc_doc_import_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_import = unsafe { func_data[0] };
     if (argc < 1 || unsafe { argv[0].tag != JS_TAG_OBJECT } || jsIsNull(unsafe { argv[0] })) {
         return webidlThrowTypeError(ctx, "Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");

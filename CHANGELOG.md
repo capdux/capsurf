@@ -2910,3 +2910,9 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: brand-check `qjs_wld_doc_doctype_get` (keeping `onreadystatechange` returning `jsUndefined()` so `html/dom/idlharness` stays 100%).
 - `src/js/impl/window_tail_globals_impl.cp`: fall back to `_contentDocument` / `_contentWindow` in `wtgTdActionSequenceRun` wheel routing for cross-origin iframes (`scroll-cross-origin-iframes.html` `496ms -> 946ms`).
 - Result: **`dom/idlharness.any.html` `610 -> 612/757` (`+2`, `+105` vs DB)**, **`dom/idlharness.window.html` `1,714 -> 1,716/1,960` (`+2`, `+197` vs DB)**; zero regression on `html/dom/idlharness.https.html` (`5,823/5,823`) & `.any.html` (`2,776/2,831`) & `scrollend-event-fired-after-snap.html` (`2/2`)!
+
+### P2593 (2026-12-23)
+- `src/js/qjs_engine.cp`: format getter/setter function names as `"get <prop>"` / `"set <prop>"` in `defineGetterSetter` using zero-alloc stack buffer.
+- `src/eval/wpt_native_runner.cp`: preserve exact getter `.name` (`"get baseURI"` / `"get compatMode"`) on `docProto` wrappers.
+- `src/js/dom_binding.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/node_core_impl.cp`: add `Document` brand checks to 27 getters/setters/methods (`getElementsByTagName*`, `getElementsByClassName`, `getElementById`, `querySelector*`, `createElement`, `createTextNode`, `createComment`, `createDocumentFragment`, `importNode`, etc.) and fix `body`/`head`/`documentElement` getter names.
+- Result: **`dom/idlharness.any.html` `612 -> 622/757` (`+10`, `+115` vs DB)**, **`dom/idlharness.window.html` `1,716 -> 1,726/1,960` (`+10`, `+207` vs DB, crossed `+200`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!

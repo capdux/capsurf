@@ -293,6 +293,21 @@ pub fn defineMethod(
     * = JS_SetPropertyStr(ctx, obj, method_name, fn_val);
 }
 
+fn formatAccessorName(prop_name: [*c]const u8, prefix: []const u8, buf: []u8): [*c]const u8 {
+    if (prop_name == null) return prop_name;
+    const span = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(prop_name))) };
+    if (span.len >= prefix.len && std.mem.eql(u8, span[0..prefix.len], prefix)) {
+        return prop_name;
+    }
+    if (prefix.len + span.len + 1 <= buf.len) {
+        std.mem.copyForwards(u8, buf[0..prefix.len], prefix);
+        std.mem.copyForwards(u8, buf[prefix.len .. prefix.len + span.len], span);
+        buf[prefix.len + span.len] = 0;
+        return unsafe { @ptrCast(&buf[0]) };
+    }
+    return prop_name;
+}
+
 pub fn defineGetterSetter(
     ctx: *JSContext,
     obj: JSValue,
@@ -304,11 +319,15 @@ pub fn defineGetterSetter(
     defer JS_FreeAtom(ctx, atom);
     let getter_val = jsUndefined();
     if (g := getter_fn) {
-        getter_val = JS_NewCFunction2(ctx, g, prop_name, 0, JS_CFUNC_generic, 0);
+        let gname_buf: [160]u8 = [0; 160];
+        const gname = formatAccessorName(prop_name, "get ", gname_buf[0..]);
+        getter_val = JS_NewCFunction2(ctx, g, gname, 0, JS_CFUNC_generic, 0);
     }
     let setter_val = jsUndefined();
     if (s := setter_fn) {
-        setter_val = JS_NewCFunction2(ctx, s, prop_name, 1, JS_CFUNC_generic, 0);
+        let sname_buf: [160]u8 = [0; 160];
+        const sname = formatAccessorName(prop_name, "set ", sname_buf[0..]);
+        setter_val = JS_NewCFunction2(ctx, s, sname, 1, JS_CFUNC_generic, 0);
     }
     * = JS_DefinePropertyGetSet(ctx, obj, atom, getter_val, setter_val, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 }

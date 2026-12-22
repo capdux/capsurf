@@ -1771,3 +1771,7 @@
 - Added `requireDocBrand` across `dom_binding.cp` (`Document.prototype` getters/setters) and `qjs_wld_doc_doctype_get` (`window_lifecycle_doc_impl.cp`); restored `onreadystatechange` `jsUndefined()` after regression check caught `html/dom/idlharness.https.html` `5,823 -> 5,822`.
 - Fixed `wtgTdActionSequenceRun` (`window_tail_globals_impl.cp:18049`) cross-origin iframe wheel routing fallback to `_contentDocument` / `_contentWindow`.
 - **`dom/idlharness.any.html` `612/757` (`+105` vs DB)**, **`dom/idlharness.window.html` `1,716/1,960` (`+197` vs DB)**, `html/dom/idlharness.https.html` `5,823/5,823`.
+
+### P2593 (2026-12-23)
+- Fixed zero-alloc `"get <prop>"`/`"set <prop>"` accessor names in `defineGetterSetter` (`qjs_engine.cp`), `docProto` wrappers (`wpt_native_runner.cp`), and added 27 `Document` brand checks across `dom_binding.cp`, `index_boot_impl.cp`, and `node_core_impl.cp`.
+- **`dom/idlharness.any.html` `622/757` (`+115` vs DB)**, **`dom/idlharness.window.html` `1,726/1,960` (`+207` vs DB, crossed `+200`!)**, zero regression on `html/dom/idlharness.*`.

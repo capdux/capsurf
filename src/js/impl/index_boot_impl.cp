@@ -1814,7 +1814,30 @@ fn ibHasComplexPseudoOrNonAscii(sel: []const u8): bool {
     return if (is_all) JS_NewArray(ctx) else jsNull();
 }
 
+fn ibRequireDocOrElBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!ibIsObj(this_val)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (ibHasOwnProp(ctx, g, this_val, "constructor")) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt_v);
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) return false;
+    let nt_i: i32 = 0;
+    if (JS_ToInt32(ctx, &nt_i, nt_v) != 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    return nt_i == 1 || nt_i == 9;
+}
+
 @c fn qjs_ib_get_elements_by_tag_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibRequireDocOrElBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "getElementsByTagName: 1 argument required");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
@@ -1822,6 +1845,7 @@ fn ibHasComplexPseudoOrNonAscii(sel: []const u8): bool {
 }
 
 @c fn qjs_ib_get_elements_by_tag_name_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibRequireDocOrElBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return webidlThrowTypeError(ctx, "getElementsByTagNameNS: 2 arguments required");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
@@ -1833,6 +1857,7 @@ fn ibHasComplexPseudoOrNonAscii(sel: []const u8): bool {
 }
 
 @c fn qjs_ib_get_elements_by_class_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibRequireDocOrElBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "getElementsByClassName: 1 argument required");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
@@ -3151,6 +3176,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
 @c fn qjs_ib_doc_elem_prop_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     // magic: 0 = body, 1 = head, 2 = documentElement
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
@@ -3245,6 +3271,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 @c fn qjs_ib_doc_body_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = ibGetArg(argc, argv, 0);
     if (jsIsNull(val) || jsIsUndefined(val)) {
         return ibThrowDomEx(ctx, "Failed to set the 'body' property on 'Document': The new body element is of an invalid type.", "HierarchyRequestError");
@@ -3331,6 +3358,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
     const dt = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
     if (jsIsException(dt)) return dt;
@@ -3381,6 +3409,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (jsToBool(ctx, JS_GetPropertyStr(ctx, this_val, "_isJsDocument"))) {
         const kids = JS_GetPropertyStr(ctx, this_val, "_children");
         defer JS_FreeValue(ctx, kids);
@@ -3409,6 +3438,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (jsToBool(ctx, JS_GetPropertyStr(ctx, this_val, "_isJsDocument"))) {
         const kids = JS_GetPropertyStr(ctx, this_val, "_children");
         defer JS_FreeValue(ctx, kids);
@@ -3439,7 +3469,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argv;
     * = magic;
     * = func_data;
-    if (!ibIsObj(this_val)) return jsUndefined();
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const make_nl = JS_GetPropertyStr(ctx, gt, "__capsurf_makeLiveNodeList");
@@ -3567,6 +3597,7 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const alloc = std.heap.c_allocator;
@@ -3814,6 +3845,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
 @c fn qjs_ib_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const orig_ce = unsafe { func_data[0] };
@@ -4100,6 +4132,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     * = argc;
     * = argv;
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const is_js_doc_v = JS_GetPropertyStr(ctx, this_val, "_isJsDocument");
@@ -4137,6 +4170,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
 @c fn qjs_ib_doc_create_text_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
     }
@@ -4409,7 +4443,8 @@ fn ibInstallDocumentEnhancements(ctx: *JSContext, global: JSValue, up_set: JSVal
             JS_FreeValue(ctx, ev);
             if (JS_IsFunction(ctx, og)) {
                 let g_data: [1]JSValue = [og];
-                const g = JS_NewCFunctionData2(ctx, qjs_ib_doc_elem_prop_get, pslice, 0, pi, 1, &g_data);
+                const gname = if (pi == 0) "get body" else if (pi == 1) "get head" else "get documentElement";
+                const g = JS_NewCFunctionData2(ctx, qjs_ib_doc_elem_prop_get, gname, 0, pi, 1, &g_data);
                 const s = if (pi == 0)
                     JS_NewCFunction2(ctx, qjs_ib_doc_body_set, "set body", 1, JS_CFUNC_generic, 0)
                 else

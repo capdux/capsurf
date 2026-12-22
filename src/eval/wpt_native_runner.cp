@@ -1576,29 +1576,44 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    if (docProto) {\n" ++
     "      var origBaseDesc = Object.getOwnPropertyDescriptor(docProto, 'baseURI');\n" ++
     "      if (origBaseDesc && typeof origBaseDesc.get === 'function') {\n" ++
-    "        Object.defineProperty(docProto, 'baseURI', {\n" ++
-    "          configurable: true,\n" ++
-    "          get: function() {\n" ++
+    "        var _baseWrap = {\n" ++
+    "          get baseURI() {\n" ++
     "            var v = origBaseDesc.get.call(this);\n" ++
     "            if ((!v || v === 'about:blank') && this === root.document && root.__capsurfWptBaseUrl && !(typeof this.querySelector === 'function' && this.querySelector('base[href]'))) {\n" ++
     "              return root.__capsurfWptBaseUrl;\n" ++
     "            }\n" ++
     "            return v;\n" ++
     "          }\n" ++
+    "        };\n" ++
+    "        Object.defineProperty(docProto, 'baseURI', {\n" ++
+    "          configurable: true,\n" ++
+    "          enumerable: origBaseDesc.enumerable !== false,\n" ++
+    "          get: Object.getOwnPropertyDescriptor(_baseWrap, 'baseURI').get\n" ++
     "        });\n" ++
     "      }\n" ++
     "      var origCompatDesc = Object.getOwnPropertyDescriptor(docProto, 'compatMode');\n" ++
     "      if (!origCompatDesc || origCompatDesc.configurable) {\n" ++
     "        try {\n" ++
-    "          Object.defineProperty(docProto, 'compatMode', {\n" ++
-    "            configurable: true,\n" ++
-    "            get: function() {\n" ++
-    "              var ct = this && (this._contentType || this.contentType);\n" ++
-    "              if (ct && String(ct).toLowerCase() !== 'text/html') return 'CSS1Compat';\n" ++
+    "          var _compatWrap = {\n" ++
+    "            get compatMode() {\n" ++
+    "              if (origCompatDesc && typeof origCompatDesc.get === 'function') {\n" ++
+    "                var _base = origCompatDesc.get.call(this);\n" ++
+    "                var ct = this && (this._contentType || this.contentType);\n" ++
+    "                if (ct && String(ct).toLowerCase() !== 'text/html') return 'CSS1Compat';\n" ++
+    "                if (this === root.document && root.__capsurfIsXmlDoc) return 'CSS1Compat';\n" ++
+    "                return _base;\n" ++
+    "              }\n" ++
+    "              if (!this || typeof this !== 'object' || this.nodeType !== 9) throw new TypeError('Illegal invocation');\n" ++
+    "              var ct2 = this._contentType || this.contentType;\n" ++
+    "              if (ct2 && String(ct2).toLowerCase() !== 'text/html') return 'CSS1Compat';\n" ++
     "              if (this === root.document && root.__capsurfIsXmlDoc) return 'CSS1Compat';\n" ++
-    "              if (origCompatDesc && typeof origCompatDesc.get === 'function') return origCompatDesc.get.call(this);\n" ++
     "              return 'CSS1Compat';\n" ++
     "            }\n" ++
+    "          };\n" ++
+    "          Object.defineProperty(docProto, 'compatMode', {\n" ++
+    "            configurable: true,\n" ++
+    "            enumerable: !origCompatDesc || origCompatDesc.enumerable !== false,\n" ++
+    "            get: Object.getOwnPropertyDescriptor(_compatWrap, 'compatMode').get\n" ++
     "          });\n" ++
     "        } catch (_e) {}\n" ++
     "      }\n" ++
