@@ -12291,6 +12291,32 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        });
         \\      } catch (e) {}
         \\    }
+        \\    var fsElDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "fullscreenElement");
+        \\    if (!fsElDesc || (fsElDesc.configurable && !fsElDesc.set)) {
+        \\      var origFsElGet = fsElDesc && typeof fsElDesc.get === "function" ? fsElDesc.get : null;
+        \\      var fsElGet = function fullscreenElement() {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return origFsElGet ? origFsElGet.call(this) : null;
+        \\      };
+        \\      var fsElSet = function fullscreenElement(v) {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return undefined;
+        \\      };
+        \\      try { Object.defineProperty(fsElGet, "name", { value: "get fullscreenElement", configurable: true }); } catch (e) {}
+        \\      try { Object.defineProperty(fsElSet, "name", { value: "set fullscreenElement", configurable: true }); } catch (e) {}
+        \\      try {
+        \\        Object.defineProperty(g.Document.prototype, "fullscreenElement", {
+        \\          get: fsElGet,
+        \\          set: fsElSet,
+        \\          enumerable: fsElDesc ? fsElDesc.enumerable : true,
+        \\          configurable: true
+        \\        });
+        \\      } catch (e) {}
+        \\    }
         \\  }
         \\
         \\  // 3. DOMParser new.target.prototype support (subclassing & cross-realm NewTarget)

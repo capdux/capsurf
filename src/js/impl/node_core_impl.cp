@@ -3773,9 +3773,9 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 
         * = JS_SetPropertyStr(ctx, dt, "nodeType", jsInt(DOCUMENT_TYPE_NODE));
         * = JS_SetPropertyStr(ctx, dt, "nodeName", JS_DupValue(ctx, dt_name_v));
-        * = JS_SetPropertyStr(ctx, dt, "name", dt_name_v);
-        * = JS_SetPropertyStr(ctx, dt, "publicId", dt_pid_v);
-        * = JS_SetPropertyStr(ctx, dt, "systemId", dt_sid_v);
+        * = JS_DefinePropertyValueStr(ctx, dt, "_dtName", dt_name_v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, dt, "_dtPublicId", dt_pid_v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, dt, "_dtSystemId", dt_sid_v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         return dt;

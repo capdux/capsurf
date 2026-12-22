@@ -1549,7 +1549,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    if (impl && typeof impl.createDocument === 'function' && !impl.__capsurfXmlPatched) {\n" ++
     "      var origCreateDoc = impl.createDocument;\n" ++
     "      var implTarget = Object.getPrototypeOf(impl);\n" ++
-    "      var wrappedCreateDoc = function(ns, qname, doctype) {\n" ++
+    "      var wrappedCreateDoc = function createDocument(ns, qname) {\n" ++
     "        var res = origCreateDoc.apply(this, arguments);\n" ++
     "        if (res && typeof res === 'object' && typeof root.XMLDocument === 'function') {\n" ++
     "          try { Object.setPrototypeOf(res, root.XMLDocument.prototype); } catch (_e) {}\n" ++
@@ -1565,7 +1565,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    if (doc && impl && typeof impl.createDocument === 'function') {\n" ++
     "      var origDocCreateDoc = typeof doc.createDocument === 'function' ? doc.createDocument : null;\n" ++
-    "      var docCreateDoc = function(ns, qname, doctype) {\n" ++
+    "      var docCreateDoc = function createDocument(ns, qname) {\n" ++
+    "        var doctype = arguments[2];\n" ++
     "        var res = origDocCreateDoc ? origDocCreateDoc.call(this, ns, qname, doctype) : (this.implementation || impl).createDocument(ns, qname, doctype);\n" ++
     "        if (res && typeof res === 'object' && typeof root.XMLDocument === 'function' && !(res instanceof root.XMLDocument)) {\n" ++
     "          try { Object.setPrototypeOf(res, root.XMLDocument.prototype); } catch (_e) {}\n" ++

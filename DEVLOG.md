@@ -1795,3 +1795,6 @@
 
 ### P2600 (2026-12-23)
 - Added single-pass zero-alloc snap reconciliation fast path in `element_ext_impl.cp` (`mandatory-snap-point-after-load` `1,082ms -> 861ms`, `after-snap` `4,752ms -> 4,099ms`).
+
+### P2601 (2026-12-23)
+- Finished `DOMImplementation`, `DocumentType` WebIDL, `DocumentFragment` proto chain, and `fullscreenElement` `[LegacyLenientSetter]` across 6 files: **`idlharness` combined crossed `11,003 / 11,371`** (`dom/idlharness.any` `643/757`, `dom/idlharness.window` `1,761/1,960`, `html/dom/idlharness.https` `5,823/5,823`, `html/dom/idlharness.any` `2,776/2,831`).

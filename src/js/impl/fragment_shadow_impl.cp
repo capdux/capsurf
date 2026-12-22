@@ -4708,6 +4708,11 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
 
     const df_ctor = JS_NewCFunction2(ctx, qjs_document_fragment_ctor, "DocumentFragment", 0, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, df_ctor, df_proto);
+    const node_ctor_df = JS_GetPropertyStr(ctx, global, "Node");
+    if (JS_IsFunction(ctx, node_ctor_df)) {
+        * = JS_SetPrototype(ctx, df_ctor, node_ctor_df);
+    }
+    JS_FreeValue(ctx, node_ctor_df);
     JS_SetClassProto(ctx, g_df_class_id, JS_DupValue(ctx, df_proto));
     * = JS_DefinePropertyValueStr(ctx, global, "DocumentFragment", JS_DupValue(ctx, df_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (gt_obj.tag == JS_TAG_OBJECT) {

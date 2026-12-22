@@ -5603,9 +5603,9 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
     * = JS_SetPropertyStr(ctx, dt, "nodeType", jsInt(10));
     * = JS_SetPropertyStr(ctx, dt, "nodeName", jsNewString(ctx, qn_s));
-    * = JS_SetPropertyStr(ctx, dt, "name", jsNewString(ctx, qn_s));
-    * = JS_SetPropertyStr(ctx, dt, "publicId", jsNewString(ctx, pid_s));
-    * = JS_SetPropertyStr(ctx, dt, "systemId", jsNewString(ctx, sid_s));
+    * = JS_DefinePropertyValueStr(ctx, dt, "_dtName", jsNewString(ctx, qn_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, dt, "_dtPublicId", jsNewString(ctx, pid_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, dt, "_dtSystemId", jsNewString(ctx, sid_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 

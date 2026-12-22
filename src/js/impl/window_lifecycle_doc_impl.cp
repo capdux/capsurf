@@ -60,6 +60,7 @@ import {
 import {
     webidlDefineMethod,
     webidlDefineGetterSetter,
+    webidlDefineToStringTag,
     webidlThrowTypeError,
 } from "../webidl_runtime.cp";
 
@@ -67,6 +68,7 @@ import {
     "quickjs.h",
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
 }
 
 // ============================================================================
@@ -1269,19 +1271,43 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
 // Section 10.5: DocumentType, Document Constructor & WHATWG Document Members
 // ============================================================================
 
-@c fn qjs_wld_doctype_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+fn wldDefineReadonlyGetterNamed(
+    ctx: *JSContext,
+    obj: JSValue,
+    prop_name: [*:0]const u8,
+    fn_name: [*:0]const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    flags: i32,
+) {
+    const atom = JS_NewAtom(ctx, prop_name);
+    defer JS_FreeAtom(ctx, atom);
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, fn_name, 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, jsUndefined(), flags);
+}
+
+fn wldRequireDoctypeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!wldIsObj(this_val)) return false;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const dt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentType") };
+    defer JS_FreeValue(ctx, dt_ctor);
+    if (!JS_IsFunction(ctx, dt_ctor)) return false;
+    const dt_proto = unsafe { JS_GetPropertyStr(ctx, dt_ctor, "prototype") };
+    defer JS_FreeValue(ctx, dt_proto);
+    if (wldSameObj(this_val, dt_proto)) return false;
+    return unsafe { JS_IsInstanceOf(ctx, this_val, dt_ctor) } == 1;
+}
 
-    let proto = if (wldIsObj(new_target)) unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") } else jsUndefined();
+fn wldCreateDoctypeInstance(ctx: *JSContext, g: JSValue, name_v: JSValue, pub_v: JSValue, sys_v: JSValue): JSValue {
+    const dt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentType") };
+    let proto = if (wldIsObj(dt_ctor) || JS_IsFunction(ctx, dt_ctor)) unsafe { JS_GetPropertyStr(ctx, dt_ctor, "prototype") } else JS_NewObject(ctx);
+    JS_FreeValue(ctx, dt_ctor);
     if (!wldIsObj(proto)) {
         JS_FreeValue(ctx, proto);
-        const dt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentType") };
-        proto = if (wldIsObj(dt_ctor)) unsafe { JS_GetPropertyStr(ctx, dt_ctor, "prototype") } else JS_NewObject(ctx);
-        JS_FreeValue(ctx, dt_ctor);
+        proto = JS_NewObject(ctx);
     }
     const inst = JS_NewObject(ctx);
-    if (wldIsObj(proto)) * = JS_SetPrototype(ctx, inst, proto);
+    * = JS_SetPrototype(ctx, inst, proto);
     JS_FreeValue(ctx, proto);
 
     const node_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Node") };
@@ -1295,15 +1321,6 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
         JS_FreeValue(ctx, call_fn);
     }
 
-    const name_v = if (argc >= 1 && jsToBool(ctx, unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNewString(ctx, "html");
-    const pub_v = if (argc >= 2 && jsToBool(ctx, unsafe { argv[1] })) JS_DupValue(ctx, unsafe { argv[1] }) else jsNewString(ctx, "");
-    const sys_v = if (argc >= 3 && jsToBool(ctx, unsafe { argv[2] })) JS_DupValue(ctx, unsafe { argv[2] }) else jsNewString(ctx, "");
-
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "name", JS_DupValue(ctx, name_v)); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "publicId", pub_v); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "systemId", sys_v); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeName", name_v); }
-
     let nt_val: i32 = 10;
     if (wldIsObj(node_ctor)) {
         const dtn = unsafe { JS_GetPropertyStr(ctx, node_ctor, "DOCUMENT_TYPE_NODE") };
@@ -1312,9 +1329,49 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
         JS_FreeValue(ctx, dtn);
     }
     JS_FreeValue(ctx, node_ctor);
+
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtName", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtPublicId", JS_DupValue(ctx, pub_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtSystemId", JS_DupValue(ctx, sys_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeName", JS_DupValue(ctx, name_v)); }
     unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeType", jsInt(nt_val)); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     return inst;
+}
+
+@c fn qjs_wld_doctype_name_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDoctypeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_dtName") };
+    if (v.tag == JS_TAG_STRING) return v;
+    JS_FreeValue(ctx, v);
+    const nn = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeName") };
+    if (nn.tag == JS_TAG_STRING) return nn;
+    JS_FreeValue(ctx, nn);
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_wld_doctype_publicid_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDoctypeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_dtPublicId") };
+    if (v.tag == JS_TAG_STRING) return v;
+    JS_FreeValue(ctx, v);
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_wld_doctype_systemid_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDoctypeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_dtSystemId") };
+    if (v.tag == JS_TAG_STRING) return v;
+    JS_FreeValue(ctx, v);
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_wld_doctype_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_wld_doctype_textcontent_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1533,11 +1590,10 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
                 JS_FreeValue(ctx, dt_sys);
                 dt_sys = jsNewString(ctx, "");
             }
-            let args: [3]JSValue = [dt_name, dt_pub, dt_sys];
-            const dt = unsafe { JS_CallConstructor(ctx, dt_ctor, 3, @ptrCast(&args[0])) };
-            JS_FreeValue(ctx, args[0]);
-            JS_FreeValue(ctx, args[1]);
-            JS_FreeValue(ctx, args[2]);
+            const dt = wldCreateDoctypeInstance(ctx, g, dt_name, dt_pub, dt_sys);
+            JS_FreeValue(ctx, dt_name);
+            JS_FreeValue(ctx, dt_pub);
+            JS_FreeValue(ctx, dt_sys);
             if (jsIsException(dt)) {
                 wldClearExc(ctx);
                 return jsNull();
@@ -1592,11 +1648,13 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         const dt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentType") };
         defer JS_FreeValue(ctx, dt_ctor);
         if (JS_IsFunction(ctx, dt_ctor)) {
-            let args: [3]JSValue = [jsNewString(ctx, "html"), jsNewString(ctx, ""), jsNewString(ctx, "")];
-            const dt = unsafe { JS_CallConstructor(ctx, dt_ctor, 3, @ptrCast(&args[0])) };
-            JS_FreeValue(ctx, args[0]);
-            JS_FreeValue(ctx, args[1]);
-            JS_FreeValue(ctx, args[2]);
+            const dt_n = jsNewString(ctx, "html");
+            const dt_p = jsNewString(ctx, "");
+            const dt_s = jsNewString(ctx, "");
+            const dt = wldCreateDoctypeInstance(ctx, g, dt_n, dt_p, dt_s);
+            JS_FreeValue(ctx, dt_n);
+            JS_FreeValue(ctx, dt_p);
+            JS_FreeValue(ctx, dt_s);
             if (jsIsException(dt)) {
                 wldClearExc(ctx);
                 return jsNull();
@@ -3318,11 +3376,14 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     // ------------------------------------------------------------------------
     const node_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Node") };
     const node_proto = if (wldIsObj(node_ctor)) unsafe { JS_GetPropertyStr(ctx, node_ctor, "prototype") } else jsUndefined();
-    JS_FreeValue(ctx, node_ctor);
 
     const dt_proto = JS_NewObject(ctx);
     if (wldIsObj(node_proto)) * = JS_SetPrototype(ctx, dt_proto, node_proto);
 
+    webidlDefineToStringTag(ctx, dt_proto, "DocumentType");
+    wldDefineReadonlyGetterNamed(ctx, dt_proto, "name", "get name", qjs_wld_doctype_name_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    wldDefineReadonlyGetterNamed(ctx, dt_proto, "publicId", "get publicId", qjs_wld_doctype_publicid_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    wldDefineReadonlyGetterNamed(ctx, dt_proto, "systemId", "get systemId", qjs_wld_doctype_systemid_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     wldDefinePropGetSet(ctx, dt_proto, "textContent", qjs_wld_doctype_textcontent_get, qjs_wld_noop, JS_PROP_CONFIGURABLE);
 
     const inst_childnode = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_installChildNodeMethods") };
@@ -3333,8 +3394,13 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     }
     JS_FreeValue(ctx, inst_childnode);
 
-    const dt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_wld_doctype_ctor, "DocumentType", 3, JS_CFUNC_constructor, 0) };
+    const dt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_wld_doctype_ctor, "DocumentType", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, dt_ctor, dt_proto);
+    if (JS_IsFunction(ctx, node_ctor)) {
+        * = JS_SetPrototype(ctx, dt_ctor, node_ctor);
+    }
+    JS_FreeValue(ctx, node_ctor);
+    JS_FreeValue(ctx, node_proto);
     wldSetGlobalBoth(ctx, g, "DocumentType", dt_ctor);
     wldMarkNative(ctx, g, dt_ctor, "DocumentType");
     JS_FreeValue(ctx, dt_ctor);

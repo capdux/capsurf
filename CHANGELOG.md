@@ -2946,3 +2946,10 @@
 ### P2600 (2026-12-23)
 - `src/js/impl/element_ext_impl.cp`: add zero-alloc single-pass `extWalkReconcileSnapDescendants` / `extPickBestSnapPos` / `extIsNegativeScrollAxisFromStyle` fast path in `extReconcileMandatoryScrollSnap`, cutting `getComputedStyle` (`~25 -> ~9`) and `orig_get_bounding_client_rect` (`~13 -> ~9`).
 - Result: `scrollend-event-fired-for-mandatory-snap-point-after-load.html` `1,082ms -> 861ms (-221ms)`, `scrollend-event-fired-after-snap.html` `4,752ms -> 4,099ms (-653ms, 2/2 PASS)`.
+
+### P2601 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: fix `DOMImplementation.prototype.createDocument.length` (`3->2`).
+- `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/node_core_impl.cp`: complete `DocumentType` WebIDL conformance (`Illegal constructor`, `length=0`, `Symbol.toStringTag`, `Node` ctor proto chain, readonly `name`/`publicId`/`systemId` getters backed by `_dt*`).
+- `src/js/impl/fragment_shadow_impl.cp`: set `Object.setPrototypeOf(DocumentFragment, Node)`.
+- `src/js/impl/window_tail_globals_impl.cp`: add brand-checked `[LegacyLenientSetter]` for `Document.prototype.fullscreenElement`.
+- Result: **`DOMImplementation` 100% GREEN, TOTAL `idlharness` crossed `11,000 / 11,371` (`96.76%`!)** — **`dom/idlharness.any.html` `636 -> 643/757` (`+7`, `+136` vs DB)**, **`dom/idlharness.window.html` `1,752 -> 1,761/1,960` (`+9`, `+242` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
