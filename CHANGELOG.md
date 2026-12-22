@@ -2942,3 +2942,7 @@
 - `src/js/impl/index_doc_ext_impl.cp`: implement full native WebIDL `DOMImplementation` interface (`Illegal constructor`, frozen prototype, `Symbol.toStringTag`, WeakMap brand checks, `hasFeature`, `createHTMLDocument.length=0`, `createDocument.length=2`, `createDocumentType.length=3`).
 - `src/js/impl/html_innertext_slot_impl.cp`: add `onfullscreenchange` and `onfullscreenerror` EventHandler slots to `Document.prototype`.
 - Result: **`dom/idlharness.any.html` `631 -> 636/757` (`+5`, `+129` vs DB -> `DocumentType`!)**, **`dom/idlharness.window.html` `1,738 -> 1,752/1,960` (`+14`, `+233` vs DB, crossed `1,750`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2600 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`: add zero-alloc single-pass `extWalkReconcileSnapDescendants` / `extPickBestSnapPos` / `extIsNegativeScrollAxisFromStyle` fast path in `extReconcileMandatoryScrollSnap`, cutting `getComputedStyle` (`~25 -> ~9`) and `orig_get_bounding_client_rect` (`~13 -> ~9`).
+- Result: `scrollend-event-fired-for-mandatory-snap-point-after-load.html` `1,082ms -> 861ms (-221ms)`, `scrollend-event-fired-after-snap.html` `4,752ms -> 4,099ms (-653ms, 2/2 PASS)`.

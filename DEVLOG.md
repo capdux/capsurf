@@ -1792,3 +1792,6 @@
 
 ### P2599 (2026-12-23)
 - Installed native WebIDL `DOMImplementation` (`index_doc_ext_impl.cp`) and `Document.prototype.{onfullscreenchange,onfullscreenerror}` (`html_innertext_slot_impl.cp`): **`dom/idlharness.any.html` `636/757` (`+129` vs DB, entered `DocumentType`!)**, **`dom/idlharness.window.html` `1,752/1,960` (`+233` vs DB, crossed `1,750`!)**.
+
+### P2600 (2026-12-23)
+- Added single-pass zero-alloc snap reconciliation fast path in `element_ext_impl.cp` (`mandatory-snap-point-after-load` `1,082ms -> 861ms`, `after-snap` `4,752ms -> 4,099ms`).

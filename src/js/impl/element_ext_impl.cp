@@ -4614,18 +4614,7 @@ fn extRoundSubpixel4(v: f64): f64 {
     return @round(v * 10000.0) / 10000.0;
 }
 
-fn extIsNegativeScrollAxis(ctx: *JSContext, global: JSValue, el: JSValue, is_vertical: bool): bool {
-    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
-    defer JS_FreeValue(ctx, gcs);
-    if (!JS_IsFunction(ctx, gcs)) return false;
-    let gargs: [1]JSValue = [el];
-    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
-    if (jsIsException(cs)) {
-        extClearExc(ctx);
-        JS_FreeValue(ctx, cs);
-        return false;
-    }
-    defer JS_FreeValue(ctx, cs);
+fn extIsNegativeScrollAxisFromStyle(ctx: *JSContext, cs: JSValue, is_vertical: bool): bool {
     if (cs.tag != JS_TAG_OBJECT) return false;
 
     let wm_buf: [32]u8 = [0; 32];
@@ -4646,6 +4635,21 @@ fn extIsNegativeScrollAxis(ctx: *JSContext, global: JSValue, el: JSValue, is_ver
         if ((is_vlr || is_vrl) && is_rtl) return true;
         return false;
     }
+}
+
+fn extIsNegativeScrollAxis(ctx: *JSContext, global: JSValue, el: JSValue, is_vertical: bool): bool {
+    const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return false;
+    let gargs: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+    if (jsIsException(cs)) {
+        extClearExc(ctx);
+        JS_FreeValue(ctx, cs);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    return extIsNegativeScrollAxisFromStyle(ctx, cs, is_vertical);
 }
 
 fn extIsScrollableTextInput(ctx: *JSContext, el: JSValue): bool {
@@ -4681,6 +4685,19 @@ fn extTextInputMinScrollWidth(ctx: *JSContext, el: JSValue): f64 {
     return @as(f64, @floatFromInt(vlen)) * 8.0;
 }
 
+fn extHasScrollBoxFromStyle(ctx: *JSContext, cs: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
+    if (cs.tag != JS_TAG_OBJECT) return true;
+    let buf: [32]u8 = [0; 32];
+    let ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, camel_prop, buf[0..]));
+    if (ov.len == 0) {
+        ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, kebab_prop, buf[0..]));
+    }
+    if (ov.len == 0) return true;
+    return std.ascii.eqlIgnoreCase(ov, "hidden") ||
+        std.ascii.eqlIgnoreCase(ov, "scroll") ||
+        std.ascii.eqlIgnoreCase(ov, "auto");
+}
+
 fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
     if (extIsScrollableTextInput(ctx, el)) return true;
     const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
@@ -4695,17 +4712,7 @@ fn extHasScrollBox(ctx: *JSContext, global: JSValue, el: JSValue, camel_prop: [*
         return true;
     }
     defer JS_FreeValue(ctx, cs);
-    if (cs.tag != JS_TAG_OBJECT) return true;
-
-    let buf: [32]u8 = [0; 32];
-    let ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, camel_prop, buf[0..]));
-    if (ov.len == 0) {
-        ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, kebab_prop, buf[0..]));
-    }
-    if (ov.len == 0) return true;
-    return std.ascii.eqlIgnoreCase(ov, "hidden") ||
-        std.ascii.eqlIgnoreCase(ov, "scroll") ||
-        std.ascii.eqlIgnoreCase(ov, "auto");
+    return extHasScrollBoxFromStyle(ctx, cs, camel_prop, kebab_prop);
 }
 
 struct ExtScrollMetrics {
@@ -5225,6 +5232,250 @@ fn extHasAutoOrScrollOverflow(ctx: *JSContext, cs: JSValue, camel_prop: [*c]cons
     return std.ascii.eqlIgnoreCase(ov, "auto") || std.ascii.eqlIgnoreCase(ov, "scroll");
 }
 
+fn extParseSnapAlignMode(chosen: []const u8): u8 {
+    if (std.ascii.eqlIgnoreCase(chosen, "start")) return 1;
+    if (std.ascii.eqlIgnoreCase(chosen, "end")) return 2;
+    if (std.ascii.eqlIgnoreCase(chosen, "center")) return 3;
+    return 0;
+}
+
+fn extWalkReconcileSnapDescendants(
+    ctx: *JSContext,
+    st: *ElementExtState,
+    global: JSValue,
+    gcs: JSValue,
+    parent: JSValue,
+    pad_left_edge: f64,
+    pad_top_edge: f64,
+    pad_right_edge: f64,
+    pad_bottom_edge: f64,
+    content_right: f64,
+    content_bottom: f64,
+    pad_l: f64,
+    pad_t: f64,
+    pad_r: f64,
+    pad_b: f64,
+    is_neg_x: bool,
+    is_neg_y: bool,
+    snap_origin_y: f64,
+    snap_view_y: f64,
+    snap_origin_x: f64,
+    snap_view_x: f64,
+    collect_scroll: bool,
+    collect_snap_y: bool,
+    collect_snap_x: bool,
+    depth: u32,
+    max_w: *f64,
+    max_h: *f64,
+    cands_y: [*]f64!,
+    cand_count_y: *u32,
+    cands_y_overflow: *bool,
+    cands_x: [*]f64!,
+    cand_count_x: *u32,
+    cands_x_overflow: *bool,
+) {
+    if (depth >= 24) return;
+    let child = JS_GetPropertyStr(ctx, parent, "firstElementChild");
+    let count: u32 = 0;
+    while (child.tag == JS_TAG_OBJECT && count < 512) : (count += 1) {
+        let skip = false;
+        let is_abspos = false;
+        let clips_x = false;
+        let clips_y = false;
+        let is_nested_y = false;
+        let is_nested_x = false;
+        let align_y: u8 = 0;
+        let align_x: u8 = 0;
+        let gargs: [1]JSValue = [child];
+        const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+        if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+            let dbuf: [32]u8 = [0; 32];
+            const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+            if (std.ascii.eqlIgnoreCase(disp, "none")) {
+                skip = true;
+            } else {
+                if (collect_scroll) {
+                    let pbuf: [24]u8 = [0; 24];
+                    const pos = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "position", pbuf[0..]));
+                    if (std.ascii.eqlIgnoreCase(pos, "fixed")) skip = true;
+                    if (std.ascii.eqlIgnoreCase(pos, "absolute")) is_abspos = true;
+                }
+                if (!skip && (collect_scroll || collect_snap_x)) {
+                    let oxbuf: [24]u8 = [0; 24];
+                    const ox = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflowX", oxbuf[0..]));
+                    if (ox.len > 0 && !std.ascii.eqlIgnoreCase(ox, "visible")) clips_x = true;
+                    if (std.ascii.eqlIgnoreCase(ox, "auto") || std.ascii.eqlIgnoreCase(ox, "scroll") || std.ascii.eqlIgnoreCase(ox, "hidden")) {
+                        is_nested_x = true;
+                    }
+                }
+                if (!skip && (collect_scroll || collect_snap_y)) {
+                    let oybuf: [24]u8 = [0; 24];
+                    const oy = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflowY", oybuf[0..]));
+                    if (oy.len > 0 && !std.ascii.eqlIgnoreCase(oy, "visible")) clips_y = true;
+                    if (std.ascii.eqlIgnoreCase(oy, "auto") || std.ascii.eqlIgnoreCase(oy, "scroll") || std.ascii.eqlIgnoreCase(oy, "hidden")) {
+                        is_nested_y = true;
+                    }
+                }
+                if (!skip && depth < 16 && (collect_snap_y || collect_snap_x)) {
+                    let ssa_buf: [64]u8 = [0; 64];
+                    let ssa = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scrollSnapAlign", ssa_buf[0..]));
+                    if (ssa.len == 0) ssa = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scroll-snap-align", ssa_buf[0..]));
+                    if (ssa.len > 0 && !std.ascii.eqlIgnoreCase(ssa, "none")) {
+                        let tok1: []const u8 = ssa;
+                        let tok2: []const u8 = ssa;
+                        if (sp := std.mem.indexOfScalar(u8, ssa, ' ')) {
+                            tok1 = extAsciiTrim(ssa[0..sp]);
+                            tok2 = extAsciiTrim(ssa[sp + 1 ..]);
+                            if (tok2.len == 0) tok2 = tok1;
+                        }
+                        if (collect_snap_y) align_y = extParseSnapAlignMode(tok1);
+                        if (collect_snap_x) align_x = extParseSnapAlignMode(tok2);
+                    }
+                }
+            }
+        } else if (jsIsException(cs)) {
+            extClearExc(ctx);
+        }
+        JS_FreeValue(ctx, cs);
+
+        if (!skip) {
+            if (collect_scroll || align_y != 0 || align_x != 0) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const cr = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, child, 0, @ptrCast(&dummy[0])) };
+                if (!jsIsException(cr) && cr.tag == JS_TAG_OBJECT) {
+                    const cr_lv = JS_GetPropertyStr(ctx, cr, "left");
+                    const cr_tv = JS_GetPropertyStr(ctx, cr, "top");
+                    const cr_rv = JS_GetPropertyStr(ctx, cr, "right");
+                    const cr_bv = JS_GetPropertyStr(ctx, cr, "bottom");
+                    const cr_l = extGetFloat64(ctx, cr_lv);
+                    const cr_t = extGetFloat64(ctx, cr_tv);
+                    const cr_r = extGetFloat64(ctx, cr_rv);
+                    const cr_b = extGetFloat64(ctx, cr_bv);
+                    JS_FreeValue(ctx, cr_lv);
+                    JS_FreeValue(ctx, cr_tv);
+                    JS_FreeValue(ctx, cr_rv);
+                    JS_FreeValue(ctx, cr_bv);
+
+                    if (collect_scroll) {
+                        let c_right = extRoundSubpixel4(cr_r - pad_left_edge);
+                        let c_bottom = extRoundSubpixel4(cr_b - pad_top_edge);
+                        let use_pad_x = pad_r;
+                        let use_pad_y = pad_b;
+                        if (is_neg_x) {
+                            const neg_x = extRoundSubpixel4(pad_right_edge - cr_l);
+                            if (neg_x > c_right) {
+                                c_right = neg_x;
+                                use_pad_x = pad_l;
+                            }
+                        }
+                        if (is_neg_y) {
+                            const neg_y = extRoundSubpixel4(pad_bottom_edge - cr_t);
+                            if (neg_y > c_bottom) {
+                                c_bottom = neg_y;
+                                use_pad_y = pad_t;
+                            }
+                        }
+                        if (depth == 0 && !is_abspos) {
+                            if (c_right > content_right + 0.01) {
+                                max_w.* = @max(max_w.*, extRoundSubpixel4(c_right + use_pad_x));
+                            }
+                            if (c_bottom > content_bottom + 0.01) {
+                                max_h.* = @max(max_h.*, extRoundSubpixel4(c_bottom + use_pad_y));
+                            }
+                        } else {
+                            if (c_right > max_w.*) max_w.* = c_right;
+                            if (c_bottom > max_h.*) max_h.* = c_bottom;
+                        }
+                    }
+
+                    if (align_y != 0) {
+                        const c_h = cr_b - cr_t;
+                        let cand_y: f64 = 0.0;
+                        if (align_y == 1) {
+                            cand_y = cr_t - snap_origin_y;
+                        } else if (align_y == 2) {
+                            cand_y = (cr_t + c_h) - (snap_origin_y + snap_view_y);
+                        } else {
+                            cand_y = (cr_t + c_h * 0.5) - (snap_origin_y + snap_view_y * 0.5);
+                        }
+                        if (cand_count_y.* < 64) {
+                            unsafe { cands_y[cand_count_y.*] = cand_y; }
+                            cand_count_y.* += 1;
+                        } else {
+                            cands_y_overflow.* = true;
+                        }
+                    }
+
+                    if (align_x != 0) {
+                        const c_w = cr_r - cr_l;
+                        let cand_x: f64 = 0.0;
+                        if (align_x == 1) {
+                            cand_x = cr_l - snap_origin_x;
+                        } else if (align_x == 2) {
+                            cand_x = (cr_l + c_w) - (snap_origin_x + snap_view_x);
+                        } else {
+                            cand_x = (cr_l + c_w * 0.5) - (snap_origin_x + snap_view_x * 0.5);
+                        }
+                        if (cand_count_x.* < 64) {
+                            unsafe { cands_x[cand_count_x.*] = cand_x; }
+                            cand_count_x.* += 1;
+                        } else {
+                            cands_x_overflow.* = true;
+                        }
+                    }
+                } else if (jsIsException(cr)) {
+                    extClearExc(ctx);
+                }
+                JS_FreeValue(ctx, cr);
+            }
+
+            const next_scroll = collect_scroll && (!clips_x || !clips_y);
+            const next_snap_y = collect_snap_y && !is_nested_y && (depth + 1 < 16);
+            const next_snap_x = collect_snap_x && !is_nested_x && (depth + 1 < 16);
+            if (next_scroll || next_snap_y || next_snap_x) {
+                extWalkReconcileSnapDescendants(
+                    ctx, st, global, gcs, child,
+                    pad_left_edge, pad_top_edge, pad_right_edge, pad_bottom_edge,
+                    content_right, content_bottom,
+                    pad_l, pad_t, pad_r, pad_b,
+                    is_neg_x, is_neg_y,
+                    snap_origin_y, snap_view_y,
+                    snap_origin_x, snap_view_x,
+                    next_scroll, next_snap_y, next_snap_x,
+                    depth + 1,
+                    max_w, max_h,
+                    cands_y, cand_count_y, cands_y_overflow,
+                    cands_x, cand_count_x, cands_x_overflow,
+                );
+            }
+        }
+
+        const next = JS_GetPropertyStr(ctx, child, "nextElementSibling");
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+}
+
+fn extPickBestSnapPos(cands: [*]const f64!, count: u32, target: f64, max_scroll: f64, is_neg: bool): f64 {
+    if (count == 0) return target;
+    let best_dist: f64 = 0.0;
+    let best_pos: f64 = target;
+    let found = false;
+    let i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const raw = unsafe { cands[i] };
+        const cand = if (is_neg) @max(-max_scroll, @min(0.0, raw)) else @max(0.0, @min(max_scroll, raw));
+        const dist = @abs(cand - target);
+        if (!found || dist < best_dist) {
+            best_dist = dist;
+            best_pos = cand;
+            found = true;
+        }
+    }
+    return best_pos;
+}
+
 fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue) {
     if (el.tag != JS_TAG_OBJECT) return;
     if (extIsDocElementForOwner(ctx, global, el)) return;
@@ -5256,51 +5507,233 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     if (rest_tok.len == 0 || !std.ascii.eqlIgnoreCase(rest_tok, "mandatory")) return;
     const snap_y = std.ascii.eqlIgnoreCase(axis_tok, "y") || std.ascii.eqlIgnoreCase(axis_tok, "block") || std.ascii.eqlIgnoreCase(axis_tok, "both");
     const snap_x = std.ascii.eqlIgnoreCase(axis_tok, "x") || std.ascii.eqlIgnoreCase(axis_tok, "inline") || std.ascii.eqlIgnoreCase(axis_tok, "both");
+    if (!snap_y && !snap_x) return;
 
+    const do_y = snap_y && extHasScrollBoxFromStyle(ctx, cs, "overflowY", "overflow-y");
+    const do_x = snap_x && extHasScrollBoxFromStyle(ctx, cs, "overflowX", "overflow-x");
+    if (!do_y && !do_x) return;
+
+    const sup_v = JS_GetPropertyStr(ctx, el, "_suppressScrollSnap");
+    const suppressed = extIsTruthy(ctx, sup_v);
+    JS_FreeValue(ctx, sup_v);
+
+    // Fast single-pass path: reuse cs, rect(el), and one descendant walk for both
+    // scrollHeight/scrollWidth bounds and mandatory snap candidates.
+    const st = getExtState(ctx);
+    let used_fast_path = false;
     let changed = false;
     let has_mandatory_snap_box = false;
-    if (extHasScrollBox(ctx, global, el, "overflowY", "overflow-y")) {
-        const sh_v = JS_GetPropertyStr(ctx, el, "scrollHeight");
-        const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
-        const max_y = @max(0.0, extGetFloat64(ctx, sh_v) - extGetFloat64(ctx, ch_v));
-        JS_FreeValue(ctx, sh_v);
-        JS_FreeValue(ctx, ch_v);
-        if (max_y > 0.0) {
-            has_mandatory_snap_box = true;
-            const prev_v = JS_GetPropertyStr(ctx, el, "_scrollTop");
-            const cur_y = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
-            JS_FreeValue(ctx, prev_v);
-            const is_neg_y = extIsNegativeScrollAxis(ctx, global, el, true);
-            const snapped_y = extApplyScrollSnap(ctx, global, el, cur_y, max_y, true, is_neg_y);
-            if (snapped_y != cur_y) {
-                * = JS_SetPropertyStr(ctx, el, "_scrollTop", jsFloat(snapped_y));
-                changed = true;
+
+    if (s := st) {
+        if (JS_IsFunction(ctx, s.orig_get_bounding_client_rect)) {
+            let tag_buf: [32]u8 = [0; 32];
+            const tag = extGetElementLowerTag(ctx, el, tag_buf[0..]);
+            const is_special = std.mem.eql(u8, tag, "body") ||
+                std.mem.eql(u8, tag, "table") || std.mem.eql(u8, tag, "caption") ||
+                std.mem.eql(u8, tag, "thead") || std.mem.eql(u8, tag, "tbody") ||
+                std.mem.eql(u8, tag, "tfoot") || std.mem.eql(u8, tag, "tr") ||
+                std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th") ||
+                std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea") ||
+                std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "svg");
+            if (!is_special) {
+                let dbuf: [32]u8 = [0; 32];
+                const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+                const is_inline = std.ascii.eqlIgnoreCase(disp, "inline");
+                const first_el = JS_GetPropertyStr(ctx, el, "firstElementChild");
+                const has_el_child = first_el.tag == JS_TAG_OBJECT;
+                JS_FreeValue(ctx, first_el);
+                if (!is_inline && has_el_child) {
+                    const hp_k = jsNewString(ctx, "part");
+                    const hp_v = extCallMethod1(ctx, el, "hasAttribute", hp_k);
+                    JS_FreeValue(ctx, hp_k);
+                    const is_part = extIsTruthy(ctx, hp_v);
+                    JS_FreeValue(ctx, hp_v);
+                    if (!is_part) {
+                        used_fast_path = true;
+                        const prev_ign_v = JS_GetPropertyStr(ctx, global, "__capsurf_ignore_sticky");
+                        const prev_ign = extIsTruthy(ctx, prev_ign_v);
+                        JS_FreeValue(ctx, prev_ign_v);
+                        * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(true));
+                        defer {
+                            * = JS_SetPropertyStr(ctx, global, "__capsurf_ignore_sticky", jsBool(prev_ign));
+                        }
+
+                        let dummy: [1]JSValue = [jsUndefined()];
+                        const r = unsafe { JS_Call(ctx, s.orig_get_bounding_client_rect, el, 0, @ptrCast(&dummy[0])) };
+                        if (!jsIsException(r) && r.tag == JS_TAG_OBJECT) {
+                            const rl_v = JS_GetPropertyStr(ctx, r, "left");
+                            const rt_v = JS_GetPropertyStr(ctx, r, "top");
+                            const rw_v = JS_GetPropertyStr(ctx, r, "width");
+                            const rh_v = JS_GetPropertyStr(ctx, r, "height");
+                            const r_left = extGetFloat64(ctx, rl_v);
+                            const r_top = extGetFloat64(ctx, rt_v);
+                            const raw_r_w = extGetFloat64(ctx, rw_v);
+                            const raw_r_h = extGetFloat64(ctx, rh_v);
+                            JS_FreeValue(ctx, rl_v);
+                            JS_FreeValue(ctx, rt_v);
+                            JS_FreeValue(ctx, rw_v);
+                            JS_FreeValue(ctx, rh_v);
+
+                            const bdr_l = extGetCssPxProp(ctx, cs, "borderLeftWidth");
+                            const bdr_r = extGetCssPxProp(ctx, cs, "borderRightWidth");
+                            const bdr_t = extGetCssPxProp(ctx, cs, "borderTopWidth");
+                            const bdr_b = extGetCssPxProp(ctx, cs, "borderBottomWidth");
+                            const pad_l = extGetCssPxProp(ctx, cs, "paddingLeft");
+                            const pad_t = extGetCssPxProp(ctx, cs, "paddingTop");
+                            const pad_r = extGetCssPxProp(ctx, cs, "paddingRight");
+                            const pad_b = extGetCssPxProp(ctx, cs, "paddingBottom");
+                            const r_w = extTryUnquantizeSubpixelSize(ctx, el, cs, "width", raw_r_w, pad_l + pad_r, bdr_l + bdr_r);
+                            const r_h = extTryUnquantizeSubpixelSize(ctx, el, cs, "height", raw_r_h, pad_t + pad_b, bdr_t + bdr_b);
+
+                            const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
+                            const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
+                            const cw = extGetFloat64(ctx, cw_v);
+                            const ch = extGetFloat64(ctx, ch_v);
+                            JS_FreeValue(ctx, cw_v);
+                            JS_FreeValue(ctx, ch_v);
+
+                            const raw_pad_w = @max(0.0, extRoundSubpixel4(r_w - bdr_l - bdr_r));
+                            const raw_pad_h = @max(0.0, extRoundSubpixel4(r_h - bdr_t - bdr_b));
+                            const sb_w = if (@round(raw_pad_w) - cw >= 1.0) (@round(raw_pad_w) - cw) else 0.0;
+                            const sb_h = if (@round(raw_pad_h) - ch >= 1.0) (@round(raw_pad_h) - ch) else 0.0;
+                            const eff_pad_w = @max(0.0, extRoundSubpixel4(raw_pad_w - sb_w));
+                            const eff_pad_h = @max(0.0, extRoundSubpixel4(raw_pad_h - sb_h));
+
+                            let max_w = eff_pad_w;
+                            let max_h = eff_pad_h;
+                            const pad_left_edge = r_left + bdr_l;
+                            const pad_top_edge = r_top + bdr_t;
+                            const pad_right_edge = pad_left_edge + eff_pad_w;
+                            const pad_bottom_edge = pad_top_edge + eff_pad_h;
+                            const content_right = @max(0.0, extRoundSubpixel4(eff_pad_w - pad_r));
+                            const content_bottom = @max(0.0, extRoundSubpixel4(eff_pad_h - pad_b));
+                            const is_neg_x = extIsNegativeScrollAxisFromStyle(ctx, cs, false);
+                            const is_neg_y = extIsNegativeScrollAxisFromStyle(ctx, cs, true);
+
+                            const sp_t = if (do_y && !suppressed) extGetCssPxProp(ctx, cs, "scrollPaddingTop") else 0.0;
+                            const sp_b = if (do_y && !suppressed) extGetCssPxProp(ctx, cs, "scrollPaddingBottom") else 0.0;
+                            const sp_l = if (do_x && !suppressed) extGetCssPxProp(ctx, cs, "scrollPaddingLeft") else 0.0;
+                            const sp_r = if (do_x && !suppressed) extGetCssPxProp(ctx, cs, "scrollPaddingRight") else 0.0;
+
+                            let cands_y: [64]f64 = [0.0; 64];
+                            let cand_count_y: u32 = 0;
+                            let cands_y_overflow = false;
+                            let cands_x: [64]f64 = [0.0; 64];
+                            let cand_count_x: u32 = 0;
+                            let cands_x_overflow = false;
+
+                            extWalkReconcileSnapDescendants(
+                                ctx, s, global, gcs, el,
+                                pad_left_edge, pad_top_edge, pad_right_edge, pad_bottom_edge,
+                                content_right, content_bottom,
+                                pad_l, pad_t, pad_r, pad_b,
+                                is_neg_x, is_neg_y,
+                                r_top + bdr_t + sp_t, @max(0.0, ch - sp_t - sp_b),
+                                r_left + bdr_l + sp_l, @max(0.0, cw - sp_l - sp_r),
+                                true, do_y && !suppressed, do_x && !suppressed,
+                                0,
+                                &max_w, &max_h,
+                                unsafe { @ptrCast(&cands_y[0]) }, &cand_count_y, &cands_y_overflow,
+                                unsafe { @ptrCast(&cands_x[0]) }, &cand_count_x, &cands_x_overflow,
+                            );
+
+                            if (do_y) {
+                                const max_y = @max(0.0, @round(max_h) - ch);
+                                if (max_y > 0.0) {
+                                    has_mandatory_snap_box = true;
+                                    const prev_v = JS_GetPropertyStr(ctx, el, "_scrollTop");
+                                    const cur_y = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+                                    JS_FreeValue(ctx, prev_v);
+                                    if (!suppressed) {
+                                        const snapped_y = if (cands_y_overflow)
+                                            extApplyScrollSnap(ctx, global, el, cur_y, max_y, true, is_neg_y)
+                                        else
+                                            extPickBestSnapPos(unsafe { @ptrCast(&cands_y[0]) }, cand_count_y, cur_y, max_y, is_neg_y);
+                                        if (snapped_y != cur_y) {
+                                            * = JS_SetPropertyStr(ctx, el, "_scrollTop", jsFloat(snapped_y));
+                                            changed = true;
+                                        }
+                                    }
+                                } else if (extHasAutoOrScrollOverflow(ctx, cs, "overflowY", "overflow-y")) {
+                                    has_mandatory_snap_box = true;
+                                }
+                            }
+                            if (do_x) {
+                                const max_x = @max(0.0, @round(max_w) - cw);
+                                if (max_x > 0.0) {
+                                    has_mandatory_snap_box = true;
+                                    const prev_v = JS_GetPropertyStr(ctx, el, "_scrollLeft");
+                                    const cur_x = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+                                    JS_FreeValue(ctx, prev_v);
+                                    if (!suppressed) {
+                                        const snapped_x = if (cands_x_overflow)
+                                            extApplyScrollSnap(ctx, global, el, cur_x, max_x, false, is_neg_x)
+                                        else
+                                            extPickBestSnapPos(unsafe { @ptrCast(&cands_x[0]) }, cand_count_x, cur_x, max_x, is_neg_x);
+                                        if (snapped_x != cur_x) {
+                                            * = JS_SetPropertyStr(ctx, el, "_scrollLeft", jsFloat(snapped_x));
+                                            changed = true;
+                                        }
+                                    }
+                                } else if (extHasAutoOrScrollOverflow(ctx, cs, "overflowX", "overflow-x")) {
+                                    has_mandatory_snap_box = true;
+                                }
+                            }
+                        } else if (jsIsException(r)) {
+                            extClearExc(ctx);
+                        }
+                        JS_FreeValue(ctx, r);
+                    }
+                }
             }
-        } else if (snap_y && extHasAutoOrScrollOverflow(ctx, cs, "overflowY", "overflow-y")) {
-            has_mandatory_snap_box = true;
         }
     }
-    if (extHasScrollBox(ctx, global, el, "overflowX", "overflow-x")) {
-        const sw_v = JS_GetPropertyStr(ctx, el, "scrollWidth");
-        const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
-        const max_x = @max(0.0, extGetFloat64(ctx, sw_v) - extGetFloat64(ctx, cw_v));
-        JS_FreeValue(ctx, sw_v);
-        JS_FreeValue(ctx, cw_v);
-        if (max_x > 0.0) {
-            has_mandatory_snap_box = true;
-            const prev_v = JS_GetPropertyStr(ctx, el, "_scrollLeft");
-            const cur_x = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
-            JS_FreeValue(ctx, prev_v);
-            const is_neg_x = extIsNegativeScrollAxis(ctx, global, el, false);
-            const snapped_x = extApplyScrollSnap(ctx, global, el, cur_x, max_x, false, is_neg_x);
-            if (snapped_x != cur_x) {
-                * = JS_SetPropertyStr(ctx, el, "_scrollLeft", jsFloat(snapped_x));
-                changed = true;
+
+    if (!used_fast_path) {
+        if (do_y) {
+            const sh_v = JS_GetPropertyStr(ctx, el, "scrollHeight");
+            const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
+            const max_y = @max(0.0, extGetFloat64(ctx, sh_v) - extGetFloat64(ctx, ch_v));
+            JS_FreeValue(ctx, sh_v);
+            JS_FreeValue(ctx, ch_v);
+            if (max_y > 0.0) {
+                has_mandatory_snap_box = true;
+                const prev_v = JS_GetPropertyStr(ctx, el, "_scrollTop");
+                const cur_y = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+                JS_FreeValue(ctx, prev_v);
+                const is_neg_y = extIsNegativeScrollAxisFromStyle(ctx, cs, true);
+                const snapped_y = extApplyScrollSnap(ctx, global, el, cur_y, max_y, true, is_neg_y);
+                if (snapped_y != cur_y) {
+                    * = JS_SetPropertyStr(ctx, el, "_scrollTop", jsFloat(snapped_y));
+                    changed = true;
+                }
+            } else if (extHasAutoOrScrollOverflow(ctx, cs, "overflowY", "overflow-y")) {
+                has_mandatory_snap_box = true;
             }
-        } else if (snap_x && extHasAutoOrScrollOverflow(ctx, cs, "overflowX", "overflow-x")) {
-            has_mandatory_snap_box = true;
+        }
+        if (do_x) {
+            const sw_v = JS_GetPropertyStr(ctx, el, "scrollWidth");
+            const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
+            const max_x = @max(0.0, extGetFloat64(ctx, sw_v) - extGetFloat64(ctx, cw_v));
+            JS_FreeValue(ctx, sw_v);
+            JS_FreeValue(ctx, cw_v);
+            if (max_x > 0.0) {
+                has_mandatory_snap_box = true;
+                const prev_v = JS_GetPropertyStr(ctx, el, "_scrollLeft");
+                const cur_x = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
+                JS_FreeValue(ctx, prev_v);
+                const is_neg_x = extIsNegativeScrollAxisFromStyle(ctx, cs, false);
+                const snapped_x = extApplyScrollSnap(ctx, global, el, cur_x, max_x, false, is_neg_x);
+                if (snapped_x != cur_x) {
+                    * = JS_SetPropertyStr(ctx, el, "_scrollLeft", jsFloat(snapped_x));
+                    changed = true;
+                }
+            } else if (extHasAutoOrScrollOverflow(ctx, cs, "overflowX", "overflow-x")) {
+                has_mandatory_snap_box = true;
+            }
         }
     }
+
     if (changed) {
         extTriggerScrollEvents(ctx, el);
     } else if (has_mandatory_snap_box) {
