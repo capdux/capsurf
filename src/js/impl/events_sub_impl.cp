@@ -339,6 +339,7 @@ fn registerEventSubclass(
     ctx: *JSContext,
     rt: *JSRuntime,
     global_obj: JSValue,
+    base_ctor: JSValue,
     base_proto: JSValue,
     class_id: *u32,
     name_c: [*c]const u8,
@@ -369,6 +370,9 @@ fn registerEventSubclass(
     JS_SetClassProto(ctx, class_id.*, JS_DupValue(ctx, proto));
 
     const ctor = unsafe { JS_NewCFunction2(ctx, ctor_fn, name_c, ctor_len, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(base_ctor) && !jsIsException(base_ctor) && JS_IsFunction(ctx, base_ctor)) {
+        * = JS_SetPrototype(ctx, ctor, base_ctor);
+    }
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name_c, ctor, JS_PROP_C_W_E); }
     return proto;
@@ -2562,7 +2566,7 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     defer JS_FreeValue(ctx, event_proto);
 
     // 1. ErrorEvent
-    const err_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_errorevent_class_id, "ErrorEvent", "ErrorEvent", qjs_errorevent_finalizer, qjs_errorevent_gc_mark, qjs_errorevent_ctor, 1);
+    const err_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_errorevent_class_id, "ErrorEvent", "ErrorEvent", qjs_errorevent_finalizer, qjs_errorevent_gc_mark, qjs_errorevent_ctor, 1);
     webidlDefineGetterSetter(ctx, err_proto, "message", qjs_errorevent_get_message, null);
     webidlDefineGetterSetter(ctx, err_proto, "filename", qjs_errorevent_get_filename, null);
     webidlDefineGetterSetter(ctx, err_proto, "lineno", qjs_errorevent_get_lineno, null);
@@ -2571,61 +2575,61 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, err_proto);
 
     // 2. HashChangeEvent
-    const hc_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_hashchangeevent_class_id, "HashChangeEvent", "HashChangeEvent", qjs_hashchangeevent_finalizer, null, qjs_hashchangeevent_ctor, 1);
+    const hc_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_hashchangeevent_class_id, "HashChangeEvent", "HashChangeEvent", qjs_hashchangeevent_finalizer, null, qjs_hashchangeevent_ctor, 1);
     webidlDefineGetterSetter(ctx, hc_proto, "oldURL", qjs_hashchangeevent_get_oldurl, null);
     webidlDefineGetterSetter(ctx, hc_proto, "newURL", qjs_hashchangeevent_get_newurl, null);
     JS_FreeValue(ctx, hc_proto);
 
     // 3. PopStateEvent
-    const ps_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_popstateevent_class_id, "PopStateEvent", "PopStateEvent", qjs_popstateevent_finalizer, qjs_popstateevent_gc_mark, qjs_popstateevent_ctor, 1);
+    const ps_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_popstateevent_class_id, "PopStateEvent", "PopStateEvent", qjs_popstateevent_finalizer, qjs_popstateevent_gc_mark, qjs_popstateevent_ctor, 1);
     webidlDefineGetterSetter(ctx, ps_proto, "state", qjs_popstateevent_get_state, null);
     webidlDefineGetterSetter(ctx, ps_proto, "hasUAVisualTransition", qjs_popstateevent_get_hasua, null);
     JS_FreeValue(ctx, ps_proto);
 
     // 4. PageTransitionEvent
-    const pt_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_pagetransitionevent_class_id, "PageTransitionEvent", "PageTransitionEvent", qjs_pagetransitionevent_finalizer, null, qjs_pagetransitionevent_ctor, 1);
+    const pt_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_pagetransitionevent_class_id, "PageTransitionEvent", "PageTransitionEvent", qjs_pagetransitionevent_finalizer, null, qjs_pagetransitionevent_ctor, 1);
     webidlDefineGetterSetter(ctx, pt_proto, "persisted", qjs_pagetransitionevent_get_persisted, null);
     JS_FreeValue(ctx, pt_proto);
 
     // 5. TransitionEvent
-    const tr_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_transitionevent_class_id, "TransitionEvent", "TransitionEvent", qjs_transitionevent_finalizer, null, qjs_transitionevent_ctor, 1);
+    const tr_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_transitionevent_class_id, "TransitionEvent", "TransitionEvent", qjs_transitionevent_finalizer, null, qjs_transitionevent_ctor, 1);
     webidlDefineGetterSetter(ctx, tr_proto, "propertyName", qjs_transitionevent_get_propertyname, null);
     webidlDefineGetterSetter(ctx, tr_proto, "elapsedTime", qjs_transitionevent_get_elapsedtime, null);
     webidlDefineGetterSetter(ctx, tr_proto, "pseudoElement", qjs_transitionevent_get_pseudoelement, null);
     JS_FreeValue(ctx, tr_proto);
 
     // 6. AnimationEvent
-    const an_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_animationevent_class_id, "AnimationEvent", "AnimationEvent", qjs_animationevent_finalizer, null, qjs_animationevent_ctor, 1);
+    const an_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_animationevent_class_id, "AnimationEvent", "AnimationEvent", qjs_animationevent_finalizer, null, qjs_animationevent_ctor, 1);
     webidlDefineGetterSetter(ctx, an_proto, "animationName", qjs_animationevent_get_animationname, null);
     webidlDefineGetterSetter(ctx, an_proto, "elapsedTime", qjs_animationevent_get_elapsedtime, null);
     webidlDefineGetterSetter(ctx, an_proto, "pseudoElement", qjs_animationevent_get_pseudoelement, null);
     JS_FreeValue(ctx, an_proto);
 
     // 7. BeforeUnloadEvent
-    const bu_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_beforeunloadevent_class_id, "BeforeUnloadEvent", "BeforeUnloadEvent", qjs_beforeunloadevent_finalizer, null, qjs_beforeunloadevent_ctor, 1);
+    const bu_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_beforeunloadevent_class_id, "BeforeUnloadEvent", "BeforeUnloadEvent", qjs_beforeunloadevent_finalizer, null, qjs_beforeunloadevent_ctor, 1);
     webidlDefineGetterSetter(ctx, bu_proto, "returnValue", qjs_beforeunloadevent_get_returnvalue, qjs_beforeunloadevent_set_returnvalue);
     JS_FreeValue(ctx, bu_proto);
 
     // 8. PromiseRejectionEvent
-    const pr_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_promiserejectionevent_class_id, "PromiseRejectionEvent", "PromiseRejectionEvent", qjs_promiserejectionevent_finalizer, qjs_promiserejectionevent_gc_mark, qjs_promiserejectionevent_ctor, 2);
+    const pr_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_promiserejectionevent_class_id, "PromiseRejectionEvent", "PromiseRejectionEvent", qjs_promiserejectionevent_finalizer, qjs_promiserejectionevent_gc_mark, qjs_promiserejectionevent_ctor, 2);
     webidlDefineGetterSetter(ctx, pr_proto, "promise", qjs_promiserejectionevent_get_promise, null);
     webidlDefineGetterSetter(ctx, pr_proto, "reason", qjs_promiserejectionevent_get_reason, null);
     JS_FreeValue(ctx, pr_proto);
 
     // 9. SubmitEvent
-    const sub_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_submitevent_class_id, "SubmitEvent", "SubmitEvent", qjs_submitevent_finalizer, qjs_submitevent_gc_mark, qjs_submitevent_ctor, 1);
+    const sub_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_submitevent_class_id, "SubmitEvent", "SubmitEvent", qjs_submitevent_finalizer, qjs_submitevent_gc_mark, qjs_submitevent_ctor, 1);
     webidlDefineGetterSetter(ctx, sub_proto, "submitter", qjs_submitevent_get_submitter, null);
     webidlDefineGetterSetter(ctx, sub_proto, "agentInvoked", qjs_submitevent_get_agent_invoked, null);
     webidlDefineMethod(ctx, sub_proto, "respondWith", qjs_submitevent_respond_with, 1);
     JS_FreeValue(ctx, sub_proto);
 
     // 10. FormDataEvent
-    const fd_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_formdataevent_class_id, "FormDataEvent", "FormDataEvent", qjs_formdataevent_finalizer, qjs_formdataevent_gc_mark, qjs_formdataevent_ctor, 2);
+    const fd_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_formdataevent_class_id, "FormDataEvent", "FormDataEvent", qjs_formdataevent_finalizer, qjs_formdataevent_gc_mark, qjs_formdataevent_ctor, 2);
     webidlDefineGetterSetter(ctx, fd_proto, "formData", qjs_formdataevent_get_formdata, null);
     JS_FreeValue(ctx, fd_proto);
 
     // 11. StorageEvent
-    const st_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_storageevent_class_id, "StorageEvent", "StorageEvent", qjs_storageevent_finalizer, qjs_storageevent_gc_mark, qjs_storageevent_ctor, 1);
+    const st_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_storageevent_class_id, "StorageEvent", "StorageEvent", qjs_storageevent_finalizer, qjs_storageevent_gc_mark, qjs_storageevent_ctor, 1);
     webidlDefineGetterSetter(ctx, st_proto, "key", qjs_storageevent_get_key, null);
     webidlDefineGetterSetter(ctx, st_proto, "oldValue", qjs_storageevent_get_oldvalue, null);
     webidlDefineGetterSetter(ctx, st_proto, "newValue", qjs_storageevent_get_newvalue, null);
@@ -2635,7 +2639,7 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, st_proto);
 
     // 12. MessageEvent
-    const msg_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_messageevent_class_id, "MessageEvent", "MessageEvent", qjs_messageevent_finalizer, qjs_messageevent_gc_mark, qjs_messageevent_ctor, 1);
+    const msg_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_messageevent_class_id, "MessageEvent", "MessageEvent", qjs_messageevent_finalizer, qjs_messageevent_gc_mark, qjs_messageevent_ctor, 1);
     webidlDefineGetterSetter(ctx, msg_proto, "data", qjs_messageevent_get_data, null);
     webidlDefineGetterSetter(ctx, msg_proto, "origin", qjs_messageevent_get_origin, null);
     webidlDefineGetterSetter(ctx, msg_proto, "lastEventId", qjs_messageevent_get_lasteventid, null);
@@ -2646,17 +2650,17 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, msg_proto);
 
     // 13. GamepadEvent
-    const gp_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_gamepadevent_class_id, "GamepadEvent", "GamepadEvent", qjs_gamepadevent_finalizer, qjs_gamepadevent_gc_mark, qjs_gamepadevent_ctor, 1);
+    const gp_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_gamepadevent_class_id, "GamepadEvent", "GamepadEvent", qjs_gamepadevent_finalizer, qjs_gamepadevent_gc_mark, qjs_gamepadevent_ctor, 1);
     webidlDefineGetterSetter(ctx, gp_proto, "gamepad", qjs_gamepadevent_get_gamepad, null);
     JS_FreeValue(ctx, gp_proto);
 
     // 14. ClipboardEvent
-    const cb_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_clipboardevent_class_id, "ClipboardEvent", "ClipboardEvent", qjs_clipboardevent_finalizer, qjs_clipboardevent_gc_mark, qjs_clipboardevent_ctor, 1);
+    const cb_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_clipboardevent_class_id, "ClipboardEvent", "ClipboardEvent", qjs_clipboardevent_finalizer, qjs_clipboardevent_gc_mark, qjs_clipboardevent_ctor, 1);
     webidlDefineGetterSetter(ctx, cb_proto, "clipboardData", qjs_clipboardevent_get_clipboarddata, null);
     JS_FreeValue(ctx, cb_proto);
 
     // 15. SecurityPolicyViolationEvent
-    const spv_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_spvevent_class_id, "SecurityPolicyViolationEvent", "SecurityPolicyViolationEvent", qjs_spvevent_finalizer, null, qjs_spvevent_ctor, 1);
+    const spv_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_spvevent_class_id, "SecurityPolicyViolationEvent", "SecurityPolicyViolationEvent", qjs_spvevent_finalizer, null, qjs_spvevent_ctor, 1);
     webidlDefineGetterSetter(ctx, spv_proto, "documentURI", qjs_spvevent_get_documenturi, null);
     webidlDefineGetterSetter(ctx, spv_proto, "referrer", qjs_spvevent_get_referrer, null);
     webidlDefineGetterSetter(ctx, spv_proto, "blockedURI", qjs_spvevent_get_blockeduri, null);
@@ -2672,21 +2676,21 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, spv_proto);
 
     // 16. DeviceMotionEventAcceleration (inherits Object.prototype)
-    const accel_proto = registerEventSubclass(ctx, rt, global_obj, jsUndefined(), &g_devicemotioneventaccel_class_id, "DeviceMotionEventAcceleration", "DeviceMotionEventAcceleration", qjs_accel_finalizer, null, qjs_accel_ctor, 0);
+    const accel_proto = registerEventSubclass(ctx, rt, global_obj, jsUndefined(), jsUndefined(), &g_devicemotioneventaccel_class_id, "DeviceMotionEventAcceleration", "DeviceMotionEventAcceleration", qjs_accel_finalizer, null, qjs_accel_ctor, 0);
     webidlDefineGetterSetter(ctx, accel_proto, "x", qjs_accel_get_x, null);
     webidlDefineGetterSetter(ctx, accel_proto, "y", qjs_accel_get_y, null);
     webidlDefineGetterSetter(ctx, accel_proto, "z", qjs_accel_get_z, null);
     JS_FreeValue(ctx, accel_proto);
 
     // 17. DeviceMotionEventRotationRate (inherits Object.prototype)
-    const rot_proto = registerEventSubclass(ctx, rt, global_obj, jsUndefined(), &g_devicemotioneventrot_class_id, "DeviceMotionEventRotationRate", "DeviceMotionEventRotationRate", qjs_rot_finalizer, null, qjs_rot_ctor, 0);
+    const rot_proto = registerEventSubclass(ctx, rt, global_obj, jsUndefined(), jsUndefined(), &g_devicemotioneventrot_class_id, "DeviceMotionEventRotationRate", "DeviceMotionEventRotationRate", qjs_rot_finalizer, null, qjs_rot_ctor, 0);
     webidlDefineGetterSetter(ctx, rot_proto, "alpha", qjs_rot_get_alpha, null);
     webidlDefineGetterSetter(ctx, rot_proto, "beta", qjs_rot_get_beta, null);
     webidlDefineGetterSetter(ctx, rot_proto, "gamma", qjs_rot_get_gamma, null);
     JS_FreeValue(ctx, rot_proto);
 
     // 18. DeviceMotionEvent
-    const dm_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_devicemotionevent_class_id, "DeviceMotionEvent", "DeviceMotionEvent", qjs_devicemotionevent_finalizer, qjs_devicemotionevent_gc_mark, qjs_devicemotionevent_ctor, 1);
+    const dm_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_devicemotionevent_class_id, "DeviceMotionEvent", "DeviceMotionEvent", qjs_devicemotionevent_finalizer, qjs_devicemotionevent_gc_mark, qjs_devicemotionevent_ctor, 1);
     webidlDefineGetterSetter(ctx, dm_proto, "acceleration", qjs_devicemotionevent_get_accel, null);
     webidlDefineGetterSetter(ctx, dm_proto, "accelerationIncludingGravity", qjs_devicemotionevent_get_accel_g, null);
     webidlDefineGetterSetter(ctx, dm_proto, "rotationRate", qjs_devicemotionevent_get_rot, null);
@@ -2694,7 +2698,7 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, dm_proto);
 
     // 19. DeviceOrientationEvent
-    const do_proto = registerEventSubclass(ctx, rt, global_obj, event_proto, &g_deviceorientationevent_class_id, "DeviceOrientationEvent", "DeviceOrientationEvent", qjs_deviceorientationevent_finalizer, null, qjs_deviceorientationevent_ctor, 1);
+    const do_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_deviceorientationevent_class_id, "DeviceOrientationEvent", "DeviceOrientationEvent", qjs_deviceorientationevent_finalizer, null, qjs_deviceorientationevent_ctor, 1);
     webidlDefineGetterSetter(ctx, do_proto, "alpha", qjs_deviceorientationevent_get_alpha, null);
     webidlDefineGetterSetter(ctx, do_proto, "beta", qjs_deviceorientationevent_get_beta, null);
     webidlDefineGetterSetter(ctx, do_proto, "gamma", qjs_deviceorientationevent_get_gamma, null);

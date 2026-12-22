@@ -1567,3 +1567,6 @@
 
 ### P2516 (2026-12-22)
 - Cleared `ValidityState` and added `HTMLDialogElement.closedBy`: `5,194/5,822` & `2,329/2,831` (**65 consecutive positive batches, `+1,964` cumulative**).
+
+### P2517 (2026-12-22)
+- Fixed `HTMLDialogElement.{close,requestClose}` arity and 17 `Event` subclass constructor prototype chains in one shot: crossed **`5,200`** on `idlharness.https.html` (`5,206/5,822` & `2,341/2,831`, **66 consecutive positive batches, `+1,988` cumulative**).

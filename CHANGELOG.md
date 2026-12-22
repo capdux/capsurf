@@ -2599,3 +2599,8 @@
 - `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/html_input_impl.cp`: use `makeValidityState` helper instead of `new ValidityState(...)`.
 - `src/js/impl/html_element_impl.cp`: add branded `HTMLDialogElement.prototype.closedBy` getter/setter.
 - Result: `html/dom/idlharness.https.html` `5,191 -> 5,194/5,822` (`+3`), `html/dom/idlharness.any.html` `2,326 -> 2,329/2,831` (`+3`); **65 consecutive positive batches (`+1,964` cumulative).**
+
+### P2517 (2026-12-22)
+- `src/js/impl/html_element_impl.cp`: fix `HTMLDialogElement.prototype.{close,requestClose}` `.length` from `1` to `0`.
+- `src/js/impl/events_sub_impl.cp`: pass `base_ctor` (`Event`) to `registerEventSubclass` for all 17 `Event` subclasses (`SubmitEvent`, `FormDataEvent`, `ErrorEvent`, `HashChangeEvent`, `PopStateEvent`, `PageTransitionEvent`, `TransitionEvent`, `AnimationEvent`, `BeforeUnloadEvent`, `PromiseRejectionEvent`, `StorageEvent`, `MessageEvent`, `GamepadEvent`, `ClipboardEvent`, `SecurityPolicyViolationEvent`, `DeviceMotionEvent`, `DeviceOrientationEvent`).
+- Result: **`html/dom/idlharness.https.html` `5,194 -> 5,206/5,822` (`+12`, crossed `5,200`!)**, **`html/dom/idlharness.any.html` `2,329 -> 2,341/2,831` (`+12`)**; **66 consecutive positive batches (`+1,988` cumulative).**

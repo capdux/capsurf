@@ -2662,8 +2662,8 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineGetterSetter(ctx, dlg_proto, "closedBy", qjs_dialog_get_closed_by, qjs_dialog_set_closed_by);
     webidlDefineMethod(ctx, dlg_proto, "show", qjs_dialog_show, 0);
     webidlDefineMethod(ctx, dlg_proto, "showModal", qjs_dialog_show_modal, 0);
-    webidlDefineMethod(ctx, dlg_proto, "close", qjs_dialog_close, 1);
-    webidlDefineMethod(ctx, dlg_proto, "requestClose", qjs_dialog_request_close, 1);
+    webidlDefineMethod(ctx, dlg_proto, "close", qjs_dialog_close, 0);
+    webidlDefineMethod(ctx, dlg_proto, "requestClose", qjs_dialog_request_close, 0);
 
     webidlDefineToStringTag(ctx, dlg_proto, "HTMLDialogElement");
     JS_SetClassProto(ctx, g_html_dialog_element_class_id, JS_DupValue(ctx, dlg_proto));
