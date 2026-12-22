@@ -2904,3 +2904,9 @@
 - `src/js/impl/index_doc_ext_impl.cp` + 5 call sites (`history_location`, `dom_parser`, `html_shim_parser`, `window_tail_globals`, `html_image_iframe`): make `Document.prototype.URL` and `documentURI` readonly (`jsUndefined()` setter) and route internal writes to `_url` / `_documentURI`.
 - `src/js/impl/index_boot_impl.cp`: replace 3 stale `JS_CallConstructor(nl_ctor)` calls in `qjs_ib_doc_child_nodes_get` with `__capsurf_makeLiveNodeList` (fixing hidden iframe script abort regression from P2585).
 - Result: **`dom/idlharness.any.html` `608 -> 610/757` (`+2`, `+103` vs DB)**, **`dom/idlharness.window.html` `1,712 -> 1,714/1,960` (`+2`, `+195` vs DB)**; **`iframe_sandbox_popups_*` 6/6 PASS**, zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2592 (2026-12-23)
+- `src/js/dom_binding.cp`: add `requireDocBrand` helper and apply to `Document.prototype` getters/setters (`compatMode`, `documentElement`, `head`, `body`, `title`, `implementation`, `parentNode`, `nodeType`, `nodeName`).
+- `src/js/impl/window_lifecycle_doc_impl.cp`: brand-check `qjs_wld_doc_doctype_get` (keeping `onreadystatechange` returning `jsUndefined()` so `html/dom/idlharness` stays 100%).
+- `src/js/impl/window_tail_globals_impl.cp`: fall back to `_contentDocument` / `_contentWindow` in `wtgTdActionSequenceRun` wheel routing for cross-origin iframes (`scroll-cross-origin-iframes.html` `496ms -> 946ms`).
+- Result: **`dom/idlharness.any.html` `610 -> 612/757` (`+2`, `+105` vs DB)**, **`dom/idlharness.window.html` `1,714 -> 1,716/1,960` (`+2`, `+197` vs DB)**; zero regression on `html/dom/idlharness.https.html` (`5,823/5,823`) & `.any.html` (`2,776/2,831`) & `scrollend-event-fired-after-snap.html` (`2/2`)!

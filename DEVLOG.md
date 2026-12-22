@@ -1766,3 +1766,8 @@
 ### P2591 (2026-12-23)
 - Removed setters from `Document.prototype.{URL,documentURI}` across 6 files and fixed `qjs_ib_doc_child_nodes_get` (`index_boot_impl.cp`) calling `JS_CallConstructor(nl_ctor)` instead of `__capsurf_makeLiveNodeList` (found via `gdb` on `scroll-cross-origin-iframes.sub.html`).
 - **`dom/idlharness.any.html` `610/757` (`+103` vs DB)**, **`dom/idlharness.window.html` `1,714/1,960` (`+195` vs DB)**, `iframe_sandbox_popups_*` 6/6 PASS.
+
+### P2592 (2026-12-23)
+- Added `requireDocBrand` across `dom_binding.cp` (`Document.prototype` getters/setters) and `qjs_wld_doc_doctype_get` (`window_lifecycle_doc_impl.cp`); restored `onreadystatechange` `jsUndefined()` after regression check caught `html/dom/idlharness.https.html` `5,823 -> 5,822`.
+- Fixed `wtgTdActionSequenceRun` (`window_tail_globals_impl.cp:18049`) cross-origin iframe wheel routing fallback to `_contentDocument` / `_contentWindow`.
+- **`dom/idlharness.any.html` `612/757` (`+105` vs DB)**, **`dom/idlharness.window.html` `1,716/1,960` (`+197` vs DB)**, `html/dom/idlharness.https.html` `5,823/5,823`.

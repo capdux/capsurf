@@ -1478,7 +1478,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
 @c fn qjs_wld_doc_doctype_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!wldIsObj(this_val)) return jsNull();
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_doctype") };
     if (!jsIsUndefined(cached)) return cached;
     JS_FreeValue(ctx, cached);

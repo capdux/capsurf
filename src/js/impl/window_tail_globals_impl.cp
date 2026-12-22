@@ -18046,12 +18046,20 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                     }
                     // Route into nested iframes if hit target is an iframe element
                     while (wtgIsObj(hit) && wheel_tx_frame_depth < 8) {
-                        const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+                        let cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+                        if (!wtgIsObj(cdoc)) {
+                            JS_FreeValue(ctx, cdoc);
+                            cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "_contentDocument") };
+                        }
                         if (!wtgIsObj(cdoc)) {
                             JS_FreeValue(ctx, cdoc);
                             break;
                         }
                         let cwin = unsafe { JS_GetPropertyStr(ctx, hit, "contentWindow") };
+                        if (!wtgIsObj(cwin)) {
+                            JS_FreeValue(ctx, cwin);
+                            cwin = unsafe { JS_GetPropertyStr(ctx, hit, "_contentWindow") };
+                        }
                         if (!wtgIsObj(cwin)) {
                             JS_FreeValue(ctx, cwin);
                             cwin = unsafe { JS_GetPropertyStr(ctx, cdoc, "defaultView") };
