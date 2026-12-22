@@ -2873,3 +2873,8 @@
 - `src/js/impl/window_tail_globals_impl.cp`: add `"use strict";` to `wm`/`wg`/`ws` in `wrapProtoRealmErrors` so sloppy mode no longer boxes `this = null` to `globalThis`.
 - `src/js/impl/{node_core,node_dom_core,fragment_shadow,html_image_iframe,window_lifecycle_doc,dom_parser,html_shim_parser}_impl.cp`: make `parentNode` readonly (`null` setter) and route internal writes to `_parentNode` (0 `SetPropertyStr("parentNode")` remaining); add explicit `argc` `TypeError` checks to `contains`, `appendChild`, `removeChild`, `replaceChild`, `compareDocumentPosition`.
 - Result: **`dom/idlharness.any.html` `576 -> 581/757` (`+5`, `+74` vs DB)**, **`dom/idlharness.window.html` `1,582 -> 1,595/1,960` (`+13`, `+76` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2584 (2026-12-23)
+- `src/js/impl/events_core_impl.cp`: add `argc < 2` / `< 1` `TypeError` checks to `addEventListener`, `removeEventListener`, and `dispatchEvent`.
+- `src/js/dom_binding.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/fragment_shadow_impl.cp`: add `argc < 1` / `< 2` `TypeError` checks to `appendChild`, `insertBefore`, `removeChild`, and `replaceChild` across `Document`/`DocumentFragment`/`Element`.
+- Result: **`dom/idlharness.any.html` `581 -> 585/757` (`+4`, `+78` vs DB, `Event`+`CustomEvent`+`EventTarget` ALL 100% green!)**, **`dom/idlharness.window.html` `1,595 -> 1,627/1,960` (`+32`, `+108` vs DB, crossed `1,600`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!

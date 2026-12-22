@@ -2696,6 +2696,12 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
     if (!isValidEventTargetReceiver(ctx, target_val)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'addEventListener' on 'EventTarget': Illegal invocation");
     }
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only 1 present.");
+    }
     const options = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     let capture = false;
     let once = false;
@@ -2729,7 +2735,6 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
     if (!sig_ok) return jsException();
     defer JS_FreeValue(ctx, signal);
 
-    if (argc < 2) return jsUndefined();
     const type_arg = unsafe { argv[0] };
     const cb_arg = unsafe { argv[1] };
     if (jsIsUndefined(type_arg) || jsIsNull(type_arg) || jsIsNull(cb_arg) || jsIsUndefined(cb_arg)) return jsUndefined();
@@ -2865,6 +2870,12 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
     if (!isValidEventTargetReceiver(ctx, target_val)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeEventListener' on 'EventTarget': Illegal invocation");
     }
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'removeEventListener' on 'EventTarget': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeEventListener' on 'EventTarget': 2 arguments required, but only 1 present.");
+    }
     const options = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     let capture = false;
     if (options.tag == JS_TAG_OBJECT) {
@@ -2876,7 +2887,6 @@ fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
         capture = jsToBool(ctx, options);
     }
 
-    if (argc < 2) return jsUndefined();
     const type_arg = unsafe { argv[0] };
     const cb_arg = unsafe { argv[1] };
     if (!jsToBool(ctx, type_arg) || jsIsNull(cb_arg) || jsIsUndefined(cb_arg)) return jsUndefined();
@@ -4769,7 +4779,10 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     if (!isValidEventTargetReceiver(ctx, target_val)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent' on 'EventTarget': Illegal invocation");
     }
-    const event = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent' on 'EventTarget': 1 argument required, but only 0 present.");
+    }
+    const event = unsafe { argv[0] };
     if (event.tag != JS_TAG_OBJECT) {
         return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");
     }

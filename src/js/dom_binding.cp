@@ -1553,7 +1553,9 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
 }
 
 @c fn js_element_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
+    }
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) {
         const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -1587,7 +1589,12 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
 }
 
 @c fn js_element_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 1 present.");
+    }
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) {
         const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -1637,7 +1644,9 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
 }
 
 @c fn js_element_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': 1 argument required, but only 0 present.");
+    }
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) {
         const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -1687,7 +1696,12 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
 }
 
 @c fn js_element_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 2) return jsUndefined();
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 1 present.");
+    }
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) {
         const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);

@@ -1742,3 +1742,7 @@
 ### P2582 (2026-12-23)
 - Added `"use strict";` to `wrapProtoRealmErrors` (`wm`/`wg`/`ws`) in `window_tail_globals_impl.cp` to stop sloppy-mode boxing of `this = null` to `globalThis`, and converted `parentNode` to readonly across 8 `src/js/impl/*` files with explicit `Node` `argc` `TypeError` checks.
 - **`dom/idlharness.any.html` `576 -> 581/757` (`+74` vs DB)**, **`dom/idlharness.window.html` `1,582 -> 1,595/1,960` (`+76` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2584 (2026-12-23)
+- Added WebIDL `argc` `TypeError` checks for `EventTarget.{addEventListener,removeEventListener,dispatchEvent}` and `Node`/`Document`/`DocumentFragment` child-mutation methods across 5 files.
+- **`dom/idlharness.any.html` `581 -> 585/757` (`+78` vs DB, `Event`+`CustomEvent`+`EventTarget` 100% green!)**, **`dom/idlharness.window.html` `1,595 -> 1,627/1,960` (`+32`, `+108` vs DB, crossed `1,600`!)**, zero regression on `html/dom/idlharness.*`.

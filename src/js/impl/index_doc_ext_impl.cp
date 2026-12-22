@@ -3283,6 +3283,9 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
+    }
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 1 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);
@@ -3334,6 +3337,9 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': 1 argument required, but only 0 present.");
+    }
     const orig = unsafe { func_data[0] };
     let res = jsUndefined();
     if (JS_IsFunction(ctx, orig)) {
@@ -3373,6 +3379,12 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 1 present.");
+    }
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 1 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);
@@ -3523,6 +3535,12 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
 @c fn qjs_de_doc_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 1 present.");
+    }
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 2 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);

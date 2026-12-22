@@ -612,7 +612,10 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
 }
 
 @c fn qjs_df_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
+    }
+    const child = unsafe { argv[0] };
     if (child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, child);
 
     const track_ce = fsShouldTrackShadowCe(ctx, this_val, child);
@@ -631,8 +634,14 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
 }
 
 @c fn qjs_df_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const ref_child = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 1 present.");
+    }
+    const new_child = unsafe { argv[0] };
+    const ref_child = unsafe { argv[1] };
     if (new_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, new_child);
 
     const track_ce = fsShouldTrackShadowCe(ctx, this_val, new_child);
@@ -716,7 +725,10 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 }
 
 @c fn qjs_df_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': 1 argument required, but only 0 present.");
+    }
+    const child = unsafe { argv[0] };
     if (child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, child);
 
     const ic_v = JS_GetPropertyStr(ctx, this_val, "isConnected");
@@ -875,8 +887,14 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 }
 
 @c fn qjs_df_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const old_child = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (argc < 2) {
+        if (argc <= 0) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 0 present.");
+        }
+        return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only 1 present.");
+    }
+    const new_child = unsafe { argv[0] };
+    const old_child = unsafe { argv[1] };
     if (new_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, new_child);
     if (old_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, old_child);
 
