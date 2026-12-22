@@ -1754,3 +1754,7 @@
 ### P2587 (2026-12-23)
 - Marked `NodeList.prototype.{keys,values,entries,forEach}` enumerable, made `HTMLCollection` throw `Illegal constructor`, and added `argc < 1` checks on 4 `Attr` methods.
 - **`NodeList`, `HTMLCollection`, and all of `?include=Node` now 100% green**: `dom/idlharness.any.html` `590/757` (`+83` vs DB), `dom/idlharness.window.html` `1,694/1,960` (`+175` vs DB), zero regression on `html/dom/idlharness.*`.
+
+### P2588 (2026-12-23)
+- Fixed `WrappedMO` prototype descriptor/constructor identity (`wpt_native_runner.cp`) and hardened `MutationRecord`/`MutationObserver` WebIDL conformance across 6 `src/js/impl/*` files.
+- **`MutationObserver` + `MutationRecord` 100% green**: `dom/idlharness.any.html` `603/757` (`+96` vs DB, crossed `600`!), `dom/idlharness.window.html` `1,707/1,960` (`+188` vs DB, crossed `1,700`!), zero regression on `html/dom/idlharness.*`.

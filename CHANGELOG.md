@@ -2889,3 +2889,8 @@
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/collections_node_impl.cp`: migrate last `new HTMLCollection` call to `__capsurf_makeHtmlCollection` and make `qjs_hc_ctor` throw `Illegal constructor`.
 - `src/js/impl/attr_map_impl.cp`: add `argc < 1` `TypeError` checks to `Attr`'s `lookupNamespaceURI`/`lookupPrefix`/`isDefaultNamespace`/`isSameNode`.
 - Result: **`NodeList` + `HTMLCollection` + ALL of `?include=Node` 100% GREEN** — **`dom/idlharness.any.html` `588 -> 590/757` (`+83` vs DB)**, **`dom/idlharness.window.html` `1,688 -> 1,694/1,960` (`+175` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2588 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: lock `WrappedMO.prototype` non-writable/non-configurable, restore `prototype.constructor === MutationObserver`, and throw `TypeError` without `new`.
+- `src/js/impl/node_core_impl.cp` + 5 call sites (`element_core`, `element_ext`, `node_dom_core`, `fragment_shadow`, `html_shim_parser`): make `MutationRecord` throw `Illegal constructor`, `length=0`, remove setters on 9 readonly fields (with `__capsurf_createMutationRecord`/`__capsurf_mrSetField` internal helpers), set `observe.length=1`, and add `Symbol.toStringTag`.
+- Result: **`MutationObserver` + `MutationRecord` 100% GREEN** — **`dom/idlharness.any.html` `590 -> 603/757` (`+13`, `+96` vs DB, crossed `600`!)**, **`dom/idlharness.window.html` `1,694 -> 1,707/1,960` (`+13`, `+188` vs DB, crossed `1,700`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!

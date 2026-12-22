@@ -1304,13 +1304,13 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 
     * = JS_SetPropertyStr(ctx, this_val, "textContent", JS_DupValue(ctx, str_val));
     const nm = JS_GetPropertyStr(ctx, global, "notifyMutation");
-    const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
+    const mr_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createMutationRecord");
     defer JS_FreeValue(ctx, nm);
-    defer JS_FreeValue(ctx, mr_ctor);
-    if (JS_IsFunction(ctx, nm) && JS_IsFunction(ctx, mr_ctor)) {
+    defer JS_FreeValue(ctx, mr_factory);
+    if (JS_IsFunction(ctx, nm) && JS_IsFunction(ctx, mr_factory)) {
         const kind = jsNewString(ctx, "characterData");
         let cargs: [2]JSValue = [kind, this_val];
-        const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&cargs[0])) };
+        const rec = unsafe { JS_Call(ctx, mr_factory, global, 2, @ptrCast(&cargs[0])) };
         JS_FreeValue(ctx, kind);
         if (!jsIsException(rec)) {
             let margs: [1]JSValue = [rec];
@@ -2709,23 +2709,41 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const nm = JS_GetPropertyStr(ctx, global, "notifyMutation");
-    const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
+    const mr_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createMutationRecord");
+    const mr_set = JS_GetPropertyStr(ctx, global, "__capsurf_mrSetField");
     defer JS_FreeValue(ctx, nm);
-    defer JS_FreeValue(ctx, mr_ctor);
-    if (!JS_IsFunction(ctx, nm) || !JS_IsFunction(ctx, mr_ctor)) return;
+    defer JS_FreeValue(ctx, mr_factory);
+    defer JS_FreeValue(ctx, mr_set);
+    if (!JS_IsFunction(ctx, nm) || !JS_IsFunction(ctx, mr_factory)) return;
 
     const kind = jsNewString(ctx, "attributes");
     let cargs: [2]JSValue = [kind, el];
-    const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&cargs[0])) };
+    const rec = unsafe { JS_Call(ctx, mr_factory, global, 2, @ptrCast(&cargs[0])) };
     JS_FreeValue(ctx, kind);
     if (jsIsException(rec)) {
         extClearExc(ctx);
         JS_FreeValue(ctx, rec);
         return;
     }
-    * = JS_SetPropertyStr(ctx, rec, "attributeName", jsNewString(ctx, attr_name));
-    * = JS_SetPropertyStr(ctx, rec, "attributeNamespace", jsNull());
-    * = JS_SetPropertyStr(ctx, rec, "oldValue", JS_DupValue(ctx, old_val));
+    if (JS_IsFunction(ctx, mr_set)) {
+        const k_an = jsNewString(ctx, "attributeName");
+        const v_an = jsNewString(ctx, attr_name);
+        let a1: [3]JSValue = [rec, k_an, v_an];
+        const r1 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a1[0])) };
+        JS_FreeValue(ctx, k_an);
+        JS_FreeValue(ctx, v_an);
+        if (jsIsException(r1)) extClearExc(ctx) else JS_FreeValue(ctx, r1);
+        const k_ns = jsNewString(ctx, "attributeNamespace");
+        let a2: [3]JSValue = [rec, k_ns, jsNull()];
+        const r2 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a2[0])) };
+        JS_FreeValue(ctx, k_ns);
+        if (jsIsException(r2)) extClearExc(ctx) else JS_FreeValue(ctx, r2);
+        const k_ov = jsNewString(ctx, "oldValue");
+        let a3: [3]JSValue = [rec, k_ov, old_val];
+        const r3 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a3[0])) };
+        JS_FreeValue(ctx, k_ov);
+        if (jsIsException(r3)) extClearExc(ctx) else JS_FreeValue(ctx, r3);
+    }
     let margs: [1]JSValue = [rec];
     const mres = unsafe { JS_Call(ctx, nm, global, 1, @ptrCast(&margs[0])) };
     if (jsIsException(mres)) extClearExc(ctx);

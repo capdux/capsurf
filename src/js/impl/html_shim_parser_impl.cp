@@ -2494,27 +2494,39 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     const new_len = jsArrayLen(ctx, kids);
     if (old_len > 0 || new_len > 0) {
         const nm = getGlobalProp(ctx, "__capsurf_notifyMutation");
-        const mr_ctor = getGlobalProp(ctx, "MutationRecord");
-        if (JS_IsFunction(ctx, nm) && JS_IsFunction(ctx, mr_ctor)) {
+        const mr_factory = getGlobalProp(ctx, "__capsurf_createMutationRecord");
+        const mr_set = getGlobalProp(ctx, "__capsurf_mrSetField");
+        if (JS_IsFunction(ctx, nm) && JS_IsFunction(ctx, mr_factory)) {
             const kind = jsNewString(ctx, "childList");
             let cargs: [2]JSValue = [kind, this_val];
-            const rec = JS_CallConstructor(ctx, mr_ctor, 2, unsafe { @ptrCast(&cargs[0]) });
+            const global = JS_GetGlobalObject(ctx);
+            const rec = JS_Call(ctx, mr_factory, global, 2, unsafe { @ptrCast(&cargs[0]) });
             JS_FreeValue(ctx, kind);
             if (!jsIsException(rec)) {
-                * = JS_SetPropertyStr(ctx, rec, "removedNodes", JS_DupValue(ctx, removed_arr));
-                * = JS_SetPropertyStr(ctx, rec, "addedNodes", JS_DupValue(ctx, kids));
+                if (JS_IsFunction(ctx, mr_set)) {
+                    const k_rn = jsNewString(ctx, "removedNodes");
+                    let a1: [3]JSValue = [rec, k_rn, removed_arr];
+                    const r1 = JS_Call(ctx, mr_set, global, 3, unsafe { @ptrCast(&a1[0]) });
+                    JS_FreeValue(ctx, k_rn);
+                    if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r1);
+                    const k_an = jsNewString(ctx, "addedNodes");
+                    let a2: [3]JSValue = [rec, k_an, kids];
+                    const r2 = JS_Call(ctx, mr_set, global, 3, unsafe { @ptrCast(&a2[0]) });
+                    JS_FreeValue(ctx, k_an);
+                    if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r2);
+                }
                 let margs: [1]JSValue = [rec];
-                const global = JS_GetGlobalObject(ctx);
                 const mres = JS_Call(ctx, nm, global, 1, unsafe { @ptrCast(&margs[0]) });
                 if (jsIsException(mres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, mres);
-                JS_FreeValue(ctx, global);
             } else {
                 JS_FreeValue(ctx, JS_GetException(ctx));
             }
+            JS_FreeValue(ctx, global);
             JS_FreeValue(ctx, rec);
         }
         JS_FreeValue(ctx, nm);
-        JS_FreeValue(ctx, mr_ctor);
+        JS_FreeValue(ctx, mr_set);
+        JS_FreeValue(ctx, mr_factory);
     }
     JS_FreeValue(ctx, kids);
     JS_FreeValue(ctx, removed_arr);

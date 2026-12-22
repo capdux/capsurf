@@ -3197,6 +3197,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    if (typeof root.MutationObserver === 'function' && !root.MutationObserver.__capsurfWptWrapped) {\n" ++
     "      var OrigMO = root.MutationObserver;\n" ++
     "      var WrappedMO = function MutationObserver(cb) {\n" ++
+    "        if (!new.target) {\n" ++
+    "          throw new TypeError(\"Failed to construct 'MutationObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.\");\n" ++
+    "        }\n" ++
     "        var wrappedCb = cb;\n" ++
     "        if (typeof cb === 'function' && cb.__capsurfWptRealmWin) {\n" ++
     "          var realmWin = cb.__capsurfWptRealmWin;\n" ++
@@ -3223,8 +3226,24 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        };\n" ++
     "        return inst;\n" ++
     "      };\n" ++
-    "      WrappedMO.prototype = OrigMO.prototype;\n" ++
-    "      WrappedMO.__capsurfWptWrapped = true;\n" ++
+    "      Object.defineProperty(WrappedMO, 'prototype', {\n" ++
+    "        value: OrigMO.prototype,\n" ++
+    "        writable: false,\n" ++
+    "        enumerable: false,\n" ++
+    "        configurable: false\n" ++
+    "      });\n" ++
+    "      Object.defineProperty(OrigMO.prototype, 'constructor', {\n" ++
+    "        value: WrappedMO,\n" ++
+    "        writable: true,\n" ++
+    "        enumerable: false,\n" ++
+    "        configurable: true\n" ++
+    "      });\n" ++
+    "      Object.defineProperty(WrappedMO, '__capsurfWptWrapped', {\n" ++
+    "        value: true,\n" ++
+    "        writable: false,\n" ++
+    "        enumerable: false,\n" ++
+    "        configurable: false\n" ++
+    "      });\n" ++
     "      root.MutationObserver = WrappedMO;\n" ++
     "    }\n" ++
     "    if (typeof root.DOMParser === 'function') {\n" ++

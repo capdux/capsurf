@@ -31,8 +31,10 @@ import {
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyGetSet,
+    JS_ValueToAtom,
     JS_NewAtom,
     JS_FreeAtom,
     JS_NewCFunction2,
@@ -921,9 +923,14 @@ fn getMutationObserverData(ctx: *JSContext, val: JSValue): (*MutationObserverDat
 
 @c fn qjs_mutation_record_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
-    if (argc == 0) {
-        return webidlThrowTypeError(ctx, "Illegal constructor");
-    }
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_create_mutation_record_global(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Type required");
     const obj = JS_NewObjectClass(ctx, g_mutation_record_class_id);
     if (jsIsException(obj)) return obj;
     const alloc = std.heap.c_allocator;
@@ -944,6 +951,33 @@ fn getMutationObserverData(ctx: *JSContext, val: JSValue): (*MutationObserverDat
         * = unsafe { JS_SetOpaque(obj, @ptrCast(r)) };
     }
     return obj;
+}
+
+@c fn qjs_mr_set_field_global(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const rec = unsafe { argv[0] };
+    const name_val = unsafe { argv[1] };
+    const val = unsafe { argv[2] };
+    let slen: usize = 0;
+    const cptr = JS_ToCStringLen2(ctx, &slen, name_val, 0);
+    if (cptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, cptr);
+    const name = unsafe { cptr.?[0..slen] };
+    let field_idx: i32 = -1;
+    if (std.mem.eql(u8, name, "type")) field_idx = 0
+    else if (std.mem.eql(u8, name, "target")) field_idx = 1
+    else if (std.mem.eql(u8, name, "addedNodes")) field_idx = 2
+    else if (std.mem.eql(u8, name, "removedNodes")) field_idx = 3
+    else if (std.mem.eql(u8, name, "previousSibling")) field_idx = 4
+    else if (std.mem.eql(u8, name, "nextSibling")) field_idx = 5
+    else if (std.mem.eql(u8, name, "attributeName")) field_idx = 6
+    else if (std.mem.eql(u8, name, "attributeNamespace")) field_idx = 7
+    else if (std.mem.eql(u8, name, "oldValue")) field_idx = 8;
+    if (field_idx >= 0) {
+        return mrSetField(ctx, rec, val, field_idx);
+    }
+    return jsUndefined();
 }
 
 fn mrGetField(ctx: *JSContext, this_val: JSValue, field_idx: i32): JSValue {
@@ -1001,6 +1035,18 @@ fn mrSetField(ctx: *JSContext, this_val: JSValue, val: JSValue, field_idx: i32):
 @c fn qjs_mr_set_attr_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return mrSetField(ctx, this_val, if (argc >= 1) unsafe { argv[0] } else jsUndefined(), 7); }
 @c fn qjs_mr_get_old_val(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return mrGetField(ctx, this_val, 8); }
 @c fn qjs_mr_set_old_val(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { return mrSetField(ctx, this_val, if (argc >= 1) unsafe { argv[0] } else jsUndefined(), 8); }
+
+fn ncDefineToStringTag(ctx: *JSContext, global_obj: JSValue, proto: JSValue, tag: [*:0]const u8) {
+    const sym_ctor = JS_GetPropertyStr(ctx, global_obj, "Symbol");
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (sym_ctor.tag != JS_TAG_OBJECT && !JS_IsFunction(ctx, sym_ctor)) return;
+    const tag_sym = JS_GetPropertyStr(ctx, sym_ctor, "toStringTag");
+    defer JS_FreeValue(ctx, tag_sym);
+    if (jsIsUndefined(tag_sym)) return;
+    const atom = JS_ValueToAtom(ctx, tag_sym);
+    * = JS_DefinePropertyValue(ctx, proto, atom, jsNewString(ctx, std.mem.span(tag)), JS_PROP_CONFIGURABLE);
+    JS_FreeAtom(ctx, atom);
+}
 
 fn defineGetterSetter(
     ctx: *JSContext,
@@ -4922,30 +4968,34 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 
     // Register MutationRecord
     const mr_proto = JS_NewObject(ctx);
-    defineGetterSetter(ctx, mr_proto, "type", qjs_mr_get_type, qjs_mr_set_type, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "target", qjs_mr_get_target, qjs_mr_set_target, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "addedNodes", qjs_mr_get_added, qjs_mr_set_added, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "removedNodes", qjs_mr_get_removed, qjs_mr_set_removed, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "previousSibling", qjs_mr_get_prev, qjs_mr_set_prev, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "nextSibling", qjs_mr_get_next, qjs_mr_set_next, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "attributeName", qjs_mr_get_attr_name, qjs_mr_set_attr_name, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "attributeNamespace", qjs_mr_get_attr_ns, qjs_mr_set_attr_ns, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    defineGetterSetter(ctx, mr_proto, "oldValue", qjs_mr_get_old_val, qjs_mr_set_old_val, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    const mr_ctor = JS_NewCFunction2(ctx, qjs_mutation_record_ctor, "MutationRecord", 2, JS_CFUNC_constructor, 0);
+    defineGetterSetter(ctx, mr_proto, "type", qjs_mr_get_type, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "target", qjs_mr_get_target, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "addedNodes", qjs_mr_get_added, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "removedNodes", qjs_mr_get_removed, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "previousSibling", qjs_mr_get_prev, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "nextSibling", qjs_mr_get_next, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "attributeName", qjs_mr_get_attr_name, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "attributeNamespace", qjs_mr_get_attr_ns, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    defineGetterSetter(ctx, mr_proto, "oldValue", qjs_mr_get_old_val, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    ncDefineToStringTag(ctx, global_obj, mr_proto, "MutationRecord");
+    const mr_ctor = JS_NewCFunction2(ctx, qjs_mutation_record_ctor, "MutationRecord", 0, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, mr_ctor, mr_proto);
     JS_SetClassProto(ctx, g_mutation_record_class_id, mr_proto);
     * = JS_DefinePropertyValueStr(ctx, global_obj, "MutationRecord", mr_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     // Register MutationObserver
     const mo_proto = JS_NewObject(ctx);
-    webidlDefineMethod(ctx, mo_proto, "observe", qjs_mutation_observer_observe, 2);
+    webidlDefineMethod(ctx, mo_proto, "observe", qjs_mutation_observer_observe, 1);
     webidlDefineMethod(ctx, mo_proto, "disconnect", qjs_mutation_observer_disconnect, 0);
     webidlDefineMethod(ctx, mo_proto, "takeRecords", qjs_mutation_observer_take_records, 0);
+    ncDefineToStringTag(ctx, global_obj, mo_proto, "MutationObserver");
     const mo_ctor = JS_NewCFunction2(ctx, qjs_mutation_observer_ctor, "MutationObserver", 1, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, mo_ctor, mo_proto);
     JS_SetClassProto(ctx, g_mutation_observer_class_id, mo_proto);
     * = JS_DefinePropertyValueStr(ctx, global_obj, "MutationObserver", mo_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
+    webidlDefineMethod(ctx, global_obj, "__capsurf_createMutationRecord", qjs_create_mutation_record_global, 2);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_mrSetField", qjs_mr_set_field_global, 3);
     webidlDefineMethod(ctx, global_obj, "__capsurf_notifyMutation", qjs_notify_mutation_global, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_scheduleMutationDelivery", qjs_schedule_mutation_delivery, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_suppressChildListMutations", qjs_suppress_child_list_mutations, 2);

@@ -754,14 +754,18 @@ fn notifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name_js: JSValue, attr_
     const notify_fn = JS_GetPropertyStr(ctx, global, "notifyMutation");
     defer JS_FreeValue(ctx, notify_fn);
     if (!JS_IsFunction(ctx, notify_fn)) return;
-    const rec_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
-    defer JS_FreeValue(ctx, rec_ctor);
+    const rec_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createMutationRecord");
+    defer JS_FreeValue(ctx, rec_factory);
+    const mr_set = JS_GetPropertyStr(ctx, global, "__capsurf_mrSetField");
+    defer JS_FreeValue(ctx, mr_set);
     let rec = jsUndefined();
-    if (JS_IsFunction(ctx, rec_ctor)) {
+    let is_native_mr = false;
+    if (JS_IsFunction(ctx, rec_factory)) {
         const type_js = jsNewString(ctx, "attributes");
         let args: [2]JSValue = [type_js, el];
-        rec = unsafe { JS_CallConstructor(ctx, rec_ctor, 2, @ptrCast(&args[0])) };
+        rec = unsafe { JS_Call(ctx, rec_factory, global, 2, @ptrCast(&args[0])) };
         JS_FreeValue(ctx, type_js);
+        is_native_mr = true;
     } else {
         rec = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, rec, "type", jsNewString(ctx, "attributes"));
@@ -771,11 +775,31 @@ fn notifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name_js: JSValue, attr_
         clearPendingException(ctx);
         return;
     }
-    * = JS_SetPropertyStr(ctx, rec, "attributeName", JS_DupValue(ctx, attr_name_js));
-    if (!jsIsUndefined(attr_ns_js)) {
-        * = JS_SetPropertyStr(ctx, rec, "attributeNamespace", JS_DupValue(ctx, attr_ns_js));
+    if (is_native_mr && JS_IsFunction(ctx, mr_set)) {
+        const k_an = jsNewString(ctx, "attributeName");
+        let a1: [3]JSValue = [rec, k_an, attr_name_js];
+        const r1 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a1[0])) };
+        JS_FreeValue(ctx, k_an);
+        if (jsIsException(r1)) clearPendingException(ctx) else JS_FreeValue(ctx, r1);
+        if (!jsIsUndefined(attr_ns_js)) {
+            const k_ns = jsNewString(ctx, "attributeNamespace");
+            let a2: [3]JSValue = [rec, k_ns, attr_ns_js];
+            const r2 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a2[0])) };
+            JS_FreeValue(ctx, k_ns);
+            if (jsIsException(r2)) clearPendingException(ctx) else JS_FreeValue(ctx, r2);
+        }
+        const k_ov = jsNewString(ctx, "oldValue");
+        let a3: [3]JSValue = [rec, k_ov, old_val_js];
+        const r3 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a3[0])) };
+        JS_FreeValue(ctx, k_ov);
+        if (jsIsException(r3)) clearPendingException(ctx) else JS_FreeValue(ctx, r3);
+    } else {
+        * = JS_SetPropertyStr(ctx, rec, "attributeName", JS_DupValue(ctx, attr_name_js));
+        if (!jsIsUndefined(attr_ns_js)) {
+            * = JS_SetPropertyStr(ctx, rec, "attributeNamespace", JS_DupValue(ctx, attr_ns_js));
+        }
+        * = JS_SetPropertyStr(ctx, rec, "oldValue", JS_DupValue(ctx, old_val_js));
     }
-    * = JS_SetPropertyStr(ctx, rec, "oldValue", JS_DupValue(ctx, old_val_js));
     let n_args: [1]JSValue = [rec];
     const r = unsafe { JS_Call(ctx, notify_fn, global, 1, @ptrCast(&n_args[0])) };
     if (jsIsException(r)) clearPendingException(ctx);

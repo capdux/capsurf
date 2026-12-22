@@ -2196,25 +2196,44 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
 
     const g = JS_GetGlobalObject(ctx);
     const notify_mut = JS_GetPropertyStr(ctx, g, "notifyMutation");
-    const mr_ctor = JS_GetPropertyStr(ctx, g, "MutationRecord");
-    if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_ctor)) {
+    const mr_factory = JS_GetPropertyStr(ctx, g, "__capsurf_createMutationRecord");
+    const mr_set = JS_GetPropertyStr(ctx, g, "__capsurf_mrSetField");
+    if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_factory)) {
         const cl_str = jsNewString(ctx, "childList");
         let mr_args: [2]JSValue = [cl_str, parent];
-        const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&mr_args[0])) };
+        const rec = unsafe { JS_Call(ctx, mr_factory, g, 2, @ptrCast(&mr_args[0])) };
         JS_FreeValue(ctx, cl_str);
         if (!jsIsException(rec) && rec.tag == JS_TAG_OBJECT) {
             const rem_arr = JS_NewArray(ctx);
             arrayPush(ctx, rem_arr, child);
-            * = JS_SetPropertyStr(ctx, rec, "removedNodes", rem_arr);
-            * = JS_SetPropertyStr(ctx, rec, "previousSibling", JS_DupValue(ctx, prev_sib));
-            * = JS_SetPropertyStr(ctx, rec, "nextSibling", JS_DupValue(ctx, next_sib));
+            if (JS_IsFunction(ctx, mr_set)) {
+                const k_rn = jsNewString(ctx, "removedNodes");
+                let a1: [3]JSValue = [rec, k_rn, rem_arr];
+                const r1 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a1[0])) };
+                JS_FreeValue(ctx, k_rn);
+                JS_FreeValue(ctx, rem_arr);
+                if (jsIsException(r1)) clearExc(ctx) else JS_FreeValue(ctx, r1);
+                const k_ps = jsNewString(ctx, "previousSibling");
+                let a2: [3]JSValue = [rec, k_ps, prev_sib];
+                const r2 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a2[0])) };
+                JS_FreeValue(ctx, k_ps);
+                if (jsIsException(r2)) clearExc(ctx) else JS_FreeValue(ctx, r2);
+                const k_ns = jsNewString(ctx, "nextSibling");
+                let a3: [3]JSValue = [rec, k_ns, next_sib];
+                const r3 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a3[0])) };
+                JS_FreeValue(ctx, k_ns);
+                if (jsIsException(r3)) clearExc(ctx) else JS_FreeValue(ctx, r3);
+            } else {
+                JS_FreeValue(ctx, rem_arr);
+            }
             let nargs: [1]JSValue = [rec];
             const nr = unsafe { JS_Call(ctx, notify_mut, g, 1, @ptrCast(&nargs[0])) };
             if (jsIsException(nr)) clearExc(ctx) else JS_FreeValue(ctx, nr);
         } else if (jsIsException(rec)) clearExc(ctx);
         JS_FreeValue(ctx, rec);
     }
-    JS_FreeValue(ctx, mr_ctor);
+    JS_FreeValue(ctx, mr_set);
+    JS_FreeValue(ctx, mr_factory);
     JS_FreeValue(ctx, notify_mut);
     JS_FreeValue(ctx, g);
 
@@ -2461,16 +2480,24 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
 
     const g = JS_GetGlobalObject(ctx);
     const notify_mut = JS_GetPropertyStr(ctx, g, "notifyMutation");
-    const mr_ctor = JS_GetPropertyStr(ctx, g, "MutationRecord");
-    if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_ctor)) {
+    const mr_factory = JS_GetPropertyStr(ctx, g, "__capsurf_createMutationRecord");
+    const mr_set = JS_GetPropertyStr(ctx, g, "__capsurf_mrSetField");
+    if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_factory)) {
         const cl_str = jsNewString(ctx, "childList");
         if (old_parent.tag == JS_TAG_OBJECT) {
             let args_r: [2]JSValue = [cl_str, old_parent];
-            const rec_r = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&args_r[0])) };
+            const rec_r = unsafe { JS_Call(ctx, mr_factory, g, 2, @ptrCast(&args_r[0])) };
             if (!jsIsException(rec_r) && rec_r.tag == JS_TAG_OBJECT) {
                 const rem_arr = JS_NewArray(ctx);
                 arrayPush(ctx, rem_arr, node);
-                * = JS_SetPropertyStr(ctx, rec_r, "removedNodes", rem_arr);
+                if (JS_IsFunction(ctx, mr_set)) {
+                    const k_rn = jsNewString(ctx, "removedNodes");
+                    let a1: [3]JSValue = [rec_r, k_rn, rem_arr];
+                    const r1 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a1[0])) };
+                    JS_FreeValue(ctx, k_rn);
+                    if (jsIsException(r1)) clearExc(ctx) else JS_FreeValue(ctx, r1);
+                }
+                JS_FreeValue(ctx, rem_arr);
                 let nargs: [1]JSValue = [rec_r];
                 const nr = unsafe { JS_Call(ctx, notify_mut, g, 1, @ptrCast(&nargs[0])) };
                 if (jsIsException(nr)) clearExc(ctx) else JS_FreeValue(ctx, nr);
@@ -2478,11 +2505,18 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
             JS_FreeValue(ctx, rec_r);
         }
         let args_a: [2]JSValue = [cl_str, this_val];
-        const rec_a = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&args_a[0])) };
+        const rec_a = unsafe { JS_Call(ctx, mr_factory, g, 2, @ptrCast(&args_a[0])) };
         if (!jsIsException(rec_a) && rec_a.tag == JS_TAG_OBJECT) {
             const add_arr = JS_NewArray(ctx);
             arrayPush(ctx, add_arr, node);
-            * = JS_SetPropertyStr(ctx, rec_a, "addedNodes", add_arr);
+            if (JS_IsFunction(ctx, mr_set)) {
+                const k_an = jsNewString(ctx, "addedNodes");
+                let a2: [3]JSValue = [rec_a, k_an, add_arr];
+                const r2 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a2[0])) };
+                JS_FreeValue(ctx, k_an);
+                if (jsIsException(r2)) clearExc(ctx) else JS_FreeValue(ctx, r2);
+            }
+            JS_FreeValue(ctx, add_arr);
             let nargs: [1]JSValue = [rec_a];
             const nr = unsafe { JS_Call(ctx, notify_mut, g, 1, @ptrCast(&nargs[0])) };
             if (jsIsException(nr)) clearExc(ctx) else JS_FreeValue(ctx, nr);
@@ -2490,7 +2524,8 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
         JS_FreeValue(ctx, rec_a);
         JS_FreeValue(ctx, cl_str);
     }
-    JS_FreeValue(ctx, mr_ctor);
+    JS_FreeValue(ctx, mr_set);
+    JS_FreeValue(ctx, mr_factory);
     JS_FreeValue(ctx, notify_mut);
     JS_FreeValue(ctx, g);
 
@@ -3076,22 +3111,34 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 
     if (old_len > 0 || new_len > 0) {
         const notify_mut = JS_GetPropertyStr(ctx, g, "notifyMutation");
-        const mr_ctor = JS_GetPropertyStr(ctx, g, "MutationRecord");
-        if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_ctor)) {
+        const mr_factory = JS_GetPropertyStr(ctx, g, "__capsurf_createMutationRecord");
+        const mr_set = JS_GetPropertyStr(ctx, g, "__capsurf_mrSetField");
+        if (JS_IsFunction(ctx, notify_mut) && JS_IsFunction(ctx, mr_factory)) {
             const cl_str = jsNewString(ctx, "childList");
             let mr_args: [2]JSValue = [cl_str, this_val];
-            const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&mr_args[0])) };
+            const rec = unsafe { JS_Call(ctx, mr_factory, g, 2, @ptrCast(&mr_args[0])) };
             JS_FreeValue(ctx, cl_str);
             if (!jsIsException(rec) && rec.tag == JS_TAG_OBJECT) {
-                * = JS_SetPropertyStr(ctx, rec, "removedNodes", JS_DupValue(ctx, old_kids));
-                * = JS_SetPropertyStr(ctx, rec, "addedNodes", JS_DupValue(ctx, new_kids));
+                if (JS_IsFunction(ctx, mr_set)) {
+                    const k_rn = jsNewString(ctx, "removedNodes");
+                    let a1: [3]JSValue = [rec, k_rn, old_kids];
+                    const r1 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a1[0])) };
+                    JS_FreeValue(ctx, k_rn);
+                    if (jsIsException(r1)) clearExc(ctx) else JS_FreeValue(ctx, r1);
+                    const k_an = jsNewString(ctx, "addedNodes");
+                    let a2: [3]JSValue = [rec, k_an, new_kids];
+                    const r2 = unsafe { JS_Call(ctx, mr_set, g, 3, @ptrCast(&a2[0])) };
+                    JS_FreeValue(ctx, k_an);
+                    if (jsIsException(r2)) clearExc(ctx) else JS_FreeValue(ctx, r2);
+                }
                 let nargs: [1]JSValue = [rec];
                 const nr = unsafe { JS_Call(ctx, notify_mut, g, 1, @ptrCast(&nargs[0])) };
                 if (jsIsException(nr)) clearExc(ctx) else JS_FreeValue(ctx, nr);
             } else if (jsIsException(rec)) clearExc(ctx);
             JS_FreeValue(ctx, rec);
         }
-        JS_FreeValue(ctx, mr_ctor);
+        JS_FreeValue(ctx, mr_set);
+        JS_FreeValue(ctx, mr_factory);
         JS_FreeValue(ctx, notify_mut);
     }
 

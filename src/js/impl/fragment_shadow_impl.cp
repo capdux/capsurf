@@ -844,20 +844,36 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 
     if (idx >= 0) {
         const notify_fn = JS_GetPropertyStr(ctx, global, "__capsurf_notifyMutation");
-        const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
-        if (JS_IsFunction(ctx, notify_fn) && JS_IsFunction(ctx, mr_ctor)) {
+        const mr_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createMutationRecord");
+        const mr_set = JS_GetPropertyStr(ctx, global, "__capsurf_mrSetField");
+        if (JS_IsFunction(ctx, notify_fn) && JS_IsFunction(ctx, mr_factory)) {
             const type_s = jsNewString(ctx, "childList");
             let c_args: [2]JSValue = [type_s, this_val];
-            const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&c_args[0])) };
+            const rec = unsafe { JS_Call(ctx, mr_factory, global, 2, @ptrCast(&c_args[0])) };
             JS_FreeValue(ctx, type_s);
             if (jsIsException(rec)) {
                 fsClearException(ctx);
             } else if (rec.tag == JS_TAG_OBJECT) {
                 const rem_arr = JS_NewArray(ctx);
                 fsArrayPush(ctx, rem_arr, child);
-                * = JS_SetPropertyStr(ctx, rec, "removedNodes", rem_arr);
-                * = JS_SetPropertyStr(ctx, rec, "previousSibling", JS_DupValue(ctx, prev_sib));
-                * = JS_SetPropertyStr(ctx, rec, "nextSibling", JS_DupValue(ctx, next_sib));
+                if (JS_IsFunction(ctx, mr_set)) {
+                    const k_rn = jsNewString(ctx, "removedNodes");
+                    let a1: [3]JSValue = [rec, k_rn, rem_arr];
+                    const r1 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a1[0])) };
+                    JS_FreeValue(ctx, k_rn);
+                    if (jsIsException(r1)) fsClearException(ctx) else JS_FreeValue(ctx, r1);
+                    const k_ps = jsNewString(ctx, "previousSibling");
+                    let a2: [3]JSValue = [rec, k_ps, prev_sib];
+                    const r2 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a2[0])) };
+                    JS_FreeValue(ctx, k_ps);
+                    if (jsIsException(r2)) fsClearException(ctx) else JS_FreeValue(ctx, r2);
+                    const k_ns = jsNewString(ctx, "nextSibling");
+                    let a3: [3]JSValue = [rec, k_ns, next_sib];
+                    const r3 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a3[0])) };
+                    JS_FreeValue(ctx, k_ns);
+                    if (jsIsException(r3)) fsClearException(ctx) else JS_FreeValue(ctx, r3);
+                }
+                JS_FreeValue(ctx, rem_arr);
                 let n_args: [1]JSValue = [rec];
                 const nr = unsafe { JS_Call(ctx, notify_fn, global, 1, @ptrCast(&n_args[0])) };
                 if (jsIsException(nr)) fsClearException(ctx);
@@ -866,7 +882,8 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
             JS_FreeValue(ctx, rec);
         }
         JS_FreeValue(ctx, notify_fn);
-        JS_FreeValue(ctx, mr_ctor);
+        JS_FreeValue(ctx, mr_set);
+        JS_FreeValue(ctx, mr_factory);
     }
 
     const sr_host = JS_GetPropertyStr(ctx, this_val, "host");
@@ -1302,15 +1319,26 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
     const rem_len = fsGetArrayLen(ctx, remaining);
     if (added_len > 0 || rem_len > 0) {
         const notify_fn = JS_GetPropertyStr(ctx, global, "__capsurf_notifyMutation");
-        const mr_ctor = JS_GetPropertyStr(ctx, global, "MutationRecord");
-        if (JS_IsFunction(ctx, notify_fn) && JS_IsFunction(ctx, mr_ctor)) {
+        const mr_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createMutationRecord");
+        const mr_set = JS_GetPropertyStr(ctx, global, "__capsurf_mrSetField");
+        if (JS_IsFunction(ctx, notify_fn) && JS_IsFunction(ctx, mr_factory)) {
             const type_s = jsNewString(ctx, "childList");
             let c_args: [2]JSValue = [type_s, parent];
-            const rec = unsafe { JS_CallConstructor(ctx, mr_ctor, 2, @ptrCast(&c_args[0])) };
+            const rec = unsafe { JS_Call(ctx, mr_factory, global, 2, @ptrCast(&c_args[0])) };
             JS_FreeValue(ctx, type_s);
             if (rec.tag == JS_TAG_OBJECT) {
-                * = JS_SetPropertyStr(ctx, rec, "removedNodes", JS_DupValue(ctx, remaining));
-                * = JS_SetPropertyStr(ctx, rec, "addedNodes", JS_DupValue(ctx, added));
+                if (JS_IsFunction(ctx, mr_set)) {
+                    const k_rn = jsNewString(ctx, "removedNodes");
+                    let a1: [3]JSValue = [rec, k_rn, remaining];
+                    const r1 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a1[0])) };
+                    JS_FreeValue(ctx, k_rn);
+                    if (jsIsException(r1)) fsClearException(ctx) else JS_FreeValue(ctx, r1);
+                    const k_an = jsNewString(ctx, "addedNodes");
+                    let a2: [3]JSValue = [rec, k_an, added];
+                    const r2 = unsafe { JS_Call(ctx, mr_set, global, 3, @ptrCast(&a2[0])) };
+                    JS_FreeValue(ctx, k_an);
+                    if (jsIsException(r2)) fsClearException(ctx) else JS_FreeValue(ctx, r2);
+                }
                 let n_args: [1]JSValue = [rec];
                 const nr = unsafe { JS_Call(ctx, notify_fn, global, 1, @ptrCast(&n_args[0])) };
                 JS_FreeValue(ctx, nr);
@@ -1318,7 +1346,8 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
             JS_FreeValue(ctx, rec);
         }
         JS_FreeValue(ctx, notify_fn);
-        JS_FreeValue(ctx, mr_ctor);
+        JS_FreeValue(ctx, mr_set);
+        JS_FreeValue(ctx, mr_factory);
     }
 
     return jsUndefined();
