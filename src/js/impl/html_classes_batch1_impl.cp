@@ -494,7 +494,9 @@ const REFLECT_BOOL_ATTRS: [5][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    const idx = @as(usize, @intCast(magic & 0xFF));
+    if (!b1CheckReflectBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
     if (idx == 0 && !b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -510,7 +512,9 @@ const REFLECT_BOOL_ATTRS: [5][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    const idx = @as(usize, @intCast(magic & 0xFF));
+    if (!b1CheckReflectBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
     if (idx == 0 && !b1RequireCellBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -536,13 +540,18 @@ fn defineReflectStrTable(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8
     defineReflectStrBranded(ctx, proto, js_name, attr_idx, 1);
 }
 
-fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+fn defineReflectBoolBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_bool_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_bool_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_bool_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_bool_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectBoolBranded(ctx, proto, js_name, attr_idx, 0);
 }
 
 // ============================================================================
@@ -726,12 +735,28 @@ fn b1RequireColBrand(ctx: *JSContext, this_val: JSValue): bool {
         b1RequireLocalBrand(ctx, this_val, "colgroup");
 }
 
+fn b1RequireQuoteBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "blockquote") ||
+        b1RequireLocalBrand(ctx, this_val, "q");
+}
+
+fn b1RequireModBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "ins") ||
+        b1RequireLocalBrand(ctx, this_val, "del");
+}
+
 fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == 1) return b1RequireTableBrand(ctx, this_val);
     if (brand == 2) return b1RequireSectionBrand(ctx, this_val);
     if (brand == 3) return b1RequireRowBrand(ctx, this_val);
     if (brand == 4) return b1RequireCellBrand(ctx, this_val);
     if (brand == 5) return b1RequireColBrand(ctx, this_val);
+    if (brand == 6) return b1RequireQuoteBrand(ctx, this_val);
+    if (brand == 7) return b1RequireModBrand(ctx, this_val);
+    if (brand == 8) return b1RequireLocalBrand(ctx, this_val, "time");
+    if (brand == 9) return b1RequireLocalBrand(ctx, this_val, "ol");
+    if (brand == 10) return b1RequireLocalBrand(ctx, this_val, "ul");
+    if (brand == 11) return b1RequireLocalBrand(ctx, this_val, "li");
     return true;
 }
 
@@ -1479,6 +1504,26 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
     return htmlReflectSetStr(ctx, this_val, "cite", v);
 }
 
+@c fn qjs_quote_cite_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireQuoteBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cite_get(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_quote_cite_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireQuoteBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cite_set(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_mod_cite_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireModBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cite_get(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_mod_cite_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireModBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cite_set(ctx, this_val, argc, argv);
+}
+
 // ============================================================================
 // HTMLOListElement & HTMLLIElement (start, value)
 // ============================================================================
@@ -1486,10 +1531,12 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_ol_get_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!b1RequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetInt(ctx, this_val, "start", 1);
 }
 
 @c fn qjs_ol_set_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetInt(ctx, this_val, "start", v);
 }
@@ -1497,10 +1544,12 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 @c fn qjs_li_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!b1RequireLocalBrand(ctx, this_val, "li")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetInt(ctx, this_val, "value", 0);
 }
 
 @c fn qjs_li_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireLocalBrand(ctx, this_val, "li")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetInt(ctx, this_val, "value", v);
 }
@@ -2166,38 +2215,38 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 7. HTMLQuoteElement
     const quote_proto = initBatch1Class(ctx, rt, global_obj, &g_html_quote_element_class_id, "HTMLQuoteElement", "HTMLQuoteElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, quote_proto);
-    webidlDefineGetterSetter(ctx, quote_proto, "cite", qjs_cite_get, qjs_cite_set);
+    webidlDefineGetterSetter(ctx, quote_proto, "cite", qjs_quote_cite_get, qjs_quote_cite_set);
 
     // 8. HTMLModElement
     const mod_proto = initBatch1Class(ctx, rt, global_obj, &g_html_mod_element_class_id, "HTMLModElement", "HTMLModElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, mod_proto);
-    webidlDefineGetterSetter(ctx, mod_proto, "cite", qjs_cite_get, qjs_cite_set);
-    defineReflectStr(ctx, mod_proto, "dateTime", 17);
+    webidlDefineGetterSetter(ctx, mod_proto, "cite", qjs_mod_cite_get, qjs_mod_cite_set);
+    defineReflectStrBranded(ctx, mod_proto, "dateTime", 17, 7);
 
     // 9. HTMLTimeElement
     const time_proto = initBatch1Class(ctx, rt, global_obj, &g_html_time_element_class_id, "HTMLTimeElement", "HTMLTimeElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, time_proto);
-    defineReflectStr(ctx, time_proto, "dateTime", 17);
+    defineReflectStrBranded(ctx, time_proto, "dateTime", 17, 8);
 
     // 10. HTMLOListElement
     const ol_proto = initBatch1Class(ctx, rt, global_obj, &g_html_olist_element_class_id, "HTMLOListElement", "HTMLOListElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, ol_proto);
-    defineReflectBool(ctx, ol_proto, "reversed", 1);
+    defineReflectBoolBranded(ctx, ol_proto, "reversed", 1, 9);
     webidlDefineGetterSetter(ctx, ol_proto, "start", qjs_ol_get_start, qjs_ol_set_start);
-    defineReflectStr(ctx, ol_proto, "type", 18);
-    defineReflectBool(ctx, ol_proto, "compact", 2);
+    defineReflectStrBranded(ctx, ol_proto, "type", 18, 9);
+    defineReflectBoolBranded(ctx, ol_proto, "compact", 2, 9);
 
     // 11. HTMLUListElement
     const ul_proto = initBatch1Class(ctx, rt, global_obj, &g_html_ulist_element_class_id, "HTMLUListElement", "HTMLUListElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, ul_proto);
-    defineReflectBool(ctx, ul_proto, "compact", 2);
-    defineReflectStr(ctx, ul_proto, "type", 18);
+    defineReflectBoolBranded(ctx, ul_proto, "compact", 2, 10);
+    defineReflectStrBranded(ctx, ul_proto, "type", 18, 10);
 
     // 12. HTMLLIElement
     const li_proto = initBatch1Class(ctx, rt, global_obj, &g_html_li_element_class_id, "HTMLLIElement", "HTMLLIElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, li_proto);
     webidlDefineGetterSetter(ctx, li_proto, "value", qjs_li_get_value, qjs_li_set_value);
-    defineReflectStr(ctx, li_proto, "type", 18);
+    defineReflectStrBranded(ctx, li_proto, "type", 18, 11);
 
     // 13. HTMLMeterElement
     const meter_proto = initBatch1Class(ctx, rt, global_obj, &g_html_meter_element_class_id, "HTMLMeterElement", "HTMLMeterElement", html_el_ctor, html_el_proto);

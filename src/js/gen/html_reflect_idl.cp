@@ -38,6 +38,7 @@ import {
     webidlDefineConstant,
 } from "../webidl_runtime.cp";
 import {
+    htmlReflectRequireLocalBrand,
     htmlReflectGetStr,
     htmlReflectSetStr,
     htmlReflectGetBool,
@@ -310,30 +311,36 @@ pub fn register_htmlulistelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlolistelement_get_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetInt(ctx, this_val, "start", 1);
 }
 
 @c fn qjs_htmlolistelement_set_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLOListElement", "set start")) return jsException();
     return htmlReflectSetInt(ctx, this_val, "start", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlolistelement_get_reversed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "reversed");
 }
 
 @c fn qjs_htmlolistelement_set_reversed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLOListElement", "set reversed")) return jsException();
     return htmlReflectSetBool(ctx, this_val, "reversed", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlolistelement_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "type");
 }
 
 @c fn qjs_htmlolistelement_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "ol")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLOListElement", "set type")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "type", unsafe { argv[0] });
 }
@@ -407,10 +414,12 @@ pub fn register_htmldlistelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmllielement_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "li")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetInt(ctx, this_val, "value", 0);
 }
 
 @c fn qjs_htmllielement_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "li")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLLIElement", "set value")) return jsException();
     return htmlReflectSetInt(ctx, this_val, "value", unsafe { argv[0] });
 }

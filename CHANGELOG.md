@@ -2300,3 +2300,9 @@
 - `src/js/impl/window_core_env_impl.cp`: make `global.navigator` `configurable: true`.
 - `src/js/impl/html_element_impl.cp`: add `HTMLElement.prototype.headingOffset` and `headingReset` with brand check and `JS_PROP_ENUMERABLE`.
 - Result: `html/dom/idlharness.https.html` `4,627 -> 4,635/5,823` (`+8`), `html/dom/idlharness.any.html` `1,977 -> 1,980/2,831` (`+3`); **`+1,056` cumulative** across P2438–P2453.
+
+## P2454 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: add `isValidHandlerTarget` brand check to `on*` event handler getters/setters (`HTMLElement`, `Document`, `SVGElement`, `HTMLBodyElement`, `HTMLFrameSetElement`).
+- `src/js/impl/window_core_env_impl.cp`: add `wceCheckGlobalThis` to `wceClientInfoSetterFn`.
+- `src/js/impl/html_classes_batch1_impl.cp`, `src/js/gen/html_reflect_idl.cp`: add case-insensitive `localName` brand checks for `HTMLQuoteElement`, `HTMLModElement`, `HTMLTimeElement`, `HTMLOListElement`, `HTMLUListElement`, and `HTMLLIElement`.
+- Result: `html/dom/idlharness.https.html` `4,635 -> 4,672/5,823` (`+37`), `html/dom/idlharness.any.html` `1,980 -> 2,016/2,831` (`+36`); **`+1,129` cumulative** across P2438–P2454.

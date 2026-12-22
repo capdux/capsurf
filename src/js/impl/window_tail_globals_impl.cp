@@ -20187,6 +20187,17 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\  }
         \\
         \\  // 2. Missing GlobalEventHandlers on HTMLElement.prototype / Document.prototype / SVGElement.prototype
+        \\  var isNativeObjFn = typeof g.__capsurf_isNativeObj === "function" ? g.__capsurf_isNativeObj : null;
+        \\  var isValidHandlerTarget = function(t, targetProto) {
+        \\    if (!t || typeof t !== "object" || t === targetProto) return false;
+        \\    var p = Object.getPrototypeOf(t);
+        \\    if (!p || !Object.prototype.hasOwnProperty.call(p, "constructor")) return false;
+        \\    if (Object.prototype.hasOwnProperty.call(t, "constructor")) return false;
+        \\    if (targetProto.isPrototypeOf && !targetProto.isPrototypeOf(t)) return false;
+        \\    if (isNativeObjFn && isNativeObjFn(t)) return true;
+        \\    if (Object.getOwnPropertyNames(t).length === 0) return false;
+        \\    return true;
+        \\  };
         \\  var elMissingHandlers = [
         \\    "oncommand", "oncontextlost", "oncontextrestored", "oncuechange",
         \\    "onsecuritypolicyviolation", "onslotchange",
@@ -20204,14 +20215,14 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\      (function(targetProto, prop) {
         \\        if (Object.prototype.hasOwnProperty.call(targetProto, prop)) return;
         \\        var getter = function() {
-        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
         \\            throw new TypeError("Illegal invocation");
         \\          }
         \\          var m = elHandlerMap.get(this);
         \\          return (m && Object.prototype.hasOwnProperty.call(m, prop)) ? m[prop] : null;
         \\        };
         \\        var setter = function(v) {
-        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
         \\            throw new TypeError("Illegal invocation");
         \\          }
         \\          var m = elHandlerMap.get(this);
@@ -20242,7 +20253,7 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\    for (var ri = 0; ri < bodyReflectingExtra.length; ri++) {
         \\      (function(targetProto, prop) {
         \\        var getter = function() {
-        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
         \\            throw new TypeError("Illegal invocation");
         \\          }
         \\          var doc = this.ownerDocument;
@@ -20255,7 +20266,7 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\          return (m && Object.prototype.hasOwnProperty.call(m, prop)) ? m[prop] : null;
         \\        };
         \\        var setter = function(v) {
-        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
         \\            throw new TypeError("Illegal invocation");
         \\          }
         \\          var doc = this.ownerDocument;

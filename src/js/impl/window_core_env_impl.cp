@@ -1727,6 +1727,7 @@ fn wceSetPropOnNavigators(ctx: *JSContext, global: JSValue, nav_obj: JSValue, pr
 }
 
 @c fn wceClientInfoSetterFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wceCheckGlobalThis(ctx, this_val)) return jsException();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const desc = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, desc);
