@@ -1616,7 +1616,11 @@ fn getOrCreateTrackObjectJS(ctx: *JSContext, track_el: JSValue): JSValue {
     const existing = unsafe { JS_GetPropertyStr(ctx, track_el, "_textTrack") };
     if (isObjectOrFunction(existing)) return existing;
     JS_FreeValue(ctx, existing);
-    const tt = jsNewGlobalInstance1(ctx, "TextTrack", track_el);
+    const g = JS_GetGlobalObject(ctx);
+    const factory = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createTextTrack") };
+    JS_FreeValue(ctx, g);
+    const tt = if (JS_IsFunction(ctx, factory)) jsCall1(ctx, factory, jsUndefined(), track_el) else jsUndefined();
+    JS_FreeValue(ctx, factory);
     if (!jsIsUndefined(tt) && !jsIsException(tt)) {
         unsafe { * = JS_SetPropertyStr(ctx, track_el, "_textTrack", JS_DupValue(ctx, tt)); }
     }
@@ -3478,7 +3482,11 @@ fn makeEmptyTrackList(ctx: *JSContext, this_val: JSValue, cache_prop: [*:0]const
         * = JS_SetPropertyStr(ctx, opts, "label", lbl_js);
         * = JS_SetPropertyStr(ctx, opts, "language", lang_js);
     }
-    const tr = jsNewGlobalInstance2(ctx, "TextTrack", jsNull(), opts);
+    const g_tt = JS_GetGlobalObject(ctx);
+    const factory_tt = unsafe { JS_GetPropertyStr(ctx, g_tt, "__capsurf_createTextTrack") };
+    JS_FreeValue(ctx, g_tt);
+    const tr = if (JS_IsFunction(ctx, factory_tt)) jsCall2(ctx, factory_tt, jsUndefined(), jsNull(), opts) else jsUndefined();
+    JS_FreeValue(ctx, factory_tt);
     JS_FreeValue(ctx, opts);
     if (isObjectOrFunction(tr)) {
         let arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_manualTextTracks") };

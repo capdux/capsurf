@@ -4387,6 +4387,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                     const dy = fe_rect.top + fe_ct;
                     accum_dx += dx;
                     accum_dy += dy;
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        std.debug.print("[WPT_IO] fdepth={d} vp=[{d:.1},{d:.1}] fe_rect=[{d:.1},{d:.1},{d:.1}] dx={d:.1} accum_dx={d:.1} clipped_r={d:.1}\n", .{ fdepth, frame_vp.left, frame_vp.right, fe_rect.left, fe_rect.top, fe_rect.width, dx, accum_dx, clipped.?.right });
+                    }
                     const cr = clipped.?;
                     clipped = IoRect{
                         left: cr.left + dx,
@@ -4456,9 +4459,19 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                 JS_FreeValue(ctx, panc);
                 JS_FreeValue(ctx, fe);
                 if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        const next_same_root = sameJsObject(parent_doc_for_clip, root_doc);
+                        const next_fe = getIframeElementForDoc(ctx, parent_doc_for_clip);
+                        const next_has_fe = isJsObject(next_fe);
+                        JS_FreeValue(ctx, next_fe);
+                        std.debug.print("[WPT_IO] fdepth={d}->next same_root={any} has_fe={any} clipped_null={any}\n", .{ fdepth, next_same_root, next_has_fe, clipped == null });
+                    }
                     JS_FreeValue(ctx, cur_doc);
                     cur_doc = parent_doc_for_clip;
                 } else {
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        std.debug.print("[WPT_IO] fdepth={d}->break parent_doc_invalid exc={any}\n", .{ fdepth, jsIsException(parent_doc_for_clip) });
+                    }
                     if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
                     break;
                 }

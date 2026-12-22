@@ -759,7 +759,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  function assert_inherits(object, property_name, description) {\n" ++
-    "    if ((typeof object !== 'object' && typeof object !== 'function') || object === null || !(property_name in object)) {\n" ++
+    "    if (((typeof object !== 'object' && typeof object !== 'function') || object === null) && String(object) !== '[object HTMLAllCollection]') {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_inherits: ' + String(property_name) + ' not in object');\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    if (!(property_name in object)) {\n" ++
     "      _fail((description ? description + ': ' : '') + 'assert_inherits: ' + String(property_name) + ' not in object');\n" ++
     "    }\n" ++
     "  }\n" ++

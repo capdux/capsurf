@@ -715,6 +715,7 @@ fn hmtCallAttrRemove(ctx: *JSContext, el: JSValue, attr: []const u8) {
     * = argc;
     * = argv;
     * = magic;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const priv_key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, priv_key);
     const val = unsafe { JS_GetProperty(ctx, this_val, atom) };
@@ -735,6 +736,7 @@ fn hmtCallAttrRemove(ctx: *JSContext, el: JSValue, attr: []const u8) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const priv_key = unsafe { func_data[0] };
     const wrap_key = unsafe { func_data[1] };
@@ -1190,6 +1192,13 @@ fn hmtSyncActiveCues(ctx: *JSContext, track: JSValue) {
 }
 
 @c fn qjs_tt_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_tt_create_internal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const track_el = if (argc >= 1 && JS_ToBool(ctx, unsafe { argv[0] }) > 0) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
     const manual_opts = if (argc >= 2 && JS_ToBool(ctx, unsafe { argv[1] }) > 0) JS_DupValue(ctx, unsafe { argv[1] }) else jsNull();
 
@@ -1244,6 +1253,7 @@ fn hmtSyncActiveCues(ctx: *JSContext, track: JSValue) {
         JS_FreeValue(ctx, has_attr_fn);
     }
     unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "_isTextTrack", jsBool(true));
         * = JS_SetPropertyStr(ctx, obj, "_trackEl", track_el);
         * = JS_SetPropertyStr(ctx, obj, "_manualOpts", manual_opts);
         * = JS_SetPropertyStr(ctx, obj, "_mode", jsNewString(ctx, init_mode));
@@ -1273,9 +1283,29 @@ fn hmtSyncActiveCues(ctx: *JSContext, track: JSValue) {
     return obj;
 }
 
+fn hmtRequireTextTrackBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_isTextTrack") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_ToBool(ctx, own_desc.value) > 0;
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
 @c fn qjs_tt_kind_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const mopts = unsafe { JS_GetPropertyStr(ctx, this_val, "_manualOpts") };
     if (JS_ToBool(ctx, mopts) > 0) {
         const k = unsafe { JS_GetPropertyStr(ctx, mopts, "kind") };
@@ -1331,28 +1361,33 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 @c fn qjs_tt_label_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return hmtTrackAttrOrManualGet(ctx, this_val, "label", "label", false);
 }
 
 @c fn qjs_tt_language_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return hmtTrackAttrOrManualGet(ctx, this_val, "language", "srclang", false);
 }
 
 @c fn qjs_tt_id_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return hmtTrackAttrOrManualGet(ctx, this_val, "id", "id", true);
 }
 
 @c fn qjs_tt_mode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return unsafe { JS_GetPropertyStr(ctx, this_val, "_mode") };
 }
 
 @c fn qjs_tt_mode_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s_val = hmtToJsString(ctx, v);
     if (jsIsException(s_val)) return s_val;
@@ -1373,6 +1408,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 @c fn qjs_tt_cues_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "_mode") };
     defer JS_FreeValue(ctx, mv);
     if (mv.tag == JS_TAG_STRING) {
@@ -1390,6 +1426,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 @c fn qjs_tt_active_cues_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "_mode") };
     defer JS_FreeValue(ctx, mv);
     if (mv.tag == JS_TAG_STRING) {
@@ -1405,6 +1442,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 }
 
 @c fn qjs_tt_add_cue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cue = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (!hmtIsObj(cue)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.");
@@ -1444,6 +1482,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 }
 
 @c fn qjs_tt_remove_cue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cue = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const cues_arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_cuesArr") };
     defer JS_FreeValue(ctx, cues_arr);
@@ -1482,6 +1521,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
     * = argc;
     * = argv;
     * = magic;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const priv_key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, priv_key);
     const val = unsafe { JS_GetProperty(ctx, this_val, atom) };
@@ -1502,6 +1542,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const priv_key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, priv_key);
@@ -2904,6 +2945,9 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 5. TextTrack
     const tt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tt_ctor, "TextTrack", 0, JS_CFUNC_constructor, 0) };
+    if (hmtIsObj(et_ctor)) {
+        * = JS_SetPrototype(ctx, tt_ctor, et_ctor);
+    }
     const tt_proto = if (hmtIsObj(et_proto) && JS_IsFunction(ctx, obj_create))
         hmtCall1(ctx, obj_create, obj_ctor, et_proto)
     else
@@ -2924,6 +2968,8 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     JS_FreeValue(ctx, tt_proto);
     hmtMarkNative(ctx, global_obj, tt_ctor, "TextTrack");
     hmtRegisterGlobal(ctx, global_obj, "TextTrack", tt_ctor);
+    const tt_create_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_create_internal, "__capsurf_createTextTrack", 2, JS_CFUNC_generic, 0) };
+    hmtRegisterGlobal(ctx, global_obj, "__capsurf_createTextTrack", tt_create_fn);
 
     // 6. TextTrackList
     const ttl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttl_ctor, "TextTrackList", 0, JS_CFUNC_constructor, 0) };

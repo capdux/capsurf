@@ -2461,3 +2461,10 @@
 - `src/js/impl/html_media_track_impl.cp`: make `new TextTrackList()` throw `TypeError("Illegal constructor")` and add branded `length`/`getTrackById`/`onchange`/`onaddtrack`/`onremovetrack`.
 - `src/js/impl/html_classes_batch3_impl.cp`: mark `media.textTracks` proxy target with `_isTextTrackList: true`.
 - Result: `html/dom/idlharness.any.html` `2,234 -> 2,240/2,831` (`+6`, `TextTrackList` 100% green); **`+1,653` cumulative** across 42 consecutive positive batches (P2438–P2492).
+
+### P2494 (2026-12-22)
+- `src/eval/wpt_native_runner.cp`: allow `[object HTMLAllCollection]` (`[[IsHTMLDDA]]`) in `assert_inherits` shim (matching upstream `testharness.js:2083`).
+- `src/js/impl/html_media_track_impl.cp`: link `TextTrack` ctor prototype to `EventTarget`, make constructor throw `TypeError`, export `__capsurf_createTextTrack`, and guard all `TextTrack.prototype` members with `hmtRequireTextTrackBrand`.
+- `src/js/impl/html_classes_batch3_impl.cp`: call `__capsurf_createTextTrack` for native track creation.
+- `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO`-gated `fdepth->next` transition log.
+- Result: `html/dom/idlharness.https.html` `4,972 -> 4,991/5,822` (`+19`, 9 away from **5,000**), `html/dom/idlharness.any.html` `2,240 -> 2,249/2,831` (`+9`); **`+28` in 1 batch, `+1,681` cumulative** across 43 consecutive positive batches (P2438–P2494).

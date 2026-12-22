@@ -1486,3 +1486,7 @@
 ### P2492 (2026-12-22)
 - Cleared all `TextTrackList` checks on `idlharness.any.html` (`2,240/2,831`, **`+1,653` cumulative** across 42 consecutive positive batches).
 - `[WPT_IO]` narrowed `same-origin-grand-child-iframe.sub.html` (`expected 292 got 300`) to `fdepth=1` not running after `fdepth=0` succeeded (`fe_rect=[8,8,300]`).
+
+### P2494 (2026-12-22)
+- Fixed `assert_inherits` for `[[IsHTMLDDA]]` `document.all` and hardened `TextTrack` WebIDL/branding (**`+28` subtests**: `idlharness.https.html` `4,991/5,822`, `idlharness.any.html` `2,249/2,831`, **`+1,681` cumulative**).
+- `[WPT_IO]` pinpointed `same-origin-grand-child-iframe.sub.html`: `grandchild_iframe.ownerDocument` resolves to `top_doc` (`same_root=true has_fe=false`).
