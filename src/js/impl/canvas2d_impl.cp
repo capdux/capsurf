@@ -104,6 +104,8 @@ pub let g_canvas_gradient_class_id: u32 = 0;
 pub let g_canvas_pattern_class_id: u32 = 0;
 pub let g_path2d_class_id: u32 = 0;
 pub let g_ctx2d_class_id: u32 = 0;
+pub let g_offscreen_canvas_class_id: u32 = 0;
+let g_offscreen_canvas_sentinel: u8 = 0;
 
 // ---------------------------------------------------------------------------
 // Existing __capsurf_* Canvas2D Helpers (preserved for dom_binding.cp)
@@ -9446,6 +9448,11 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
+@c fn qjs_offscreen_canvas_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    * = val;
+}
+
 @c fn qjs_offscreen_canvas_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'OffscreenCanvas': Please use the 'new' operator");
@@ -9454,7 +9461,12 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
         return webidlThrowTypeError(ctx, "Failed to construct 'OffscreenCanvas': 2 arguments required");
     }
     const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    const obj = JS_NewObject(ctx);
+    const obj = JS_NewObjectClass(ctx, g_offscreen_canvas_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, proto);
+        return obj;
+    }
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(&g_offscreen_canvas_sentinel)) };
     if (proto.tag == JS_TAG_OBJECT) {
         * = unsafe { JS_SetPrototype(ctx, obj, proto) };
     }
@@ -9509,6 +9521,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 @c fn qjs_offscreen_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
     defer JS_FreeValue(ctx, bc);
     if (bc.tag == JS_TAG_OBJECT) {
@@ -9523,6 +9536,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 }
 
 @c fn qjs_offscreen_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     if (argc < 1) return jsUndefined();
     let wf: f64 = 0.0;
     * = JS_ToFloat64(ctx, &wf, unsafe { argv[0] });
@@ -9539,6 +9553,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 @c fn qjs_offscreen_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
     defer JS_FreeValue(ctx, bc);
     if (bc.tag == JS_TAG_OBJECT) {
@@ -9553,6 +9568,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 }
 
 @c fn qjs_offscreen_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     if (argc < 1) return jsUndefined();
     let hf: f64 = 0.0;
     * = JS_ToFloat64(ctx, &hf, unsafe { argv[0] });
@@ -9567,6 +9583,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 }
 
 @c fn qjs_offscreen_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     const type_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const t_str = jsValToOwnedString(ctx, type_v) orelse return jsNull();
     defer freeOwnedSlice(t_str);
@@ -9620,6 +9637,14 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     defer {
         JS_FreeValue(ctx, rf[0]);
         JS_FreeValue(ctx, rf[1]);
+    }
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) {
+        const exc = JS_GetException(ctx);
+        let rargs: [1]JSValue = [exc];
+        const rr = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+        JS_FreeValue(ctx, rr);
+        JS_FreeValue(ctx, exc);
+        return p;
     }
 
     let w: i32 = 0;
@@ -9694,6 +9719,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 @c fn qjs_offscreen_transfer_to_image_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     let w: i32 = 0;
     let h: i32 = 0;
     const wv = unsafe { JS_GetPropertyStr(ctx, this_val, "_width") };
@@ -10359,6 +10385,11 @@ fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "OffscreenCanvasRenderingContext2D", oc_ctx_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, oc_ctx_proto);
 
+    if (g_offscreen_canvas_class_id == 0) * = JS_NewClassID(rt, &g_offscreen_canvas_class_id);
+    let oc_def = JSClassDef{ class_name: "OffscreenCanvas", finalizer: qjs_offscreen_canvas_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_offscreen_canvas_class_id, &oc_def);
+    webidlRegisterDescriptor(g_offscreen_canvas_class_id, 0, "OffscreenCanvas");
+
     const oc_proto = JS_NewObject(ctx);
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
     if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) {
@@ -10368,7 +10399,6 @@ fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         }
         JS_FreeValue(ctx, et_proto);
     }
-    JS_FreeValue(ctx, et_ctor);
 
     webidlDefineMethod(ctx, oc_proto, "getContext", qjs_offscreen_get_context, 2);
     webidlDefineMethod(ctx, oc_proto, "convertToBlob", qjs_offscreen_convert_to_blob, 1);
@@ -10376,9 +10406,14 @@ fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, oc_proto, "width", qjs_offscreen_get_width, qjs_offscreen_set_width);
     webidlDefineGetterSetter(ctx, oc_proto, "height", qjs_offscreen_get_height, qjs_offscreen_set_height);
     webidlDefineToStringTag(ctx, oc_proto, "OffscreenCanvas");
+    JS_SetClassProto(ctx, g_offscreen_canvas_class_id, JS_DupValue(ctx, oc_proto));
 
     const oc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_offscreen_canvas_ctor, "OffscreenCanvas", 2, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, oc_ctor, oc_proto);
+    if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) {
+        * = unsafe { JS_SetPrototype(ctx, oc_ctor, et_ctor) };
+    }
+    JS_FreeValue(ctx, et_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "OffscreenCanvas", oc_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, oc_proto);
 }

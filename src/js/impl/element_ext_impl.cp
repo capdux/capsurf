@@ -5195,6 +5195,15 @@ fn extApplyScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue, target: f64
     return target;
 }
 
+fn extHasAutoOrScrollOverflow(ctx: *JSContext, cs: JSValue, camel_prop: [*c]const u8, kebab_prop: [*c]const u8): bool {
+    let buf: [32]u8 = [0; 32];
+    let ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, camel_prop, buf[0..]));
+    if (ov.len == 0) {
+        ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, kebab_prop, buf[0..]));
+    }
+    return std.ascii.eqlIgnoreCase(ov, "auto") || std.ascii.eqlIgnoreCase(ov, "scroll");
+}
+
 fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue) {
     if (el.tag != JS_TAG_OBJECT) return;
     if (extIsDocElementForOwner(ctx, global, el)) return;
@@ -5217,6 +5226,13 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     if (sst.len == 0) sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scroll-snap-type", sst_buf[0..]));
     if (sst.len == 0 || std.mem.indexOf(u8, sst, "mandatory") == null) return;
 
+    let axis_tok: []const u8 = sst;
+    if (sp := std.mem.indexOfScalar(u8, sst, ' ')) {
+        axis_tok = extAsciiTrim(sst[0..sp]);
+    }
+    const snap_y = std.ascii.eqlIgnoreCase(axis_tok, "y") || std.ascii.eqlIgnoreCase(axis_tok, "block") || std.ascii.eqlIgnoreCase(axis_tok, "both");
+    const snap_x = std.ascii.eqlIgnoreCase(axis_tok, "x") || std.ascii.eqlIgnoreCase(axis_tok, "inline") || std.ascii.eqlIgnoreCase(axis_tok, "both");
+
     let changed = false;
     let has_mandatory_snap_box = false;
     if (extHasScrollBox(ctx, global, el, "overflowY", "overflow-y")) {
@@ -5236,6 +5252,8 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
                 * = JS_SetPropertyStr(ctx, el, "_scrollTop", jsFloat(snapped_y));
                 changed = true;
             }
+        } else if (snap_y && extHasAutoOrScrollOverflow(ctx, cs, "overflowY", "overflow-y")) {
+            has_mandatory_snap_box = true;
         }
     }
     if (extHasScrollBox(ctx, global, el, "overflowX", "overflow-x")) {
@@ -5255,6 +5273,8 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
                 * = JS_SetPropertyStr(ctx, el, "_scrollLeft", jsFloat(snapped_x));
                 changed = true;
             }
+        } else if (snap_x && extHasAutoOrScrollOverflow(ctx, cs, "overflowX", "overflow-x")) {
+            has_mandatory_snap_box = true;
         }
     }
     if (changed) {

@@ -2629,3 +2629,9 @@
 - `src/js/impl/canvas2d_impl.cp`: make `TextMetrics` throw `Illegal constructor` and register `ImageBitmapRenderingContext`.
 - `src/js/impl/element_ext_impl.cp`: schedule `scrollend` timer in `extReconcileMandatoryScrollSnap` when a mandatory snap box exists without offset change.
 - Result: `html/dom/idlharness.https.html` `5,235 -> 5,246/5,822` (`+11`), `html/dom/idlharness.any.html` `2,358 -> 2,367/2,831` (`+9`); **71 consecutive positive batches (`+2,054` cumulative).**
+
+### P2523 (2026-12-22)
+- `src/js/impl/canvas2d_impl.cp`: register `g_offscreen_canvas_class_id`, set `OffscreenCanvas` ctor proto -> `EventTarget`, and brand-check all `OffscreenCanvas.prototype` accessors/methods.
+- `src/js/impl/shim_boot_bridges_impl.cp`: add `Element.prototype.setHTML` (`length = 1`).
+- `src/js/impl/element_ext_impl.cp`: add `extHasAutoOrScrollOverflow` fallback in `extReconcileMandatoryScrollSnap`.
+- Result: `html/dom/idlharness.https.html` `5,246 -> 5,255/5,822` (`+9`), `html/dom/idlharness.any.html` `2,367 -> 2,372/2,831` (`+5`); **72 consecutive positive batches (`+2,068` cumulative).**

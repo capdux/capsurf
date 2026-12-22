@@ -9,6 +9,7 @@ import {
     JSValue,
     JSPropertyDescriptor,
     JS_GetPropertyStr,
+    JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyGetSet,
@@ -41,6 +42,7 @@ import {
     jsToBool,
     jsNewString,
 } from "../qjs_engine.cp";
+import { webidlThrowTypeError } from "../webidl_runtime.cp";
 
 @c {
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
@@ -230,6 +232,42 @@ fn sbIsDescConfigurable(ctx: *JSContext, global: JSValue, prop_name: []const u8)
     * = this_val;
     * = argc;
     * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_sb_element_set_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!sbIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setHTML' on 'Element': 1 argument required, but only 0 present.");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const html_impl = JS_GetPropertyStr(ctx, global, "__capsurf_setHTMLImpl");
+    if (JS_IsFunction(ctx, html_impl)) {
+        const opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+        let args: [3]JSValue = [this_val, unsafe { argv[0] }, opts];
+        const r = unsafe { JS_Call(ctx, html_impl, global, 3, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, html_impl);
+        if (jsIsException(r)) return r;
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    JS_FreeValue(ctx, html_impl);
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (cstr == null) return jsException();
+    const s = jsNewString(ctx, unsafe { cstr.?[0..len] });
+    JS_FreeCString(ctx, cstr);
+    * = JS_SetPropertyStr(ctx, this_val, "innerHTML", s);
     return jsUndefined();
 }
 
@@ -476,6 +514,12 @@ pub fn registerShimBootBridges(ctx: *JSContext, global: JSValue) {
         const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
         if (sbIsObj(el_proto)) {
             sbCallGlobalFn1(ctx, global, "__capsurf_register_element_ext", el_proto);
+            const sh_v = JS_GetPropertyStr(ctx, el_proto, "setHTML");
+            if (!JS_IsFunction(ctx, sh_v)) {
+                const sh_fn = unsafe { JS_NewCFunction2(ctx, qjs_sb_element_set_html, "setHTML", 1, JS_CFUNC_generic, 0) };
+                unsafe { * = JS_DefinePropertyValueStr(ctx, el_proto, "setHTML", sh_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE); }
+            }
+            JS_FreeValue(ctx, sh_v);
         }
         JS_FreeValue(ctx, el_proto);
     }

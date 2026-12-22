@@ -1585,3 +1585,6 @@
 
 ### P2522 (2026-12-22)
 - Cleared `DOMStringList`, `TextMetrics`, and `ImageBitmapRenderingContext`: `+20` subtests (`5,246/5,822` & `2,367/2,831`, **71 consecutive positive batches, `+2,054` cumulative**).
+
+### P2523 (2026-12-22)
+- Branded `OffscreenCanvas` and added `Element.setHTML`: `5,255/5,822` & `2,372/2,831` (**72 consecutive positive batches, `+2,068` cumulative**).
