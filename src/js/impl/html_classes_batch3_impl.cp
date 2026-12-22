@@ -11,6 +11,7 @@ import {
     JSClassDef,
     JSGCObjectHeader,
     JSValue,
+    JSPropertyDescriptor,
     JS_GetRuntime,
     JS_NewClassID,
     JS_NewClass,
@@ -87,6 +88,11 @@ import {
     htmlReflectGetBool,
     htmlReflectSetBool,
 } from "./html_reflect_impl.cp";
+
+@c {
+    "quickjs.h",
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+}
 
 pub let g_batch3_realm_state_class_id: u32 = 0;
 pub fn getBatch3RealmStateClassId(): u32 { return g_batch3_realm_state_class_id; }
@@ -665,8 +671,27 @@ fn b3ClearExc(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
+fn b3HasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (rc < 0) {
+        b3ClearExc(ctx);
+        return true;
+    }
+    if (rc > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return true;
+    }
+    return false;
+}
+
 fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    if (b3HasOwnCtor(ctx, this_val)) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         b3ClearExc(ctx);
@@ -706,6 +731,7 @@ fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 fn b3RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    if (b3HasOwnCtor(ctx, this_val)) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         b3ClearExc(ctx);

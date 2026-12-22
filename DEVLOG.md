@@ -1438,3 +1438,6 @@
 
 ### P2471 (2026-12-22)
 - Added 7 branded `HTMLObjectElement.prototype` form-associated members, hardened brand checks in `html_classes_batch2_impl.cp`/`html_element_impl.cp`/`html_forms_extra_impl.cp`, and marked 14 `Document.prototype` accessors enumerable in `index_doc_ext_impl.cp`. `+46` subtests in one batch (`idlharness.https.html` `4,797/5,823`, `idlharness.any.html` `2,122/2,831`, **`+1,360` cumulative**).
+
+### P2472 (2026-12-22)
+- Crossed **4,800** on `html/dom/idlharness.https.html` (`4,801/5,823`) and cleared all `HTMLVideoElement`/`HTMLAudioElement` checks on `idlharness.any.html` (`2,125/2,831`, **`+1,367` cumulative** across 30 consecutive positive batches). Reverted non-Ahem vertical marker change in `painter.cp` after diff grew.

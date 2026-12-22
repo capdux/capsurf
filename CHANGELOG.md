@@ -2378,3 +2378,11 @@
 - `src/js/impl/html_forms_extra_impl.cp`: reject own `"constructor"` in `feRequireButtonBrand`.
 - `src/js/impl/index_doc_ext_impl.cp`: add `JS_PROP_ENUMERABLE` to `cookie`, `title`, and 12 sibling `Document.prototype` accessors.
 - Result: `html/dom/idlharness.https.html` `4,780 -> 4,797/5,823` (`+17`), `html/dom/idlharness.any.html` `2,093 -> 2,122/2,831` (`+29`); **`+46` in 1 batch, `+1,360` cumulative** across P2438–P2471.
+
+### P2472 (2026-12-22)
+- `src/js/impl/window_page_ops_impl.cp`: preserve `HTMLMediaElement` as constructor prototype for `HTMLVideoElement` and `HTMLAudioElement`.
+- `src/js/impl/html_classes_batch3_impl.cp`: reject own `"constructor"` in `b3RequireMediaBrand` and `b3RequireLocalBrand`.
+- `src/js/impl/index_doc_ext_impl.cp`: reject own `"constructor"` and require `nodeType === 9` in `qjs_de_html_doc_body_{get,set}`.
+- `src/js/impl/window_tail_globals_impl.cp`: wrap `Document.prototype.body` getter with brand check + name/enumerable; set `"get " + k` / `"set " + k` names in `wrapProtoRealmErrors`.
+- Reverted `Batch2472a` `src/render/painter.cp` (regressed `list-style-type-decimal-vertical-{lr,rl}` `2940->3256`, `3054->3319`).
+- Result: `html/dom/idlharness.https.html` `4,797 -> 4,801/5,823` (`+4`), `html/dom/idlharness.any.html` `2,122 -> 2,125/2,831` (`+3`); **`+1,367` cumulative** across 30 consecutive positive batches (P2438–P2472).

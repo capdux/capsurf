@@ -691,7 +691,19 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
                                     cur = nxt;
                                 }
                                 JS_FreeValue(ctx, cur);
-                                if (is_sub) * = JS_SetPrototype(ctx, ctor, html_el);
+                                if (is_sub) {
+                                    if (std.mem.eql(u8, ks, "HTMLVideoElement") || std.mem.eql(u8, ks, "HTMLAudioElement")) {
+                                        const media_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLMediaElement") };
+                                        if (JS_IsFunction(ctx, media_el)) {
+                                            * = JS_SetPrototype(ctx, ctor, media_el);
+                                        } else {
+                                            * = JS_SetPrototype(ctx, ctor, html_el);
+                                        }
+                                        JS_FreeValue(ctx, media_el);
+                                    } else {
+                                        * = JS_SetPrototype(ctx, ctor, html_el);
+                                    }
+                                }
                             }
                             JS_FreeValue(ctx, cproto);
                         }

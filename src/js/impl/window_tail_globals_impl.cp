@@ -12206,20 +12206,32 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    };
         \\  }
         \\
-        \\  // 2. Document.prototype.body setter `this` check & fullscreenEnabled [LegacyLenientSetter]
+        \\  // 2. Document.prototype.body getter/setter `this` check & fullscreenEnabled [LegacyLenientSetter]
         \\  if (g.Document && g.Document.prototype) {
         \\    var bodyDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "body");
         \\    if (bodyDesc && bodyDesc.configurable && typeof bodyDesc.set === "function") {
+        \\      var origBodyGet = typeof bodyDesc.get === "function" ? bodyDesc.get : null;
         \\      var origBodySet = bodyDesc.set;
+        \\      var wrappedBodyGet = origBodyGet ? function() {
+        \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || !(this instanceof g.Document) || this.nodeType !== 9) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return origBodyGet.apply(this, arguments);
+        \\      } : undefined;
+        \\      if (wrappedBodyGet) {
+        \\        try { Object.defineProperty(wrappedBodyGet, "name", { value: "get body", configurable: true }); } catch (e) {}
+        \\      }
+        \\      var wrappedBodySet = function(v) {
+        \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || !(this instanceof g.Document) || this.nodeType !== 9) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return origBodySet.apply(this, arguments);
+        \\      };
+        \\      try { Object.defineProperty(wrappedBodySet, "name", { value: "set body", configurable: true }); } catch (e) {}
         \\      Object.defineProperty(g.Document.prototype, "body", {
-        \\        get: bodyDesc.get,
-        \\        set: function body(v) {
-        \\          if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
-        \\            throw new g.TypeError("Illegal invocation");
-        \\          }
-        \\          return origBodySet.apply(this, arguments);
-        \\        },
-        \\        enumerable: bodyDesc.enumerable,
+        \\        get: wrappedBodyGet,
+        \\        set: wrappedBodySet,
+        \\        enumerable: bodyDesc.enumerable !== false,
         \\        configurable: true
         \\      });
         \\    }
@@ -13154,6 +13166,9 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\              throw e;
         \\            }
         \\          } : undefined;
+        \\          if (wg) {
+        \\            try { Object.defineProperty(wg, "name", { value: "get " + k, configurable: true }); } catch (e) {}
+        \\          }
         \\          var ws = os ? function(v) {
         \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
@@ -13165,6 +13180,9 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\              throw e;
         \\            }
         \\          } : undefined;
+        \\          if (ws) {
+        \\            try { Object.defineProperty(ws, "name", { value: "set " + k, configurable: true }); } catch (e) {}
+        \\          }
         \\          try { Object.defineProperty(proto, k, { get: wg, set: ws, enumerable: d.enumerable, configurable: true }); } catch (e) {}
         \\        }
         \\      })(keys[i]);

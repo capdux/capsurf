@@ -10,6 +10,7 @@ import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from
 import {
     JSContext,
     JSValue,
+    JSPropertyDescriptor,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
     JS_TAG_INT,
@@ -75,6 +76,7 @@ import {
     fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
 const DE_PROP_C_W: i32 = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
@@ -4759,12 +4761,48 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     return jsUndefined();
 }
 
+fn deHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (rc < 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return true;
+    }
+    if (rc > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return true;
+    }
+    return false;
+}
+
 @c fn qjs_de_html_doc_body_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
     * = magic;
     const global = unsafe { func_data[0] };
     const state = unsafe { func_data[1] };
+    if (!deIsObj(this_val) || deHasOwnCtor(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const this_nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(this_nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let this_nt: i32 = 0;
+    if (!jsIsUndefined(this_nt_v) && !jsIsNull(this_nt_v)) {
+        * = JS_ToInt32(ctx, &this_nt, this_nt_v);
+    }
+    JS_FreeValue(ctx, this_nt_v);
+    if (this_nt != 9) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
 
     const de = JS_GetPropertyStr(ctx, this_val, "documentElement");
     if (deIsObj(de)) {
@@ -4796,7 +4834,7 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     * = magic;
     const global = unsafe { func_data[0] };
     const state = unsafe { func_data[1] };
-    if (!deIsObj(this_val)) {
+    if (!deIsObj(this_val) || deHasOwnCtor(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const this_nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
