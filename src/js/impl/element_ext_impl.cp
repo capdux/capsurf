@@ -2717,11 +2717,11 @@ fn extFindXmlnsInRawAttrs(ctx: *JSContext, raw: JSValue, xmlns_key: []const u8):
         JS_FreeValue(ctx, map_obj);
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
-        const ctor = JS_GetPropertyStr(ctx, global, "NamedNodeMap");
-        defer JS_FreeValue(ctx, ctor);
-        if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+        const factory = JS_GetPropertyStr(ctx, global, "__capsurf_createNamedNodeMap");
+        defer JS_FreeValue(ctx, factory);
+        if (!JS_IsFunction(ctx, factory)) return jsUndefined();
         let cargs: [1]JSValue = [this_val];
-        map_obj = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&cargs[0])) };
+        map_obj = unsafe { JS_Call(ctx, factory, jsUndefined(), 1, @ptrCast(&cargs[0])) };
         if (jsIsException(map_obj)) return map_obj;
         * = JS_SetPropertyStr(ctx, this_val, "_attributesMap", JS_DupValue(ctx, map_obj));
     } else {

@@ -3010,3 +3010,8 @@
 - `src/js/impl/element_ext_impl.cp` & `src/js/impl/node_core_impl.cp`: add 26 WebIDL brand checks across `Element` (`previousElementSibling`, `nextElementSibling`, `role`, `aria*`, `append`, `prepend`, `replaceChildren`, `remove`), `CharacterData` (8), `Text` (2), and `ProcessingInstruction.target`.
 - `src/js/impl/window_tail_globals_impl.cp`: harden `wtgTdFindScrollbarTarget` for iframe inner scrollbars (`_contentDocument` fallback, `ownerDocument` leak guard, fallback hit-test).
 - Result: **`+18` subtests, TOTAL `idlharness` `11,190/11,377` (`98.36%`!)** — **`dom/idlharness.any.html` `708 -> 717/757` (`+9`, `+210` vs DB, ONLY `40` left -> `NamedNodeMap`!)**, **`dom/idlharness.window.html` `1,864 -> 1,873/1,960` (`+9`, `+354` vs DB, ONLY `87` left!)**, zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2616 (2026-12-23)
+- `src/js/impl/html_innertext_slot_impl.cp`: add `itsIsValidSlotableReceiver` brand check on `assignedSlot` getter and define `Element.prototype.{onfullscreenchange,onfullscreenerror}`.
+- `src/js/impl/attr_map_impl.cp`, `src/js/impl/element_core_impl.cp`, `src/js/impl/element_ext_impl.cp`: add `qjs_nnm_create_internal` / `__capsurf_createNamedNodeMap`, make `NamedNodeMap` throw `Illegal constructor` (`length=0`), and route `ensureAttributesMap` / `qjs_element_get_attributes` through it.
+- Result: **`+12` subtests, TOTAL `idlharness` `11,201/11,371` (`98.50%`!)** — **`dom/idlharness.any.html` `717 -> 721/757` (`+4`, `+214` vs DB, ONLY `36` left!)**, **`dom/idlharness.window.html` `1,873 -> 1,881/1,960` (`+8`, `+362` vs DB, ONLY `79` left!)**, zero regression on `html/dom/idlharness.{https,any}.html`!

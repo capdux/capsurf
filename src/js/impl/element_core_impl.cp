@@ -1900,11 +1900,11 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
     JS_FreeValue(ctx, am);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const ctor = JS_GetPropertyStr(ctx, global, "NamedNodeMap");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) return jsNull();
+    const factory = JS_GetPropertyStr(ctx, global, "__capsurf_createNamedNodeMap");
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) return jsNull();
     let args: [1]JSValue = [el];
-    am = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    am = unsafe { JS_Call(ctx, factory, jsUndefined(), 1, @ptrCast(&args[0])) };
     if (jsIsException(am)) return am;
     * = JS_SetPropertyStr(ctx, el, "_attributesMap", JS_DupValue(ctx, am));
     return am;

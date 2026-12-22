@@ -1056,8 +1056,8 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     set_property: null,
 };
 
-@c fn qjs_nnm_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
+@c fn qjs_nnm_create_internal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
     const alloc = std.heap.c_allocator;
     // QuickJS opaque object freed in qjs_nnm_finalizer.
     let data = unsafe { alloc.create(NamedNodeMapData) } catch return jsException();
@@ -1074,6 +1074,13 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     * = JS_SetOpaque(obj, data);
     nnmSync(ctx, data);
     return obj;
+}
+
+@c fn qjs_nnm_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_nnm_sync(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1537,8 +1544,10 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
     JS_FreeValue(ctx, g);
 
     JS_SetClassProto(ctx, g_nnm_class_id, JS_DupValue(ctx, nnm_proto));
-    const nnm_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nnm_ctor, "NamedNodeMap", 1, JS_CFUNC_constructor, 0) };
+    const nnm_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nnm_ctor, "NamedNodeMap", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, nnm_ctor, nnm_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "NamedNodeMap", nnm_ctor, JS_PROP_C_W_E); }
+    const nnm_factory = unsafe { JS_NewCFunction2(ctx, qjs_nnm_create_internal, "__capsurf_createNamedNodeMap", 1, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_createNamedNodeMap", nnm_factory, 0); }
     JS_FreeValue(ctx, nnm_proto);
 }

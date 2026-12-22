@@ -3353,9 +3353,28 @@ fn itsFindAssignedSlotForNodeImpl(ctx: *JSContext, node: JSValue, include_closed
     return itsFindAssignedSlotForNodeImpl(ctx, unsafe { argv[0] }, inc);
 }
 
+fn itsIsValidSlotableReceiver(ctx: *JSContext, obj: JSValue): bool {
+    if (!itsIsNonFuncObject(ctx, obj)) return false;
+    if (itsHasOwnPropStr(ctx, obj, "constructor")) {
+        const ctor = unsafe { JS_GetPropertyStr(ctx, obj, "constructor") };
+        defer JS_FreeValue(ctx, ctor);
+        if (itsIsTruthy(ctx, ctor)) {
+            const cproto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+            defer JS_FreeValue(ctx, cproto);
+            if (JS_IsSameValue(ctx, cproto, obj)) return false;
+        }
+    }
+    if (itsHasOwnSymbolToStringTag(ctx, obj)) return false;
+    const nt = itsGetNodeType(ctx, obj);
+    return nt == 1 || nt == 3;
+}
+
 @c fn qjs_its_assigned_slot_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!itsIsValidSlotableReceiver(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     return itsFindAssignedSlotForNodeImpl(ctx, this_val, false);
 }
 
@@ -4445,6 +4464,26 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     webidlDefineMethod(ctx, global_obj, "__capsurf_dispatchSignalSlots", qjs_its_dispatch_signal_slots, 1);
 
     webidlDefineGetterSetter(ctx, el_proto, "assignedSlot", qjs_its_assigned_slot_get, null);
+    let fs_dummy: [1]JSValue = [jsUndefined()];
+    const fs_indices: [2]i32 = [92, 93];
+    for (fs_idx of fs_indices) {
+        const prop = itsGetEventHandlerName(fs_idx);
+        if (itsHasOwnPropStr(ctx, el_proto, prop)) continue;
+        const prop_slice = std.mem.span(prop);
+        let gname_buf: [64]u8 = undefined;
+        let sname_buf: [64]u8 = undefined;
+        std.mem.copyForwards(u8, gname_buf[0..4], "get ");
+        std.mem.copyForwards(u8, gname_buf[4 .. 4 + prop_slice.len], prop_slice);
+        gname_buf[4 + prop_slice.len] = 0;
+        std.mem.copyForwards(u8, sname_buf[0..4], "set ");
+        std.mem.copyForwards(u8, sname_buf[4 .. 4 + prop_slice.len], prop_slice);
+        sname_buf[4 + prop_slice.len] = 0;
+        const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_its_html_ev_get, @ptrCast(&gname_buf[0]), 0, fs_idx, 0, @ptrCast(&fs_dummy[0])) };
+        const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_its_html_ev_set, @ptrCast(&sname_buf[0]), 1, fs_idx, 0, @ptrCast(&fs_dummy[0])) };
+        const atom = JS_NewAtom(ctx, prop);
+        * = JS_DefinePropertyGetSet(ctx, el_proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, atom);
+    }
     const text_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Text") };
     defer JS_FreeValue(ctx, text_ctor);
     if (itsIsTruthy(ctx, text_ctor)) {
