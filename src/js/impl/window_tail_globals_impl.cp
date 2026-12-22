@@ -12248,11 +12248,10 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        }
         \\        return origFsGet ? origFsGet.call(this) : false;
         \\      };
-        \\      var fsSet = function fullscreenEnabled(v) { return undefined; };
         \\      try {
         \\        Object.defineProperty(g.Document.prototype, "fullscreenEnabled", {
         \\          get: fsGet,
-        \\          set: fsSet,
+        \\          set: undefined,
         \\          enumerable: fsDesc ? fsDesc.enumerable : true,
         \\          configurable: true
         \\        });

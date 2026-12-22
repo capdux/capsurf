@@ -1783,3 +1783,6 @@
 ### P2594-P2596 (2026-12-23)
 - **NEW FILE CLOSED**: **`dom/events/scrolling/scroll-cross-origin-iframes.html` (`0/1 -> 1/1 PASS`, `1,173ms`)** after fixing `hit.ownerDocument == wheel_tx_doc` leak guard in `wtgTdActionSequenceRun` (`window_tail_globals_impl.cp`).
 - Added `Document.prototype.customElementRegistry` and made `window.XMLDocument` non-enumerable: **`dom/idlharness.window.html` `1,734/1,960` (`+215` vs DB)**; **`PASS=11,603 (98.32%) FAIL=138 UPSTREAM_BUG=60`**.
+
+### P2597 (2026-12-23)
+- Fixed `XMLDocument` prototype chain (`wpt_native_runner.cp`), removed `Document.prototype[Symbol.unscopables].fullscreen` (`index_doc_ext_impl.cp`), and removed un-brand-checked `fsSet` (`window_tail_globals_impl.cp`): **`dom/idlharness.any.html` `628/757` (`+121` vs DB, `Document` 100% green!)**.

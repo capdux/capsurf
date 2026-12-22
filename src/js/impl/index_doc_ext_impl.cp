@@ -6209,7 +6209,6 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
                 * = JS_SetPropertyStr(ctx, existing_unsc, "prepend", jsBool(true));
                 * = JS_SetPropertyStr(ctx, existing_unsc, "append", jsBool(true));
                 * = JS_SetPropertyStr(ctx, existing_unsc, "replaceChildren", jsBool(true));
-                * = JS_SetPropertyStr(ctx, existing_unsc, "fullscreen", jsBool(true));
                 JS_FreeValue(ctx, existing_unsc);
             } else {
                 JS_FreeValue(ctx, existing_unsc);
@@ -6218,7 +6217,6 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
                 * = JS_SetPropertyStr(ctx, unsc_obj, "prepend", jsBool(true));
                 * = JS_SetPropertyStr(ctx, unsc_obj, "append", jsBool(true));
                 * = JS_SetPropertyStr(ctx, unsc_obj, "replaceChildren", jsBool(true));
-                * = JS_SetPropertyStr(ctx, unsc_obj, "fullscreen", jsBool(true));
                 * = JS_DefinePropertyValue(ctx, doc_proto, unsc_atom, unsc_obj, JS_PROP_CONFIGURABLE);
             }
             JS_FreeAtom(ctx, unsc_atom);

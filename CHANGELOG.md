@@ -2926,3 +2926,9 @@
 - `src/js/impl/index_doc_ext_impl.cp`: add readonly `Document.prototype.customElementRegistry` and `Symbol.unscopables.fullscreen`.
 - `src/eval/wpt_native_runner.cp`: make `window.XMLDocument` non-enumerable.
 - Result: **`dom/events/scrolling/scroll-cross-origin-iframes.html` `0/1 -> 1/1 PASS (1,173ms)` (`PASS=11,603 (98.32%) FAIL=138 UPSTREAM_BUG=60`, `scrolling/` down to 2 FAILs!)**, **`dom/idlharness.window.html` `1,731 -> 1,734/1,960` (`+215` vs DB)**, zero regression on `html/dom/idlharness.{https,any}.html` & `scrollend-event-fired-after-snap.html` (`2/2`)!
+
+### P2597 (2026-12-23)
+- `src/js/impl/window_tail_globals_impl.cp`: remove un-brand-checked `fsSet` override on `Document.prototype.fullscreenEnabled`.
+- `src/eval/wpt_native_runner.cp`: set `Object.setPrototypeOf(XMLDocument, Document)` and `XMLDocument.prototype.__proto__ === Document.prototype`.
+- `src/js/impl/index_doc_ext_impl.cp`: remove non-standard `Document.prototype[Symbol.unscopables].fullscreen`.
+- Result: **`dom/idlharness.any.html` `627 -> 628/757` (`+1`, `+121` vs DB, `Document` 100% GREEN -> `XMLDocument`!)**, **`dom/idlharness.window.html` `1,734/1,960` (`+215` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

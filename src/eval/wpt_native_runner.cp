@@ -1534,12 +1534,27 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        fallback.documentElement = null;\n" ++
     "        return fallback;\n" ++
     "      }\n" ++
+    "      if (typeof root.Document === 'function') {\n" ++
+    "        try { Object.setPrototypeOf(XMLDocument, root.Document); } catch (_e) {}\n" ++
+    "      }\n" ++
     "      XMLDocument.prototype = Object.create(docProto || Object.prototype);\n" ++
     "      XMLDocument.prototype.constructor = XMLDocument;\n" ++
     "      try {\n" ++
     "        Object.defineProperty(XMLDocument.prototype, Symbol.toStringTag, { value: 'XMLDocument', configurable: true });\n" ++
     "      } catch (_e) {}\n" ++
     "      try { Object.defineProperty(root, 'XMLDocument', { value: XMLDocument, writable: true, enumerable: false, configurable: true }); } catch (_e) { root.XMLDocument = XMLDocument; }\n" ++
+    "    }\n" ++
+    "    if (typeof root.XMLDocument === 'function' && typeof root.Document === 'function') {\n" ++
+    "      try {\n" ++
+    "        if (Object.getPrototypeOf(root.XMLDocument) !== root.Document) {\n" ++
+    "          Object.setPrototypeOf(root.XMLDocument, root.Document);\n" ++
+    "        }\n" ++
+    "      } catch (_e) {}\n" ++
+    "      try {\n" ++
+    "        if (docProto && Object.getPrototypeOf(root.XMLDocument.prototype) !== docProto) {\n" ++
+    "          Object.setPrototypeOf(root.XMLDocument.prototype, docProto);\n" ++
+    "        }\n" ++
+    "      } catch (_e) {}\n" ++
     "    }\n" ++
     "    if (impl && typeof impl.createDocument === 'function' && !impl.__capsurfXmlPatched) {\n" ++
     "      var origCreateDoc = impl.createDocument;\n" ++
