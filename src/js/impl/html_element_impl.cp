@@ -2149,22 +2149,6 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
     return JS_DupValue(ctx, state.current_custom_elements);
 }
 
-@c fn qjs_set_custom_elements(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 1) return jsUndefined();
-    const val = unsafe { argv[0] };
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "CustomElementRegistry") };
-    defer JS_FreeValue(ctx, ctor);
-    if (isObjectOrFunction(val) && JS_IsFunction(ctx, ctor) && JS_IsInstanceOf(ctx, val, ctor) > 0) {
-        JS_FreeValue(ctx, state.current_custom_elements);
-        state.current_custom_elements = JS_DupValue(ctx, val);
-    }
-    return jsUndefined();
-}
-
 // ============================================================================
 // HTMLDialogElement & Dialog Helpers
 // ============================================================================
@@ -2570,7 +2554,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     }
 
     // 6. Define globalThis.customElements and __capsurf_* helpers
-    webidlDefineGetterSetter(ctx, global_obj, "customElements", qjs_get_custom_elements, qjs_set_custom_elements);
+    webidlDefineGetterSetter(ctx, global_obj, "customElements", qjs_get_custom_elements, null);
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_upgradedCustomNodeIds", JS_DupValue(ctx, upgraded_nids), JS_PROP_C_W_E);
     }

@@ -1364,3 +1364,6 @@
 ### P2442 (2026-12-22)
 - Checking `localName` instead of `tagName` in `selRequireSelectBrand` / `taRequireTextAreaBrand` handles namespaced XML elements like `<foo:select>` cleanly (`54/54` and `17/17` PASS).
 - Added +106 subtests across `html/dom/idlharness.{https,any}.html` (+388 total across P2438–P2442).
+
+### P2443 (2026-12-22)
+- Added +6 subtests across `html/dom/idlharness.{https,any}.html` (+394 cumulative across P2438–P2443) and fixed missing `grid_auto_*_list` swap for vertical grids in `taffy_driver.cp:10615`.

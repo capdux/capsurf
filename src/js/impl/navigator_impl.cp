@@ -47,6 +47,8 @@ import {
     JS_IsFunction,
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     jsInt,
     jsFloat,
     jsBool,
@@ -2053,7 +2055,7 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
         if (nav_data := unsafe { std.heap.c_allocator.create(NavigatorData) } catch null) {
             nav_data.* = NavigatorData{ dummy: 0 };
             * = unsafe { JS_SetOpaque(nav_inst, @ptrCast(nav_data)) };
-            unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "navigator", nav_inst, JS_PROP_C_W_E); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "navigator", nav_inst, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
         } else {
             JS_FreeValue(ctx, nav_inst);
         }

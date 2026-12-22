@@ -2395,8 +2395,13 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineToStringTag(ctx, rnl_proto, "RadioNodeList");
 
     JS_SetClassProto(ctx, g_radio_node_list_class_id, JS_DupValue(ctx, rnl_proto));
-    const rnl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_rnl_ctor, "RadioNodeList", 1, JS_CFUNC_constructor, 0) };
+    const rnl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_rnl_ctor, "RadioNodeList", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, rnl_ctor, rnl_proto);
+    const nl_ctor_ref = JS_GetPropertyStr(ctx, global_obj, "NodeList");
+    if (JS_IsFunction(ctx, nl_ctor_ref)) {
+        * = JS_SetPrototype(ctx, rnl_ctor, nl_ctor_ref);
+    }
+    JS_FreeValue(ctx, nl_ctor_ref);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "RadioNodeList", rnl_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, rnl_proto);
     JS_FreeValue(ctx, nl_proto);

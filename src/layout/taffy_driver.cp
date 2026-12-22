@@ -10616,6 +10616,10 @@ fn td_buildTaffySubtree(
         style.grid_auto_columns = style.grid_auto_rows;
         style.grid_auto_rows = tmp_auto;
 
+        const tmp_auto_list = style.grid_auto_columns_list;
+        style.grid_auto_columns_list = style.grid_auto_rows_list;
+        style.grid_auto_rows_list = tmp_auto_list;
+
         const tmp_cnt = child_grid_cols;
         child_grid_cols = child_grid_rows;
         child_grid_rows = tmp_cnt;

@@ -75,6 +75,7 @@ import {
     JS_GetException,
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
     JS_PROP_ENUMERABLE,
     jsInt,
     jsFloat,
@@ -3438,6 +3439,6 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
             fd.* = FactoryData { dummy: 0 };
             unsafe { * = JS_SetOpaque(idb_inst, @ptrCast(fd)); }
         }
-        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "indexedDB", idb_inst, JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "indexedDB", idb_inst, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
     }
 }

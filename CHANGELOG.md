@@ -2236,3 +2236,8 @@
 - `src/js/impl/window_core_env_impl.cp`: set `Window` prototype to `EventTarget`.
 - `src/js/impl/history_location_impl.cp`: expose `window.history` as a readonly getter (`setter === undefined`).
 - Result: `html/dom/idlharness.https.html` `4,239 -> 4,292/5,823`, `html/dom/idlharness.any.html` `1,602 -> 1,655/2,831` (`+106`, `+388` cumulative across P2438–P2442).
+
+## P2443 (2026-12-22)
+- `src/js/impl/collections_node_impl.cp`: set `RadioNodeList` prototype to `NodeList` and `.length` to `0`.
+- `src/js/impl/html_element_impl.cp`, `src/js/impl/navigator_impl.cp`, `src/js/impl/storage_impl.cp`, `src/js/impl/idb_impl.cp`: make `customElements`, `navigator`, `localStorage`, `sessionStorage`, and `indexedDB` readonly on `Window`.
+- `src/layout/taffy_driver.cp`: swap `style.grid_auto_columns_list` and `style.grid_auto_rows_list` under `cur_grid_is_vert`.

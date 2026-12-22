@@ -481,10 +481,10 @@ pub fn registerStorageClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
 
     const local_st = createStorageInstance(ctx);
     if (!jsIsException(local_st)) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "localStorage", local_st, JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "localStorage", local_st, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
     }
     const session_st = createStorageInstance(ctx);
     if (!jsIsException(session_st)) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "sessionStorage", session_st, JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "sessionStorage", session_st, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
     }
 }
