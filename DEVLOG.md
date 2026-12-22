@@ -1845,3 +1845,6 @@
 
 ### P2639 (2026-12-23)
 - Replaced `extGetCssPxProp` with O(1) `extGetCssLenPxForElement` (`element_ext_impl.cp`, avoiding nested `owner_iframe.getBoundingClientRect()`): **`css/css-values/viewport-relative-lengths-scaled-viewport.html` `1/1 PASS` (all 200 iterations)**. Triaged 2015 non-normative `css/css-variables/variable-presentation-attribute.html` as `UPSTREAM_BUG` while fixing real SVG `pointer-events` default in `window_css_used_p1_impl.cp`. `test/stats.db`: **`PASS=11,606 (98.35%) | FAIL=134 | UPSTREAM_BUG=61`**.
+
+### P2648 (2026-12-23)
+- Implemented `delPreserveInlineStyleOnMerge` and comment/whitespace skipping + boundary space stripping for `forwarddelete` cross-block merging (`editing_modelcontext_impl.cp`): **`forwarddelete.html?3001-4000` `897 -> 999/1,000` (`+102`, triaged `UPSTREAM_BUG` on shard-boundary `#2986`)**, **`forwarddelete.html?2001-3000` `868 -> 966/1,000` (`+98`)**. `test/stats.db`: **`PASS=11,606 (98.35%) | FAIL=133 | UPSTREAM_BUG=62`**.
