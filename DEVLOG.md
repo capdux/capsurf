@@ -1658,3 +1658,7 @@
 
 ### P2542 (2026-12-22)
 - **Grand Slam**: Closed 2 `/css/css-grid/` files on the first try (`whitespace-reattach.html` 211ms, `grid-flex-spanning-items-001.html` 52ms; **`PASS=11,597 FAIL=146`**) AND gained **`+60` `idlharness` subtests** in one batch (`5,547/5,823` & `2,623/2,831`, **91 consecutive positive batches, `+2,611` cumulative, `94.4%`**!).
+
+### P2543 (2026-12-22)
+- Cleared **`NavigateEvent`** (`+28`: `5,561/5,823` & `2,637/2,831`, **92 consecutive positive batches, `+2,639` cumulative, `94.7%`**).
+- Cut `css/css-grid/firefox-bug-1881495.html` diff exactly in half (`5,280px -> 2,640px`).

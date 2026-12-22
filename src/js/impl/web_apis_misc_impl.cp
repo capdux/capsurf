@@ -879,6 +879,8 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     let form_data = jsNull();
     let dl_req = jsNull();
     let info = jsUndefined();
+    let has_ua_vt = false;
+    let source_el = jsNull();
 
     if (init_val.tag == JS_TAG_OBJECT) {
         const nt = unsafe { JS_GetPropertyStr(ctx, init_val, "navigationType") };
@@ -902,6 +904,11 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
         const dr = unsafe { JS_GetPropertyStr(ctx, init_val, "downloadRequest") };
         if (!jsIsUndefined(dr)) { JS_FreeValue(ctx, dl_req); dl_req = dr; } else JS_FreeValue(ctx, dr);
         info = unsafe { JS_GetPropertyStr(ctx, init_val, "info") };
+        const hvt = unsafe { JS_GetPropertyStr(ctx, init_val, "hasUAVisualTransition") };
+        has_ua_vt = jsToBool(ctx, hvt);
+        JS_FreeValue(ctx, hvt);
+        const se = unsafe { JS_GetPropertyStr(ctx, init_val, "sourceElement") };
+        if (!jsIsUndefined(se)) { JS_FreeValue(ctx, source_el); source_el = se; } else JS_FreeValue(ctx, se);
     }
 
     if (!jsToBool(ctx, dest)) {
@@ -928,23 +935,109 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     }
 
     unsafe {
-        * = JS_SetPropertyStr(ctx, obj, "navigationType", nav_type);
-        * = JS_SetPropertyStr(ctx, obj, "destination", dest);
-        * = JS_SetPropertyStr(ctx, obj, "canIntercept", jsBool(can_intercept));
-        * = JS_SetPropertyStr(ctx, obj, "userInitiated", jsBool(user_initiated));
-        * = JS_SetPropertyStr(ctx, obj, "hashChange", jsBool(hash_change));
-        * = JS_SetPropertyStr(ctx, obj, "signal", sig);
-        * = JS_SetPropertyStr(ctx, obj, "formData", form_data);
-        * = JS_SetPropertyStr(ctx, obj, "downloadRequest", dl_req);
-        * = JS_SetPropertyStr(ctx, obj, "info", info);
-        * = JS_SetPropertyStr(ctx, obj, "_intercepted", jsBool(false));
-        * = JS_SetPropertyStr(ctx, obj, "_interceptHandlers", JS_NewArray(ctx));
+        JS_SetOpaque(obj, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_navigationType", nav_type, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_destination", dest, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_canIntercept", jsBool(can_intercept), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_userInitiated", jsBool(user_initiated), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_hashChange", jsBool(hash_change), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_signal", sig, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_formData", form_data, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_downloadRequest", dl_req, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_info", info, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_hasUAVisualTransition", jsBool(has_ua_vt), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__ne_sourceElement", source_el, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_intercepted", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_interceptHandlers", JS_NewArray(ctx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
     return obj;
 }
 
+fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback: JSValue): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) {
+        JS_FreeValue(ctx, fallback);
+        return jsException();
+    }
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, key) };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return fallback;
+    }
+    JS_FreeValue(ctx, fallback);
+    return v;
+}
+
+@c fn qjs_ne_get_navigation_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_navigationType", jsNewString(ctx, "push"));
+}
+
+@c fn qjs_ne_get_destination(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_destination", jsNull());
+}
+
+@c fn qjs_ne_get_can_intercept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_canIntercept", jsBool(false));
+}
+
+@c fn qjs_ne_get_user_initiated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_userInitiated", jsBool(false));
+}
+
+@c fn qjs_ne_get_hash_change(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_hashChange", jsBool(false));
+}
+
+@c fn qjs_ne_get_signal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_signal", jsNull());
+}
+
+@c fn qjs_ne_get_form_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_formData", jsNull());
+}
+
+@c fn qjs_ne_get_download_request(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_downloadRequest", jsNull());
+}
+
+@c fn qjs_ne_get_info(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "__ne_info") };
+    if (jsIsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    return v;
+}
+
+@c fn qjs_ne_get_has_ua_visual_transition(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_hasUAVisualTransition", jsBool(false));
+}
+
+@c fn qjs_ne_get_source_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return navEvGetProp(ctx, this_val, "__ne_sourceElement", jsNull());
+}
+
+@c fn qjs_navigate_event_scroll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
+    return jsUndefined();
+}
+
 @c fn qjs_navigate_event_intercept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ci = unsafe { JS_GetPropertyStr(ctx, this_val, "canIntercept") };
+    if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
+    const ci = unsafe { JS_GetPropertyStr(ctx, this_val, "__ne_canIntercept") };
     const can_i = jsToBool(ctx, ci);
     JS_FreeValue(ctx, ci);
     if (!can_i) {
@@ -954,7 +1047,7 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     const def_p = jsToBool(ctx, dp);
     JS_FreeValue(ctx, dp);
     if (def_p) return jsUndefined();
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_intercepted", jsBool(true)); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_intercepted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const opts = wmGetArg(argc, argv, 0);
     if (opts.tag == JS_TAG_OBJECT) {
         const h = unsafe { JS_GetPropertyStr(ctx, opts, "handler") };
@@ -1715,12 +1808,26 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlRegisterDescriptor(g_navigate_event_class_id, 0, "NavigateEvent");
     const ne_proto = JS_NewObject(ctx);
     if (ev_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, ne_proto, ev_proto);
-    webidlDefineMethod(ctx, ne_proto, "intercept", qjs_navigate_event_intercept, 1);
-    webidlDefineMethod(ctx, ne_proto, "scroll", qjs_nav_noop, 0);
+    webidlDefineGetterSetter(ctx, ne_proto, "navigationType", qjs_ne_get_navigation_type, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "destination", qjs_ne_get_destination, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "canIntercept", qjs_ne_get_can_intercept, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "userInitiated", qjs_ne_get_user_initiated, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "hashChange", qjs_ne_get_hash_change, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "signal", qjs_ne_get_signal, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "formData", qjs_ne_get_form_data, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "downloadRequest", qjs_ne_get_download_request, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "info", qjs_ne_get_info, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "hasUAVisualTransition", qjs_ne_get_has_ua_visual_transition, null);
+    webidlDefineGetterSetter(ctx, ne_proto, "sourceElement", qjs_ne_get_source_element, null);
+    webidlDefineMethod(ctx, ne_proto, "intercept", qjs_navigate_event_intercept, 0);
+    webidlDefineMethod(ctx, ne_proto, "scroll", qjs_navigate_event_scroll, 0);
     webidlDefineToStringTag(ctx, ne_proto, "NavigateEvent");
     JS_SetClassProto(ctx, g_navigate_event_class_id, JS_DupValue(ctx, ne_proto));
     const ne_ctor = unsafe { JS_NewCFunction2(ctx, qjs_navigate_event_ctor, "NavigateEvent", 2, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ne_ctor, ne_proto);
+    const ev_ctor_ne = unsafe { JS_GetPropertyStr(ctx, global_obj, "Event") };
+    if (JS_IsFunction(ctx, ev_ctor_ne)) * = JS_SetPrototype(ctx, ne_ctor, ev_ctor_ne);
+    JS_FreeValue(ctx, ev_ctor_ne);
     wmInstallGlobalAlias(ctx, global_obj, "NavigateEvent", ne_ctor);
     JS_FreeValue(ctx, ne_ctor);
     JS_FreeValue(ctx, ne_proto);

@@ -13692,6 +13692,87 @@ fn td_buildTaffySubtree(
         }
     }
 
+    // CSS Inline Layout / Firefox bug 1881671: When a block inside a grid container is lowered
+    // to a wrapping flex row (`is_ifc_wrap_block`) with a shrink-to-fit inline-size (e.g.
+    // `justify-items: start`), a trailing negative `margin-inline-end` on an inline child shrinks
+    // the item's max-content size (and thus the item box), while in CSS Inline Layout the line
+    // still wraps when the glyph box itself overflows that shrunken box. Clear the negative
+    // trailing margin on the flex child so flex line-wrapping sees the glyph edge, and apply the
+    // negative delta to the item's computed fit-content width.
+    if (is_ifc_wrap_block
+        && !is_vert_wm
+        && parent_in_grid
+        && parent_grid_cols <= 1
+        && style.display == .Flex
+        && style.flex_direction == .Row
+        && style.flex_wrap == .Wrap
+        && style.direction != .Rtl
+        && style.size.width.isAuto()
+        && !has_w_intr
+        && style.position != .Absolute
+        && style.position != .Fixed
+        && child_box_ids.items.len >= 2
+        && child_taffy_ids.items.len >= child_box_ids.items.len)
+    {
+        const eff_stretch_w = ((style.justify_self == .Stretch)
+            || (style.justify_self == .Auto && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch)))
+            && !style.margin.left.isAuto()
+            && !style.margin.right.isAuto();
+        if (!eff_stretch_w) {
+            const tid_offset = child_taffy_ids.items.len - child_box_ids.items.len;
+            let trail_idx = child_box_ids.items.len;
+            let neg_end: f32 = 0.0;
+            let neg_tid: u32 = NULL_TAFFY_NODE;
+            let neg_style = taffy.Style{};
+            while (trail_idx > 0) {
+                trail_idx -= 1;
+                const tb_id = child_box_ids.items[trail_idx];
+                if (tb_id == NULL_BOX_ID || @as(usize, tb_id) >= ctx.box_tree.nodes.items.len) continue;
+                const t_node = &ctx.box_tree.nodes.items[@as(usize, tb_id)];
+                if (t_node.style.out_of_flow) continue;
+                if (t_node.kind == .Text && td_isWhitespaceOnly(t_node.text_slice) && td_nodeIsCollapsibleWs(ctx, t_node)) continue;
+                if (t_node.kind == .Inline && t_node.style.display == .Inline) {
+                    const candidate_tid = child_taffy_ids.items[tid_offset + trail_idx];
+                    if (ts := ctx.taffy_tree.style(candidate_tid) catch null) {
+                        if (ts.margin.right.kind == .Length && ts.margin.right.value < 0.0) {
+                            neg_end = -ts.margin.right.value;
+                            neg_tid = candidate_tid;
+                            neg_style = ts;
+                        }
+                    }
+                }
+                break;
+            }
+            if (neg_end > 0.0 && neg_tid != NULL_TAFFY_NODE) {
+                neg_style.margin.right = taffy.LengthPercentageAuto.length(0.0);
+                td_setStylePreservingTracks(ctx, neg_tid, neg_style)?;
+                const TAvail = taffy.AvailableSpace;
+                const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
+                const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
+                const inset_w: f32 = if (style.box_sizing == .ContentBox)
+                    (style.padding.left.resolveOrZero(cur_avail_w) + style.padding.right.resolveOrZero(cur_avail_w)
+                        + style.border.left.resolveOrZero(cur_avail_w) + style.border.right.resolveOrZero(cur_avail_w))
+                else
+                    0.0;
+                const min_w = @max(0.0, min_sz[0] - inset_w);
+                const max_w = @max(0.0, max_sz[0] - inset_w);
+                const max_w_adj = @max(min_w, max_w - neg_end);
+                const ml = style.margin.left.resolveOrZero(parent_avail_w);
+                const mr = style.margin.right.resolveOrZero(parent_avail_w);
+                const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0)
+                    @max(0.0, parent_avail_w - ml - mr - inset_w)
+                else
+                    max_w_adj;
+                const fit_w = @min(max_w_adj, @max(min_w, eff_avail));
+                style.size.width = taffy.Dimension.length(fit_w);
+                if (style.min_size.width.isAuto()) {
+                    style.min_size.width = taffy.Dimension.length(0.0);
+                }
+                td_setStylePreservingTracks(ctx, tid, style)?;
+            }
+        }
+    }
+
     if (cpct := cleared_pct_val) {
         if (parent_stretched_box_id != NULL_BOX_ID) {
             ctx.cleared_pct_heights.push(ClearedPctHeight{
