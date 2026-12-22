@@ -82,6 +82,7 @@ import {
 pub let g_io_entry_class_id: u32 = 0;
 pub let g_io_class_id: u32 = 0;
 pub let g_ro_class_id: u32 = 0;
+@tls pub let g_io_in_boxless: bool = false;
 
 // ---------------------------------------------------------------------------
 // Shared JS Helpers
@@ -987,6 +988,9 @@ fn callGetBoundingClientRect(ctx: *JSContext, el: JSValue): IoRect {
 }
 
 fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
+    if (g_io_in_boxless) return false;
+    g_io_in_boxless = true;
+    defer g_io_in_boxless = false;
     const dbg = std.c.getenv("WPT_DEBUG_IO") != null;
     let cur = JS_DupValue(ctx, el);
     let depth: usize = 0;
@@ -2768,7 +2772,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         const is_conn = !jsIsException(conn_v) && jsToBool(ctx, conn_v);
         if (jsIsException(conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, conn_v);
         if (is_conn) {
-            if (isIoNodeBoxless(ctx, this_val)) {
+            if (!g_io_in_boxless && isIoNodeBoxless(ctx, this_val)) {
                 return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
             }
             if (sr := ioComputeSvgElementScreenRect(ctx, this_val, false, orig_gbr)) {
@@ -2791,7 +2795,7 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         const conn_v = JS_GetPropertyStr(ctx, this_val, "isConnected");
         const is_conn = !jsIsException(conn_v) && jsToBool(ctx, conn_v);
         if (jsIsException(conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, conn_v);
-        if (!has_view || !is_conn || isIoNodeBoxless(ctx, this_val)) {
+        if (!has_view || !is_conn || (!g_io_in_boxless && isIoNodeBoxless(ctx, this_val))) {
             JS_FreeValue(ctx, od);
             return makeDOMRectReadOnly(ctx, 0.0, 0.0, 0.0, 0.0);
         }

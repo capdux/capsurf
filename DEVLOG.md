@@ -1536,3 +1536,6 @@
 ### P2507 (2026-12-22)
 - Crossed **`5,100`** on `idlharness.https.html` (`5,115/5,822`) and cleared `HTMLInputElement` on `idlharness.any.html` (`2,282/2,831`, **`+1,838` cumulative** across 56 consecutive positive batches).
 - Caught exponential re-entrancy cycle in `observer_impl.cp`: `isIoNodeBoxless -> callGetComputedStyle -> qjs_obs_get_bounding_client_rect -> isIoNodeBoxless`.
+
+### P2508 (2026-12-22)
+- Hit **`5,140/5,822`** on `idlharness.https.html` (`+25`) and cleared `HTMLButtonElement` on `idlharness.any.html` (`2,284/2,831`, **`+1,865` cumulative** across 57 consecutive positive batches).

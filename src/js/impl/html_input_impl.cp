@@ -3546,6 +3546,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
 @c fn qjs_input_set_selection_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'setSelectionRange' on 'HTMLInputElement': 2 arguments required.");
     const s = argAt(argc, argv, 0);
     const e = argAt(argc, argv, 1);
     const d = argAt(argc, argv, 2);

@@ -20652,6 +20652,10 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\    if (fp && p === fp && g.HTMLFormElement && g.HTMLFormElement.prototype) {
         \\      return g.HTMLFormElement.prototype;
         \\    }
+        \\    var sp = g.__capsurf_selectIndexedPropsProxy;
+        \\    if (sp && p === sp && g.HTMLElement && g.HTMLElement.prototype) {
+        \\      return g.HTMLElement.prototype;
+        \\    }
         \\    return p;
         \\  };
         \\  var wrappedReflectGetProto = function getPrototypeOf(O) {
@@ -20659,6 +20663,10 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\    var fp = g.__capsurf_formNamedPropsProxy;
         \\    if (fp && p === fp && g.HTMLFormElement && g.HTMLFormElement.prototype) {
         \\      return g.HTMLFormElement.prototype;
+        \\    }
+        \\    var sp = g.__capsurf_selectIndexedPropsProxy;
+        \\    if (sp && p === sp && g.HTMLElement && g.HTMLElement.prototype) {
+        \\      return g.HTMLElement.prototype;
         \\    }
         \\    return p;
         \\  };

@@ -2552,3 +2552,10 @@
 - `src/js/impl/html_forms_extra_impl.cp`: add branded `command`, `commandForElement`, `popoverTargetElement`, and `popoverTargetAction` on `HTMLButtonElement.prototype`.
 - `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` logs inside `isIoNodeBoxless`.
 - Result: **`html/dom/idlharness.https.html` `5,087 -> 5,115/5,822` (`+28`, crossed `5,100`!)**, `html/dom/idlharness.any.html` `2,279 -> 2,282/2,831` (`+3`, `HTMLInputElement` 100% green); **`+31` in 1 batch, `+1,838` cumulative** across 56 consecutive positive batches (P2438–P2507). `[WPT_IO]` caught `isIoNodeBoxless -> callGetComputedStyle -> qjs_obs_get_bounding_client_rect -> isIoNodeBoxless` re-entrancy cycle.
+
+### P2508 (2026-12-22)
+- `src/js/impl/html_input_impl.cp`: throw `TypeError` when `argc < 2` on `HTMLInputElement.setSelectionRange`.
+- `src/js/impl/html_forms_extra_impl.cp`: define own branded `labels` accessor on `HTMLButtonElement.prototype`.
+- `src/js/impl/window_tail_globals_impl.cp`: unwrap `__capsurf_selectIndexedPropsProxy` to `HTMLElement.prototype` in `Object/Reflect.getPrototypeOf`.
+- `src/js/impl/observer_impl.cp`: add `@tls pub let g_io_in_boxless` re-entrancy guard in `isIoNodeBoxless` and `qjs_obs_get_bounding_client_rect`.
+- Result: **`html/dom/idlharness.https.html` `5,115 -> 5,140/5,822` (`+25`)**, `html/dom/idlharness.any.html` `2,282 -> 2,284/2,831` (`+2`, `HTMLButtonElement` 100% green); **`+27` in 1 batch, `+1,865` cumulative** across 57 consecutive positive batches (P2438–P2508).

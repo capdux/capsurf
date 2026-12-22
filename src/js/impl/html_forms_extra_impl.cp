@@ -3138,6 +3138,17 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
     return jsUndefined();
 }
 
+@c fn qjs_btn_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getLabelsForControl") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    return feCall1(ctx, fn_val, jsUndefined(), this_val);
+}
+
 @c fn qjs_btn_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3517,6 +3528,10 @@ fn feDefineGetterSetter(
     webidlDefineGetterSetter(ctx, proto, "value", qjs_btn_get_value, qjs_btn_set_value);
     webidlDefineGetterSetter(ctx, proto, "disabled", qjs_btn_get_disabled, qjs_btn_set_disabled);
     webidlDefineGetterSetter(ctx, proto, "form", qjs_btn_get_form, null);
+    const btn_lbl_atom = JS_NewAtom(ctx, "labels");
+    const btn_lbl_get = unsafe { JS_NewCFunction2(ctx, qjs_btn_get_labels, "get labels", 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, btn_lbl_atom, btn_lbl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, btn_lbl_atom);
     webidlDefineGetterSetter(ctx, proto, "formAction", qjs_btn_get_form_action, qjs_btn_set_form_action);
     webidlDefineGetterSetter(ctx, proto, "formEnctype", qjs_btn_get_form_enctype, qjs_btn_set_form_enctype);
     webidlDefineGetterSetter(ctx, proto, "formMethod", qjs_btn_get_form_method, qjs_btn_set_form_method);
