@@ -2803,3 +2803,8 @@
 ### P2552 (2026-12-22)
 - `src/js/impl/window_hit_pointer_impl.cp`: move `SharedWorker.port` to branded prototype getter and register `Worklet` interface.
 - Result: **`html/dom/idlharness.https.html` `5,717/5,823` (`+8`, 106 left)**, **`html/dom/idlharness.any.html` `2,766/2,831` (`+8`, 65 left)**; **101 consecutive positive batches (`8,483/8,654 = 98.0%`, `+2,924` cumulative)!**
+
+### P2553 (2026-12-22)
+- `src/js/impl/storage_impl.cp`: make `Storage` throw `Illegal constructor`, add `argc` `TypeError` checks to `key`/`getItem`/`setItem`/`removeItem`, and make global `Storage` non-enumerable.
+- `src/js/impl/events_sub_impl.cp`: fix `StorageEvent.prototype.initStorageEvent.length` (`8 -> 1`).
+- Result: **`html/dom/idlharness.https.html` `5,727/5,823` (`+10`, 96 fails left!)**, **`html/dom/idlharness.any.html` `2,768/2,831` (`+2`, 63 fails left!)**; **102 consecutive positive batches (`8,495/8,654 = 98.2%`, `+2,936` cumulative)!**

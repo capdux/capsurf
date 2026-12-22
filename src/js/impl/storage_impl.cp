@@ -43,6 +43,8 @@ import {
 import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
+    webidlRequireArgc,
+    webidlThrowTypeError,
     webidlThrowDOMException,
     webidlDefineMethod,
     webidlDefineGetterSetter,
@@ -347,7 +349,7 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
     * = new_target;
     * = argc;
     * = argv;
-    return createStorageInstance(ctx);
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_storage_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -362,11 +364,10 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
 @c fn qjs_storage_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_storage_class_id);
     if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Storage", "key")) return jsException();
     const data = unsafe { @as(*const StorageData, @ptrCast(ptr.?)) };
     let idx: i32 = 0;
-    if (argc >= 1) {
-        if (JS_ToInt32(ctx, &idx, unsafe { argv[0] }) < 0) return jsException();
-    }
+    if (JS_ToInt32(ctx, &idx, unsafe { argv[0] }) < 0) return jsException();
     if (idx < 0 || @as(usize, @intCast(idx)) >= data.entries.items.len) {
         return jsNull();
     }
@@ -376,17 +377,14 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
 @c fn qjs_storage_get_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_storage_class_id);
     if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Storage", "getItem")) return jsException();
     const data = unsafe { @as(*const StorageData, @ptrCast(ptr.?)) };
 
-    let k: []const u8 = "undefined";
-    let kcstr: [*]const u8!? = null;
     let klen: usize = 0;
-    if (argc >= 1) {
-        kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
-        if (kcstr == null) return jsException();
-        k = unsafe { kcstr.?[0..klen] };
-    }
-    defer if (kcstr != null) JS_FreeCString(ctx, kcstr);
+    const kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
+    if (kcstr == null) return jsException();
+    defer JS_FreeCString(ctx, kcstr);
+    const k = unsafe { kcstr.?[0..klen] };
 
     if (idx := storageFindIndex(data, k)) {
         return jsNewString(ctx, data.entries.items[idx].val.asSlice());
@@ -397,27 +395,20 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
 @c fn qjs_storage_set_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_storage_class_id);
     if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 2, "Storage", "setItem")) return jsException();
     const data = unsafe { @as(*StorageData, @ptrCast(ptr.?)) };
 
-    let k: []const u8 = "undefined";
-    let kcstr: [*]const u8!? = null;
     let klen: usize = 0;
-    if (argc >= 1) {
-        kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
-        if (kcstr == null) return jsException();
-        k = unsafe { kcstr.?[0..klen] };
-    }
-    defer if (kcstr != null) JS_FreeCString(ctx, kcstr);
+    const kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
+    if (kcstr == null) return jsException();
+    defer JS_FreeCString(ctx, kcstr);
+    const k = unsafe { kcstr.?[0..klen] };
 
-    let v: []const u8 = "undefined";
-    let vcstr: [*]const u8!? = null;
     let vlen: usize = 0;
-    if (argc >= 2) {
-        vcstr = JS_ToCStringLen2(ctx, &vlen, unsafe { argv[1] }, 0);
-        if (vcstr == null) return jsException();
-        v = unsafe { vcstr.?[0..vlen] };
-    }
-    defer if (vcstr != null) JS_FreeCString(ctx, vcstr);
+    const vcstr = JS_ToCStringLen2(ctx, &vlen, unsafe { argv[1] }, 0);
+    if (vcstr == null) return jsException();
+    defer JS_FreeCString(ctx, vcstr);
+    const v = unsafe { vcstr.?[0..vlen] };
 
     if (!storageSetItemInternal(ctx, data, k, v)) return jsException();
     return jsUndefined();
@@ -426,17 +417,14 @@ fn createStorageInstance(ctx: *JSContext): JSValue {
 @c fn qjs_storage_remove_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_storage_class_id);
     if (ptr == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Storage", "removeItem")) return jsException();
     const data = unsafe { @as(*StorageData, @ptrCast(ptr.?)) };
 
-    let k: []const u8 = "undefined";
-    let kcstr: [*]const u8!? = null;
     let klen: usize = 0;
-    if (argc >= 1) {
-        kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
-        if (kcstr == null) return jsException();
-        k = unsafe { kcstr.?[0..klen] };
-    }
-    defer if (kcstr != null) JS_FreeCString(ctx, kcstr);
+    const kcstr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
+    if (kcstr == null) return jsException();
+    defer JS_FreeCString(ctx, kcstr);
+    const k = unsafe { kcstr.?[0..klen] };
 
     storageRemoveItemInternal(data, k);
     return jsUndefined();
@@ -476,7 +464,7 @@ pub fn registerStorageClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
     JS_SetClassProto(ctx, g_storage_class_id, JS_DupValue(ctx, proto));
     const ctor = unsafe { JS_NewCFunction2(ctx, qjs_storage_ctor, "Storage", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Storage", ctor, JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Storage", ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     JS_FreeValue(ctx, proto);
 
     const local_st = createStorageInstance(ctx);

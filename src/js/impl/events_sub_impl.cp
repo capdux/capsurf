@@ -2813,7 +2813,7 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     webidlDefineGetterSetter(ctx, st_proto, "newValue", qjs_storageevent_get_newvalue, null);
     webidlDefineGetterSetter(ctx, st_proto, "url", qjs_storageevent_get_url, null);
     webidlDefineGetterSetter(ctx, st_proto, "storageArea", qjs_storageevent_get_storagearea, null);
-    webidlDefineMethod(ctx, st_proto, "initStorageEvent", qjs_storageevent_init, 8);
+    webidlDefineMethod(ctx, st_proto, "initStorageEvent", qjs_storageevent_init, 1);
     JS_FreeValue(ctx, st_proto);
 
     // 12. MessageEvent

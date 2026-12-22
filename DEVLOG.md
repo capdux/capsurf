@@ -1694,3 +1694,6 @@
 ### P2552 (2026-12-22)
 - Crossed **`98.0%` combined** on `html/dom/idlharness.{https,any}.html` (`8,483 / 8,654`: `5,717/5,823` & `2,766/2,831`, **101 consecutive positive batches, `+2,924` cumulative**; only 106 / 65 fails left!).
 - Reverted `layout.cp`/`painter.cp` vertical marker experiment after diff grew slightly (`2940->3068`, `3054->3166`).
+
+### P2553 (2026-12-22)
+- **Milestone**: **BOTH** `idlharness.https.html` (`96` fails left) and `idlharness.any.html` (`63` fails left) are now **under 100 failures remaining** (`8,495 / 8,654 = 98.2%`, **102 consecutive positive batches, `+2,936` cumulative**)!
