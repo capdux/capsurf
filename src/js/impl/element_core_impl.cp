@@ -2979,12 +2979,29 @@ fn wrapDomRectList(ctx: *JSContext, arr: JSValue): JSValue {
     return jsBool(true);
 }
 
+fn elementRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): JSValue {
+    const promise_ctor = JS_GetPropertyStr(ctx, global, "Promise");
+    defer JS_FreeValue(ctx, promise_ctor);
+    const te_ctor = JS_GetPropertyStr(ctx, global, "TypeError");
+    defer JS_FreeValue(ctx, te_ctor);
+    let te_args: [1]JSValue = [jsNewString(ctx, msg)];
+    const err_obj = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&te_args[0])) };
+    JS_FreeValue(ctx, te_args[0]);
+    if (JS_IsFunction(ctx, promise_ctor)) {
+        const res = callMethod1(ctx, promise_ctor, "reject", err_obj);
+        JS_FreeValue(ctx, err_obj);
+        return res;
+    }
+    JS_FreeValue(ctx, err_obj);
+    return webidlThrowTypeError(ctx, msg);
+}
+
 @c fn qjs_element_request_fullscreen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (!coreRequireElementBrand(ctx, this_val)) return elementRejectTypeError(ctx, global, "Illegal invocation");
     let doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     if (doc.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, doc);

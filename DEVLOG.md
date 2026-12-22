@@ -1830,3 +1830,6 @@
 
 ### P2613 (2026-12-23)
 - Fixed iframe `extComputeScrollMetrics` (`element_ext_impl.cp`) and brand-checked `Element.{children,firstElementChild,lastElementChild,childElementCount}`: **`scrollend-event-fires-to-iframe-window.html` `0/6 -> 1/6`** (touch drag PASSED), **`dom/idlharness.any` `708/757` (`+201` vs DB, 49 left)**, **`dom/idlharness.window` `1,863/1,960` (`+344` vs DB, 97 left)**.
+
+### P2614 (2026-12-23)
+- Switched `requestFullscreen` / `exitFullscreen` invalid-receiver handling to rejected `Promise` (`element_core_impl.cp`, `window_lifecycle_doc_impl.cp`): `dom/idlharness.window` `1,864/1,960` (`+345` vs DB, 96 left), zero regression on `html/dom/idlharness.*`.

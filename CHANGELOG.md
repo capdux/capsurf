@@ -3001,3 +3001,7 @@
 ### P2613 (2026-12-23)
 - `src/js/impl/element_ext_impl.cp`: return `out.use_orig = true` in `extComputeScrollMetrics` for iframe inner elements (`ownerDocument._iframeElement`), and brand-check `Element.prototype.{children,firstElementChild,lastElementChild,childElementCount}`.
 - Result: **`dom/events/scrolling/scrollend-event-fires-to-iframe-window.html` `0/6 -> 1/6`** (iframe `touch drag` PASSED!), **`dom/idlharness.any.html` `704 -> 708/757` (`+4`, `+201` vs DB, 49 left!)**, **`dom/idlharness.window.html` `1,859 -> 1,863/1,960` (`+4`, `+344` vs DB, UNDER 100 left -> `97`!)**, zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2614 (2026-12-23)
+- `src/js/impl/element_core_impl.cp` & `src/js/impl/window_lifecycle_doc_impl.cp`: return rejected `Promise` (`TypeError("Illegal invocation")`) from `Element.prototype.requestFullscreen` and brand-check `Document.prototype.exitFullscreen`.
+- Result: **`dom/idlharness.window.html` `1,863 -> 1,864/1,960` (`+1`, `+345` vs DB, 96 left!)**, zero regression on `html/dom/idlharness.{https,any}.html`!

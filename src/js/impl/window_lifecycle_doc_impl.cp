@@ -3018,14 +3018,15 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 }
 
 @c fn qjs_wld_doc_exit_fullscreen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const prom = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
     defer JS_FreeValue(ctx, prom);
     const te_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TypeError") };
     defer JS_FreeValue(ctx, te_ctor);
-    let te_args: [1]JSValue = [jsNewString(ctx, "Document not active")];
+    const msg = if (wldRequireDocBrand(ctx, this_val)) "Document not active" else "Illegal invocation";
+    let te_args: [1]JSValue = [jsNewString(ctx, msg)];
     const err_obj = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&te_args[0])) };
     JS_FreeValue(ctx, te_args[0]);
     const r = wldCallMethod1(ctx, prom, "reject", err_obj);
