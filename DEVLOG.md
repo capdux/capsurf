@@ -1525,3 +1525,7 @@
 ### P2504 (2026-12-22)
 - Cleared `HTMLFormElement` in both `idlharness.{https,any}.html` (`5,060/5,822` & `2,275/2,831`, **53 consecutive positive batches, `+1,776` cumulative**).
 - Cornered `same-origin-grand-child-iframe.sub.html` inside `observer_impl.cp:3997-4115`.
+
+### P2505 (2026-12-22)
+- Reached **54 consecutive positive `idlharness` batches** (**`+1,780` cumulative**: `5,062/5,822` & `2,277/2,831`).
+- `[WPT_IO]` pinpointed `same-origin-grand-child-iframe.sub.html` hanging inside `isIoNodeBoxless(ctx, target)` right after `is_conn=true`.

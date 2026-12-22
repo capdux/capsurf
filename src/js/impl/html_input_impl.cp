@@ -2544,6 +2544,85 @@ fn callElementProtoAttrMethod(ctx: *JSContext, this_val: JSValue, is_set: bool, 
     return findAssociatedForm(ctx, this_val);
 }
 
+fn hiHasOwnProp(ctx: *JSContext, obj: JSValue, prop_name: []const u8): bool {
+    if (!isObjectOrFunction(obj)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!isObjectOrFunction(obj_ctor)) return false;
+    const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+    defer JS_FreeValue(ctx, obj_proto);
+    if (!isObjectOrFunction(obj_proto)) return false;
+    const hop = unsafe { JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty") };
+    defer JS_FreeValue(ctx, hop);
+    if (!JS_IsFunction(ctx, hop)) return false;
+    const key = jsNewString(ctx, prop_name);
+    defer JS_FreeValue(ctx, key);
+    const res = jsCall1(ctx, hop, obj, key);
+    if (jsIsException(res)) {
+        hiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn hiRequireInputLabelsBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    if (hiHasOwnProp(ctx, this_val, "constructor")) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        hiClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        hiClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const lv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(lv)) {
+        hiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, lv);
+    if (jsIsUndefined(lv) || jsIsNull(lv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, lv, 0);
+    if (ptr == null) {
+        hiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 5) return false;
+    let lower_buf: [5]u8 = [0; 5];
+    const lower = asciiLowerSlice(unsafe { ptr.?[0..5] }, lower_buf[0..]);
+    return std.mem.eql(u8, lower, "input");
+}
+
+@c fn qjs_input_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    let type_buf: [32]u8 = [0; 32];
+    const t = getInputTypeStr(ctx, this_val, type_buf[0..]);
+    if (std.mem.eql(u8, t, "hidden")) return jsNull();
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getLabelsForControl") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    return jsCall1(ctx, fn_val, jsUndefined(), this_val);
+}
+
 fn walkFindById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue {
     if (!isObjectOrFunction(node)) return jsNull();
     const nt_v = unsafe { JS_GetPropertyStr(ctx, node, "nodeType") };
@@ -3729,6 +3808,10 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     // Associations & Constraint Validation & Popover
     webidlDefineGetterSetter(ctx, proto, "form", qjs_input_get_form, null);
     webidlDefineGetterSetter(ctx, proto, "list", qjs_input_get_list, null);
+    const lbl_atom = JS_NewAtom(ctx, "labels");
+    const lbl_get = unsafe { JS_NewCFunction2(ctx, qjs_input_get_labels, "get labels", 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, lbl_atom, lbl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, lbl_atom);
     webidlDefineGetterSetter(ctx, proto, "willValidate", qjs_input_get_will_validate, null);
     webidlDefineGetterSetter(ctx, proto, "validity", qjs_input_get_validity, null);
     webidlDefineGetterSetter(ctx, proto, "validationMessage", qjs_input_get_validation_message, null);

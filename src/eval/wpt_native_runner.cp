@@ -1709,14 +1709,19 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      };\n" ++
     "      var _inputValDesc = Object.getOwnPropertyDescriptor(root.HTMLInputElement.prototype, 'value');\n" ++
     "      if (_inputValDesc && _inputValDesc.configurable && typeof _inputValDesc.set === 'function') {\n" ++
+    "        var _inputValSet = function(v) {\n" ++
+    "          if (this && this._capsurfRawEditingValue !== undefined) this._capsurfRawEditingValue = undefined;\n" ++
+    "          return _inputValDesc.set.call(this, v);\n" ++
+    "        };\n" ++
+    "        Object.defineProperty(_inputValSet, 'name', { value: 'set value', configurable: true });\n" ++
+    "        if (typeof _inputValDesc.get === 'function' && _inputValDesc.get.name !== 'get value') {\n" ++
+    "          try { Object.defineProperty(_inputValDesc.get, 'name', { value: 'get value', configurable: true }); } catch (_eGn) {}\n" ++
+    "        }\n" ++
     "        Object.defineProperty(root.HTMLInputElement.prototype, 'value', {\n" ++
     "          configurable: true,\n" ++
     "          enumerable: _inputValDesc.enumerable,\n" ++
     "          get: _inputValDesc.get,\n" ++
-    "          set: function(v) {\n" ++
-    "            if (this && this._capsurfRawEditingValue !== undefined) this._capsurfRawEditingValue = undefined;\n" ++
-    "            return _inputValDesc.set.call(this, v);\n" ++
-    "          }\n" ++
+    "          set: _inputValSet\n" ++
     "        });\n" ++
     "      }\n" ++
     "    }\n" ++

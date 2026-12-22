@@ -4123,9 +4123,15 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             continue;
         }
 
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] pre-conn ti={d}\n", .{ti});
+        }
         const conn_v = JS_GetPropertyStr(ctx, target, "isConnected");
         const is_conn = if (jsIsException(conn_v)) false else jsToBool(ctx, conn_v);
         if (jsIsException(conn_v)) clearPendingException(ctx); else JS_FreeValue(ctx, conn_v);
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] post-conn ti={d} is_conn={any}\n", .{ ti, is_conn });
+        }
 
         let doc_mismatch = false;
         if (isJsObject(data.root) && !sameJsObject(data.root, target_doc) && isJsObject(target_doc)) {

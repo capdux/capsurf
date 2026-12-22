@@ -2534,3 +2534,9 @@
 - `src/js/impl/html_forms_aux_impl.cp`: add `faRequireLabelableBrand` to `qjs_el_get_labels`.
 - `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` logs at `qjs_io_microtask_job` and `evaluateIntersectionObserverWithTime` entry.
 - Result: `html/dom/idlharness.https.html` `5,059 -> 5,060/5,822` (`+1`, `HTMLFormElement` 100% green in both files); **53 consecutive positive batches (`+1,776` cumulative, P2438–P2504).**
+
+### P2505 (2026-12-22)
+- `src/eval/wpt_native_runner.cp`: set function names `"set value"` / `"get value"` on `HTMLInputElement.prototype.value` wrapper.
+- `src/js/impl/html_input_impl.cp`: define own branded `labels` accessor on `HTMLInputElement.prototype`.
+- `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` `pre-conn`/`post-conn` logs.
+- Result: `html/dom/idlharness.https.html` `5,060 -> 5,062/5,822` (`+2`), `html/dom/idlharness.any.html` `2,275 -> 2,277/2,831` (`+2`); **54 consecutive positive batches (`+1,780` cumulative, P2438–P2505).** `[WPT_IO]` proved `same-origin-grand-child-iframe.sub.html` hangs inside `isIoNodeBoxless`.
