@@ -1421,3 +1421,6 @@
 
 ### P2461 (2026-12-22)
 - Every `Window` member in `html/dom/idlharness.https.html` is now green except `navigation`; cumulative gain reached **+1,282 subtests** across 23 consecutive positive batches.
+
+### P2462 (2026-12-22)
+- Exposed `window.navigation` and branded `HTMLIFrameElement.{sandbox,allow,allowPaymentRequest,credentialless}`; reached **+1,290 cumulative subtests** across 24 consecutive positive batches on `html/dom/idlharness.{https,any}.html`.

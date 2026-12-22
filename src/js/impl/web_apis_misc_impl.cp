@@ -333,12 +333,12 @@ fn wmCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
     const target = if (jsIsUndefined(this_val) || jsIsNull(this_val)) JS_GetGlobalObject(ctx) else JS_DupValue(ctx, this_val);
     defer JS_FreeValue(ctx, target);
     const val = if (argc >= 1) unsafe { JS_DupValue(ctx, argv[0]) } else jsUndefined();
-    const bp_names: [7][:0]const u8 = [
+    const bp_names: [8][:0]const u8 = [
         "locationbar", "menubar", "personalbar",
         "scrollbars", "statusbar", "toolbar",
-        "external",
+        "external", "navigation",
     ];
-    if (magic < 0 || magic >= 7) {
+    if (magic < 0 || magic >= 8) {
         JS_FreeValue(ctx, val);
         return jsUndefined();
     }
@@ -1091,6 +1091,30 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const nav_ctor = unsafe { JS_NewCFunction2(ctx, qjs_navigation_ctor, "Navigation", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, nav_ctor, nav_proto);
     wmInstallGlobalAlias(ctx, global_obj, "Navigation", nav_ctor);
+    const nav_inst = JS_NewObjectClass(ctx, g_navigation_class_id);
+    if (!jsIsException(nav_inst)) {
+        wmCallEventTargetInit(ctx, global_obj, nav_inst);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, nav_inst, "onnavigate", jsNull());
+            * = JS_SetPropertyStr(ctx, nav_inst, "onnavigatesuccess", jsNull());
+            * = JS_SetPropertyStr(ctx, nav_inst, "onnavigateerror", jsNull());
+            * = JS_SetPropertyStr(ctx, nav_inst, "oncurrententrychange", jsNull());
+        }
+        const nav_atom = unsafe { JS_NewAtom(ctx, "navigation") };
+        let nav_fd: [1]JSValue = [nav_inst];
+        const nav_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get navigation", 0, 0, 1, @ptrCast(&nav_fd[0])) };
+        const nav_setter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, "set navigation", 1, 7, 1, @ptrCast(&nav_fd[0])) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, nav_atom, nav_getter, nav_setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        const win_nav = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+        if (!jsIsUndefined(win_nav) && !jsIsNull(win_nav) && win_nav.tag == JS_TAG_OBJECT && !wmSameObj(win_nav, global_obj)) {
+            const nav_getter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get navigation", 0, 0, 1, @ptrCast(&nav_fd[0])) };
+            const nav_setter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, "set navigation", 1, 7, 1, @ptrCast(&nav_fd[0])) };
+            * = unsafe { JS_DefinePropertyGetSet(ctx, win_nav, nav_atom, nav_getter_w, nav_setter_w, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        }
+        JS_FreeValue(ctx, win_nav);
+        JS_FreeAtom(ctx, nav_atom);
+        JS_FreeValue(ctx, nav_inst);
+    }
     let dummy: [1]JSValue = [jsUndefined()];
     JS_FreeValue(ctx, nav_ctor);
     JS_FreeValue(ctx, nav_proto);

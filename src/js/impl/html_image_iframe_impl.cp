@@ -7826,6 +7826,78 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     return htmlReflectSetBool(ctx, this_val, "allowfullscreen", val);
 }
 
+@c fn qjs_iframe_allow_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetStr(ctx, this_val, "allow");
+}
+
+@c fn qjs_iframe_allow_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "allow", val);
+}
+
+@c fn qjs_iframe_allow_payment_request_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetBool(ctx, this_val, "allowpaymentrequest");
+}
+
+@c fn qjs_iframe_allow_payment_request_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, "allowpaymentrequest", val);
+}
+
+@c fn qjs_iframe_credentialless_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetBool(ctx, this_val, "credentialless");
+}
+
+@c fn qjs_iframe_credentialless_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, "credentialless", val);
+}
+
+@c fn qjs_iframe_sandbox_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const orig_get = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, orig_get)) return jsUndefined();
+    return iiCall0(ctx, orig_get, this_val);
+}
+
+@c fn qjs_iframe_sandbox_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const orig_set = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, orig_set)) return jsUndefined();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return iiCall1(ctx, orig_set, this_val, val);
+}
+
 fn iiDefineReflectStrBranded(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     const atom = unsafe { JS_NewAtom(ctx, prop_name) };
     defer JS_FreeAtom(ctx, atom);
@@ -7944,6 +8016,25 @@ fn iiInstallSandboxTokenList(ctx: *JSContext, global_obj: JSValue, iframe_proto:
     let dargs: [4]JSValue = [iframe_proto, p_name, a_name, supported];
     const r = unsafe { JS_Call(ctx, dtl_fn, jsUndefined(), 4, @ptrCast(&dargs[0])) };
     JS_FreeValue(ctx, r);
+
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!iiIsObjectOrFunction(obj_ctor)) return;
+    const desc = iiCallMethod2(ctx, obj_ctor, "getOwnPropertyDescriptor", iframe_proto, p_name);
+    defer JS_FreeValue(ctx, desc);
+    if (!iiIsObjectOrFunction(desc)) return;
+    const orig_get = unsafe { JS_GetPropertyStr(ctx, desc, "get") };
+    defer JS_FreeValue(ctx, orig_get);
+    const orig_set = unsafe { JS_GetPropertyStr(ctx, desc, "set") };
+    defer JS_FreeValue(ctx, orig_set);
+    if (!JS_IsFunction(ctx, orig_get)) return;
+    let g_data: [1]JSValue = [orig_get];
+    let s_data: [1]JSValue = [orig_set];
+    const atom = unsafe { JS_NewAtom(ctx, "sandbox") };
+    defer JS_FreeAtom(ctx, atom);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_iframe_sandbox_get, "get sandbox", 0, 0, 1, @ptrCast(&g_data[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_iframe_sandbox_set, "set sandbox", 1, 0, 1, @ptrCast(&s_data[0])) };
+    * = JS_DefinePropertyGetSet(ctx, iframe_proto, atom, g, s, JS_PROP_C_W_E);
 }
 
 fn iiInstallElementInnerHtmlIframeHook(ctx: *JSContext) {
@@ -8513,7 +8604,10 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineReflectStrIframe(ctx, iframe_proto, "width", 6);
     iiDefineReflectStrIframe(ctx, iframe_proto, "height", 7);
     iiDefineReflectStrIframe(ctx, iframe_proto, "align", 8);
+    webidlDefineGetterSetter(ctx, iframe_proto, "allow", qjs_iframe_allow_get, qjs_iframe_allow_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "allowFullscreen", qjs_iframe_allow_fullscreen_get, qjs_iframe_allow_fullscreen_set);
+    webidlDefineGetterSetter(ctx, iframe_proto, "allowPaymentRequest", qjs_iframe_allow_payment_request_get, qjs_iframe_allow_payment_request_set);
+    webidlDefineGetterSetter(ctx, iframe_proto, "credentialless", qjs_iframe_credentialless_get, qjs_iframe_credentialless_set);
 
     // HTMLFrameElement
     const frame_proto = iiInitHtmlElementSubclass(

@@ -2348,3 +2348,8 @@
 - `src/js/impl/html_media_track_impl.cp`: add branded `HTMLOutputElement.name`.
 - `src/js/impl/html_image_iframe_impl.cp`: add branded `HTMLIFrameElement.name`.
 - Result: `html/dom/idlharness.https.html` `4,749 -> 4,757/5,823` (`+8`, all `Window` members green except `navigation`), `html/dom/idlharness.any.html` `2,078 -> 2,084/2,831` (`+6`); **`+1,282` cumulative** across P2438–P2461.
+
+### P2462 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: instantiate `Navigation` class and expose `[Replaceable]` `window.navigation` getter.
+- `src/js/impl/html_image_iframe_impl.cp`: add `iiRequireIframeBrand` wrapper on `sandbox` token list and brand `allow`, `allowPaymentRequest`, `credentialless`.
+- Result: `html/dom/idlharness.https.html` `4,757 -> 4,762/5,823` (`+5`), `html/dom/idlharness.any.html` `2,084 -> 2,087/2,831` (`+3`); **`+1,290` cumulative** across P2438–P2462.
