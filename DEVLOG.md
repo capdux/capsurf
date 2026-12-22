@@ -1391,3 +1391,6 @@
 
 ### P2451 (2026-12-22)
 - Surpassed **+1,000 cumulative subtests (+1,038)** on `html/dom/idlharness.{https,any}.html` across P2438–P2451.
+
+### P2452 (2026-12-22)
+- Added +7 subtests across `html/dom/idlharness.{https,any}.html` (**+1,045 cumulative** across P2438–P2452).

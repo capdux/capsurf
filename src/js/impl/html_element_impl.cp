@@ -2020,7 +2020,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
 @c fn qjs_helper_attach_internals(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val) || getPropIntOrNeg1(ctx, this_val, "nodeType") != 1) {
+    if (!heRequireElementBrand(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const state = getCeRealmState(ctx) orelse return jsUndefined();
@@ -5743,7 +5743,8 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     }
     heDefineMethodIfMissing(ctx, proto, "showPopover", qjs_he_show_popover, 0);
     heDefineMethodIfMissing(ctx, proto, "hidePopover", qjs_he_hide_popover, 0);
-    heDefineMethodIfMissing(ctx, proto, "togglePopover", qjs_he_toggle_popover, 1);
+    heDefineMethodIfMissing(ctx, proto, "togglePopover", qjs_he_toggle_popover, 0);
+    heDefineMethodIfMissing(ctx, proto, "attachInternals", qjs_helper_attach_internals, 0);
 
     // Override HTMLObjectElement contentWindow/contentDocument/getSVGDocument to return null on 404/fallback
     const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "HTMLObjectElement") };

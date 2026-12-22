@@ -4132,7 +4132,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
 }
 
 fn installWindowOpen(ctx: *JSContext, global: JSValue) {
-    const open_fn = JS_NewCFunction2(ctx, wtgWindowOpen, "open", 3, JS_CFUNC_generic, 0);
+    const open_fn = JS_NewCFunction2(ctx, wtgWindowOpen, "open", 0, JS_CFUNC_generic, 0);
     wtgMarkNative(ctx, global, open_fn, "open");
     wtgSetGlobalAll(ctx, global, "open", open_fn);
     JS_FreeValue(ctx, open_fn);

@@ -2290,3 +2290,8 @@
 - `src/js/impl/window_core_env_impl.cp`: make `Window.frameElement` a readonly getter (`setter === undefined`).
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_media_track_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: add case-insensitive `localName` brand checks for `HTMLBaseElement`, `HTMLBodyElement`, `HTMLFrameSetElement`, and `HTMLFrameElement`.
 - Result: `html/dom/idlharness.https.html` `4,598 -> 4,623/5,823` (`+25`), `html/dom/idlharness.any.html` `1,950 -> 1,974/2,831` (`+24`); **`+1,038` cumulative** across P2438–P2451.
+
+## P2452 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: set `Window.open.length` to `0`.
+- `src/js/impl/html_element_impl.cp`: set `togglePopover.length` to `0`, add `heRequireElementBrand` to `qjs_helper_attach_internals`, and ensure `attachInternals` is defined on `HTMLElement.prototype`.
+- Result: `html/dom/idlharness.https.html` `4,623 -> 4,627/5,823` (`+4`), `html/dom/idlharness.any.html` `1,974 -> 1,977/2,831` (`+3`); **`+1,045` cumulative** across P2438–P2452.
