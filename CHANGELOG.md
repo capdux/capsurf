@@ -2324,3 +2324,9 @@
 - `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLLinkElement.{imageSrcset,imageSizes}`, `HTMLDataElement.value`, and `HTML{Image,Script}Element.{attributionSrc,fetchPriority}`.
 - `src/js/impl/html_media_track_impl.cp`: add branded `HTMLMetaElement.name`.
 - Result: `html/dom/idlharness.https.html` `4,700 -> 4,714/5,823` (`+14`), `html/dom/idlharness.any.html` `2,043 -> 2,050/2,831` (`+7`); **`+1,205` cumulative** across P2438–P2457.
+
+## P2458 (2026-12-22)
+- `src/js/impl/window_kbd_focus_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: set `postMessage.length` to `1`.
+- `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLHeadingElement`, `HTMLBRElement`, `HTMLDivElement`, `HTMLParagraphElement`, `HTMLHRElement`, `HTMLDListElement`, and `HTMLPreElement`.
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: brand remaining `HTMLDirectoryElement.compact` and `HTMLMediaElement` bool attributes (0 unbranded `defineReflect*` left in either file).
+- Result: `html/dom/idlharness.https.html` `4,714 -> 4,728/5,823` (`+14`), `html/dom/idlharness.any.html` `2,050 -> 2,064/2,831` (`+14`); **`+1,233` cumulative** across P2438–P2458.

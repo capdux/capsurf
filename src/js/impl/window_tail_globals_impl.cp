@@ -4019,7 +4019,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "removeEventListener", JS_NewCFunctionData2(ctx, wtgPopupRemoveEventListener, "removeEventListener", 2, 0, 1, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "dispatchEvent", JS_NewCFunctionData2(ctx, wtgPopupDispatchEvent, "dispatchEvent", 1, 0, 2, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "fetch", JS_NewCFunctionData2(ctx, wtgPopupFetch, "fetch", 1, 0, 1, @ptrCast(&w_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "postMessage", JS_NewCFunctionData2(ctx, wtgPopupPostMessage, "postMessage", 3, 0, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "postMessage", JS_NewCFunctionData2(ctx, wtgPopupPostMessage, "postMessage", 1, 0, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "close", JS_NewCFunctionData2(ctx, wtgPopupClose, "close", 0, 0, 2, @ptrCast(&c_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "requestAnimationFrame", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "requestAnimationFrame", 1, 0, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "cancelAnimationFrame", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "cancelAnimationFrame", 1, 1, 1, @ptrCast(&w_arr[0])));

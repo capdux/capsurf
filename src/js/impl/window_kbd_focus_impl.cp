@@ -7527,7 +7527,7 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
     JS_FreeValue(ctx, gt);
     JS_FreeValue(ctx, pm_fn);
 
-    const wpm_fn = JS_NewCFunction2(ctx, wkfWindowPostMessageFn, "postMessage", 3, JS_CFUNC_generic, 0);
+    const wpm_fn = JS_NewCFunction2(ctx, wkfWindowPostMessageFn, "postMessage", 1, JS_CFUNC_generic, 0);
     wkfSetOnAllGlobals(ctx, global, "postMessage", wpm_fn);
     JS_FreeValue(ctx, wpm_fn);
 

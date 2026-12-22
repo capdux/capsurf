@@ -1984,6 +1984,180 @@ fn hmtDefineReflectInt(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, 
     JS_FreeValue(ctx, aname);
 }
 
+fn hmtRequireHeadingBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        hmtClearException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        hmtClearException(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 2) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return (s[0] == 'h' || s[0] == 'H') && s[1] >= '1' && s[1] <= '6';
+}
+
+fn hmtCheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
+    if (brand == 1) return hmtRequireHeadingBrand(ctx, this_val);
+    if (brand == 2) return hmtRequireLocalBrand(ctx, this_val, "br");
+    if (brand == 3) return hmtRequireLocalBrand(ctx, this_val, "div");
+    if (brand == 4) return hmtRequireLocalBrand(ctx, this_val, "p");
+    if (brand == 5) return hmtRequireLocalBrand(ctx, this_val, "hr");
+    if (brand == 6) return hmtRequireLocalBrand(ctx, this_val, "dl");
+    if (brand == 7) {
+        return hmtRequireLocalBrand(ctx, this_val, "pre") ||
+            hmtRequireLocalBrand(ctx, this_val, "listing") ||
+            hmtRequireLocalBrand(ctx, this_val, "xmp");
+    }
+    return true;
+}
+
+fn hmtBrandFromData(ctx: *JSContext, func_data: [*]JSValue!): i32 {
+    let brand: i32 = 0;
+    if (unsafe { JS_ToInt32(ctx, &brand, func_data[1]) } < 0) {
+        hmtClearException(ctx);
+        return 0;
+    }
+    return brand;
+}
+
+@c fn qjs_hmt_branded_str_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_branded_str_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineReflectStrBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool, brand: i32) {
+    const aname = jsNewString(ctx, attr_name);
+    const bval = jsInt(brand);
+    let adata: [2]JSValue = [aname, bval];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_str_get, "", 0, 0, 2, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_str_set, "", 1, magic, 2, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+    JS_FreeValue(ctx, bval);
+}
+
+@c fn qjs_hmt_branded_bool_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hmt_reflect_bool_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_branded_bool_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hmt_reflect_bool_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineReflectBoolBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, brand: i32) {
+    const aname = jsNewString(ctx, attr_name);
+    const bval = jsInt(brand);
+    let adata: [2]JSValue = [aname, bval];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_bool_get, "", 0, 0, 2, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_bool_set, "", 1, 0, 2, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+    JS_FreeValue(ctx, bval);
+}
+
+@c fn qjs_hmt_branded_int_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hmt_reflect_int_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_branded_int_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtCheckReflectBrand(ctx, this_val, hmtBrandFromData(ctx, func_data))) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hmt_reflect_int_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineReflectIntBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, def_val: i32, brand: i32) {
+    const aname = jsNewString(ctx, attr_name);
+    const bval = jsInt(brand);
+    let adata: [2]JSValue = [aname, bval];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_int_get, "", 0, def_val, 2, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_branded_int_set, "", 1, def_val, 2, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+    JS_FreeValue(ctx, bval);
+}
+
 fn hmtDefineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8) {
     const aname = jsNewString(ctx, attr_name);
     let adata: [1]JSValue = [aname];
@@ -2813,12 +2987,12 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLHeadingElement");
-        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        if (hmtIsObj(p)) hmtDefineReflectStrBranded(ctx, p, "align", "align", false, 1);
         JS_FreeValue(ctx, p);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLBRElement");
-        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "clear", "clear", false);
+        if (hmtIsObj(p)) hmtDefineReflectStrBranded(ctx, p, "clear", "clear", false, 2);
         JS_FreeValue(ctx, p);
     }
     {
@@ -2828,33 +3002,33 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLDivElement");
-        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        if (hmtIsObj(p)) hmtDefineReflectStrBranded(ctx, p, "align", "align", false, 3);
         JS_FreeValue(ctx, p);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLParagraphElement");
-        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "align", "align", false);
+        if (hmtIsObj(p)) hmtDefineReflectStrBranded(ctx, p, "align", "align", false, 4);
         JS_FreeValue(ctx, p);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLHRElement");
         if (hmtIsObj(p)) {
-            hmtDefineReflectStr(ctx, p, "align", "align", false);
-            hmtDefineReflectStr(ctx, p, "color", "color", false);
-            hmtDefineReflectStr(ctx, p, "size", "size", false);
-            hmtDefineReflectStr(ctx, p, "width", "width", false);
-            hmtDefineReflectBool(ctx, p, "noShade", "noshade");
+            hmtDefineReflectStrBranded(ctx, p, "align", "align", false, 5);
+            hmtDefineReflectStrBranded(ctx, p, "color", "color", false, 5);
+            hmtDefineReflectStrBranded(ctx, p, "size", "size", false, 5);
+            hmtDefineReflectStrBranded(ctx, p, "width", "width", false, 5);
+            hmtDefineReflectBoolBranded(ctx, p, "noShade", "noshade", 5);
         }
         JS_FreeValue(ctx, p);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLDListElement");
-        if (hmtIsObj(p)) hmtDefineReflectBool(ctx, p, "compact", "compact");
+        if (hmtIsObj(p)) hmtDefineReflectBoolBranded(ctx, p, "compact", "compact", 6);
         JS_FreeValue(ctx, p);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLPreElement");
-        if (hmtIsObj(p)) hmtDefineReflectInt(ctx, p, "width", "width", 0);
+        if (hmtIsObj(p)) hmtDefineReflectIntBranded(ctx, p, "width", "width", 0, 7);
         JS_FreeValue(ctx, p);
     }
     {

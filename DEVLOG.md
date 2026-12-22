@@ -1409,3 +1409,6 @@
 
 ### P2457 (2026-12-22)
 - Surpassed **+1,200 cumulative subtests (+1,205)** on `html/dom/idlharness.{https,any}.html` across P2438–P2457.
+
+### P2458 (2026-12-22)
+- Reached **+1,233 cumulative subtests** across 20 consecutive positive batches on `html/dom/idlharness.{https,any}.html`; `html_classes_batch{2,3}_impl.cp` and `html_reflect_idl.cp` are now 100% brand-checked.

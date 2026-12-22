@@ -529,6 +529,7 @@ const B2_BRAND_LINK: i32 = 6;
 const B2_BRAND_OBJECT: i32 = 7;
 const B2_BRAND_BASE: i32 = 8;
 const B2_BRAND_DATA: i32 = 9;
+const B2_BRAND_DIR: i32 = 10;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -623,6 +624,7 @@ fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_OBJECT) return b2RequireLocalBrand(ctx, this_val, "object");
     if (brand == B2_BRAND_BASE) return b2RequireLocalBrand(ctx, this_val, "base");
     if (brand == B2_BRAND_DATA) return b2RequireLocalBrand(ctx, this_val, "data");
+    if (brand == B2_BRAND_DIR) return b2RequireLocalBrand(ctx, this_val, "dir");
     return true;
 }
 
@@ -3510,7 +3512,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 10. HTMLDirectoryElement
     const dir_proto = initBatch2Class(ctx, rt, global_obj, &g_html_directory_element_class_id, "HTMLDirectoryElement", "HTMLDirectoryElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, dir_proto);
-    defineReflectBool(ctx, dir_proto, "compact", 5);
+    defineReflectBoolBranded(ctx, dir_proto, "compact", 5, B2_BRAND_DIR);
 
     // 11. HTMLFontElement
     const font_proto = initBatch2Class(ctx, rt, global_obj, &g_html_font_element_class_id, "HTMLFontElement", "HTMLFontElement", html_el_ctor, html_el_proto);

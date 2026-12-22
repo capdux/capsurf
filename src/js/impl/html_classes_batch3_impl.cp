@@ -580,6 +580,7 @@ const B3_BRAND_SOURCE: i32 = 3;
 const B3_BRAND_TRACK: i32 = 4;
 const B3_BRAND_SLOT: i32 = 5;
 const B3_BRAND_VIDEO: i32 = 6;
+const B3_BRAND_MEDIA: i32 = 7;
 
 fn b3CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B3_BRAND_EMBED) return b3RequireLocalBrand(ctx, this_val, "embed");
@@ -588,6 +589,7 @@ fn b3CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B3_BRAND_TRACK) return b3RequireLocalBrand(ctx, this_val, "track");
     if (brand == B3_BRAND_SLOT) return b3RequireLocalBrand(ctx, this_val, "slot");
     if (brand == B3_BRAND_VIDEO) return b3RequireLocalBrand(ctx, this_val, "video");
+    if (brand == B3_BRAND_MEDIA) return b3RequireMediaBrand(ctx, this_val);
     return true;
 }
 
@@ -3827,10 +3829,10 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineMediaStateProp(ctx, media_proto, "networkState", 10, jsUndefined());
     webidlDefineGetterSetter(ctx, media_proto, "src", qjs_media_src_get, qjs_media_src_set);
     webidlDefineGetterSetter(ctx, media_proto, "currentSrc", qjs_media_current_src_get, null);
-    defineB3ReflectBool(ctx, media_proto, "autoplay", 1);
-    defineB3ReflectBool(ctx, media_proto, "controls", 2);
-    defineB3ReflectBool(ctx, media_proto, "loop", 3);
-    defineB3ReflectBool(ctx, media_proto, "defaultMuted", 4);
+    defineB3ReflectBoolBranded(ctx, media_proto, "autoplay", 1, B3_BRAND_MEDIA);
+    defineB3ReflectBoolBranded(ctx, media_proto, "controls", 2, B3_BRAND_MEDIA);
+    defineB3ReflectBoolBranded(ctx, media_proto, "loop", 3, B3_BRAND_MEDIA);
+    defineB3ReflectBoolBranded(ctx, media_proto, "defaultMuted", 4, B3_BRAND_MEDIA);
     webidlDefineGetterSetter(ctx, media_proto, "preload", qjs_media_preload_get, qjs_media_preload_set);
     webidlDefineMethod(ctx, media_proto, "play", qjs_media_play, 0);
     webidlDefineMethod(ctx, media_proto, "pause", qjs_media_pause, 0);
