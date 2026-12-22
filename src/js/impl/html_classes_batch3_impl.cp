@@ -1559,7 +1559,7 @@ fn collectDatalistOptionsWalk(ctx: *JSContext, node: JSValue, out: JSValue, idx_
 @c fn qjs_datalist_options_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "datalist")) return webidlThrowTypeError(ctx, "Illegal invocation");
     let data: [1]JSValue = [this_val];
     const src_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_datalist_options_source, "", 0, 0, 1, @ptrCast(&data[0])) };
     defer JS_FreeValue(ctx, src_fn);

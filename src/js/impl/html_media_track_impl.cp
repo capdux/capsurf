@@ -1827,6 +1827,42 @@ fn hmtDefineBodyReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const 
     return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
 }
 
+@c fn qjs_hmt_param_attr_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_param_attr_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineParamReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_param_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_param_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
 fn hmtDefineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
     const aname = jsNewString(ctx, attr_name);
     let adata: [1]JSValue = [aname];
@@ -2803,8 +2839,10 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLParamElement");
         if (hmtIsObj(p)) {
-            hmtDefineReflectStr(ctx, p, "type", "type", false);
-            hmtDefineReflectStr(ctx, p, "valueType", "valuetype", false);
+            hmtDefineParamReflectStr(ctx, p, "name", "name", false);
+            hmtDefineParamReflectStr(ctx, p, "value", "value", false);
+            hmtDefineParamReflectStr(ctx, p, "type", "type", false);
+            hmtDefineParamReflectStr(ctx, p, "valueType", "valuetype", false);
         }
         JS_FreeValue(ctx, p);
     }

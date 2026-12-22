@@ -2306,3 +2306,9 @@
 - `src/js/impl/window_core_env_impl.cp`: add `wceCheckGlobalThis` to `wceClientInfoSetterFn`.
 - `src/js/impl/html_classes_batch1_impl.cp`, `src/js/gen/html_reflect_idl.cp`: add case-insensitive `localName` brand checks for `HTMLQuoteElement`, `HTMLModElement`, `HTMLTimeElement`, `HTMLOListElement`, `HTMLUListElement`, and `HTMLLIElement`.
 - Result: `html/dom/idlharness.https.html` `4,635 -> 4,672/5,823` (`+37`), `html/dom/idlharness.any.html` `1,980 -> 2,016/2,831` (`+36`); **`+1,129` cumulative** across P2438–P2454.
+
+## P2455 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add readonly `originAgentCluster` getter on `Window`.
+- `src/js/impl/html_element_impl.cp`: set `HTMLElement.prototype.focus.length` to `0` and make `DOMStringMap` throw `Illegal constructor`.
+- `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_forms_core_impl.cp`, `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableCaptionElement`, `HTMLDataListElement`, `HTMLOptGroupElement`, and `HTMLParamElement`.
+- Result: `html/dom/idlharness.https.html` `4,672 -> 4,684/5,823` (`+12`), `html/dom/idlharness.any.html` `2,016 -> 2,027/2,831` (`+11`); **`+1,152` cumulative** across P2438–P2455.

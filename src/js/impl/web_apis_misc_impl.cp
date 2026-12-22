@@ -1157,6 +1157,17 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, win_cl);
     JS_FreeAtom(ctx, cl_atom);
 
+    const oac_atom = unsafe { JS_NewAtom(ctx, "originAgentCluster") };
+    const oac_get = unsafe { JS_NewCFunction2(ctx, qjs_window_get_origin_agent_cluster, "get originAgentCluster", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, oac_atom, oac_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    const win_oac = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (!jsIsUndefined(win_oac) && !jsIsNull(win_oac) && win_oac.tag == JS_TAG_OBJECT && !wmSameObj(win_oac, global_obj)) {
+        const oac_get_w = unsafe { JS_NewCFunction2(ctx, qjs_window_get_origin_agent_cluster, "get originAgentCluster", 0, JS_CFUNC_generic, 0) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, win_oac, oac_atom, oac_get_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    }
+    JS_FreeValue(ctx, win_oac);
+    JS_FreeAtom(ctx, oac_atom);
+
     // 11. CDP Runtime.addBinding & Runtime.bindingCalled queue
     const bq = JS_NewArray(ctx);
     * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_binding_queue", bq) };
@@ -1166,6 +1177,12 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
 }
 
 @c fn qjs_window_get_closed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
+}
+
+@c fn qjs_window_get_origin_agent_cluster(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(false);

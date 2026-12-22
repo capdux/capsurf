@@ -3001,17 +3001,10 @@ fn heIsElementDisabled(ctx: *JSContext, el: JSValue): bool {
 // ============================================================================
 
 @c fn qjs_dom_string_map_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
     * = argc;
     * = argv;
-    const obj = JS_NewObject(ctx);
-    if (isObjectOrFunction(new_target)) {
-        const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-        if (isObjectOrFunction(proto)) {
-            * = JS_SetPrototype(ctx, obj, proto);
-        }
-        JS_FreeValue(ctx, proto);
-    }
-    return obj;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn heHasDashLower(s: []const u8): bool {
@@ -5807,7 +5800,7 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
 
     // click, focus, blur (only if missing)
     heDefineMethodIfMissing(ctx, proto, "click", qjs_he_click, 0);
-    heDefineMethodIfMissing(ctx, proto, "focus", qjs_he_focus, 1);
+    heDefineMethodIfMissing(ctx, proto, "focus", qjs_he_focus, 0);
     heDefineMethodIfMissing(ctx, proto, "blur", qjs_he_blur, 0);
 
     // popover, showPopover, hidePopover, togglePopover (only if missing)

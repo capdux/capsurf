@@ -2009,6 +2009,10 @@ fn fcRequireOptionBrand(ctx: *JSContext, this_val: JSValue): bool {
     return fcRequireLocalNameBrand(ctx, this_val, "option");
 }
 
+fn fcRequireOptGroupBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return fcRequireLocalNameBrand(ctx, this_val, "optgroup");
+}
+
 @c fn qjs_html_form_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) {
@@ -3342,16 +3346,20 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_optgroup_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!fcRequireOptGroupBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "disabled");
 }
 @c fn qjs_optgroup_set_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireOptGroupBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "disabled", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_optgroup_get_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!fcRequireOptGroupBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "label");
 }
 @c fn qjs_optgroup_set_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireOptGroupBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "label", fcArgAt(argc, argv, 0));
 }
 

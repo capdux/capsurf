@@ -757,6 +757,7 @@ fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == 9) return b1RequireLocalBrand(ctx, this_val, "ol");
     if (brand == 10) return b1RequireLocalBrand(ctx, this_val, "ul");
     if (brand == 11) return b1RequireLocalBrand(ctx, this_val, "li");
+    if (brand == 12) return b1RequireLocalBrand(ctx, this_val, "caption");
     return true;
 }
 
@@ -2210,7 +2211,7 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 6. HTMLTableCaptionElement
     const cap_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_caption_element_class_id, "HTMLTableCaptionElement", "HTMLTableCaptionElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, cap_proto);
-    defineReflectStr(ctx, cap_proto, "align", 0);
+    defineReflectStrBranded(ctx, cap_proto, "align", 0, 12);
 
     // 7. HTMLQuoteElement
     const quote_proto = initBatch1Class(ctx, rt, global_obj, &g_html_quote_element_class_id, "HTMLQuoteElement", "HTMLQuoteElement", html_el_ctor, html_el_proto);

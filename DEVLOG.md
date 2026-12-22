@@ -1400,3 +1400,6 @@
 
 ### P2454 (2026-12-22)
 - `html/dom/idlharness.any.html` surpassed **2,000 passing subtests (2,016/2,831)**; cumulative gain across P2438–P2454 reached **+1,129 subtests**.
+
+### P2455 (2026-12-22)
+- Added +23 subtests (**+1,152 cumulative** across P2438–P2455); `HTMLElement` and `DOMStringMap` are now fully green in `idlharness.any.html`.
