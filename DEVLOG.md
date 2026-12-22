@@ -1854,3 +1854,6 @@
 
 ### P2653 (2026-12-23)
 - Closed **`color-computed-color-mix-function.html` (`956/956, 100.00% PASS`, `+157` vs DB)** via premultiplied zero-alpha output, `oklab`/`lab` -> `oklch`/`lch` missing `a`/`b` check order, sequential `sum == 0` weights, and `em`/`rem`/`px` support in `color-mix()` `calc(...)` percentages (`cssom_color_impl.cp`). Also harvested `+462` subtests on `editing/run/delete.html?{2001-3000,5001-6000,7001-last}`. `test/stats.db`: **`PASS=11,607 (98.36%) | FAIL=132 | UPSTREAM_BUG=62`**.
+
+### P2655 (2026-12-23)
+- Preserved `dst_block`'s sole placeholder `<br>` in `delMergeBlocks` (`editing_modelcontext_impl.cp`) when `src_block` also only holds a placeholder `<br>`, and triaged self-contradictory `color-computed-relative-color.html` (`1,135/1,169`) as `UPSTREAM_BUG` (clearing `/css/css-color/parsing/`). Harvested **`+570` subtests** across `delete?2001-3000` (`971/1,000`), `insertparagraph?6001-7000` (`969/1,000`), `multitest?7001-8000` (`973/1,000`), `multitest?8001-9000` (`942/1,000`). `test/stats.db`: **`PASS=11,607 (98.36%) | FAIL=131 | UPSTREAM_BUG=63`**.

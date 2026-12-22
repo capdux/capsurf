@@ -15875,7 +15875,10 @@ fn delPreserveInlineStyleOnMerge(
 fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSValue, src_block: JSValue, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(dst_block) || !jsIsObj(src_block)) return;
     if (jsStrictEq(dst_block, src_block)) return;
-    delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
+    const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, src_block, alloc);
+    if (!(skip_src_br && delBlockHasOnlyPlaceholderBr(ctx, dst_block, alloc))) {
+        delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
+    }
 
     const dst_last_before = getPropCStr(ctx, dst_block, "lastChild");
     let caret_in_text = false;
@@ -15893,7 +15896,6 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
 
     const merge_idx = delGetChildCount(ctx, dst_block);
 
-    const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, src_block, alloc);
     if (!skip_src_br) {
         let mguard: usize = 0;
         while (delGetChildCount(ctx, src_block) > 0 && mguard < 4096) : (mguard += 1) {

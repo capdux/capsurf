@@ -3044,3 +3044,8 @@
   - Fix `oklab`/`lab` -> `oklch`/`lch` missing `a`/`b` check order so both-`none` carries missing `c`/`h` as `null`.
   - Use sequential 50/50 weights when `mixManyColorsWithCC` `total_sum == 0.0`, and resolve `em`/`rem`/`px` inside `color-mix()` percentage `calc(...)` (`evalColorExprExt` with `resolve_len = true`).
 - Result: **`css/css-color/parsing/color-computed-color-mix-function.html` `799 -> 956/956 (100.00% PASS, +157 vs DB!)`**, **`editing/run/delete.html?2001-3000` `865 -> 968/1,000` (`+103`)**, **`editing/run/delete.html?5001-6000` `852 -> 972/1,000` (`+120`)**, **`editing/run/delete.html?7001-last` `490 -> 729/842` (`+239`)**. `test/stats.db`: **`11,801 | PASS=11,607 (98.36%) | FAIL=132 | UPSTREAM_BUG=62`**.
+
+### P2655 (2026-12-23)
+- `src/js/impl/editing_modelcontext_impl.cp`: avoid stripping `dst_block`'s sole placeholder `<br>` in `delMergeBlocks` when `src_block` also contains only a placeholder `<br>` (`<ol><li><br></ol><p>{}<br>`).
+- Triaged `css/css-color/parsing/color-computed-relative-color.html` (`1,135/1,169`) as `UPSTREAM_BUG` (self-contradictory WPT snapshot under the same `// FIXME` comment: `rgb`/`hsl`/`hwb`/`lab`/`oklab` expect `none`, `lch`/`oklch`/`color(...)` expect `0`), clearing `/css/css-color/parsing/`.
+- Result: **`editing/run/delete.html?2001-3000` `968 -> 971/1,000` (`+106` vs DB)**, **`editing/run/insertparagraph.html?6001-7000` `798 -> 969/1,000` (`+171`)**, **`editing/run/multitest.html?7001-8000` `721 -> 973/1,000` (`+252`)**, **`editing/run/multitest.html?8001-9000` `798 -> 942/1,000` (`+144`)**. `test/stats.db`: **`11,801 | PASS=11,607 (98.36%) | FAIL=131 | UPSTREAM_BUG=63`**.
