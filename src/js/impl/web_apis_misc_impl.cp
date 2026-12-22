@@ -27,6 +27,8 @@ import {
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyValue,
+    JS_DefinePropertyGetSet,
+    JS_NewAtom,
     JS_ValueToAtom,
     JS_FreeAtom,
     JS_NewCFunction2,
@@ -83,6 +85,7 @@ let g_sw_container_class_id: u32 = 0;
 let g_sw_reg_class_id: u32 = 0;
 let g_sw_class_id: u32 = 0;
 let g_visual_viewport_class_id: u32 = 0;
+let g_bar_prop_class_id: u32 = 0;
 let g_vtt_region_class_id: u32 = 0;
 let g_navigate_event_class_id: u32 = 0;
 let g_navigation_class_id: u32 = 0;
@@ -258,6 +261,26 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
 @c fn qjs_vv_get_zero(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = ctx; * = this_val; * = argc; * = argv;
     return jsInt(0);
+}
+
+// ============================================================================
+// 4b. BarProp
+// ============================================================================
+
+@c fn qjs_bar_prop_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_bar_prop_get_visible(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_bar_prop_class_id) == null) return jsException();
+    return jsBool(true);
+}
+
+@c fn qjs_bar_prop_return_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    return unsafe { JS_DupValue(ctx, func_data[0]) };
 }
 
 fn wmReadGlobalF64(ctx: *JSContext, prop: [*:0]const u8, fallback: f64): f64 {
@@ -877,6 +900,45 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     }
     JS_FreeValue(ctx, vv_ctor);
     JS_FreeValue(ctx, vv_proto);
+
+    // 4b. BarProp + Window BarProp readonly attributes
+    if (g_bar_prop_class_id == 0) * = JS_NewClassID(rt, &g_bar_prop_class_id);
+    let bp_def = JSClassDef{ class_name: "BarProp", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_bar_prop_class_id, &bp_def);
+    webidlRegisterDescriptor(g_bar_prop_class_id, 0, "BarProp");
+    const bp_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, bp_proto, "visible", qjs_bar_prop_get_visible, null);
+    webidlDefineToStringTag(ctx, bp_proto, "BarProp");
+    JS_SetClassProto(ctx, g_bar_prop_class_id, JS_DupValue(ctx, bp_proto));
+    const bp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_bar_prop_ctor, "BarProp", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, bp_ctor, bp_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "BarProp", bp_ctor);
+    JS_FreeValue(ctx, bp_ctor);
+    JS_FreeValue(ctx, bp_proto);
+
+    const bp_names: [6][:0]const u8 = [
+        "locationbar", "menubar", "personalbar",
+        "scrollbars", "statusbar", "toolbar",
+    ];
+    let bp_i: usize = 0;
+    while (bp_i < bp_names.len) : (bp_i += 1) {
+        const bp_inst = JS_NewObjectClass(ctx, g_bar_prop_class_id);
+        if (!jsIsException(bp_inst)) {
+            unsafe { JS_SetOpaque(bp_inst, @ptrFromInt(1)); }
+            const bp_atom = unsafe { JS_NewAtom(ctx, bp_names[bp_i].ptr) };
+            let bp_fd: [1]JSValue = [bp_inst];
+            const bp_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, bp_names[bp_i].ptr, 0, 0, 1, @ptrCast(&bp_fd[0])) };
+            * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, bp_atom, bp_getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+            const win_bp = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+            if (!jsIsUndefined(win_bp) && !jsIsNull(win_bp) && win_bp.tag == JS_TAG_OBJECT) {
+                const bp_getter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, bp_names[bp_i].ptr, 0, 0, 1, @ptrCast(&bp_fd[0])) };
+                * = unsafe { JS_DefinePropertyGetSet(ctx, win_bp, bp_atom, bp_getter_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+            }
+            JS_FreeValue(ctx, win_bp);
+            JS_FreeAtom(ctx, bp_atom);
+            JS_FreeValue(ctx, bp_inst);
+        }
+    }
 
     // 5. VTTRegion
     if (g_vtt_region_class_id == 0) * = JS_NewClassID(rt, &g_vtt_region_class_id);

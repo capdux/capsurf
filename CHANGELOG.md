@@ -2241,3 +2241,9 @@
 - `src/js/impl/collections_node_impl.cp`: set `RadioNodeList` prototype to `NodeList` and `.length` to `0`.
 - `src/js/impl/html_element_impl.cp`, `src/js/impl/navigator_impl.cp`, `src/js/impl/storage_impl.cp`, `src/js/impl/idb_impl.cp`: make `customElements`, `navigator`, `localStorage`, `sessionStorage`, and `indexedDB` readonly on `Window`.
 - `src/layout/taffy_driver.cp`: swap `style.grid_auto_columns_list` and `style.grid_auto_rows_list` under `cur_grid_is_vert`.
+
+## P2444 (2026-12-22)
+- `src/js/impl/collections_node_impl.cp`: make `RadioNodeList` throw `Illegal constructor` and set `HTMLOptionsCollection` prototype to `HTMLCollection`.
+- `src/js/impl/web_apis_misc_impl.cp`: add `BarProp` interface and readonly `SameObject` `locationbar`/`menubar`/`personalbar`/`scrollbars`/`statusbar`/`toolbar` getters on `Window`.
+- `src/js/impl/html_forms_core_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/html_forms_aux_impl.cp`: add case-insensitive `localName` brand checks for `HTMLFormElement`, `HTMLOptionElement`, `HTMLButtonElement`, and `HTMLFieldSetElement`.
+- Result: `html/dom/idlharness.https.html` `4,294 -> 4,356/5,823` (`+62`), `html/dom/idlharness.any.html` `1,659 -> 1,715/2,831` (`+56`); **`+512` cumulative** across P2438–P2444. Zero regressions (`the-button-element/` `16/16`, `the-form-element/` `15/15`).

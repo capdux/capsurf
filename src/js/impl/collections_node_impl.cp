@@ -1669,9 +1669,8 @@ let NL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_rnl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
-    const src = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return createCollectionInstance(ctx, g_radio_node_list_class_id, src, jsUndefined(), null);
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_nl_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2346,6 +2345,11 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     JS_SetClassProto(ctx, g_html_options_collection_class_id, JS_DupValue(ctx, hoc_proto));
     const hoc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_hoc_ctor, "HTMLOptionsCollection", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, hoc_ctor, hoc_proto);
+    const hoc_hc_ctor_ref = JS_GetPropertyStr(ctx, global_obj, "HTMLCollection");
+    if (JS_IsFunction(ctx, hoc_hc_ctor_ref)) {
+        * = JS_SetPrototype(ctx, hoc_ctor, hoc_hc_ctor_ref);
+    }
+    JS_FreeValue(ctx, hoc_hc_ctor_ref);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLOptionsCollection", hoc_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, hoc_proto);
     JS_FreeValue(ctx, hc_proto);

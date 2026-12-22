@@ -2822,13 +2822,54 @@ fn feButtonCodeToStr(code: u8): []const u8 {
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
+fn feRequireButtonBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!feIsObj(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        feClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        feClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        feClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        feClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 6) return false;
+    const s = unsafe { ptr.?[0..6] };
+    return std.ascii.eqlIgnoreCase(s, "button");
+}
+
 @c fn qjs_btn_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const code = feGetButtonTypeCode(ctx, this_val);
     return jsNewString(ctx, feButtonCodeToStr(code));
 }
 
 @c fn qjs_btn_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
     feSetAttr(ctx, this_val, "type", v);
     return jsUndefined();
@@ -2836,18 +2877,21 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 
 @c fn qjs_btn_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "name");
     if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
     return av;
 }
 
 @c fn qjs_btn_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     feSetAttr(ctx, this_val, "name", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
     return jsUndefined();
 }
 
 @c fn qjs_btn_get_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "command");
     if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
     const raw_opt = feJsValToAlloc(ctx, av);
@@ -2880,28 +2924,33 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 }
 
 @c fn qjs_btn_set_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     feSetAttr(ctx, this_val, "command", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
     return jsUndefined();
 }
 
 @c fn qjs_btn_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "value");
     if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
     return av;
 }
 
 @c fn qjs_btn_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     feSetAttr(ctx, this_val, "value", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
     return jsUndefined();
 }
 
 @c fn qjs_btn_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(feHasAttr(ctx, this_val, "disabled"));
 }
 
 @c fn qjs_btn_set_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc >= 1 && jsToBool(ctx, unsafe { argv[0] })) {
         const empty = jsNewString(ctx, "");
         feSetAttr(ctx, this_val, "disabled", empty);
@@ -2914,6 +2963,7 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 
 @c fn qjs_btn_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "findAssociatedForm") };
@@ -2936,6 +2986,7 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 
 @c fn qjs_btn_get_form_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_resolveFormActionUrl") };
@@ -2952,6 +3003,7 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 }
 
 @c fn qjs_btn_set_form_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     feSetAttr(ctx, this_val, "formaction", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
     return jsUndefined();
 }
@@ -2969,7 +3021,7 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_get_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "formmethod");
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
@@ -2984,7 +3036,7 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 }
 
 @c fn qjs_btn_set_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
@@ -2998,7 +3050,7 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_get_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "formenctype");
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
@@ -3013,7 +3065,7 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 }
 
 @c fn qjs_btn_set_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
@@ -3027,12 +3079,12 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_get_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(feHasAttr(ctx, this_val, "formnovalidate"));
 }
 
 @c fn qjs_btn_set_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const b = JS_ToBool(ctx, v);
     if (b < 0) return jsException();
@@ -3048,14 +3100,14 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_get_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "formtarget");
     if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
     return av;
 }
 
 @c fn qjs_btn_set_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
@@ -3069,21 +3121,25 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(feComputeWillValidate(ctx, this_val));
 }
 
 @c fn qjs_btn_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return feMakeValidityState(ctx, this_val);
 }
 
 @c fn qjs_btn_get_validation_msg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return feComputeValidationMessage(ctx, this_val);
 }
 
 @c fn qjs_btn_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!feComputeWillValidate(ctx, this_val)) return jsBool(true);
     const f = feComputeValidityFlags(ctx, this_val);
     if (!f.valid) {
@@ -3109,10 +3165,12 @@ fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
 
 @c fn qjs_btn_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return feCallMethod0(ctx, this_val, "checkValidity");
 }
 
 @c fn qjs_btn_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw: []u8 = if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] }))
         (feJsValToAlloc(ctx, unsafe { argv[0] }) ?? g_fe_empty_mut[0..0])
     else

@@ -1367,3 +1367,6 @@
 
 ### P2443 (2026-12-22)
 - Added +6 subtests across `html/dom/idlharness.{https,any}.html` (+394 cumulative across P2438–P2443) and fixed missing `grid_auto_*_list` swap for vertical grids in `taffy_driver.cp:10615`.
+
+### P2444 (2026-12-22)
+- Surpassed **+500 cumulative subtests (+512)** on `html/dom/idlharness.{https,any}.html` across P2438–P2444 with zero form regressions.
