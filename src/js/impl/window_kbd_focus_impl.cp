@@ -4478,6 +4478,10 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     const receiver_origin = wkfGetWindowOrigin(ctx, global, alloc, target_win);
     defer wkfFreeSlice(alloc, receiver_origin);
 
+    if (std.c.getenv("WPT_DEBUG_IFRAME") != null) {
+        std.debug.print("[postMessage] target_origin='{s}' sender_origin='{s}' receiver_origin='{s}' stk_len={d}\n", .{ target_origin, sender_origin, receiver_origin, stk_len });
+    }
+
     if (wkfEql(target_origin, "*")) {
         // allow any
     } else if (wkfEql(target_origin, "/")) {

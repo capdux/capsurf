@@ -3141,6 +3141,41 @@ fn isAllDigits(s: []const u8): bool {
     return jsBool(true);
 }
 
+@c fn qjs_empty_track_get_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNull();
+}
+
+fn makeEmptyTrackList(ctx: *JSContext, this_val: JSValue, cache_prop: [*:0]const u8): JSValue {
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const existing = unsafe { JS_GetPropertyStr(ctx, this_val, cache_prop) };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const list = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, list, "length", jsInt(0));
+        * = JS_SetPropertyStr(ctx, list, "getTrackById", JS_NewCFunction2(ctx, qjs_empty_track_get_by_id, "getTrackById", 1, JS_CFUNC_generic, 0));
+        * = JS_SetPropertyStr(ctx, this_val, cache_prop, JS_DupValue(ctx, list));
+    }
+    return list;
+}
+
+@c fn qjs_media_audio_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return makeEmptyTrackList(ctx, this_val, "_audioTracks");
+}
+
+@c fn qjs_media_video_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return makeEmptyTrackList(ctx, this_val, "_videoTracks");
+}
+
 @c fn qjs_media_text_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3999,6 +4034,19 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         const skb_get = unsafe { JS_NewCFunction2(ctx, qjs_media_seekable_get, "get seekable", 0, JS_CFUNC_generic, 0) };
         * = JS_DefinePropertyGetSet(ctx, media_proto, skb_atom, skb_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         JS_FreeAtom(ctx, skb_atom);
+        const ld_atom = unsafe { JS_NewAtom(ctx, "loading") };
+        const ld_get = unsafe { JS_NewCFunction2(ctx, qjs_b3_media_loading_get, "get loading", 0, JS_CFUNC_generic, 0) };
+        const ld_set = unsafe { JS_NewCFunction2(ctx, qjs_b3_media_loading_set, "set loading", 1, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, ld_atom, ld_get, ld_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, ld_atom);
+        const at_atom = unsafe { JS_NewAtom(ctx, "audioTracks") };
+        const at_get = unsafe { JS_NewCFunction2(ctx, qjs_media_audio_tracks_get, "get audioTracks", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, at_atom, at_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, at_atom);
+        const vt_atom = unsafe { JS_NewAtom(ctx, "videoTracks") };
+        const vt_get = unsafe { JS_NewCFunction2(ctx, qjs_media_video_tracks_get, "get videoTracks", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, vt_atom, vt_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, vt_atom);
     }
     defineB3ReflectBoolBranded(ctx, media_proto, "autoplay", 1, B3_BRAND_MEDIA);
     defineB3ReflectBoolBranded(ctx, media_proto, "controls", 2, B3_BRAND_MEDIA);
@@ -4021,7 +4069,6 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, video_proto, "videoWidth", qjs_zero_get, null);
     webidlDefineGetterSetter(ctx, video_proto, "videoHeight", qjs_zero_get, null);
     defineB3ReflectBoolBranded(ctx, video_proto, "playsInline", 8, B3_BRAND_VIDEO);
-    webidlDefineGetterSetter(ctx, video_proto, "loading", qjs_b3_media_loading_get, qjs_b3_media_loading_set);
     {
         let dummy: [1]JSValue = [jsUndefined()];
         const w_atom = unsafe { JS_NewAtom(ctx, "width") };
@@ -4040,7 +4087,6 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 9. HTMLAudioElement (inherits HTMLMediaElement) & Audio constructor
     const audio_proto = initBatch3Class(ctx, rt, global_obj, &g_html_audio_element_class_id, "HTMLAudioElement", "HTMLAudioElement", media_ctor, media_proto, qjs_html_batch3_illegal_ctor);
     defer JS_FreeValue(ctx, audio_proto);
-    webidlDefineGetterSetter(ctx, audio_proto, "loading", qjs_b3_media_loading_get, qjs_b3_media_loading_set);
 
     const audio_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_ctor, "Audio", 0, JS_CFUNC_constructor, 0) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, audio_ctor, "prototype", JS_DupValue(ctx, audio_proto), 0); }

@@ -2992,17 +2992,21 @@ fn iiEnsureIframeLocationFacade(ctx: *JSContext, content_win: JSValue, iframe_el
             const doc_loc_js =
                 \\(function(doc, contentWindow) {
                 \\  try {
+                \\    var _locGet = function () {
+                \\      if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
+                \\      return (contentWindow && !contentWindow._detached) ? contentWindow.location : null;
+                \\    };
+                \\    var _locSet = function (value) {
+                \\      if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
+                \\      if (contentWindow && !contentWindow._detached) contentWindow.location = value;
+                \\    };
+                \\    Object.defineProperty(_locGet, "name", { value: "get location", configurable: true });
+                \\    Object.defineProperty(_locSet, "name", { value: "set location", configurable: true });
                 \\    Object.defineProperty(doc, "location", {
                 \\      enumerable: true,
                 \\      configurable: false,
-                \\      get: function () {
-                \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
-                \\        return (contentWindow && !contentWindow._detached) ? contentWindow.location : null;
-                \\      },
-                \\      set: function (value) {
-                \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
-                \\        if (contentWindow && !contentWindow._detached) contentWindow.location = value;
-                \\      }
+                \\      get: _locGet,
+                \\      set: _locSet
                 \\    });
                 \\  } catch (e) {}
                 \\})

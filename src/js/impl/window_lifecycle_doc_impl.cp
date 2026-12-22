@@ -3069,7 +3069,7 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
 
 @c fn qjs_wld_doc_onreadystatechange_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!wldRequireDocBrand(ctx, this_val)) return jsUndefined();
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_onreadystatechange") };
     if (JS_IsFunction(ctx, v) || wldIsObj(v)) return v;
     JS_FreeValue(ctx, v);
@@ -3077,7 +3077,7 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
 }
 
 @c fn qjs_wld_doc_onreadystatechange_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!wldRequireDocBrand(ctx, this_val)) return jsUndefined();
     const prev = unsafe { JS_GetPropertyStr(ctx, this_val, "_onreadystatechange") };
     if (JS_IsFunction(ctx, prev)) {
         const ev_name = jsNewString(ctx, "readystatechange");

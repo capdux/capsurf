@@ -2412,3 +2412,10 @@
 - `src/js/impl/html_classes_batch3_impl.cp`: add branded `preservesPitch` (get/set, default `true`), `played`, and `seekable` (`TimeRanges`) on `HTMLMediaElement.prototype`.
 - `src/js/impl/html_image_iframe_impl.cp`: add brand check on `iframe.contentDocument`'s `location` getter and setter.
 - Result: `html/dom/idlharness.https.html` `4,878 -> 4,890/5,822` (`+12`), `html/dom/idlharness.any.html` `2,179 -> 2,182/2,831` (`+3`); **crossed `+1,500` milestone (`+1,513` cumulative across 35 consecutive positive batches, P2438–P2482).**
+
+### P2483 (2026-12-22)
+- `src/js/impl/html_image_iframe_impl.cp`: set function names `"get location"` and `"set location"` on `iframe.contentDocument`'s `location` accessors.
+- `src/js/impl/window_lifecycle_doc_impl.cp`: implement `[LegacyLenientThis]` on `Document.prototype.onreadystatechange` (return `undefined` on wrong receiver per `html.idl:98`).
+- `src/js/impl/html_classes_batch3_impl.cp`: expose `loading`, `audioTracks`, and `videoTracks` on `HTMLMediaElement.prototype`.
+- `src/js/impl/window_kbd_focus_impl.cp`: add `WPT_DEBUG_IFRAME`-gated `[postMessage]` trace in `wkfDispatchPostMessageFn`.
+- Result: `html/dom/idlharness.https.html` `4,890 -> 4,901/5,822` (`+11`, crossed **4,900**), `html/dom/idlharness.any.html` `2,182 -> 2,186/2,831` (`+4`, `HTMLMediaElement` 100% green); **`+15` in 1 batch, `+1,528` cumulative** across 36 consecutive positive batches (P2438–P2483).

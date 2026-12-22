@@ -1456,3 +1456,7 @@
 
 ### P2482 (2026-12-22)
 - Crossed **+1,500 cumulative subtests** (`+1,513` across 35 consecutive positive batches: `idlharness.https.html` `4,890/5,822`, `idlharness.any.html` `2,182/2,831`) after adding `preservesPitch`/`played`/`seekable` and branding `iframe.contentDocument.location`.
+
+### P2483 (2026-12-22)
+- Crossed **4,900** on `html/dom/idlharness.https.html` (`4,901/5,822`) and cleared all `HTMLMediaElement` checks on `idlharness.any.html` (`2,186/2,831`, **`+1,528` cumulative** across 36 consecutive positive batches).
+- Confirmed `same-origin-grand-child-iframe.sub.html` emits zero `[postMessage]` traces (stuck before `postMessage`).
