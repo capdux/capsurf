@@ -2738,3 +2738,8 @@
 - `src/js/impl/index_doc_ext_impl.cp`: add `deDocReplaceInChildrenMap` and check `root` itself in `deFindLightElementById`.
 - Removed temporary `WPT_DEBUG_PCT` trace blocks from `index_doc_ext_impl.cp`, `html_shim_parser_impl.cp`, and `dom_binding_tail_impl.cp`.
 - Result: **`html/dom/idlharness.https.html` `5,469/5,823` (`+2`)**, **`html/dom/idlharness.any.html` `2,543/2,831` (`+4`)**; **88 consecutive positive batches (`+2,453` cumulative).**
+
+### P2540 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: complete `Navigation` prototype operations/getters and `EventTarget` ctor proto chain.
+- `src/js/impl/timers_raf_impl.cp`: brand-check `this_val` in `requestAnimationFrame` and `cancelAnimationFrame`.
+- Result: **`html/dom/idlharness.https.html` `5,485/5,823` (`+16`)**, **`html/dom/idlharness.any.html` `2,561/2,831` (`+18`, `Window` green!)**; **89 consecutive positive batches (`+2,487` cumulative).**

@@ -1059,7 +1059,9 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
 }
 
 @c fn qjs_request_animation_frame(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (!checkGlobalThis(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const state = getState(ctx) ?? return jsException();
     const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const id = state.raf_next_id;
@@ -1084,7 +1086,9 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
 }
 
 @c fn qjs_cancel_animation_frame(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (!checkGlobalThis(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const state = getState(ctx) ?? return jsUndefined();
     if (argc < 1) return jsUndefined();
     let num_id: f64 = 0.0;

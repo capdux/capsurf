@@ -1649,3 +1649,6 @@
 
 ### P2539 (2026-12-22)
 - Cleared **`History`** and **`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`** (`5,469/5,823` & `2,543/2,831`, **88 consecutive positive batches, `+2,453` cumulative**).
+
+### P2540 (2026-12-22)
+- Cleared `Window` (`rAF`/`cAF`) and all `Navigation` prototype members (`+34` in 1 batch: `5,485/5,823` & `2,561/2,831`, **89 consecutive positive batches, `+2,487` cumulative**).
