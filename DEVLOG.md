@@ -1827,3 +1827,6 @@
 
 ### P2612 (2026-12-23)
 - Added `Symbol.unscopables.slot` and 17 more `Element.prototype` method brand wrappers (`element_ext_impl.cp`): **`dom/idlharness.any` `704/757` (`+197` vs DB, crossed `700`, 53 left!)**, **`dom/idlharness.window` `1,859/1,960` (`+340` vs DB, 101 left!)**, TOTAL `idlharness` **`11,162/11,371` (`98.16%`)**.
+
+### P2613 (2026-12-23)
+- Fixed iframe `extComputeScrollMetrics` (`element_ext_impl.cp`) and brand-checked `Element.{children,firstElementChild,lastElementChild,childElementCount}`: **`scrollend-event-fires-to-iframe-window.html` `0/6 -> 1/6`** (touch drag PASSED), **`dom/idlharness.any` `708/757` (`+201` vs DB, 49 left)**, **`dom/idlharness.window` `1,863/1,960` (`+344` vs DB, 97 left)**.

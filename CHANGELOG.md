@@ -2997,3 +2997,7 @@
 ### P2612 (2026-12-23)
 - `src/js/impl/element_ext_impl.cp`: add `slot: true` to `Element.prototype[Symbol.unscopables]` (per `dom.idl:371`) and brand-wrap 17 more `Element.prototype` methods (`insertAdjacent*`, `getElementsBy*`, `querySelector*`, `scroll*`, `getBoundingClientRect`, `getClientRects`, `checkVisibility`, `getAnimations`, `animate`).
 - Result: **`dom/idlharness.any.html` crossed `700` (`699 -> 704/757`, `+5`, `+197` vs DB, 53 left!)**, **`dom/idlharness.window.html` `1,854 -> 1,859/1,960` (`+5`, `+340` vs DB, 101 left!)**, TOTAL `idlharness` **`11,162/11,371` (`98.16%`)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2613 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`: return `out.use_orig = true` in `extComputeScrollMetrics` for iframe inner elements (`ownerDocument._iframeElement`), and brand-check `Element.prototype.{children,firstElementChild,lastElementChild,childElementCount}`.
+- Result: **`dom/events/scrolling/scrollend-event-fires-to-iframe-window.html` `0/6 -> 1/6`** (iframe `touch drag` PASSED!), **`dom/idlharness.any.html` `704 -> 708/757` (`+4`, `+201` vs DB, 49 left!)**, **`dom/idlharness.window.html` `1,859 -> 1,863/1,960` (`+4`, `+344` vs DB, UNDER 100 left -> `97`!)**, zero regression on `html/dom/idlharness.{https,any}.html`!

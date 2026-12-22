@@ -1626,12 +1626,14 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return extCallGlobal1(ctx, "getElementChildrenCollection", this_val);
 }
 
 @c fn qjs_element_get_first_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     if (kids.tag != JS_TAG_OBJECT) return jsNull();
@@ -1645,6 +1647,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_last_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     if (kids.tag != JS_TAG_OBJECT) return jsNull();
@@ -1658,6 +1661,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_child_element_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     if (kids.tag != JS_TAG_OBJECT) return jsInt(0);
@@ -5009,6 +5013,24 @@ fn extWalkScrollDescendants(
 fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValue, el: JSValue): ExtScrollMetrics {
     let out = ExtScrollMetrics{ use_orig: true, eff_pad_w: 0.0, eff_pad_h: 0.0, max_w: 0.0, max_h: 0.0 };
     if (!JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) return out;
+    {
+        const owner_doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
+        if (jsIsException(owner_doc)) {
+            extClearExc(ctx);
+        } else if (owner_doc.tag == JS_TAG_OBJECT) {
+            const owner_iframe = JS_GetPropertyStr(ctx, owner_doc, "_iframeElement");
+            if (jsIsException(owner_iframe)) {
+                extClearExc(ctx);
+            } else if (extIsTruthy(ctx, owner_iframe)) {
+                JS_FreeValue(ctx, owner_iframe);
+                JS_FreeValue(ctx, owner_doc);
+                out.use_orig = true;
+                return out;
+            }
+            JS_FreeValue(ctx, owner_iframe);
+        }
+        JS_FreeValue(ctx, owner_doc);
+    }
     if (!extHasLayoutBox(ctx, global, el)) {
         out.use_orig = false;
         return out;
