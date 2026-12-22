@@ -1675,3 +1675,7 @@
 ### P2547 (2026-12-22)
 - Cleared `Navigator` (`+58`: `5,669/5,823` & `2,719/2,831`, **96 consecutive positive batches, `+2,829` cumulative, `96.9%`** — only 154 / 112 fails remaining!).
 - `viewport-units-keyframes.html` now converts all 24 viewport units to `px` (`"50vw" -> "300px"`, next fix: iframe viewport width `200` instead of `600`).
+
+### P2548 (2026-12-22)
+- Cleared `Navigator.languages`, `Plugin`, and `MimeType` (`+45`: `5,692/5,823` & `2,741/2,831`, **97 consecutive positive batches, `+2,874` cumulative, `97.4%`** — `idlharness.any.html` is now under 100 fails left!).
+- Reverted `animations_css_impl.cp` `__capsurf_in_vp_dims = false` toggle after re-entrancy timeout; next fix reads iframe CSS size without clearing the guard.

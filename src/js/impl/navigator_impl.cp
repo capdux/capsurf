@@ -75,6 +75,8 @@ import { getUserActivationClassId } from "./html_element_impl.cp";
 pub let g_navigator_class_id: u32 = 0;
 pub let g_plugin_array_class_id: u32 = 0;
 pub let g_mime_type_array_class_id: u32 = 0;
+pub let g_plugin_class_id: u32 = 0;
+pub let g_mime_type_class_id: u32 = 0;
 pub let g_screenorientation_class_id: u32 = 0;
 pub let g_screen_class_id: u32 = 0;
 pub let g_mediaquerylist_class_id: u32 = 0;
@@ -386,6 +388,94 @@ struct NavigatorData {
     return jsNull();
 }
 
+@c fn qjs_plugin_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_plugin_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_plugin_get_description(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_plugin_get_filename(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_plugin_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    return jsInt(0);
+}
+
+@c fn qjs_plugin_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'Plugin': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
+}
+
+@c fn qjs_plugin_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'Plugin': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
+}
+
+@c fn qjs_mime_type_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_mime_type_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_mime_type_get_description(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_mime_type_get_suffixes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_class_id) == null) return jsException();
+    return newJsStr(ctx, "");
+}
+
+@c fn qjs_mime_type_get_enabled_plugin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_class_id) == null) return jsException();
+    return jsNull();
+}
+
 @c fn qjs_navigator_get_user_agent(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -456,6 +546,21 @@ struct NavigatorData {
     return newJsStr(ctx, "en-US");
 }
 
+fn freezeArray(ctx: *JSContext, arr: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (jsIsUndefined(obj_ctor) || jsIsException(obj_ctor)) return arr;
+    const freeze_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "freeze") };
+    defer JS_FreeValue(ctx, freeze_fn);
+    if (!JS_IsFunction(ctx, freeze_fn)) return arr;
+    let args: [1]JSValue = [arr];
+    const frozen = JS_Call(ctx, freeze_fn, obj_ctor, 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, arr);
+    return frozen;
+}
+
 @c fn qjs_navigator_get_languages(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -466,7 +571,7 @@ struct NavigatorData {
         * = JS_DefinePropertyValueStr(ctx, arr, "0", newJsStr(ctx, "en-US"), JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, arr, "1", newJsStr(ctx, "en"), JS_PROP_C_W_E);
     }
-    return arr;
+    return freezeArray(ctx, arr);
 }
 
 @c fn qjs_navigator_get_online(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2269,6 +2374,54 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     * = JS_SetConstructor(ctx, ma_ctor, ma_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MimeTypeArray", ma_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ma_proto);
+
+    // 1d. Plugin
+    if (g_plugin_class_id == 0) * = JS_NewClassID(rt, &g_plugin_class_id);
+    let p_def = JSClassDef{
+        class_name: "Plugin",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_plugin_class_id, &p_def);
+    webidlRegisterDescriptor(g_plugin_class_id, 0, "Plugin");
+    const p_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, p_proto, "name", qjs_plugin_get_name, null);
+    webidlDefineGetterSetter(ctx, p_proto, "description", qjs_plugin_get_description, null);
+    webidlDefineGetterSetter(ctx, p_proto, "filename", qjs_plugin_get_filename, null);
+    webidlDefineGetterSetter(ctx, p_proto, "length", qjs_plugin_get_length, null);
+    webidlDefineMethod(ctx, p_proto, "item", qjs_plugin_item, 1);
+    webidlDefineMethod(ctx, p_proto, "namedItem", qjs_plugin_named_item, 1);
+    webidlDefineToStringTag(ctx, p_proto, "Plugin");
+    JS_SetClassProto(ctx, g_plugin_class_id, JS_DupValue(ctx, p_proto));
+    const p_ctor = unsafe { JS_NewCFunction2(ctx, qjs_plugin_ctor, "Plugin", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, p_ctor, p_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Plugin", p_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, p_proto);
+
+    // 1e. MimeType
+    if (g_mime_type_class_id == 0) * = JS_NewClassID(rt, &g_mime_type_class_id);
+    let mt_def = JSClassDef{
+        class_name: "MimeType",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_mime_type_class_id, &mt_def);
+    webidlRegisterDescriptor(g_mime_type_class_id, 0, "MimeType");
+    const mt_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, mt_proto, "type", qjs_mime_type_get_type, null);
+    webidlDefineGetterSetter(ctx, mt_proto, "description", qjs_mime_type_get_description, null);
+    webidlDefineGetterSetter(ctx, mt_proto, "suffixes", qjs_mime_type_get_suffixes, null);
+    webidlDefineGetterSetter(ctx, mt_proto, "enabledPlugin", qjs_mime_type_get_enabled_plugin, null);
+    webidlDefineToStringTag(ctx, mt_proto, "MimeType");
+    JS_SetClassProto(ctx, g_mime_type_class_id, JS_DupValue(ctx, mt_proto));
+    const mt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_mime_type_ctor, "MimeType", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, mt_ctor, mt_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MimeType", mt_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, mt_proto);
 
     const nav_inst = JS_NewObjectClass(ctx, g_navigator_class_id);
     if (!jsIsException(nav_inst)) {

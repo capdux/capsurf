@@ -2778,3 +2778,7 @@
 - `src/js/impl/html_element_impl.cp` & `src/js/impl/navigator_impl.cp`: add `getUserActivationClassId()`, complete `Navigator` (`userActivation`, `oscpu`, `plugins`, `mimeTypes`, `taintEnabled`, `javaEnabled`), and register `PluginArray` / `MimeTypeArray`.
 - `src/js/impl/animations_css_impl.cp`: add `animViewportUnitScale` to resolve all 24 viewport-relative units to `px` during keyframe interpolation.
 - Result: **`html/dom/idlharness.https.html` `5,669/5,823` (`+31`)**, **`html/dom/idlharness.any.html` `2,719/2,831` (`+27`, crossed `2,700`!)**, `viewport-units-keyframes.html` now resolves to `px` (`300px` vs `100px` vp size); **96 consecutive positive batches (`+2,829` cumulative, `8,388/8,654 = 96.9%`)!**
+
+### P2548 (2026-12-22)
+- `src/js/impl/navigator_impl.cp`: freeze `Navigator.prototype.languages` and register branded `Plugin` & `MimeType` interfaces.
+- Result: **`html/dom/idlharness.https.html` `5,692/5,823` (`+23`)**, **`html/dom/idlharness.any.html` `2,741/2,831` (`+22`, only 90 fails left!)**; **97 consecutive positive batches (`+2,874` cumulative, `8,433/8,654 = 97.4%`)!**
