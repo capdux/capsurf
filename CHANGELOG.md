@@ -2341,3 +2341,10 @@
 - `src/js/impl/web_apis_misc_impl.cp`: add `External` interface and readonly `SameObject` `window.external` getter.
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: return rejected `TypeError` Promises from `HTMLImageElement.decode()` and `HTMLMediaElement.play()` on invalid `this` (WebIDL §3.7.5).
 - Result: `html/dom/idlharness.https.html` `4,734 -> 4,749/5,823` (`+15`), `html/dom/idlharness.any.html` `2,068 -> 2,078/2,831` (`+10`); **`+1,268` cumulative** across P2438–P2460.
+
+## P2461 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `[Replaceable]` setter for `window.external`.
+- `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLImageElement.{controls,name}` and `HTMLMapElement.name`.
+- `src/js/impl/html_media_track_impl.cp`: add branded `HTMLOutputElement.name`.
+- `src/js/impl/html_image_iframe_impl.cp`: add branded `HTMLIFrameElement.name`.
+- Result: `html/dom/idlharness.https.html` `4,749 -> 4,757/5,823` (`+8`, all `Window` members green except `navigation`), `html/dom/idlharness.any.html` `2,078 -> 2,084/2,831` (`+6`); **`+1,282` cumulative** across P2438–P2461.

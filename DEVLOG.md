@@ -1418,3 +1418,6 @@
 
 ### P2460 (2026-12-22)
 - Reached **+1,268 cumulative subtests** across 22 consecutive positive batches on `html/dom/idlharness.{https,any}.html`.
+
+### P2461 (2026-12-22)
+- Every `Window` member in `html/dom/idlharness.https.html` is now green except `navigation`; cumulative gain reached **+1,282 subtests** across 23 consecutive positive batches.

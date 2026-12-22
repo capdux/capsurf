@@ -8504,6 +8504,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, iframe_proto, "loading", qjs_iframe_loading_get, qjs_iframe_loading_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "referrerPolicy", qjs_iframe_referrer_policy_get, qjs_iframe_referrer_policy_set);
     webidlDefineMethod(ctx, iframe_proto, "getSVGDocument", qjs_iframe_get_svg_document, 0);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "name", 0);
     iiDefineReflectStrIframe(ctx, iframe_proto, "scrolling", 1);
     iiDefineReflectStrIframe(ctx, iframe_proto, "frameBorder", 2);
     iiDefineReflectStrIframe(ctx, iframe_proto, "marginHeight", 3);

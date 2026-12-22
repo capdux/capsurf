@@ -2036,6 +2036,7 @@ fn hmtCheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     }
     if (brand == 8) return hmtRequireLocalBrand(ctx, this_val, "menu");
     if (brand == 9) return hmtRequireLocalBrand(ctx, this_val, "font");
+    if (brand == 10) return hmtRequireLocalBrand(ctx, this_val, "output");
     return true;
 }
 
@@ -3058,6 +3059,13 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
             hmtDefineParamReflectStr(ctx, p, "value", "value", false);
             hmtDefineParamReflectStr(ctx, p, "type", "type", false);
             hmtDefineParamReflectStr(ctx, p, "valueType", "valuetype", false);
+        }
+        JS_FreeValue(ctx, p);
+    }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLOutputElement");
+        if (hmtIsObj(p)) {
+            hmtDefineReflectStrBranded(ctx, p, "name", "name", false, 10);
         }
         JS_FreeValue(ctx, p);
     }

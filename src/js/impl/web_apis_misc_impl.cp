@@ -333,11 +333,12 @@ fn wmCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
     const target = if (jsIsUndefined(this_val) || jsIsNull(this_val)) JS_GetGlobalObject(ctx) else JS_DupValue(ctx, this_val);
     defer JS_FreeValue(ctx, target);
     const val = if (argc >= 1) unsafe { JS_DupValue(ctx, argv[0]) } else jsUndefined();
-    const bp_names: [6][:0]const u8 = [
+    const bp_names: [7][:0]const u8 = [
         "locationbar", "menubar", "personalbar",
         "scrollbars", "statusbar", "toolbar",
+        "external",
     ];
-    if (magic < 0 || magic >= 6) {
+    if (magic < 0 || magic >= 7) {
         JS_FreeValue(ctx, val);
         return jsUndefined();
     }
@@ -1007,7 +1008,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         }
     }
 
-    // 4c. External + Window.external readonly [SameObject] attribute
+    // 4c. External + Window.external [Replaceable] attribute
     if (g_external_class_id == 0) * = JS_NewClassID(rt, &g_external_class_id);
     let ext_def = JSClassDef{ class_name: "External", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_external_class_id, &ext_def);
@@ -1028,11 +1029,13 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         const ext_atom = unsafe { JS_NewAtom(ctx, "external") };
         let ext_fd: [1]JSValue = [ext_inst];
         const ext_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get external", 0, 0, 1, @ptrCast(&ext_fd[0])) };
-        * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, ext_atom, ext_getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        const ext_setter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, "set external", 1, 6, 1, @ptrCast(&ext_fd[0])) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, ext_atom, ext_getter, ext_setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
         const win_ext = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
         if (!jsIsUndefined(win_ext) && !jsIsNull(win_ext) && win_ext.tag == JS_TAG_OBJECT && !wmSameObj(win_ext, global_obj)) {
             const ext_getter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get external", 0, 0, 1, @ptrCast(&ext_fd[0])) };
-            * = unsafe { JS_DefinePropertyGetSet(ctx, win_ext, ext_atom, ext_getter_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+            const ext_setter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, "set external", 1, 6, 1, @ptrCast(&ext_fd[0])) };
+            * = unsafe { JS_DefinePropertyGetSet(ctx, win_ext, ext_atom, ext_getter_w, ext_setter_w, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
         }
         JS_FreeValue(ctx, win_ext);
         JS_FreeAtom(ctx, ext_atom);

@@ -530,6 +530,7 @@ const B2_BRAND_OBJECT: i32 = 7;
 const B2_BRAND_BASE: i32 = 8;
 const B2_BRAND_DATA: i32 = 9;
 const B2_BRAND_DIR: i32 = 10;
+const B2_BRAND_MAP: i32 = 11;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -625,6 +626,7 @@ fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_BASE) return b2RequireLocalBrand(ctx, this_val, "base");
     if (brand == B2_BRAND_DATA) return b2RequireLocalBrand(ctx, this_val, "data");
     if (brand == B2_BRAND_DIR) return b2RequireLocalBrand(ctx, this_val, "dir");
+    if (brand == B2_BRAND_MAP) return b2RequireLocalBrand(ctx, this_val, "map");
     return true;
 }
 
@@ -684,7 +686,7 @@ fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     return jsUndefined();
 }
 
-const REFLECT_BOOL_ATTRS: [7][]const u8 = [
+const REFLECT_BOOL_ATTRS: [8][]const u8 = [
     "nohref",         // 0
     "ismap",          // 1
     "nomodule",       // 2
@@ -692,6 +694,7 @@ const REFLECT_BOOL_ATTRS: [7][]const u8 = [
     "disabled",       // 4
     "compact",        // 5
     "declare",        // 6
+    "controls",       // 7
 ];
 
 @c fn qjs_b2_reflect_bool_get(
@@ -3431,6 +3434,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, img_proto, "crossOrigin", qjs_img_cross_origin_get, qjs_img_cross_origin_set);
     defineReflectStrBranded(ctx, img_proto, "useMap", 9, B2_BRAND_IMG);
     defineReflectBoolBranded(ctx, img_proto, "isMap", 1, B2_BRAND_IMG);
+    defineReflectBoolBranded(ctx, img_proto, "controls", 7, B2_BRAND_IMG);
     webidlDefineGetterSetter(ctx, img_proto, "width", qjs_img_width_get, qjs_img_width_set);
     webidlDefineGetterSetter(ctx, img_proto, "height", qjs_img_height_get, qjs_img_height_set);
     webidlDefineGetterSetter(ctx, img_proto, "naturalWidth", qjs_img_natural_width_get, null);
@@ -3442,6 +3446,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, img_proto, "referrerPolicy", qjs_img_referrer_policy_get, qjs_img_referrer_policy_set);
     defineReflectStrBranded(ctx, img_proto, "align", 19, B2_BRAND_IMG);
     defineReflectStrBranded(ctx, img_proto, "border", 20, B2_BRAND_IMG);
+    defineReflectStrBranded(ctx, img_proto, "name", 27, B2_BRAND_IMG);
     defineReflectUrlBranded(ctx, img_proto, "lowsrc", 0, B2_BRAND_IMG);
     defineReflectUrlBranded(ctx, img_proto, "longDesc", 1, B2_BRAND_IMG);
     defineReflectUintBranded(ctx, img_proto, "hspace", 0, B2_BRAND_IMG);
@@ -3546,6 +3551,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 12. HTMLMapElement
     const map_proto = initBatch2Class(ctx, rt, global_obj, &g_html_map_element_class_id, "HTMLMapElement", "HTMLMapElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, map_proto);
+    defineReflectStrBranded(ctx, map_proto, "name", 27, B2_BRAND_MAP);
 
     // 13. HTMLObjectElement
     const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
