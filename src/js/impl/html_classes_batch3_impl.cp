@@ -108,6 +108,8 @@ pub let g_html_video_element_class_id: u32 = 0;
 pub let g_html_audio_element_class_id: u32 = 0;
 pub let g_html_template_element_class_id: u32 = 0;
 pub let g_html_embed_element_class_id: u32 = 0;
+pub let g_audio_track_list_class_id: u32 = 0;
+pub let g_video_track_list_class_id: u32 = 0;
 
 struct Batch3RealmState {
     media_state: JSValue,
@@ -3149,31 +3151,97 @@ fn isAllDigits(s: []const u8): bool {
     return jsNull();
 }
 
-fn makeEmptyTrackList(ctx: *JSContext, this_val: JSValue, cache_prop: [*:0]const u8): JSValue {
+fn trackListEventStorageProp(magic: i32): [*:0]const u8 {
+    if (magic == 1) return "_onaddtrack";
+    if (magic == 2) return "_onremovetrack";
+    return "_onchange";
+}
+
+@c fn qjs_track_list_event_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, trackListEventStorageProp(magic)) };
+    if (jsIsUndefined(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_track_list_event_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, trackListEventStorageProp(magic), val); }
+    return jsUndefined();
+}
+
+fn defineTrackListInterfaceProps(ctx: *JSContext, proto: JSValue) {
+    const len_atom = unsafe { JS_NewAtom(ctx, "length") };
+    const len_get = unsafe { JS_NewCFunction2(ctx, qjs_zero_get, "get length", 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, len_atom, len_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, len_atom);
+    webidlDefineMethod(ctx, proto, "getTrackById", qjs_empty_track_get_by_id, 1);
+
+    let dummy: [1]JSValue = [jsUndefined()];
+    const oc_atom = unsafe { JS_NewAtom(ctx, "onchange") };
+    const oc_get = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_get, "get onchange", 0, 0, 0, @ptrCast(&dummy[0])) };
+    const oc_set = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_set, "set onchange", 1, 0, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, oc_atom, oc_get, oc_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, oc_atom);
+
+    const oa_atom = unsafe { JS_NewAtom(ctx, "onaddtrack") };
+    const oa_get = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_get, "get onaddtrack", 0, 1, 0, @ptrCast(&dummy[0])) };
+    const oa_set = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_set, "set onaddtrack", 1, 1, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, oa_atom, oa_get, oa_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, oa_atom);
+
+    const or_atom = unsafe { JS_NewAtom(ctx, "onremovetrack") };
+    const or_get = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_get, "get onremovetrack", 0, 2, 0, @ptrCast(&dummy[0])) };
+    const or_set = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_event_set, "set onremovetrack", 1, 2, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, or_atom, or_get, or_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, or_atom);
+}
+
+fn makeEmptyTrackList(ctx: *JSContext, this_val: JSValue, cache_prop: [*:0]const u8, class_name: [*:0]const u8): JSValue {
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = unsafe { JS_GetPropertyStr(ctx, this_val, cache_prop) };
     if (isObjectOrFunction(existing)) return existing;
     JS_FreeValue(ctx, existing);
 
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, class_name) };
+    defer JS_FreeValue(ctx, ctor);
+    const proto = if (isObjectOrFunction(ctor)) unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") } else jsUndefined();
+    defer JS_FreeValue(ctx, proto);
+
     const list = JS_NewObject(ctx);
-    unsafe {
-        * = JS_SetPropertyStr(ctx, list, "length", jsInt(0));
-        * = JS_SetPropertyStr(ctx, list, "getTrackById", JS_NewCFunction2(ctx, qjs_empty_track_get_by_id, "getTrackById", 1, JS_CFUNC_generic, 0));
-        * = JS_SetPropertyStr(ctx, this_val, cache_prop, JS_DupValue(ctx, list));
+    if (isObjectOrFunction(proto)) {
+        * = JS_SetPrototype(ctx, list, proto);
     }
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        const er = jsCall0(ctx, et_ctor, list);
+        JS_FreeValue(ctx, er);
+    }
+    JS_FreeValue(ctx, et_ctor);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, cache_prop, JS_DupValue(ctx, list)); }
     return list;
 }
 
 @c fn qjs_media_audio_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    return makeEmptyTrackList(ctx, this_val, "_audioTracks");
+    return makeEmptyTrackList(ctx, this_val, "_audioTracks", "AudioTrackList");
 }
 
 @c fn qjs_media_video_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    return makeEmptyTrackList(ctx, this_val, "_videoTracks");
+    return makeEmptyTrackList(ctx, this_val, "_videoTracks", "VideoTrackList");
 }
 
 @c fn qjs_media_text_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4113,6 +4181,20 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5, B3_BRAND_TEMPLATE);
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootClonable", 6, B3_BRAND_TEMPLATE);
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootSerializable", 7, B3_BRAND_TEMPLATE);
+
+    // 11. AudioTrackList & VideoTrackList (inherit EventTarget, non-constructible)
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    defer JS_FreeValue(ctx, et_ctor);
+    const et_proto = if (isObjectOrFunction(et_ctor)) unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") } else jsUndefined();
+    defer JS_FreeValue(ctx, et_proto);
+
+    const atl_proto = initBatch3Class(ctx, rt, global_obj, &g_audio_track_list_class_id, "AudioTrackList", "AudioTrackList", et_ctor, et_proto, qjs_html_batch3_illegal_ctor);
+    defer JS_FreeValue(ctx, atl_proto);
+    defineTrackListInterfaceProps(ctx, atl_proto);
+
+    const vtl_proto = initBatch3Class(ctx, rt, global_obj, &g_video_track_list_class_id, "VideoTrackList", "VideoTrackList", et_ctor, et_proto, qjs_html_batch3_illegal_ctor);
+    defer JS_FreeValue(ctx, vtl_proto);
+    defineTrackListInterfaceProps(ctx, vtl_proto);
 }
 
 @c fn qjs_embed_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

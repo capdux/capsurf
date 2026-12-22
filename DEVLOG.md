@@ -1464,3 +1464,6 @@
 ### P2484 (2026-12-22)
 - Cleared all `MediaError` checks and added `argc < 1` TypeError to `execCommand`/`queryCommand*`: **`+24` subtests** (`idlharness.https.html` `4,922/5,822`, `idlharness.any.html` `2,189/2,831`, **`+1,552` cumulative**).
 - Confirmed `same-origin-grand-child-iframe.sub.html` fetches & executes scripts at all 3 levels without JS errors, stopping before `postMessage`.
+
+### P2485 (2026-12-22)
+- Crossed **2,200** on `idlharness.any.html` (`2,203/2,831`) and hit `4,937/5,822` on `idlharness.https.html` (**`+1,581` cumulative** across 38 consecutive positive batches) by fixing `winProto` fallback to `Window.prototype`, branding `Document.location`, and registering `AudioTrackList`/`VideoTrackList`.

@@ -1329,6 +1329,7 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
 
 @c fn qjs_wld_doc_location_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const main_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -1343,6 +1344,7 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
 }
 
 @c fn qjs_wld_doc_location_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const main_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -1368,13 +1370,13 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
         let g_fn = unsafe { JS_GetPropertyStr(ctx, g, "__wld_doc_loc_get") };
         if (!JS_IsFunction(ctx, g_fn)) {
             JS_FreeValue(ctx, g_fn);
-            g_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_get, "location", 0, JS_CFUNC_generic, 0) };
+            g_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_get, "get location", 0, JS_CFUNC_generic, 0) };
             unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_get", JS_DupValue(ctx, g_fn), 0); }
         }
         let s_fn = unsafe { JS_GetPropertyStr(ctx, g, "__wld_doc_loc_set") };
         if (!JS_IsFunction(ctx, s_fn)) {
             JS_FreeValue(ctx, s_fn);
-            s_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_set, "location", 1, JS_CFUNC_generic, 0) };
+            s_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_location_set, "set location", 1, JS_CFUNC_generic, 0) };
             unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__wld_doc_loc_set", JS_DupValue(ctx, s_fn), 0); }
         }
         const atom = JS_NewAtom(ctx, "location");

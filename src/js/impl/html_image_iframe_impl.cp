@@ -5120,7 +5120,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var winProto = Object.create(
             \\    (typeof rawContentWindow.Window === "function" && rawContentWindow.Window.prototype)
             \\      ? rawContentWindow.Window.prototype
-            \\      : Object.prototype
+            \\      : ((typeof g.Window === "function" && g.Window.prototype) ? g.Window.prototype : Object.prototype)
             \\  );
             \\  if (typeof Symbol === "function" && Symbol.toStringTag) {
             \\    try {

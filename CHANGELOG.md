@@ -2425,3 +2425,9 @@
 - `src/js/impl/editing_modelcontext_impl.cp`: throw `TypeError` when `argc < 1` on `execCommand` and all 5 `queryCommand*` methods.
 - `src/js/impl/html_image_iframe_impl.cp`: compare against `topWin` in `get top()` via `shouldWrapParentForCaller(topWin)`; add `WPT_DEBUG_IFRAME`-gated `nav`/`scripts`/error logs.
 - Result: `html/dom/idlharness.https.html` `4,901 -> 4,922/5,822` (`+21`), `html/dom/idlharness.any.html` `2,186 -> 2,189/2,831` (`+3`, `MediaError` 100% green); **`+24` in 1 batch, `+1,552` cumulative** across 37 consecutive positive batches (P2438–P2484).
+
+### P2485 (2026-12-22)
+- `src/js/impl/window_lifecycle_doc_impl.cp`: add `wldRequireDocBrand` to `qjs_wld_doc_location_{get,set}` and update C names to `"get location"` / `"set location"`.
+- `src/js/impl/html_image_iframe_impl.cp`: fix `winProto` fallback in `__capsurf_createIframeWindowObj` to `g.Window.prototype` (fixes `iframe.contentDocument.defaultView instanceof Window`).
+- `src/js/impl/html_classes_batch3_impl.cp`: register `AudioTrackList` and `VideoTrackList` interface objects (inheriting from `EventTarget`).
+- Result: `html/dom/idlharness.https.html` `4,922 -> 4,937/5,822` (`+15`), `html/dom/idlharness.any.html` `2,189 -> 2,203/2,831` (`+14`, crossed **2,200**); **`+29` in 1 batch, `+1,581` cumulative** across 38 consecutive positive batches (P2438–P2485).
