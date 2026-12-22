@@ -14862,6 +14862,7 @@ fn wtgTdDispatchWheel(
     win: JSValue,
     global: JSValue,
     target: JSValue,
+    related_target: JSValue,
     client_x: f64,
     client_y: f64,
     delta_x: f64,
@@ -14913,7 +14914,8 @@ fn wtgTdDispatchWheel(
         * = JS_SetPropertyStr(ctx, init_obj, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
-        * = JS_SetPropertyStr(ctx, init_obj, "relatedTarget", JS_DupValue(ctx, target));
+        const eff_related = if (wtgIsObj(related_target)) related_target else target;
+        * = JS_SetPropertyStr(ctx, init_obj, "relatedTarget", JS_DupValue(ctx, eff_related));
     }
 
     const type_js = jsNewString(ctx, "wheel");
@@ -17785,6 +17787,8 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
 
                 let cur_client_x = target_x;
                 let cur_client_y = target_y;
+                let wheel_related_target = jsNull();
+                defer JS_FreeValue(ctx, wheel_related_target);
                 if (!wtgTdIsWheelTargetValid(ctx, alloc, wheel_tx_win, global, wheel_tx_target, wheel_tx_parent, wheel_tx_prev)) {
                     JS_FreeValue(ctx, wheel_tx_target);
                     JS_FreeValue(ctx, wheel_tx_win);
@@ -17807,7 +17811,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                     wheel_tx_parent = jsNull();
                     wheel_tx_prev = jsNull();
 
-                    let hit = wtgTdHitTest(ctx, wheel_tx_doc, cur_client_x, cur_client_y);
+                    let hit = wtgTdHitTestDeep(ctx, alloc, wheel_tx_doc, cur_client_x, cur_client_y);
                     if (!wtgIsObj(hit) && origin_is_obj) {
                         JS_FreeValue(ctx, hit);
                         hit = JS_DupValue(ctx, origin);
@@ -17853,7 +17857,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         cur_client_y -= ft;
                         wheel_tx_doc = cdoc;
                         wheel_tx_win = cwin;
-                        hit = wtgTdHitTest(ctx, wheel_tx_doc, cur_client_x, cur_client_y);
+                        hit = wtgTdHitTestDeep(ctx, alloc, wheel_tx_doc, cur_client_x, cur_client_y);
                     }
                     // Wheel event transactions target elements, not text nodes
                     if (wtgIsObj(hit) && wtgTdGetNumProp(ctx, hit, "nodeType", 1.0) != 1.0) {
@@ -17870,6 +17874,19 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         wheel_tx_parent = unsafe { JS_GetPropertyStr(ctx, wheel_tx_target, "parentNode") };
                         wheel_tx_prev = unsafe { JS_GetPropertyStr(ctx, wheel_tx_target, "previousSibling") };
                     }
+                    wheel_related_target = JS_DupValue(ctx, wheel_tx_target);
+                } else {
+                    if (wheel_tx_frame_depth == 0) {
+                        const cur_hit = wtgTdHitTestDeep(ctx, alloc, wheel_tx_doc, cur_client_x, cur_client_y);
+                        if (wtgIsObj(cur_hit)) {
+                            wheel_related_target = cur_hit;
+                        } else {
+                            JS_FreeValue(ctx, cur_hit);
+                            wheel_related_target = JS_DupValue(ctx, wheel_tx_target);
+                        }
+                    } else {
+                        wheel_related_target = JS_DupValue(ctx, wheel_tx_target);
+                    }
                 }
 
                 if (wtgIsObj(wheel_tx_target)) {
@@ -17878,6 +17895,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         wheel_tx_win,
                         global,
                         wheel_tx_target,
+                        wheel_related_target,
                         cur_client_x,
                         cur_client_y,
                         delta_x,

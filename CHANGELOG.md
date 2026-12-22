@@ -2210,3 +2210,7 @@
 
 ## P2426 (2026-12-22)
 - `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/window_css_used_geom_impl.cp`: truncate viewport unit pixel conversions to `1/64px` (`@trunc(px * 64.0) / 64.0`) and switch `ugFormatCssPx` from `ugFmtFixed4` to `ugFmtPrecision6` (`viewport-units-scrollbars-compute.html` `0/34 -> 34/34 PASS`, `viewport-units-compute.html` `34/34 PASS`).
+
+## P2430-P2431 (2026-12-22)
+- `src/js/impl/window_css_rawmap_impl.cp`: lazily substitute relative color channels (`r`/`g`/`b`/`alpha`) inside `rwEvalRandomFn` for `rgb(from <origin> ...)` / `rgba(from <origin> ...)`.
+- `src/js/impl/window_tail_globals_impl.cp`: compute per-action `wheel_related_target` via `wtgTdHitTestDeep` while preserving `wheel_tx_target` latching (advances `shadow-dom/wheel-event-related-target.html` from timeout to shadow-retargeted `<div id="host">`).

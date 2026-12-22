@@ -1344,3 +1344,6 @@
 
 ### P2426 (2026-12-22)
 - Fixed `viewport-units-scrollbars-compute.html` (`0/34 -> 34/34 PASS`) by matching Chromium's `1/64px` LayoutUnit truncation on viewport units and preserving up to 6 decimal digits in `ugFormatCssPx`.
+
+### P2430-P2431 (2026-12-22)
+- `window_tail_globals_impl.cp` now retargets wheel `relatedTarget` properly via `wtgTdHitTestDeep`; remaining mismatch on `shadow-dom/wheel-event-related-target.html` is hit geometry before scroll (`<div id="height: 20px">` typo in upstream test HTML).

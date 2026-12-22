@@ -3892,7 +3892,180 @@ fn rwFormatRandomNumber(alloc: std.mem.Allocator, val: f64, unit: RwCssMathUnit)
     return unsafe { std.fmt.allocPrint(alloc, "{s}{s}", .{ formatted[0..end], unit_s }) } catch null;
 }
 
-fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
+const RwRelRgbCh = struct {
+    r: f64,
+    g: f64,
+    b: f64,
+    alpha: f64,
+};
+
+fn rwParseRgbOrRgbaChannels(s_in: []const u8): RwRelRgbCh? {
+    const s = rwTrim(s_in);
+    let scale: f64 = 1.0;
+    let body: []const u8 = "";
+    if (s.len > 5 && rwEqlIgnoreCase(s[0..4], "rgb(") && s[s.len - 1] == ')') {
+        body = rwTrim(s[4 .. s.len - 1]);
+    } else if (s.len > 6 && rwEqlIgnoreCase(s[0..5], "rgba(") && s[s.len - 1] == ')') {
+        body = rwTrim(s[5 .. s.len - 1]);
+    } else if (s.len > 12 && rwEqlIgnoreCase(s[0..11], "color(srgb ") && s[s.len - 1] == ')') {
+        body = rwTrim(s[11 .. s.len - 1]);
+        scale = 255.0;
+    } else {
+        return null;
+    }
+
+    let vals: [4]f64 = [0.0, 0.0, 0.0, 1.0];
+    let n_vals: usize = 0;
+    let i: usize = 0;
+    while (i < body.len && n_vals < 4) {
+        while (i < body.len && (rwIsWs(body[i]) || body[i] == ',' || body[i] == '/')) : (i += 1) {}
+        if (i >= body.len) break;
+        const ts = i;
+        while (i < body.len && !rwIsWs(body[i]) && body[i] != ',' && body[i] != '/') : (i += 1) {}
+        const tok = body[ts..i];
+        if (tok.len == 0) continue;
+        let is_pct = false;
+        let num_tok = tok;
+        if (num_tok[num_tok.len - 1] == '%') {
+            is_pct = true;
+            num_tok = num_tok[0 .. num_tok.len - 1];
+        }
+        const v = std.fmt.parseFloat(f64, num_tok) catch return null;
+        if (n_vals < 3) {
+            vals[n_vals] = if (is_pct) v * 2.55 else v * scale;
+        } else {
+            vals[3] = if (is_pct) v / 100.0 else v;
+        }
+        n_vals += 1;
+    }
+    if (n_vals < 3) return null;
+    return RwRelRgbCh{ r: vals[0], g: vals[1], b: vals[2], alpha: vals[3] };
+}
+
+fn rwExtractEnclosingRelRgbCh(st: *VarResolverState, full_val: []const u8, random_idx: usize, depth: i32): RwRelRgbCh? {
+    if (random_idx == 0 || random_idx > full_val.len) return null;
+    let p: usize = random_idx;
+    let d: i32 = 0;
+    while (p > 0) {
+        p -= 1;
+        const ch = full_val[p];
+        if (ch == ')') {
+            d += 1;
+            continue;
+        }
+        if (ch != '(') continue;
+        if (d > 0) {
+            d -= 1;
+            continue;
+        }
+        let name_end: usize = p;
+        let name_start: usize = name_end;
+        while (name_start > 0 && rwIsAlpha(full_val[name_start - 1])) : (name_start -= 1) {}
+        const fn_name = full_val[name_start..name_end];
+        if (!rwEqlIgnoreCase(fn_name, "rgb") && !rwEqlIgnoreCase(fn_name, "rgba")) {
+            continue;
+        }
+        let k: usize = p + 1;
+        while (k < random_idx && rwIsWs(full_val[k])) : (k += 1) {}
+        if (k + 5 > random_idx || !rwEqlIgnoreCase(full_val[k .. k + 4], "from") || !rwIsWs(full_val[k + 4])) {
+            continue;
+        }
+        k += 4;
+        while (k < random_idx && rwIsWs(full_val[k])) : (k += 1) {}
+        const orig_start = k;
+        let od: i32 = 0;
+        while (k < random_idx) : (k += 1) {
+            const c = full_val[k];
+            if (c == '(') {
+                od += 1;
+            } else if (c == ')') {
+                if (od == 0) break;
+                od -= 1;
+            } else if (od == 0 && rwIsWs(c)) {
+                break;
+            }
+        }
+        const orig_raw = rwTrim(full_val[orig_start..k]);
+        if (orig_raw.len == 0 || rwIndexOfIgnoreCase(orig_raw, "random(") != null) return null;
+        const orig_sub: ([]const u8)? = if (rwHasVarOrEnvCall(orig_raw)) rwSubstituteStr(st, orig_raw, depth + 1) else orig_raw;
+        if (orig_sub == null) return null;
+        const orig_s = rwTrim(orig_sub.?);
+        if (orig_s.len == 0) return null;
+        if (direct := rwParseRgbOrRgbaChannels(orig_s)) {
+            return direct;
+        }
+        const nsc_fn = rwGetPropStr(st.ctx, st.global_obj, "__capsurf_normalizeSingleColor");
+        defer JS_FreeValue(st.ctx, nsc_fn);
+        if (JS_IsFunction(st.ctx, nsc_fn)) {
+            const j_cv = jsNewString(st.ctx, orig_s);
+            defer JS_FreeValue(st.ctx, j_cv);
+            let args: [1]JSValue = [j_cv];
+            const nc = JS_Call(st.ctx, nsc_fn, st.global_obj, 1, unsafe { @ptrCast(&args[0]) });
+            defer JS_FreeValue(st.ctx, nc);
+            if (!jsIsException(nc)) {
+                if (ncs := rwToAllocStr(st.ctx, st.alloc, nc)) {
+                    return rwParseRgbOrRgbaChannels(ncs);
+                }
+            } else {
+                rwClearEx(st.ctx);
+            }
+        }
+        return null;
+    }
+    return null;
+}
+
+fn rwSubstRelRgbIdents(alloc: std.mem.Allocator, expr: []const u8, ch: RwRelRgbCh): []const u8 {
+    let out = OwnedBytes.init(alloc);
+    let i: usize = 0;
+    while (i < expr.len) {
+        if (rwIsAlpha(expr[i])) {
+            let j: usize = i;
+            while (j < expr.len && rwIsAlpha(expr[j])) : (j += 1) {}
+            const left_ok = i == 0 || !rwIsIdentChar(expr[i - 1]);
+            const right_ok = j == expr.len || !rwIsIdentChar(expr[j]);
+            const word = expr[i..j];
+            if (left_ok && right_ok) {
+                if (rwEqlIgnoreCase(word, "r")) {
+                    out.appendByte('(') catch return expr;
+                    out.appendSlice(rwFormatFixed6Clean(alloc, ch.r)) catch return expr;
+                    out.appendByte(')') catch return expr;
+                    i = j;
+                    continue;
+                }
+                if (rwEqlIgnoreCase(word, "g")) {
+                    out.appendByte('(') catch return expr;
+                    out.appendSlice(rwFormatFixed6Clean(alloc, ch.g)) catch return expr;
+                    out.appendByte(')') catch return expr;
+                    i = j;
+                    continue;
+                }
+                if (rwEqlIgnoreCase(word, "b")) {
+                    out.appendByte('(') catch return expr;
+                    out.appendSlice(rwFormatFixed6Clean(alloc, ch.b)) catch return expr;
+                    out.appendByte(')') catch return expr;
+                    i = j;
+                    continue;
+                }
+                if (rwEqlIgnoreCase(word, "alpha")) {
+                    out.appendByte('(') catch return expr;
+                    out.appendSlice(rwFormatFixed6Clean(alloc, ch.alpha)) catch return expr;
+                    out.appendByte(')') catch return expr;
+                    i = j;
+                    continue;
+                }
+            }
+            out.appendSlice(word) catch return expr;
+            i = j;
+            continue;
+        }
+        out.appendByte(expr[i]) catch return expr;
+        i += 1;
+    }
+    return out.toOwnedSlice() catch "";
+}
+
+fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32, full_val: []const u8, random_idx: usize): ([]const u8)? {
     let parts = ManagedVec<[]const u8>.init(st.alloc);
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
@@ -4028,8 +4201,31 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
     const max_s = rwTrim(max_sub.?);
     if (min_s.len == 0 || max_s.len == 0) return null;
 
-    const min_mv = rwEvalCssMathFull(st.alloc, min_s, fs_px, 0.0, 1.0) ?? return null;
-    const max_mv = rwEvalCssMathFull(st.alloc, max_s, fs_px, 0.0, 1.0) ?? return null;
+    let rel_ch_loaded = false;
+    let rel_ch: RwRelRgbCh? = null;
+    let min_mv_opt = rwEvalCssMathFull(st.alloc, min_s, fs_px, 0.0, 1.0);
+    if (min_mv_opt == null && rwIndexOfIgnoreCase(full_val, "from ") != null) {
+        if (!rel_ch_loaded) {
+            rel_ch_loaded = true;
+            rel_ch = rwExtractEnclosingRelRgbCh(st, full_val, random_idx, depth);
+        }
+        if (rc := rel_ch) {
+            min_mv_opt = rwEvalCssMathFull(st.alloc, rwSubstRelRgbIdents(st.alloc, min_s, rc), fs_px, 0.0, 1.0);
+        }
+    }
+    const min_mv = min_mv_opt ?? return null;
+
+    let max_mv_opt = rwEvalCssMathFull(st.alloc, max_s, fs_px, 0.0, 1.0);
+    if (max_mv_opt == null && rwIndexOfIgnoreCase(full_val, "from ") != null) {
+        if (!rel_ch_loaded) {
+            rel_ch_loaded = true;
+            rel_ch = rwExtractEnclosingRelRgbCh(st, full_val, random_idx, depth);
+        }
+        if (rc := rel_ch) {
+            max_mv_opt = rwEvalCssMathFull(st.alloc, rwSubstRelRgbIdents(st.alloc, max_s, rc), fs_px, 0.0, 1.0);
+        }
+    }
+    const max_mv = max_mv_opt ?? return null;
 
     let step_v: f64 = 0.0;
     let step_unit: RwCssMathUnit = .none;
@@ -4039,7 +4235,17 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
         if (step_sub == null) return null;
         const step_s = rwTrim(step_sub.?);
         if (step_s.len == 0) return null;
-        const step_mv = rwEvalCssMathFull(st.alloc, step_s, fs_px, 0.0, 1.0) ?? return null;
+        let step_mv_opt = rwEvalCssMathFull(st.alloc, step_s, fs_px, 0.0, 1.0);
+        if (step_mv_opt == null && rwIndexOfIgnoreCase(full_val, "from ") != null) {
+            if (!rel_ch_loaded) {
+                rel_ch_loaded = true;
+                rel_ch = rwExtractEnclosingRelRgbCh(st, full_val, random_idx, depth);
+            }
+            if (rc := rel_ch) {
+                step_mv_opt = rwEvalCssMathFull(st.alloc, rwSubstRelRgbIdents(st.alloc, step_s, rc), fs_px, 0.0, 1.0);
+            }
+        }
+        const step_mv = step_mv_opt ?? return null;
         step_v = step_mv.val;
         step_unit = step_mv.unit;
         step_has_pct = step_mv.has_pct || step_mv.unit == .pct;
@@ -6878,7 +7084,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 i = j;
                 continue;
             }
-            const r_res_opt = rwEvalRandomFn(st, inside, depth);
+            const r_res_opt = rwEvalRandomFn(st, inside, depth, val, idx);
             if (r_res_opt == null) return null;
             out.appendSlice(r_res_opt.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
