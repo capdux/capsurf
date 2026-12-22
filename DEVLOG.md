@@ -1570,3 +1570,6 @@
 
 ### P2517 (2026-12-22)
 - Fixed `HTMLDialogElement.{close,requestClose}` arity and 17 `Event` subclass constructor prototype chains in one shot: crossed **`5,200`** on `idlharness.https.html` (`5,206/5,822` & `2,341/2,831`, **66 consecutive positive batches, `+1,988` cumulative**).
+
+### P2518 (2026-12-22)
+- Cleared `HTMLTemplateElement`: `5,210/5,822` & `2,343/2,831` (**67 consecutive positive batches, `+1,994` cumulative**).

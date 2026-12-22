@@ -3964,6 +3964,44 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
     return jsUndefined();
 }
 
+@c fn qjs_template_shadow_root_slot_assignment_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "shadowrootslotassignment");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "named");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, raw, 0);
+    if (ptr == null) return jsNewString(ctx, "named");
+    const s = unsafe { ptr.?[0..len] };
+    const is_manual = asciiLowerEq(s, "manual");
+    JS_FreeCString(ctx, ptr);
+    if (is_manual) return jsNewString(ctx, "manual");
+    return jsNewString(ctx, "named");
+}
+
+@c fn qjs_template_shadow_root_slot_assignment_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const r = callSetAttribute(ctx, this_val, "shadowrootslotassignment", v);
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_template_shadow_root_custom_element_registry_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetStr(ctx, this_val, "shadowrootcustomelementregistry");
+}
+
+@c fn qjs_template_shadow_root_custom_element_registry_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "shadowrootcustomelementregistry", v);
+}
+
 // ============================================================================
 // Class Registration Helpers
 // ============================================================================
@@ -4349,8 +4387,10 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, tmpl_proto, "innerHTML", qjs_template_inner_html_get, qjs_template_inner_html_set);
     webidlDefineGetterSetter(ctx, tmpl_proto, "shadowRootMode", qjs_template_shadow_root_mode_get, qjs_template_shadow_root_mode_set);
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5, B3_BRAND_TEMPLATE);
+    webidlDefineGetterSetter(ctx, tmpl_proto, "shadowRootSlotAssignment", qjs_template_shadow_root_slot_assignment_get, qjs_template_shadow_root_slot_assignment_set);
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootClonable", 6, B3_BRAND_TEMPLATE);
     defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootSerializable", 7, B3_BRAND_TEMPLATE);
+    webidlDefineGetterSetter(ctx, tmpl_proto, "shadowRootCustomElementRegistry", qjs_template_shadow_root_custom_element_registry_get, qjs_template_shadow_root_custom_element_registry_set);
 
     // 11. AudioTrackList & VideoTrackList (inherit EventTarget, non-constructible)
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
