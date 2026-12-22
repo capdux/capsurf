@@ -4036,9 +4036,9 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
     webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
     webidlDefineMethod(ctx, popup_win, "focus", wtgPopupNoop, 0);
     webidlDefineMethod(ctx, popup_win, "blur", wtgPopupNoop, 0);
-    webidlDefineMethod(ctx, popup_win, "alert", wtgPopupAlert, 1);
-    webidlDefineMethod(ctx, popup_win, "confirm", wtgPopupConfirm, 1);
-    webidlDefineMethod(ctx, popup_win, "prompt", wtgPopupPrompt, 2);
+    webidlDefineMethod(ctx, popup_win, "alert", wtgPopupAlert, 0);
+    webidlDefineMethod(ctx, popup_win, "confirm", wtgPopupConfirm, 0);
+    webidlDefineMethod(ctx, popup_win, "prompt", wtgPopupPrompt, 0);
 
     const dec_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_decorate_iframe_window") };
     if (JS_IsFunction(ctx, dec_fn)) {

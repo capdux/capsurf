@@ -1403,3 +1403,6 @@
 
 ### P2455 (2026-12-22)
 - Added +23 subtests (**+1,152 cumulative** across P2438–P2455); `HTMLElement` and `DOMStringMap` are now fully green in `idlharness.any.html`.
+
+### P2456 (2026-12-22)
+- `html/dom/idlharness.https.html` surpassed **4,700 passing subtests (4,700/5,823)**; `src/js/gen/html_reflect_idl.cp` reached 80/80 brand-checked accessors (**+1,184 cumulative** across P2438–P2456).

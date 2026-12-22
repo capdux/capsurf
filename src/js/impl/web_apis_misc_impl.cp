@@ -1113,13 +1113,13 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, cb_proto);
 
     // 10. User Interaction Prompts (alert, confirm, prompt, stop) & Window.status
-    const alert_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_alert, "alert", 1, JS_CFUNC_generic, 0) };
+    const alert_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_alert, "alert", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "alert", alert_fn);
     JS_FreeValue(ctx, alert_fn);
-    const confirm_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_confirm, "confirm", 1, JS_CFUNC_generic, 0) };
+    const confirm_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_confirm, "confirm", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "confirm", confirm_fn);
     JS_FreeValue(ctx, confirm_fn);
-    const prompt_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_prompt, "prompt", 2, JS_CFUNC_generic, 0) };
+    const prompt_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_prompt, "prompt", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "prompt", prompt_fn);
     JS_FreeValue(ctx, prompt_fn);
     const stop_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_stop, "stop", 0, JS_CFUNC_generic, 0) };

@@ -2312,3 +2312,9 @@
 - `src/js/impl/html_element_impl.cp`: set `HTMLElement.prototype.focus.length` to `0` and make `DOMStringMap` throw `Illegal constructor`.
 - `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_forms_core_impl.cp`, `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableCaptionElement`, `HTMLDataListElement`, `HTMLOptGroupElement`, and `HTMLParamElement`.
 - Result: `html/dom/idlharness.https.html` `4,672 -> 4,684/5,823` (`+12`), `html/dom/idlharness.any.html` `2,016 -> 2,027/2,831` (`+11`); **`+1,152` cumulative** across P2438–P2455.
+
+## P2456 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: set `alert`/`confirm`/`prompt` `.length` to `0`.
+- `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLHtmlElement.version` and `HTMLTitleElement.text`.
+- `src/js/gen/html_reflect_idl.cp`: add `htmlReflectRequireLocalBrand` to all 68 remaining accessors (**`80/80` covered**).
+- Result: `html/dom/idlharness.https.html` `4,684 -> 4,700/5,823` (`+16`), `html/dom/idlharness.any.html` `2,027 -> 2,043/2,831` (`+16`); **`+1,184` cumulative** across P2438–P2456.

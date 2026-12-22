@@ -1540,6 +1540,7 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
 @c fn qjs_title_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireLocalBrand(ctx, this_val, "title")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = unsafe { JS_GetPropertyStr(ctx, this_val, "childNodes") };
     defer JS_FreeValue(ctx, kids);
     if (hmtIsObj(kids)) {
@@ -1590,6 +1591,7 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
 }
 
 @c fn qjs_title_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "title")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = if (jsIsNull(v) || jsIsUndefined(v)) jsNewString(ctx, "") else hmtToJsString(ctx, v);
     if (jsIsException(s)) return s;
@@ -1857,6 +1859,42 @@ fn hmtDefineParamReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const
     const magic: i32 = if (legacy_null_empty) 1 else 0;
     const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_param_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
     const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_param_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
+@c fn qjs_hmt_html_attr_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "html")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_html_attr_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "html")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineHtmlReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_html_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_html_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
@@ -2785,7 +2823,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLHtmlElement");
-        if (hmtIsObj(p)) hmtDefineReflectStr(ctx, p, "version", "version", false);
+        if (hmtIsObj(p)) hmtDefineHtmlReflectStr(ctx, p, "version", "version", false);
         JS_FreeValue(ctx, p);
     }
     {

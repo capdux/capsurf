@@ -587,20 +587,24 @@ pub fn register_htmlbodyelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj:
 
 @c fn qjs_htmlframesetelement_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "rows");
 }
 
 @c fn qjs_htmlframesetelement_set_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameSetElement", "set rows")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "rows", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlframesetelement_get_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "cols");
 }
 
 @c fn qjs_htmlframesetelement_set_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameSetElement", "set cols")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "cols", unsafe { argv[0] });
 }
@@ -993,10 +997,12 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_behavior(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "behavior");
 }
 
 @c fn qjs_htmlmarqueeelement_set_behavior(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set behavior")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "behavior", unsafe { argv[0] });
 }
@@ -1013,30 +1019,36 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_direction(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "direction");
 }
 
 @c fn qjs_htmlmarqueeelement_set_direction(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set direction")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "direction", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlmarqueeelement_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "height");
 }
 
 @c fn qjs_htmlmarqueeelement_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set height")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "height", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlmarqueeelement_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "width");
 }
 
 @c fn qjs_htmlmarqueeelement_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set width")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "width", unsafe { argv[0] });
 }
@@ -1053,30 +1065,36 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_hspace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "hspace", 0);
 }
 
 @c fn qjs_htmlmarqueeelement_set_hspace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set hspace")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "hspace", unsafe { argv[0] }, 0);
 }
 
 @c fn qjs_htmlmarqueeelement_get_vspace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "vspace", 0);
 }
 
 @c fn qjs_htmlmarqueeelement_set_vspace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set vspace")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "vspace", unsafe { argv[0] }, 0);
 }
 
 @c fn qjs_htmlmarqueeelement_get_loop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetInt(ctx, this_val, "loop", -1);
 }
 
 @c fn qjs_htmlmarqueeelement_set_loop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set loop")) return jsException();
     return htmlReflectSetInt(ctx, this_val, "loop", unsafe { argv[0] });
 }
@@ -1253,20 +1271,24 @@ pub fn register_htmlmodelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: 
 
 @c fn qjs_htmlparamelement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 
 @c fn qjs_htmlparamelement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLParamElement", "set name")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlparamelement_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "value");
 }
 
 @c fn qjs_htmlparamelement_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "param")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLParamElement", "set value")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "value", unsafe { argv[0] });
 }
@@ -1307,10 +1329,12 @@ pub fn register_htmlparamelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlfontelement_get_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "color");
 }
 
 @c fn qjs_htmlfontelement_set_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set color")) return jsException();
     const raw = unsafe { argv[0] };
     // [LegacyNullToEmptyString] per HTML spec for HTMLFontElement.color
@@ -1324,20 +1348,24 @@ pub fn register_htmlparamelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlfontelement_get_face(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "face");
 }
 
 @c fn qjs_htmlfontelement_set_face(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set face")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "face", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlfontelement_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "size");
 }
 
 @c fn qjs_htmlfontelement_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "font")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set size")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "size", unsafe { argv[0] });
 }
@@ -1379,60 +1407,72 @@ pub fn register_htmlfontelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj:
 
 @c fn qjs_htmlareaelement_get_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "alt");
 }
 
 @c fn qjs_htmlareaelement_set_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set alt")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "alt", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlareaelement_get_coords(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "coords");
 }
 
 @c fn qjs_htmlareaelement_set_coords(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set coords")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "coords", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlareaelement_get_shape(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "shape");
 }
 
 @c fn qjs_htmlareaelement_set_shape(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set shape")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "shape", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlareaelement_get_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "target");
 }
 
 @c fn qjs_htmlareaelement_set_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set target")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "target", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlareaelement_get_download(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "download");
 }
 
 @c fn qjs_htmlareaelement_set_download(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set download")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "download", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlareaelement_get_rel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "rel");
 }
 
 @c fn qjs_htmlareaelement_set_rel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "area")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set rel")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "rel", unsafe { argv[0] });
 }
@@ -1477,10 +1517,12 @@ pub fn register_htmlareaelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj:
 
 @c fn qjs_htmlbaseelement_get_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "base")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "target");
 }
 
 @c fn qjs_htmlbaseelement_set_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "base")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLBaseElement", "set target")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "target", unsafe { argv[0] });
 }
@@ -1520,60 +1562,72 @@ pub fn register_htmlbaseelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj:
 
 @c fn qjs_htmlsourceelement_get_srcset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "srcset");
 }
 
 @c fn qjs_htmlsourceelement_set_srcset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set srcset")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "srcset", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlsourceelement_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "type");
 }
 
 @c fn qjs_htmlsourceelement_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set type")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "type", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlsourceelement_get_media(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "media");
 }
 
 @c fn qjs_htmlsourceelement_set_media(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set media")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "media", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlsourceelement_get_sizes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "sizes");
 }
 
 @c fn qjs_htmlsourceelement_set_sizes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set sizes")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "sizes", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlsourceelement_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "width", 0);
 }
 
 @c fn qjs_htmlsourceelement_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set width")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "width", unsafe { argv[0] }, 0);
 }
 
 @c fn qjs_htmlsourceelement_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "height", 0);
 }
 
 @c fn qjs_htmlsourceelement_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set height")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "height", unsafe { argv[0] }, 0);
 }
@@ -1618,50 +1672,60 @@ pub fn register_htmlsourceelement_idl(ctx: *JSContext, rt: *JSRuntime, global_ob
 
 @c fn qjs_htmlembedelement_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "type");
 }
 
 @c fn qjs_htmlembedelement_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set type")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "type", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlembedelement_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "width");
 }
 
 @c fn qjs_htmlembedelement_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set width")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "width", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlembedelement_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "height");
 }
 
 @c fn qjs_htmlembedelement_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set height")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "height", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlembedelement_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "align");
 }
 
 @c fn qjs_htmlembedelement_set_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set align")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "align", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlembedelement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 
 @c fn qjs_htmlembedelement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set name")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
 }
@@ -1705,20 +1769,24 @@ pub fn register_htmlembedelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlframeelement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frame")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 
 @c fn qjs_htmlframeelement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frame")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set name")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
 }
 
 @c fn qjs_htmlframeelement_get_scrolling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frame")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "scrolling");
 }
 
 @c fn qjs_htmlframeelement_set_scrolling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "frame")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set scrolling")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "scrolling", unsafe { argv[0] });
 }
