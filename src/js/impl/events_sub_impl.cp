@@ -2784,7 +2784,7 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_FreeValue(ctx, an_proto);
 
     // 7. BeforeUnloadEvent
-    const bu_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_beforeunloadevent_class_id, "BeforeUnloadEvent", "BeforeUnloadEvent", qjs_beforeunloadevent_finalizer, null, qjs_beforeunloadevent_ctor, 1);
+    const bu_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_beforeunloadevent_class_id, "BeforeUnloadEvent", "BeforeUnloadEvent", qjs_beforeunloadevent_finalizer, null, qjs_beforeunloadevent_ctor, 0);
     webidlDefineGetterSetter(ctx, bu_proto, "returnValue", qjs_beforeunloadevent_get_returnvalue, qjs_beforeunloadevent_set_returnvalue);
     JS_FreeValue(ctx, bu_proto);
 

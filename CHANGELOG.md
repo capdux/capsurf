@@ -2763,3 +2763,9 @@
 - `src/js/impl/web_apis_misc_impl.cp`: register `PageSwapEvent` and `PageRevealEvent` (inherit `Event`).
 - `src/layout/taffy_driver.cp`: add `is_ifc_wrap_vert_block` negative inline-end margin handling for vertical writing modes.
 - Result: **`html/dom/idlharness.https.html` `5,576/5,823` (`+15`)**, **`html/dom/idlharness.any.html` `2,652/2,831` (`+15`)**; **crossed `8,228/8,654` (`95.1%`), 93 consecutive positive batches (`+2,669` cumulative)!**
+
+### P2545 (2026-12-22)
+- `src/js/impl/events_sub_impl.cp`: fix `BeforeUnloadEvent.length` (`1 -> 0`).
+- `src/js/impl/web_apis_misc_impl.cp`: register `NotRestoredReasonDetails` and `NotRestoredReasons`.
+- `src/layout/taffy_driver.cp`: add symmetric `.Column` `h_avail.isMinContent()` branch in `td_measureContentSize` and `is_ifc_wrap_vert_block` min/max clamping.
+- Result: **`html/dom/idlharness.https.html` `5,598/5,823` (`+22`)**, **`html/dom/idlharness.any.html` `2,674/2,831` (`+22`)**; **94 consecutive positive batches (`+2,713` cumulative, `8,272/8,654 = 95.6%`)!**

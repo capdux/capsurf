@@ -1665,3 +1665,6 @@
 
 ### P2544 (2026-12-22)
 - **Milestone**: Crossed **`95%` combined** on `html/dom/idlharness.{https,any}.html` (`8,228 / 8,654 = 95.1%`: `5,576/5,823` & `2,652/2,831`, **93 consecutive positive batches, `+2,669` cumulative**).
+
+### P2545 (2026-12-22)
+- Cleared `BeforeUnloadEvent`, `NotRestoredReasonDetails`, and `NotRestoredReasons` (`+44`: `5,598/5,823` & `2,674/2,831`, **94 consecutive positive batches, `+2,713` cumulative, `95.6%`**).

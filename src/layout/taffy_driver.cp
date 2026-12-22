@@ -5645,6 +5645,37 @@ fn td_measureContentSize(
             return flex_min_res;
         }
     }
+    if (h_avail.isMinContent()
+        && meas_style.display == .Flex
+        && (meas_style.flex_direction == .Column || meas_style.flex_direction == .ColumnReverse)
+        && meas_style.flex_wrap != .NoWrap)
+    {
+        const n_children = ctx.taffy_tree.childCount(tid);
+        if (n_children > 0) {
+            let max_child_h: f32 = 0.0;
+            const child_avail = TSize<TAvail>{ width: w_avail, height: TAvail.minContent() };
+            let ci: usize = 0;
+            while (ci < n_children) : (ci += 1) {
+                const cid = ctx.taffy_tree.children(tid)[ci];
+                const c_style = ctx.taffy_tree.style(cid) catch continue;
+                if (c_style.position.isOutOfFlow() || c_style.display == .None) {
+                    continue;
+                }
+                ctx.taffy_tree.computeLayoutWithMeasure(cid, child_avail, td_measureTaffyNode, null)?;
+                const c_lay = ctx.taffy_tree.layout(cid)?;
+                const c_mt = c_style.margin.top.resolveOrZero(0.0);
+                const c_mb = c_style.margin.bottom.resolveOrZero(0.0);
+                const c_outer_h = c_lay.size.height + c_mt + c_mb;
+                if (c_outer_h > max_child_h) {
+                    max_child_h = c_outer_h;
+                }
+            }
+            const pb_h = meas_style.padding.top.resolveOrZero(0.0) + meas_style.padding.bottom.resolveOrZero(0.0)
+                + meas_style.border.top.resolveOrZero(0.0) + meas_style.border.bottom.resolveOrZero(0.0);
+            const flex_min_res_v: [2]f32 = [lay.size.width, max_child_h + pb_h];
+            return flex_min_res_v;
+        }
+    }
     const res: [2]f32 = [lay.size.width, lay.size.height];
     return res;
 }
@@ -12631,6 +12662,22 @@ fn td_buildTaffySubtree(
                 }
             } else if (orig_was_block && is_vert_wm && style.flex_wrap == .Wrap) {
                 is_ifc_wrap_vert_block = true;
+                const parent_is_grid = node.parent != NULL_BOX_ID
+                    && ctx.box_tree.nodes.items[@as(usize, node.parent)].style.display.isGridContainer();
+                if ((parent_is_flex || parent_is_grid) && style.min_size.height.isAuto()) {
+                    style.min_size.height = taffy.Dimension.length(0.0);
+                }
+                if (parent_is_grid
+                    && parent_grid_rows == 0
+                    && style.size.height.isAuto()
+                    && style.max_size.height.isAuto())
+                {
+                    if (ph := parent_avail_h) {
+                        if (std.math.isFinite(ph) && ph > 0.0) {
+                            style.max_size.height = taffy.Dimension.length(ph);
+                        }
+                    }
+                }
             }
             let any_text: bool = false;
             let any_box_only: bool = false;

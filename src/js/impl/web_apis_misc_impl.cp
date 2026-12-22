@@ -107,6 +107,8 @@ let g_trusted_html_class_id: u32 = 0;
 let g_close_watcher_class_id: u32 = 0;
 let g_origin_class_id: u32 = 0;
 let g_origin_next_opaque_id: i32 = 1;
+let g_not_restored_reason_details_class_id: u32 = 0;
+let g_not_restored_reasons_class_id: u32 = 0;
 
 fn cwGetFlag(ctx: *JSContext, obj: JSValue, key: [*:0]const u8): bool {
     const v = unsafe { JS_GetPropertyStr(ctx, obj, key) };
@@ -2355,6 +2357,43 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, origin_ctor);
     JS_FreeValue(ctx, origin_proto);
 
+    // 10c. NotRestoredReasonDetails (HTML Living Standard, [Exposed=Window])
+    if (g_not_restored_reason_details_class_id == 0) * = JS_NewClassID(rt, &g_not_restored_reason_details_class_id);
+    let nrrd_def = JSClassDef{ class_name: "NotRestoredReasonDetails", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_not_restored_reason_details_class_id, &nrrd_def);
+    webidlRegisterDescriptor(g_not_restored_reason_details_class_id, 0, "NotRestoredReasonDetails");
+    const nrrd_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, nrrd_proto, "reason", qjs_not_restored_reason_details_get_reason, null);
+    webidlDefineMethod(ctx, nrrd_proto, "toJSON", qjs_not_restored_reason_details_to_json, 0);
+    webidlDefineToStringTag(ctx, nrrd_proto, "NotRestoredReasonDetails");
+    JS_SetClassProto(ctx, g_not_restored_reason_details_class_id, JS_DupValue(ctx, nrrd_proto));
+    const nrrd_ctor = unsafe { JS_NewCFunction2(ctx, qjs_not_restored_reason_details_ctor, "NotRestoredReasonDetails", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, nrrd_ctor, nrrd_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "NotRestoredReasonDetails", nrrd_ctor);
+    JS_FreeValue(ctx, nrrd_ctor);
+    JS_FreeValue(ctx, nrrd_proto);
+
+    // 10d. NotRestoredReasons (HTML Living Standard, [Exposed=Window])
+    if (g_not_restored_reasons_class_id == 0) * = JS_NewClassID(rt, &g_not_restored_reasons_class_id);
+    let nrr_def = JSClassDef{ class_name: "NotRestoredReasons", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_not_restored_reasons_class_id, &nrr_def);
+    webidlRegisterDescriptor(g_not_restored_reasons_class_id, 0, "NotRestoredReasons");
+    const nrr_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, nrr_proto, "src", qjs_not_restored_reasons_get_src, null);
+    webidlDefineGetterSetter(ctx, nrr_proto, "id", qjs_not_restored_reasons_get_id, null);
+    webidlDefineGetterSetter(ctx, nrr_proto, "name", qjs_not_restored_reasons_get_name, null);
+    webidlDefineGetterSetter(ctx, nrr_proto, "url", qjs_not_restored_reasons_get_url, null);
+    webidlDefineGetterSetter(ctx, nrr_proto, "reasons", qjs_not_restored_reasons_get_reasons, null);
+    webidlDefineGetterSetter(ctx, nrr_proto, "children", qjs_not_restored_reasons_get_children, null);
+    webidlDefineMethod(ctx, nrr_proto, "toJSON", qjs_not_restored_reasons_to_json, 0);
+    webidlDefineToStringTag(ctx, nrr_proto, "NotRestoredReasons");
+    JS_SetClassProto(ctx, g_not_restored_reasons_class_id, JS_DupValue(ctx, nrr_proto));
+    const nrr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_not_restored_reasons_ctor, "NotRestoredReasons", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, nrr_ctor, nrr_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "NotRestoredReasons", nrr_ctor);
+    JS_FreeValue(ctx, nrr_ctor);
+    JS_FreeValue(ctx, nrr_proto);
+
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };
     const st_get = unsafe { JS_NewCFunction2(ctx, qjs_window_get_status, "get status", 0, JS_CFUNC_generic, 0) };
@@ -3560,4 +3599,83 @@ fn originCompareSameOrigin(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     const other = wmGetArg(argc, argv, 0);
     if (webidlCheckBrand(ctx, other, g_origin_class_id) == null) return jsException();
     return jsBool(originCompareSameOrigin(ctx, this_val, other));
+}
+
+// ---------------------------------------------------------------------------
+// NotRestoredReasonDetails / NotRestoredReasons (HTML Living Standard)
+// ---------------------------------------------------------------------------
+
+@c fn qjs_not_restored_reason_details_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_not_restored_reason_details_get_reason(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reason_details_class_id) == null) return jsException();
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_not_restored_reason_details_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reason_details_class_id) == null) return jsException();
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "reason", jsNewString(ctx, "")); }
+    return obj;
+}
+
+@c fn qjs_not_restored_reasons_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_not_restored_reasons_get_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_get_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_get_reasons(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_get_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_not_restored_reasons_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_not_restored_reasons_class_id) == null) return jsException();
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "src", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "id", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "name", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "url", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "reasons", jsNull());
+        * = JS_SetPropertyStr(ctx, obj, "children", jsNull());
+    }
+    return obj;
 }
