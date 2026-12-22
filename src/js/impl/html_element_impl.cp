@@ -4935,7 +4935,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
             JS_FreeValue(ctx, blur_fn);
         }
 
-        unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, this_val)); }
+        unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", JS_DupValue(ctx, this_val)); }
         heSyncFocusedNode(ctx, global, this_val);
 
         const alloc = std.heap.c_allocator;
@@ -5147,7 +5147,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         const is_ae = heIsSameObj(ae, this_val);
         JS_FreeValue(ctx, ae);
         if (is_ae) {
-            unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", jsNull()); }
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", jsNull()); }
             heSyncFocusedNode(ctx, global, jsNull());
         }
     }

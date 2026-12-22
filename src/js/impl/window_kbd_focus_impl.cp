@@ -6476,7 +6476,7 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
                         const br = wkfCallMethod0(ctx, ae, "blur");
                         JS_FreeValue(ctx, br);
                         const next_ae = if (wkfIsObj(body)) JS_DupValue(ctx, body) else if (wkfIsObj(de)) JS_DupValue(ctx, de) else jsNull();
-                        unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", next_ae); }
+                        unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", next_ae); }
                     }
                     JS_FreeValue(ctx, ae);
                     JS_FreeValue(ctx, body);

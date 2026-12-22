@@ -6299,10 +6299,9 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
         JS_FreeValue(ctx, desc);
     }
 
-    // activeElement
+    // activeElement (readonly getter per WebIDL)
     const ae_get = JS_NewCFunction2(ctx, qjs_de_doc_active_elem_get, "get activeElement", 0, JS_CFUNC_generic, 0);
-    const ae_set = JS_NewCFunction2(ctx, qjs_de_doc_active_elem_set, "set activeElement", 1, JS_CFUNC_generic, 0);
-    deDefineGetSet(ctx, doc_proto, "activeElement", ae_get, ae_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    deDefineGetSet(ctx, doc_proto, "activeElement", ae_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // cookie
     const cstate = JS_NewObject(ctx);

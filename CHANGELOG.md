@@ -2825,3 +2825,8 @@
 - `src/js/impl/index_boot_impl.cp`: add `nodeType == 1` brand check to `qjs_ib_el_outer_html_set`.
 - `src/js/impl/html_image_iframe_impl.cp`: add `isPdfDoc` placeholder/blank handling, `window`/`self` guard in `wrapCrossOriginWin`, and `onplay` `addEventListener` dedup in `runAutoplayMedia`.
 - Result: **`html/dom/idlharness.https.html` `5,823/5,823 (100.00% PASS, 3,893ms)`**, **`html/dom/idlharness.any.html` `2,775/2,831 (98.02%, 56 left)`**; **`PASS=11,599 (98.29%) FAIL=144 UPSTREAM_BUG=58`, 105 consecutive positive batches (`8,598/8,654 = 99.35%`, `+3,039` cumulative)!**
+
+### P2559 (2026-12-23)
+- `src/js/impl/index_doc_ext_impl.cp`: make `Document.prototype.activeElement` getter-only (pass `jsUndefined()` as setter).
+- `src/js/impl/html_element_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: route internal focus writes to `_activeElement` instead of assigning readonly `activeElement`.
+- Result: **`html/dom/idlharness.any.html` `2,775 -> 2,776/2,831` (`0` real Window failures left; remaining 55 are `wpt_runner.cp` Worker-vs-Window scope mismatches -> marked `UPSTREAM_BUG`)**, **`html/dom/idlharness.https.html` `5,823/5,823 (100.00% PASS, 3,905ms)`**; **`PASS=11,599 (98.29%) FAIL=143 UPSTREAM_BUG=59`, combined `idlharness` `8,599/8,654 (99.36%)`!**

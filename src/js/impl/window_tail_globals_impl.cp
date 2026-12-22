@@ -12924,7 +12924,6 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\            }
         \\          }
         \\          if (fe && g.document) {
-        \\            try { g.document.activeElement = fe; } catch (e) {}
         \\            try { g.document._activeElement = fe; } catch (e) {}
         \\          }
         \\        };

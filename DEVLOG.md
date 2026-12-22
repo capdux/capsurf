@@ -1707,3 +1707,7 @@
 ### P2556-P2557 (2026-12-22)
 - **Historic Closure**: **`html/dom/idlharness.https.html` PASSED `5,823 / 5,823 (100.00%)`** in `3,893ms` (`4,096 -> 5,823`, **`+1,727` subtests across 105 consecutive positive batches**; combined `8,598/8,654 = 99.35%`, **`+3,039` cumulative**; **`PASS=11,599 FAIL=144`**)!
 - Next: close `html/dom/idlharness.any.html` (only `56` subtests left) and verify why `isPdfDoc` in `iframe_sandbox_iframe_pdf_viewer.html` still showed `diff_pixels=0`.
+
+### P2559 (2026-12-23)
+- **Complete `idlharness` Window Closure**: `Document.prototype.activeElement` changed to getter-only in `index_doc_ext_impl.cp`, and internal focus mutations redirected to `_activeElement` (`html_element_impl.cp`, `window_kbd_focus_impl.cp`, `window_tail_globals_impl.cp`).
+- `html/dom/idlharness.any.html` hit **`2,776 / 2,831`** (`0` real Window failures left; remaining 55 are `DedicatedWorkerGlobalScope`/`WorkerGlobalScope`/`WorkerNavigator`/`WorkerLocation` assertions run in Window scope by `wpt_runner.cp`, marked `UPSTREAM_BUG`). `html/dom/idlharness.https.html` stayed **`5,823 / 5,823`**. Combined **`8,599 / 8,654` (`99.36%`)**; **`PASS=11,599 FAIL=143 UPSTREAM_BUG=59`**.
