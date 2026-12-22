@@ -21380,7 +21380,6 @@ fn td_findVerticalBaselineOffset(
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
         let is_sideways = false;
-        let to_found: u8 = 0;
         let eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
         if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, eff_dom_v)].node_type == NodeType.Text) {
             const p = ctx.doc.nodes.items[@as(usize, eff_dom_v)].parent;
@@ -21391,15 +21390,11 @@ fn td_findVerticalBaselineOffset(
         while (cur_dom_v != NULL_NODE && @as(usize, cur_dom_v) < ctx.grid_placements.len && hops_v < 16) : (hops_v += 1) {
             const to_v = ctx.grid_placements[@as(usize, cur_dom_v)].text_orientation;
             if (to_v != 0) {
-                to_found = to_v;
                 is_sideways = (to_v == 2);
                 break;
             }
             if (@as(usize, cur_dom_v) >= ctx.doc.nodes.items.len) break;
             cur_dom_v = ctx.doc.nodes.items[@as(usize, cur_dom_v)].parent;
-        }
-        if (to_found == 0 && node.kind == .Text && td_textIsVerticalSidewaysOnly(node.text_slice)) {
-            is_sideways = true;
         }
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
