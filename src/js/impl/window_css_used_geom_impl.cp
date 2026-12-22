@@ -2640,22 +2640,27 @@ fn ugComputeElLineHeightPx(uctx: UgCtx, raw_map: JSValue, element: JSValue, font
     return lh_px;
 }
 
-fn ugElHasHorizBox(uctx: UgCtx, el: JSValue, font_size: f64, include_margin: bool): bool {
-    const c_map = ugCollectRawComputedMapReadonly(uctx, el, "");
-    defer JS_FreeValue(uctx.ctx, c_map);
+fn ugBorderSideWidthPx(uctx: UgCtx, raw: []const u8, font_size: f64): f64 {
+    const low = ugToLowerAlloc(uctx.alloc, ugTrim(raw));
+    if (low.len == 0 || std.mem.eql(u8, low, "medium")) return 3.0;
+    if (std.mem.eql(u8, low, "thin")) return 1.0;
+    if (std.mem.eql(u8, low, "thick")) return 5.0;
+    return ugEvalCssLengthExpr(uctx, low, font_size, font_size, null) ?? 0.0;
+}
 
+fn ugMapHasHorizBox(uctx: UgCtx, c_map: JSValue, font_size: f64, include_margin: bool): bool {
     const pl = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "padding-left")), font_size, font_size, null) ?? 0.0;
     const pr = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "padding-right")), font_size, font_size, null) ?? 0.0;
     if (pl > 0.0 || pr > 0.0) return true;
 
     const bls = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "border-left-style")));
     if (bls.len > 0 && !std.mem.eql(u8, bls, "none") && !std.mem.eql(u8, bls, "hidden")) {
-        const blw = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "border-left-width")), font_size, font_size, null) ?? 0.0;
+        const blw = ugBorderSideWidthPx(uctx, ugMapGetStr(uctx, c_map, "border-left-width"), font_size);
         if (blw > 0.0) return true;
     }
     const brs = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "border-right-style")));
     if (brs.len > 0 && !std.mem.eql(u8, brs, "none") && !std.mem.eql(u8, brs, "hidden")) {
-        const brw = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "border-right-width")), font_size, font_size, null) ?? 0.0;
+        const brw = ugBorderSideWidthPx(uctx, ugMapGetStr(uctx, c_map, "border-right-width"), font_size);
         if (brw > 0.0) return true;
     }
     if (include_margin) {
@@ -2664,6 +2669,44 @@ fn ugElHasHorizBox(uctx: UgCtx, el: JSValue, font_size: f64, include_margin: boo
         if (ml != 0.0 || mr != 0.0) return true;
     }
     return false;
+}
+
+fn ugElHasHorizBox(uctx: UgCtx, el: JSValue, font_size: f64, include_margin: bool): bool {
+    const c_map = ugCollectRawComputedMapReadonly(uctx, el, "");
+    defer JS_FreeValue(uctx.ctx, c_map);
+    return ugMapHasHorizBox(uctx, c_map, font_size, include_margin);
+}
+
+fn ugComputePseudoInlineLineHeightPx(uctx: UgCtx, element: JSValue, font_size: f64, include_margin: bool): f64 {
+    let max_lh: f64 = 0.0;
+    const pseudos: [2][]const u8 = [ "::before", "::after" ];
+    for (ps of pseudos) {
+        const pmap = ugCollectRawComputedMapReadonly(uctx, element, ps);
+        defer JS_FreeValue(uctx.ctx, pmap);
+        const cont = ugTrim(ugMapGetStr(uctx, pmap, "content"));
+        if (cont.len == 0 || ugEqlIgnoreCase(cont, "none") || ugEqlIgnoreCase(cont, "normal")) continue;
+        const pdisp = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "display")));
+        if (std.mem.eql(u8, pdisp, "none")) continue;
+        const pv = ugTrim(ugMapGetStr(uctx, pmap, "height"));
+        if (pv.len > 0 && !ugEqlIgnoreCase(pv, "auto")) {
+            if (px := ugEvalCssLengthExpr(uctx, pv, null, font_size, null)) {
+                if (px > 0.0) continue;
+            }
+        }
+        let p_fs: f64 = font_size;
+        const p_fs_raw = ugTrim(ugMapGetStr(uctx, pmap, "font-size"));
+        if (p_fs_raw.len > 0) {
+            if (fs_v := ugEvalCssLengthExpr(uctx, p_fs_raw, font_size, font_size, null)) {
+                if (fs_v > 0.0 && !std.math.isNan(fs_v)) p_fs = fs_v;
+            }
+        }
+        const cont_empty = std.mem.eql(u8, cont, "\"\"") || std.mem.eql(u8, cont, "''");
+        if (!cont_empty || ugMapHasHorizBox(uctx, pmap, p_fs, include_margin)) {
+            const ps_lh = ugComputeElLineHeightPx(uctx, pmap, element, p_fs);
+            if (ps_lh > max_lh) max_lh = ps_lh;
+        }
+    }
+    return max_lh;
 }
 
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
@@ -2825,6 +2868,8 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
     }
 
     const pseudo_sum: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
+    const is_quirks_ctx = ugIsQuirksOrLimitedQuirks(uctx, element);
+    const pseudo_lh: f64 = ugComputePseudoInlineLineHeightPx(uctx, element, font_size, !is_quirks_ctx);
     let sum: f64 = pseudo_sum;
     const cn_arr = ugGetPropStr(uctx.ctx, element, "childNodes");
     defer JS_FreeValue(uctx.ctx, cn_arr);
@@ -2855,10 +2900,10 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
             defer JS_FreeValue(uctx.ctx, doc_el);
             const is_doc_el = ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el);
             const self_lh = if (is_doc_el) ugGetRootLineHeightPx(uctx) else ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
-            const ignore_strut = !is_doc_el && ugIsQuirksOrLimitedQuirks(uctx, element);
+            const ignore_strut = !is_doc_el && is_quirks_ctx;
 
-            let line_h: f64 = 0.0;
-            let line_has_content = false;
+            let line_h: f64 = pseudo_lh;
+            let line_has_content = pseudo_lh > 0.0;
             ci = 0;
             while (ci < cn_len) : (ci += 1) {
                 const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
@@ -2884,7 +2929,23 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                         if (ugIsInlineDisplayLow(cdisp)) {
                             const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
                             line_has_content = true;
-                            if (ch_h > line_h) line_h = ch_h;
+                            if (ch_h > line_h) {
+                                line_h = ch_h;
+                            } else if (ch_h == 0.0 && !ignore_strut) {
+                                const c_map = ugCollectRawComputedMapReadonly(uctx, cn, "");
+                                defer JS_FreeValue(uctx.ctx, c_map);
+                                let c_fs: f64 = font_size;
+                                const c_fs_raw = ugTrim(ugMapGetStr(uctx, c_map, "font-size"));
+                                if (c_fs_raw.len > 0) {
+                                    if (fs_v := ugEvalCssLengthExpr(uctx, c_fs_raw, font_size, font_size, null)) {
+                                        if (fs_v > 0.0 && !std.math.isNan(fs_v)) c_fs = fs_v;
+                                    }
+                                }
+                                if (ugMapHasHorizBox(uctx, c_map, c_fs, true)) {
+                                    const ch_lh = ugComputeElLineHeightPx(uctx, c_map, cn, c_fs);
+                                    if (ch_lh > line_h) line_h = ch_lh;
+                                }
+                            }
                         } else {
                             if (line_has_content) {
                                 sum += if (!ignore_strut && self_lh > line_h) self_lh else line_h;
@@ -2904,16 +2965,16 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
 
         if (has_elem) {
             const self_lh = ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
-            const ignore_strut = ugIsQuirksOrLimitedQuirks(uctx, element);
+            const ignore_strut = is_quirks_ctx;
             const ws_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "white-space")));
             const ws_pre = if (ws_low.len > 0)
                 (std.mem.eql(u8, ws_low, "pre") || std.mem.eql(u8, ws_low, "pre-wrap") || std.mem.eql(u8, ws_low, "break-spaces"))
             else
                 std.mem.eql(u8, tag, "pre");
 
-            let line_h: f64 = 0.0;
-            let line_has_inline = false;
-            let line_has_strut = false;
+            let line_h: f64 = pseudo_lh;
+            let line_has_inline = pseudo_lh > 0.0;
+            let line_has_strut = pseudo_lh > 0.0 && !ignore_strut;
             let prev_inline_ws = false;
 
             ci = 0;
@@ -2981,7 +3042,11 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
             if (line_has_inline) {
                 sum += if (line_has_strut && self_lh > line_h) self_lh else line_h;
             }
+            return sum;
         }
+    }
+    if (pseudo_lh > 0.0) {
+        sum += pseudo_lh;
     }
     return sum;
 }

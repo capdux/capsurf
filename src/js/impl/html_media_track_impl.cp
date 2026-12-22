@@ -1522,7 +1522,8 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 
 @c fn qjs_tt_add_cue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const cue = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addCue' on 'TextTrack': 1 argument required, but only 0 present.");
+    const cue = unsafe { argv[0] };
     if (!hmtIsObj(cue)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.");
     }
@@ -1562,7 +1563,8 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
 
 @c fn qjs_tt_remove_cue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const cue = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'removeCue' on 'TextTrack': 1 argument required, but only 0 present.");
+    const cue = unsafe { argv[0] };
     const cues_arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_cuesArr") };
     defer JS_FreeValue(ctx, cues_arr);
     const idx_fn = unsafe { JS_GetPropertyStr(ctx, cues_arr, "indexOf") };
@@ -1695,9 +1697,9 @@ fn hmtRequireTextTrackListBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 @c fn qjs_ttl_get_track_by_id_proto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
     * = argv;
     if (!hmtRequireTextTrackListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getTrackById' on 'TextTrackList': 1 argument required, but only 0 present.");
     return jsNull();
 }
 

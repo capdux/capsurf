@@ -710,19 +710,10 @@ fn createElementInternalsInstance(ctx: *JSContext, element: JSValue, form_associ
 }
 
 @c fn qjs_element_internals_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (jsIsUndefined(new_target)) {
-        return webidlThrowTypeError(ctx, "Failed to construct 'ElementInternals': Please use the 'new' operator.");
-    }
-    const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const form_assoc = if (argc >= 2) JS_ToBool(ctx, unsafe { argv[1] }) > 0 else false;
-    const obj = createElementInternalsInstance(ctx, el, form_assoc);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (!jsIsUndefined(nt_proto)) {
-        * = JS_SetPrototype(ctx, obj, nt_proto);
-    }
-    JS_FreeValue(ctx, nt_proto);
-    return obj;
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn assertFormAssociated(ctx: *JSContext, data: *const ElementInternalsData, method_name: []const u8): bool {
@@ -2555,7 +2546,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     }
 
     JS_SetClassProto(ctx, g_element_internals_class_id, JS_DupValue(ctx, ei_proto));
-    const ei_ctor = unsafe { JS_NewCFunction2(ctx, qjs_element_internals_ctor, "ElementInternals", 2, JS_CFUNC_constructor, 0) };
+    const ei_ctor = unsafe { JS_NewCFunction2(ctx, qjs_element_internals_ctor, "ElementInternals", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ei_ctor, ei_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ElementInternals", ei_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ei_proto);

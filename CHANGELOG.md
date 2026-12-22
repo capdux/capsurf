@@ -2661,3 +2661,9 @@
 - `src/js/impl/window_css_used_p1_impl.cp`: include `table-cell` in `_lazyHeight`.
 - `src/js/impl/window_css_used_geom_impl.cp`: default `<pre>` `white-space` to `pre` when unset.
 - Result: `html/dom/idlharness.https.html` `5,350 -> 5,360/5,823` (`+10`), `html/dom/idlharness.any.html` `2,459 -> 2,461/2,831` (`+2`), **`quirks/line-height-calculation.html` `19/23 -> 21/23`**; **76 consecutive positive batches (`+2,262` cumulative).**
+
+### P2528 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp` & `src/js/impl/html_classes_batch3_impl.cp`: throw `TypeError` when `argc < 1` in `TextTrack.{addCue,removeCue}` and `TextTrackList.getTrackById`.
+- `src/js/impl/html_element_impl.cp`: make `ElementInternals` throw `Illegal constructor` and set `.length = 0`.
+- `src/js/impl/window_css_used_geom_impl.cp`: add `ugBorderSideWidthPx`, `ugMapHasHorizBox`, `ugComputePseudoInlineLineHeightPx`, and standards-mode inline horizontal-box check.
+- Result: **`quirks/line-height-calculation.html` `23/23 PASS` (`10,063ms`)**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, **`html/dom/idlharness.https.html` `5,364/5,823` (`+4`)**, **`html/dom/idlharness.any.html` `2,463/2,831` (`+2`, `+1,000` cumulative on `.any`!)**; **`PASS=11,595 FAIL=148 UPSTREAM_BUG=58`, 77 consecutive positive batches (`+2,268` cumulative)!**

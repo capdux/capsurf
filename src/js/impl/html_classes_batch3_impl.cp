@@ -2953,7 +2953,8 @@ fn collectTextTracksArray(ctx: *JSContext, media_el: JSValue): JSValue {
     * = this_val;
     * = magic;
     const media_el = unsafe { func_data[0] };
-    const needle = if (argc >= 1) toJsStringVal(ctx, unsafe { argv[0] }) else jsNewString(ctx, "undefined");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getTrackById' on 'TextTrackList': 1 argument required, but only 0 present.");
+    const needle = toJsStringVal(ctx, unsafe { argv[0] });
     defer JS_FreeValue(ctx, needle);
     const list = collectTextTracksArray(ctx, media_el);
     defer JS_FreeValue(ctx, list);
@@ -3214,10 +3215,10 @@ fn b3RequireTrackListBrand(ctx: *JSContext, this_val: JSValue, kind: i32): bool 
 }
 
 @c fn qjs_empty_track_get_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = argc;
     * = argv;
     * = func_data;
     if (!b3RequireTrackListBrand(ctx, this_val, magic)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getTrackById': 1 argument required, but only 0 present.");
     return jsNull();
 }
 

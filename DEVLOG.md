@@ -1606,3 +1606,6 @@
 ### P2527 (2026-12-22)
 - Cleared `MediaError` and `CustomElementRegistry` (`5,360/5,823` & `2,461/2,831`, **76 consecutive positive batches, `+2,262` cumulative**).
 - `quirks/line-height-calculation.html` reached `21/23` (2 subtests left).
+
+### P2528 (2026-12-22)
+- Closed **`quirks/line-height-calculation.html`** (`23/23 PASS`, **`PASS=11,595 FAIL=148`**) and crossed **`+1,000` cumulative** on `idlharness.any.html` (`2,463/2,831`; `5,364/5,823` on `.https`, **77 consecutive positive batches, `+2,268` cumulative**).
