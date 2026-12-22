@@ -676,9 +676,9 @@ fn installNativeEventBridge(ctx: *JSContext, global: JSValue) {
 }
 
 @c fn wceIsSecureContextGetterFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
+    if (!wceCheckGlobalThis(ctx, this_val)) return jsException();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };

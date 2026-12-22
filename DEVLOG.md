@@ -1639,3 +1639,6 @@
 ### P2536 (2026-12-22)
 - Reached **85 consecutive positive `idlharness` batches (`+2,435` cumulative)** (`5,458/5,823` & `2,536/2,831`).
 - Identified `quirks/percentage-height-calculation.html` line 142 accesses `q.test` (not `q.document.getElementById('test')`); following up on the exact iframe `contentWindow` getter backing `q.test`.
+
+### P2537 (2026-12-22)
+- **Milestone**: Crossed **`8,000 / 8,654` combined** on `html/dom/idlharness.{https,any}.html` (`5,465/5,823` & `2,539/2,831`, **86 consecutive positive batches, `+2,445` cumulative**).

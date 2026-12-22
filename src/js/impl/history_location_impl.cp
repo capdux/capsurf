@@ -1085,10 +1085,44 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     return hlLocationUrlProp(ctx, this_val, "origin", "null");
 }
 
+fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const u = hlNewUrlObject(ctx, global, nav.current_href, null);
+    if (jsIsException(u)) {
+        * = hlClearException(ctx, u);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, u);
+
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (JS_SetPropertyStr(ctx, u, prop, JS_DupValue(ctx, val)) < 0) {
+        return jsException();
+    }
+
+    let href_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer href_buf.deinit();
+    if (!hlGetUrlPropSlice(ctx, u, "href", &href_buf)) {
+        return jsUndefined();
+    }
+    const href_js = jsNewString(ctx, href_buf.items);
+    defer JS_FreeValue(ctx, href_js);
+    return hlHandleLocationNavigate(ctx, nav, href_js, false);
+}
+
 @c fn qjs_location_get_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     return hlLocationUrlProp(ctx, this_val, "protocol", "about:");
+}
+
+@c fn qjs_location_set_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "protocol", argc, argv);
 }
 
 @c fn qjs_location_get_host(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1097,10 +1131,18 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     return hlLocationUrlProp(ctx, this_val, "host", "");
 }
 
+@c fn qjs_location_set_host(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "host", argc, argv);
+}
+
 @c fn qjs_location_get_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     return hlLocationUrlProp(ctx, this_val, "hostname", "");
+}
+
+@c fn qjs_location_set_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "hostname", argc, argv);
 }
 
 @c fn qjs_location_get_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1109,16 +1151,28 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     return hlLocationUrlProp(ctx, this_val, "port", "");
 }
 
+@c fn qjs_location_set_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "port", argc, argv);
+}
+
 @c fn qjs_location_get_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     return hlLocationUrlProp(ctx, this_val, "pathname", "blank");
 }
 
+@c fn qjs_location_set_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "pathname", argc, argv);
+}
+
 @c fn qjs_location_get_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     return hlLocationUrlProp(ctx, this_val, "search", "");
+}
+
+@c fn qjs_location_set_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return hlLocationSetUrlProp(ctx, this_val, "search", argc, argv);
 }
 
 @c fn qjs_location_get_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1828,7 +1882,7 @@ pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlRegisterDescriptor(g_location_class_id, 0, "Location");
 
     const loc_proto = JS_NewObject(ctx);
-    webidlDefineMethod(ctx, loc_proto, "toString", qjs_location_to_string, 0);
+    hlDefineUnforgeableMethod(ctx, loc_proto, "toString", qjs_location_to_string, 0);
     webidlDefineToStringTag(ctx, loc_proto, "Location");
     JS_SetClassProto(ctx, g_location_class_id, JS_DupValue(ctx, loc_proto));
     const loc_ctor = JS_NewCFunction2(ctx, qjs_location_ctor, "Location", 0, JS_CFUNC_constructor, 0);
@@ -1877,12 +1931,12 @@ pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
 
         hlDefineUnforgeableGetSet(ctx, loc_obj, "href", qjs_location_get_href, qjs_location_set_href);
         hlDefineUnforgeableGetSet(ctx, loc_obj, "origin", qjs_location_get_origin, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "protocol", qjs_location_get_protocol, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "host", qjs_location_get_host, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "hostname", qjs_location_get_hostname, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "port", qjs_location_get_port, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "pathname", qjs_location_get_pathname, null);
-        hlDefineUnforgeableGetSet(ctx, loc_obj, "search", qjs_location_get_search, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "protocol", qjs_location_get_protocol, qjs_location_set_protocol);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "host", qjs_location_get_host, qjs_location_set_host);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "hostname", qjs_location_get_hostname, qjs_location_set_hostname);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "port", qjs_location_get_port, qjs_location_set_port);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "pathname", qjs_location_get_pathname, qjs_location_set_pathname);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "search", qjs_location_get_search, qjs_location_set_search);
         hlDefineUnforgeableGetSet(ctx, loc_obj, "hash", qjs_location_get_hash, qjs_location_set_hash);
         hlDefineUnforgeableGetSet(ctx, loc_obj, "ancestorOrigins", qjs_location_get_ancestor_origins, null);
 

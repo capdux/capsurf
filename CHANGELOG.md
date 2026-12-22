@@ -2720,3 +2720,8 @@
 - `src/js/impl/index_doc_ext_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: add zero-alloc named-element window property sync on `Document.replaceChild`.
 - `src/js/impl/window_css_used_geom_impl.cp`: remove temporary `WPT_DEBUG_PCT` trace.
 - Result: `html/dom/idlharness.https.html` `5,458/5,823` (`+4`), `html/dom/idlharness.any.html` `2,536/2,831` (`+2`); **85 consecutive positive batches (`+2,435` cumulative).**
+
+### P2537 (2026-12-22)
+- `src/js/impl/history_location_impl.cp`: add `protocol..search` setters and make `Location.prototype.toString` unforgeable.
+- `src/js/impl/window_core_env_impl.cp` & `src/js/impl/performance_impl.cp`: add brand checks to `isSecureContext` and `crossOriginIsolated`.
+- Result: **`html/dom/idlharness.https.html` `5,465/5,823` (`+7`)**, **`html/dom/idlharness.any.html` `2,539/2,831` (`+3`)**; **crossed `8,004/8,654` combined, 86 consecutive positive batches (`+2,445` cumulative)!**

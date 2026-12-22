@@ -2409,7 +2409,29 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
 }
 
 @c fn qjs_global_get_cross_origin_isolated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!jsIsUndefined(this_val) && !jsIsNull(this_val)) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        let ok = (this_val.tag == global.tag) && unsafe { this_val.u.uint64 == global.u.uint64 };
+        if (!ok) {
+            const gt = JS_GetPropertyStr(ctx, global, "globalThis");
+            defer JS_FreeValue(ctx, gt);
+            if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+                ok = (this_val.tag == gt.tag) && unsafe { this_val.u.uint64 == gt.u.uint64 };
+            }
+        }
+        if (!ok) {
+            const win = JS_GetPropertyStr(ctx, global, "window");
+            defer JS_FreeValue(ctx, win);
+            if (!jsIsUndefined(win) && !jsIsNull(win) && !jsIsException(win)) {
+                ok = (this_val.tag == win.tag) && unsafe { this_val.u.uint64 == win.u.uint64 };
+            }
+        }
+        if (!ok) {
+            return webidlThrowTypeError(ctx, "Illegal invocation");
+        }
+    }
     return jsBool(isCtxCrossOriginIsolated(ctx));
 }
 
