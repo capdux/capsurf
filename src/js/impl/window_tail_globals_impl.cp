@@ -2965,8 +2965,8 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                 if (!jsIsException(nd) && wtgIsObj(nd)) {
                     unsafe {
                         * = JS_SetPropertyStr(ctx, nd, "_mutable", jsBool(true));
-                        * = JS_SetPropertyStr(ctx, nd, "URL", JS_DupValue(ctx, full_url));
-                        * = JS_SetPropertyStr(ctx, nd, "documentURI", JS_DupValue(ctx, full_url));
+                        * = JS_SetPropertyStr(ctx, nd, "_url", JS_DupValue(ctx, full_url));
+                        * = JS_SetPropertyStr(ctx, nd, "_documentURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, nd, "baseURI", JS_DupValue(ctx, full_url));
                         * = JS_DefinePropertyValueStr(ctx, nd, "defaultView", JS_DupValue(ctx, popup_win), JS_PROP_CONFIGURABLE);
                         * = JS_SetPropertyStr(ctx, popup_win, "document", JS_DupValue(ctx, nd));
@@ -3904,8 +3904,8 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
                     popup_doc = pd;
                     unsafe {
                         * = JS_SetPropertyStr(ctx, popup_doc, "_mutable", jsBool(true));
-                        * = JS_SetPropertyStr(ctx, popup_doc, "URL", JS_DupValue(ctx, full_url));
-                        * = JS_SetPropertyStr(ctx, popup_doc, "documentURI", JS_DupValue(ctx, full_url));
+                        * = JS_SetPropertyStr(ctx, popup_doc, "_url", JS_DupValue(ctx, full_url));
+                        * = JS_SetPropertyStr(ctx, popup_doc, "_documentURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, popup_doc, "baseURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, popup_doc, "title", jsNewString(ctx, ""));
                     }

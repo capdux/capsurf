@@ -2543,8 +2543,8 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): O
     if (ru := realm_url) {
         if (jsIsObject(doc)) {
             const ru_s = ru.asSlice();
-            * = JS_SetPropertyStr(ctx, doc, "URL", jsNewString(ctx, ru_s));
-            * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, ru_s));
+            * = JS_SetPropertyStr(ctx, doc, "_url", jsNewString(ctx, ru_s));
+            * = JS_SetPropertyStr(ctx, doc, "_documentURI", jsNewString(ctx, ru_s));
             * = JS_SetPropertyStr(ctx, doc, "baseURI", jsNewString(ctx, ru_s));
         }
     }

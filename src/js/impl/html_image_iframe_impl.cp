@@ -3288,8 +3288,8 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
     const ref_v = iiComputeIframeReferrer(ctx, eff_url, is_initial_about_blank);
     * = JS_DefinePropertyValueStr(ctx, doc, "_referrer", ref_v, JS_PROP_C_W_E);
     const url_v = iiJsNewStringSlice(ctx, eff_url);
-    unsafe { * = JS_SetPropertyStr(ctx, doc, "URL", JS_DupValue(ctx, url_v)); }
-    unsafe { * = JS_SetPropertyStr(ctx, doc, "documentURI", JS_DupValue(ctx, url_v)); }
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "_url", JS_DupValue(ctx, url_v)); }
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "_documentURI", JS_DupValue(ctx, url_v)); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "baseURI", JS_DupValue(ctx, url_v)); }
     const base_atom = unsafe { JS_NewAtom(ctx, "_baseUrl") };
     * = JS_DefinePropertyValueStr(ctx, doc, "_baseUrl", url_v, JS_PROP_C_W_E);

@@ -2899,3 +2899,8 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: switch `qjs_wld_wrapped_doc_ctor` to `JS_CFUNC_constructor` (so non-`new` calls throw `TypeError`) and preserve `Node` constructor prototype chain.
 - `src/js/impl/index_doc_ext_impl.cp`: define `Document.prototype[Symbol.unscopables]` (`{ prepend: true, append: true, replaceChildren: true }`).
 - Result: **`dom/idlharness.any.html` `603 -> 608/757` (`+5`, `+101` vs DB!)**, **`dom/idlharness.window.html` `1,707 -> 1,712/1,960` (`+5`, `+193` vs DB!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2591 (2026-12-23)
+- `src/js/impl/index_doc_ext_impl.cp` + 5 call sites (`history_location`, `dom_parser`, `html_shim_parser`, `window_tail_globals`, `html_image_iframe`): make `Document.prototype.URL` and `documentURI` readonly (`jsUndefined()` setter) and route internal writes to `_url` / `_documentURI`.
+- `src/js/impl/index_boot_impl.cp`: replace 3 stale `JS_CallConstructor(nl_ctor)` calls in `qjs_ib_doc_child_nodes_get` with `__capsurf_makeLiveNodeList` (fixing hidden iframe script abort regression from P2585).
+- Result: **`dom/idlharness.any.html` `608 -> 610/757` (`+2`, `+103` vs DB)**, **`dom/idlharness.window.html` `1,712 -> 1,714/1,960` (`+2`, `+195` vs DB)**; **`iframe_sandbox_popups_*` 6/6 PASS**, zero regression on `html/dom/idlharness.{https,any}.html`!

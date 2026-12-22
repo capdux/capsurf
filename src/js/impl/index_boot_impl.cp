@@ -3442,8 +3442,8 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!ibIsObj(this_val)) return jsUndefined();
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
-    const nl_ctor = JS_GetPropertyStr(ctx, gt, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
+    const make_nl = JS_GetPropertyStr(ctx, gt, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_nl);
 
     const is_js_doc_v = JS_GetPropertyStr(ctx, this_val, "_isJsDocument");
     const is_js_doc = jsToBool(ctx, is_js_doc_v);
@@ -3460,7 +3460,10 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
             * = JS_DefinePropertyValueStr(ctx, this_val, "_children", JS_DupValue(ctx, kids), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         }
         let args: [1]JSValue = [kids];
-        const res = JS_CallConstructor(ctx, nl_ctor, 1, &args);
+        const res = if (JS_IsFunction(ctx, make_nl))
+            JS_Call(ctx, make_nl, gt, 1, &args)
+        else
+            JS_DupValue(ctx, kids);
         JS_FreeValue(ctx, kids);
         if (ibIsObj(res)) {
             * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, res), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -3553,9 +3556,9 @@ fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
         }
     }
     JS_FreeValue(ctx, dt);
-    if (!JS_IsFunction(ctx, nl_ctor)) return arr;
+    if (!JS_IsFunction(ctx, make_nl)) return arr;
     let n_args: [1]JSValue = [arr];
-    const res = JS_CallConstructor(ctx, nl_ctor, 1, &n_args);
+    const res = JS_Call(ctx, make_nl, gt, 1, &n_args);
     JS_FreeValue(ctx, arr);
     return res;
 }

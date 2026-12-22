@@ -4108,8 +4108,8 @@ fn hasScopePseudo(s: []const u8): bool {
     * = JS_SetPropertyStr(ctx, obj, "charset", jsNewString(ctx, "UTF-8"));
     * = JS_SetPropertyStr(ctx, obj, "inputEncoding", jsNewString(ctx, "UTF-8"));
     * = JS_SetPropertyStr(ctx, obj, "referrer", jsNewString(ctx, ""));
-    * = JS_SetPropertyStr(ctx, obj, "URL", jsNewString(ctx, ""));
-    * = JS_SetPropertyStr(ctx, obj, "documentURI", jsNewString(ctx, ""));
+    * = JS_SetPropertyStr(ctx, obj, "_url", jsNewString(ctx, ""));
+    * = JS_SetPropertyStr(ctx, obj, "_documentURI", jsNewString(ctx, ""));
     * = JS_SetPropertyStr(ctx, obj, "baseURI", jsNewString(ctx, ""));
     * = JS_DefinePropertyValueStr(ctx, obj, "readyState", jsNewString(ctx, "complete"), JS_PROP_C_W_E);
     * = JS_SetPropertyStr(ctx, obj, "defaultView", jsNull());

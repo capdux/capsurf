@@ -200,8 +200,8 @@ fn hlSyncDocumentUrl(ctx: *JSContext, global: JSValue, href: []const u8) {
     const doc = hlGetPropStr(ctx, global, "document");
     defer JS_FreeValue(ctx, doc);
     if (!jsIsUndefined(doc) && !jsIsNull(doc) && !jsIsException(doc)) {
-        * = JS_SetPropertyStr(ctx, doc, "URL", jsNewString(ctx, href));
-        * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, href));
+        * = JS_SetPropertyStr(ctx, doc, "_url", jsNewString(ctx, href));
+        * = JS_SetPropertyStr(ctx, doc, "_documentURI", jsNewString(ctx, href));
     }
 }
 

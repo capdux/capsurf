@@ -1762,3 +1762,7 @@
 ### P2590 (2026-12-23)
 - Switched `Document` wrapper ctor to `JS_CFUNC_constructor` (`window_lifecycle_doc_impl.cp`) and added `Document.prototype[Symbol.unscopables]` (`index_doc_ext_impl.cp`).
 - **`dom/idlharness.any.html` `608/757` (`+101` vs DB!)**, **`dom/idlharness.window.html` `1,712/1,960` (`+193` vs DB!)**, zero regression on `html/dom/idlharness.*`.
+
+### P2591 (2026-12-23)
+- Removed setters from `Document.prototype.{URL,documentURI}` across 6 files and fixed `qjs_ib_doc_child_nodes_get` (`index_boot_impl.cp`) calling `JS_CallConstructor(nl_ctor)` instead of `__capsurf_makeLiveNodeList` (found via `gdb` on `scroll-cross-origin-iframes.sub.html`).
+- **`dom/idlharness.any.html` `610/757` (`+103` vs DB)**, **`dom/idlharness.window.html` `1,714/1,960` (`+195` vs DB)**, `iframe_sandbox_popups_*` 6/6 PASS.

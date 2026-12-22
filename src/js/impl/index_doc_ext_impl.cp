@@ -4294,24 +4294,6 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
     return jsNewString(ctx, "about:blank");
 }
 
-@c fn qjs_de_doc_url_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = func_data;
-    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const field: [:0]const u8 = if (magic == 0) "_url" else "_documentURI";
-    const v = deGetArg(argc, argv, 0);
-    if (deIsObj(this_val)) {
-        if (jsIsUndefined(v) || jsIsNull(v)) {
-            * = JS_SetPropertyStr(ctx, this_val, field.ptr, jsNewString(ctx, "about:blank"));
-        } else {
-            const arena = std.heap.page_allocator;
-            const s = deToOwnedSlice(ctx, arena, v) catch return jsException();
-            * = JS_SetPropertyStr(ctx, this_val, field.ptr, jsNewString(ctx, s));
-            unsafe { arena.free(s); }
-        }
-    }
-    return jsUndefined();
-}
-
 @c fn qjs_de_doc_active_elem_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -6335,9 +6317,9 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
         }
         if (should_def) {
             let udata: [3]JSValue = [global, orig_get, orig_val];
-            const ug = JS_NewCFunctionData2(ctx, qjs_de_doc_url_get, url_props[upi].ptr, 0, @as(i32, upi), 3, &udata);
-            const us = JS_NewCFunctionData2(ctx, qjs_de_doc_url_set, url_props[upi].ptr, 1, @as(i32, upi), 1, &ce_data);
-            deDefineGetSet(ctx, doc_proto, url_props[upi].ptr, ug, us, DE_PROP_C_E);
+            const url_get_name: [:0]const u8 = if (upi == 0) "get URL" else "get documentURI";
+            const ug = JS_NewCFunctionData2(ctx, qjs_de_doc_url_get, url_get_name.ptr, 0, @as(i32, upi), 3, &udata);
+            deDefineGetSet(ctx, doc_proto, url_props[upi].ptr, ug, jsUndefined(), DE_PROP_C_E);
         }
         JS_FreeValue(ctx, orig_get);
         JS_FreeValue(ctx, orig_val);
