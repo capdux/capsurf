@@ -9,6 +9,7 @@ import {
     JSContext,
     JSClassDef,
     JSGCObjectHeader,
+    JSPropertyDescriptor,
     JSValue,
     JS_GetRuntime,
     JS_NewClassID,
@@ -88,6 +89,10 @@ import {
     elementNativeRemoveAttr,
     elementNativeHasAttr,
 } from "./element_core_impl.cp";
+
+@c {
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+}
 
 pub let g_batch2_realm_state_class_id: u32 = 0;
 pub let g_html_anchor_element_class_id: u32 = 0;
@@ -537,8 +542,27 @@ fn b2ClearExc(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
+fn b2HasOwnConstructor(ctx: *JSContext, this_val: JSValue): bool {
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const has_own_ctor = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (has_own_ctor < 0) {
+        b2ClearExc(ctx);
+        return true;
+    }
+    if (has_own_ctor > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return true;
+    }
+    return false;
+}
+
 fn b2RequireTagBrand(ctx: *JSContext, this_val: JSValue, expected_tag: []const u8): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    if (b2HasOwnConstructor(ctx, this_val)) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         b2ClearExc(ctx);
@@ -578,6 +602,7 @@ fn b2RequireTagBrand(ctx: *JSContext, this_val: JSValue, expected_tag: []const u
 
 fn b2RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    if (b2HasOwnConstructor(ctx, this_val)) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         b2ClearExc(ctx);
@@ -2316,6 +2341,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 
 fn b2RequireCanvasBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    if (b2HasOwnConstructor(ctx, this_val)) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         b2ClearExc(ctx);
@@ -3575,6 +3601,79 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, obj_proto, "contentWindow", qjs_object_content_window_get, null);
     webidlDefineGetterSetter(ctx, obj_proto, "contentDocument", qjs_object_content_document_get, null);
     webidlDefineMethod(ctx, obj_proto, "getSVGDocument", qjs_object_get_svg_document, 0);
+    webidlDefineGetterSetter(ctx, obj_proto, "form", qjs_object_form_get, null);
+    webidlDefineGetterSetter(ctx, obj_proto, "willValidate", qjs_object_will_validate_get, null);
+    webidlDefineGetterSetter(ctx, obj_proto, "validity", qjs_object_validity_get, null);
+    webidlDefineGetterSetter(ctx, obj_proto, "validationMessage", qjs_object_validation_message_get, null);
+    webidlDefineMethod(ctx, obj_proto, "checkValidity", qjs_object_check_validity, 0);
+    webidlDefineMethod(ctx, obj_proto, "reportValidity", qjs_object_report_validity, 0);
+    webidlDefineMethod(ctx, obj_proto, "setCustomValidity", qjs_object_set_custom_validity, 1);
+}
+
+@c fn qjs_object_form_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "findAssociatedForm") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    let args: [1]JSValue = [this_val];
+    return unsafe { JS_Call(ctx, fn_val, jsUndefined(), 1, @ptrCast(&args[0])) };
+}
+
+@c fn qjs_object_will_validate_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
+}
+
+@c fn qjs_object_validity_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "makeValidityState") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    let args: [1]JSValue = [this_val];
+    return unsafe { JS_Call(ctx, fn_val, jsUndefined(), 1, @ptrCast(&args[0])) };
+}
+
+@c fn qjs_object_validation_message_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_object_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_object_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_object_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const msg = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_customValidityMessage", msg); }
+    return jsUndefined();
 }
 
 @c fn qjs_object_data_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

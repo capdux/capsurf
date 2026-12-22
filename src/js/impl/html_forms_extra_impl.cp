@@ -14,6 +14,7 @@ import {
     JSContext,
     JSClassDef,
     JSGCObjectHeader,
+    JSPropertyDescriptor,
     JSValue,
     JS_TAG_OBJECT,
     JS_TAG_INT,
@@ -31,6 +32,8 @@ import {
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyStr,
+    JS_NewAtom,
+    JS_FreeAtom,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
@@ -78,6 +81,7 @@ import {
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
 const MS_PER_SECOND: f64 = 1000.0;
@@ -2824,6 +2828,20 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 
 fn feRequireButtonBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!feIsObj(this_val)) return false;
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const has_own_ctor = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (has_own_ctor < 0) {
+        feClearExc(ctx);
+        return false;
+    }
+    if (has_own_ctor > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return false;
+    }
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         feClearExc(ctx);

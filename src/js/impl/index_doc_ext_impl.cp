@@ -5965,35 +5965,35 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     // all
     if (!deHasOwnProp(ctx, global, doc_proto, "all")) {
         const all_get = JS_NewCFunctionData2(ctx, qjs_de_doc_all_get, "get all", 0, 0, 1, &ce_data);
-        deDefineGetSet(ctx, doc_proto, "all", all_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "all", all_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     // children, firstElementChild, lastElementChild, childElementCount
     const cur_ch = JS_GetPropertyStr(ctx, doc_proto, "children");
     if (!jsToBool(ctx, cur_ch)) {
         const ch_get = JS_NewCFunctionData2(ctx, qjs_de_doc_children_get, "get children", 0, 0, 1, &ce_data);
-        deDefineGetSet(ctx, doc_proto, "children", ch_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "children", ch_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     JS_FreeValue(ctx, cur_ch);
 
     const cur_fec = JS_GetPropertyStr(ctx, doc_proto, "firstElementChild");
     if (!jsToBool(ctx, cur_fec)) {
         const fec_get = JS_NewCFunction2(ctx, qjs_de_doc_first_elem_child_get, "get firstElementChild", 0, JS_CFUNC_generic, 0);
-        deDefineGetSet(ctx, doc_proto, "firstElementChild", fec_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "firstElementChild", fec_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     JS_FreeValue(ctx, cur_fec);
 
     const cur_lec = JS_GetPropertyStr(ctx, doc_proto, "lastElementChild");
     if (!jsToBool(ctx, cur_lec)) {
         const lec_get = JS_NewCFunction2(ctx, qjs_de_doc_last_elem_child_get, "get lastElementChild", 0, JS_CFUNC_generic, 0);
-        deDefineGetSet(ctx, doc_proto, "lastElementChild", lec_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "lastElementChild", lec_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     JS_FreeValue(ctx, cur_lec);
 
     const cur_cec = JS_GetPropertyStr(ctx, doc_proto, "childElementCount");
     if (!jsToBool(ctx, cur_cec)) {
         const cec_get = JS_NewCFunction2(ctx, qjs_de_doc_child_elem_count_get, "get childElementCount", 0, JS_CFUNC_generic, 0);
-        deDefineGetSet(ctx, doc_proto, "childElementCount", cec_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "childElementCount", cec_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     JS_FreeValue(ctx, cur_cec);
 
@@ -6003,13 +6003,13 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     let lci: usize = 0;
     while (lci < 8) : (lci += 1) {
         const g = JS_NewCFunctionData2(ctx, qjs_de_live_col_get, col_names[lci].ptr, 0, col_magics[lci], 1, &ce_data);
-        deDefineGetSet(ctx, doc_proto, col_names[lci].ptr, g, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, col_names[lci].ptr, g, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     // styleSheets
     if (!deHasOwnProp(ctx, global, doc_proto, "styleSheets")) {
         const ss_get = JS_NewCFunctionData2(ctx, qjs_de_doc_stylesheets_get, "get styleSheets", 0, 0, 1, &ce_data);
-        deDefineGetSet(ctx, doc_proto, "styleSheets", ss_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        deDefineGetSet(ctx, doc_proto, "styleSheets", ss_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     // title
@@ -6031,7 +6031,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
             let tdata: [3]JSValue = [tstate, orig_get, orig_set];
             const tg = JS_NewCFunctionData2(ctx, qjs_de_doc_title_get, "get title", 0, 0, 3, &tdata);
             const ts = JS_NewCFunctionData2(ctx, qjs_de_doc_title_set, "set title", 1, 0, 3, &tdata);
-            deDefineGetSet(ctx, doc_proto, "title", tg, ts, JS_PROP_CONFIGURABLE);
+            deDefineGetSet(ctx, doc_proto, "title", tg, ts, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
             JS_FreeValue(ctx, tstate);
         }
         JS_FreeValue(ctx, orig_get);
@@ -6041,11 +6041,11 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
 
     // timeline
     const tl_get = JS_NewCFunctionData2(ctx, qjs_de_doc_timeline_get, "get timeline", 0, 0, 1, &ce_data);
-    deDefineGetSet(ctx, doc_proto, "timeline", tl_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+    deDefineGetSet(ctx, doc_proto, "timeline", tl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // defaultView
     const dv_get = JS_NewCFunctionData2(ctx, qjs_de_doc_default_view_get, "get defaultView", 0, 0, 1, &ce_data);
-    deDefineGetSet(ctx, doc_proto, "defaultView", dv_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+    deDefineGetSet(ctx, doc_proto, "defaultView", dv_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // URL & documentURI
     const url_props: [2][:0]const u8 = ["URL", "documentURI"];
@@ -6079,7 +6079,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     // activeElement
     const ae_get = JS_NewCFunction2(ctx, qjs_de_doc_active_elem_get, "get activeElement", 0, JS_CFUNC_generic, 0);
     const ae_set = JS_NewCFunction2(ctx, qjs_de_doc_active_elem_set, "set activeElement", 1, JS_CFUNC_generic, 0);
-    deDefineGetSet(ctx, doc_proto, "activeElement", ae_get, ae_set, JS_PROP_CONFIGURABLE);
+    deDefineGetSet(ctx, doc_proto, "activeElement", ae_get, ae_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // cookie
     const cstate = JS_NewObject(ctx);
@@ -6097,7 +6097,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     let ck_data: [2]JSValue = [global, cstate];
     const ck_get = JS_NewCFunctionData2(ctx, qjs_de_doc_cookie_get, "get cookie", 0, 0, 2, &ck_data);
     const ck_set = JS_NewCFunctionData2(ctx, qjs_de_doc_cookie_set, "set cookie", 1, 0, 2, &ck_data);
-    deDefineGetSet(ctx, doc_proto, "cookie", ck_get, ck_set, JS_PROP_CONFIGURABLE);
+    deDefineGetSet(ctx, doc_proto, "cookie", ck_get, ck_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeValue(ctx, cstate);
 
     // XPath evaluate / createExpression / createNSResolver
@@ -6120,7 +6120,7 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     // modelContext
     let mc_data: [2]JSValue = [global, doc_proto];
     const mc_get = JS_NewCFunctionData2(ctx, qjs_de_doc_model_context_get, "get modelContext", 0, 0, 2, &mc_data);
-    deDefineGetSet(ctx, doc_proto, "modelContext", mc_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+    deDefineGetSet(ctx, doc_proto, "modelContext", mc_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 }
 
 fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSValue, gdoc: JSValue) {
@@ -6287,7 +6287,7 @@ fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSVal
                 const impl_cache = deNewWeakMap(ctx, global);
                 let idata: [4]JSValue = [orig_impl_get, impl_cache, doc_proto, global];
                 const impl_get = JS_NewCFunctionData2(ctx, qjs_de_doc_implementation_get, "get implementation", 0, 0, 4, &idata);
-                deDefineGetSet(ctx, doc_proto, "implementation", impl_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+                deDefineGetSet(ctx, doc_proto, "implementation", impl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
                 JS_FreeValue(ctx, impl_cache);
             }
             JS_FreeValue(ctx, orig_impl_get);

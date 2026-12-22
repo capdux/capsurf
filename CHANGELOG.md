@@ -2371,3 +2371,10 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: add `JS_PROP_ENUMERABLE` to `lastModified` and 24 sibling `Document.prototype` accessor attributes.
 - `src/js/impl/element_ext_impl.cp`: defer `scrollend` while `_suppressScrollSnap` is active and flush via `extFlushPendingScrollEnd` on release.
 - Result: `html/dom/idlharness.https.html` `4,773 -> 4,780/5,823` (`+7`); **`+1,314` cumulative** across P2438–P2470.
+
+### P2471 (2026-12-22)
+- `src/js/impl/html_classes_batch2_impl.cp`: add `b2HasOwnConstructor` to `b2RequireTagBrand`/`b2RequireLocalBrand`/`b2RequireCanvasBrand`; define branded `form`/`willValidate`/`validity`/`validationMessage`/`checkValidity`/`reportValidity`/`setCustomValidity` on `HTMLObjectElement.prototype`.
+- `src/js/impl/html_element_impl.cp`: route `heRequireLocalBrand` through `heRequireElementBrand` (rejects own `"constructor"`).
+- `src/js/impl/html_forms_extra_impl.cp`: reject own `"constructor"` in `feRequireButtonBrand`.
+- `src/js/impl/index_doc_ext_impl.cp`: add `JS_PROP_ENUMERABLE` to `cookie`, `title`, and 12 sibling `Document.prototype` accessors.
+- Result: `html/dom/idlharness.https.html` `4,780 -> 4,797/5,823` (`+17`), `html/dom/idlharness.any.html` `2,093 -> 2,122/2,831` (`+29`); **`+46` in 1 batch, `+1,360` cumulative** across P2438–P2471.

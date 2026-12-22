@@ -3408,24 +3408,7 @@ fn heRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 fn heRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
-    if (!isObjectOrFunction(this_val)) return false;
-    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
-    if (jsIsException(nt_v)) {
-        heClearExc(ctx);
-        return false;
-    }
-    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
-        JS_FreeValue(ctx, nt_v);
-        return false;
-    }
-    let nt: i32 = 0;
-    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
-    JS_FreeValue(ctx, nt_v);
-    if (rc < 0) {
-        heClearExc(ctx);
-        return false;
-    }
-    if (nt != 1) return false;
+    if (!heRequireElementBrand(ctx, this_val)) return false;
 
     const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
     if (jsIsException(tv)) {
