@@ -1802,3 +1802,6 @@
 ### P2602-P2603 (2026-12-23)
 - **NEW FILE CLOSED**: **`dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html` (`0/1 -> 1/1 PASS`, `932ms`)** by skipping per-descendant `ensureLayoutUpToDate` and zero-scroll `max_doc_w`/`max_doc_h` full tree scans (`element_ext_impl.cp` + `dom_binding.cp`). **`dom/events/scrolling/` down to 1 remaining FAIL!**
 - Added `ChildNode` brand checks and `Document` `argc` checks (`fragment_shadow_impl.cp`, `index_boot_impl.cp`, `index_doc_ext_impl.cp`, `dom_binding.cp`): **`dom/idlharness.any` `653/757` (`+146` vs DB, `DocumentType` 100% green!)**, **`dom/idlharness.window` `1,781/1,960` (`+262` vs DB)**; **`PASS=11,604 (98.33%) FAIL=137 UPSTREAM_BUG=60`**.
+
+### P2604 (2026-12-23)
+- Added `fsRequireDocumentFragmentBrand`/`fsRequireParentNodeBrand` (`fragment_shadow_impl.cp`) and `getElementById` `argc < 1` (`index_doc_ext_impl.cp`): **`dom/idlharness.any` `665/757` (`+158` vs DB, <100 fails left!)**, **`dom/idlharness.window` `1,795/1,960` (`+276` vs DB)**, zero regression on `html/dom/idlharness.*`.

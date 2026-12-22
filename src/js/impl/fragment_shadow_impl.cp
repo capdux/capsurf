@@ -263,6 +263,89 @@ fn fsHasProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8): bool {
     return !jsIsUndefined(v) && !jsIsException(v);
 }
 
+fn fsHasOwnPropStr(ctx: *JSContext, obj: JSValue, name: [*c]const u8): bool {
+    if (obj.tag != JS_TAG_OBJECT) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    const has_own = JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty");
+    defer JS_FreeValue(ctx, has_own);
+    if (!JS_IsFunction(ctx, has_own)) return false;
+    const key = jsNewString(ctx, unsafe { std.mem.span(name) });
+    defer JS_FreeValue(ctx, key);
+    let args: [1]JSValue = [key];
+    const r = unsafe { JS_Call(ctx, has_own, obj, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        fsClearException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, r);
+    return jsToBool(ctx, r);
+}
+
+fn fsIsKnownProtoObj(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const df_ctor = JS_GetPropertyStr(ctx, g, "DocumentFragment");
+    const df_proto = JS_GetPropertyStr(ctx, df_ctor, "prototype");
+    JS_FreeValue(ctx, df_ctor);
+    if (fsStrictEq(val, df_proto)) {
+        JS_FreeValue(ctx, df_proto);
+        return true;
+    }
+    JS_FreeValue(ctx, df_proto);
+    const sr_ctor = JS_GetPropertyStr(ctx, g, "ShadowRoot");
+    const sr_proto = JS_GetPropertyStr(ctx, sr_ctor, "prototype");
+    JS_FreeValue(ctx, sr_ctor);
+    if (fsStrictEq(val, sr_proto)) {
+        JS_FreeValue(ctx, sr_proto);
+        return true;
+    }
+    JS_FreeValue(ctx, sr_proto);
+    const doc_ctor = JS_GetPropertyStr(ctx, g, "Document");
+    const doc_proto = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
+    JS_FreeValue(ctx, doc_ctor);
+    if (fsStrictEq(val, doc_proto)) {
+        JS_FreeValue(ctx, doc_proto);
+        return true;
+    }
+    JS_FreeValue(ctx, doc_proto);
+    const el_ctor = JS_GetPropertyStr(ctx, g, "Element");
+    const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+    JS_FreeValue(ctx, el_ctor);
+    if (fsStrictEq(val, el_proto)) {
+        JS_FreeValue(ctx, el_proto);
+        return true;
+    }
+    JS_FreeValue(ctx, el_proto);
+    return false;
+}
+
+fn fsRequireDocumentFragmentBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    if (getShadowRootData(this_val) != null) return true;
+    if (fsIsKnownProtoObj(ctx, this_val)) return false;
+    if (fsHasOwnPropStr(ctx, this_val, "constructor")) return false;
+    if (!fsHasOwnPropStr(ctx, this_val, "_children")) return false;
+    return fsGetIntProp(ctx, this_val, "nodeType", 0) == DOCUMENT_FRAGMENT_NODE;
+}
+
+fn fsRequireParentNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    if (getShadowRootData(this_val) != null) return true;
+    if (fsIsKnownProtoObj(ctx, this_val)) return false;
+    if (fsHasOwnPropStr(ctx, this_val, "constructor")) return false;
+    const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
+    if (nt == DOCUMENT_FRAGMENT_NODE) {
+        return fsHasOwnPropStr(ctx, this_val, "_children");
+    }
+    return nt == ELEMENT_NODE || nt == DOCUMENT_NODE;
+}
+
 fn fsCallMethod0(ctx: *JSContext, obj: JSValue, name: [*c]const u8): JSValue {
     if (obj.tag != JS_TAG_OBJECT) return jsUndefined();
     const fn_v = JS_GetPropertyStr(ctx, obj, name);
@@ -933,6 +1016,9 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 @c fn qjs_df_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
     if (cached.tag == JS_TAG_OBJECT) return cached;
     JS_FreeValue(ctx, cached);
@@ -957,6 +1043,9 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 @c fn qjs_df_get_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const list = JS_NewArray(ctx);
     const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
@@ -987,6 +1076,9 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 @c fn qjs_df_get_first_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
@@ -1004,6 +1096,9 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 @c fn qjs_df_get_last_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (JS_IsArray(kids)) {
@@ -1022,6 +1117,9 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
 @c fn qjs_df_get_child_element_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     let count: i32 = 0;
     const kids = fsEnsureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
@@ -1517,14 +1615,17 @@ pub fn parentPrependOnNode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: 
 }
 
 @c fn qjs_parent_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return parentAppendOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_parent_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return parentPrependOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_parent_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return replaceChildrenImpl(ctx, this_val, argc, argv);
 }
 
@@ -1595,6 +1696,7 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_parent_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
     const sel = JS_ToString(ctx, unsafe { argv[0] });
     if (jsIsException(sel)) return sel;
@@ -1618,6 +1720,7 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_parent_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
     const sel = JS_ToString(ctx, unsafe { argv[0] });
     if (jsIsException(sel)) return sel;
@@ -3851,7 +3954,7 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
 }
 
 @c fn qjs_df_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT || fsGetIntProp(ctx, this_val, "nodeType", 0) != DOCUMENT_FRAGMENT_NODE) {
+    if (!fsRequireDocumentFragmentBrand(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getElementById' on 'DocumentFragment': 1 argument required, but only 0 present.");

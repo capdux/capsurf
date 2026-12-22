@@ -1541,6 +1541,7 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
 @c fn qjs_de_doc_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getElementById' on 'Document': 1 argument required, but only 0 present.");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
     const id_arg = deGetArg(argc, argv, 0);
@@ -5148,6 +5149,8 @@ fn deHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_de_html_doc_get_elem_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getElementById' on 'Document': 1 argument required, but only 0 present.");
     const global = unsafe { func_data[0] };
     const root = unsafe { func_data[1] };
     const arena = std.heap.page_allocator;

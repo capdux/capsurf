@@ -2959,3 +2959,8 @@
 - `src/js/impl/fragment_shadow_impl.cp`: add `fsRequireChildNodeBrand` to `before`, `after`, `replaceWith`, and `remove`.
 - `src/js/impl/index_boot_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/dom_binding.cp`: add `argc` `TypeError` checks to `createElement*`, `createAttribute*`, `adoptNode`, `querySelector*`, and `getElementById`.
 - Result: **NEW FILE CLOSED: `dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html` `0/1 -> 1/1 PASS (932ms)` (`PASS=11,604 (98.33%) FAIL=137 UPSTREAM_BUG=60`, `scrolling/` down to 1 FAIL!)**; **`DocumentType` 100% GREEN** — **`dom/idlharness.any.html` `643 -> 653/757` (`+10`, `+146` vs DB)**, **`dom/idlharness.window.html` `1,761 -> 1,781/1,960` (`+20`, `+262` vs DB)**, zero regression on `html/dom/idlharness.{https,any}.html` & `scrollend-event-fired-after-snap.html` (`2/2`)!
+
+### P2604 (2026-12-23)
+- `src/js/impl/fragment_shadow_impl.cp`: add `fsRequireDocumentFragmentBrand` and `fsRequireParentNodeBrand` across `DocumentFragment`/`ParentNode` getters & methods (`childNodes`, `children`, `firstElementChild`, `lastElementChild`, `childElementCount`, `getElementById`, `append`, `prepend`, `replaceChildren`, `querySelector*`).
+- `src/js/impl/index_doc_ext_impl.cp`: add `deRequireDocBrand` / `argc < 1` checks to `qjs_de_doc_get_element_by_id` and `qjs_de_html_doc_get_elem_by_id`.
+- Result: **`dom/idlharness.any.html` `653 -> 665/757` (`+12`, `+158` vs DB, UNDER 100 FAILS LEFT -> `92`! `DocumentFragment` -> `ShadowRoot`)**, **`dom/idlharness.window.html` `1,781 -> 1,795/1,960` (`+14`, `+276` vs DB, 5 away from `1,800`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
