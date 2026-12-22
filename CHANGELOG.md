@@ -2402,3 +2402,8 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: brand `Document.prototype.{hidden,fullscreen,fullscreenElement,scrollingElement}` with `wldRequireDocBrand`; add branded `onreadystatechange` getter/setter.
 - `src/js/impl/html_classes_batch3_impl.cp`: add `JS_PROP_ENUMERABLE` to `networkState` and 10 adjacent `HTMLMediaElement.prototype` attributes; add branded `buffered` getter returning `TimeRanges`.
 - Result: `html/dom/idlharness.https.html` `4,843 -> 4,867/5,822` (`+24`), `html/dom/idlharness.any.html` `2,164 -> 2,177/2,831` (`+13`); **`+37` in 1 batch, `+1,485` cumulative** across 33 consecutive positive batches (P2438–P2478).
+
+### P2480 (2026-12-22)
+- `src/js/impl/html_classes_batch3_impl.cp`: add branded `fastSeek(time)` and `getStartDate()` on `HTMLMediaElement.prototype`.
+- `src/js/impl/html_image_iframe_impl.cp`: set `configurable: false` on `iframe.contentDocument`'s `[LegacyUnforgeable]` `location` property.
+- Result: `html/dom/idlharness.https.html` `4,867 -> 4,878/5,822` (`+11`), `html/dom/idlharness.any.html` `2,177 -> 2,179/2,831` (`+2`); **`+13` in 1 batch, `+1,498` cumulative** across 34 consecutive positive batches (P2438–P2480).

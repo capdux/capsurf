@@ -1450,3 +1450,6 @@
 
 ### P2478 (2026-12-22)
 - Branded `hidden`/`fullscreen`/`fullscreenElement`/`scrollingElement`, added `onreadystatechange`, marked 11 `HTMLMediaElement` state attrs enumerable, and added `buffered`: **`+37` subtests** (`idlharness.https.html` `4,867/5,822`, `idlharness.any.html` `2,177/2,831`, **`+1,485` cumulative**).
+
+### P2480 (2026-12-22)
+- Added `HTMLMediaElement.prototype.{fastSeek,getStartDate}` and made `iframe.contentDocument.location` non-configurable: **`+13` subtests** (`idlharness.https.html` `4,878/5,822`, `idlharness.any.html` `2,179/2,831`, **`+1,498` cumulative**).

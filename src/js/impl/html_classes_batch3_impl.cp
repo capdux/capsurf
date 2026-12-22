@@ -93,6 +93,7 @@ import {
 @c {
     "quickjs.h",
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+    fn JS_NewDate(ctx: *JSContext, epoch_ms: f64): JSValue;
 }
 
 pub let g_batch3_realm_state_class_id: u32 = 0;
@@ -2223,6 +2224,29 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
     return jsUndefined();
 }
 
+@c fn qjs_media_fast_seek(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'fastSeek' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
+    }
+    let num: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &num, unsafe { argv[0] }) != 0) return jsException();
+    if (std.math.isNan(num) || std.math.isInf(num)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'fastSeek' on 'HTMLMediaElement': The provided double value is non-finite.");
+    }
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "currentTime", jsFloat(if (num < 0.0) 0.0 else num)); }
+    return jsUndefined();
+}
+
+@c fn qjs_media_get_start_date(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return JS_NewDate(ctx, std.math.nan(f64));
+}
+
 fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bool) {
     const cur_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
     let cur_seq: i32 = 0;
@@ -3947,6 +3971,8 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, media_proto, "canPlayType", qjs_media_can_play_type, 1);
     webidlDefineGetterSetter(ctx, media_proto, "textTracks", qjs_media_text_tracks_get, null);
     webidlDefineMethod(ctx, media_proto, "addTextTrack", qjs_media_add_text_track, 1);
+    webidlDefineMethod(ctx, media_proto, "fastSeek", qjs_media_fast_seek, 1);
+    webidlDefineMethod(ctx, media_proto, "getStartDate", qjs_media_get_start_date, 0);
 
     // 8. HTMLVideoElement (inherits HTMLMediaElement)
     const video_proto = initBatch3Class(ctx, rt, global_obj, &g_html_video_element_class_id, "HTMLVideoElement", "HTMLVideoElement", media_ctor, media_proto, qjs_html_batch3_illegal_ctor);

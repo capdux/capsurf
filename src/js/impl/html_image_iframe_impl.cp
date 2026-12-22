@@ -2994,7 +2994,7 @@ fn iiEnsureIframeLocationFacade(ctx: *JSContext, content_win: JSValue, iframe_el
                 \\  try {
                 \\    Object.defineProperty(doc, "location", {
                 \\      enumerable: true,
-                \\      configurable: true,
+                \\      configurable: false,
                 \\      get: function () { return (contentWindow && !contentWindow._detached) ? contentWindow.location : null; },
                 \\      set: function (value) { if (contentWindow && !contentWindow._detached) contentWindow.location = value; }
                 \\    });
