@@ -1625,3 +1625,6 @@
 ### P2532 (2026-12-22)
 - **Milestone**: Crossed **`2,500`** on `idlharness.any.html` (`2,502/2,831`) and hit `5,431/5,823` on `.https` (`+39` in 1 batch, **81 consecutive positive batches, `+2,374` cumulative**).
 - Confirmed `quirks/percentage-height-calculation.html` last 5 XML failures still return `184px` even with nested `<body>` returning `vh`, isolating the issue to `getElementById` / `replaceChild` caching.
+
+### P2533 (2026-12-22)
+- Registered `CloseWatcher` cleanly on the first verification run (`+22` subtests: `5,442/5,823` & `2,513/2,831`, **82 consecutive positive batches, `+2,396` cumulative**).

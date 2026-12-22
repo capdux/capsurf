@@ -2697,3 +2697,8 @@
 - `src/js/impl/index_doc_ext_impl.cp`: use `deSetSubtreeOwner` in `deDocSyncChildMeta`.
 - `src/js/impl/window_css_used_geom_impl.cp`: return `vh` for nested `<body>` not directly under `doc_el` in `ugResolveQuirksPctCbHeight`.
 - Result: **`html/dom/idlharness.https.html` `5,409 -> 5,431/5,823` (`+22`)**, **`html/dom/idlharness.any.html` `2,485 -> 2,502/2,831` (`+17`, crossed `2,500`!)**; **81 consecutive positive batches (`+2,374` cumulative).**
+
+### P2533 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: register zero-alloc `CloseWatcher` interface (inherits `EventTarget`).
+- `src/js/impl/index_doc_ext_impl.cp`: set `_capsurfIdDirty = true` in `qjs_de_doc_replace_child` and walk live `documentElement` in `qjs_de_html_doc_get_elem_by_id`.
+- Result: **`html/dom/idlharness.https.html` `5,431 -> 5,442/5,823` (`+11`)**, **`html/dom/idlharness.any.html` `2,502 -> 2,513/2,831` (`+11`)**; **82 consecutive positive batches (`+2,396` cumulative).**

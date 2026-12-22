@@ -96,6 +96,157 @@ let g_cookie_change_event_class_id: u32 = 0;
 let g_cookie_store_class_id: u32 = 0;
 let g_clipboard_class_id: u32 = 0;
 let g_trusted_html_class_id: u32 = 0;
+let g_close_watcher_class_id: u32 = 0;
+
+fn cwGetFlag(ctx: *JSContext, obj: JSValue, key: [*:0]const u8): bool {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, key) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsException(v)) return false;
+    return jsToBool(ctx, v);
+}
+
+fn cwSetFlag(ctx: *JSContext, obj: JSValue, key: [*:0]const u8, val: bool) {
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, key, jsBool(val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+}
+
+fn cwDispatchEvent(ctx: *JSContext, obj: JSValue, ev_type: [*:0]const u8, cancelable: bool): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return true;
+    const init_obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(cancelable)); }
+    let cargs: [2]JSValue = [jsNewString(ctx, std.mem.span(ev_type)), init_obj];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, cargs[0]);
+    JS_FreeValue(ctx, cargs[1]);
+    if (jsIsException(ev)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return true;
+    }
+    defer JS_FreeValue(ctx, ev);
+    const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, obj, "dispatchEvent") };
+    defer JS_FreeValue(ctx, dispatch_fn);
+    if (!JS_IsFunction(ctx, dispatch_fn)) return true;
+    let dargs: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, dispatch_fn, obj, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(r)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return true;
+    }
+    defer JS_FreeValue(ctx, r);
+    return jsToBool(ctx, r);
+}
+
+fn cwGetHandler(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_close_watcher_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, key) };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+fn cwSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, key: [*:0]const u8, ev_type: [*:0]const u8): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_close_watcher_class_id) == null) return jsException();
+    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, key) };
+    if (JS_IsFunction(ctx, prev)) {
+        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem)) {
+            let rargs: [2]JSValue = [jsNewString(ctx, std.mem.span(ev_type)), prev];
+            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, rargs[0]);
+        }
+        JS_FreeValue(ctx, rem);
+    }
+    JS_FreeValue(ctx, prev);
+    const val = wmGetArg(argc, argv, 0);
+    if (JS_IsFunction(ctx, val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
+        if (JS_IsFunction(ctx, add)) {
+            let aargs: [2]JSValue = [jsNewString(ctx, std.mem.span(ev_type)), val];
+            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, aargs[0]);
+        }
+        JS_FreeValue(ctx, add);
+    } else {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_close_watcher_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
+    const obj = JS_NewObjectClass(ctx, g_close_watcher_class_id);
+    if (jsIsException(obj)) return obj;
+    unsafe { JS_SetOpaque(obj, @ptrFromInt(1)); }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    wmCallEventTargetInit(ctx, g, obj);
+    cwSetFlag(ctx, obj, "__cw_destroyed", false);
+    return obj;
+}
+
+@c fn qjs_close_watcher_request_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_close_watcher_class_id) == null) return jsException();
+    if (cwGetFlag(ctx, this_val, "__cw_destroyed")) return jsUndefined();
+    const not_canceled = cwDispatchEvent(ctx, this_val, "cancel", true);
+    if (not_canceled && !cwGetFlag(ctx, this_val, "__cw_destroyed")) {
+        cwSetFlag(ctx, this_val, "__cw_destroyed", true);
+        * = cwDispatchEvent(ctx, this_val, "close", false);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_close_watcher_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_close_watcher_class_id) == null) return jsException();
+    if (cwGetFlag(ctx, this_val, "__cw_destroyed")) return jsUndefined();
+    cwSetFlag(ctx, this_val, "__cw_destroyed", true);
+    * = cwDispatchEvent(ctx, this_val, "close", false);
+    return jsUndefined();
+}
+
+@c fn qjs_close_watcher_destroy(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_close_watcher_class_id) == null) return jsException();
+    cwSetFlag(ctx, this_val, "__cw_destroyed", true);
+    return jsUndefined();
+}
+
+@c fn qjs_close_watcher_get_oncancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return cwGetHandler(ctx, this_val, "__cw_oncancel");
+}
+
+@c fn qjs_close_watcher_set_oncancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return cwSetHandler(ctx, this_val, argc, argv, "__cw_oncancel", "cancel");
+}
+
+@c fn qjs_close_watcher_get_onclose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return cwGetHandler(ctx, this_val, "__cw_onclose");
+}
+
+@c fn qjs_close_watcher_set_onclose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return cwSetHandler(ctx, this_val, argc, argv, "__cw_onclose", "close");
+}
 
 @c fn qjs_trusted_html_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
@@ -1303,6 +1454,29 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     wmInstallGlobalAlias(ctx, global_obj, "TrustedHTML", th_ctor);
     JS_FreeValue(ctx, th_ctor);
     JS_FreeValue(ctx, th_proto);
+
+    // CloseWatcher (HTML Living Standard, inherits from EventTarget)
+    if (g_close_watcher_class_id == 0) * = JS_NewClassID(rt, &g_close_watcher_class_id);
+    let cw_def = JSClassDef{ class_name: "CloseWatcher", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_close_watcher_class_id, &cw_def);
+    webidlRegisterDescriptor(g_close_watcher_class_id, 0, "CloseWatcher");
+    const cw_proto = JS_NewObject(ctx);
+    if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, cw_proto, et_proto);
+    webidlDefineMethod(ctx, cw_proto, "requestClose", qjs_close_watcher_request_close, 0);
+    webidlDefineMethod(ctx, cw_proto, "close", qjs_close_watcher_close, 0);
+    webidlDefineMethod(ctx, cw_proto, "destroy", qjs_close_watcher_destroy, 0);
+    webidlDefineGetterSetter(ctx, cw_proto, "oncancel", qjs_close_watcher_get_oncancel, qjs_close_watcher_set_oncancel);
+    webidlDefineGetterSetter(ctx, cw_proto, "onclose", qjs_close_watcher_get_onclose, qjs_close_watcher_set_onclose);
+    webidlDefineToStringTag(ctx, cw_proto, "CloseWatcher");
+    JS_SetClassProto(ctx, g_close_watcher_class_id, JS_DupValue(ctx, cw_proto));
+    const cw_ctor = unsafe { JS_NewCFunction2(ctx, qjs_close_watcher_ctor, "CloseWatcher", 0, JS_CFUNC_constructor, 0) };
+    const et_ctor_cw = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor_cw)) * = JS_SetPrototype(ctx, cw_ctor, et_ctor_cw);
+    JS_FreeValue(ctx, et_ctor_cw);
+    * = JS_SetConstructor(ctx, cw_ctor, cw_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CloseWatcher", JS_DupValue(ctx, cw_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    JS_FreeValue(ctx, cw_ctor);
+    JS_FreeValue(ctx, cw_proto);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };

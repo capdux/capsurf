@@ -3418,6 +3418,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
             deDocChildrenRemove(ctx, kids, old_child);
             JS_FreeValue(ctx, kids);
             deDocSyncChildMeta(ctx, this_val, new_child);
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurfIdDirty", jsBool(true));
             const de_atom = JS_NewAtom(ctx, "documentElement");
             let de_desc: JSPropertyDescriptor = undefined;
             if (JS_GetOwnProperty(ctx, &de_desc, this_val, de_atom) > 0) {
@@ -4997,7 +4998,9 @@ fn deHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
     const arena = std.heap.page_allocator;
     const target_id = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
     defer unsafe { arena.free(target_id); }
-    const start = if (deIsObj(root)) root else this_val;
+    const live_de = JS_GetPropertyStr(ctx, this_val, "documentElement");
+    defer JS_FreeValue(ctx, live_de);
+    const start = if (deIsObj(live_de)) live_de else if (deIsObj(root)) root else this_val;
     const raw = deFindLightElementById(ctx, global, start, target_id);
     if (deIsObj(raw)) {
         const up = deCallUpgradeElement(ctx, global, raw);
