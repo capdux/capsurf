@@ -1431,3 +1431,7 @@
 ### P2469 (2026-12-22)
 - Closed `garbage-collected.tentative.any.html` (`1/1 PASS`, 190ms) by breaking the unused `peer_port` strong ref cycle in QuickJS and deferring peer `close` event scheduling out of the finalizer via `flushPendingMessagePortCloses`.
 - All `HTMLIFrameElement` checks in `html/dom/idlharness.any.html` are now green (**+1,307 cumulative subtests**).
+
+### P2470 (2026-12-22)
+- Branded `deRequireDocBrand` against own `"constructor"` and marked 25 `Document.prototype` accessors enumerable (`idlharness.https.html` **`4,780/5,823`**, **`+1,314` cumulative**).
+- Added `_suppressScrollSnap` deferral for `scrollend` in `element_ext_impl.cp`.

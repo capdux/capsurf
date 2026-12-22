@@ -501,6 +501,12 @@ fn deIsJsDocument(ctx: *JSContext, obj: JSValue): bool {
 
 fn deRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!deIsObj(this_val)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor_desc = deGetOwnPropDesc(ctx, g, this_val, "constructor");
+    const has_own_ctor = !jsIsUndefined(ctor_desc) && !jsIsNull(ctor_desc);
+    JS_FreeValue(ctx, ctor_desc);
+    if (has_own_ctor) return false;
     const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
     if (jsIsException(nt_v)) {
         const exc = JS_GetException(ctx);

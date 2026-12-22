@@ -3327,7 +3327,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 
     if (wldIsObj(doc_proto)) {
         if (!wldHasOwnDesc(ctx, g, doc_proto, "doctype")) {
-            wldDefinePropGetSet(ctx, doc_proto, "doctype", qjs_wld_doc_doctype_get, null, JS_PROP_CONFIGURABLE);
+            wldDefinePropGetSet(ctx, doc_proto, "doctype", qjs_wld_doc_doctype_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
 
         if (!wldHasOwnDesc(ctx, g, doc_proto, "_readyState")) {
@@ -3347,16 +3347,16 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         }
 
         if (!wldHasOwnDesc(ctx, g, doc_proto, "currentScript")) {
-            wldDefinePropGetSet(ctx, doc_proto, "currentScript", qjs_wld_doc_currentscript_get, null, JS_PROP_CONFIGURABLE);
+            wldDefinePropGetSet(ctx, doc_proto, "currentScript", qjs_wld_doc_currentscript_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
         if (!wldHasOwnDesc(ctx, g, doc_proto, "referrer")) {
             wldDefinePropGetSet(ctx, doc_proto, "referrer", qjs_wld_doc_referrer_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
         if (!wldHasOwnDesc(ctx, g, doc_proto, "styleSheets")) {
-            wldDefinePropGetSet(ctx, doc_proto, "styleSheets", qjs_wld_doc_stylesheets_get, null, JS_PROP_CONFIGURABLE);
+            wldDefinePropGetSet(ctx, doc_proto, "styleSheets", qjs_wld_doc_stylesheets_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
         if (!wldHasOwnDesc(ctx, g, doc_proto, "baseURI")) {
-            wldDefinePropGetSet(ctx, doc_proto, "baseURI", qjs_wld_doc_baseuri_get, null, JS_PROP_CONFIGURABLE);
+            wldDefinePropGetSet(ctx, doc_proto, "baseURI", qjs_wld_doc_baseuri_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
         if (!wldHasOwnDesc(ctx, g, doc_proto, "domain")) {
             wldDefinePropGetSet(ctx, doc_proto, "domain", qjs_wld_doc_domain_get, qjs_wld_doc_domain_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -3370,7 +3370,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
                 let tdata: [1]JSValue = [orig_set];
                 const wrap_set = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_doc_title_set_wrap, "title", 1, 0, 1, @ptrCast(&tdata[0])) };
                 const t_atom = JS_NewAtom(ctx, "title");
-                * = JS_DefinePropertyGetSet(ctx, doc_proto, t_atom, JS_DupValue(ctx, orig_get), wrap_set, JS_PROP_CONFIGURABLE);
+                * = JS_DefinePropertyGetSet(ctx, doc_proto, t_atom, JS_DupValue(ctx, orig_get), wrap_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
                 JS_FreeAtom(ctx, t_atom);
             }
             JS_FreeValue(ctx, orig_get);
@@ -3379,7 +3379,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         JS_FreeValue(ctx, title_desc);
 
         if (!wldHasOwnDesc(ctx, g, doc_proto, "compatMode")) {
-            wldDefinePropGetSet(ctx, doc_proto, "compatMode", qjs_wld_doc_compatmode_get, null, JS_PROP_CONFIGURABLE);
+            wldDefinePropGetSet(ctx, doc_proto, "compatMode", qjs_wld_doc_compatmode_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
     }
     JS_FreeValue(ctx, main_doc);
@@ -3417,15 +3417,15 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     // Part E: Remaining WHATWG Document Members on docProto
     // ------------------------------------------------------------------------
     if (wldIsObj(doc_proto)) {
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "characterSet")) wldDefinePropGetSet(ctx, doc_proto, "characterSet", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "charset")) wldDefinePropGetSet(ctx, doc_proto, "charset", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "inputEncoding")) wldDefinePropGetSet(ctx, doc_proto, "inputEncoding", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "contentType")) wldDefinePropGetSet(ctx, doc_proto, "contentType", qjs_wld_doc_contenttype_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_noop, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "lastModified")) wldDefinePropGetSet(ctx, doc_proto, "lastModified", qjs_wld_doc_lastmodified_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_doc_fullscreen_enabled_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenElement")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenElement", qjs_wld_return_null, null, JS_PROP_CONFIGURABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "characterSet")) wldDefinePropGetSet(ctx, doc_proto, "characterSet", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "charset")) wldDefinePropGetSet(ctx, doc_proto, "charset", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "inputEncoding")) wldDefinePropGetSet(ctx, doc_proto, "inputEncoding", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "contentType")) wldDefinePropGetSet(ctx, doc_proto, "contentType", qjs_wld_doc_contenttype_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_noop, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "lastModified")) wldDefinePropGetSet(ctx, doc_proto, "lastModified", qjs_wld_doc_lastmodified_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_doc_fullscreen_enabled_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenElement")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenElement", qjs_wld_return_null, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
         const exit_fs = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_exit_fullscreen, "exitFullscreen", 0, JS_CFUNC_generic, 0) };
         wldMarkNative(ctx, g, exit_fs, "exitFullscreen");
@@ -3471,17 +3471,17 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         }
         JS_FreeValue(ctx, re_v);
 
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "scrollingElement")) wldDefinePropGetSet(ctx, doc_proto, "scrollingElement", qjs_wld_doc_scrolling_element_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "hidden")) wldDefinePropGetSet(ctx, doc_proto, "hidden", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "visibilityState")) wldDefinePropGetSet(ctx, doc_proto, "visibilityState", qjs_wld_doc_visibility_state_get, null, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "readyState")) wldDefinePropGetSet(ctx, doc_proto, "readyState", qjs_wld_doc_readystate_get, null, JS_PROP_CONFIGURABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "scrollingElement")) wldDefinePropGetSet(ctx, doc_proto, "scrollingElement", qjs_wld_doc_scrolling_element_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "hidden")) wldDefinePropGetSet(ctx, doc_proto, "hidden", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "visibilityState")) wldDefinePropGetSet(ctx, doc_proto, "visibilityState", qjs_wld_doc_visibility_state_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "readyState")) wldDefinePropGetSet(ctx, doc_proto, "readyState", qjs_wld_doc_readystate_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fgColor")) wldDefinePropGetSet(ctx, doc_proto, "fgColor", qjs_wld_doc_fgcolor_get, qjs_wld_doc_fgcolor_set, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "linkColor")) wldDefinePropGetSet(ctx, doc_proto, "linkColor", qjs_wld_doc_linkcolor_get, qjs_wld_doc_linkcolor_set, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "vlinkColor")) wldDefinePropGetSet(ctx, doc_proto, "vlinkColor", qjs_wld_doc_vlinkcolor_get, qjs_wld_doc_vlinkcolor_set, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "alinkColor")) wldDefinePropGetSet(ctx, doc_proto, "alinkColor", qjs_wld_doc_alinkcolor_get, qjs_wld_doc_alinkcolor_set, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "bgColor")) wldDefinePropGetSet(ctx, doc_proto, "bgColor", qjs_wld_doc_bgcolor_get, qjs_wld_doc_bgcolor_set, JS_PROP_CONFIGURABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "dir")) wldDefinePropGetSet(ctx, doc_proto, "dir", qjs_wld_doc_dir_get, qjs_wld_doc_dir_set, JS_PROP_CONFIGURABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fgColor")) wldDefinePropGetSet(ctx, doc_proto, "fgColor", qjs_wld_doc_fgcolor_get, qjs_wld_doc_fgcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "linkColor")) wldDefinePropGetSet(ctx, doc_proto, "linkColor", qjs_wld_doc_linkcolor_get, qjs_wld_doc_linkcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "vlinkColor")) wldDefinePropGetSet(ctx, doc_proto, "vlinkColor", qjs_wld_doc_vlinkcolor_get, qjs_wld_doc_vlinkcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "alinkColor")) wldDefinePropGetSet(ctx, doc_proto, "alinkColor", qjs_wld_doc_alinkcolor_get, qjs_wld_doc_alinkcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "bgColor")) wldDefinePropGetSet(ctx, doc_proto, "bgColor", qjs_wld_doc_bgcolor_get, qjs_wld_doc_bgcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "dir")) wldDefinePropGetSet(ctx, doc_proto, "dir", qjs_wld_doc_dir_get, qjs_wld_doc_dir_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     JS_FreeValue(ctx, doc_proto);
 

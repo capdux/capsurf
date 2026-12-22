@@ -4423,21 +4423,14 @@ fn extDispatchScrollEvt(ctx: *JSContext, el: JSValue, ev_name: []const u8) {
     JS_FreeValue(ctx, r);
 }
 
-@c fn qjs_scrollend_timer_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
-    * = argc;
-    * = argv;
-    * = magic;
-    const el = unsafe { func_data[0] };
-    * = JS_SetPropertyStr(ctx, el, "_scrollendTimer", jsNull());
-    extDispatchScrollEvt(ctx, el, "scrollend");
-    return jsUndefined();
+fn extIsScrollSnapSuppressed(ctx: *JSContext, el: JSValue): bool {
+    const sup_v = JS_GetPropertyStr(ctx, el, "_suppressScrollSnap");
+    const suppressed = extIsTruthy(ctx, sup_v);
+    JS_FreeValue(ctx, sup_v);
+    return suppressed;
 }
 
-fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
-    if (el.tag != JS_TAG_OBJECT) return;
-    extDispatchScrollEvt(ctx, el, "scroll");
-
+fn extCancelScrollEndTimer(ctx: *JSContext, el: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const old_t = JS_GetPropertyStr(ctx, el, "_scrollendTimer");
@@ -4450,9 +4443,15 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
             JS_FreeValue(ctx, r);
         }
         JS_FreeValue(ctx, ct);
+        * = JS_SetPropertyStr(ctx, el, "_scrollendTimer", jsNull());
     }
     JS_FreeValue(ctx, old_t);
+}
 
+fn extScheduleScrollEndTimer(ctx: *JSContext, el: JSValue) {
+    extCancelScrollEndTimer(ctx, el);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
     const st_fn = JS_GetPropertyStr(ctx, global, "setTimeout");
     defer JS_FreeValue(ctx, st_fn);
     if (JS_IsFunction(ctx, st_fn)) {
@@ -4467,6 +4466,48 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
             extClearExc(ctx);
         }
     }
+}
+
+fn extFlushPendingScrollEnd(ctx: *JSContext, el: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    if (extIsScrollSnapSuppressed(ctx, el)) return;
+    const pend_v = JS_GetPropertyStr(ctx, el, "_pendingScrollEnd");
+    const is_pend = extIsTruthy(ctx, pend_v);
+    JS_FreeValue(ctx, pend_v);
+    if (is_pend) {
+        * = JS_SetPropertyStr(ctx, el, "_pendingScrollEnd", jsBool(false));
+        extScheduleScrollEndTimer(ctx, el);
+    }
+}
+
+@c fn qjs_scrollend_timer_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const el = unsafe { func_data[0] };
+    * = JS_SetPropertyStr(ctx, el, "_scrollendTimer", jsNull());
+    if (extIsScrollSnapSuppressed(ctx, el)) {
+        * = JS_SetPropertyStr(ctx, el, "_pendingScrollEnd", jsBool(true));
+        return jsUndefined();
+    }
+    * = JS_SetPropertyStr(ctx, el, "_pendingScrollEnd", jsBool(false));
+    extDispatchScrollEvt(ctx, el, "scrollend");
+    return jsUndefined();
+}
+
+fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    extDispatchScrollEvt(ctx, el, "scroll");
+
+    if (extIsScrollSnapSuppressed(ctx, el)) {
+        extCancelScrollEndTimer(ctx, el);
+        * = JS_SetPropertyStr(ctx, el, "_pendingScrollEnd", jsBool(true));
+        return;
+    }
+
+    * = JS_SetPropertyStr(ctx, el, "_pendingScrollEnd", jsBool(false));
+    extScheduleScrollEndTimer(ctx, el);
 }
 
 fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
@@ -5350,6 +5391,8 @@ fn extGetOwnerView(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
 
     if (prev != target) {
         extTriggerScrollEvents(ctx, this_val);
+    } else {
+        extFlushPendingScrollEnd(ctx, this_val);
     }
     return jsUndefined();
 }
@@ -5462,6 +5505,8 @@ fn extGetOwnerView(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
 
     if (prev != target) {
         extTriggerScrollEvents(ctx, this_val);
+    } else {
+        extFlushPendingScrollEnd(ctx, this_val);
     }
     return jsUndefined();
 }

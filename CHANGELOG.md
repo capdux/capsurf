@@ -2365,3 +2365,9 @@
 - `src/js/impl/messaging_impl.cp`: remove unused `MessagePortData.peer_port` strong reference cycle; mark peer `entangled_slot=0` / `pending_close=true` in pure-state `qjs_messageport_finalizer`; export `flushPendingMessagePortCloses(ctx)`.
 - `src/eval/wpt_native_runner.cp`: call `flushPendingMessagePortCloses(ctx.raw_ctx)` in the async pump loop; set function names `'get contentWindow'` / `'get contentDocument'` and preserve `enumerable` on `HTMLIFrameElement.prototype` wrappers.
 - Result: **`webmessaging/message-channels/close-event/garbage-collected.tentative.any.html` `1/1 PASS`** (`PASS=11,589`, `FAIL=154`), `html/dom/idlharness.any.html` `2,091 -> 2,093/2,831` (`+2`, `HTMLIFrameElement` 100% green); **`+1,307` cumulative** across P2438–P2469.
+
+### P2470 (2026-12-22)
+- `src/js/impl/index_doc_ext_impl.cp`: reject own `"constructor"` in `deRequireDocBrand` (fixes `Document.prototype.cookie` brand check).
+- `src/js/impl/window_lifecycle_doc_impl.cp`: add `JS_PROP_ENUMERABLE` to `lastModified` and 24 sibling `Document.prototype` accessor attributes.
+- `src/js/impl/element_ext_impl.cp`: defer `scrollend` while `_suppressScrollSnap` is active and flush via `extFlushPendingScrollEnd` on release.
+- Result: `html/dom/idlharness.https.html` `4,773 -> 4,780/5,823` (`+7`); **`+1,314` cumulative** across P2438–P2470.
