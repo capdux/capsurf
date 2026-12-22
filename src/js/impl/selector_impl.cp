@@ -3934,12 +3934,11 @@ fn upgradeIfPresent(ctx: *JSContext, el: JSValue): JSValue {
 fn newNodeListFromArray(ctx: *JSContext, arr: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const ctor = jsGetProp(ctx, g, "NodeList");
-    defer JS_FreeValue(ctx, ctor);
-    if (JS_IsFunction(ctx, ctor)) {
-        // CallConstructor via JS_CallConstructor
+    const make_fn = jsGetProp(ctx, g, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_fn);
+    if (JS_IsFunction(ctx, make_fn)) {
         let argv: [1]JSValue = [arr];
-        const nl = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&argv[0])) };
+        const nl = unsafe { JS_Call(ctx, make_fn, g, 1, @ptrCast(&argv[0])) };
         if (!jsIsException(nl)) {
             JS_FreeValue(ctx, arr);
             return nl;

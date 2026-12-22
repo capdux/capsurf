@@ -2845,11 +2845,11 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const kids = ensureChildren(ctx, this_val);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const nl_ctor = JS_GetPropertyStr(ctx, global, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    const make_nl = JS_GetPropertyStr(ctx, global, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_nl);
+    if (JS_IsFunction(ctx, make_nl)) {
         let args: [1]JSValue = [kids];
-        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        const nl = unsafe { JS_Call(ctx, make_nl, global, 1, @ptrCast(&args[0])) };
         JS_FreeValue(ctx, kids);
         if (nl.tag == JS_TAG_OBJECT) {
             * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);

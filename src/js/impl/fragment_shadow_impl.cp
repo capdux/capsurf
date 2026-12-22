@@ -924,11 +924,11 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
     defer JS_FreeValue(ctx, kids);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const nl_ctor = JS_GetPropertyStr(ctx, global, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    const make_nl = JS_GetPropertyStr(ctx, global, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_nl);
+    if (JS_IsFunction(ctx, make_nl)) {
         let args: [1]JSValue = [kids];
-        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        const nl = unsafe { JS_Call(ctx, make_nl, global, 1, @ptrCast(&args[0])) };
         if (nl.tag == JS_TAG_OBJECT) {
             * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         }
@@ -956,11 +956,11 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
     }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const hc_ctor = JS_GetPropertyStr(ctx, global, "HTMLCollection");
-    defer JS_FreeValue(ctx, hc_ctor);
-    if (JS_IsFunction(ctx, hc_ctor)) {
+    const make_hc = JS_GetPropertyStr(ctx, global, "__capsurf_makeHtmlCollection");
+    defer JS_FreeValue(ctx, make_hc);
+    if (JS_IsFunction(ctx, make_hc)) {
         let args: [1]JSValue = [list];
-        const res = unsafe { JS_CallConstructor(ctx, hc_ctor, 1, @ptrCast(&args[0])) };
+        const res = unsafe { JS_Call(ctx, make_hc, global, 1, @ptrCast(&args[0])) };
         JS_FreeValue(ctx, list);
         return res;
     }
@@ -1613,11 +1613,11 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
         }
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
-        const nl_ctor = JS_GetPropertyStr(ctx, global, "NodeList");
-        defer JS_FreeValue(ctx, nl_ctor);
-        if (JS_IsFunction(ctx, nl_ctor)) {
+        const make_nl = JS_GetPropertyStr(ctx, global, "__capsurf_makeLiveNodeList");
+        defer JS_FreeValue(ctx, make_nl);
+        if (JS_IsFunction(ctx, make_nl)) {
             let args: [1]JSValue = [out];
-            const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+            const nl = unsafe { JS_Call(ctx, make_nl, global, 1, @ptrCast(&args[0])) };
             JS_FreeValue(ctx, out);
             return nl;
         }

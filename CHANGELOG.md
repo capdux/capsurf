@@ -2878,3 +2878,8 @@
 - `src/js/impl/events_core_impl.cp`: add `argc < 2` / `< 1` `TypeError` checks to `addEventListener`, `removeEventListener`, and `dispatchEvent`.
 - `src/js/dom_binding.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/fragment_shadow_impl.cp`: add `argc < 1` / `< 2` `TypeError` checks to `appendChild`, `insertBefore`, `removeChild`, and `replaceChild` across `Document`/`DocumentFragment`/`Element`.
 - Result: **`dom/idlharness.any.html` `581 -> 585/757` (`+4`, `+78` vs DB, `Event`+`CustomEvent`+`EventTarget` ALL 100% green!)**, **`dom/idlharness.window.html` `1,595 -> 1,627/1,960` (`+32`, `+108` vs DB, crossed `1,600`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2585 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: include `<div id="log"></div>` in `wptBuildSyntheticHtmlFromJs` for non-worker-only synthetic pages (matching `wptserve`).
+- `src/js/impl/collections_node_impl.cp` + 7 call sites (`selector`, `html_shim_parser`, `index_doc_ext`, `node_core`, `fragment_shadow`, `html_forms_aux`, `html_forms_core`): make `NodeList` ctor throw `Illegal constructor`, fix `NodeList.length`/`HTMLCollection.length` (`1->0`), add `argc < 1` check to `item()`, and migrate internal callers to `__capsurf_makeLiveNodeList` / `__capsurf_makeHtmlCollection`.
+- Result: **`dom/idlharness.window.html` `1,627 -> 1,688/1,960` (`+61`, `+169` vs DB)**, **`dom/idlharness.any.html` `585 -> 588/757` (`+3`, `+81` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

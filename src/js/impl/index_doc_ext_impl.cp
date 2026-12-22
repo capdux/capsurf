@@ -1757,11 +1757,11 @@ fn deWrapSelectorMethod(ctx: *JSContext, global: JSValue, wrapper_name: [*:0]con
 }
 
 fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
-    const nl_ctor = deGetGlobalOrFallback(ctx, global, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    const make_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_fn);
+    if (JS_IsFunction(ctx, make_fn)) {
         let args: [1]JSValue = [arr];
-        const nl = JS_CallConstructor(ctx, nl_ctor, 1, &args);
+        const nl = JS_Call(ctx, make_fn, global, 1, &args);
         if (!jsIsException(nl)) return nl;
         JS_FreeValue(ctx, nl);
     }
@@ -3659,8 +3659,8 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const nl_ctor = deGetGlobalOrFallback(ctx, global, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
+    const make_nl = deGetGlobalOrFallback(ctx, global, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_nl);
 
     if (deIsJsDocument(ctx, this_val)) {
         let kids = JS_GetPropertyStr(ctx, this_val, "_children");
@@ -3670,9 +3670,9 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
             * = JS_DefinePropertyValueStr(ctx, this_val, "_children", JS_DupValue(ctx, kids), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         }
         defer JS_FreeValue(ctx, kids);
-        if (JS_IsFunction(ctx, nl_ctor)) {
+        if (JS_IsFunction(ctx, make_nl)) {
             let args: [1]JSValue = [kids];
-            const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+            const nl = unsafe { JS_Call(ctx, make_nl, global, 1, @ptrCast(&args[0])) };
             if (nl.tag == JS_TAG_OBJECT) {
                 * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
             }
@@ -3682,12 +3682,12 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
     }
 
     const orig_get = unsafe { func_data[0] };
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    if (JS_IsFunction(ctx, make_nl)) {
         let eval_data: [2]JSValue = [this_val, orig_get];
         const eval_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_de_doc_child_nodes_eval, "evalChildNodes", 0, 0, 2, @ptrCast(&eval_data[0])) };
         defer JS_FreeValue(ctx, eval_fn);
         let args: [1]JSValue = [eval_fn];
-        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        const nl = unsafe { JS_Call(ctx, make_nl, global, 1, @ptrCast(&args[0])) };
         if (nl.tag == JS_TAG_OBJECT) {
             * = JS_DefinePropertyValueStr(ctx, this_val, "_childNodesCache", JS_DupValue(ctx, nl), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         }

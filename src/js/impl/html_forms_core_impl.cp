@@ -3969,12 +3969,22 @@ fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
 
     fcSetProp(ctx, this_val, "_inSelectChildNodes", jsBool(false));
 
-    const nl = fcNewGlobal1(ctx, "NodeList", arr);
-    if (!jsIsException(nl) && fcIsObj(nl)) {
-        JS_FreeValue(ctx, arr);
-        return nl;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let make_nl = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_makeLiveNodeList") };
+    if (!JS_IsFunction(ctx, make_nl)) {
+        JS_FreeValue(ctx, make_nl);
+        make_nl = unsafe { JS_GetPropertyStr(ctx, g, "makeLiveNodeList") };
     }
-    if (jsIsException(nl)) JS_FreeValue(ctx, nl);
+    defer JS_FreeValue(ctx, make_nl);
+    if (JS_IsFunction(ctx, make_nl)) {
+        const nl = fcCall1(ctx, make_nl, g, arr);
+        if (!jsIsException(nl) && fcIsObj(nl)) {
+            JS_FreeValue(ctx, arr);
+            return nl;
+        }
+        if (jsIsException(nl)) JS_FreeValue(ctx, nl);
+    }
     return arr;
 }
 

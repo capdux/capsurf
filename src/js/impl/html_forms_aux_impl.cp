@@ -821,13 +821,13 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const nl_ctor = JS_GetPropertyStr(ctx, g, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
+    const make_nl = JS_GetPropertyStr(ctx, g, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_nl);
     let nl = jsUndefined();
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    if (JS_IsFunction(ctx, make_nl)) {
         const empty_arr = JS_NewArray(ctx);
         let cargs: [1]JSValue = [empty_arr];
-        nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&cargs[0])) };
+        nl = unsafe { JS_Call(ctx, make_nl, g, 1, @ptrCast(&cargs[0])) };
         JS_FreeValue(ctx, empty_arr);
         if (jsIsException(nl)) {
             faClearExc(ctx);

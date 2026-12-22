@@ -1135,13 +1135,14 @@ let HC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(this_val, &cid);
     if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'item': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
     const list = evalCollectionList(ctx, data, cid);
     if (jsIsException(list)) return list;
     defer JS_FreeValue(ctx, list);
 
     let idx: i32 = 0;
-    if (argc >= 1) * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
     const uidx: u32 = @bitCast(idx);
     const len = getListLength(ctx, list);
     if (uidx >= len) return jsNull();
@@ -1665,9 +1666,8 @@ let NL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 };
 
 @c fn qjs_nl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
-    const src = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return createCollectionInstance(ctx, g_node_list_class_id, src, jsUndefined(), null);
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_rnl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1691,13 +1691,14 @@ let NL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let cid: u32 = 0;
     const ptr = getNodeListDataAndId(this_val, &cid);
     if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'item': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
     const list = evalCollectionList(ctx, data, cid);
     if (jsIsException(list)) return list;
     defer JS_FreeValue(ctx, list);
 
     let idx: i32 = 0;
-    if (argc >= 1) * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
     if (idx < 0) return jsNull();
     const uidx: u32 = @as(u32, @intCast(idx));
     const len = getListLength(ctx, list);
@@ -2293,7 +2294,7 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineToStringTag(ctx, hc_proto, "HTMLCollection");
 
     JS_SetClassProto(ctx, g_html_collection_class_id, JS_DupValue(ctx, hc_proto));
-    const hc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_hc_ctor, "HTMLCollection", 1, JS_CFUNC_constructor, 0) };
+    const hc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_hc_ctor, "HTMLCollection", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, hc_ctor, hc_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLCollection", hc_ctor, JS_PROP_C_W_E); }
 
@@ -2380,7 +2381,7 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineToStringTag(ctx, nl_proto, "NodeList");
 
     JS_SetClassProto(ctx, g_node_list_class_id, JS_DupValue(ctx, nl_proto));
-    const nl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nl_ctor, "NodeList", 1, JS_CFUNC_constructor, 0) };
+    const nl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_nl_ctor, "NodeList", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, nl_ctor, nl_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "NodeList", nl_ctor, JS_PROP_C_W_E); }
 

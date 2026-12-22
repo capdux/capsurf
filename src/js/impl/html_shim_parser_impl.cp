@@ -257,11 +257,11 @@ fn newJsMap(ctx: *JSContext): JSValue {
 }
 
 fn newJsNodeList(ctx: *JSContext, arr: JSValue): JSValue {
-    const nl_ctor = getGlobalProp(ctx, "NodeList");
-    defer JS_FreeValue(ctx, nl_ctor);
-    if (JS_IsFunction(ctx, nl_ctor)) {
+    const make_fn = getGlobalProp(ctx, "__capsurf_makeLiveNodeList");
+    defer JS_FreeValue(ctx, make_fn);
+    if (JS_IsFunction(ctx, make_fn)) {
         let args: [1]JSValue = [arr];
-        const nl = JS_CallConstructor(ctx, nl_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        const nl = JS_Call(ctx, make_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
         if (!jsIsException(nl)) return nl;
         JS_FreeValue(ctx, nl);
     }

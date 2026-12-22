@@ -11500,6 +11500,9 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
         }
     }
     out.appendSlice("</head><body>\n")?;
+    if (!is_worker_only) {
+        out.appendSlice("<div id=\"log\"></div>\n")?;
+    }
     if (meta_scripts.items.len > 0) {
         out.appendSlice(meta_scripts.items)?;
     }

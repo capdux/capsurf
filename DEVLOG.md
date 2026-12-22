@@ -1746,3 +1746,7 @@
 ### P2584 (2026-12-23)
 - Added WebIDL `argc` `TypeError` checks for `EventTarget.{addEventListener,removeEventListener,dispatchEvent}` and `Node`/`Document`/`DocumentFragment` child-mutation methods across 5 files.
 - **`dom/idlharness.any.html` `581 -> 585/757` (`+78` vs DB, `Event`+`CustomEvent`+`EventTarget` 100% green!)**, **`dom/idlharness.window.html` `1,595 -> 1,627/1,960` (`+32`, `+108` vs DB, crossed `1,600`!)**, zero regression on `html/dom/idlharness.*`.
+
+### P2585 (2026-12-23)
+- Added standard `<div id="log"></div>` to synthetic `.window.html` pages (`wpt_native_runner.cp`) and normalized `NodeList`/`HTMLCollection` ctors, `.length`, and `item()` across 8 `src/js/impl/*` files.
+- **`dom/idlharness.window.html` `1,627 -> 1,688/1,960` (`+61`, `+169` vs DB)**, **`dom/idlharness.any.html` `585 -> 588/757` (`+3`, `+81` vs DB)**, zero regression on `html/dom/idlharness.*`.
