@@ -688,6 +688,14 @@ fn getCustomEventState(ctx: *JSContext, val: JSValue): (*CustomEventState)? {
     if (s := getEventState(ctx, this_val)) {
         return jsBool(s.is_trusted);
     }
+    return webidlThrowTypeError(ctx, "Illegal invocation");
+}
+
+@c fn qjs_event_get_is_trusted_internal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (s := getEventState(ctx, this_val)) {
+        return jsBool(s.is_trusted);
+    }
     return jsFalse();
 }
 
@@ -5025,7 +5033,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineNonEnumGetterSetter(ctx, event_proto, "_immediateStopped", qjs_event_get_imm_stopped, qjs_event_set_imm_stopped);
     defineNonEnumGetterSetter(ctx, event_proto, "_canceled", qjs_event_get_canceled, qjs_event_set_canceled);
     defineNonEnumGetterSetter(ctx, event_proto, "_isDispatching", qjs_event_get_is_dispatching, qjs_event_set_is_dispatching);
-    defineNonEnumGetterSetter(ctx, event_proto, "_isTrusted", qjs_event_get_is_trusted, qjs_event_set_is_trusted);
+    defineNonEnumGetterSetter(ctx, event_proto, "_isTrusted", qjs_event_get_is_trusted_internal, qjs_event_set_is_trusted);
     defineNonEnumGetterSetter(ctx, event_proto, "_type", qjs_event_get_type, null);
     defineNonEnumGetterSetter(ctx, event_proto, "_path", qjs_event_get_path, qjs_event_set_path);
     defineNonEnumGetterSetter(ctx, event_proto, "_dispatched", qjs_event_get_dispatched, qjs_event_set_dispatched);
@@ -5034,7 +5042,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, event_proto, "stopImmediatePropagation", qjs_event_stop_immediate_propagation, 0);
     webidlDefineMethod(ctx, event_proto, "preventDefault", qjs_event_prevent_default, 0);
     webidlDefineMethod(ctx, event_proto, "composedPath", qjs_event_composed_path, 0);
-    webidlDefineMethod(ctx, event_proto, "initEvent", qjs_event_init_event, 3);
+    webidlDefineMethod(ctx, event_proto, "initEvent", qjs_event_init_event, 1);
     JS_SetClassProto(ctx, g_event_class_id, JS_DupValue(ctx, event_proto));
 
     const event_ctor = unsafe { JS_NewCFunction2(ctx, qjs_event_ctor, "Event", 1, JS_CFUNC_generic, 0) };
@@ -5054,7 +5062,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     * = JS_SetPrototype(ctx, ce_proto, event_proto);
     webidlDefineToStringTag(ctx, ce_proto, "CustomEvent");
     webidlDefineGetterSetter(ctx, ce_proto, "detail", qjs_customevent_get_detail, null);
-    webidlDefineMethod(ctx, ce_proto, "initCustomEvent", qjs_customevent_init, 4);
+    webidlDefineMethod(ctx, ce_proto, "initCustomEvent", qjs_customevent_init, 1);
     JS_SetClassProto(ctx, g_customevent_class_id, JS_DupValue(ctx, ce_proto));
 
     const ce_ctor = unsafe { JS_NewCFunction2(ctx, qjs_customevent_ctor, "CustomEvent", 1, JS_CFUNC_generic, 0) };

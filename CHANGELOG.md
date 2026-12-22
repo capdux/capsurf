@@ -2852,3 +2852,9 @@
 - `src/js/impl/node_dom_core_impl.cp`: throw `TypeError("Illegal constructor")` when calling/constructing `Node` directly.
 - `src/js/impl/web_apis_misc_impl.cp`: add receiver/nodeType brand check to `qjs_node_name_node`.
 - Result: **`dom/idlharness.any.html` `542 -> 549/757` (`+7`)**, **`dom/idlharness.window.html` `1,547 -> 1,554/1,960` (`+7`)**; zero regression on `html/dom/idlharness.{https,any}.html` (`5,823/5,823`, `2,776/2,831`)!
+
+### P2577 (2026-12-23)
+- `src/js/impl/events_core_impl.cp`: add `Illegal invocation` brand check to `Event.prototype.isTrusted` (plus `_isTrusted` internal getter), fix `initEvent.length` (`3->1`) and `initCustomEvent.length` (`4->1`).
+- `src/js/impl/web_apis_misc_impl.cp`: remove setter from `wmInstallNodeNameGetter` (`nodeName` readonly across `Node`/`Element`/`Text`/`Comment`/`DocumentFragment`).
+- `src/js/impl/node_core_impl.cp`: add receiver/nodeType brand check to `qjs_node_get_base_uri`.
+- Result: **`dom/idlharness.any.html` `549 -> 553/757` (`+4`, `+46` vs DB, `Event` 100% green!)**, **`dom/idlharness.window.html` `1,554 -> 1,559/1,960` (`+5`, `+40` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

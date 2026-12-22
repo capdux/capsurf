@@ -3362,7 +3362,7 @@ fn wmInstallNodeNameGetter(ctx: *JSContext, global_obj: JSValue, ctor_name: [*:0
     const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
     defer JS_FreeValue(ctx, proto);
     if (proto.tag != JS_TAG_OBJECT) return;
-    webidlDefineGetterSetter(ctx, proto, "nodeName", getter_fn, qjs_ks_noop);
+    webidlDefineGetterSetter(ctx, proto, "nodeName", getter_fn, null);
 }
 
 @c fn qjs_install_window_misc_tail(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

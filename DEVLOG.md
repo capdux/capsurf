@@ -1726,3 +1726,7 @@
 ### P2575 (2026-12-23)
 - Added `Event.prototype` method brand checks (`events_core_impl.cp`), `Node` illegal-constructor throw (`node_dom_core_impl.cp`), and `Node.prototype.nodeName` receiver brand check (`web_apis_misc_impl.cp`).
 - **`dom/idlharness.any.html` `542 -> 549/757` (`+7`)**, **`dom/idlharness.window.html` `1,547 -> 1,554/1,960` (`+7`)**, zero regression on `html/dom/idlharness.*`.
+
+### P2577 (2026-12-23)
+- Completed `Event` interface in `dom/idlharness.any.html` (`isTrusted` brand check, `initEvent.length=1`, `initCustomEvent.length=1`), removed readonly `nodeName` setter in `web_apis_misc_impl.cp`, and brand-checked `baseURI` in `node_core_impl.cp`.
+- **`dom/idlharness.any.html` `549 -> 553/757` (`+46` vs DB)**, **`dom/idlharness.window.html` `1,554 -> 1,559/1,960` (`+40` vs DB)**, zero regression on `html/dom/idlharness.*`.

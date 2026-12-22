@@ -5078,7 +5078,19 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
 
 @c fn qjs_node_get_base_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const nt = getNodeType(ctx, this_val);
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        return jsException();
+    }
+    let nt: i32 = 0;
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v) || JS_ToInt32(ctx, &nt, nt_v) < 0 || nt < 1 || nt > 12) {
+        JS_FreeValue(ctx, nt_v);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    JS_FreeValue(ctx, nt_v);
     let doc = jsNull();
     if (nt == 9) {
         doc = JS_DupValue(ctx, this_val);
