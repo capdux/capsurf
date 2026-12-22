@@ -1668,3 +1668,6 @@
 
 ### P2545 (2026-12-22)
 - Cleared `BeforeUnloadEvent`, `NotRestoredReasonDetails`, and `NotRestoredReasons` (`+44`: `5,598/5,823` & `2,674/2,831`, **94 consecutive positive batches, `+2,713` cumulative, `95.6%`**).
+
+### P2546 (2026-12-22)
+- Cleared **`DOMParser`** and **`Sanitizer`** (`+58`: `5,638/5,823` & `2,692/2,831`, **95 consecutive positive batches, `+2,771` cumulative, `96.3%`** — only 185 / 139 fails remaining!).

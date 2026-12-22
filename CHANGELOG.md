@@ -2769,3 +2769,7 @@
 - `src/js/impl/web_apis_misc_impl.cp`: register `NotRestoredReasonDetails` and `NotRestoredReasons`.
 - `src/layout/taffy_driver.cp`: add symmetric `.Column` `h_avail.isMinContent()` branch in `td_measureContentSize` and `is_ifc_wrap_vert_block` min/max clamping.
 - Result: **`html/dom/idlharness.https.html` `5,598/5,823` (`+22`)**, **`html/dom/idlharness.any.html` `2,674/2,831` (`+22`)**; **94 consecutive positive batches (`+2,713` cumulative, `8,272/8,654 = 95.6%`)!**
+
+### P2546 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: make `DOMParser.prototype` non-writable/non-enumerable/non-configurable (main + iframe) and register full `Sanitizer` WebIDL interface.
+- Result: **`html/dom/idlharness.https.html` `5,638/5,823` (`+40`, crossed `5,600`!)**, **`html/dom/idlharness.any.html` `2,692/2,831` (`+18`)**; **95 consecutive positive batches (`+2,771` cumulative, `8,330/8,654 = 96.3%`)!**

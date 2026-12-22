@@ -12283,8 +12283,10 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      return inst;
         \\    };
         \\    WrappedDOMParser.__capsurfWrapped = true;
-        \\    WrappedDOMParser.prototype = OrigDOMParser.prototype;
         \\    try {
+        \\      Object.defineProperty(WrappedDOMParser, "prototype", {
+        \\        value: OrigDOMParser.prototype, writable: false, enumerable: false, configurable: false
+        \\      });
         \\      Object.defineProperty(OrigDOMParser.prototype, "constructor", {
         \\        value: WrappedDOMParser, writable: true, enumerable: false, configurable: true
         \\      });
@@ -12384,6 +12386,98 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      });
         \\      Object.defineProperty(g, "FetchLaterResult", {
         \\        value: FetchLaterResult, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\  if (typeof g.Sanitizer === "undefined") {
+        \\    var Sanitizer = function Sanitizer() {
+        \\      if (!new.target) {
+        \\        throw new g.TypeError("Failed to construct 'Sanitizer': Please use the 'new' operator.");
+        \\      }
+        \\      if (arguments.length > 0 && arguments[0] !== undefined) {
+        \\        var cfg = arguments[0];
+        \\        if (typeof cfg === "string") {
+        \\          if (cfg !== "default") {
+        \\            throw new g.TypeError("Failed to construct 'Sanitizer': The provided value '" + cfg + "' is not a valid enum value of type SanitizerPresets.");
+        \\          }
+        \\        } else if (cfg !== null && typeof cfg !== "object") {
+        \\          throw new g.TypeError("Failed to construct 'Sanitizer': The provided value is not of type '(SanitizerConfig or SanitizerPresets)'.");
+        \\        }
+        \\      }
+        \\    };
+        \\    try {
+        \\      var sanProto = Sanitizer.prototype;
+        \\      var sanCheckThis = function (self) {
+        \\        if (!(self instanceof Sanitizer)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\      };
+        \\      var defineSanMethod = function (name, fn) {
+        \\        Object.defineProperty(sanProto, name, {
+        \\          value: fn, writable: true, enumerable: true, configurable: true
+        \\        });
+        \\      };
+        \\      defineSanMethod("get", function get() {
+        \\        sanCheckThis(this);
+        \\        return {};
+        \\      });
+        \\      defineSanMethod("allowElement", function allowElement(element) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'allowElement' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("removeElement", function removeElement(element) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'removeElement' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("replaceElementWithChildren", function replaceElementWithChildren(element) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'replaceElementWithChildren' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("allowProcessingInstruction", function allowProcessingInstruction(pi) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'allowProcessingInstruction' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("removeProcessingInstruction", function removeProcessingInstruction(pi) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'removeProcessingInstruction' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("allowAttribute", function allowAttribute(attribute) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'allowAttribute' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("removeAttribute", function removeAttribute(attribute) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'removeAttribute' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("setComments", function setComments(allow) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'setComments' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("setDataAttributes", function setDataAttributes(allow) {
+        \\        sanCheckThis(this);
+        \\        if (arguments.length < 1) throw new g.TypeError("Failed to execute 'setDataAttributes' on 'Sanitizer': 1 argument required, but only 0 present.");
+        \\        return false;
+        \\      });
+        \\      defineSanMethod("removeUnsafe", function removeUnsafe() {
+        \\        sanCheckThis(this);
+        \\        return false;
+        \\      });
+        \\      Object.defineProperty(sanProto, Symbol.toStringTag, {
+        \\        value: "Sanitizer", writable: false, enumerable: false, configurable: true
+        \\      });
+        \\      Object.defineProperty(Sanitizer, "prototype", {
+        \\        value: sanProto, writable: false, enumerable: false, configurable: false
+        \\      });
+        \\      Object.defineProperty(g, "Sanitizer", {
+        \\        value: Sanitizer, writable: true, enumerable: false, configurable: true
         \\      });
         \\    } catch (e) {}
         \\  }
@@ -12623,8 +12717,10 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        return inst;
         \\      };
         \\      FixedFrameDP.__capsurfNewTargetFixed = true;
-        \\      FixedFrameDP.prototype = OrigFrameDP.prototype;
         \\      try {
+        \\        Object.defineProperty(FixedFrameDP, "prototype", {
+        \\          value: OrigFrameDP.prototype, writable: false, enumerable: false, configurable: false
+        \\        });
         \\        Object.setPrototypeOf(FixedFrameDP, Object.getPrototypeOf(OrigFrameDP));
         \\        win.DOMParser = FixedFrameDP;
         \\      } catch (e) {}
