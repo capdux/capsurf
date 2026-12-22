@@ -2713,3 +2713,10 @@
 - `src/js/impl/web_apis_misc_impl.cp`: register `Origin` interface (`opaque`, `from`, `isSameOrigin`, `isSameSite`, `Symbol.toStringTag`).
 - `src/js/impl/window_css_used_geom_impl.cp`: require HTML namespace and exact lowercase `body` localName in `ugResolveQuirksPctCbHeight`.
 - Result: **`html/dom/idlharness.https.html` `5,454/5,823` (`+10`)**, **`html/dom/idlharness.any.html` `2,534/2,831` (`+19`)**; **84 consecutive positive batches (`+2,429` cumulative).**
+
+### P2536 (2026-12-22)
+- `src/js/impl/history_location_impl.cp`: name `Location` getters/setters `"get <name>"`/`"set <name>"` and expose `Location.prototype.toString`.
+- `src/js/impl/window_hit_pointer_impl.cp`: make `Window.{onmouseenter, onmouseleave}` `[LenientThis]`.
+- `src/js/impl/index_doc_ext_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: add zero-alloc named-element window property sync on `Document.replaceChild`.
+- `src/js/impl/window_css_used_geom_impl.cp`: remove temporary `WPT_DEBUG_PCT` trace.
+- Result: `html/dom/idlharness.https.html` `5,458/5,823` (`+4`), `html/dom/idlharness.any.html` `2,536/2,831` (`+2`); **85 consecutive positive batches (`+2,435` cumulative).**

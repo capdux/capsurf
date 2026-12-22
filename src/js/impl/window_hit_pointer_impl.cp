@@ -1259,6 +1259,18 @@ fn whpIsReflectingAttr(prop: []const u8): bool {
     return false;
 }
 
+fn whpIsLenientEventHandler(ctx: *JSContext, prop_val: JSValue): bool {
+    let plen: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &plen, prop_val, 0) };
+    if (cstr == null) {
+        whpClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, cstr);
+    const s = unsafe { cstr.?[0..plen] };
+    return std.mem.eql(u8, s, "onmouseenter") || std.mem.eql(u8, s, "onmouseleave");
+}
+
 // func_data[0] = handlers_map, func_data[1] = prop_str
 @c fn whpEventHandlerGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
@@ -1267,6 +1279,7 @@ fn whpIsReflectingAttr(prop: []const u8): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (!whpCheckGlobalThis(ctx, global, this_val)) {
+        if (whpIsLenientEventHandler(ctx, unsafe { func_data[1] })) return jsUndefined();
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
 
@@ -1342,6 +1355,7 @@ fn whpIsReflectingAttr(prop: []const u8): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (!whpCheckGlobalThis(ctx, global, this_val)) {
+        if (whpIsLenientEventHandler(ctx, unsafe { func_data[1] })) return jsUndefined();
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
 

@@ -1635,3 +1635,7 @@
 
 ### P2535 (2026-12-22)
 - Cleared `Origin` (`+29` in 1 batch: `5,454/5,823` & `2,534/2,831`, **84 consecutive positive batches, `+2,429` cumulative**); `.https` reached `Location`, `.any` reached `Window`!
+
+### P2536 (2026-12-22)
+- Reached **85 consecutive positive `idlharness` batches (`+2,435` cumulative)** (`5,458/5,823` & `2,536/2,831`).
+- Identified `quirks/percentage-height-calculation.html` line 142 accesses `q.test` (not `q.document.getElementById('test')`); following up on the exact iframe `contentWindow` getter backing `q.test`.

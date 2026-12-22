@@ -3395,6 +3395,108 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     return res;
 }
 
+fn deIsNamedWinTag(tag: []const u8): bool {
+    return deAsciiEqlIgnoreCase(tag, "embed") ||
+        deAsciiEqlIgnoreCase(tag, "form") ||
+        deAsciiEqlIgnoreCase(tag, "iframe") ||
+        deAsciiEqlIgnoreCase(tag, "img") ||
+        deAsciiEqlIgnoreCase(tag, "object");
+}
+
+fn deGetElAttrStrVal(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    defer JS_FreeValue(ctx, ga);
+    if (JS_IsFunction(ctx, ga)) {
+        const key = jsNewString(ctx, attr_name);
+        let args: [1]JSValue = [key];
+        const res = deClearException(ctx, JS_Call(ctx, ga, el, 1, &args));
+        JS_FreeValue(ctx, key);
+        if (deIsStr(res)) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+fn deApplyWinNamedProp(ctx: *JSContext, win: JSValue, el: JSValue, key_val: JSValue, is_remove: bool) {
+    if (!deIsStr(key_val)) return;
+    let klen: usize = 0;
+    const kptr = JS_ToCStringLen2(ctx, &klen, key_val, 0);
+    if (kptr == null) return;
+    JS_FreeCString(ctx, kptr);
+    if (klen == 0) return;
+    const atom = JS_ValueToAtom(ctx, key_val);
+    defer JS_FreeAtom(ctx, atom);
+    if (is_remove) {
+        let desc: JSPropertyDescriptor = undefined;
+        if (JS_GetOwnProperty(ctx, &desc, win, atom) > 0) {
+            const is_getter = (desc.flags & @as(i32, 1 << 4)) != 0;
+            const is_cfg = (desc.flags & JS_PROP_CONFIGURABLE) != 0;
+            if (!is_getter && is_cfg && deSameObj(desc.value, el)) {
+                * = JS_DeleteProperty(ctx, win, atom, 0);
+            }
+            JS_FreeValue(ctx, desc.value);
+            JS_FreeValue(ctx, desc.getter);
+            JS_FreeValue(ctx, desc.setter);
+        }
+    } else {
+        if (JS_HasProperty(ctx, win, atom) == 0) {
+            * = JS_DefinePropertyValue(ctx, win, atom, JS_DupValue(ctx, el), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
+        }
+    }
+}
+
+fn deSyncWinNamedPropsSubtree(ctx: *JSContext, win: JSValue, node: JSValue, is_remove: bool, depth: i32) {
+    if (depth > 64 || !deIsObj(node)) return;
+    if (deGetNodeType(ctx, node) == 1) {
+        const id_val = deGetElAttrStrVal(ctx, node, "id");
+        deApplyWinNamedProp(ctx, win, node, id_val, is_remove);
+        JS_FreeValue(ctx, id_val);
+
+        let tv = JS_GetPropertyStr(ctx, node, "localName");
+        if (!deIsStr(tv)) {
+            JS_FreeValue(ctx, tv);
+            tv = JS_GetPropertyStr(ctx, node, "tagName");
+        }
+        if (deIsStr(tv)) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+            if (tptr != null) {
+                const tslice = unsafe { tptr.?[0..tlen] };
+                if (deIsNamedWinTag(tslice)) {
+                    const name_val = deGetElAttrStrVal(ctx, node, "name");
+                    deApplyWinNamedProp(ctx, win, node, name_val, is_remove);
+                    JS_FreeValue(ctx, name_val);
+                }
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tv);
+    }
+    let kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (!deIsObj(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = JS_GetPropertyStr(ctx, node, "_children");
+    }
+    if (deIsObj(kids)) {
+        const klen = deGetArrayLen(ctx, kids);
+        let i: i32 = 0;
+        while (i < klen) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+            deSyncWinNamedPropsSubtree(ctx, win, ch, is_remove, depth + 1);
+            JS_FreeValue(ctx, ch);
+        }
+    }
+    JS_FreeValue(ctx, kids);
+}
+
+fn deSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSValue, new_child: JSValue) {
+    const win = JS_GetPropertyStr(ctx, doc, "defaultView");
+    defer JS_FreeValue(ctx, win);
+    if (!deIsObj(win)) return;
+    deSyncWinNamedPropsSubtree(ctx, win, old_child, true, 0);
+    deSyncWinNamedPropsSubtree(ctx, win, new_child, false, 0);
+}
+
 @c fn qjs_de_doc_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3439,6 +3541,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
                 deSetParentNode(ctx, global, old_child, jsNull());
                 JS_FreeValue(ctx, global);
             }
+            deSyncWinNamedPropsForReplace(ctx, this_val, old_child, new_child);
             if (jsIsUndefined(res)) {
                 return JS_DupValue(ctx, old_child);
             }

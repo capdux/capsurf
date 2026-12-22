@@ -9,6 +9,7 @@ import {
     JSRuntime,
     JSContext,
     JSValue,
+    JSPropertyDescriptor,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
     JS_TAG_INT,
@@ -45,6 +46,8 @@ import {
     JS_FreeAtom,
     JS_ValueToAtom,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     jsInt,
     jsBool,
@@ -64,6 +67,13 @@ import {
     webidlDefineMethod,
     webidlDefineGetterSetter,
 } from "../webidl_runtime.cp";
+
+@c {
+    "quickjs.h",
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+}
 
 const NODE_ELEMENT: i32 = 1;
 const NODE_TEXT: i32 = 3;
@@ -4742,6 +4752,113 @@ fn isValidXmlName(s: []const u8): bool {
     return JS_DupValue(ctx, child);
 }
 
+fn psIsNamedWinTag(tag: []const u8): bool {
+    return eqlIgnoreCase(tag, "embed") ||
+        eqlIgnoreCase(tag, "form") ||
+        eqlIgnoreCase(tag, "iframe") ||
+        eqlIgnoreCase(tag, "img") ||
+        eqlIgnoreCase(tag, "object");
+}
+
+fn psGetElAttrStrVal(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    defer JS_FreeValue(ctx, ga);
+    if (JS_IsFunction(ctx, ga)) {
+        const key = jsNewString(ctx, attr_name);
+        let args: [1]JSValue = [key];
+        const res = JS_Call(ctx, ga, el, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, key);
+        if (jsIsException(res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return jsUndefined();
+        }
+        if (res.tag == JS_TAG_STRING) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+fn psApplyWinNamedProp(ctx: *JSContext, win: JSValue, el: JSValue, key_val: JSValue, is_remove: bool) {
+    if (key_val.tag != JS_TAG_STRING) return;
+    let klen: usize = 0;
+    const kptr = JS_ToCStringLen2(ctx, &klen, key_val, 0);
+    if (kptr == null) return;
+    JS_FreeCString(ctx, kptr);
+    if (klen == 0) return;
+    const atom = JS_ValueToAtom(ctx, key_val);
+    defer JS_FreeAtom(ctx, atom);
+    if (is_remove) {
+        let desc: JSPropertyDescriptor = undefined;
+        if (JS_GetOwnProperty(ctx, &desc, win, atom) > 0) {
+            const is_getter = (desc.flags & @as(i32, 1 << 4)) != 0;
+            const is_cfg = (desc.flags & JS_PROP_CONFIGURABLE) != 0;
+            if (!is_getter && is_cfg && desc.value.tag == el.tag && desc.value.u.uint64 == el.u.uint64) {
+                * = JS_DeleteProperty(ctx, win, atom, 0);
+            }
+            JS_FreeValue(ctx, desc.value);
+            JS_FreeValue(ctx, desc.getter);
+            JS_FreeValue(ctx, desc.setter);
+        }
+    } else {
+        if (JS_HasProperty(ctx, win, atom) == 0) {
+            * = JS_DefinePropertyValue(ctx, win, atom, JS_DupValue(ctx, el), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
+        }
+    }
+}
+
+fn psSyncWinNamedPropsSubtree(ctx: *JSContext, win: JSValue, node: JSValue, is_remove: bool, depth: i32) {
+    if (depth > 64 || !jsIsObject(node)) return;
+    if (getNodeTypeInt(ctx, node) == NODE_ELEMENT) {
+        const id_val = psGetElAttrStrVal(ctx, node, "id");
+        psApplyWinNamedProp(ctx, win, node, id_val, is_remove);
+        JS_FreeValue(ctx, id_val);
+
+        let tv = JS_GetPropertyStr(ctx, node, "localName");
+        if (tv.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, tv);
+            tv = JS_GetPropertyStr(ctx, node, "tagName");
+        }
+        if (tv.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+            if (tptr != null) {
+                const tslice = unsafe { tptr.?[0..tlen] };
+                if (psIsNamedWinTag(tslice)) {
+                    const name_val = psGetElAttrStrVal(ctx, node, "name");
+                    psApplyWinNamedProp(ctx, win, node, name_val, is_remove);
+                    JS_FreeValue(ctx, name_val);
+                }
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tv);
+    }
+    let kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (!jsIsObject(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = JS_GetPropertyStr(ctx, node, "_children");
+    }
+    if (jsIsObject(kids)) {
+        const klen = jsArrayLen(ctx, kids);
+        let i: u32 = 0;
+        while (i < klen) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, kids, i);
+            psSyncWinNamedPropsSubtree(ctx, win, ch, is_remove, depth + 1);
+            JS_FreeValue(ctx, ch);
+        }
+    }
+    JS_FreeValue(ctx, kids);
+}
+
+fn psSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSValue, new_child: JSValue) {
+    const win = JS_GetPropertyStr(ctx, doc, "defaultView");
+    defer JS_FreeValue(ctx, win);
+    if (!jsIsObject(win)) return;
+    psSyncWinNamedPropsSubtree(ctx, win, old_child, true, 0);
+    psSyncWinNamedPropsSubtree(ctx, win, new_child, false, 0);
+}
+
 @c fn qjs_parsed_document_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const old_child = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
@@ -4753,7 +4870,11 @@ fn isValidXmlName(s: []const u8): bool {
     const ins = callMethod2(ctx, this_val, "insertBefore", new_child, old_child);
     if (jsIsException(ins)) return ins;
     JS_FreeValue(ctx, ins);
-    return callMethod1(ctx, this_val, "removeChild", old_child);
+    const rm = callMethod1(ctx, this_val, "removeChild", old_child);
+    if (!jsIsException(rm)) {
+        psSyncWinNamedPropsForReplace(ctx, this_val, old_child, new_child);
+    }
+    return rm;
 }
 
 @c fn qjs_parsed_document_create_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

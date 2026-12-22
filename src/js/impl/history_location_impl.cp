@@ -1731,10 +1731,26 @@ fn hlDefineUnforgeableGetSet(
 ) {
     const atom = JS_NewAtom(ctx, name);
     defer JS_FreeAtom(ctx, atom);
-    const g_fn = JS_NewCFunction2(ctx, getter, name, 0, JS_CFUNC_generic, 0);
+    const name_slice = std.mem.span(name);
+    let gname: [64]u8 = [0; 64];
+    gname[0] = 'g';
+    gname[1] = 'e';
+    gname[2] = 't';
+    gname[3] = ' ';
+    const nlen = @min(name_slice.len, gname.len - 5);
+    @memcpy(gname[4 .. 4 + nlen], name_slice[0..nlen]);
+    gname[4 + nlen] = 0;
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, @ptrCast(&gname[0]), 0, JS_CFUNC_generic, 0) };
     let s_fn = jsUndefined();
     if (s := setter) {
-        s_fn = JS_NewCFunction2(ctx, s, name, 1, JS_CFUNC_generic, 0);
+        let sname: [64]u8 = [0; 64];
+        sname[0] = 's';
+        sname[1] = 'e';
+        sname[2] = 't';
+        sname[3] = ' ';
+        @memcpy(sname[4 .. 4 + nlen], name_slice[0..nlen]);
+        sname[4 + nlen] = 0;
+        s_fn = unsafe { JS_NewCFunction2(ctx, s, @ptrCast(&sname[0]), 1, JS_CFUNC_generic, 0) };
     }
     * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_ENUMERABLE);
 }
@@ -1812,6 +1828,7 @@ pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlRegisterDescriptor(g_location_class_id, 0, "Location");
 
     const loc_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, loc_proto, "toString", qjs_location_to_string, 0);
     webidlDefineToStringTag(ctx, loc_proto, "Location");
     JS_SetClassProto(ctx, g_location_class_id, JS_DupValue(ctx, loc_proto));
     const loc_ctor = JS_NewCFunction2(ctx, qjs_location_ctor, "Location", 0, JS_CFUNC_constructor, 0);

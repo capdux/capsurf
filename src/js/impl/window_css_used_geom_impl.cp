@@ -2784,12 +2784,6 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
     const doc_el = if (ugIsValidObj(doc)) ugGetPropStr(uctx.ctx, doc, "documentElement") else jsNull();
     defer JS_FreeValue(uctx.ctx, doc_el);
 
-    const dbg_pct = std.c.getenv("WPT_DEBUG_PCT") != null;
-    if (dbg_pct) {
-        const start_tag = ugGetElTagLower(uctx, start_el);
-        std.debug.print("[WPT_PCT] start tag={s} depth={d} vh={d:.2}\n", .{ start_tag, depth, vh });
-    }
-
     let subtract: f64 = 0.0;
     let cur = ugGetParentElOrNode(uctx.ctx, start_el);
     let steps: i32 = 0;
@@ -2811,10 +2805,6 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
 
         if (!ugIsAutoOrDefaultHeight(c_h)) {
             const cur_used = ugComputeElementUsedHeightPx(uctx, cur, depth + 1, true);
-            if (dbg_pct) {
-                const cur_tag = ugGetElTagLower(uctx, cur);
-                std.debug.print("[WPT_PCT] hit_h step={d} tag={s} h={s} used={d:.2} acc={d:.2}\n", .{ steps, cur_tag, c_h, cur_used, subtract });
-            }
             JS_FreeValue(uctx.ctx, c_map);
             JS_FreeValue(uctx.ctx, cur);
             return @max(0.0, cur_used - subtract);
@@ -2843,12 +2833,6 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
             const par_is_doc_el = ugIsValidObj(doc_el) && ugIsValidObj(cur_par) && ugSameJsValue(cur_par, doc_el);
             JS_FreeValue(uctx.ctx, cur_par);
             if (!par_is_doc_el || !is_html_ns || !is_exact_body) {
-                if (dbg_pct) {
-                    const p_obj = ugGetParentElOrNode(uctx.ctx, cur);
-                    const p_tag = if (ugIsValidObj(p_obj)) ugGetElTagLower(uctx, p_obj) else "";
-                    JS_FreeValue(uctx.ctx, p_obj);
-                    std.debug.print("[WPT_PCT] early_body step={d} tag={s} ns={s} local={s} parent={s} same_par_doc={any} is_html_ns={any} is_exact={any} loss=0 acc={d:.2} vh={d:.2}\n", .{ steps, cur_tag, cur_ns, cur_ln, p_tag, par_is_doc_el, is_html_ns, is_exact_body, subtract, vh });
-                }
                 JS_FreeValue(uctx.ctx, c_map);
                 JS_FreeValue(uctx.ctx, cur);
                 return @max(0.0, vh);
@@ -2858,15 +2842,6 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
         if (is_doc_el || !std.mem.eql(u8, c_disp, "inline")) {
             step_loss = ugGetElVertBoxLossPx(uctx, c_map, c_fs, vw);
             subtract += step_loss;
-        }
-        if (dbg_pct) {
-            const ns = ugGetStrProp(uctx, cur, "namespaceURI");
-            const ln = ugGetStrProp(uctx, cur, "localName");
-            const p_obj = ugGetParentElOrNode(uctx.ctx, cur);
-            const p_tag = if (ugIsValidObj(p_obj)) ugGetElTagLower(uctx, p_obj) else "";
-            const same_par_doc = ugIsValidObj(doc_el) && ugIsValidObj(p_obj) && ugSameJsValue(p_obj, doc_el);
-            JS_FreeValue(uctx.ctx, p_obj);
-            std.debug.print("[WPT_PCT] step={d} tag={s} ns={s} local={s} parent={s} same_par_doc={any} loss={d:.2} acc={d:.2} vh={d:.2}\n", .{ steps, cur_tag, ns, ln, p_tag, same_par_doc, step_loss, subtract, vh });
         }
         JS_FreeValue(uctx.ctx, c_map);
         const nxt = ugGetParentElOrNode(uctx.ctx, cur);
