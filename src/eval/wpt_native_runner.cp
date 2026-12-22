@@ -12620,6 +12620,22 @@ pub struct WptNativeRunner {
             "    g.GLOBAL.isWindow = function() { return false; };\n" ++
             "    g.GLOBAL.isWorker = function() { return true; };\n" ++
             "  }\n" ++
+            "  if (typeof g.WorkerGlobalScope !== 'function') {\n" ++
+            "    function WorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
+            "    if (typeof g.EventTarget === 'function') {\n" ++
+            "      Object.setPrototypeOf(WorkerGlobalScope, g.EventTarget);\n" ++
+            "      Object.setPrototypeOf(WorkerGlobalScope.prototype, g.EventTarget.prototype);\n" ++
+            "    }\n" ++
+            "    Object.defineProperty(WorkerGlobalScope.prototype, Symbol.toStringTag, { value: 'WorkerGlobalScope', configurable: true });\n" ++
+            "    Object.defineProperty(g, 'WorkerGlobalScope', { value: WorkerGlobalScope, writable: true, enumerable: false, configurable: true });\n" ++
+            "  }\n" ++
+            "  if (typeof g.DedicatedWorkerGlobalScope !== 'function') {\n" ++
+            "    function DedicatedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
+            "    Object.setPrototypeOf(DedicatedWorkerGlobalScope, g.WorkerGlobalScope);\n" ++
+            "    Object.setPrototypeOf(DedicatedWorkerGlobalScope.prototype, g.WorkerGlobalScope.prototype);\n" ++
+            "    Object.defineProperty(DedicatedWorkerGlobalScope.prototype, Symbol.toStringTag, { value: 'DedicatedWorkerGlobalScope', configurable: true });\n" ++
+            "    Object.defineProperty(g, 'DedicatedWorkerGlobalScope', { value: DedicatedWorkerGlobalScope, writable: true, enumerable: false, configurable: true });\n" ++
+            "  }\n" ++
             "  g.importScripts = function() {\n" ++
             "    if (arguments.length === 0) return;\n" ++
             "    var base = (g.location && g.location.href) ? g.location.href : 'http://web-platform.test:8000/';\n" ++

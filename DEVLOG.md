@@ -1683,3 +1683,7 @@
 ### P2549 (2026-12-22)
 - Cleared `EventSource`, `MessageChannel`, `MessagePort`, and `BroadcastChannel` (`5,698/5,823` & `2,747/2,831`, **98 consecutive positive batches, `+2,886` cumulative, `97.6%`**).
 - `viewport-units-keyframes.html` resolved exact iframe width `200px` without re-entrancy (`"300px" -> "200px"`, expected `"100px"`).
+
+### P2550 (2026-12-22)
+- **Closed `css/css-values/viewport-units-keyframes.html` (`0/24 -> 24/24 PASS`, `PASS=11,598 FAIL=145`)** by fixing `linearTermsGet(...) == 0.0` doubling on `0px` keyframes + native iframe viewport lookup.
+- Crossed **`5,700`** on `idlharness.https.html` (`5,702/5,823`, 121 fails left; `2,749/2,831` on `.any`, 82 fails left; **99 consecutive positive batches, `+2,892` cumulative, `97.7%`**!).

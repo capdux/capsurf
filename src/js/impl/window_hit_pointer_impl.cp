@@ -351,6 +351,9 @@ fn whpInheritEventTarget(ctx: *JSContext, global: JSValue, ctor: JSValue): JSVal
     if (whpIsObj(et_proto)) {
         * = JS_SetPrototype(ctx, proto, et_proto);
     }
+    if (JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, ctor, et_ctor);
+    }
     JS_SetConstructor(ctx, ctor, proto);
     return proto;
 }
@@ -3486,12 +3489,12 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, gt);
     JS_FreeValue(ctx, up_fn);
 
-    const w_ctor = unsafe { JS_NewCFunctionData2(ctx, whpWorkerCtorFn, "Worker", 2, 0, 1, @ptrCast(&wdata[0])) };
+    const w_ctor = unsafe { JS_NewCFunctionData2(ctx, whpWorkerCtorFn, "Worker", 1, 0, 1, @ptrCast(&wdata[0])) };
     * = unsafe { JS_SetConstructorBit(ctx, w_ctor, true) };
     unsafe { * = JS_SetPropertyStr(ctx, wstate, "worker_ctor", JS_DupValue(ctx, w_ctor)); }
     const w_proto = whpInheritEventTarget(ctx, global, w_ctor);
 
-    webidlDefineMethod(ctx, w_proto, "postMessage", whpWorkerPostMessageFn, 2);
+    webidlDefineMethod(ctx, w_proto, "postMessage", whpWorkerPostMessageFn, 1);
     const term_fn = unsafe { JS_NewCFunctionData2(ctx, whpWorkerTerminateFn, "terminate", 0, 0, 1, @ptrCast(&wdata[0])) };
     unsafe { * = JS_SetPropertyStr(ctx, w_proto, "terminate", term_fn); }
 
@@ -3514,7 +3517,7 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     whpMarkNative(ctx, global, w_ctor, "Worker");
     JS_FreeValue(ctx, w_proto);
 
-    const sw_ctor = unsafe { JS_NewCFunctionData2(ctx, whpSharedWorkerCtorFn, "SharedWorker", 2, 0, 1, @ptrCast(&wdata[0])) };
+    const sw_ctor = unsafe { JS_NewCFunctionData2(ctx, whpSharedWorkerCtorFn, "SharedWorker", 1, 0, 1, @ptrCast(&wdata[0])) };
     * = unsafe { JS_SetConstructorBit(ctx, sw_ctor, true) };
     const sw_proto = whpInheritEventTarget(ctx, global, sw_ctor);
     {

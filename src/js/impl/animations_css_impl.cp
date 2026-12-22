@@ -675,6 +675,15 @@ fn linearTermsGet(t: *const LinearTerms, unit: []const u8): f64 {
     return 0.0;
 }
 
+fn linearTermsHas(t: *const LinearTerms, unit: []const u8): bool {
+    let i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        const u_len = @as(usize, t.items[i].unit_len);
+        if (std.mem.eql(u8, t.items[i].unit[0..u_len], unit)) return true;
+    }
+    return false;
+}
+
 fn isValidUnitChar(c: u8): bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '%';
 }
@@ -2240,7 +2249,7 @@ fn interpolateCustomPropToken(
             i = 0;
             while (i < t_b.len) : (i += 1) {
                 const u = t_b.items[i].unit[0..@as(usize, t_b.items[i].unit_len)];
-                if (linearTermsGet(&t_a, u) == 0.0) {
+                if (!linearTermsHas(&t_a, u)) {
                     const v = t_b.items[i].val * p;
                     if (@abs(v) > 1e-9) linearTermsAdd(&mixed, u, v);
                 }
@@ -3312,7 +3321,7 @@ fn interpolateAnimValue(
                                 li = 0;
                                 while (li < lt_b.len) : (li += 1) {
                                     const lu = lt_b.items[li].unit[0..@as(usize, lt_b.items[li].unit_len)];
-                                    if (linearTermsGet(&lt_a, lu) == 0.0) {
+                                    if (!linearTermsHas(&lt_a, lu)) {
                                         linearTermsAdd(&out_lt, lu, lt_b.items[li].val * p);
                                     }
                                 }
@@ -3406,7 +3415,7 @@ fn interpolateAnimValue(
         i = 0;
         while (i < lt2.len) : (i += 1) {
             const u = lt2.items[i].unit[0..@as(usize, lt2.items[i].unit_len)];
-            if (linearTermsGet(&lt1, u) == 0.0) {
+            if (!linearTermsHas(&lt1, u)) {
                 linearTermsAdd(&out_terms, u, lt2.items[i].val * p);
             }
         }

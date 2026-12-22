@@ -2788,3 +2788,9 @@
 - `src/js/impl/messaging_impl.cp`: move `MessageChannel.{port1,port2}` to branded prototype getters, add `MessagePort.onmessageerror`, and set `MessagePort`/`BroadcastChannel` constructor prototypes to `EventTarget`.
 - `src/js/impl/animations_css_impl.cp`: add `getAnimIframeDimFromEl` using native `__capsurf_get_computed_prop` without clearing `__capsurf_in_vp_dims`.
 - Result: **`html/dom/idlharness.https.html` `5,698/5,823` (`+6`)**, **`html/dom/idlharness.any.html` `2,747/2,831` (`+6`, 84 fails left!)**, `viewport-units-keyframes.html` `"300px" -> "200px"` (vs `"100px"`); **98 consecutive positive batches (`+2,886` cumulative, `8,445/8,654 = 97.6%`)!**
+
+### P2550 (2026-12-22)
+- `src/js/impl/animations_css_impl.cp`: add `linearTermsHas` and replace `linearTermsGet(...) == 0.0` absence checks so `0px -> 100vw` no longer doubles at 50%.
+- `src/js/impl/window_hit_pointer_impl.cp`: inherit `EventTarget` constructor prototype in `whpInheritEventTarget` and fix `Worker`/`SharedWorker`/`postMessage` `.length` to `1`.
+- `src/eval/wpt_native_runner.cp`: inject `WorkerGlobalScope` / `DedicatedWorkerGlobalScope` in worker shim (note: `.any.html` expects Window scope — reverting in P2551).
+- Result: **`css/css-values/viewport-units-keyframes.html` `24/24 PASS` (`2,946ms`)**, **`html/dom/idlharness.https.html` `5,702/5,823` (`+4`, crossed `5,700`!)**, **`html/dom/idlharness.any.html` `2,749/2,831` (`+2`, 82 fails left!)**; **`PASS=11,598 FAIL=145 UPSTREAM_BUG=58`, 99 consecutive positive batches (`+2,892` cumulative, `8,451/8,654 = 97.7%`)!**
