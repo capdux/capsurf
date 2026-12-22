@@ -9437,8 +9437,25 @@ fn extWrapMethodWithBrand(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, 
     extWrapMethodWithBrand(ctx, proto, "setAttributeNodeNS", 1);
     extWrapMethodWithBrand(ctx, proto, "removeAttributeNode", 1);
     extWrapMethodWithBrand(ctx, proto, "attachShadow", 1);
+    extWrapMethodWithBrand(ctx, proto, "insertAdjacentElement", 2);
+    extWrapMethodWithBrand(ctx, proto, "insertAdjacentText", 2);
+    extWrapMethodWithBrand(ctx, proto, "insertAdjacentHTML", 2);
+    extWrapMethodWithBrand(ctx, proto, "getElementsByTagName", 1);
+    extWrapMethodWithBrand(ctx, proto, "getElementsByTagNameNS", 2);
+    extWrapMethodWithBrand(ctx, proto, "getElementsByClassName", 1);
+    extWrapMethodWithBrand(ctx, proto, "querySelector", 1);
+    extWrapMethodWithBrand(ctx, proto, "querySelectorAll", 1);
+    extWrapMethodWithBrand(ctx, proto, "scroll", 0);
+    extWrapMethodWithBrand(ctx, proto, "scrollTo", 0);
+    extWrapMethodWithBrand(ctx, proto, "scrollBy", 0);
+    extWrapMethodWithBrand(ctx, proto, "scrollIntoView", 0);
+    extWrapMethodWithBrand(ctx, proto, "getBoundingClientRect", 0);
+    extWrapMethodWithBrand(ctx, proto, "getClientRects", 0);
+    extWrapMethodWithBrand(ctx, proto, "checkVisibility", 0);
+    extWrapMethodWithBrand(ctx, proto, "getAnimations", 0);
+    extWrapMethodWithBrand(ctx, proto, "animate", 1);
 
-    // Element.prototype[Symbol.unscopables] (ChildNode + ParentNode mixins)
+    // Element.prototype[Symbol.unscopables] (ChildNode + ParentNode + Slottable mixins)
     {
         const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
         const unsc_sym = JS_GetPropertyStr(ctx, sym_ctor, "unscopables");
@@ -9453,6 +9470,7 @@ fn extWrapMethodWithBrand(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, 
             * = JS_SetPropertyStr(ctx, unsc_obj, "prepend", jsBool(true));
             * = JS_SetPropertyStr(ctx, unsc_obj, "append", jsBool(true));
             * = JS_SetPropertyStr(ctx, unsc_obj, "replaceChildren", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "slot", jsBool(true));
             * = JS_DefinePropertyValue(ctx, proto, unsc_atom, unsc_obj, JS_PROP_CONFIGURABLE);
             JS_FreeAtom(ctx, unsc_atom);
         }

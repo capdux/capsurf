@@ -1824,3 +1824,6 @@
 
 ### P2611 (2026-12-23)
 - Added `Element.prototype[Symbol.unscopables]`, 20 `Element.prototype` method brand wrappers (`element_ext_impl.cp`), and `ShadowRoot.fullscreenElement` `[LegacyLenientSetter]` (`fragment_shadow_impl.cp`): **`dom/idlharness.any` `699/757` (`+192` vs DB, 58 left!)**, **`dom/idlharness.window` `1,854/1,960` (`+335` vs DB, 106 left!)**, TOTAL `idlharness` **`11,152/11,371` (`98.07%`)**.
+
+### P2612 (2026-12-23)
+- Added `Symbol.unscopables.slot` and 17 more `Element.prototype` method brand wrappers (`element_ext_impl.cp`): **`dom/idlharness.any` `704/757` (`+197` vs DB, crossed `700`, 53 left!)**, **`dom/idlharness.window` `1,859/1,960` (`+340` vs DB, 101 left!)**, TOTAL `idlharness` **`11,162/11,371` (`98.16%`)**.

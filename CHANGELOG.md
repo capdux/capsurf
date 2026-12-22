@@ -2993,3 +2993,7 @@
 - `src/js/impl/element_ext_impl.cp`: define `Element.prototype[Symbol.unscopables]` and brand-wrap 20 `Element.prototype` methods (`matches`, `closest`, `getAttribute*`, `setAttribute*`, `removeAttribute*`, `hasAttribute*`, `toggleAttribute`, `attachShadow`, etc.) preserving WebIDL `.name`/`.length`.
 - `src/js/impl/fragment_shadow_impl.cp`: add brand-checked `[LegacyLenientSetter]` for `ShadowRoot.prototype.fullscreenElement`.
 - Result: **`+31` subtests, TOTAL `idlharness` `11,152/11,371` (`98.07%`!)** — **`dom/idlharness.any.html` `684 -> 699/757` (`+15`, `+192` vs DB, 1 away from `700`, 58 left!)**, **`dom/idlharness.window.html` `1,838 -> 1,854/1,960` (`+16`, `+335` vs DB, 106 left!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2612 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`: add `slot: true` to `Element.prototype[Symbol.unscopables]` (per `dom.idl:371`) and brand-wrap 17 more `Element.prototype` methods (`insertAdjacent*`, `getElementsBy*`, `querySelector*`, `scroll*`, `getBoundingClientRect`, `getClientRects`, `checkVisibility`, `getAnimations`, `animate`).
+- Result: **`dom/idlharness.any.html` crossed `700` (`699 -> 704/757`, `+5`, `+197` vs DB, 53 left!)**, **`dom/idlharness.window.html` `1,854 -> 1,859/1,960` (`+5`, `+340` vs DB, 101 left!)**, TOTAL `idlharness` **`11,162/11,371` (`98.16%`)**; zero regression on `html/dom/idlharness.{https,any}.html`!
