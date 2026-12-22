@@ -3758,11 +3758,21 @@ fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, nam
     unsafe { * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_ENUMERABLE); }
 }
 
+@c fn qjs_media_buffered_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    if (isObjectOrFunction(tr)) return tr;
+    JS_FreeValue(ctx, tr);
+    return JS_NewObject(ctx);
+}
+
 fn defineMediaStateProp(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, magic: i32, setter: JSValue) {
     let dummy: [1]JSValue = [jsUndefined()];
     const p_atom = unsafe { JS_NewAtom(ctx, name) };
     const pg = unsafe { JS_NewCFunctionData2(ctx, qjs_media_state_prop_get, name, 0, magic, 0, @ptrCast(&dummy[0])) };
-    * = JS_DefinePropertyGetSet(ctx, proto, p_atom, pg, setter, JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyGetSet(ctx, proto, p_atom, pg, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, p_atom);
 }
 
@@ -3921,6 +3931,10 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         const so_set = unsafe { JS_NewCFunction2(ctx, qjs_media_src_object_set, "set srcObject", 1, JS_CFUNC_generic, 0) };
         * = JS_DefinePropertyGetSet(ctx, media_proto, so_atom, so_get, so_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         JS_FreeAtom(ctx, so_atom);
+        const buf_atom = unsafe { JS_NewAtom(ctx, "buffered") };
+        const buf_get = unsafe { JS_NewCFunction2(ctx, qjs_media_buffered_get, "get buffered", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, buf_atom, buf_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, buf_atom);
     }
     defineB3ReflectBoolBranded(ctx, media_proto, "autoplay", 1, B3_BRAND_MEDIA);
     defineB3ReflectBoolBranded(ctx, media_proto, "controls", 2, B3_BRAND_MEDIA);

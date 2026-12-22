@@ -2927,8 +2927,15 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
     return jsNewString(ctx, formatted);
 }
 
-@c fn qjs_wld_return_false(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
+@c fn qjs_wld_doc_fullscreen_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
+}
+
+@c fn qjs_wld_doc_hidden_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(false);
 }
 
@@ -2941,8 +2948,9 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
     return jsBool(true);
 }
 
-@c fn qjs_wld_return_null(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
+@c fn qjs_wld_doc_fullscreen_element_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNull();
 }
 
@@ -3010,6 +3018,7 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
 
 @c fn qjs_wld_doc_scrolling_element_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const de = unsafe { JS_GetPropertyStr(ctx, this_val, "documentElement") };
     if (jsIsUndefined(de) || jsIsNull(de) || !jsToBool(ctx, de)) {
         JS_FreeValue(ctx, de);
@@ -3056,6 +3065,40 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
     if (!jsIsUndefined(rs) && !jsIsNull(rs) && jsToBool(ctx, rs)) return rs;
     JS_FreeValue(ctx, rs);
     return jsNewString(ctx, "loading");
+}
+
+@c fn qjs_wld_doc_onreadystatechange_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_onreadystatechange") };
+    if (JS_IsFunction(ctx, v) || wldIsObj(v)) return v;
+    JS_FreeValue(ctx, v);
+    return jsNull();
+}
+
+@c fn qjs_wld_doc_onreadystatechange_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, "_onreadystatechange") };
+    if (JS_IsFunction(ctx, prev)) {
+        const ev_name = jsNewString(ctx, "readystatechange");
+        const rm = wldCallMethod2(ctx, this_val, "removeEventListener", ev_name, prev);
+        JS_FreeValue(ctx, rm);
+        JS_FreeValue(ctx, ev_name);
+    }
+    JS_FreeValue(ctx, prev);
+    const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const ev_name = jsNewString(ctx, "readystatechange");
+        const ad = wldCallMethod2(ctx, this_val, "addEventListener", ev_name, val);
+        JS_FreeValue(ctx, ad);
+        JS_FreeValue(ctx, ev_name);
+    } else if (wldIsObj(val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    } else {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    return jsUndefined();
 }
 
 fn wldBodyAttrGet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8): JSValue {
@@ -3436,8 +3479,8 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_doc_designmode_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "lastModified")) wldDefinePropGetSet(ctx, doc_proto, "lastModified", qjs_wld_doc_lastmodified_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_doc_fullscreen_enabled_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenElement")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenElement", qjs_wld_return_null, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_doc_fullscreen_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenElement")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenElement", qjs_wld_doc_fullscreen_element_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
         const exit_fs = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_exit_fullscreen, "exitFullscreen", 0, JS_CFUNC_generic, 0) };
         wldMarkNative(ctx, g, exit_fs, "exitFullscreen");
@@ -3484,9 +3527,10 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         JS_FreeValue(ctx, re_v);
 
         if (!wldHasOwnDesc(ctx, g, doc_proto, "scrollingElement")) wldDefinePropGetSet(ctx, doc_proto, "scrollingElement", qjs_wld_doc_scrolling_element_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "hidden")) wldDefinePropGetSet(ctx, doc_proto, "hidden", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "hidden")) wldDefinePropGetSet(ctx, doc_proto, "hidden", qjs_wld_doc_hidden_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "visibilityState")) wldDefinePropGetSet(ctx, doc_proto, "visibilityState", qjs_wld_doc_visibility_state_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "readyState")) wldDefinePropGetSet(ctx, doc_proto, "readyState", qjs_wld_doc_readystate_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "onreadystatechange")) wldDefinePropGetSet(ctx, doc_proto, "onreadystatechange", qjs_wld_doc_onreadystatechange_get, qjs_wld_doc_onreadystatechange_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fgColor")) wldDefinePropGetSet(ctx, doc_proto, "fgColor", qjs_wld_doc_fgcolor_get, qjs_wld_doc_fgcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "linkColor")) wldDefinePropGetSet(ctx, doc_proto, "linkColor", qjs_wld_doc_linkcolor_get, qjs_wld_doc_linkcolor_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
