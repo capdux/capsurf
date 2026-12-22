@@ -2758,3 +2758,8 @@
 - `src/js/impl/web_apis_misc_impl.cp`: complete `NavigateEvent` (11 branded getters, `scroll`, `intercept` `.length=0`, `Event` ctor proto).
 - `src/layout/taffy_driver.cp`: clear trailing negative inline-end margin before flex wrap measurement in `is_ifc_wrap_block`.
 - Result: **`html/dom/idlharness.https.html` `5,561/5,823` (`+14`)**, **`html/dom/idlharness.any.html` `2,637/2,831` (`+14`)**, **`css/css-grid/firefox-bug-1881495.html` `5,280px -> 2,640px` (-50%)**; **92 consecutive positive batches (`+2,639` cumulative, `8,198/8,654`)!**
+
+### P2544 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: register `PageSwapEvent` and `PageRevealEvent` (inherit `Event`).
+- `src/layout/taffy_driver.cp`: add `is_ifc_wrap_vert_block` negative inline-end margin handling for vertical writing modes.
+- Result: **`html/dom/idlharness.https.html` `5,576/5,823` (`+15`)**, **`html/dom/idlharness.any.html` `2,652/2,831` (`+15`)**; **crossed `8,228/8,654` (`95.1%`), 93 consecutive positive batches (`+2,669` cumulative)!**

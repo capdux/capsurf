@@ -1662,3 +1662,6 @@
 ### P2543 (2026-12-22)
 - Cleared **`NavigateEvent`** (`+28`: `5,561/5,823` & `2,637/2,831`, **92 consecutive positive batches, `+2,639` cumulative, `94.7%`**).
 - Cut `css/css-grid/firefox-bug-1881495.html` diff exactly in half (`5,280px -> 2,640px`).
+
+### P2544 (2026-12-22)
+- **Milestone**: Crossed **`95%` combined** on `html/dom/idlharness.{https,any}.html` (`8,228 / 8,654 = 95.1%`: `5,576/5,823` & `2,652/2,831`, **93 consecutive positive batches, `+2,669` cumulative**).

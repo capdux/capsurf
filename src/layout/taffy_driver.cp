@@ -12169,6 +12169,7 @@ fn td_buildTaffySubtree(
     }
 
     let is_ifc_wrap_block: bool = false;
+    let is_ifc_wrap_vert_block: bool = false;
     const before_inline_len: usize = if (before_is_block) 0 else before_text.len;
     const after_inline_len: usize = if (after_is_block) 0 else after_text.len;
     const non_pseudo_inflow_count: usize = inflow_child_count
@@ -12628,6 +12629,8 @@ fn td_buildTaffySubtree(
                 {
                     style.max_size.width = taffy.Dimension.length(parent_avail_w);
                 }
+            } else if (orig_was_block && is_vert_wm && style.flex_wrap == .Wrap) {
+                is_ifc_wrap_vert_block = true;
             }
             let any_text: bool = false;
             let any_box_only: bool = false;
@@ -13767,6 +13770,81 @@ fn td_buildTaffySubtree(
                 style.size.width = taffy.Dimension.length(fit_w);
                 if (style.min_size.width.isAuto()) {
                     style.min_size.width = taffy.Dimension.length(0.0);
+                }
+                td_setStylePreservingTracks(ctx, tid, style)?;
+            }
+        }
+    }
+    const has_h_intr = has_gp && (td_isContentIntrinsic(gp_val.height_intrinsic) || gp_val.height_intrinsic == .Stretch);
+    if (is_ifc_wrap_vert_block
+        && is_vert_wm
+        && parent_in_grid
+        && parent_grid_rows <= 1
+        && style.display == .Flex
+        && style.flex_direction == .Column
+        && style.flex_wrap == .Wrap
+        && style.size.height.isAuto()
+        && !has_h_intr
+        && style.position != .Absolute
+        && style.position != .Fixed
+        && child_box_ids.items.len >= 2
+        && child_taffy_ids.items.len >= child_box_ids.items.len)
+    {
+        const eff_stretch_h = ((style.justify_self == .Stretch)
+            || (style.justify_self == .Auto && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch)))
+            && !style.margin.top.isAuto()
+            && !style.margin.bottom.isAuto();
+        if (!eff_stretch_h) {
+            const tid_offset = child_taffy_ids.items.len - child_box_ids.items.len;
+            let trail_idx = child_box_ids.items.len;
+            let neg_end: f32 = 0.0;
+            let neg_tid: u32 = NULL_TAFFY_NODE;
+            let neg_style = taffy.Style{};
+            while (trail_idx > 0) {
+                trail_idx -= 1;
+                const tb_id = child_box_ids.items[trail_idx];
+                if (tb_id == NULL_BOX_ID || @as(usize, tb_id) >= ctx.box_tree.nodes.items.len) continue;
+                const t_node = &ctx.box_tree.nodes.items[@as(usize, tb_id)];
+                if (t_node.style.out_of_flow) continue;
+                if (t_node.kind == .Text && td_isWhitespaceOnly(t_node.text_slice) && td_nodeIsCollapsibleWs(ctx, t_node)) continue;
+                if (t_node.kind == .Inline && t_node.style.display == .Inline) {
+                    const candidate_tid = child_taffy_ids.items[tid_offset + trail_idx];
+                    if (ts := ctx.taffy_tree.style(candidate_tid) catch null) {
+                        if (ts.margin.bottom.kind == .Length && ts.margin.bottom.value < 0.0) {
+                            neg_end = -ts.margin.bottom.value;
+                            neg_tid = candidate_tid;
+                            neg_style = ts;
+                        }
+                    }
+                }
+                break;
+            }
+            if (neg_end > 0.0 && neg_tid != NULL_TAFFY_NODE) {
+                neg_style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
+                td_setStylePreservingTracks(ctx, neg_tid, neg_style)?;
+                const TAvail = taffy.AvailableSpace;
+                const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.minContent(), false, true)?;
+                const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), false, true)?;
+                const inset_h: f32 = if (style.box_sizing == .ContentBox)
+                    (style.padding.top.resolveOrZero(cur_avail_w) + style.padding.bottom.resolveOrZero(cur_avail_w)
+                        + style.border.top.resolveOrZero(cur_avail_w) + style.border.bottom.resolveOrZero(cur_avail_w))
+                else
+                    0.0;
+                const min_h = @max(0.0, min_sz[1] - inset_h);
+                const max_h = @max(0.0, max_sz[1] - inset_h);
+                const max_h_adj = @max(min_h, max_h - neg_end);
+                const mt = style.margin.top.resolveOrZero(parent_avail_w);
+                const mb = style.margin.bottom.resolveOrZero(parent_avail_w);
+                let eff_avail = max_h_adj;
+                if (ph := parent_avail_h) {
+                    if (std.math.isFinite(ph) && ph >= 0.0) {
+                        eff_avail = @max(0.0, ph - mt - mb - inset_h);
+                    }
+                }
+                const fit_h = @min(max_h_adj, @max(min_h, eff_avail));
+                style.size.height = taffy.Dimension.length(fit_h);
+                if (style.min_size.height.isAuto()) {
+                    style.min_size.height = taffy.Dimension.length(0.0);
                 }
                 td_setStylePreservingTracks(ctx, tid, style)?;
             }

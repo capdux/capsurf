@@ -98,6 +98,8 @@ let g_nav_activation_class_id: u32 = 0;
 let g_nav_dest_class_id: u32 = 0;
 let g_nav_precommit_ctrl_class_id: u32 = 0;
 let g_nav_current_entry_change_event_class_id: u32 = 0;
+let g_page_swap_event_class_id: u32 = 0;
+let g_page_reveal_event_class_id: u32 = 0;
 let g_cookie_change_event_class_id: u32 = 0;
 let g_cookie_store_class_id: u32 = 0;
 let g_clipboard_class_id: u32 = 0;
@@ -1505,6 +1507,155 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 }
 
 // ============================================================================
+// 6d. PageSwapEvent & PageRevealEvent (HTML Living Standard)
+// ============================================================================
+
+@c fn qjs_page_swap_event_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to construct 'PageSwapEvent': 1 argument required, but only 0 present.");
+    const type_val = wmGetArg(argc, argv, 0);
+    const init_val = wmGetArg(argc, argv, 1);
+    if (!jsIsUndefined(init_val) && !jsIsNull(init_val) && init_val.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'PageSwapEvent': The provided value is not of type 'PageSwapEventInit'.");
+    }
+
+    let act_val = jsNull();
+    let vt_val = jsNull();
+    if (init_val.tag == JS_TAG_OBJECT) {
+        const av = unsafe { JS_GetPropertyStr(ctx, init_val, "activation") };
+        if (jsIsException(av)) {
+            JS_FreeValue(ctx, av);
+            return jsException();
+        }
+        if (!jsIsUndefined(av) && !jsIsNull(av)) {
+            if (g_nav_activation_class_id != 0 && webidlCheckBrand(ctx, av, g_nav_activation_class_id) == null) {
+                JS_FreeValue(ctx, av);
+                return jsException();
+            }
+            act_val = av;
+        } else {
+            JS_FreeValue(ctx, av);
+        }
+
+        const vv = unsafe { JS_GetPropertyStr(ctx, init_val, "viewTransition") };
+        if (jsIsException(vv)) {
+            JS_FreeValue(ctx, vv);
+            JS_FreeValue(ctx, act_val);
+            return jsException();
+        }
+        if (!jsIsUndefined(vv) && !jsIsNull(vv)) {
+            vt_val = vv;
+        } else {
+            JS_FreeValue(ctx, vv);
+        }
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+
+    const obj = JS_NewObjectClass(ctx, g_page_swap_event_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, act_val);
+        JS_FreeValue(ctx, vt_val);
+        return obj;
+    }
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        let ev_args: [2]JSValue = [type_val, init_val];
+        const r = JS_Call(ctx, ev_ctor, obj, 2, unsafe { @ptrCast(&ev_args[0]) });
+        JS_FreeValue(ctx, r);
+    }
+    unsafe {
+        JS_SetOpaque(obj, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, obj, "__pse_activation", act_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__pse_viewTransition", vt_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    return obj;
+}
+
+@c fn qjs_page_swap_event_get_activation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_page_swap_event_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "__pse_activation") };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_page_swap_event_get_view_transition(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_page_swap_event_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "__pse_viewTransition") };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_page_reveal_event_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to construct 'PageRevealEvent': 1 argument required, but only 0 present.");
+    const type_val = wmGetArg(argc, argv, 0);
+    const init_val = wmGetArg(argc, argv, 1);
+    if (!jsIsUndefined(init_val) && !jsIsNull(init_val) && init_val.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'PageRevealEvent': The provided value is not of type 'PageRevealEventInit'.");
+    }
+
+    let vt_val = jsNull();
+    if (init_val.tag == JS_TAG_OBJECT) {
+        const vv = unsafe { JS_GetPropertyStr(ctx, init_val, "viewTransition") };
+        if (jsIsException(vv)) {
+            JS_FreeValue(ctx, vv);
+            return jsException();
+        }
+        if (!jsIsUndefined(vv) && !jsIsNull(vv)) {
+            vt_val = vv;
+        } else {
+            JS_FreeValue(ctx, vv);
+        }
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+
+    const obj = JS_NewObjectClass(ctx, g_page_reveal_event_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, vt_val);
+        return obj;
+    }
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        let ev_args: [2]JSValue = [type_val, init_val];
+        const r = JS_Call(ctx, ev_ctor, obj, 2, unsafe { @ptrCast(&ev_args[0]) });
+        JS_FreeValue(ctx, r);
+    }
+    unsafe {
+        JS_SetOpaque(obj, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, obj, "__pre_viewTransition", vt_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    return obj;
+}
+
+@c fn qjs_page_reveal_event_get_view_transition(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_page_reveal_event_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "__pre_viewTransition") };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+// ============================================================================
 // 7. CookieChangeEvent
 // ============================================================================
 
@@ -1997,6 +2148,44 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     wmInstallGlobalAlias(ctx, global_obj, "NavigationCurrentEntryChangeEvent", nce_ctor);
     JS_FreeValue(ctx, nce_ctor);
     JS_FreeValue(ctx, nce_proto);
+
+    // 6d. PageSwapEvent & PageRevealEvent
+    if (g_page_swap_event_class_id == 0) * = JS_NewClassID(rt, &g_page_swap_event_class_id);
+    let pse_def = JSClassDef{ class_name: "PageSwapEvent", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_page_swap_event_class_id, &pse_def);
+    webidlRegisterDescriptor(g_page_swap_event_class_id, 0, "PageSwapEvent");
+    const pse_proto = JS_NewObject(ctx);
+    if (ev_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, pse_proto, ev_proto);
+    webidlDefineGetterSetter(ctx, pse_proto, "activation", qjs_page_swap_event_get_activation, null);
+    webidlDefineGetterSetter(ctx, pse_proto, "viewTransition", qjs_page_swap_event_get_view_transition, null);
+    webidlDefineToStringTag(ctx, pse_proto, "PageSwapEvent");
+    JS_SetClassProto(ctx, g_page_swap_event_class_id, JS_DupValue(ctx, pse_proto));
+    const pse_ctor = unsafe { JS_NewCFunction2(ctx, qjs_page_swap_event_ctor, "PageSwapEvent", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, pse_ctor, pse_proto);
+    const ev_ctor_pse = unsafe { JS_GetPropertyStr(ctx, global_obj, "Event") };
+    if (JS_IsFunction(ctx, ev_ctor_pse)) * = JS_SetPrototype(ctx, pse_ctor, ev_ctor_pse);
+    JS_FreeValue(ctx, ev_ctor_pse);
+    wmInstallGlobalAlias(ctx, global_obj, "PageSwapEvent", pse_ctor);
+    JS_FreeValue(ctx, pse_ctor);
+    JS_FreeValue(ctx, pse_proto);
+
+    if (g_page_reveal_event_class_id == 0) * = JS_NewClassID(rt, &g_page_reveal_event_class_id);
+    let pre_def = JSClassDef{ class_name: "PageRevealEvent", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_page_reveal_event_class_id, &pre_def);
+    webidlRegisterDescriptor(g_page_reveal_event_class_id, 0, "PageRevealEvent");
+    const pre_proto = JS_NewObject(ctx);
+    if (ev_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, pre_proto, ev_proto);
+    webidlDefineGetterSetter(ctx, pre_proto, "viewTransition", qjs_page_reveal_event_get_view_transition, null);
+    webidlDefineToStringTag(ctx, pre_proto, "PageRevealEvent");
+    JS_SetClassProto(ctx, g_page_reveal_event_class_id, JS_DupValue(ctx, pre_proto));
+    const pre_ctor = unsafe { JS_NewCFunction2(ctx, qjs_page_reveal_event_ctor, "PageRevealEvent", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, pre_ctor, pre_proto);
+    const ev_ctor_pre = unsafe { JS_GetPropertyStr(ctx, global_obj, "Event") };
+    if (JS_IsFunction(ctx, ev_ctor_pre)) * = JS_SetPrototype(ctx, pre_ctor, ev_ctor_pre);
+    JS_FreeValue(ctx, ev_ctor_pre);
+    wmInstallGlobalAlias(ctx, global_obj, "PageRevealEvent", pre_ctor);
+    JS_FreeValue(ctx, pre_ctor);
+    JS_FreeValue(ctx, pre_proto);
 
     // 7. CookieChangeEvent
     if (g_cookie_change_event_class_id == 0) * = JS_NewClassID(rt, &g_cookie_change_event_class_id);
