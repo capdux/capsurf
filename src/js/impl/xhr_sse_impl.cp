@@ -2588,6 +2588,9 @@ pub fn registerXhrSseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     JS_SetClassProto(ctx, g_xhr_event_target_class_id, JS_DupValue(ctx, xhr_et_proto));
 
     const xhr_et_ctor = unsafe { JS_NewCFunction2(ctx, qjs_xhr_et_ctor, "XMLHttpRequestEventTarget", 0, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, xhr_et_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, xhr_et_ctor, xhr_et_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "XMLHttpRequestEventTarget", xhr_et_ctor, JS_PROP_C_W_E); }
 
@@ -2609,6 +2612,7 @@ pub fn registerXhrSseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     JS_SetClassProto(ctx, g_xhr_upload_class_id, JS_DupValue(ctx, xhr_up_proto));
 
     const xhr_up_ctor = unsafe { JS_NewCFunction2(ctx, qjs_xhr_upload_ctor, "XMLHttpRequestUpload", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetPrototype(ctx, xhr_up_ctor, xhr_et_ctor);
     * = JS_SetConstructor(ctx, xhr_up_ctor, xhr_up_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "XMLHttpRequestUpload", xhr_up_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, xhr_up_proto);
@@ -2650,6 +2654,7 @@ pub fn registerXhrSseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     JS_SetClassProto(ctx, g_xhr_class_id, JS_DupValue(ctx, xhr_proto));
 
     const xhr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_xhr_ctor, "XMLHttpRequest", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetPrototype(ctx, xhr_ctor, xhr_et_ctor);
     * = JS_SetConstructor(ctx, xhr_ctor, xhr_proto);
     webidlDefineConstant(ctx, xhr_ctor, xhr_proto, "UNSENT", XHR_UNSENT);
     webidlDefineConstant(ctx, xhr_ctor, xhr_proto, "OPENED", XHR_OPENED);
@@ -2687,6 +2692,9 @@ pub fn registerXhrSseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     JS_SetClassProto(ctx, g_eventsource_class_id, JS_DupValue(ctx, es_proto));
 
     const es_ctor = unsafe { JS_NewCFunction2(ctx, qjs_es_ctor, "EventSource", 1, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, es_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, es_ctor, es_proto);
     webidlDefineConstant(ctx, es_ctor, es_proto, "CONNECTING", ES_CONNECTING);
     webidlDefineConstant(ctx, es_ctor, es_proto, "OPEN", ES_OPEN);

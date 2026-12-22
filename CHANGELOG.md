@@ -2782,3 +2782,9 @@
 ### P2548 (2026-12-22)
 - `src/js/impl/navigator_impl.cp`: freeze `Navigator.prototype.languages` and register branded `Plugin` & `MimeType` interfaces.
 - Result: **`html/dom/idlharness.https.html` `5,692/5,823` (`+23`)**, **`html/dom/idlharness.any.html` `2,741/2,831` (`+22`, only 90 fails left!)**; **97 consecutive positive batches (`+2,874` cumulative, `8,433/8,654 = 97.4%`)!**
+
+### P2549 (2026-12-22)
+- `src/js/impl/xhr_sse_impl.cp`: set `EventSource`/`XMLHttpRequest*` constructor prototypes to `EventTarget`/`XMLHttpRequestEventTarget`.
+- `src/js/impl/messaging_impl.cp`: move `MessageChannel.{port1,port2}` to branded prototype getters, add `MessagePort.onmessageerror`, and set `MessagePort`/`BroadcastChannel` constructor prototypes to `EventTarget`.
+- `src/js/impl/animations_css_impl.cp`: add `getAnimIframeDimFromEl` using native `__capsurf_get_computed_prop` without clearing `__capsurf_in_vp_dims`.
+- Result: **`html/dom/idlharness.https.html` `5,698/5,823` (`+6`)**, **`html/dom/idlharness.any.html` `2,747/2,831` (`+6`, 84 fails left!)**, `viewport-units-keyframes.html` `"300px" -> "200px"` (vs `"100px"`); **98 consecutive positive batches (`+2,886` cumulative, `8,445/8,654 = 97.6%`)!**

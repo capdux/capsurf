@@ -1512,6 +1512,101 @@ fn restoreAnimViewport(prev: AnimViewportSnapshot) {
     g_anim_vp_vb = prev.vb;
 }
 
+fn getAnimStrPx(ctx: *JSContext, val: JSValue, allow_unitless: bool): f64? {
+    if (val.tag != JS_TAG_STRING) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return null;
+    const s = trimAscii(unsafe { ptr.?[0..len] });
+    if (s.len > 2 && eqlIgnoreCase(s[s.len - 2 ..], "px")) {
+        const num_s = trimAscii(s[0 .. s.len - 2]);
+        const v = std.fmt.parseFloat(f64, num_s) catch return null;
+        if (std.math.isFinite(v) && v > 0.0) return v;
+        return null;
+    }
+    if (allow_unitless) {
+        const v = std.fmt.parseFloat(f64, s) catch return null;
+        if (std.math.isFinite(v) && v > 0.0) return v;
+    }
+    return null;
+}
+
+fn getAnimIframeDimFromEl(ctx: *JSContext, global_obj: JSValue, fe: JSValue, prop: [*:0]const u8, prop_name: []const u8): f64? {
+    // 1. Inline style (e.g. iframe.style.width = "200px")
+    const st = unsafe { JS_GetPropertyStr(ctx, fe, "style") };
+    if (!jsIsException(st)) {
+        defer JS_FreeValue(ctx, st);
+        if (st.tag == JS_TAG_OBJECT) {
+            const sv = unsafe { JS_GetPropertyStr(ctx, st, prop) };
+            if (!jsIsException(sv)) {
+                defer JS_FreeValue(ctx, sv);
+                if (px := getAnimStrPx(ctx, sv, false)) return px;
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    } else {
+        clearPendingException(ctx);
+    }
+
+    // 2. Native computed style prop lookup (pure DOM+CSS, zero JS re-entrancy)
+    const nid_v = unsafe { JS_GetPropertyStr(ctx, fe, "_nid") };
+    if (!jsIsException(nid_v)) {
+        defer JS_FreeValue(ctx, nid_v);
+        let nid_f: f64 = 0.0;
+        if (nid_v.tag == JS_TAG_INT && jsValToDouble(ctx, nid_v, &nid_f) && nid_f > 0.0) {
+            const fn_val = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_get_computed_prop") };
+            if (!jsIsException(fn_val)) {
+                defer JS_FreeValue(ctx, fn_val);
+                if (JS_IsFunction(ctx, fn_val)) {
+                    const j_prop = unsafe { JS_NewStringLen(ctx, prop_name.ptr, prop_name.len) };
+                    defer JS_FreeValue(ctx, j_prop);
+                    let args: [2]JSValue = [JS_DupValue(ctx, nid_v), j_prop];
+                    const res = unsafe { JS_Call(ctx, fn_val, global_obj, 2, @ptrCast(&args[0])) };
+                    JS_FreeValue(ctx, args[0]);
+                    if (!jsIsException(res)) {
+                        defer JS_FreeValue(ctx, res);
+                        if (px := getAnimStrPx(ctx, res, false)) return px;
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                }
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    } else {
+        clearPendingException(ctx);
+    }
+
+    // 3. HTML width/height attribute fallback
+    const get_attr = unsafe { JS_GetPropertyStr(ctx, fe, "getAttribute") };
+    if (!jsIsException(get_attr)) {
+        defer JS_FreeValue(ctx, get_attr);
+        if (JS_IsFunction(ctx, get_attr)) {
+            const j_attr = unsafe { JS_NewStringLen(ctx, prop_name.ptr, prop_name.len) };
+            defer JS_FreeValue(ctx, j_attr);
+            let args: [1]JSValue = [j_attr];
+            const av = unsafe { JS_Call(ctx, get_attr, fe, 1, @ptrCast(&args[0])) };
+            if (!jsIsException(av)) {
+                defer JS_FreeValue(ctx, av);
+                if (px := getAnimStrPx(ctx, av, true)) return px;
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    } else {
+        clearPendingException(ctx);
+    }
+
+    return null;
+}
+
 fn getAnimViewportSizeForEl(ctx: *JSContext, el: JSValue, vw_out: *f64, vh_out: *f64, vi_out: *f64, vb_out: *f64) {
     if (g_in_anim_vp_lookup) {
         vw_out.* = if (g_anim_has_vp) g_anim_vp_vw else 800.0;
@@ -1541,29 +1636,58 @@ fn getAnimViewportSizeForEl(ctx: *JSContext, el: JSValue, vw_out: *f64, vh_out: 
             if (od.tag == JS_TAG_OBJECT) {
                 const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
                 if (!jsIsException(dv)) {
-                    if (dv.tag == JS_TAG_OBJECT) {
-                        const iw = unsafe { JS_GetPropertyStr(ctx, dv, "innerWidth") };
-                        if (!jsIsException(iw)) {
-                            let v: f64 = 0.0;
-                            if (jsValToDouble(ctx, iw, &v) && v > 0.0) {
-                                vw_out.* = v;
-                                got_w = true;
-                            }
-                        } else {
+                    let fe = unsafe { JS_GetPropertyStr(ctx, od, "_iframeElement") };
+                    if (jsIsException(fe)) {
+                        clearPendingException(ctx);
+                        fe = jsNull();
+                    }
+                    if (fe.tag != JS_TAG_OBJECT && dv.tag == JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, fe);
+                        fe = unsafe { JS_GetPropertyStr(ctx, dv, "_frameElement") };
+                        if (jsIsException(fe)) {
                             clearPendingException(ctx);
+                            fe = jsNull();
                         }
-                        JS_FreeValue(ctx, iw);
-                        const ih = unsafe { JS_GetPropertyStr(ctx, dv, "innerHeight") };
-                        if (!jsIsException(ih)) {
-                            let v: f64 = 0.0;
-                            if (jsValToDouble(ctx, ih, &v) && v > 0.0) {
-                                vh_out.* = v;
-                                got_h = true;
+                    }
+                    if (fe.tag == JS_TAG_OBJECT) {
+                        if (w := getAnimIframeDimFromEl(ctx, anim_g, fe, "width", "width")) {
+                            vw_out.* = w;
+                            got_w = true;
+                        }
+                        if (h := getAnimIframeDimFromEl(ctx, anim_g, fe, "height", "height")) {
+                            vh_out.* = h;
+                            got_h = true;
+                        }
+                    }
+                    JS_FreeValue(ctx, fe);
+
+                    if ((!got_w || !got_h) && dv.tag == JS_TAG_OBJECT) {
+                        if (!got_w) {
+                            const iw = unsafe { JS_GetPropertyStr(ctx, dv, "innerWidth") };
+                            if (!jsIsException(iw)) {
+                                let v: f64 = 0.0;
+                                if (jsValToDouble(ctx, iw, &v) && v > 0.0) {
+                                    vw_out.* = v;
+                                    got_w = true;
+                                }
+                            } else {
+                                clearPendingException(ctx);
                             }
-                        } else {
-                            clearPendingException(ctx);
+                            JS_FreeValue(ctx, iw);
                         }
-                        JS_FreeValue(ctx, ih);
+                        if (!got_h) {
+                            const ih = unsafe { JS_GetPropertyStr(ctx, dv, "innerHeight") };
+                            if (!jsIsException(ih)) {
+                                let v: f64 = 0.0;
+                                if (jsValToDouble(ctx, ih, &v) && v > 0.0) {
+                                    vh_out.* = v;
+                                    got_h = true;
+                                }
+                            } else {
+                                clearPendingException(ctx);
+                            }
+                            JS_FreeValue(ctx, ih);
+                        }
                     }
                     JS_FreeValue(ctx, dv);
                 } else {

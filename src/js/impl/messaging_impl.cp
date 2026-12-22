@@ -366,6 +366,7 @@ struct MessagePortData {
     flush_scheduled: bool,
     pending_close: bool,
     onmessage: JSValue,
+    onmessageerror: JSValue,
     onclose: JSValue,
     queue: ManagedVec<QueuedPortMessage>,
 }
@@ -443,6 +444,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         flush_scheduled: false,
         pending_close: false,
         onmessage: jsNull(),
+        onmessageerror: jsNull(),
         onclose: jsNull(),
         queue: ManagedVec<QueuedPortMessage>.init(alloc),
     };
@@ -470,6 +472,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
             }
         }
         JS_FreeValueRT(rt, data.onmessage);
+        JS_FreeValueRT(rt, data.onmessageerror);
         JS_FreeValueRT(rt, data.onclose);
         for (item of data.queue.items) {
             JS_FreeValueRT(rt, item.data);
@@ -485,6 +488,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
     if (ptr := JS_GetOpaque(val, g_messageport_class_id)) {
         const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.onmessage, mark_func);
+        JS_MarkValue(rt, data.onmessageerror, mark_func);
         JS_MarkValue(rt, data.onclose, mark_func);
         for (item of data.queue.items) {
             JS_MarkValue(rt, item.data, mark_func);
@@ -596,6 +600,29 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
         data.started = true;
         schedulePortFlush(ctx, this_val, data);
     }
+    return jsUndefined();
+}
+
+@c fn qjs_messageport_get_onmessageerror(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.onmessageerror);
+}
+
+@c fn qjs_messageport_set_onmessageerror(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onmessageerror);
+    if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) {
+        data.onmessageerror = JS_DupValue(ctx, unsafe { argv[0] });
+    } else {
+        data.onmessageerror = jsNull();
+    }
+    syncEventHandlerSlot(ctx, this_val, "messageerror", data.onmessageerror);
     return jsUndefined();
 }
 
@@ -753,8 +780,49 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
 }
 
 // ---------------------------------------------------------------------------
-// MessageChannel Constructor
+// MessageChannel Data & Constructor
 // ---------------------------------------------------------------------------
+
+struct MessageChannelData {
+    port1: JSValue,
+    port2: JSValue,
+}
+
+@c fn qjs_messagechannel_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_messagechannel_class_id)) {
+        const data = unsafe { @as(*MessageChannelData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.port1);
+        JS_FreeValueRT(rt, data.port2);
+        // QuickJS opaque MessageChannelData freed by GC finalizer.
+        unsafe { std.heap.c_allocator.destroy(data); }
+    }
+}
+
+@c fn qjs_messagechannel_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_messagechannel_class_id)) {
+        const data = unsafe { @as(*MessageChannelData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.port1, mark_func);
+        JS_MarkValue(rt, data.port2, mark_func);
+    }
+}
+
+@c fn qjs_messagechannel_get_port1(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messagechannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessageChannelData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.port1);
+}
+
+@c fn qjs_messagechannel_get_port2(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messagechannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessageChannelData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.port2);
+}
 
 @c fn qjs_messagechannel_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
@@ -792,8 +860,18 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
         d2.entangled_slot = d1.slot_id;
     }
 
-    * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port1", p1, JS_PROP_C_W_E) };
-    * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port2", p2, JS_PROP_C_W_E) };
+    // QuickJS opaque MessageChannelData owned by JS GC finalizer.
+    let data = unsafe { std.heap.c_allocator.create(MessageChannelData) } catch {
+        JS_FreeValue(ctx, p1);
+        JS_FreeValue(ctx, p2);
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = MessageChannelData{
+        port1: p1,
+        port2: p2,
+    };
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
 }
 
@@ -3011,6 +3089,7 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
         * = JS_SetPrototype(ctx, mp_proto, et_proto);
     }
     webidlDefineGetterSetter(ctx, mp_proto, "onmessage", qjs_messageport_get_onmessage, qjs_messageport_set_onmessage);
+    webidlDefineGetterSetter(ctx, mp_proto, "onmessageerror", qjs_messageport_get_onmessageerror, qjs_messageport_set_onmessageerror);
     webidlDefineGetterSetter(ctx, mp_proto, "onclose", qjs_messageport_get_onclose, qjs_messageport_set_onclose);
     webidlDefineMethod(ctx, mp_proto, "start", qjs_messageport_start, 0);
     webidlDefineMethod(ctx, mp_proto, "close", qjs_messageport_close, 0);
@@ -3018,6 +3097,9 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineToStringTag(ctx, mp_proto, "MessagePort");
     JS_SetClassProto(ctx, g_messageport_class_id, JS_DupValue(ctx, mp_proto));
     const mp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_messageport_ctor, "MessagePort", 0, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, mp_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, mp_ctor, mp_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MessagePort", mp_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, mp_proto);
@@ -3026,14 +3108,16 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     if (g_messagechannel_class_id == 0) * = JS_NewClassID(rt, &g_messagechannel_class_id);
     let mc_def = JSClassDef{
         class_name: "MessageChannel",
-        finalizer: null,
-        gc_mark: null,
+        finalizer: qjs_messagechannel_finalizer,
+        gc_mark: qjs_messagechannel_gc_mark,
         call_fn: null,
         exotic: null,
     };
     * = JS_NewClass(rt, g_messagechannel_class_id, &mc_def);
     webidlRegisterDescriptor(g_messagechannel_class_id, 0, "MessageChannel");
     const mc_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, mc_proto, "port1", qjs_messagechannel_get_port1, null);
+    webidlDefineGetterSetter(ctx, mc_proto, "port2", qjs_messagechannel_get_port2, null);
     webidlDefineToStringTag(ctx, mc_proto, "MessageChannel");
     JS_SetClassProto(ctx, g_messagechannel_class_id, JS_DupValue(ctx, mc_proto));
     const mc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_messagechannel_ctor, "MessageChannel", 0, JS_CFUNC_constructor, 0) };
@@ -3064,6 +3148,9 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineToStringTag(ctx, bc_proto, "BroadcastChannel");
     JS_SetClassProto(ctx, g_broadcastchannel_class_id, JS_DupValue(ctx, bc_proto));
     const bc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_broadcastchannel_ctor, "BroadcastChannel", 1, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && JS_IsFunction(ctx, et_ctor)) {
+        * = JS_SetPrototype(ctx, bc_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, bc_ctor, bc_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "BroadcastChannel", bc_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, bc_proto);
