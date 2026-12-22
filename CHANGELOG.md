@@ -2392,3 +2392,8 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: brand `Document.prototype.designMode` setter and `clear`/`captureEvents`/`releaseEvents` with `wldRequireDocBrand`.
 - `src/js/impl/index_boot_impl.cp`: add `ibRequireDocBrand` to `qjs_ib_doc_get_elements_by_name`.
 - Result: `html/dom/idlharness.https.html` `4,801 -> 4,829/5,823` (`+28`), `html/dom/idlharness.any.html` `2,125 -> 2,156/2,831` (`+31`); **`+59` in 1 batch, `+1,426` cumulative** across 31 consecutive positive batches (P2438–P2474).
+
+### P2476 (2026-12-22)
+- `src/js/impl/editing_modelcontext_impl.cp`: add `editRequireDocumentBrand` (reject non-object, own `"constructor"`, require `nodeType === 9`) to `execCommand`, `queryCommandSupported`, `queryCommandEnabled`, `queryCommandState`, `queryCommandIndeterm`, `queryCommandValue`.
+- `src/js/impl/html_classes_batch3_impl.cp`: define branded `error` and `srcObject` on `HTMLMediaElement.prototype` (`enumerable: true, configurable: true`).
+- Result: `html/dom/idlharness.https.html` `4,829 -> 4,843/5,822` (`+14`), `html/dom/idlharness.any.html` `2,156 -> 2,164/2,831` (`+8`); **`+22` in 1 batch, `+1,448` cumulative** across 32 consecutive positive batches (P2438–P2476).

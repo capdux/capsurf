@@ -1444,3 +1444,6 @@
 
 ### P2474 (2026-12-22)
 - Marked `HTMLTrackElement` & `HTMLMediaElement` WebIDL constants non-writable/non-configurable/enumerable and branded `designMode`/`clear`/`captureEvents`/`releaseEvents`/`getElementsByName`: **`+59` subtests in one batch** (`idlharness.https.html` `4,829/5,823`, `idlharness.any.html` `2,156/2,831`, **`+1,426` cumulative**).
+
+### P2476 (2026-12-22)
+- Branded all 6 `execCommand`/`queryCommand*` methods and added `HTMLMediaElement.prototype.{error,srcObject}`: **`+22` subtests** (`idlharness.https.html` `4,843/5,822`, `idlharness.any.html` `2,164/2,831`, **`+1,448` cumulative**).

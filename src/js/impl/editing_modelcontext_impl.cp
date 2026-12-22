@@ -8,6 +8,7 @@ import {
     JSContext,
     JSClassDef,
     JSGCObjectHeader,
+    JSPropertyDescriptor,
     JSValue,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
@@ -87,6 +88,7 @@ import { OwnedBytes, ManagedVec } from "cap:col";
 @c {
     fn JS_NewAtomLen(ctx: *JSContext, str: [*c]const u8, len: usize): u32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
 pub let g_modelcontext_class_id: u32 = 0;
@@ -21659,8 +21661,48 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
     return true;
 }
 
+fn editClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!jsIsObj(this_val)) return false;
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const own_rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (own_rc < 0) {
+        editClearExc(ctx);
+        return false;
+    }
+    if (own_rc > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return false;
+    }
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        editClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        editClearExc(ctx);
+        return false;
+    }
+    return nt == 9;
+}
+
 @c fn qjs_edit_query_command_supported(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsBool(false);
     const arg0 = unsafe { argv[0] };
     if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
@@ -21671,6 +21713,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 }
 
 @c fn qjs_edit_query_command_enabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsBool(false);
     const arg0 = unsafe { argv[0] };
     if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
@@ -21693,6 +21736,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 }
 
 @c fn qjs_edit_query_command_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsBool(false);
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
@@ -21813,6 +21857,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 }
 
 @c fn qjs_edit_query_command_indeterm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsBool(false);
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
@@ -21977,6 +22022,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 }
 
 @c fn qjs_edit_query_command_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNewString(ctx, "");
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
@@ -22381,6 +22427,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
 }
 
 @c fn qjs_edit_exec_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsBool(false);
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;

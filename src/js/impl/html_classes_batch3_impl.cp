@@ -2421,6 +2421,43 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     return jsUndefined();
 }
 
+@c fn qjs_media_error_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNull();
+}
+
+@c fn qjs_media_src_object_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const v = unsafe { JS_GetPropertyStr(ctx, st, "_srcObject") };
+    if (jsIsUndefined(v) || jsIsNull(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_media_src_object_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!jsIsNull(v) && !jsIsUndefined(v) && !isObjectOrFunction(v)) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type 'MediaStream or MediaSource or Blob'.");
+    }
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = unsafe { JS_SetPropertyStr(ctx, st, "_srcObject", jsNull()) };
+    } else {
+        * = unsafe { JS_SetPropertyStr(ctx, st, "_srcObject", JS_DupValue(ctx, v)) };
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_media_current_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3874,6 +3911,17 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineMediaStateProp(ctx, media_proto, "networkState", 10, jsUndefined());
     webidlDefineGetterSetter(ctx, media_proto, "src", qjs_media_src_get, qjs_media_src_set);
     webidlDefineGetterSetter(ctx, media_proto, "currentSrc", qjs_media_current_src_get, null);
+    {
+        const err_atom = unsafe { JS_NewAtom(ctx, "error") };
+        const err_get = unsafe { JS_NewCFunction2(ctx, qjs_media_error_get, "get error", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, err_atom, err_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, err_atom);
+        const so_atom = unsafe { JS_NewAtom(ctx, "srcObject") };
+        const so_get = unsafe { JS_NewCFunction2(ctx, qjs_media_src_object_get, "get srcObject", 0, JS_CFUNC_generic, 0) };
+        const so_set = unsafe { JS_NewCFunction2(ctx, qjs_media_src_object_set, "set srcObject", 1, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, so_atom, so_get, so_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, so_atom);
+    }
     defineB3ReflectBoolBranded(ctx, media_proto, "autoplay", 1, B3_BRAND_MEDIA);
     defineB3ReflectBoolBranded(ctx, media_proto, "controls", 2, B3_BRAND_MEDIA);
     defineB3ReflectBoolBranded(ctx, media_proto, "loop", 3, B3_BRAND_MEDIA);
