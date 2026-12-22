@@ -2690,3 +2690,10 @@
 - `src/js/impl/html_element_impl.cp`: make `CustomStateSet[Symbol.iterator]` non-enumerable and register `UserActivation`.
 - `src/js/impl/window_css_used_geom_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`: add `ugInlineReplacedVertBoxExtraPx`, `ugComputeAutoTableHeightPx`, and default `iframe` `2px inset` border.
 - Result: **`quirks/line-height-calculation.html` restored `23/23 PASS`**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, `quirks/percentage-height-calculation.html` `47/52`, **`html/dom/idlharness.https.html` `5,409/5,823` (`+19`, crossed `5,400`!)**, **`html/dom/idlharness.any.html` `2,485/2,831` (`+9`)**; **80 consecutive positive batches (`+2,335` cumulative).**
+
+### P2532 (2026-12-22)
+- `src/js/impl/events_sub_impl.cp`: register `ToggleEvent` and `CommandEvent` (inherit `Event`, full `gc_mark`/`finalizer` lifecycle).
+- `src/js/impl/node_core_impl.cp`: preserve uppercase `localName` case in `cloneNode`.
+- `src/js/impl/index_doc_ext_impl.cp`: use `deSetSubtreeOwner` in `deDocSyncChildMeta`.
+- `src/js/impl/window_css_used_geom_impl.cp`: return `vh` for nested `<body>` not directly under `doc_el` in `ugResolveQuirksPctCbHeight`.
+- Result: **`html/dom/idlharness.https.html` `5,409 -> 5,431/5,823` (`+22`)**, **`html/dom/idlharness.any.html` `2,485 -> 2,502/2,831` (`+17`, crossed `2,500`!)**; **81 consecutive positive batches (`+2,374` cumulative).**

@@ -2823,6 +2823,17 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
         }
 
         const is_doc_el = ugIsValidObj(doc_el) && ugSameJsValue(cur, doc_el);
+        const cur_tag = ugGetElTagLower(uctx, cur);
+        if (std.mem.eql(u8, cur_tag, "body") && !is_doc_el) {
+            const cur_par = ugGetParentElOrNode(uctx.ctx, cur);
+            const par_is_doc_el = ugIsValidObj(doc_el) && ugIsValidObj(cur_par) && ugSameJsValue(cur_par, doc_el);
+            JS_FreeValue(uctx.ctx, cur_par);
+            if (!par_is_doc_el) {
+                JS_FreeValue(uctx.ctx, c_map);
+                JS_FreeValue(uctx.ctx, cur);
+                return @max(0.0, vh);
+            }
+        }
         if (is_doc_el || !std.mem.eql(u8, c_disp, "inline")) {
             subtract += ugGetElVertBoxLossPx(uctx, c_map, c_fs, vw);
         }

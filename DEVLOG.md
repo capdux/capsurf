@@ -1621,3 +1621,7 @@
 ### P2531 (2026-12-22)
 - **Milestone**: **80 consecutive positive `idlharness` batches (`+2,335` cumulative)**; crossed **`5,400`** on `.https` (`5,409/5,823`, `CanvasRenderingContext2D` 100% green!).
 - Restored `quirks/line-height-calculation.html` `23/23 PASS` (`PASS=11,595 FAIL=148`); `quirks/percentage-height-calculation.html` at `47/52` (only 5 XML tests left).
+
+### P2532 (2026-12-22)
+- **Milestone**: Crossed **`2,500`** on `idlharness.any.html` (`2,502/2,831`) and hit `5,431/5,823` on `.https` (`+39` in 1 batch, **81 consecutive positive batches, `+2,374` cumulative**).
+- Confirmed `quirks/percentage-height-calculation.html` last 5 XML failures still return `184px` even with nested `<body>` returning `vh`, isolating the issue to `getElementById` / `replaceChild` caching.

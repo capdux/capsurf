@@ -3272,7 +3272,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     deSetParentNode(ctx, global, child, doc);
-    deSetOwnerDoc(ctx, global, child, doc);
+    deSetSubtreeOwner(ctx, global, child, doc);
 }
 
 @c fn qjs_de_doc_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

@@ -83,6 +83,8 @@ pub let g_devicemotioneventaccel_class_id: u32 = 0;
 pub let g_devicemotioneventrot_class_id: u32 = 0;
 pub let g_devicemotionevent_class_id: u32 = 0;
 pub let g_deviceorientationevent_class_id: u32 = 0;
+pub let g_toggleevent_class_id: u32 = 0;
+pub let g_commandevent_class_id: u32 = 0;
 
 // ---------------------------------------------------------------------------
 // Shared Helpers
@@ -2553,6 +2555,182 @@ fn readPropNumberOrNull(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, has_
 }
 
 // ---------------------------------------------------------------------------
+// 20. ToggleEvent
+// ---------------------------------------------------------------------------
+
+struct ToggleEventData {
+    old_state: []u8,
+    new_state: []u8,
+    source: JSValue,
+}
+
+@c fn qjs_toggleevent_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_toggleevent_class_id)) {
+        const data = unsafe { @as(*ToggleEventData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        freeSlice(alloc, data.old_state);
+        freeSlice(alloc, data.new_state);
+        JS_FreeValueRT(rt, data.source);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
+    }
+}
+
+@c fn qjs_toggleevent_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_toggleevent_class_id)) {
+        const data = unsafe { @as(*ToggleEventData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.source, mark_func);
+    }
+}
+
+@c fn qjs_toggleevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'ToggleEvent': Please use the 'new' operator.");
+    }
+    const obj = createSubclassInstance(ctx, g_toggleevent_class_id, new_target);
+    if (jsIsException(obj)) return jsException();
+    if (!callBaseEventCtor(ctx, obj, argc, argv)) {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let ok = true;
+    const old_state = readPropStringOrEmpty(ctx, opts, "oldState", alloc, &ok);
+    const new_state = readPropStringOrEmpty(ctx, opts, "newState", alloc, &ok);
+    const source = readPropOrNull(ctx, opts, "source", &ok);
+    if (!ok) {
+        freeSlice(alloc, old_state);
+        freeSlice(alloc, new_state);
+        JS_FreeValue(ctx, source);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    // QuickJS opaque EventData; released in GC finalizer.
+    let data = unsafe { alloc.create(ToggleEventData) } catch {
+        freeSlice(alloc, old_state);
+        freeSlice(alloc, new_state);
+        JS_FreeValue(ctx, source);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = ToggleEventData{
+        old_state: old_state,
+        new_state: new_state,
+        source: source,
+    };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    return obj;
+}
+
+@c fn qjs_toggleevent_get_oldstate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_toggleevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*ToggleEventData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, data.old_state);
+}
+
+@c fn qjs_toggleevent_get_newstate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_toggleevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*ToggleEventData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, data.new_state);
+}
+
+@c fn qjs_toggleevent_get_source(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_toggleevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*ToggleEventData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.source);
+}
+
+// ---------------------------------------------------------------------------
+// 21. CommandEvent
+// ---------------------------------------------------------------------------
+
+struct CommandEventData {
+    source: JSValue,
+    command: []u8,
+}
+
+@c fn qjs_commandevent_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_commandevent_class_id)) {
+        const data = unsafe { @as(*CommandEventData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        JS_FreeValueRT(rt, data.source);
+        freeSlice(alloc, data.command);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
+    }
+}
+
+@c fn qjs_commandevent_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_commandevent_class_id)) {
+        const data = unsafe { @as(*CommandEventData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.source, mark_func);
+    }
+}
+
+@c fn qjs_commandevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'CommandEvent': Please use the 'new' operator.");
+    }
+    const obj = createSubclassInstance(ctx, g_commandevent_class_id, new_target);
+    if (jsIsException(obj)) return jsException();
+    if (!callBaseEventCtor(ctx, obj, argc, argv)) {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let ok = true;
+    const source = readPropOrNull(ctx, opts, "source", &ok);
+    const command = readPropStringOrEmpty(ctx, opts, "command", alloc, &ok);
+    if (!ok) {
+        JS_FreeValue(ctx, source);
+        freeSlice(alloc, command);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    // QuickJS opaque EventData; released in GC finalizer.
+    let data = unsafe { alloc.create(CommandEventData) } catch {
+        JS_FreeValue(ctx, source);
+        freeSlice(alloc, command);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = CommandEventData{
+        source: source,
+        command: command,
+    };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    return obj;
+}
+
+@c fn qjs_commandevent_get_source(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_commandevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*CommandEventData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.source);
+}
+
+@c fn qjs_commandevent_get_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_commandevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*CommandEventData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, data.command);
+}
+
+// ---------------------------------------------------------------------------
 // Registration Entry Point
 // ---------------------------------------------------------------------------
 
@@ -2704,4 +2882,17 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     webidlDefineGetterSetter(ctx, do_proto, "gamma", qjs_deviceorientationevent_get_gamma, null);
     webidlDefineGetterSetter(ctx, do_proto, "absolute", qjs_deviceorientationevent_get_absolute, null);
     JS_FreeValue(ctx, do_proto);
+
+    // 20. ToggleEvent
+    const toggle_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_toggleevent_class_id, "ToggleEvent", "ToggleEvent", qjs_toggleevent_finalizer, qjs_toggleevent_gc_mark, qjs_toggleevent_ctor, 1);
+    webidlDefineGetterSetter(ctx, toggle_proto, "oldState", qjs_toggleevent_get_oldstate, null);
+    webidlDefineGetterSetter(ctx, toggle_proto, "newState", qjs_toggleevent_get_newstate, null);
+    webidlDefineGetterSetter(ctx, toggle_proto, "source", qjs_toggleevent_get_source, null);
+    JS_FreeValue(ctx, toggle_proto);
+
+    // 21. CommandEvent
+    const cmd_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_commandevent_class_id, "CommandEvent", "CommandEvent", qjs_commandevent_finalizer, qjs_commandevent_gc_mark, qjs_commandevent_ctor, 1);
+    webidlDefineGetterSetter(ctx, cmd_proto, "source", qjs_commandevent_get_source, null);
+    webidlDefineGetterSetter(ctx, cmd_proto, "command", qjs_commandevent_get_command, null);
+    JS_FreeValue(ctx, cmd_proto);
 }

@@ -3494,10 +3494,19 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             }
         }
 
+        let has_upper_loc = false;
+        if (loc_v.tag == JS_TAG_STRING && el_loc_s.len > 0) {
+            for (ch of el_loc_s) {
+                if (ch >= 'A' && ch <= 'Z') {
+                    has_upper_loc = true;
+                    break;
+                }
+            }
+        }
         let clone = jsNull();
         if (is_empty_ns && (is_via_ns || is_xml_owned || is_non_html_doc)) {
             clone = callMethod2(ctx, doc, "createElementNS", jsNull(), qname);
-        } else if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix)) {
+        } else if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && (!std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml") || has_prefix || has_upper_loc)) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);
         } else {
             const tag = getLowerTagName(ctx, node, alloc);
