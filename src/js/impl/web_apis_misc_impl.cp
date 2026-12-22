@@ -155,18 +155,28 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
 // ============================================================================
 
 @c fn qjs_timeranges_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
-    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    return JS_NewObjectClass(ctx, g_timeranges_class_id);
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn createEmptyTimeRanges(ctx: *JSContext): JSValue {
+    if (g_timeranges_class_id == 0) return jsUndefined();
+    const obj = JS_NewObjectClass(ctx, g_timeranges_class_id);
+    if (obj.tag == JS_TAG_OBJECT) {
+        unsafe { JS_SetOpaque(obj, @ptrFromInt(1)); }
+    }
+    return obj;
 }
 
 @c fn qjs_timeranges_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx; * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_timeranges_class_id) == null) return jsException();
     return jsInt(0);
 }
 
 @c fn qjs_timeranges_range_err(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_timeranges_class_id) == null) return jsException();
     return webidlThrowDOMException(ctx, "Index out of range", "IndexSizeError");
 }
 

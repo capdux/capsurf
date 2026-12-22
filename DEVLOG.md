@@ -1507,3 +1507,7 @@
 
 ### P2499 (2026-12-22)
 - Hit `5,044/5,822` on `idlharness.https.html` (`+29`) and cleared all `TextTrackCue` checks on `idlharness.any.html` (`2,266/2,831`, **`+1,751` cumulative** across 48 consecutive positive batches).
+
+### P2500 (2026-12-22)
+- Cleared all `TimeRanges` checks and added `HTMLMapElement.areas` (**`5,050/5,822`** & **`2,271/2,831`**, **`+1,762` cumulative** across 49 consecutive positive batches).
+- `[WPT_IO]` proved `nf[0]` (from `querySelectorAll`) is stamped with `_parentDoc`/`_ownerDocument`, while `fe` (from `nWin["iframe"]` used by inline script) is a distinct JS wrapper lacking both properties.

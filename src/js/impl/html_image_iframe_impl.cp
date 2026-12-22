@@ -5593,9 +5593,27 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     return iiGetOrCreateIframeWindow(ctx, unsafe { argv[0] }, opts);
 }
 
+@c fn qjs_ii_debug_io_log(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (std.c.getenv("WPT_DEBUG_IO") == null || argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    if (msg := iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc)) {
+        defer unsafe { alloc.free(msg); }
+        std.debug.print("[WPT_IO] {s}\n", .{msg});
+    }
+    return jsUndefined();
+}
+
 fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JSValue, html: JSValue, opts: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+        const existing_io_dbg = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_debug_io_log") };
+        if (!JS_IsFunction(ctx, existing_io_dbg)) {
+            iiDefineGlobalBothMethod(ctx, g, "__capsurf_debug_io_log", qjs_ii_debug_io_log, 1);
+        }
+        JS_FreeValue(ctx, existing_io_dbg);
+    }
     let helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_applyLoadedIframeHtmlImpl") };
     if (!JS_IsFunction(ctx, helper)) {
         JS_FreeValue(ctx, helper);
@@ -5874,22 +5892,37 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    if (typeof newDoc.querySelectorAll === "function") {
             \\      try {
             \\        var nestedFrames = newDoc.querySelectorAll("iframe, frame");
+            \\        var ioDbg = typeof globalThis.__capsurf_debug_io_log === "function" ? globalThis.__capsurf_debug_io_log : null;
+            \\        if (ioDbg) {
+            \\          ioDbg("applyLoaded nestedFrames doc='" + String(newDoc.URL || "") + "' count=" + nestedFrames.length);
+            \\        }
             \\        for (var nfi = 0; nfi < nestedFrames.length; nfi++) {
             \\          var nf = nestedFrames[nfi];
             \\          if (nf) {
+            \\            var odErr = "";
             \\            try {
             \\              Object.defineProperty(nf, "_ownerDocument", { value: newDoc, writable: true, configurable: true });
             \\              nf._parentDoc = newDoc;
             \\              if (newDoc !== globalThis.document && nf.ownerDocument !== newDoc) {
             \\                Object.defineProperty(nf, "ownerDocument", { value: newDoc, writable: true, configurable: true });
             \\              }
-            \\            } catch (_eOd) {}
-            \\            if (!nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function") {
+            \\            } catch (_eOd) {
+            \\              odErr = String(_eOd && _eOd.message ? _eOd.message : _eOd);
+            \\            }
+            \\            var willConnect = (!nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function");
+            \\            if (ioDbg) {
+            \\              ioDbg("applyLoaded nf[" + nfi + "] doc='" + String(newDoc.URL || "") + "' src='" + String(nf.getAttribute ? nf.getAttribute("src") : "") + "' hasOwner=" + (nf._ownerDocument === newDoc) + " hasParent=" + (nf._parentDoc === newDoc) + " odErr='" + odErr + "' willConnect=" + willConnect + " navSeq=" + String(nf._navSeq || 0) + " hasCW=" + Boolean(nf._contentWindow));
+            \\            }
+            \\            if (willConnect) {
             \\              globalThis.__capsurf_on_iframe_connected(nf, allowScripts ? undefined : { forceLazy: true });
             \\            }
             \\          }
             \\        }
-            \\      } catch (e) {}
+            \\      } catch (e) {
+            \\        if (typeof globalThis.__capsurf_debug_io_log === "function") {
+            \\          globalThis.__capsurf_debug_io_log("applyLoaded nestedFrames CATCH doc='" + String(newDoc.URL || "") + "' err='" + String(e && e.message ? e.message : e) + "'");
+            \\        }
+            \\      }
             \\      try {
             \\        var nestedObjs = newDoc.querySelectorAll("object");
             \\        var allowDownloads = !sandboxTokens || sandboxTokens.has("allow-downloads");

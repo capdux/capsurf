@@ -2503,3 +2503,10 @@
 - `src/js/impl/html_forms_extra_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLButtonElement.setCustomValidity`.
 - `src/js/impl/html_input_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLInputElement.setCustomValidity`.
 - Result: **`html/dom/idlharness.https.html` `5,015 -> 5,044/5,822` (`+29`)**, `html/dom/idlharness.any.html` `2,264 -> 2,266/2,831` (`+2`, `TextTrackCue` 100% green); **`+31` in 1 batch, `+1,751` cumulative** across 48 consecutive positive batches (P2438–P2499).
+
+### P2500 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: make `new TimeRanges()` throw `TypeError`, export `createEmptyTimeRanges`, and brand `length`/`start`/`end`.
+- `src/js/impl/html_classes_batch3_impl.cp`: use `createEmptyTimeRanges` for `buffered`/`played`/`seekable`.
+- `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLMapElement.prototype.areas`.
+- `src/js/impl/html_image_iframe_impl.cp` & `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` tracing for `nestedFrames` stamping & `pdoc_src`.
+- Result: **`html/dom/idlharness.https.html` `5,044 -> 5,050/5,822` (`+6`)**, `html/dom/idlharness.any.html` `2,266 -> 2,271/2,831` (`+5`, `TimeRanges` 100% green); **`+11` in 1 batch, `+1,762` cumulative** across 49 consecutive positive batches (P2438–P2500).

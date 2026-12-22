@@ -83,6 +83,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { createEmptyTimeRanges } from "./web_apis_misc_impl.cp";
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -4069,7 +4070,7 @@ fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, nam
     * = argc;
     * = argv;
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    const tr = createEmptyTimeRanges(ctx);
     if (isObjectOrFunction(tr)) return tr;
     JS_FreeValue(ctx, tr);
     return JS_NewObject(ctx);
@@ -4079,7 +4080,7 @@ fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, nam
     * = argc;
     * = argv;
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    const tr = createEmptyTimeRanges(ctx);
     if (isObjectOrFunction(tr)) return tr;
     JS_FreeValue(ctx, tr);
     return JS_NewObject(ctx);
@@ -4089,7 +4090,7 @@ fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, nam
     * = argc;
     * = argv;
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    const tr = createEmptyTimeRanges(ctx);
     if (isObjectOrFunction(tr)) return tr;
     JS_FreeValue(ctx, tr);
     return JS_NewObject(ctx);

@@ -53,6 +53,7 @@ import {
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
     JS_TAG_UNDEFINED,
@@ -3574,6 +3575,10 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const map_proto = initBatch2Class(ctx, rt, global_obj, &g_html_map_element_class_id, "HTMLMapElement", "HTMLMapElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, map_proto);
     defineReflectStrBranded(ctx, map_proto, "name", 27, B2_BRAND_MAP);
+    const map_areas_atom = unsafe { JS_NewAtom(ctx, "areas") };
+    const map_areas_get = unsafe { JS_NewCFunction2(ctx, qjs_map_areas_get, "get areas", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, map_proto, map_areas_atom, map_areas_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    JS_FreeAtom(ctx, map_areas_atom);
 
     // 13. HTMLObjectElement
     const obj_proto = initBatch2Class(ctx, rt, global_obj, &g_html_object_element_class_id, "HTMLObjectElement", "HTMLObjectElement", html_el_ctor, html_el_proto);
@@ -3604,6 +3609,19 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, obj_proto, "checkValidity", qjs_object_check_validity, 0);
     webidlDefineMethod(ctx, obj_proto, "reportValidity", qjs_object_report_validity, 0);
     webidlDefineMethod(ctx, obj_proto, "setCustomValidity", qjs_object_set_custom_validity, 1);
+}
+
+@c fn qjs_map_areas_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "map")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "getElementsByTagName") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return JS_NewArray(ctx);
+    const tag_js = jsNewString(ctx, "area");
+    defer JS_FreeValue(ctx, tag_js);
+    let args: [1]JSValue = [tag_js];
+    return unsafe { JS_Call(ctx, get_fn, this_val, 1, @ptrCast(&args[0])) };
 }
 
 @c fn qjs_object_form_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

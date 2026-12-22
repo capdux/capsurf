@@ -4401,18 +4401,45 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                     };
                 }
 
+                const dbg_io_pdoc = std.c.getenv("WPT_DEBUG_IO") != null;
+                let pdoc_src: []const u8 = "none";
+
                 let parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "_parentDoc");
-                if (jsIsException(parent_doc_for_clip) || !isJsObject(parent_doc_for_clip)) {
+                if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
+                    pdoc_src = "fe._parentDoc";
+                } else {
                     if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
                     parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "_ownerDocument");
+                    if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
+                        pdoc_src = "fe._ownerDocument";
+                    } else {
+                        if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
+                        parent_doc_for_clip = JS_GetPropertyStr(ctx, cur_doc, "_parentDocument");
+                        if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
+                            pdoc_src = "cur._parentDocument";
+                        } else {
+                            if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
+                            parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+                            if (!jsIsException(parent_doc_for_clip) && isJsObject(parent_doc_for_clip)) {
+                                pdoc_src = "fe.ownerDocument";
+                            }
+                        }
+                    }
                 }
-                if (jsIsException(parent_doc_for_clip) || !isJsObject(parent_doc_for_clip)) {
-                    if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
-                    parent_doc_for_clip = JS_GetPropertyStr(ctx, cur_doc, "_parentDocument");
-                }
-                if (jsIsException(parent_doc_for_clip) || !isJsObject(parent_doc_for_clip)) {
-                    if (jsIsException(parent_doc_for_clip)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc_for_clip);
-                    parent_doc_for_clip = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+                if (dbg_io_pdoc) {
+                    const chk_pd = JS_GetPropertyStr(ctx, fe, "_parentDoc");
+                    const chk_pd_obj = !jsIsException(chk_pd) && isJsObject(chk_pd);
+                    const chk_pd_exc = jsIsException(chk_pd);
+                    if (chk_pd_exc) clearPendingException(ctx) else JS_FreeValue(ctx, chk_pd);
+                    const chk_od = JS_GetPropertyStr(ctx, fe, "_ownerDocument");
+                    const chk_od_obj = !jsIsException(chk_od) && isJsObject(chk_od);
+                    const chk_od_exc = jsIsException(chk_od);
+                    if (chk_od_exc) clearPendingException(ctx) else JS_FreeValue(ctx, chk_od);
+                    const chk_cp = JS_GetPropertyStr(ctx, cur_doc, "_parentDocument");
+                    const chk_cp_obj = !jsIsException(chk_cp) && isJsObject(chk_cp);
+                    const chk_cp_exc = jsIsException(chk_cp);
+                    if (chk_cp_exc) clearPendingException(ctx) else JS_FreeValue(ctx, chk_cp);
+                    std.debug.print("[WPT_IO] fdepth={d} pdoc_src='{s}' fe._parentDoc={any}(exc={any}) fe._ownerDocument={any}(exc={any}) cur._parentDocument={any}(exc={any})\n", .{ fdepth, pdoc_src, chk_pd_obj, chk_pd_exc, chk_od_obj, chk_od_exc, chk_cp_obj, chk_cp_exc });
                 }
                 if (allow_scroll_margin) {
                     if (ioIframeHasOpaqueSandbox(ctx, fe)) {
