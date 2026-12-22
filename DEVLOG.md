@@ -1424,3 +1424,6 @@
 
 ### P2462 (2026-12-22)
 - Exposed `window.navigation` and branded `HTMLIFrameElement.{sandbox,allow,allowPaymentRequest,credentialless}`; reached **+1,290 cumulative subtests** across 24 consecutive positive batches on `html/dom/idlharness.{https,any}.html`.
+
+### P2463–P2468 (2026-12-22)
+- Fixed `window.clientInformation instanceof Navigator` init ordering, added `Document.parseHTML{,Unsafe}`, branded 20+ `Document.prototype` accessors, fixed premature `_contentWindow` suppression of parser-inserted iframe connection, and removed `try/catch` swallowing `contentWindow`/`contentDocument` prototype `TypeError`. Reached **+1,305 cumulative subtests** across 27 consecutive positive batches.

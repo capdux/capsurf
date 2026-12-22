@@ -2775,6 +2775,19 @@ fn installFetchEnv(ctx: *JSContext, global: JSValue) {
     wceCallGlobalIfFn(ctx, gt, "__capsurf_register_xhr_sse_classes");
     wceCallGlobalIfFn(ctx, gt, "__capsurf_register_performance_classes");
     wceCallGlobalIfFn(ctx, gt, "__capsurf_register_navigator_classes");
+    {
+        const nav_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Navigator") };
+        const nav_obj = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_navigator_obj") };
+        if (JS_IsFunction(ctx, nav_ctor) && wceIsObj(nav_obj)) {
+            const nav_proto = unsafe { JS_GetPropertyStr(ctx, nav_ctor, "prototype") };
+            if (wceIsObj(nav_proto)) {
+                * = JS_SetPrototype(ctx, nav_obj, nav_proto);
+            }
+            JS_FreeValue(ctx, nav_proto);
+        }
+        JS_FreeValue(ctx, nav_obj);
+        JS_FreeValue(ctx, nav_ctor);
+    }
 
     return jsUndefined();
 }

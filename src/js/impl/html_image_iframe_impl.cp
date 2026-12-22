@@ -7201,8 +7201,32 @@ fn iiClearExc(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
+fn iiHasOwnPropStr(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): bool {
+    if (!iiIsObjectOrFunction(obj)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+    defer JS_FreeValue(ctx, proto);
+    const has_own = unsafe { JS_GetPropertyStr(ctx, proto, "hasOwnProperty") };
+    defer JS_FreeValue(ctx, has_own);
+    if (!JS_IsFunction(ctx, has_own)) return false;
+    const key = unsafe { JS_NewStringLen(ctx, prop, std.mem.len(prop)) };
+    defer JS_FreeValue(ctx, key);
+    let args: [1]JSValue = [key];
+    const res = unsafe { JS_Call(ctx, has_own, obj, 1, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) {
+        iiClearExc(ctx);
+        return false;
+    }
+    return iiIsTruthy(ctx, res);
+}
+
 fn iiRequireIframeBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!iiIsObjectOrFunction(this_val)) return false;
+    if (iiHasOwnPropStr(ctx, this_val, "constructor")) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         iiClearExc(ctx);
@@ -7242,6 +7266,7 @@ fn iiRequireIframeBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 fn iiRequireFrameBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!iiIsObjectOrFunction(this_val)) return false;
+    if (iiHasOwnPropStr(ctx, this_val, "constructor")) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         iiClearExc(ctx);

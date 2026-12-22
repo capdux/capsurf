@@ -935,12 +935,12 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else unsafe { alloc.dupe(u8, "") catch unreachable };
                         JS_FreeValue(ctx, load_v);
                         if (std.mem.eql(u8, la, "lazy")) {
-                            if (!wldGetPropBool(ctx, f, "_lazyDeferred") && !wldGetPropBool(ctx, f, "_contentWindow") && !wldGetPropBool(ctx, f, "_navSeq")) {
+                            if (!wldGetPropBool(ctx, f, "_lazyDeferred") && !wldGetPropBool(ctx, f, "_navSeq")) {
                                 let args: [1]JSValue = [f];
                                 const r = unsafe { JS_Call(ctx, on_iframe, g, 1, @ptrCast(&args[0])) };
                                 if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
                             }
-                        } else if (!wldGetPropBool(ctx, f, "_contentWindow") && !wldGetPropBool(ctx, f, "_navSeq")) {
+                        } else if (!wldGetPropBool(ctx, f, "_navSeq")) {
                             let args: [1]JSValue = [f];
                             const r = unsafe { JS_Call(ctx, on_iframe, g, 1, @ptrCast(&args[0])) };
                             if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
@@ -1651,8 +1651,28 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     return jsUndefined();
 }
 
+fn wldRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!wldIsObj(this_val)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (wldHasOwnDesc(ctx, g, this_val, "constructor")) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        wldClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    const nt_i = @as(i32, @intFromFloat(wldToF64OrZero(ctx, nt_v)));
+    JS_FreeValue(ctx, nt_v);
+    return nt_i == 9;
+}
+
 @c fn qjs_wld_doc_currentscript_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_currentScript") };
     if (jsIsUndefined(v) || jsIsNull(v) || !jsToBool(ctx, v)) {
         JS_FreeValue(ctx, v);
@@ -1663,6 +1683,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
 @c fn qjs_wld_doc_referrer_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_referrer") };
     if (!jsIsUndefined(v)) return v;
     JS_FreeValue(ctx, v);
@@ -1676,6 +1697,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
 @c fn qjs_wld_doc_stylesheets_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     let fn_v = unsafe { JS_GetPropertyStr(ctx, g, "getOrCreateStyleSheetList") };
@@ -1697,6 +1719,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
 @c fn qjs_wld_doc_baseuri_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_computeDocumentBaseURI") };
@@ -1731,6 +1754,7 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
 @c fn qjs_wld_doc_compatmode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const ct = unsafe { JS_GetPropertyStr(ctx, this_val, "contentType") };
     if (!jsIsUndefined(ct) && !jsIsNull(ct) && jsToBool(ctx, ct)) {
@@ -2672,6 +2696,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
 
 @c fn qjs_wld_doc_charset_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, wldDetectDocumentCharsetSlice(ctx, this_val));
 }
 
@@ -2798,6 +2823,7 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 
 @c fn qjs_wld_doc_domain_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const d = wldDocBaseDomainSlice(ctx, alloc, this_val);
     defer unsafe { alloc.free(d); }
@@ -2805,7 +2831,8 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 }
 
 @c fn qjs_wld_doc_domain_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!wldIsObj(this_val) || argc < 1) return jsUndefined();
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return jsUndefined();
     const alloc = std.heap.c_allocator;
     const raw = wldToSliceLower(ctx, alloc, unsafe { argv[0] });
     defer unsafe { alloc.free(raw); }
@@ -2831,6 +2858,7 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 
 @c fn qjs_wld_doc_contenttype_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ct = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentType") };
     if (!jsIsUndefined(ct) && !jsIsNull(ct) && jsToBool(ctx, ct)) return ct;
     JS_FreeValue(ctx, ct);
@@ -2843,12 +2871,14 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 }
 
 @c fn qjs_wld_doc_designmode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, "off");
 }
 
 @c fn qjs_wld_doc_lastmodified_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const date_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Date") };
@@ -2892,11 +2922,10 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
 
 @c fn qjs_wld_doc_fullscreen_enabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (wldIsObj(this_val)) {
-        const flag = unsafe { JS_GetPropertyStr(ctx, this_val, "_fullscreenEnabled") };
-        defer JS_FreeValue(ctx, flag);
-        if (!jsIsUndefined(flag) && !jsIsNull(flag)) return jsBool(jsToBool(ctx, flag));
-    }
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const flag = unsafe { JS_GetPropertyStr(ctx, this_val, "_fullscreenEnabled") };
+    defer JS_FreeValue(ctx, flag);
+    if (!jsIsUndefined(flag) && !jsIsNull(flag)) return jsBool(jsToBool(ctx, flag));
     return jsBool(true);
 }
 
@@ -3003,12 +3032,14 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
 }
 
 @c fn qjs_wld_doc_visibility_state_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, "visible");
 }
 
 @c fn qjs_wld_doc_readystate_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const rs = unsafe { JS_GetPropertyStr(ctx, this_val, "_readyState") };
     if (!jsIsUndefined(rs) && !jsIsNull(rs) && jsToBool(ctx, rs)) return rs;
     JS_FreeValue(ctx, rs);
@@ -3046,19 +3077,20 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
 }
 
-@c fn qjs_wld_doc_fgcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return wldBodyAttrGet(ctx, this_val, "text"); }
-@c fn qjs_wld_doc_fgcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (argc >= 1) wldBodyAttrSet(ctx, this_val, "text", unsafe { argv[0] }); return jsUndefined(); }
-@c fn qjs_wld_doc_linkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return wldBodyAttrGet(ctx, this_val, "link"); }
-@c fn qjs_wld_doc_linkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (argc >= 1) wldBodyAttrSet(ctx, this_val, "link", unsafe { argv[0] }); return jsUndefined(); }
-@c fn qjs_wld_doc_vlinkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return wldBodyAttrGet(ctx, this_val, "vlink"); }
-@c fn qjs_wld_doc_vlinkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (argc >= 1) wldBodyAttrSet(ctx, this_val, "vlink", unsafe { argv[0] }); return jsUndefined(); }
-@c fn qjs_wld_doc_alinkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return wldBodyAttrGet(ctx, this_val, "alink"); }
-@c fn qjs_wld_doc_alinkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (argc >= 1) wldBodyAttrSet(ctx, this_val, "alink", unsafe { argv[0] }); return jsUndefined(); }
-@c fn qjs_wld_doc_bgcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; return wldBodyAttrGet(ctx, this_val, "bgcolor"); }
-@c fn qjs_wld_doc_bgcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (argc >= 1) wldBodyAttrSet(ctx, this_val, "bgcolor", unsafe { argv[0] }); return jsUndefined(); }
+@c fn qjs_wld_doc_fgcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); return wldBodyAttrGet(ctx, this_val, "text"); }
+@c fn qjs_wld_doc_fgcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); if (argc >= 1) wldBodyAttrSet(ctx, this_val, "text", unsafe { argv[0] }); return jsUndefined(); }
+@c fn qjs_wld_doc_linkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); return wldBodyAttrGet(ctx, this_val, "link"); }
+@c fn qjs_wld_doc_linkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); if (argc >= 1) wldBodyAttrSet(ctx, this_val, "link", unsafe { argv[0] }); return jsUndefined(); }
+@c fn qjs_wld_doc_vlinkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); return wldBodyAttrGet(ctx, this_val, "vlink"); }
+@c fn qjs_wld_doc_vlinkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); if (argc >= 1) wldBodyAttrSet(ctx, this_val, "vlink", unsafe { argv[0] }); return jsUndefined(); }
+@c fn qjs_wld_doc_alinkcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); return wldBodyAttrGet(ctx, this_val, "alink"); }
+@c fn qjs_wld_doc_alinkcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); if (argc >= 1) wldBodyAttrSet(ctx, this_val, "alink", unsafe { argv[0] }); return jsUndefined(); }
+@c fn qjs_wld_doc_bgcolor_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { * = argc; * = argv; if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); return wldBodyAttrGet(ctx, this_val, "bgcolor"); }
+@c fn qjs_wld_doc_bgcolor_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue { if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation"); if (argc >= 1) wldBodyAttrSet(ctx, this_val, "bgcolor", unsafe { argv[0] }); return jsUndefined(); }
 
 @c fn qjs_wld_doc_dir_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const de = unsafe { JS_GetPropertyStr(ctx, this_val, "documentElement") };
     defer JS_FreeValue(ctx, de);
     if (wldIsObj(de)) {
@@ -3085,6 +3117,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 }
 
 @c fn qjs_wld_doc_dir_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsUndefined();
     const de = unsafe { JS_GetPropertyStr(ctx, this_val, "documentElement") };
     defer JS_FreeValue(ctx, de);
@@ -3105,6 +3138,60 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 // ============================================================================
 // Main Installer (__capsurf_install_window_lifecycle_doc)
 // ============================================================================
+
+@c fn qjs_wld_doc_parse_html_unsafe(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const parser_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMParser") };
+    defer JS_FreeValue(ctx, parser_ctor);
+    if (!JS_IsFunction(ctx, parser_ctor)) {
+        return webidlThrowTypeError(ctx, "DOMParser is not available");
+    }
+    let no_args: [1]JSValue = [jsUndefined()];
+    const parser = unsafe { JS_CallConstructor(ctx, parser_ctor, 0, @ptrCast(&no_args[0])) };
+    if (jsIsException(parser)) return parser;
+    defer JS_FreeValue(ctx, parser);
+    const parse_fn = unsafe { JS_GetPropertyStr(ctx, parser, "parseFromString") };
+    defer JS_FreeValue(ctx, parse_fn);
+    if (!JS_IsFunction(ctx, parse_fn)) {
+        return webidlThrowTypeError(ctx, "DOMParser.parseFromString is not available");
+    }
+    const mime_val = jsNewString(ctx, "text/html");
+    defer JS_FreeValue(ctx, mime_val);
+    let pargs: [2]JSValue = [unsafe { argv[0] }, mime_val];
+    return unsafe { JS_Call(ctx, parse_fn, parser, 2, @ptrCast(&pargs[0])) };
+}
+
+@c fn qjs_wld_doc_parse_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'parseHTML' on 'Document': 1 argument required, but only 0 present.");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const parser_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMParser") };
+    defer JS_FreeValue(ctx, parser_ctor);
+    if (!JS_IsFunction(ctx, parser_ctor)) {
+        return webidlThrowTypeError(ctx, "DOMParser is not available");
+    }
+    let no_args: [1]JSValue = [jsUndefined()];
+    const parser = unsafe { JS_CallConstructor(ctx, parser_ctor, 0, @ptrCast(&no_args[0])) };
+    if (jsIsException(parser)) return parser;
+    defer JS_FreeValue(ctx, parser);
+    const parse_fn = unsafe { JS_GetPropertyStr(ctx, parser, "parseFromString") };
+    defer JS_FreeValue(ctx, parse_fn);
+    if (!JS_IsFunction(ctx, parse_fn)) {
+        return webidlThrowTypeError(ctx, "DOMParser.parseFromString is not available");
+    }
+    const mime_val = jsNewString(ctx, "text/html");
+    defer JS_FreeValue(ctx, mime_val);
+    let pargs: [2]JSValue = [unsafe { argv[0] }, mime_val];
+    return unsafe { JS_Call(ctx, parse_fn, parser, 2, @ptrCast(&pargs[0])) };
+}
 
 @c fn qjs_install_window_lifecycle_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
@@ -3206,6 +3293,12 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         if (wldIsObj(doc_proto)) {
             * = JS_SetConstructor(ctx, wrapped_ctor, doc_proto);
         }
+        const phu_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_parse_html_unsafe, "parseHTMLUnsafe", 1, JS_CFUNC_generic, 0) };
+        wldMarkNative(ctx, g, phu_fn, "parseHTMLUnsafe");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, wrapped_ctor, "parseHTMLUnsafe", phu_fn, JS_PROP_C_W_E); }
+        const ph_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_parse_html, "parseHTML", 1, JS_CFUNC_generic, 0) };
+        wldMarkNative(ctx, g, ph_fn, "parseHTML");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, wrapped_ctor, "parseHTML", ph_fn, JS_PROP_C_W_E); }
         wldMarkNative(ctx, g, wrapped_ctor, "Document");
         wldSetGlobalBoth(ctx, g, "Document", wrapped_ctor);
         JS_FreeValue(ctx, wrapped_ctor);
@@ -3214,6 +3307,12 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         if (wldIsObj(node_proto)) * = JS_SetPrototype(ctx, doc_proto, node_proto);
         const doc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_ctor, "Document", 0, JS_CFUNC_constructor, 0) };
         * = JS_SetConstructor(ctx, doc_ctor, doc_proto);
+        const phu_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_parse_html_unsafe, "parseHTMLUnsafe", 1, JS_CFUNC_generic, 0) };
+        wldMarkNative(ctx, g, phu_fn, "parseHTMLUnsafe");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, doc_ctor, "parseHTMLUnsafe", phu_fn, JS_PROP_C_W_E); }
+        const ph_fn = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_parse_html, "parseHTML", 1, JS_CFUNC_generic, 0) };
+        wldMarkNative(ctx, g, ph_fn, "parseHTML");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, doc_ctor, "parseHTML", ph_fn, JS_PROP_C_W_E); }
         wldSetGlobalBoth(ctx, g, "Document", doc_ctor);
         wldMarkNative(ctx, g, doc_ctor, "Document");
         JS_FreeValue(ctx, doc_ctor);

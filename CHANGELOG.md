@@ -2353,3 +2353,10 @@
 - `src/js/impl/web_apis_misc_impl.cp`: instantiate `Navigation` class and expose `[Replaceable]` `window.navigation` getter.
 - `src/js/impl/html_image_iframe_impl.cp`: add `iiRequireIframeBrand` wrapper on `sandbox` token list and brand `allow`, `allowPaymentRequest`, `credentialless`.
 - Result: `html/dom/idlharness.https.html` `4,757 -> 4,762/5,823` (`+5`), `html/dom/idlharness.any.html` `2,084 -> 2,087/2,831` (`+3`); **`+1,290` cumulative** across P2438–P2462.
+
+### P2463–P2468 (2026-12-22)
+- `src/js/impl/html_image_iframe_impl.cp`: reject own `"constructor"` in `iiRequireIframeBrand` / `iiRequireFrameBrand`.
+- `src/js/impl/window_core_env_impl.cp`: set `global.__capsurf_navigator_obj` prototype to `Navigator.prototype` after `__capsurf_register_navigator_classes` (fixes `window.clientInformation instanceof Navigator`).
+- `src/js/impl/window_lifecycle_doc_impl.cp`: add static `Document.parseHTMLUnsafe` and `Document.parseHTML`; add `wldRequireDocBrand` and apply to `domain`, `currentScript`, `referrer`, `styleSheets`, `baseURI`, `compatMode`, `charset`/`characterSet`/`inputEncoding`, `contentType`, `designMode`, `lastModified`, `fullscreenEnabled`, `visibilityState`, `readyState`, `fgColor`/`linkColor`/`vlinkColor`/`alinkColor`/`bgColor`, `dir`; drop premature `_contentWindow` guard on iframe connect.
+- `src/eval/wpt_native_runner.cp`: drop premature `_contentWindow` guard in `_connectDocIframes` and script pre-check; stop swallowing `TypeError` in `contentWindow`/`contentDocument` wrappers.
+- Result: `html/dom/idlharness.https.html` `4,762 -> 4,773/5,823` (`+11`), `html/dom/idlharness.any.html` `2,087 -> 2,091/2,831` (`+4`); **`+1,305` cumulative** across P2438–P2468.

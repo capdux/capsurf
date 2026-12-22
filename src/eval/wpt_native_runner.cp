@@ -3306,7 +3306,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        get: function() {\n" ++
     "          var win = null;\n" ++
     "          if (origCwGet) {\n" ++
-    "            try { win = origCwGet.call(this); } catch (_e) {}\n" ++
+    "            win = origCwGet.call(this);\n" ++
     "            if (win === null) return null;\n" ++
     "          }\n" ++
     "          if (!win || typeof win !== 'object') {\n" ++
@@ -3324,7 +3324,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        get: function() {\n" ++
     "          var fdoc = null;\n" ++
     "          if (origCdGet) {\n" ++
-    "            try { fdoc = origCdGet.call(this); } catch (_e) {}\n" ++
+    "            fdoc = origCdGet.call(this);\n" ++
     "            if (fdoc === null) return null;\n" ++
     "          }\n" ++
     "          if (fdoc && typeof fdoc === 'object') {\n" ++
@@ -12775,7 +12775,7 @@ pub struct WptNativeRunner {
             let eval_val = jsNull();
             {
                 let cs_buf: [1536]u8 = undefined;
-                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && !_f._contentWindow && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
+                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
                 if (cs_js.len > 0) {
                     const sv = ctx.eval(cs_js);
                     ctx.freeValue(sv);
@@ -12919,7 +12919,7 @@ pub struct WptNativeRunner {
             "        for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
             "          var _f = _ifs[_ii];\n" ++
             "          if (!_f) continue;\n" ++
-            "          try { if (!_f._navSeq && !_f._contentWindow) __capsurf_on_iframe_connected(_f); } catch (_e) {}\n" ++
+            "          try { if (!_f._navSeq) __capsurf_on_iframe_connected(_f); } catch (_e) {}\n" ++
             "          var _cdoc = null;\n" ++
             "          try { _cdoc = _f._contentDocument || (_f._contentWindow && _f._contentWindow.document) || _f.contentDocument || (_f.contentWindow && _f.contentWindow.document) || null; } catch (_eCd) {}\n" ++
             "          if (_cdoc && _cdoc !== doc) _connectDocIframes(_cdoc, depth + 1);\n" ++
