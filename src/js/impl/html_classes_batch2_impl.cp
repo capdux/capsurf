@@ -522,6 +522,7 @@ const B2_BRAND_SCRIPT: i32 = 4;
 const B2_BRAND_STYLE: i32 = 5;
 const B2_BRAND_LINK: i32 = 6;
 const B2_BRAND_OBJECT: i32 = 7;
+const B2_BRAND_BASE: i32 = 8;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -614,6 +615,7 @@ fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_STYLE) return b2RequireLocalBrand(ctx, this_val, "style");
     if (brand == B2_BRAND_LINK) return b2RequireLocalBrand(ctx, this_val, "link");
     if (brand == B2_BRAND_OBJECT) return b2RequireLocalBrand(ctx, this_val, "object");
+    if (brand == B2_BRAND_BASE) return b2RequireLocalBrand(ctx, this_val, "base");
     return true;
 }
 
@@ -1494,7 +1496,7 @@ fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
 @c fn qjs_base_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "base")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     let doc_url = jsUndefined();
@@ -1548,6 +1550,7 @@ fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
 }
 
 @c fn qjs_base_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "base")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "href", v);
 }
@@ -3374,7 +3377,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const base_proto = initBatch2Class(ctx, rt, global_obj, &g_html_base_element_class_id, "HTMLBaseElement", "HTMLBaseElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, base_proto);
     webidlDefineGetterSetter(ctx, base_proto, "href", qjs_base_href_get, qjs_base_href_set);
-    defineReflectStr(ctx, base_proto, "target", 0);
+    defineReflectStrBranded(ctx, base_proto, "target", 0, B2_BRAND_BASE);
 
     // 4. HTMLImageElement & Image constructor
     const img_proto = initBatch2Class(ctx, rt, global_obj, &g_html_image_element_class_id, "HTMLImageElement", "HTMLImageElement", html_el_ctor, html_el_proto);

@@ -2839,6 +2839,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
 @c fn qjs_its_inner_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let anc = itsGetParentElOrNode(ctx, this_val);
     while (itsGetNodeType(ctx, anc) == 1) {
         if (itsIsContentVisibilitySkipped(ctx, anc, jsNull())) {
@@ -2863,6 +2864,7 @@ fn itsCollectRenderedTextImpl(ctx: *JSContext, root: JSValue): JSValue {
 }
 
 @c fn qjs_its_inner_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const str_val = if (jsIsNull(v)) jsNewString(ctx, "") else JS_DupValue(ctx, v);
     defer JS_FreeValue(ctx, str_val);
@@ -2985,6 +2987,7 @@ fn itsRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
 @c fn qjs_its_outer_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return unsafe { JS_GetPropertyStr(ctx, this_val, "innerText") };
 }
 
@@ -3039,6 +3042,7 @@ fn itsMergeAdjacentTextNodes(ctx: *JSContext, parent: JSValue, a: JSValue, b: JS
 }
 
 @c fn qjs_its_outer_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!itsRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const parent = unsafe { JS_GetPropertyStr(ctx, this_val, "parentNode") };
     defer JS_FreeValue(ctx, parent);
     if (!itsIsTruthy(ctx, parent)) {
@@ -4408,13 +4412,21 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     webidlDefineMethod(ctx, global_obj, "__capsurf_clearHtmlEventHandlerCache", qjs_its_clear_html_ev_cache, 2);
 
     // innerText, draggable, outerText on HTMLElement.prototype
-    webidlDefineGetterSetter(ctx, html_proto, "innerText", qjs_its_inner_text_get, qjs_its_inner_text_set);
+    const it_atom = unsafe { JS_NewAtom(ctx, "innerText") };
+    defer JS_FreeAtom(ctx, it_atom);
+    const it_get = unsafe { JS_NewCFunction2(ctx, qjs_its_inner_text_get, "get innerText", 0, JS_CFUNC_generic, 0) };
+    const it_set = unsafe { JS_NewCFunction2(ctx, qjs_its_inner_text_set, "set innerText", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, html_proto, it_atom, it_get, it_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     const drag_atom = unsafe { JS_NewAtom(ctx, "draggable") };
     defer JS_FreeAtom(ctx, drag_atom);
     const drag_get = unsafe { JS_NewCFunction2(ctx, qjs_its_draggable_get, "get draggable", 0, JS_CFUNC_generic, 0) };
     const drag_set = unsafe { JS_NewCFunction2(ctx, qjs_its_draggable_set, "set draggable", 1, JS_CFUNC_generic, 0) };
     * = JS_DefinePropertyGetSet(ctx, html_proto, drag_atom, drag_get, drag_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    webidlDefineGetterSetter(ctx, html_proto, "outerText", qjs_its_outer_text_get, qjs_its_outer_text_set);
+    const ot_atom = unsafe { JS_NewAtom(ctx, "outerText") };
+    defer JS_FreeAtom(ctx, ot_atom);
+    const ot_get = unsafe { JS_NewCFunction2(ctx, qjs_its_outer_text_get, "get outerText", 0, JS_CFUNC_generic, 0) };
+    const ot_set = unsafe { JS_NewCFunction2(ctx, qjs_its_outer_text_set, "set outerText", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, html_proto, ot_atom, ot_get, ot_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // Rendering helpers exported on global
     webidlDefineMethod(ctx, global_obj, "__capsurf_createRenderedTextFragment", qjs_its_create_rendered_text_fragment, 2);

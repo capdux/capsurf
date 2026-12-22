@@ -756,6 +756,26 @@ fn wceSetUndefinedPropNull(ctx: *JSContext, target: JSValue, prop: [*:0]const u8
     }
 }
 
+@c fn wceFrameElementGetterFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNull();
+}
+
+fn wceDefineReadonlyNullGetter(ctx: *JSContext, target: JSValue, prop: [*:0]const u8) {
+    const cur = unsafe { JS_GetPropertyStr(ctx, target, prop) };
+    const is_undef = jsIsUndefined(cur);
+    JS_FreeValue(ctx, cur);
+    if (is_undef) {
+        const atom = unsafe { JS_NewAtom(ctx, prop) };
+        defer JS_FreeAtom(ctx, atom);
+        const getter = unsafe { JS_NewCFunction2(ctx, wceFrameElementGetterFn, prop, 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, target, atom, getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    }
+}
+
 fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
     const check_fn = JS_NewCFunction2(ctx, wceCheckGlobalThisFn, "__capsurf_checkGlobalThis", 1, JS_CFUNC_generic, 0);
     unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_checkGlobalThis", check_fn); }
@@ -964,7 +984,7 @@ fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
             wceSetFalsyPropToTarget(ctx, wt, "top", wt);
             wceSetFalsyPropToTarget(ctx, wt, "frames", wt);
             wceSetUndefinedPropNull(ctx, wt, "opener");
-            wceSetUndefinedPropNull(ctx, wt, "frameElement");
+            wceDefineReadonlyNullGetter(ctx, wt, "frameElement");
         }
         JS_FreeValue(ctx, wt);
     }

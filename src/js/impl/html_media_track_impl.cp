@@ -1767,6 +1767,66 @@ fn hmtDefineMetaReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const 
     JS_FreeValue(ctx, aname);
 }
 
+@c fn qjs_hmt_body_attr_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "body")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_body_attr_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "body")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineBodyReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_body_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_body_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
+@c fn qjs_hmt_frameset_attr_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_frameset_attr_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "frameset")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
 fn hmtDefineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
     const aname = jsNewString(ctx, attr_name);
     let adata: [1]JSValue = [aname];
@@ -2654,8 +2714,8 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         while (ai < fs_attrs.len) : (ai += 1) {
             const aname = jsNewString(ctx, fs_attrs[ai]);
             let adata: [1]JSValue = [aname];
-            const fg = unsafe { JS_NewCFunctionData2(ctx, qjs_frameset_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
-            const fs = unsafe { JS_NewCFunctionData2(ctx, qjs_frameset_attr_set, "", 1, 0, 1, @ptrCast(&adata[0])) };
+            const fg = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_frameset_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+            const fs = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_frameset_attr_set, "", 1, 0, 1, @ptrCast(&adata[0])) };
             const aatom = JS_NewAtom(ctx, fs_attrs[ai].ptr);
             * = JS_DefinePropertyGetSet(ctx, fs_proto, aatom, fg, fs, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
             JS_FreeAtom(ctx, aatom);
@@ -2670,12 +2730,12 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 9b. Simple HTML element obsolete/standard reflected attributes
     if (hmtIsObj(body_proto)) {
-        hmtDefineReflectStr(ctx, body_proto, "text", "text", true);
-        hmtDefineReflectStr(ctx, body_proto, "link", "link", true);
-        hmtDefineReflectStr(ctx, body_proto, "vLink", "vlink", true);
-        hmtDefineReflectStr(ctx, body_proto, "aLink", "alink", true);
-        hmtDefineReflectStr(ctx, body_proto, "bgColor", "bgcolor", true);
-        hmtDefineReflectStr(ctx, body_proto, "background", "background", false);
+        hmtDefineBodyReflectStr(ctx, body_proto, "text", "text", true);
+        hmtDefineBodyReflectStr(ctx, body_proto, "link", "link", true);
+        hmtDefineBodyReflectStr(ctx, body_proto, "vLink", "vlink", true);
+        hmtDefineBodyReflectStr(ctx, body_proto, "aLink", "alink", true);
+        hmtDefineBodyReflectStr(ctx, body_proto, "bgColor", "bgcolor", true);
+        hmtDefineBodyReflectStr(ctx, body_proto, "background", "background", false);
     }
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLHeadingElement");

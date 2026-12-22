@@ -2283,3 +2283,10 @@
 - `src/js/impl/html_element_impl.cp`: add `HTMLElement.prototype.autocapitalize` getter/setter with brand check and `JS_PROP_ENUMERABLE`.
 - `src/js/impl/html_classes_batch1_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableSectionElement`, `HTMLTableRowElement`, `HTMLTableCellElement`, and `HTMLTableColElement`.
 - Result: `html/dom/idlharness.https.html` `4,555 -> 4,598/5,823` (`+43`), `html/dom/idlharness.any.html` `1,909 -> 1,950/2,831` (`+41`); **`+989` cumulative** across P2438–P2450.
+
+## P2451 (2026-12-22)
+- `src/js/impl/html_innertext_slot_impl.cp`: add `itsRequireElementBrand` and `JS_PROP_ENUMERABLE` on `innerText`/`outerText`.
+- `src/js/impl/html_element_impl.cp`: add `HTMLElement.prototype.autocorrect` getter/setter with brand check and `JS_PROP_ENUMERABLE`.
+- `src/js/impl/window_core_env_impl.cp`: make `Window.frameElement` a readonly getter (`setter === undefined`).
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_media_track_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: add case-insensitive `localName` brand checks for `HTMLBaseElement`, `HTMLBodyElement`, `HTMLFrameSetElement`, and `HTMLFrameElement`.
+- Result: `html/dom/idlharness.https.html` `4,598 -> 4,623/5,823` (`+25`), `html/dom/idlharness.any.html` `1,950 -> 1,974/2,831` (`+24`); **`+1,038` cumulative** across P2438–P2451.

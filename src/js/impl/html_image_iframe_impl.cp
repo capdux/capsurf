@@ -7240,6 +7240,45 @@ fn iiRequireIframeBrand(ctx: *JSContext, this_val: JSValue): bool {
     return std.ascii.eqlIgnoreCase(s, "iframe");
 }
 
+fn iiRequireFrameBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!iiIsObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        iiClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        iiClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        iiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        iiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 5) return false;
+    const s = unsafe { ptr.?[0..5] };
+    return std.ascii.eqlIgnoreCase(s, "frame");
+}
+
 fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     if (!iiIsObjectOrFunction(iframe_el)) return false;
     const alloc = std.heap.c_allocator;
@@ -7483,7 +7522,13 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
     return iiIframeOrFrameSrcSet(ctx, this_val, argc, argv, true);
 }
 
+@c fn qjs_frame_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_iframe_src_get(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_frame_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return iiIframeOrFrameSrcSet(ctx, this_val, argc, argv, false);
 }
 
@@ -7529,7 +7574,7 @@ fn iiIsOwnerWindowDetached(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_frame_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const conn = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
     const is_conn = iiIsTruthy(ctx, conn);
     JS_FreeValue(ctx, conn);
@@ -7647,6 +7692,7 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
 @c fn qjs_frame_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return iiFrameContentDocCommon(ctx, this_val, false);
 }
 
@@ -7676,6 +7722,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     const brand = magic >> 8;
     const idx = magic & 0xFF;
     if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (brand == 2 && !iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx < 0 || idx >= 9) return jsNewString(ctx, "");
     if (idx == 5) {
         // HTMLFrameElement.longDesc reflects as a URL
@@ -7711,6 +7758,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     const brand = magic >> 8;
     const idx = magic & 0xFF;
     if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (brand == 2 && !iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx < 0 || idx >= 9) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     // Only marginHeight (3) and marginWidth (4) have [LegacyNullToEmptyString]
@@ -7755,10 +7803,12 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
 @c fn qjs_frame_no_resize_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "noresize");
 }
 
 @c fn qjs_frame_no_resize_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, "noresize", val);
 }
@@ -7792,6 +7842,10 @@ fn iiDefineReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8,
 
 fn iiDefineReflectStrIframe(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
     iiDefineReflectStrBranded(ctx, proto, prop_name, attr_idx, 1);
+}
+
+fn iiDefineReflectStrFrame(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
+    iiDefineReflectStrBranded(ctx, proto, prop_name, attr_idx, 2);
 }
 
 // ============================================================================
@@ -8472,15 +8526,15 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         html_el_proto,
     );
     defer JS_FreeValue(ctx, frame_proto);
-    webidlDefineGetterSetter(ctx, frame_proto, "src", qjs_iframe_src_get, qjs_frame_src_set);
+    webidlDefineGetterSetter(ctx, frame_proto, "src", qjs_frame_src_get, qjs_frame_src_set);
     webidlDefineGetterSetter(ctx, frame_proto, "contentWindow", qjs_frame_content_window_get, null);
     webidlDefineGetterSetter(ctx, frame_proto, "contentDocument", qjs_frame_content_document_get, null);
-    iiDefineReflectStr(ctx, frame_proto, "name", 0);
-    iiDefineReflectStr(ctx, frame_proto, "scrolling", 1);
-    iiDefineReflectStr(ctx, frame_proto, "frameBorder", 2);
-    iiDefineReflectStr(ctx, frame_proto, "marginHeight", 3);
-    iiDefineReflectStr(ctx, frame_proto, "marginWidth", 4);
-    iiDefineReflectStr(ctx, frame_proto, "longDesc", 5);
+    iiDefineReflectStrFrame(ctx, frame_proto, "name", 0);
+    iiDefineReflectStrFrame(ctx, frame_proto, "scrolling", 1);
+    iiDefineReflectStrFrame(ctx, frame_proto, "frameBorder", 2);
+    iiDefineReflectStrFrame(ctx, frame_proto, "marginHeight", 3);
+    iiDefineReflectStrFrame(ctx, frame_proto, "marginWidth", 4);
+    iiDefineReflectStrFrame(ctx, frame_proto, "longDesc", 5);
     webidlDefineGetterSetter(ctx, frame_proto, "noResize", qjs_frame_no_resize_get, qjs_frame_no_resize_set);
 }
 

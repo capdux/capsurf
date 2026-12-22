@@ -3885,6 +3885,33 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
     return heSetAttrStringified(ctx, this_val, "autocapitalize", argc, argv);
 }
 
+@c fn qjs_he_get_autocorrect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = heElGetAttr(ctx, this_val, "autocorrect");
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsBool(true);
+    }
+    const alloc = std.heap.c_allocator;
+    const low = heJsValToLowerSlice(ctx, raw, alloc);
+    JS_FreeValue(ctx, raw);
+    if (ls := low) {
+        const is_off = std.mem.eql(u8, ls, "off");
+        heFree(alloc, ls);
+        if (is_off) return jsBool(false);
+    }
+    return jsBool(true);
+}
+
+@c fn qjs_he_set_autocorrect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    heElSetAttrStr(ctx, this_val, "autocorrect", if (JS_ToBool(ctx, v) > 0) "on" else "off");
+    return jsUndefined();
+}
+
 @c fn qjs_he_get_enter_key_hint(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5685,6 +5712,7 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineGetterSetterFlags(ctx, proto, "nonce", qjs_he_get_nonce, qjs_he_set_nonce, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "inputMode", qjs_he_get_input_mode, qjs_he_set_input_mode, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "autocapitalize", qjs_he_get_autocapitalize, qjs_he_set_autocapitalize, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "autocorrect", qjs_he_get_autocorrect, qjs_he_set_autocorrect, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "enterKeyHint", qjs_he_get_enter_key_hint, qjs_he_set_enter_key_hint, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     heDefineGetterSetterFlags(ctx, proto, "contentEditable", qjs_he_get_content_editable, qjs_he_set_content_editable, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "isContentEditable", qjs_he_get_is_content_editable, null, JS_PROP_CONFIGURABLE);
