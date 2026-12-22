@@ -2834,7 +2834,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 @c fn qjs_node_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
     if (cached.tag == JS_TAG_OBJECT) return cached;
     JS_FreeValue(ctx, cached);
@@ -3864,10 +3864,29 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 // Node.prototype Getters & Setters
 // ============================================================================
 
+fn checkNodeReceiver(ctx: *JSContext, this_val: JSValue): i32 {
+    if (this_val.tag != JS_TAG_OBJECT || unsafe { this_val.u.uint64 == 0 }) {
+        * = webidlThrowTypeError(ctx, "Illegal invocation");
+        return 0;
+    }
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        return 0;
+    }
+    let nt: i32 = 0;
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v) || JS_ToInt32(ctx, &nt, nt_v) < 0 || nt < 1 || nt > 12) {
+        JS_FreeValue(ctx, nt_v);
+        * = webidlThrowTypeError(ctx, "Illegal invocation");
+        return 0;
+    }
+    JS_FreeValue(ctx, nt_v);
+    return nt;
+}
+
 @c fn qjs_node_get_first_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     if (getArrayLength(ctx, kids) > 0) {
@@ -3879,7 +3898,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 @c fn qjs_node_get_last_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     const len = getArrayLength(ctx, kids);
@@ -3892,7 +3911,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 @c fn qjs_node_get_previous_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const p = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, p);
     if (p.tag != JS_TAG_OBJECT) return jsNull();
@@ -3915,7 +3934,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 @c fn qjs_node_get_next_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const p = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, p);
     if (p.tag != JS_TAG_OBJECT) return jsNull();
@@ -3938,7 +3957,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 @c fn qjs_node_get_parent_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const p = JS_GetPropertyStr(ctx, this_val, "parentNode");
     if (p.tag == JS_TAG_OBJECT && getNodeType(ctx, p) == ELEMENT_NODE) {
         return p;
@@ -3950,14 +3969,15 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 @c fn qjs_node_get_is_connected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     return jsBool(nodeIsConnected(ctx, this_val));
 }
 
 @c fn qjs_node_get_node_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
-    const nt = getNodeType(ctx, this_val);
+    const nt = checkNodeReceiver(ctx, this_val);
+    if (nt == 0) return jsException();
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
         const d = JS_GetPropertyStr(ctx, this_val, "_data");
         if (!jsIsUndefined(d)) return d;
@@ -3974,8 +3994,9 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 }
 
 @c fn qjs_node_set_node_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT || argc < 1) return jsUndefined();
-    const nt = getNodeType(ctx, this_val);
+    const nt = checkNodeReceiver(ctx, this_val);
+    if (nt == 0) return jsException();
+    if (argc < 1) return jsUndefined();
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
         return qjs_char_data_set_data(ctx, this_val, argc, argv);
     }
@@ -4030,8 +4051,8 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
 @c fn qjs_element_get_text_content(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
-    const nt = getNodeType(ctx, this_val);
+    const nt = checkNodeReceiver(ctx, this_val);
+    if (nt == 0) return jsException();
     if (nt == DOCUMENT_NODE || nt == DOCUMENT_TYPE_NODE) return jsNull();
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
         const d = JS_GetPropertyStr(ctx, this_val, "_data");
@@ -4070,8 +4091,9 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
 }
 
 @c fn qjs_element_set_text_content(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT || argc < 1) return jsUndefined();
-    const nt = getNodeType(ctx, this_val);
+    const nt = checkNodeReceiver(ctx, this_val);
+    if (nt == 0) return jsException();
+    if (argc < 1) return jsUndefined();
     if (nt == DOCUMENT_NODE || nt == DOCUMENT_TYPE_NODE) return jsUndefined();
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
         bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
@@ -4639,8 +4661,9 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
 @c fn qjs_node_get_owner_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT || unsafe { this_val.u.uint64 == 0 }) return jsNull();
-    if (getNodeType(ctx, this_val) == 9) return jsNull();
+    const nt = checkNodeReceiver(ctx, this_val);
+    if (nt == 0) return jsException();
+    if (nt == 9) return jsNull();
 
     // Fast path 1: explicit _ownerDocument property (e.g. Attr / cross-document nodes)
     const od = JS_GetPropertyStr(ctx, this_val, "_ownerDocument");
@@ -4692,7 +4715,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
 @c fn qjs_el_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const cp = JS_GetPropertyStr(ctx, this_val, "_parentNode");
     if (!jsIsUndefined(cp)) {
         return cp;
@@ -4708,7 +4731,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
 }
 
 @c fn qjs_el_set_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     * = JS_DefinePropertyValueStr(ctx, this_val, "_parentNode", JS_DupValue(ctx, v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return jsUndefined();
@@ -4790,17 +4813,17 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, node_proto, "getRootNode", qjs_node_get_root_node, 0);
         webidlDefineMethod(ctx, node_proto, "toJSON", qjs_node_to_json, 0);
 
-        defineGetterSetter(ctx, node_proto, "childNodes", qjs_node_get_child_nodes, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "parentElement", qjs_node_get_parent_element, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "nodeValue", qjs_node_get_node_value, qjs_node_set_node_value, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, node_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, node_proto, "childNodes", qjs_node_get_child_nodes, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "parentElement", qjs_node_get_parent_element, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "nodeValue", qjs_node_get_node_value, qjs_node_set_node_value, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     if (el_proto.tag == JS_TAG_OBJECT) {
@@ -4808,21 +4831,21 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, el_proto, "insertBefore", qjs_node_insert_before, 2);
         webidlDefineMethod(ctx, el_proto, "removeChild", qjs_node_remove_child, 1);
         webidlDefineMethod(ctx, el_proto, "replaceChild", qjs_node_replace_child, 2);
-        defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, el_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "textContent", qjs_element_get_text_content, qjs_element_set_text_content, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     const doc_proto = lookupProto(ctx, global, "Document");
     defer JS_FreeValue(ctx, doc_proto);
     if (doc_proto.tag == JS_TAG_OBJECT) {
-        defineGetterSetter(ctx, doc_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
-        defineGetterSetter(ctx, doc_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
+        defineGetterSetter(ctx, doc_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, doc_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     if (char_proto.tag == JS_TAG_OBJECT) {

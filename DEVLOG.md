@@ -1730,3 +1730,7 @@
 ### P2577 (2026-12-23)
 - Completed `Event` interface in `dom/idlharness.any.html` (`isTrusted` brand check, `initEvent.length=1`, `initCustomEvent.length=1`), removed readonly `nodeName` setter in `web_apis_misc_impl.cp`, and brand-checked `baseURI` in `node_core_impl.cp`.
 - **`dom/idlharness.any.html` `549 -> 553/757` (`+46` vs DB)**, **`dom/idlharness.window.html` `1,554 -> 1,559/1,960` (`+40` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2579 (2026-12-23)
+- Completed `CustomEvent` and fixed `EventTarget` ctor (`JS_CFUNC_constructor`) in `events_core_impl.cp`; added `checkNodeReceiver` brand checks to 14 `Node` getters/setters and `JS_PROP_ENUMERABLE` to 21 descriptors in `node_core_impl.cp`.
+- **`dom/idlharness.any.html` `553 -> 566/757` (`+59` vs DB)**, **`dom/idlharness.window.html` `1,559 -> 1,572/1,960` (`+53` vs DB)**, zero regression on `html/dom/idlharness.*`.

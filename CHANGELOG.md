@@ -2858,3 +2858,8 @@
 - `src/js/impl/web_apis_misc_impl.cp`: remove setter from `wmInstallNodeNameGetter` (`nodeName` readonly across `Node`/`Element`/`Text`/`Comment`/`DocumentFragment`).
 - `src/js/impl/node_core_impl.cp`: add receiver/nodeType brand check to `qjs_node_get_base_uri`.
 - Result: **`dom/idlharness.any.html` `549 -> 553/757` (`+4`, `+46` vs DB, `Event` 100% green!)**, **`dom/idlharness.window.html` `1,554 -> 1,559/1,960` (`+5`, `+40` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2579 (2026-12-23)
+- `src/js/impl/events_core_impl.cp`: brand-check `CustomEvent.prototype.initCustomEvent` and register `EventTarget` with `JS_CFUNC_constructor` (throwing `TypeError` when called as a function).
+- `src/js/impl/node_core_impl.cp`: add `checkNodeReceiver` brand check to 14 `Node` getters/setters and `JS_PROP_ENUMERABLE` to 21 `Node`/`Element`/`Document` property descriptors.
+- Result: **`dom/idlharness.any.html` `553 -> 566/757` (`+13`, `+59` vs DB, `CustomEvent` 100% green!)**, **`dom/idlharness.window.html` `1,559 -> 1,572/1,960` (`+13`, `+53` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

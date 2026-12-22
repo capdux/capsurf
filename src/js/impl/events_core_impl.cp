@@ -32,6 +32,7 @@ import {
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
+    JS_CFUNC_constructor,
     JS_NewStringLen,
     JS_ToCStringLen2,
     JS_FreeCString,
@@ -1188,9 +1189,12 @@ fn initCustomEventStateForObj(ctx: *JSContext, obj: JSValue, detail_val: JSValue
 }
 
 @c fn qjs_customevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return webidlThrowTypeError(ctx, "CustomEvent.initCustomEvent: type argument is required");
     const es_opt = getEventState(ctx, this_val);
-    if (es_opt == null || es_opt.?.dispatched) return jsUndefined();
+    if (es_opt == null || getCustomEventState(ctx, this_val) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) return webidlThrowTypeError(ctx, "CustomEvent.initCustomEvent: type argument is required");
+    if (es_opt.?.dispatched) return jsUndefined();
 
     const n_init = if (argc > 3) 3 else argc;
     const init_res = qjs_event_init_event(ctx, this_val, n_init, argv);
@@ -2678,7 +2682,7 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
         JS_FreeValue(ctx, nt_proto);
         return obj;
     }
-    return jsUndefined();
+    return webidlThrowTypeError(ctx, "Failed to construct 'EventTarget': Please use the 'new' operator.");
 }
 
 fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
@@ -5085,7 +5089,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, et_proto, "dispatchEvent", qjs_eventtarget_dispatch_event, 1);
     JS_SetClassProto(ctx, g_eventtarget_class_id, JS_DupValue(ctx, et_proto));
 
-    const et_ctor = unsafe { JS_NewCFunction2(ctx, qjs_eventtarget_ctor, "EventTarget", 0, JS_CFUNC_generic, 0) };
+    const et_ctor = unsafe { JS_NewCFunction2(ctx, qjs_eventtarget_ctor, "EventTarget", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructorBit(ctx, et_ctor, true);
     * = JS_SetConstructor(ctx, et_ctor, et_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "EventTarget", et_ctor, JS_PROP_C_W_E); }
