@@ -2747,3 +2747,9 @@
 ### P2541 (2026-12-22)
 - `src/js/impl/web_apis_misc_impl.cp`: make `Navigation` throw `Illegal constructor`, and register `NavigationHistoryEntry`, `NavigationTransition`, and `NavigationActivation`.
 - Result: **`html/dom/idlharness.https.html` `5,517/5,823` (`+32`, crossed `5,500`!)**, **`html/dom/idlharness.any.html` `2,593/2,831` (`+32`)**; **90 consecutive positive batches, `+2,551` cumulative (`8,110/8,654`)!**
+
+### P2542 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: reject Promise on invalid receiver in `NavigationTransition.{committed, finished}`, and register `NavigationDestination`, `NavigationPrecommitController`, and `NavigationCurrentEntryChangeEvent`.
+- `src/js/dom_binding.cp`: attach `_nid`/`_id` when materializing `new Text`/`Comment` nodes and fall back to `resolveNodeIdArg` in `removeChild`/`replaceChild`/`insertBefore`.
+- `src/css/cascade.cp`: parse `span N` in `grid-column`, `grid-row`, `grid-column-end`, and `grid-row-end`.
+- Result: **`css/css-grid/whitespace-reattach.html` `1/1 PASS` (`211ms`)**, **`css/css-grid/grid-flex-spanning-items-001.html` `1/1 PASS` (`52ms`)**, **`html/dom/idlharness.https.html` `5,547/5,823` (`+30`)**, **`html/dom/idlharness.any.html` `2,623/2,831` (`+30`, crossed `2,600`!)**; **`PASS=11,597 FAIL=146 UPSTREAM_BUG=58`, 91 consecutive positive batches (`+2,611` cumulative)!**

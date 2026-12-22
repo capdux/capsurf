@@ -1655,3 +1655,6 @@
 
 ### P2541 (2026-12-22)
 - **Triple Milestone**: **90 consecutive positive `idlharness` batches**, crossed **`5,500`** on `.https` (`5,517/5,823`), and crossed **`+2,500` cumulative** (`+2,551`: `8,110/8,654 = 93.7%`!).
+
+### P2542 (2026-12-22)
+- **Grand Slam**: Closed 2 `/css/css-grid/` files on the first try (`whitespace-reattach.html` 211ms, `grid-flex-spanning-items-001.html` 52ms; **`PASS=11,597 FAIL=146`**) AND gained **`+60` `idlharness` subtests** in one batch (`5,547/5,823` & `2,623/2,831`, **91 consecutive positive batches, `+2,611` cumulative, `94.4%`**!).

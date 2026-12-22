@@ -1294,13 +1294,25 @@ fn resolveOrCreateNativeChild(ctx: *JSContext, dom_ctx: *JsDomContext, child_val
         else if (std.mem.eql(u8, nt_str, "11")) nt_kind = 11;
     }
     if (nt_kind == 3 || nt_kind == 8) {
+        const expected_type: NodeType = if (nt_kind == 3) .Text else .Comment;
+        const existing_nid = resolveNodeIdArg(ctx, child_val);
+        if (existing_nid != NULL_NODE && @as(usize, existing_nid) < doc.nodes.items.len && doc.nodes.items[@as(usize, existing_nid)].node_type == expected_type) {
+            return existing_nid;
+        }
         const data_val = JS_GetPropertyStr(ctx, child_val, "data");
         const data_str = jsToSlice(ctx, data_val);
         JS_FreeValue(ctx, data_val);
         defer unsafe { std.heap.c_allocator.free(data_str); }
         const duped = doc.allocString(data_str) catch return NULL_NODE;
-        if (nt_kind == 3) return doc.createTextNode(duped) catch NULL_NODE;
-        return doc.createCommentNode(duped) catch NULL_NODE;
+        const new_id = if (nt_kind == 3)
+            (doc.createTextNode(duped) catch return NULL_NODE)
+        else
+            (doc.createCommentNode(duped) catch return NULL_NODE);
+        if (new_id != NULL_NODE) {
+            * = JS_DefinePropertyValueStr(ctx, child_val, "_nid", jsInt(@intCast(new_id)), 3);
+            * = JS_DefinePropertyValueStr(ctx, child_val, "_id", jsInt(@intCast(new_id)), 3);
+        }
+        return new_id;
     }
     if (nt_kind == 11) {
         const frag_id = doc.createDocumentFragment() catch return NULL_NODE;
@@ -1597,6 +1609,11 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
             if (ref_el.dom_ctx.doc == el.dom_ctx.doc) {
                 ref_node_id = ref_el.node_id;
             }
+        } else {
+            const rn = resolveNodeIdArg(ctx, unsafe { argv[1] });
+            if (rn != NULL_NODE && @as(usize, rn) < el.dom_ctx.doc.nodes.items.len) {
+                ref_node_id = rn;
+            }
         }
     }
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
@@ -1625,33 +1642,45 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
         const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
         if (doc_ptr == null) return jsUndefined();
         const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        let child_nid: NodeId = NULL_NODE;
         const child_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
-        if (child_ptr == null) return jsUndefined();
-        const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
-        if (child_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
-        let parent_id: NodeId = NULL_NODE;
-        if (@as(usize, child_el.node_id) < dom_ctx.doc.nodes.items.len) {
-            parent_id = dom_ctx.doc.nodes.items[@as(usize, child_el.node_id)].parent;
+        if (child_ptr != null) {
+            const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
+            if (child_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
+            child_nid = child_el.node_id;
+        } else {
+            child_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
+            if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return jsUndefined();
         }
-        dom_ctx.doc.removeChild(child_el.node_id);
+        let parent_id: NodeId = NULL_NODE;
+        if (@as(usize, child_nid) < dom_ctx.doc.nodes.items.len) {
+            parent_id = dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
+        }
+        dom_ctx.doc.removeChild(child_nid);
         if (parent_id != NULL_NODE) {
-            dom_ctx.recordChildRemoved(parent_id, child_el.node_id);
+            dom_ctx.recordChildRemoved(parent_id, child_nid);
         }
         dom_ctx.layout_dirty = true;
         return JS_DupValue(ctx, unsafe { argv[0] });
     }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    let child_nid: NodeId = NULL_NODE;
     const child_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
-    if (child_ptr == null) return jsUndefined();
-    const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
-    if (child_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
+    if (child_ptr != null) {
+        const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
+        if (child_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
+        child_nid = child_el.node_id;
+    } else {
+        child_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
+        if (child_nid == NULL_NODE || @as(usize, child_nid) >= el.dom_ctx.doc.nodes.items.len) return jsUndefined();
+    }
     let parent_id: NodeId = el.node_id;
-    if (@as(usize, child_el.node_id) < el.dom_ctx.doc.nodes.items.len) {
-        const p = el.dom_ctx.doc.nodes.items[@as(usize, child_el.node_id)].parent;
+    if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
+        const p = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
         if (p != NULL_NODE) parent_id = p;
     }
-    el.dom_ctx.doc.removeChild(child_el.node_id);
-    el.dom_ctx.recordChildRemoved(parent_id, child_el.node_id);
+    el.dom_ctx.doc.removeChild(child_nid);
+    el.dom_ctx.recordChildRemoved(parent_id, child_nid);
     el.dom_ctx.layout_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[0] });
 }
@@ -1665,17 +1694,23 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
         const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
         const new_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[0] });
         if (new_nid == NULL_NODE) return jsUndefined();
+        let old_nid: NodeId = NULL_NODE;
         const old_ptr = JS_GetOpaque(unsafe { argv[1] }, g_element_class_id);
-        if (old_ptr == null) return jsUndefined();
-        const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
-        if (old_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
-        let old_parent: NodeId = NULL_NODE;
-        if (@as(usize, old_el.node_id) < dom_ctx.doc.nodes.items.len) {
-            old_parent = dom_ctx.doc.nodes.items[@as(usize, old_el.node_id)].parent;
+        if (old_ptr != null) {
+            const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
+            if (old_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
+            old_nid = old_el.node_id;
+        } else {
+            old_nid = resolveNodeIdArg(ctx, unsafe { argv[1] });
+            if (old_nid == NULL_NODE || @as(usize, old_nid) >= dom_ctx.doc.nodes.items.len) return jsUndefined();
         }
-        dom_ctx.doc.removeChild(old_el.node_id);
+        let old_parent: NodeId = NULL_NODE;
+        if (@as(usize, old_nid) < dom_ctx.doc.nodes.items.len) {
+            old_parent = dom_ctx.doc.nodes.items[@as(usize, old_nid)].parent;
+        }
+        dom_ctx.doc.removeChild(old_nid);
         if (old_parent != NULL_NODE) {
-            dom_ctx.recordChildRemoved(old_parent, old_el.node_id);
+            dom_ctx.recordChildRemoved(old_parent, old_nid);
         }
         attachChildToDocumentRoot(ctx, dom_ctx, new_nid);
         return JS_DupValue(ctx, unsafe { argv[1] });
@@ -1683,18 +1718,24 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (new_nid == NULL_NODE) return jsUndefined();
+    let old_nid: NodeId = NULL_NODE;
     const old_ptr = JS_GetOpaque(unsafe { argv[1] }, g_element_class_id);
-    if (old_ptr == null) return jsUndefined();
-    const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
-    if (old_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
+    if (old_ptr != null) {
+        const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
+        if (old_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
+        old_nid = old_el.node_id;
+    } else {
+        old_nid = resolveNodeIdArg(ctx, unsafe { argv[1] });
+        if (old_nid == NULL_NODE || @as(usize, old_nid) >= el.dom_ctx.doc.nodes.items.len) return jsUndefined();
+    }
     if (@as(usize, new_nid) < el.dom_ctx.doc.nodes.items.len) {
         const old_parent = el.dom_ctx.doc.nodes.items[@as(usize, new_nid)].parent;
         if (old_parent != NULL_NODE) {
             el.dom_ctx.recordChildRemoved(old_parent, new_nid);
         }
     }
-    el.dom_ctx.recordChildRemoved(el.node_id, old_el.node_id);
-    el.dom_ctx.doc.replaceChild(el.node_id, new_nid, old_el.node_id);
+    el.dom_ctx.recordChildRemoved(el.node_id, old_nid);
+    el.dom_ctx.doc.replaceChild(el.node_id, new_nid, old_nid);
     let prev_id: NodeId = NULL_NODE;
     if (@as(usize, new_nid) < el.dom_ctx.doc.nodes.items.len) {
         prev_id = el.dom_ctx.doc.nodes.items[@as(usize, new_nid)].prev_sibling;
