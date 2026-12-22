@@ -1350,3 +1350,6 @@
 
 ### P2435 (2026-12-22)
 - Fixed the 3px overhang on `outside-marker-covered-by-relpos-block-link.html` by classifying default `<ul><li>` formatted U+2022 bullets as `is_bullet_m` in `painter.cp:10190` so they hit the `r.x - 22.0` branch.
+
+### P2438 (2026-12-22)
+- Added `heRequireElementBrand` in `html_element_impl.cp` (shared by `HTMLElement`/`SVGElement`/`MathMLElement`), yielding +22 subtests across `html/dom/idlharness.{https,any}.html`.

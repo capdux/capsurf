@@ -2217,3 +2217,6 @@
 
 ## P2435 (2026-12-22)
 - `src/render/painter.cp`: include formatted bullet marker strings (`•`/`◦`/`▪`/`▾`/`▸`) in `is_bullet_m` and shift outside bullet x-offset from `r.x - 24.0` to `r.x - 22.0` (`css/css-lists/outside-marker-covered-by-relpos-block-link.html` `3px -> 0px PASS`, `/css/css-lists/` `172/182`).
+
+## P2438 (2026-12-22)
+- `src/js/impl/html_element_impl.cp`: add `heRequireElementBrand` brand check to `HTMLElement` getters/setters/methods (`idlharness.https.html` `4,096 -> 4,109`, `idlharness.any.html` `1,463 -> 1,472`).

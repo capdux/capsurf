@@ -3393,10 +3393,31 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
     return proxy;
 }
 
+fn heRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        heClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        heClearExc(ctx);
+        return false;
+    }
+    return nt == 1;
+}
+
 @c fn qjs_he_get_dataset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ns = unsafe { JS_GetPropertyStr(ctx, this_val, "namespaceURI") };
     if (!jsIsUndefined(ns) && !jsIsNull(ns)) {
         const alloc = std.heap.c_allocator;
@@ -3432,10 +3453,12 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_he_get_inert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(heElHasAttr(ctx, this_val, "inert"));
 }
 
 @c fn qjs_he_set_inert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (JS_ToBool(ctx, v) > 0) {
         heElSetAttrStr(ctx, this_val, "inert", "");
@@ -3448,6 +3471,7 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_he_get_translate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     let cur = JS_DupValue(ctx, this_val);
     while (isObjectOrFunction(cur) && getPropIntOrNeg1(ctx, cur, "nodeType") == 1) {
@@ -3485,6 +3509,7 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_he_set_translate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     heElSetAttrStr(ctx, this_val, "translate", if (JS_ToBool(ctx, v) > 0) "yes" else "no");
     return jsUndefined();
@@ -3493,10 +3518,12 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_he_get_hidden(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(heElHasAttr(ctx, this_val, "hidden"));
 }
 
 @c fn qjs_he_set_hidden(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (JS_ToBool(ctx, v) > 0) {
         heElSetAttrStr(ctx, this_val, "hidden", "");
@@ -3529,6 +3556,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
 @c fn qjs_he_get_tab_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const v = heElGetAttr(ctx, this_val, "tabindex");
     if (!jsIsNull(v) && !jsIsUndefined(v)) {
@@ -3563,6 +3591,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
 }
 
 @c fn qjs_he_set_tab_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let n: i32 = 0;
     if (JS_ToInt32(ctx, &n, v) < 0) {
@@ -3578,6 +3607,7 @@ fn heParseLeadingInt(s: []const u8): f64? {
 @c fn qjs_he_get_spellcheck(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     let cur = JS_DupValue(ctx, this_val);
     while (isObjectOrFunction(cur) && getPropIntOrNeg1(ctx, cur, "nodeType") == 1) {
@@ -3610,12 +3640,14 @@ fn heParseLeadingInt(s: []const u8): f64? {
 }
 
 @c fn qjs_he_set_spellcheck(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     heElSetAttrStr(ctx, this_val, "spellcheck", if (JS_ToBool(ctx, v) > 0) "true" else "false");
     return jsUndefined();
 }
 
 fn heGetAttrOrEmpty(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = heElGetAttr(ctx, this_val, attr);
     if (JS_ToBool(ctx, v) > 0) return v;
     JS_FreeValue(ctx, v);
@@ -3623,6 +3655,7 @@ fn heGetAttrOrEmpty(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8): JS
 }
 
 fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = jsToStringValue(ctx, v);
     if (jsIsException(s)) return s;
@@ -3654,6 +3687,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = heElGetAttr(ctx, this_val, "dir");
     if (jsIsNull(raw) || jsIsUndefined(raw)) {
         JS_FreeValue(ctx, raw);
@@ -3678,10 +3712,12 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(heElHasAttr(ctx, this_val, "autofocus"));
 }
 
 @c fn qjs_he_set_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (JS_ToBool(ctx, v) > 0) {
         heElSetAttrStr(ctx, this_val, "autofocus", "");
@@ -3704,6 +3740,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_access_key_label(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = heElGetAttr(ctx, this_val, "accesskey");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -3731,6 +3768,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (this_val.tag == JS_TAG_OBJECT) {
         const stored = JS_GetPropertyStr(ctx, this_val, "_cryptographicNonce");
         if (stored.tag == JS_TAG_STRING) return stored;
@@ -3740,6 +3778,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 }
 
 @c fn qjs_he_set_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = jsToStringValue(ctx, v);
     if (jsIsException(s)) return s;
@@ -3754,6 +3793,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_input_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = heElGetAttr(ctx, this_val, "inputmode");
     if (jsIsNull(raw) || jsIsUndefined(raw)) {
         JS_FreeValue(ctx, raw);
@@ -3783,6 +3823,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_enter_key_hint(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = heElGetAttr(ctx, this_val, "enterkeyhint");
     if (jsIsNull(raw) || jsIsUndefined(raw)) {
         JS_FreeValue(ctx, raw);
@@ -3811,6 +3852,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_content_editable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (heElHasAttr(ctx, this_val, "contenteditable")) {
         const raw = heElGetAttr(ctx, this_val, "contenteditable");
         if (jsIsNull(raw) || jsIsUndefined(raw)) {
@@ -3831,6 +3873,7 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 }
 
 @c fn qjs_he_set_content_editable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const raw_s = heJsValToSlice(ctx, v, alloc) orelse return jsUndefined();
@@ -3922,12 +3965,14 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_he_get_is_content_editable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(heCheckIsContentEditable(ctx, this_val));
 }
 
 @c fn qjs_he_get_writing_suggestions(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     let cur = JS_DupValue(ctx, this_val);
     while (isObjectOrFunction(cur) && getPropIntOrNeg1(ctx, cur, "nodeType") == 1) {
@@ -3967,7 +4012,7 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_he_click(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     if (tag := heElGetTagNameFirstLower(ctx, this_val, alloc)) {
         const is_ctrl = std.mem.eql(u8, tag, "button") ||
@@ -4615,6 +4660,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
 }
 
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
     const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
 
@@ -4850,7 +4896,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
 @c fn qjs_he_blur(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
 
     let next_target = unsafe { JS_GetPropertyStr(ctx, this_val, "_focusNextTarget") };
     if (JS_ToBool(ctx, next_target) <= 0) {
@@ -5035,6 +5081,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
 @c fn qjs_he_get_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = heElGetAttr(ctx, this_val, "popover");
     if (jsIsNull(attr) || jsIsUndefined(attr)) {
         JS_FreeValue(ctx, attr);
@@ -5052,6 +5099,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
 }
 
 @c fn qjs_he_set_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (jsIsNull(v) || jsIsUndefined(v)) {
         callElRemoveAttr(ctx, this_val, "popover");
@@ -5067,6 +5115,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
 @c fn qjs_he_show_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = heElGetAttr(ctx, this_val, "popover");
     if (jsIsNull(attr) || jsIsUndefined(attr)) {
         JS_FreeValue(ctx, attr);
@@ -5151,7 +5200,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
 @c fn qjs_he_hide_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const was_open_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_popoverOpen") };
@@ -5166,6 +5215,7 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
 }
 
 @c fn qjs_he_toggle_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let want = false;
     if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
         want = JS_ToBool(ctx, unsafe { argv[0] }) > 0;
