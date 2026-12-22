@@ -2565,3 +2565,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`: check `g.__capsurf_in_vp_dims` in `getIframeViewportDim` to prevent cross-iframe re-entrancy.
 - `src/js/impl/window_css_gcs_impl.cp`: short-circuit `gcsEnsureLiveComputed` when `vp_reentrant` and `computed_map` is null/undefined; add `WPT_DEBUG_IO` breadcrumbs.
 - Result: `html/dom/idlharness.https.html` `5,140 -> 5,143/5,822` (`+3`), `html/dom/idlharness.any.html` `2,284 -> 2,287/2,831` (`+3`); **58 consecutive positive batches (`+1,871` cumulative, P2438–P2509).** Broke the `same-origin-grand-child-iframe.sub.html` hang (`expected 200 got 184`).
+
+### P2510 (2026-12-22)
+- `src/js/impl/html_forms_core_impl.cp`: add branded constraint validation members (`willValidate`/`validity`/`validationMessage`/`setCustomValidity`/`checkValidity`/`reportValidity`) on `HTMLSelectElement` and `HTMLTextAreaElement`.
+- `src/js/impl/observer_impl.cp`: default `<iframe>` replaced-element dimensions to `300.0 x 150.0` in `ioComputeSubdocElementRect`.
+- Result: **`intersection-observer/same-origin-grand-child-iframe.sub.html` `1/1 PASS`** (`PASS=11,590`, `FAIL=153`), `html/dom/idlharness.https.html` `5,143 -> 5,155/5,822` (`+12`), `html/dom/idlharness.any.html` `2,287 -> 2,299/2,831` (`+12`); **`+24` in 1 batch, `+1,895` cumulative** across 59 consecutive positive batches (P2438–P2510).

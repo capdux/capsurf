@@ -2045,6 +2045,91 @@ fn fcRequireOptGroupBrand(ctx: *JSContext, this_val: JSValue): bool {
     return fcRequireLocalNameBrand(ctx, this_val, "optgroup");
 }
 
+fn fcRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!fcIsObj(this_val)) return false;
+    if (fcHasOwnProp(ctx, this_val, "constructor")) return false;
+    return fcRequireLocalNameBrand(ctx, this_val, "select");
+}
+
+fn fcRequireTextAreaBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!fcIsObj(this_val)) return false;
+    if (fcHasOwnProp(ctx, this_val, "constructor")) return false;
+    return fcRequireLocalNameBrand(ctx, this_val, "textarea");
+}
+
+fn fcDefineReadonlyGetter(
+    ctx: *JSContext,
+    proto: JSValue,
+    prop_name: [*:0]const u8,
+    getter_name: [*:0]const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+) {
+    const atom = JS_NewAtom(ctx, prop_name);
+    defer JS_FreeAtom(ctx, atom);
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, getter_name, 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g_fn, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+}
+
+@c fn qjs_select_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_will_validate(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_select_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_select_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_validation_message(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_select_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_set_custom_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_select_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_check_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_select_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_report_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_will_validate(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_get_validation_message(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_set_custom_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_check_validity(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_textarea_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_fc_report_validity(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_html_form_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) {
@@ -5065,12 +5150,12 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, sel_proto, "disabled", qjs_select_get_disabled, qjs_select_set_disabled);
     webidlDefineGetterSetter(ctx, sel_proto, "required", qjs_select_get_required, qjs_select_set_required);
     webidlDefineGetterSetter(ctx, sel_proto, "form", qjs_select_get_form, null);
-    webidlDefineGetterSetter(ctx, sel_proto, "willValidate", qjs_fc_get_will_validate, null);
-    webidlDefineGetterSetter(ctx, sel_proto, "validity", qjs_fc_get_validity, null);
-    webidlDefineGetterSetter(ctx, sel_proto, "validationMessage", qjs_fc_get_validation_message, null);
-    webidlDefineMethod(ctx, sel_proto, "setCustomValidity", qjs_fc_set_custom_validity, 1);
-    webidlDefineMethod(ctx, sel_proto, "checkValidity", qjs_fc_check_validity, 0);
-    webidlDefineMethod(ctx, sel_proto, "reportValidity", qjs_fc_report_validity, 0);
+    fcDefineReadonlyGetter(ctx, sel_proto, "willValidate", "get willValidate", qjs_select_get_will_validate);
+    fcDefineReadonlyGetter(ctx, sel_proto, "validity", "get validity", qjs_select_get_validity);
+    fcDefineReadonlyGetter(ctx, sel_proto, "validationMessage", "get validationMessage", qjs_select_get_validation_message);
+    webidlDefineMethod(ctx, sel_proto, "setCustomValidity", qjs_select_set_custom_validity, 1);
+    webidlDefineMethod(ctx, sel_proto, "checkValidity", qjs_select_check_validity, 0);
+    webidlDefineMethod(ctx, sel_proto, "reportValidity", qjs_select_report_validity, 0);
     webidlDefineMethod(ctx, sel_proto, "add", qjs_select_add, 1);
     webidlDefineMethod(ctx, sel_proto, "remove", qjs_select_remove, 0);
     webidlDefineMethod(ctx, sel_proto, "item", qjs_select_item, 1);
@@ -5142,12 +5227,12 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, ta_proto, "form", qjs_textarea_get_form, null);
     webidlDefineGetterSetter(ctx, ta_proto, "maxLength", qjs_textarea_get_max_length, qjs_textarea_set_max_length);
     webidlDefineGetterSetter(ctx, ta_proto, "minLength", qjs_textarea_get_min_length, qjs_textarea_set_min_length);
-    webidlDefineGetterSetter(ctx, ta_proto, "willValidate", qjs_fc_get_will_validate, null);
-    webidlDefineGetterSetter(ctx, ta_proto, "validity", qjs_fc_get_validity, null);
-    webidlDefineGetterSetter(ctx, ta_proto, "validationMessage", qjs_fc_get_validation_message, null);
-    webidlDefineMethod(ctx, ta_proto, "setCustomValidity", qjs_fc_set_custom_validity, 1);
-    webidlDefineMethod(ctx, ta_proto, "checkValidity", qjs_fc_check_validity, 0);
-    webidlDefineMethod(ctx, ta_proto, "reportValidity", qjs_fc_report_validity, 0);
+    fcDefineReadonlyGetter(ctx, ta_proto, "willValidate", "get willValidate", qjs_textarea_get_will_validate);
+    fcDefineReadonlyGetter(ctx, ta_proto, "validity", "get validity", qjs_textarea_get_validity);
+    fcDefineReadonlyGetter(ctx, ta_proto, "validationMessage", "get validationMessage", qjs_textarea_get_validation_message);
+    webidlDefineMethod(ctx, ta_proto, "setCustomValidity", qjs_textarea_set_custom_validity, 1);
+    webidlDefineMethod(ctx, ta_proto, "checkValidity", qjs_textarea_check_validity, 0);
+    webidlDefineMethod(ctx, ta_proto, "reportValidity", qjs_textarea_report_validity, 0);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLTextAreaElement", ta_ctor, JS_PROP_C_W_E); }
 

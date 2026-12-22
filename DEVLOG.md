@@ -1543,3 +1543,7 @@
 ### P2509 (2026-12-22)
 - Broke cross-iframe re-entrancy deadlock between `gcsGetViewportDims`, `getIframeViewportDim`, and `gcsEnsureLiveComputed`; `same-origin-grand-child-iframe.sub.html` now completes (`expected 200 got 184`, exact `16px = 2 × 8px` body margin).
 - Reached **58 consecutive positive `idlharness` batches (`+1,871` cumulative)**.
+
+### P2510 (2026-12-22)
+- Closed **`intersection-observer/same-origin-grand-child-iframe.sub.html`** (`1/1 PASS`, `PASS=11,590`, `FAIL=153`) after the 6-stage chain (P2489 `DOMRect` clone -> P2491 `right`/`bottom` -> P2502 `nWin` `hasOwnProperty` -> P2508 `g_io_in_boxless` -> P2509 cross-iframe `vp_dims` re-entrancy -> P2510 default `300x150` iframe size).
+- Hit `5,155/5,822` & `2,299/2,831` (**`+1,895` cumulative** across 59 consecutive positive batches).

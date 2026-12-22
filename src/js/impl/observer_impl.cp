@@ -2638,10 +2638,14 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
 
     let is_inline_fallback_obj = false;
     let is_inline_fallback_auto_h = false;
+    let is_iframe_el = false;
     {
         let tbuf: [32]u8 = undefined;
         const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
-        if (std.mem.eql(u8, tbuf[0..tlen], "object")) {
+        const tag = tbuf[0..tlen];
+        if (std.mem.eql(u8, tag, "iframe")) {
+            is_iframe_el = true;
+        } else if (std.mem.eql(u8, tag, "object")) {
             const st_obj = JS_GetPropertyStr(ctx, el, "style");
             if (!jsIsException(st_obj) && isJsObject(st_obj)) {
                 let sd_inline = false;
@@ -2675,9 +2679,19 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
             if (jsIsException(st_obj)) clearPendingException(ctx) else JS_FreeValue(ctx, st_obj);
         }
     }
-    const w_opt: f64? = if (is_inline_fallback_obj) 0.0 else ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh);
-    const w = w_opt ?? body_w;
-    const h = if (is_inline_fallback_auto_h) ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0) else (ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0));
+    const w_opt: f64? = if (is_inline_fallback_obj)
+        0.0
+    else if (is_iframe_el)
+        (ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh) ?? ioParseSvgLenAttr(ctx, el, "width", body_w, fw, fh))
+    else
+        ioSubdocParseStyleLen(ctx, el, "width", body_w, fw, fh);
+    const w = w_opt ?? (if (is_iframe_el) 300.0 else body_w);
+    const h = if (is_inline_fallback_auto_h)
+        ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0)
+    else if (is_iframe_el)
+        (ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioParseSvgLenAttr(ctx, el, "height", body_h, fw, fh) ?? 150.0)
+    else
+        (ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0));
 
     if (is_fixed || is_abs) {
         const left_opt = ioSubdocParseStyleLen(ctx, el, "left", fw, fw, fh);
