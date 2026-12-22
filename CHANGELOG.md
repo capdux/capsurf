@@ -2868,3 +2868,8 @@
 - `src/js/impl/events_core_impl.cp`: stop `resolveEventTargetReceiver` from falling back `null`/`undefined` to `globalThis`; add brand check to `qjs_eventtarget_dispatch_event`.
 - `src/js/impl/node_core_impl.cp`: add `checkNodeReceiver` brand check to 10 `Node.prototype` methods (`appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `hasChildNodes`, `isSameNode`, `isEqualNode`, `getRootNode`, `normalize`, `cloneNode`) and register `parentNode` on `node_proto`.
 - Result: **`dom/idlharness.any.html` `566 -> 576/757` (`+10`, `+69` vs DB)**, **`dom/idlharness.window.html` `1,572 -> 1,582/1,960` (`+10`, `+63` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html` (`5,823/5,823`, `2,776/2,831`)!
+
+### P2582 (2026-12-23)
+- `src/js/impl/window_tail_globals_impl.cp`: add `"use strict";` to `wm`/`wg`/`ws` in `wrapProtoRealmErrors` so sloppy mode no longer boxes `this = null` to `globalThis`.
+- `src/js/impl/{node_core,node_dom_core,fragment_shadow,html_image_iframe,window_lifecycle_doc,dom_parser,html_shim_parser}_impl.cp`: make `parentNode` readonly (`null` setter) and route internal writes to `_parentNode` (0 `SetPropertyStr("parentNode")` remaining); add explicit `argc` `TypeError` checks to `contains`, `appendChild`, `removeChild`, `replaceChild`, `compareDocumentPosition`.
+- Result: **`dom/idlharness.any.html` `576 -> 581/757` (`+5`, `+74` vs DB)**, **`dom/idlharness.window.html` `1,582 -> 1,595/1,960` (`+13`, `+76` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

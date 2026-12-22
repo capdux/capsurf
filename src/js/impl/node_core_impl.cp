@@ -1951,7 +1951,7 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
 
     callGlobal3(ctx, "__capsurf_rangeOnNodeRemoved", parent, child, jsInt(idx));
     arrayRemoveAt(ctx, children, idx);
-    * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (getNodeType(ctx, child) == DOCUMENT_TYPE_NODE) {
         * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
         if (getNodeType(ctx, parent) == DOCUMENT_NODE) {
@@ -2289,7 +2289,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 
 @c fn qjs_node_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
-    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
+    }
+    const child = unsafe { argv[0] };
     if (!isGenuineNode(ctx, child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
     }
@@ -2397,7 +2400,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     }
 
     const doc_to_set = if (new_doc.tag == JS_TAG_OBJECT) new_doc else this_val;
-    * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", JS_DupValue(ctx, doc_to_set), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (parent_nt == DOCUMENT_NODE && child_nt == DOCUMENT_TYPE_NODE) {
         * = JS_SetPropertyStr(ctx, child, "_capsurfDtNormalized", jsBool(true));
@@ -2612,7 +2615,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     }
 
     const doc_to_set = if (new_doc.tag == JS_TAG_OBJECT) new_doc else this_val;
-    * = JS_SetPropertyStr(ctx, new_child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, new_child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, new_child, "ownerDocument", JS_DupValue(ctx, doc_to_set), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (parent_nt == DOCUMENT_NODE && child_nt == DOCUMENT_TYPE_NODE) {
         * = JS_SetPropertyStr(ctx, new_child, "_capsurfDtNormalized", jsBool(true));
@@ -2657,7 +2660,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 
 @c fn qjs_node_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
-    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': 1 argument required, but only 0 present.");
+    }
+    const child = unsafe { argv[0] };
     if (!isGenuineNode(ctx, child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
     }
@@ -2666,8 +2672,11 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 
 @c fn qjs_node_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
-    const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const old_child = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': 2 arguments required.");
+    }
+    const new_child = unsafe { argv[0] };
+    const old_child = unsafe { argv[1] };
     if (!isGenuineNode(ctx, new_child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'replaceChild' on 'Node': parameter 1 is not of type 'Node'.");
     }
@@ -2814,7 +2823,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     if (this_val.tag != JS_TAG_OBJECT || getNodeType(ctx, this_val) <= 0) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'contains' on 'Node': 1 argument required, but only 0 present.");
+    }
     const other = unsafe { argv[0] };
     if (jsIsNull(other) || jsIsUndefined(other)) return jsBool(false);
     if (other.tag != JS_TAG_OBJECT || getNodeType(ctx, other) <= 0) {
@@ -3151,7 +3162,10 @@ fn getRootOrder(ctx: *JSContext, root: JSValue): i32 {
     if (this_val.tag != JS_TAG_OBJECT || getNodeType(ctx, this_val) <= 0) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    const other = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'compareDocumentPosition' on 'Node': 1 argument required, but only 0 present.");
+    }
+    const other = unsafe { argv[0] };
     if (other.tag != JS_TAG_OBJECT || getNodeType(ctx, other) <= 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'compareDocumentPosition' on 'Node': parameter 1 is not of type 'Node'.");
     }
@@ -4122,7 +4136,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
     while (i < old_len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, old_kids_arr, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
-            * = JS_SetPropertyStr(ctx, k, "parentNode", jsNull());
+            * = JS_DefinePropertyValueStr(ctx, k, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_SetPropertyStr(ctx, k, "_ownerFragment", jsNull());
         }
         if (need_mutation_record) {
@@ -4162,7 +4176,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
         JS_FreeValue(ctx, global);
         if (new_text.tag == JS_TAG_OBJECT) {
             const owner_doc = getOwnerDocOrNull(ctx, this_val);
-            * = JS_SetPropertyStr(ctx, new_text, "parentNode", JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, new_text, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_SetPropertyStr(ctx, new_text, "ownerDocument", if (owner_doc.tag == JS_TAG_OBJECT) owner_doc else JS_DupValue(ctx, this_val));
             if (owner_doc.tag != JS_TAG_OBJECT) JS_FreeValue(ctx, owner_doc);
             arrayPush(ctx, old_kids_arr, new_text);
@@ -4814,7 +4828,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, node_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        defineGetterSetter(ctx, node_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "parentNode", qjs_el_get_parent_node, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "parentElement", qjs_node_get_parent_element, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -4828,7 +4842,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, el_proto, "insertBefore", qjs_node_insert_before, 2);
         webidlDefineMethod(ctx, el_proto, "removeChild", qjs_node_remove_child, 1);
         webidlDefineMethod(ctx, el_proto, "replaceChild", qjs_node_replace_child, 2);
-        defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, el_proto, "parentNode", qjs_el_get_parent_node, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, el_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, el_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, el_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -5438,7 +5452,7 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     }
     * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(TEXT_NODE));
     * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"));
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return obj;
 }
 

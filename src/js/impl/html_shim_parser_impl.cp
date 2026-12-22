@@ -1057,7 +1057,7 @@ fn normalizeParsedChildren(ctx: *JSContext, node: JSValue) {
             if (ds.len > 0) unsafe { alloc.free(ds); }
             JS_FreeValue(ctx, d);
             if (is_empty) {
-                * = JS_SetPropertyStr(ctx, ch, "parentNode", jsNull());
+                * = JS_DefinePropertyValueStr(ctx, ch, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 JS_FreeValue(ctx, ch);
                 jsArraySpliceRemove(ctx, kids, i);
                 continue;
@@ -1083,7 +1083,7 @@ fn normalizeParsedChildren(ctx: *JSContext, node: JSValue) {
                 }
                 if (s1.len > 0) unsafe { alloc.free(s1); }
                 if (s2.len > 0) unsafe { alloc.free(s2); }
-                * = JS_SetPropertyStr(ctx, next_ch, "parentNode", jsNull());
+                * = JS_DefinePropertyValueStr(ctx, next_ch, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 JS_FreeValue(ctx, next_ch);
                 jsArraySpliceRemove(ctx, kids, i + 1);
             }
@@ -1196,7 +1196,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"));
     * = JS_SetPropertyStr(ctx, obj, "data", data_js);
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     registerParsedNodeHelper(ctx, obj);
     return obj;
 }
@@ -1222,7 +1222,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"));
     * = JS_SetPropertyStr(ctx, obj, "data", data_js);
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     registerParsedNodeHelper(ctx, obj);
     return obj;
 }
@@ -1255,7 +1255,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     * = JS_SetPropertyStr(ctx, obj, "publicId", pub_v);
     * = JS_SetPropertyStr(ctx, obj, "systemId", sys_v);
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_v);
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "childNodes", newEmptyNodeList(ctx));
     registerParsedNodeHelper(ctx, obj);
     return obj;
@@ -1332,7 +1332,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT_FRAGMENT));
     * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#document-fragment"));
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_children", JS_NewArray(ctx));
     registerParsedNodeHelper(ctx, obj);
     return obj;
@@ -1434,7 +1434,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     }
     JS_FreeValue(ctx, old_parent);
 
-    * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     if (jsToBool(ctx, od)) {
         * = JS_SetPropertyStr(ctx, child, "ownerDocument", od);
@@ -1487,7 +1487,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         return webidlThrowDOMException(ctx, "NotFoundError: Node was not found", "NotFoundError");
     }
     jsArraySpliceRemove(ctx, kids, @intCast(idx));
-    * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return JS_DupValue(ctx, child);
 }
 
@@ -1568,7 +1568,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     }
 
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_attrs", newJsMap(ctx));
     * = JS_SetPropertyStr(ctx, obj, "_attrCases", newJsMap(ctx));
     * = JS_SetPropertyStr(ctx, obj, "_nsAttrs", newJsMap(ctx));
@@ -2454,7 +2454,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     while (ri < old_len) : (ri += 1) {
         const ok = JS_GetPropertyUint32(ctx, old_kids_raw, ri);
         if (jsIsObject(ok)) {
-            * = JS_SetPropertyStr(ctx, ok, "parentNode", jsNull());
+            * = JS_DefinePropertyValueStr(ctx, ok, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
         * = JS_SetPropertyUint32(ctx, removed_arr, ri, ok);
     }
@@ -2484,7 +2484,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
             t = JS_CallConstructor(ctx, pt_ctor, 2, unsafe { @ptrCast(&args[0]) });
         }
         if (!jsIsException(t)) {
-            * = JS_SetPropertyStr(ctx, t, "parentNode", JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, t, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             jsArrayPush(ctx, kids, t);
         }
         JS_FreeValue(ctx, t);
@@ -2638,7 +2638,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         new_doc = JS_DupValue(ctx, this_val);
     }
 
-    * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (!jsSameValue(old_doc, new_doc)) {
         adoptParsedSubtree(ctx, child, old_doc, new_doc);
     } else {
@@ -2740,7 +2740,7 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         new_doc = JS_DupValue(ctx, this_val);
     }
 
-    * = JS_SetPropertyStr(ctx, new_child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, new_child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (!jsSameValue(old_doc, new_doc)) {
         adoptParsedSubtree(ctx, new_child, old_doc, new_doc);
     } else {
@@ -3553,7 +3553,7 @@ fn hasScopePseudo(s: []const u8): bool {
                             * = JS_SetPropertyStr(ctx, node_c, "textContent", JS_DupValue(ctx, txt));
                             * = JS_SetPropertyStr(ctx, node_c, "nodeValue", JS_DupValue(ctx, txt));
                             * = JS_SetPropertyStr(ctx, node_c, "ownerDocument", if (has_doc) JS_DupValue(ctx, doc) else jsNull());
-                            * = JS_SetPropertyStr(ctx, node_c, "parentNode", JS_DupValue(ctx, clone));
+                            * = JS_DefinePropertyValueStr(ctx, node_c, "_parentNode", JS_DupValue(ctx, clone), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                         }
                         const ar = callMethod1(ctx, clone, "appendChild", node_c);
                         JS_FreeValue(ctx, ar);
@@ -4103,7 +4103,7 @@ fn hasScopePseudo(s: []const u8): bool {
     * = JS_SetPropertyStr(ctx, obj, "defaultView", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "location", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "ownerDocument", jsNull());
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_children", JS_NewArray(ctx));
     * = JS_SetPropertyStr(ctx, obj, "documentElement", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "head", jsNull());
@@ -4202,7 +4202,7 @@ fn hasScopePseudo(s: []const u8): bool {
         const s = JS_GetPropertyStr(ctx, info, "systemId");
         let args: [4]JSValue = [n, p, s, this_val];
         dnode = JS_CallConstructor(ctx, dt_ctor, 4, unsafe { @ptrCast(&args[0]) });
-        * = JS_SetPropertyStr(ctx, dnode, "parentNode", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, dnode, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         JS_FreeValue(ctx, n);
         JS_FreeValue(ctx, p);
         JS_FreeValue(ctx, s);
@@ -4368,7 +4368,7 @@ fn hasScopePseudo(s: []const u8): bool {
         const node = JS_CallConstructor(ctx, cd_ctor, 1, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
         * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
-        * = JS_SetPropertyStr(ctx, node, "parentNode", jsNull());
+        * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         registerParsedNodeHelper(ctx, node);
         return node;
     }
@@ -4419,7 +4419,7 @@ fn isValidXmlName(s: []const u8): bool {
         const node = JS_CallConstructor(ctx, pi_ctor, 2, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
         * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
-        * = JS_SetPropertyStr(ctx, node, "parentNode", jsNull());
+        * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         registerParsedNodeHelper(ctx, node);
         return node;
     }
@@ -4710,7 +4710,7 @@ fn isValidXmlName(s: []const u8): bool {
     JS_FreeValue(ctx, old_parent);
 
     setSubtreeOwnerDocument(ctx, new_child, this_val);
-    * = JS_SetPropertyStr(ctx, new_child, "parentNode", JS_DupValue(ctx, this_val));
+    * = JS_DefinePropertyValueStr(ctx, new_child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     defer JS_FreeValue(ctx, kids);
@@ -4747,7 +4747,7 @@ fn isValidXmlName(s: []const u8): bool {
         return webidlThrowDOMException(ctx, "The node to be removed is not a child of this node.", "NotFoundError");
     }
     jsArraySpliceRemove(ctx, kids, @intCast(idx));
-    * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     syncParsedDocSpecialRefs(ctx, this_val);
     return JS_DupValue(ctx, child);
 }
@@ -5172,7 +5172,7 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
             defer JS_FreeValue(ctx, c_js);
             const cnode = callMethod1(ctx, doc, "createComment", c_js);
             if (stack.items.len == 1) {
-                * = JS_SetPropertyStr(ctx, cnode, "parentNode", JS_DupValue(ctx, doc));
+                * = JS_DefinePropertyValueStr(ctx, cnode, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 const dkids = JS_GetPropertyStr(ctx, doc, "_children");
                 jsArrayPush(ctx, dkids, cnode);
                 JS_FreeValue(ctx, dkids);
@@ -5290,7 +5290,7 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
                 }
                 * = JS_SetPropertyStr(ctx, pi_node, "ownerDocument", JS_DupValue(ctx, doc));
                 if (stack.items.len == 1) {
-                    * = JS_SetPropertyStr(ctx, pi_node, "parentNode", JS_DupValue(ctx, doc));
+                    * = JS_DefinePropertyValueStr(ctx, pi_node, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     const dkids = JS_GetPropertyStr(ctx, doc, "_children");
                     jsArrayPush(ctx, dkids, pi_node);
                     JS_FreeValue(ctx, dkids);
@@ -5491,7 +5491,7 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
                 }
 
                 if (stack.items.len == 1) {
-                    * = JS_SetPropertyStr(ctx, el, "parentNode", JS_DupValue(ctx, doc));
+                    * = JS_DefinePropertyValueStr(ctx, el, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     const dkids = JS_GetPropertyStr(ctx, doc, "_children");
                     jsArrayPush(ctx, dkids, el);
                     JS_FreeValue(ctx, dkids);
@@ -5540,7 +5540,7 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
             defer JS_FreeValue(ctx, pe_s);
             const err_el = callMethod1(ctx, doc, "createElement", pe_s);
             * = JS_SetPropertyStr(ctx, err_el, "textContent", jsNewString(ctx, "Document is empty"));
-            * = JS_SetPropertyStr(ctx, err_el, "parentNode", JS_DupValue(ctx, doc));
+            * = JS_DefinePropertyValueStr(ctx, err_el, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             const dkids = JS_GetPropertyStr(ctx, doc, "_children");
             jsArrayPush(ctx, dkids, err_el);
             JS_FreeValue(ctx, dkids);

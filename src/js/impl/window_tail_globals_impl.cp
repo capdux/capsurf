@@ -13235,6 +13235,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        if (typeof d.value === "function") {
         \\          var origM = d.value;
         \\          var wm = function() {
+        \\            "use strict";
         \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }
@@ -13252,6 +13253,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\          var og = d.get;
         \\          var os = d.set;
         \\          var wg = og ? function() {
+        \\            "use strict";
         \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }
@@ -13266,6 +13268,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\            try { Object.defineProperty(wg, "name", { value: "get " + k, configurable: true }); } catch (e) {}
         \\          }
         \\          var ws = os ? function(v) {
+        \\            "use strict";
         \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }

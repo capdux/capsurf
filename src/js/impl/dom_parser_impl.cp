@@ -1662,7 +1662,7 @@ fn nsScopeLookup(scope: *const NsScope, prefix: []const u8): ([]const u8)? {
 
 fn appendXmlChild(ctx: *JSContext, doc: JSValue, stack: *ManagedVec<JSValue>, child: JSValue) {
     if (stack.items.len == 1) {
-        * = JS_SetPropertyStr(ctx, child, "parentNode", JS_DupValue(ctx, doc));
+        * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, doc), 3);
         const ch = JS_GetPropertyStr(ctx, doc, "_children");
         defer JS_FreeValue(ctx, ch);
         if (jsIsObject(ch)) {
@@ -2394,7 +2394,7 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
             const err_el = callDocMethod2(ctx, doc, "createElementNS", err_ns, err_tag);
             if (jsIsObject(err_el)) {
                 * = JS_SetPropertyStr(ctx, err_el, "textContent", jsNewString(ctx, "XML Parsing Error"));
-                * = JS_SetPropertyStr(ctx, err_el, "parentNode", JS_DupValue(ctx, doc));
+                * = JS_DefinePropertyValueStr(ctx, err_el, "_parentNode", JS_DupValue(ctx, doc), 3);
                 const ch = JS_GetPropertyStr(ctx, doc, "_children");
                 defer JS_FreeValue(ctx, ch);
                 if (jsIsObject(ch)) {

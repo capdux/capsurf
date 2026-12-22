@@ -1313,7 +1313,7 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
     }
     JS_FreeValue(ctx, node_ctor);
     unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeType", jsInt(nt_val)); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "parentNode", jsNull()); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     return inst;
 }
 

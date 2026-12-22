@@ -529,7 +529,7 @@ fn fsGetKidsArrayCopy(ctx: *JSContext, node: JSValue): JSValue {
             if (jsIsException(er)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, er);
         }
         JS_FreeValue(ctx, et_ctor);
-        * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+        * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
 
     * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(DOCUMENT_FRAGMENT_NODE));
@@ -765,7 +765,7 @@ fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue,
         * = JS_SetPropertyStr(ctx, child, "_ownerFragment", jsNull());
     }
     JS_FreeValue(ctx, cur_owner);
-    * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     if (was_connected && fsGetIntProp(ctx, child, "nodeType", 0) == ELEMENT_NODE) {
         let tag_v = JS_GetPropertyStr(ctx, child, "localName");

@@ -1738,3 +1738,7 @@
 ### P2581 (2026-12-23)
 - Removed `null`/`undefined` -> `globalThis` fallback in `resolveEventTargetReceiver`, brand-checked `dispatchEvent` (`events_core_impl.cp`), and brand-checked 10 `Node.prototype` methods + registered `node_proto.parentNode` (`node_core_impl.cp`).
 - **`dom/idlharness.any.html` `566 -> 576/757` (`+69` vs DB)**, **`dom/idlharness.window.html` `1,572 -> 1,582/1,960` (`+63` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2582 (2026-12-23)
+- Added `"use strict";` to `wrapProtoRealmErrors` (`wm`/`wg`/`ws`) in `window_tail_globals_impl.cp` to stop sloppy-mode boxing of `this = null` to `globalThis`, and converted `parentNode` to readonly across 8 `src/js/impl/*` files with explicit `Node` `argc` `TypeError` checks.
+- **`dom/idlharness.any.html` `576 -> 581/757` (`+74` vs DB)**, **`dom/idlharness.window.html` `1,582 -> 1,595/1,960` (`+76` vs DB)**, zero regression on `html/dom/idlharness.*`.

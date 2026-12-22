@@ -669,7 +669,7 @@ fn isGenuineNodeHelper(ctx: *JSContext, obj: JSValue): bool {
     }
     JS_FreeValue(ctx, et_ctor);
 
-    * = JS_SetPropertyStr(ctx, obj, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     JS_FreeValue(ctx, obj);
     return jsUndefined();
 }
@@ -2147,7 +2147,7 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
         JS_FreeValue(ctx, r);
         arraySpliceRemove1(ctx, children, idx);
     }
-    * = JS_SetPropertyStr(ctx, child, "parentNode", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     if (was_connected && getNodeType(ctx, child) == ELEMENT_NODE) {
         const alloc = std.heap.c_allocator;
@@ -2450,7 +2450,7 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
         }
     }
 
-    if (JS_SetPropertyStr(ctx, node, "parentNode", JS_DupValue(ctx, this_val)) < 0) clearExc(ctx);
+    if (JS_DefinePropertyValueStr(ctx, node, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
     if (getNodeType(ctx, this_val) == DOCUMENT_NODE) {
         * = JS_SetPropertyStr(ctx, this_val, "_capsurfIdDirty", jsBool(true));
     } else {
@@ -2919,7 +2919,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     while (i < old_len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, old_kids, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
-            if (JS_SetPropertyStr(ctx, k, "parentNode", jsNull()) < 0) clearExc(ctx);
+            if (JS_DefinePropertyValueStr(ctx, k, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
         }
         JS_FreeValue(ctx, k);
     }
