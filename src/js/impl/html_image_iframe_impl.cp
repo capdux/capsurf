@@ -7196,6 +7196,50 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
 // Part 4: HTMLIFrameElement & HTMLFrameElement Prototype Properties
 // ============================================================================
 
+fn iiClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn iiRequireIframeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!iiIsObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        iiClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        iiClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        iiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        iiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 6) return false;
+    const s = unsafe { ptr.?[0..6] };
+    return std.ascii.eqlIgnoreCase(s, "iframe");
+}
+
 fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     if (!iiIsObjectOrFunction(iframe_el)) return false;
     const alloc = std.heap.c_allocator;
@@ -7259,7 +7303,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
 @c fn qjs_iframe_srcdoc_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = iiGetAttribute(ctx, this_val, "srcdoc");
     if (jsIsException(raw)) return raw;
     if (jsIsNull(raw) || jsIsUndefined(raw)) {
@@ -7270,7 +7314,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
 }
 
 @c fn qjs_iframe_srcdoc_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
@@ -7429,7 +7473,13 @@ fn iiIframeOrFrameSrcSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*
     return jsUndefined();
 }
 
+@c fn qjs_iframe_only_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_iframe_src_get(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_iframe_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return iiIframeOrFrameSrcSet(ctx, this_val, argc, argv, true);
 }
 
@@ -7465,7 +7515,7 @@ fn iiIsOwnerWindowDetached(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_iframe_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const conn = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
     const is_conn = iiIsTruthy(ctx, conn);
     JS_FreeValue(ctx, conn);
@@ -7559,19 +7609,21 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
 @c fn qjs_iframe_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return iiFrameContentDocCommon(ctx, this_val, true);
 }
 
 @c fn qjs_iframe_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return iiFrameContentDocCommon(ctx, this_val, true);
 }
 
 @c fn qjs_iframe_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     if (ls := iiGetAttrSlice(ctx, this_val, "loading", alloc)) {
         defer unsafe { alloc.free(ls); }
@@ -7581,7 +7633,7 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
 }
 
 @c fn qjs_iframe_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
@@ -7621,8 +7673,11 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    if (magic < 0 || magic >= 9) return jsNewString(ctx, "");
-    if (magic == 5) {
+    const brand = magic >> 8;
+    const idx = magic & 0xFF;
+    if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (idx < 0 || idx >= 9) return jsNewString(ctx, "");
+    if (idx == 5) {
         // HTMLFrameElement.longDesc reflects as a URL
         if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
         const raw = iiGetAttribute(ctx, this_val, "longdesc");
@@ -7641,7 +7696,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
         JS_FreeValue(ctx, raw);
         return resolved;
     }
-    return htmlReflectGetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))]);
+    return htmlReflectGetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(idx))]);
 }
 
 @c fn qjs_ii_reflect_str_set(
@@ -7653,21 +7708,24 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (magic < 0 || magic >= 9) return jsUndefined();
+    const brand = magic >> 8;
+    const idx = magic & 0xFF;
+    if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (idx < 0 || idx >= 9) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     // Only marginHeight (3) and marginWidth (4) have [LegacyNullToEmptyString]
-    if ((magic == 3 || magic == 4) && jsIsNull(val)) {
+    if ((idx == 3 || idx == 4) && jsIsNull(val)) {
         const empty = jsNewString(ctx, "");
         defer JS_FreeValue(ctx, empty);
-        return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))], empty);
+        return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(idx))], empty);
     }
-    return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))], val);
+    return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(idx))], val);
 }
 
 @c fn qjs_iframe_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const alloc = std.heap.c_allocator;
     const raw = iiGetAttrSlice(ctx, this_val, "referrerpolicy", alloc) orelse return jsNewString(ctx, "");
     defer unsafe { alloc.free(raw); }
@@ -7689,6 +7747,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
 }
 
 @c fn qjs_iframe_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "referrerpolicy", val);
 }
@@ -7707,21 +7766,32 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
 @c fn qjs_iframe_allow_fullscreen_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "allowfullscreen");
 }
 
 @c fn qjs_iframe_allow_fullscreen_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, "allowfullscreen", val);
 }
 
-fn iiDefineReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
+fn iiDefineReflectStrBranded(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     const atom = unsafe { JS_NewAtom(ctx, prop_name) };
     defer JS_FreeAtom(ctx, atom);
     let dummy: [1]JSValue = [jsUndefined()];
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_reflect_str_get, prop_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_reflect_str_set, prop_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_reflect_str_get, prop_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_reflect_str_set, prop_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn iiDefineReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
+    iiDefineReflectStrBranded(ctx, proto, prop_name, attr_idx, 0);
+}
+
+fn iiDefineReflectStrIframe(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
+    iiDefineReflectStrBranded(ctx, proto, prop_name, attr_idx, 1);
 }
 
 // ============================================================================
@@ -8374,20 +8444,20 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     defer JS_FreeValue(ctx, iframe_proto);
     iiInstallSandboxTokenList(ctx, global_obj, iframe_proto);
     webidlDefineGetterSetter(ctx, iframe_proto, "srcdoc", qjs_iframe_srcdoc_get, qjs_iframe_srcdoc_set);
-    webidlDefineGetterSetter(ctx, iframe_proto, "src", qjs_iframe_src_get, qjs_iframe_src_set);
+    webidlDefineGetterSetter(ctx, iframe_proto, "src", qjs_iframe_only_src_get, qjs_iframe_src_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "contentWindow", qjs_iframe_content_window_get, null);
     webidlDefineGetterSetter(ctx, iframe_proto, "contentDocument", qjs_iframe_content_document_get, null);
     webidlDefineGetterSetter(ctx, iframe_proto, "loading", qjs_iframe_loading_get, qjs_iframe_loading_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "referrerPolicy", qjs_iframe_referrer_policy_get, qjs_iframe_referrer_policy_set);
     webidlDefineMethod(ctx, iframe_proto, "getSVGDocument", qjs_iframe_get_svg_document, 0);
-    iiDefineReflectStr(ctx, iframe_proto, "scrolling", 1);
-    iiDefineReflectStr(ctx, iframe_proto, "frameBorder", 2);
-    iiDefineReflectStr(ctx, iframe_proto, "marginHeight", 3);
-    iiDefineReflectStr(ctx, iframe_proto, "marginWidth", 4);
-    iiDefineReflectStr(ctx, iframe_proto, "longDesc", 5);
-    iiDefineReflectStr(ctx, iframe_proto, "width", 6);
-    iiDefineReflectStr(ctx, iframe_proto, "height", 7);
-    iiDefineReflectStr(ctx, iframe_proto, "align", 8);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "scrolling", 1);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "frameBorder", 2);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "marginHeight", 3);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "marginWidth", 4);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "longDesc", 5);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "width", 6);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "height", 7);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "align", 8);
     webidlDefineGetterSetter(ctx, iframe_proto, "allowFullscreen", qjs_iframe_allow_fullscreen_get, qjs_iframe_allow_fullscreen_set);
 
     // HTMLFrameElement

@@ -2166,10 +2166,49 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 // HTMLCanvasElement
 // ============================================================================
 
+fn b2RequireCanvasBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 6) return false;
+    const s = unsafe { ptr.?[0..6] };
+    return std.ascii.eqlIgnoreCase(s, "canvas");
+}
+
 @c fn qjs_canvas_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = callGetAttribute(ctx, this_val, "width");
     defer JS_FreeValue(ctx, attr);
     if (jsIsNull(attr) || jsIsUndefined(attr)) return jsInt(300);
@@ -2223,7 +2262,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_canvas_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const set_res = canvasReflectSetUInt(ctx, this_val, "width", v, 300);
     if (jsIsException(set_res)) return set_res;
@@ -2241,7 +2280,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 @c fn qjs_canvas_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = callGetAttribute(ctx, this_val, "height");
     defer JS_FreeValue(ctx, attr);
     if (jsIsNull(attr) || jsIsUndefined(attr)) return jsInt(150);
@@ -2272,7 +2311,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_canvas_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const set_res = canvasReflectSetUInt(ctx, this_val, "height", v, 150);
     if (jsIsException(set_res)) return set_res;
@@ -2288,7 +2327,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_canvas_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const t_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, t_val, 0);
@@ -2317,7 +2356,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 @c fn qjs_canvas_to_data_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const wv = qjs_canvas_width_get(ctx, this_val, 0, argv);
     const hv = qjs_canvas_height_get(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, wv);
@@ -2424,7 +2463,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_canvas_to_blob(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (!JS_IsFunction(ctx, cb)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
@@ -2454,7 +2493,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 @c fn qjs_canvas_transfer_control(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const oc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "OffscreenCanvas") };

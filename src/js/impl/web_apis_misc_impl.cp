@@ -278,8 +278,28 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
     return jsBool(true);
 }
 
+fn wmSameObj(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn wmCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
+    if (jsIsUndefined(this_val) || jsIsNull(this_val)) return true;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (wmSameObj(this_val, g)) return true;
+    const gt = unsafe { JS_GetPropertyStr(ctx, g, "globalThis") };
+    defer JS_FreeValue(ctx, gt);
+    if (gt.tag == JS_TAG_OBJECT && !jsIsNull(gt) && wmSameObj(this_val, gt)) return true;
+    const win = unsafe { JS_GetPropertyStr(ctx, g, "window") };
+    defer JS_FreeValue(ctx, win);
+    if (win.tag == JS_TAG_OBJECT && !jsIsNull(win) && wmSameObj(this_val, win)) return true;
+    return false;
+}
+
 @c fn qjs_bar_prop_return_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = argc; * = argv; * = magic;
+    * = argc; * = argv; * = magic;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return unsafe { JS_DupValue(ctx, func_data[0]) };
 }
 

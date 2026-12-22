@@ -434,7 +434,9 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    const idx = @as(usize, @intCast(magic & 0xFF));
+    if (brand == 1 && !b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
     if (idx == 13) {
         const raw = htmlReflectGetStr(ctx, this_val, "scope");
@@ -460,7 +462,9 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    const idx = @as(usize, @intCast(magic & 0xFF));
+    if (brand == 1 && !b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (idx >= REFLECT_STR_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if ((idx == 6 || idx == 7 || idx == 8) && jsIsNull(v)) {
@@ -512,13 +516,22 @@ const REFLECT_BOOL_ATTRS: [5][]const u8 = [
     return htmlReflectSetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx], v);
 }
 
-fn defineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+fn defineReflectStrBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_str_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_str_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_str_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_reflect_str_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectStrBranded(ctx, proto, js_name, attr_idx, 0);
+}
+
+fn defineReflectStrTable(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectStrBranded(ctx, proto, js_name, attr_idx, 1);
 }
 
 fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
@@ -643,6 +656,50 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 // HTMLTableElement
 // ============================================================================
 
+fn b1ClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b1ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b1ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        b1ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b1ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 5) return false;
+    const s = unsafe { ptr.?[0..5] };
+    return std.ascii.eqlIgnoreCase(s, "table");
+}
+
 @c fn qjs_table_tbodies_source(
     ctx: *JSContext,
     this_val: JSValue,
@@ -676,26 +733,26 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_get_tbodies(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return makeLiveHtmlCollection(ctx, this_val, qjs_table_tbodies_source);
 }
 
 @c fn qjs_table_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return makeLiveHtmlCollection(ctx, this_val, qjs_table_rows_source);
 }
 
 @c fn qjs_table_get_caption(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return findFirstChildTag(ctx, this_val, "caption");
 }
 
 @c fn qjs_table_set_caption(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     if (!jsIsNull(v)) {
         let buf: [64]u8 = undefined;
@@ -721,12 +778,12 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_get_thead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return findFirstChildTag(ctx, this_val, "thead");
 }
 
 @c fn qjs_table_set_thead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     if (!jsIsNull(v)) {
         if (!isObjectOrFunction(v) || getElNodeType(ctx, v) != 1) {
@@ -779,12 +836,12 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_get_tfoot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return findFirstChildTag(ctx, this_val, "tfoot");
 }
 
 @c fn qjs_table_set_tfoot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     if (!jsIsNull(v)) {
         if (!isObjectOrFunction(v) || getElNodeType(ctx, v) != 1) {
@@ -811,7 +868,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_create_thead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "thead");
     if (!jsIsNull(existing)) return existing;
     const th = docCreateElement(ctx, this_val, "thead");
@@ -848,7 +905,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_delete_thead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "thead");
     defer JS_FreeValue(ctx, existing);
     if (!jsIsNull(existing)) {
@@ -861,7 +918,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_create_tfoot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "tfoot");
     if (!jsIsNull(existing)) return existing;
     const tf = docCreateElement(ctx, this_val, "tfoot");
@@ -873,7 +930,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_delete_tfoot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "tfoot");
     defer JS_FreeValue(ctx, existing);
     if (!jsIsNull(existing)) {
@@ -886,7 +943,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_create_tbody(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const tb = docCreateElement(ctx, this_val, "tbody");
     if (jsIsNull(tb) || jsIsException(tb)) return tb;
     defer JS_FreeValue(ctx, tb);
@@ -906,7 +963,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_create_caption(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "caption");
     if (!jsIsNull(existing)) return existing;
     const cap = docCreateElement(ctx, this_val, "caption");
@@ -920,7 +977,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 @c fn qjs_table_delete_caption(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = findFirstChildTag(ctx, this_val, "caption");
     defer JS_FreeValue(ctx, existing);
     if (!jsIsNull(existing)) {
@@ -931,7 +988,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 }
 
 @c fn qjs_table_insert_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = -1;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -985,7 +1042,7 @@ fn findFirstChildTag(ctx: *JSContext, parent: JSValue, tag: []const u8): JSValue
 }
 
 @c fn qjs_table_delete_row(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireTableBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = 0;
     if (argc >= 1) {
         * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -1992,15 +2049,15 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, tbl_proto, "deleteCaption", qjs_table_delete_caption, 0);
     webidlDefineMethod(ctx, tbl_proto, "insertRow", qjs_table_insert_row, 0);
     webidlDefineMethod(ctx, tbl_proto, "deleteRow", qjs_table_delete_row, 1);
-    defineReflectStr(ctx, tbl_proto, "align", 0);
-    defineReflectStr(ctx, tbl_proto, "border", 1);
-    defineReflectStr(ctx, tbl_proto, "frame", 2);
-    defineReflectStr(ctx, tbl_proto, "rules", 3);
-    defineReflectStr(ctx, tbl_proto, "summary", 4);
-    defineReflectStr(ctx, tbl_proto, "width", 5);
-    defineReflectStr(ctx, tbl_proto, "bgColor", 6);
-    defineReflectStr(ctx, tbl_proto, "cellPadding", 7);
-    defineReflectStr(ctx, tbl_proto, "cellSpacing", 8);
+    defineReflectStrTable(ctx, tbl_proto, "align", 0);
+    defineReflectStrTable(ctx, tbl_proto, "border", 1);
+    defineReflectStrTable(ctx, tbl_proto, "frame", 2);
+    defineReflectStrTable(ctx, tbl_proto, "rules", 3);
+    defineReflectStrTable(ctx, tbl_proto, "summary", 4);
+    defineReflectStrTable(ctx, tbl_proto, "width", 5);
+    defineReflectStrTable(ctx, tbl_proto, "bgColor", 6);
+    defineReflectStrTable(ctx, tbl_proto, "cellPadding", 7);
+    defineReflectStrTable(ctx, tbl_proto, "cellSpacing", 8);
 
     // 2. HTMLTableSectionElement
     const sec_proto = initBatch1Class(ctx, rt, global_obj, &g_html_table_section_element_class_id, "HTMLTableSectionElement", "HTMLTableSectionElement", html_el_ctor, html_el_proto);

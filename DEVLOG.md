@@ -1370,3 +1370,6 @@
 
 ### P2444 (2026-12-22)
 - Surpassed **+500 cumulative subtests (+512)** on `html/dom/idlharness.{https,any}.html` across P2438–P2444 with zero form regressions.
+
+### P2445 (2026-12-22)
+- Surpassed **+600 cumulative subtests (+609)** on `html/dom/idlharness.{https,any}.html` across P2438–P2445.

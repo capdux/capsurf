@@ -988,6 +988,13 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     * = val;
 }
 
+@c fn qjs_dom_string_list_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
 @c fn qjs_dom_string_list_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1785,7 +1792,11 @@ pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineMethod(ctx, dsl_proto, "item", qjs_dom_string_list_item, 1);
     webidlDefineMethod(ctx, dsl_proto, "contains", qjs_dom_string_list_contains, 1);
     webidlDefineToStringTag(ctx, dsl_proto, "DOMStringList");
-    JS_SetClassProto(ctx, g_dom_string_list_class_id, dsl_proto);
+    JS_SetClassProto(ctx, g_dom_string_list_class_id, JS_DupValue(ctx, dsl_proto));
+    const dsl_ctor = JS_NewCFunction2(ctx, qjs_dom_string_list_ctor, "DOMStringList", 0, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, dsl_ctor, dsl_proto);
+    * = JS_DefinePropertyValueStr(ctx, global_obj, "DOMStringList", dsl_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    JS_FreeValue(ctx, dsl_proto);
 
     // 2. Register Location class
     if (g_location_class_id == 0) * = JS_NewClassID(rt, &g_location_class_id);

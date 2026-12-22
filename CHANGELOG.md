@@ -2247,3 +2247,9 @@
 - `src/js/impl/web_apis_misc_impl.cp`: add `BarProp` interface and readonly `SameObject` `locationbar`/`menubar`/`personalbar`/`scrollbars`/`statusbar`/`toolbar` getters on `Window`.
 - `src/js/impl/html_forms_core_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/html_forms_aux_impl.cp`: add case-insensitive `localName` brand checks for `HTMLFormElement`, `HTMLOptionElement`, `HTMLButtonElement`, and `HTMLFieldSetElement`.
 - Result: `html/dom/idlharness.https.html` `4,294 -> 4,356/5,823` (`+62`), `html/dom/idlharness.any.html` `1,659 -> 1,715/2,831` (`+56`); **`+512` cumulative** across P2438–P2444. Zero regressions (`the-button-element/` `16/16`, `the-form-element/` `15/15`).
+
+## P2445 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `wmCheckGlobalThis` brand check to all 6 `BarProp` getters (`locationbar`/`menubar`/`personalbar`/`scrollbars`/`statusbar`/`toolbar`).
+- `src/js/impl/history_location_impl.cp`: expose existing `DOMStringList` interface globally (`Illegal constructor`).
+- `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableElement`, `HTMLCanvasElement`, and `HTMLIFrameElement`.
+- Result: `html/dom/idlharness.https.html` `4,356 -> 4,405/5,823` (`+49`), `html/dom/idlharness.any.html` `1,715 -> 1,763/2,831` (`+48`); **`+609` cumulative** across P2438–P2445.
