@@ -9218,6 +9218,88 @@ fn c2dDecodeImageElementRgbaEx(ctx: *JSContext, image: JSValue): C2dImgDecodeRes
     return jsUndefined();
 }
 
+fn populateCtx2DCommonProto(ctx: *JSContext, ctx_proto: JSValue) {
+    webidlDefineGetterSetter(ctx, ctx_proto, "canvas", qjs_ctx2d_get_canvas, null);
+    webidlDefineGetterSetter(ctx, ctx_proto, "fillStyle", qjs_ctx2d_get_fill_style, qjs_ctx2d_set_fill_style);
+    webidlDefineGetterSetter(ctx, ctx_proto, "strokeStyle", qjs_ctx2d_get_stroke_style, qjs_ctx2d_set_stroke_style);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineWidth", qjs_ctx2d_get_line_width, qjs_ctx2d_set_line_width);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineCap", qjs_ctx2d_get_line_cap, qjs_ctx2d_set_line_cap);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineJoin", qjs_ctx2d_get_line_join, qjs_ctx2d_set_line_join);
+    webidlDefineGetterSetter(ctx, ctx_proto, "miterLimit", qjs_ctx2d_get_miter_limit, qjs_ctx2d_set_miter_limit);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineDashOffset", qjs_ctx2d_get_line_dash_offset, qjs_ctx2d_set_line_dash_offset);
+    webidlDefineGetterSetter(ctx, ctx_proto, "globalAlpha", qjs_ctx2d_get_global_alpha, qjs_ctx2d_set_global_alpha);
+    webidlDefineGetterSetter(ctx, ctx_proto, "globalCompositeOperation", qjs_ctx2d_get_global_comp_op, qjs_ctx2d_set_global_comp_op);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowColor", qjs_ctx2d_get_shadow_color, qjs_ctx2d_set_shadow_color);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowBlur", qjs_ctx2d_get_shadow_blur, qjs_ctx2d_set_shadow_blur);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetX", qjs_ctx2d_get_shadow_offset_x, qjs_ctx2d_set_shadow_offset_x);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetY", qjs_ctx2d_get_shadow_offset_y, qjs_ctx2d_set_shadow_offset_y);
+    webidlDefineGetterSetter(ctx, ctx_proto, "font", qjs_ctx2d_get_font, qjs_ctx2d_set_font);
+    webidlDefineGetterSetter(ctx, ctx_proto, "textAlign", qjs_ctx2d_get_text_align, qjs_ctx2d_set_text_align);
+    webidlDefineGetterSetter(ctx, ctx_proto, "textBaseline", qjs_ctx2d_get_text_baseline, qjs_ctx2d_set_text_baseline);
+    webidlDefineGetterSetter(ctx, ctx_proto, "direction", qjs_ctx2d_get_direction, qjs_ctx2d_set_direction);
+    webidlDefineGetterSetter(ctx, ctx_proto, "letterSpacing", qjs_ctx2d_get_letter_spacing, qjs_ctx2d_set_letter_spacing);
+    webidlDefineGetterSetter(ctx, ctx_proto, "wordSpacing", qjs_ctx2d_get_word_spacing, qjs_ctx2d_set_word_spacing);
+    webidlDefineGetterSetter(ctx, ctx_proto, "fontKerning", qjs_ctx2d_get_font_kerning, qjs_ctx2d_set_font_kerning);
+    webidlDefineGetterSetter(ctx, ctx_proto, "fontStretch", qjs_ctx2d_get_font_stretch, qjs_ctx2d_set_font_stretch);
+    webidlDefineGetterSetter(ctx, ctx_proto, "fontVariantCaps", qjs_ctx2d_get_font_variant_caps, qjs_ctx2d_set_font_variant_caps);
+    webidlDefineGetterSetter(ctx, ctx_proto, "textRendering", qjs_ctx2d_get_text_rendering, qjs_ctx2d_set_text_rendering);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lang", qjs_ctx2d_get_lang, qjs_ctx2d_set_lang);
+    webidlDefineGetterSetter(ctx, ctx_proto, "filter", qjs_ctx2d_get_filter, qjs_ctx2d_set_filter);
+    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingEnabled", qjs_ctx2d_get_image_smoothing, qjs_ctx2d_set_image_smoothing);
+    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingQuality", qjs_ctx2d_get_image_smoothing_quality, qjs_ctx2d_set_image_smoothing_quality);
+
+    webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
+    webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
+    webidlDefineMethod(ctx, ctx_proto, "reset", qjs_ctx2d_reset, 0);
+    webidlDefineMethod(ctx, ctx_proto, "isContextLost", qjs_ctx2d_is_context_lost, 0);
+    webidlDefineMethod(ctx, ctx_proto, "getContextAttributes", qjs_ctx2d_get_context_attributes, 0);
+    webidlDefineMethod(ctx, ctx_proto, "scale", qjs_ctx2d_scale, 2);
+    webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
+    webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);
+    webidlDefineMethod(ctx, ctx_proto, "transform", qjs_ctx2d_transform, 6);
+    webidlDefineMethod(ctx, ctx_proto, "setTransform", qjs_ctx2d_set_transform, 0);
+    webidlDefineMethod(ctx, ctx_proto, "resetTransform", qjs_ctx2d_reset_transform, 0);
+    webidlDefineMethod(ctx, ctx_proto, "getTransform", qjs_ctx2d_get_transform, 0);
+    webidlDefineMethod(ctx, ctx_proto, "beginPath", qjs_ctx2d_begin_path, 0);
+    webidlDefineMethod(ctx, ctx_proto, "closePath", qjs_ctx2d_close_path, 0);
+    webidlDefineMethod(ctx, ctx_proto, "moveTo", qjs_ctx2d_move_to, 2);
+    webidlDefineMethod(ctx, ctx_proto, "lineTo", qjs_ctx2d_line_to, 2);
+    webidlDefineMethod(ctx, ctx_proto, "quadraticCurveTo", qjs_ctx2d_quad_to, 4);
+    webidlDefineMethod(ctx, ctx_proto, "bezierCurveTo", qjs_ctx2d_bezier_to, 6);
+    webidlDefineMethod(ctx, ctx_proto, "arcTo", qjs_ctx2d_arc_to, 5);
+    webidlDefineMethod(ctx, ctx_proto, "rect", qjs_ctx2d_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "roundRect", qjs_ctx2d_round_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "arc", qjs_ctx2d_arc, 5);
+    webidlDefineMethod(ctx, ctx_proto, "ellipse", qjs_ctx2d_ellipse, 7);
+    webidlDefineMethod(ctx, ctx_proto, "fill", qjs_ctx2d_fill, 0);
+    webidlDefineMethod(ctx, ctx_proto, "stroke", qjs_ctx2d_stroke, 0);
+    webidlDefineMethod(ctx, ctx_proto, "clip", qjs_ctx2d_clip, 0);
+    webidlDefineMethod(ctx, ctx_proto, "isPointInPath", qjs_ctx2d_is_point_in_path, 2);
+    webidlDefineMethod(ctx, ctx_proto, "isPointInStroke", qjs_ctx2d_is_point_in_stroke, 2);
+    webidlDefineMethod(ctx, ctx_proto, "fillRect", qjs_ctx2d_fill_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "strokeRect", qjs_ctx2d_stroke_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "clearRect", qjs_ctx2d_clear_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "fillText", qjs_ctx2d_fill_text, 3);
+    webidlDefineMethod(ctx, ctx_proto, "strokeText", qjs_ctx2d_stroke_text, 3);
+    webidlDefineMethod(ctx, ctx_proto, "fillTextCluster", qjs_ctx2d_fill_text_cluster, 3);
+    webidlDefineMethod(ctx, ctx_proto, "strokeTextCluster", qjs_ctx2d_stroke_text_cluster, 3);
+    webidlDefineMethod(ctx, ctx_proto, "measureText", qjs_ctx2d_measure_text, 1);
+    webidlDefineMethod(ctx, ctx_proto, "drawImage", qjs_ctx2d_draw_image, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createImageData", qjs_ctx2d_create_image_data, 1);
+    webidlDefineMethod(ctx, ctx_proto, "getImageData", qjs_ctx2d_get_image_data, 4);
+    webidlDefineMethod(ctx, ctx_proto, "putImageData", qjs_ctx2d_put_image_data, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createLinearGradient", qjs_ctx2d_create_linear_gradient, 4);
+    webidlDefineMethod(ctx, ctx_proto, "createRadialGradient", qjs_ctx2d_create_radial_gradient, 6);
+    webidlDefineMethod(ctx, ctx_proto, "createConicGradient", qjs_ctx2d_create_conic_gradient, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createPattern", qjs_ctx2d_create_pattern, 2);
+    webidlDefineMethod(ctx, ctx_proto, "setLineDash", qjs_ctx2d_set_line_dash, 1);
+    webidlDefineMethod(ctx, ctx_proto, "getLineDash", qjs_ctx2d_get_line_dash, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__getRecordingOps", qjs_ctx2d_get_recording_ops, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__clearRecordingOps", qjs_ctx2d_clear_recording_ops, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__opsCount", qjs_ctx2d_ops_count, 0);
+    webidlDefineGetterSetter(ctx, ctx_proto, "__ksDbg", qjs_ctx2d_get_ks_dbg, null);
+}
+
 // ---------------------------------------------------------------------------
 // Registration Entry Point
 // ---------------------------------------------------------------------------
@@ -9345,86 +9427,8 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 
     // 8. CanvasRenderingContext2D prototype & constructor
     const ctx_proto = JS_NewObject(ctx);
-    webidlDefineGetterSetter(ctx, ctx_proto, "canvas", qjs_ctx2d_get_canvas, null);
-    webidlDefineGetterSetter(ctx, ctx_proto, "fillStyle", qjs_ctx2d_get_fill_style, qjs_ctx2d_set_fill_style);
-    webidlDefineGetterSetter(ctx, ctx_proto, "strokeStyle", qjs_ctx2d_get_stroke_style, qjs_ctx2d_set_stroke_style);
-    webidlDefineGetterSetter(ctx, ctx_proto, "lineWidth", qjs_ctx2d_get_line_width, qjs_ctx2d_set_line_width);
-    webidlDefineGetterSetter(ctx, ctx_proto, "lineCap", qjs_ctx2d_get_line_cap, qjs_ctx2d_set_line_cap);
-    webidlDefineGetterSetter(ctx, ctx_proto, "lineJoin", qjs_ctx2d_get_line_join, qjs_ctx2d_set_line_join);
-    webidlDefineGetterSetter(ctx, ctx_proto, "miterLimit", qjs_ctx2d_get_miter_limit, qjs_ctx2d_set_miter_limit);
-    webidlDefineGetterSetter(ctx, ctx_proto, "lineDashOffset", qjs_ctx2d_get_line_dash_offset, qjs_ctx2d_set_line_dash_offset);
-    webidlDefineGetterSetter(ctx, ctx_proto, "globalAlpha", qjs_ctx2d_get_global_alpha, qjs_ctx2d_set_global_alpha);
-    webidlDefineGetterSetter(ctx, ctx_proto, "globalCompositeOperation", qjs_ctx2d_get_global_comp_op, qjs_ctx2d_set_global_comp_op);
-    webidlDefineGetterSetter(ctx, ctx_proto, "shadowColor", qjs_ctx2d_get_shadow_color, qjs_ctx2d_set_shadow_color);
-    webidlDefineGetterSetter(ctx, ctx_proto, "shadowBlur", qjs_ctx2d_get_shadow_blur, qjs_ctx2d_set_shadow_blur);
-    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetX", qjs_ctx2d_get_shadow_offset_x, qjs_ctx2d_set_shadow_offset_x);
-    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetY", qjs_ctx2d_get_shadow_offset_y, qjs_ctx2d_set_shadow_offset_y);
-    webidlDefineGetterSetter(ctx, ctx_proto, "font", qjs_ctx2d_get_font, qjs_ctx2d_set_font);
-    webidlDefineGetterSetter(ctx, ctx_proto, "textAlign", qjs_ctx2d_get_text_align, qjs_ctx2d_set_text_align);
-    webidlDefineGetterSetter(ctx, ctx_proto, "textBaseline", qjs_ctx2d_get_text_baseline, qjs_ctx2d_set_text_baseline);
-    webidlDefineGetterSetter(ctx, ctx_proto, "direction", qjs_ctx2d_get_direction, qjs_ctx2d_set_direction);
-    webidlDefineGetterSetter(ctx, ctx_proto, "letterSpacing", qjs_ctx2d_get_letter_spacing, qjs_ctx2d_set_letter_spacing);
-    webidlDefineGetterSetter(ctx, ctx_proto, "wordSpacing", qjs_ctx2d_get_word_spacing, qjs_ctx2d_set_word_spacing);
-    webidlDefineGetterSetter(ctx, ctx_proto, "fontKerning", qjs_ctx2d_get_font_kerning, qjs_ctx2d_set_font_kerning);
-    webidlDefineGetterSetter(ctx, ctx_proto, "fontStretch", qjs_ctx2d_get_font_stretch, qjs_ctx2d_set_font_stretch);
-    webidlDefineGetterSetter(ctx, ctx_proto, "fontVariantCaps", qjs_ctx2d_get_font_variant_caps, qjs_ctx2d_set_font_variant_caps);
-    webidlDefineGetterSetter(ctx, ctx_proto, "textRendering", qjs_ctx2d_get_text_rendering, qjs_ctx2d_set_text_rendering);
-    webidlDefineGetterSetter(ctx, ctx_proto, "lang", qjs_ctx2d_get_lang, qjs_ctx2d_set_lang);
-    webidlDefineGetterSetter(ctx, ctx_proto, "filter", qjs_ctx2d_get_filter, qjs_ctx2d_set_filter);
-    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingEnabled", qjs_ctx2d_get_image_smoothing, qjs_ctx2d_set_image_smoothing);
-    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingQuality", qjs_ctx2d_get_image_smoothing_quality, qjs_ctx2d_set_image_smoothing_quality);
-
-    webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
-    webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
-    webidlDefineMethod(ctx, ctx_proto, "reset", qjs_ctx2d_reset, 0);
-    webidlDefineMethod(ctx, ctx_proto, "isContextLost", qjs_ctx2d_is_context_lost, 0);
-    webidlDefineMethod(ctx, ctx_proto, "getContextAttributes", qjs_ctx2d_get_context_attributes, 0);
-    webidlDefineMethod(ctx, ctx_proto, "scale", qjs_ctx2d_scale, 2);
-    webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
-    webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);
-    webidlDefineMethod(ctx, ctx_proto, "transform", qjs_ctx2d_transform, 6);
-    webidlDefineMethod(ctx, ctx_proto, "setTransform", qjs_ctx2d_set_transform, 0);
-    webidlDefineMethod(ctx, ctx_proto, "resetTransform", qjs_ctx2d_reset_transform, 0);
-    webidlDefineMethod(ctx, ctx_proto, "getTransform", qjs_ctx2d_get_transform, 0);
-    webidlDefineMethod(ctx, ctx_proto, "beginPath", qjs_ctx2d_begin_path, 0);
-    webidlDefineMethod(ctx, ctx_proto, "closePath", qjs_ctx2d_close_path, 0);
-    webidlDefineMethod(ctx, ctx_proto, "moveTo", qjs_ctx2d_move_to, 2);
-    webidlDefineMethod(ctx, ctx_proto, "lineTo", qjs_ctx2d_line_to, 2);
-    webidlDefineMethod(ctx, ctx_proto, "quadraticCurveTo", qjs_ctx2d_quad_to, 4);
-    webidlDefineMethod(ctx, ctx_proto, "bezierCurveTo", qjs_ctx2d_bezier_to, 6);
-    webidlDefineMethod(ctx, ctx_proto, "arcTo", qjs_ctx2d_arc_to, 5);
-    webidlDefineMethod(ctx, ctx_proto, "rect", qjs_ctx2d_rect, 4);
-    webidlDefineMethod(ctx, ctx_proto, "roundRect", qjs_ctx2d_round_rect, 4);
-    webidlDefineMethod(ctx, ctx_proto, "arc", qjs_ctx2d_arc, 5);
-    webidlDefineMethod(ctx, ctx_proto, "ellipse", qjs_ctx2d_ellipse, 7);
-    webidlDefineMethod(ctx, ctx_proto, "fill", qjs_ctx2d_fill, 0);
-    webidlDefineMethod(ctx, ctx_proto, "stroke", qjs_ctx2d_stroke, 0);
-    webidlDefineMethod(ctx, ctx_proto, "clip", qjs_ctx2d_clip, 0);
+    populateCtx2DCommonProto(ctx, ctx_proto);
     webidlDefineMethod(ctx, ctx_proto, "drawFocusIfNeeded", qjs_ctx2d_draw_focus_if_needed, 1);
-    webidlDefineMethod(ctx, ctx_proto, "isPointInPath", qjs_ctx2d_is_point_in_path, 2);
-    webidlDefineMethod(ctx, ctx_proto, "isPointInStroke", qjs_ctx2d_is_point_in_stroke, 2);
-    webidlDefineMethod(ctx, ctx_proto, "fillRect", qjs_ctx2d_fill_rect, 4);
-    webidlDefineMethod(ctx, ctx_proto, "strokeRect", qjs_ctx2d_stroke_rect, 4);
-    webidlDefineMethod(ctx, ctx_proto, "clearRect", qjs_ctx2d_clear_rect, 4);
-    webidlDefineMethod(ctx, ctx_proto, "fillText", qjs_ctx2d_fill_text, 3);
-    webidlDefineMethod(ctx, ctx_proto, "strokeText", qjs_ctx2d_stroke_text, 3);
-    webidlDefineMethod(ctx, ctx_proto, "fillTextCluster", qjs_ctx2d_fill_text_cluster, 3);
-    webidlDefineMethod(ctx, ctx_proto, "strokeTextCluster", qjs_ctx2d_stroke_text_cluster, 3);
-    webidlDefineMethod(ctx, ctx_proto, "measureText", qjs_ctx2d_measure_text, 1);
-    webidlDefineMethod(ctx, ctx_proto, "drawImage", qjs_ctx2d_draw_image, 3);
-    webidlDefineMethod(ctx, ctx_proto, "createImageData", qjs_ctx2d_create_image_data, 1);
-    webidlDefineMethod(ctx, ctx_proto, "getImageData", qjs_ctx2d_get_image_data, 4);
-    webidlDefineMethod(ctx, ctx_proto, "putImageData", qjs_ctx2d_put_image_data, 3);
-    webidlDefineMethod(ctx, ctx_proto, "createLinearGradient", qjs_ctx2d_create_linear_gradient, 4);
-    webidlDefineMethod(ctx, ctx_proto, "createRadialGradient", qjs_ctx2d_create_radial_gradient, 6);
-    webidlDefineMethod(ctx, ctx_proto, "createConicGradient", qjs_ctx2d_create_conic_gradient, 3);
-    webidlDefineMethod(ctx, ctx_proto, "createPattern", qjs_ctx2d_create_pattern, 2);
-    webidlDefineMethod(ctx, ctx_proto, "setLineDash", qjs_ctx2d_set_line_dash, 1);
-    webidlDefineMethod(ctx, ctx_proto, "getLineDash", qjs_ctx2d_get_line_dash, 0);
-    webidlDefineMethod(ctx, ctx_proto, "__getRecordingOps", qjs_ctx2d_get_recording_ops, 0);
-    webidlDefineMethod(ctx, ctx_proto, "__clearRecordingOps", qjs_ctx2d_clear_recording_ops, 0);
-    webidlDefineMethod(ctx, ctx_proto, "__opsCount", qjs_ctx2d_ops_count, 0);
-    webidlDefineGetterSetter(ctx, ctx_proto, "__ksDbg", qjs_ctx2d_get_ks_dbg, null);
     webidlDefineToStringTag(ctx, ctx_proto, "CanvasRenderingContext2D");
     JS_SetClassProto(ctx, g_ctx2d_class_id, JS_DupValue(ctx, ctx_proto));
     const ctx_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ctx2d_ctor, "CanvasRenderingContext2D", 0, JS_CFUNC_constructor, 0) };
@@ -10430,12 +10434,9 @@ fn registerImageBitmapRenderingContextClass(ctx: *JSContext, rt: *JSRuntime, glo
 
 fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue, ctx2d_ctor: JSValue) {
     * = rt;
+    * = ctx2d_ctor;
     const oc_ctx_proto = JS_NewObject(ctx);
-    const c2d_proto = unsafe { JS_GetPropertyStr(ctx, ctx2d_ctor, "prototype") };
-    if (c2d_proto.tag == JS_TAG_OBJECT) {
-        * = unsafe { JS_SetPrototype(ctx, oc_ctx_proto, c2d_proto) };
-    }
-    JS_FreeValue(ctx, c2d_proto);
+    populateCtx2DCommonProto(ctx, oc_ctx_proto);
     webidlDefineToStringTag(ctx, oc_ctx_proto, "OffscreenCanvasRenderingContext2D");
     const oc_ctx_ctor = unsafe { JS_NewCFunction2(ctx, qjs_offscreen_ctx2d_ctor, "OffscreenCanvasRenderingContext2D", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, oc_ctx_ctor, oc_ctx_proto);

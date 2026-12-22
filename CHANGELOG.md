@@ -2648,3 +2648,9 @@
 - `src/js/impl/canvas2d_impl.cp`: add branded `OffscreenCanvas.prototype.{oncontextlost, oncontextrestored}`.
 - `src/js/impl/window_css_used_geom_impl.cp`: check `doc._reopenDoctype` in `ugIsQuirksOrLimitedQuirks`, add `ugElHasHorizBox`, and group consecutive inline children into line runs in `ugComputeElementUsedHeightPx`.
 - Result: `html/dom/idlharness.https.html` `5,262 -> 5,267/5,822` (`+5`), `html/dom/idlharness.any.html` `2,374 -> 2,376/2,831` (`+2`), **`quirks/line-height-calculation.html` `5/23 -> 10/23`**; **74 consecutive positive batches (`+2,084` cumulative).**
+
+### P2526 (2026-12-22)
+- `src/js/impl/canvas2d_impl.cp`: extract `populateCtx2DCommonProto`, restore `OffscreenCanvasRenderingContext2D.prototype` -> `Object.prototype`, and define mixin members as own properties.
+- `src/js/impl/web_apis_misc_impl.cp` & `src/js/impl/html_classes_batch3_impl.cp`: add `createMediaError` and populate `st._error` on failed media load.
+- `src/js/impl/index_doc_ext_impl.cp`: preserve `publicId`/`systemId` in `deUpdateCompatModeFromWrite` and populate `doc._reopenDoctype`.
+- Result: **`html/dom/idlharness.https.html` `5,267 -> 5,350/5,822` (`+83`)**, **`html/dom/idlharness.any.html` `2,376 -> 2,459/2,831` (`+83`)**, **`quirks/blocks-ignore-line-height.html` `4/4 PASS` (`2,153ms`)**, **`quirks/line-height-calculation.html` `10/23 -> 19/23`**; **`PASS=11,594 FAIL=149 UPSTREAM_BUG=58`, 75 consecutive positive batches (`+2,250` cumulative)!**

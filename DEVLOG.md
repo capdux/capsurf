@@ -1596,3 +1596,9 @@
 ### P2525 (2026-12-22)
 - Cleared `Element.insertAdjacentHTML`, `DOMStringMap`, and `OffscreenCanvas` (`5,267/5,822` & `2,376/2,831`, **74 consecutive positive batches, `+2,084` cumulative**).
 - `quirks/line-height-calculation.html` doubled `5/23 -> 10/23`; both remaining quirks failures point to `almost standards mode` doctype detection.
+
+### P2526 (2026-12-22)
+- **Triple Milestone**:
+  1. Broke **`FAIL < 150`** by closing **`quirks/blocks-ignore-line-height.html`** (`4/4 PASS`, `PASS=11,594 FAIL=149`).
+  2. **`+166` idlharness subtests in 1 batch** (`OffscreenCanvasRenderingContext2D` mixin refactor): crossed **`5,300`** (`5,350/5,822`) and **`2,400`** (`2,459/2,831`) — **75 consecutive positive batches, `+2,250` cumulative!**
+  3. `deUpdateCompatModeFromWrite` populating `doc._reopenDoctype` jumped `quirks/line-height-calculation.html` `10/23 -> 19/23`.

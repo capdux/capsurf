@@ -199,6 +199,19 @@ pub fn createEmptyTimeRanges(ctx: *JSContext): JSValue {
 // 2. MediaError
 // ============================================================================
 
+pub fn createMediaError(ctx: *JSContext, code: i32, msg: []const u8): JSValue {
+    if (g_mediaerror_class_id == 0) return jsNull();
+    const obj = JS_NewObjectClass(ctx, g_mediaerror_class_id);
+    if (obj.tag == JS_TAG_OBJECT) {
+        unsafe {
+            JS_SetOpaque(obj, @ptrFromInt(1));
+            * = JS_SetPropertyStr(ctx, obj, "_code", jsInt(code));
+            * = JS_SetPropertyStr(ctx, obj, "_message", jsNewString(ctx, msg));
+        }
+    }
+    return obj;
+}
+
 @c fn qjs_mediaerror_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
     return webidlThrowTypeError(ctx, "Illegal constructor");
@@ -207,12 +220,20 @@ pub fn createEmptyTimeRanges(ctx: *JSContext): JSValue {
 @c fn qjs_mediaerror_get_code(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_mediaerror_class_id) == null) return jsException();
-    return jsInt(0);
+    const cv = unsafe { JS_GetPropertyStr(ctx, this_val, "_code") };
+    if (jsIsUndefined(cv) || jsIsNull(cv)) {
+        JS_FreeValue(ctx, cv);
+        return jsInt(0);
+    }
+    return cv;
 }
 
 @c fn qjs_mediaerror_get_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_mediaerror_class_id) == null) return jsException();
+    const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "_message") };
+    if (mv.tag == JS_TAG_STRING) return mv;
+    JS_FreeValue(ctx, mv);
     return jsNewString(ctx, "");
 }
 

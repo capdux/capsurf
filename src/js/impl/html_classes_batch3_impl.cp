@@ -83,7 +83,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { createEmptyTimeRanges } from "./web_apis_misc_impl.cp";
+import { createEmptyTimeRanges, createMediaError } from "./web_apis_misc_impl.cp";
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -2274,7 +2274,15 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     JS_FreeValue(ctx, cur_v);
     if (cur_seq != seq) return;
     if (ok) {
-        unsafe { * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(4)); }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(4));
+            * = JS_SetPropertyStr(ctx, st, "_error", jsNull());
+        }
+    } else {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, st, "networkState", jsInt(3));
+            * = JS_SetPropertyStr(ctx, st, "_error", createMediaError(ctx, 4, ""));
+        }
     }
     dispatchSimpleEvent(ctx, el, if (ok) "loadeddata" else "error", false, false, false);
     const cb = if (ok) unsafe { JS_GetPropertyStr(ctx, el, "onload") } else unsafe { JS_GetPropertyStr(ctx, el, "onerror") };
@@ -2432,7 +2440,10 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     defer JS_FreeValue(ctx, resolved);
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
-    unsafe { * = JS_SetPropertyStr(ctx, st, "currentSrc", JS_DupValue(ctx, resolved)); }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "currentSrc", JS_DupValue(ctx, resolved));
+        * = JS_SetPropertyStr(ctx, st, "_error", jsNull());
+    }
 
     const seq_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
     let seq: i32 = 0;
@@ -2469,6 +2480,11 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     * = argc;
     * = argv;
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const ev = unsafe { JS_GetPropertyStr(ctx, st, "_error") };
+    if (ev.tag == JS_TAG_OBJECT) return ev;
+    JS_FreeValue(ctx, ev);
     return jsNull();
 }
 

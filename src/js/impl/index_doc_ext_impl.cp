@@ -2474,6 +2474,8 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
     if (rest.len < 4 || !std.ascii.eqlIgnoreCase(rest[0..4], "html")) return;
     if (rest.len > 4 && rest[4] != ' ' && rest[4] != '\t' && rest[4] != '\r' && rest[4] != '\n') return;
     const after_html = std.mem.trim(u8, rest[4..], " \t\r\n");
+    let pub_id: []const u8 = "";
+    let sys_id: []const u8 = "";
     let is_strict = false;
     if (after_html.len == 0) {
         is_strict = true;
@@ -2483,9 +2485,15 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
             const q = pub_rest[0];
             let p_end: usize = 1;
             while (p_end < pub_rest.len && pub_rest[p_end] != q) : (p_end += 1) {}
-            const pub_id = pub_rest[1..p_end];
+            pub_id = pub_rest[1..p_end];
             const sys_rest = if (p_end < pub_rest.len) std.mem.trim(u8, pub_rest[p_end + 1 ..], " \t\r\n") else "";
             const has_sys = sys_rest.len > 0 && (sys_rest[0] == '"' || sys_rest[0] == '\'');
+            if (has_sys) {
+                const sq = sys_rest[0];
+                let s_end: usize = 1;
+                while (s_end < sys_rest.len && sys_rest[s_end] != sq) : (s_end += 1) {}
+                sys_id = sys_rest[1..s_end];
+            }
             if (std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.01//") ||
                 std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD HTML 4.0//") ||
                 std.ascii.startsWithIgnoreCase(pub_id, "-//W3C//DTD XHTML 1.0 Strict//") ||
@@ -2505,13 +2513,23 @@ fn deUpdateCompatModeFromWrite(ctx: *JSContext, doc: JSValue, markup: []const u8
             const q = sys_rest[0];
             let s_end: usize = 1;
             while (s_end < sys_rest.len && sys_rest[s_end] != q) : (s_end += 1) {}
-            const sys_id = sys_rest[1..s_end];
+            sys_id = sys_rest[1..s_end];
             if (std.ascii.eqlIgnoreCase(sys_id, "about:legacy-compat")) is_strict = true;
         }
     }
     if (!deIsObj(doc)) return;
     const mode_s = if (is_strict) "CSS1Compat" else "BackCompat";
     unsafe { * = JS_DefinePropertyValueStr(ctx, doc, "compatMode", jsNewString(ctx, mode_s), JS_PROP_C_W_E); }
+    const dt_obj = JS_NewObject(ctx);
+    if (deIsObj(dt_obj)) {
+        * = JS_SetPropertyStr(ctx, dt_obj, "nodeType", jsInt(10));
+        * = JS_SetPropertyStr(ctx, dt_obj, "name", jsNewString(ctx, rest[0..4]));
+        * = JS_SetPropertyStr(ctx, dt_obj, "publicId", jsNewString(ctx, pub_id));
+        * = JS_SetPropertyStr(ctx, dt_obj, "systemId", jsNewString(ctx, sys_id));
+        * = JS_SetPropertyStr(ctx, doc, "_reopenDoctype", dt_obj);
+    } else {
+        JS_FreeValue(ctx, dt_obj);
+    }
 }
 
 fn deIsVoidTagName(name: []const u8): bool {
