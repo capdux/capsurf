@@ -2684,3 +2684,9 @@
 - `src/js/impl/window_css_used_geom_impl.cp`: guard `from_parent_walk` `body` fallback to quirks mode only.
 - `src/js/impl/index_doc_ext_impl.cp`: keep `doc.documentElement` in sync during `replaceChild`.
 - Result: **`html/dom/idlharness.https.html` `5,370 -> 5,390/5,823` (`+20`)**, **`html/dom/idlharness.any.html` `2,466 -> 2,476/2,831` (`+10`)**, **`quirks/percentage-height-calculation.html` `41/52 -> 46/52`**; **79 consecutive positive batches (`+2,307` cumulative).** (`quirks/line-height-calculation.html` `23/23 -> 20/23` queued for fix in `P2531`.)
+
+### P2531 (2026-12-22)
+- `src/js/impl/canvas2d_impl.cp`: throw `TypeError` on missing required args for 9 path ops (`moveTo`, `lineTo`, `quadraticCurveTo`, `bezierCurveTo`, `arcTo`, `rect`, `roundRect`, `arc`, `ellipse`) and `measureText`.
+- `src/js/impl/html_element_impl.cp`: make `CustomStateSet[Symbol.iterator]` non-enumerable and register `UserActivation`.
+- `src/js/impl/window_css_used_geom_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`: add `ugInlineReplacedVertBoxExtraPx`, `ugComputeAutoTableHeightPx`, and default `iframe` `2px inset` border.
+- Result: **`quirks/line-height-calculation.html` restored `23/23 PASS`**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, `quirks/percentage-height-calculation.html` `47/52`, **`html/dom/idlharness.https.html` `5,409/5,823` (`+19`, crossed `5,400`!)**, **`html/dom/idlharness.any.html` `2,485/2,831` (`+9`)**; **80 consecutive positive batches (`+2,335` cumulative).**

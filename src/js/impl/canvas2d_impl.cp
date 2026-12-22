@@ -3149,7 +3149,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.MoveTo => {
-            if (argc < 2) return true;
+            if (argc < 2) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'moveTo': 2 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3159,7 +3162,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.MoveTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.LineTo => {
-            if (argc < 2) return true;
+            if (argc < 2) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'lineTo': 2 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3169,7 +3175,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.LineTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.QuadTo => {
-            if (argc < 4) return true;
+            if (argc < 4) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'quadraticCurveTo': 4 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const cpx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const cpy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3183,7 +3192,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.QuadTo, tcpx, tcpy, tx, ty, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.CubicTo => {
-            if (argc < 6) return true;
+            if (argc < 6) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'bezierCurveTo': 6 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false; let ok5 = false;
             const cp1x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const cp1y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3201,7 +3213,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.CubicTo, t1x, t1y, t2x, t2y, tx, ty, 0, 0, false)) catch {};
         },
         PathOpKind.ArcTo => {
-            if (argc < 5) return true;
+            if (argc < 5) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'arcTo': 5 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
             const x1 = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y1 = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3282,7 +3297,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             appendTransformedEllipseOps(list, alloc, matrix, true, ccx, ccy, r, r, 0.0, sa, ea, arc_ccw);
         },
         PathOpKind.Rect => {
-            if (argc < 4) return true;
+            if (argc < 4) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'rect': 4 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3315,7 +3333,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             }
         },
         PathOpKind.RoundRect => {
-            if (argc < 4) return true;
+            if (argc < 4) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'roundRect': 4 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3548,7 +3569,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             list.push(makePathOp(PathOpKind.MoveTo, end_x, end_y, 0, 0, 0, 0, 0, 0, false)) catch {};
         },
         PathOpKind.Arc => {
-            if (argc < 5) return true;
+            if (argc < 5) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'arc': 5 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
             const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -3572,7 +3596,10 @@ fn appendPathOpToList(ctx: *JSContext, list: *ManagedVec<PathOp>, kind: PathOpKi
             }
         },
         PathOpKind.Ellipse => {
-            if (argc < 7) return true;
+            if (argc < 7) {
+                * = webidlThrowTypeError(ctx, "Failed to execute 'ellipse': 7 arguments required.");
+                return false;
+            }
             let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
             let ok4 = false; let ok5 = false; let ok6 = false;
             const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
@@ -7395,6 +7422,9 @@ fn c2dDrawTextClusterImpl(ctx: *JSContext, c: *CanvasRenderingContext2DNative, a
 
 @c fn qjs_ctx2d_measure_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'measureText' on 'CanvasRenderingContext2D': 1 argument required.");
+    }
     let text_slice: []const u8 = "";
     let owned_ptr: ([*]const u8)? = null;
     if (argc >= 1) {

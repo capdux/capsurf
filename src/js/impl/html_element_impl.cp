@@ -103,6 +103,7 @@ pub let g_custom_state_set_class_id: u32 = 0;
 pub let g_element_internals_class_id: u32 = 0;
 pub let g_custom_element_registry_class_id: u32 = 0;
 pub let g_html_dialog_element_class_id: u32 = 0;
+pub let g_user_activation_class_id: u32 = 0;
 
 let g_empty_u8_arr: [0]u8 = [];
 const ARIA_PROP_COUNT: usize = 43;
@@ -525,6 +526,27 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     * = argc;
     * = argv;
     return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_user_activation_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_user_activation_get_has_been_active(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_user_activation_class_id) == null) return jsException();
+    return jsBool(false);
+}
+
+@c fn qjs_user_activation_get_is_active(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_user_activation_class_id) == null) return jsException();
+    return jsBool(false);
 }
 
 @c fn qjs_custom_state_set_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2484,7 +2506,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
         if (!jsIsUndefined(sym_iter) && !jsIsException(sym_iter)) {
             const sym_atom = JS_ValueToAtom(ctx, sym_iter);
             const values_fn = unsafe { JS_GetPropertyStr(ctx, css_proto, "values") };
-            * = unsafe { JS_DefinePropertyValue(ctx, css_proto, sym_atom, values_fn, JS_PROP_C_W_E) };
+            * = unsafe { JS_DefinePropertyValue(ctx, css_proto, sym_atom, values_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
             JS_FreeAtom(ctx, sym_atom);
         }
         JS_FreeValue(ctx, sym_iter);
@@ -2496,6 +2518,31 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     * = JS_SetConstructor(ctx, css_ctor, css_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CustomStateSet", css_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, css_proto);
+
+    // 2b. UserActivation
+    if (g_user_activation_class_id == 0) {
+        * = JS_NewClassID(rt, &g_user_activation_class_id);
+    }
+    let ua_class_def = JSClassDef {
+        class_name: "UserActivation",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_user_activation_class_id, &ua_class_def);
+    webidlRegisterDescriptor(g_user_activation_class_id, 0, "UserActivation");
+
+    const ua_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, ua_proto, "hasBeenActive", qjs_user_activation_get_has_been_active, null);
+    webidlDefineGetterSetter(ctx, ua_proto, "isActive", qjs_user_activation_get_is_active, null);
+    webidlDefineToStringTag(ctx, ua_proto, "UserActivation");
+
+    JS_SetClassProto(ctx, g_user_activation_class_id, JS_DupValue(ctx, ua_proto));
+    const ua_ctor = unsafe { JS_NewCFunction2(ctx, qjs_user_activation_ctor, "UserActivation", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ua_ctor, ua_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "UserActivation", ua_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ua_proto);
 
     // 3. ElementInternals
     if (g_element_internals_class_id == 0) {

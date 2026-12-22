@@ -10330,6 +10330,15 @@ fn rwApplyHtml5UaMapDefaults(
         rwMapSetStr(ctx, ua_map, "margin-left", "0px");
         rwMapSetStr(ctx, ua_map, "margin-right", "0px");
         rwMapSetStr(ctx, ua_map, "border-top-width", "1px");
+    } else if (std.mem.eql(u8, tag, "iframe")) {
+        rwMapSetStr(ctx, ua_map, "border-top-width", "2px");
+        rwMapSetStr(ctx, ua_map, "border-right-width", "2px");
+        rwMapSetStr(ctx, ua_map, "border-bottom-width", "2px");
+        rwMapSetStr(ctx, ua_map, "border-left-width", "2px");
+        rwMapSetStr(ctx, ua_map, "border-top-style", "inset");
+        rwMapSetStr(ctx, ua_map, "border-right-style", "inset");
+        rwMapSetStr(ctx, ua_map, "border-bottom-style", "inset");
+        rwMapSetStr(ctx, ua_map, "border-left-style", "inset");
     } else if (std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong") || std.mem.eql(u8, tag, "th")) {
         rwMapSetStr(ctx, ua_map, "font-weight", "700");
     } else if (std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em") || std.mem.eql(u8, tag, "cite") ||

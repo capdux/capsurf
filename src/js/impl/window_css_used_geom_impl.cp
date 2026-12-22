@@ -2835,6 +2835,135 @@ fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f6
     return @max(0.0, vh - subtract);
 }
 
+fn ugInlineReplacedVertBoxExtraPx(uctx: UgCtx, el: JSValue, font_size: f64, cb_w: f64): f64 {
+    const c_map = ugCollectRawComputedMapReadonly(uctx, el, "");
+    defer JS_FreeValue(uctx.ctx, c_map);
+    const mt = ugGetBoxPropPxForQuirk(uctx, c_map, "margin-top", font_size, cb_w);
+    const mb = ugGetBoxPropPxForQuirk(uctx, c_map, "margin-bottom", font_size, cb_w);
+    const box_sizing = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "box-sizing")));
+    if (std.mem.eql(u8, box_sizing, "border-box")) {
+        return mt + mb;
+    }
+    const pt = @max(0.0, ugGetBoxPropPxForQuirk(uctx, c_map, "padding-top", font_size, cb_w));
+    const pb = @max(0.0, ugGetBoxPropPxForQuirk(uctx, c_map, "padding-bottom", font_size, cb_w));
+    const bt = ugGetBorderWidthForQuirk(uctx, c_map, "top", font_size, cb_w);
+    const bb = ugGetBorderWidthForQuirk(uctx, c_map, "bottom", font_size, cb_w);
+    return mt + mb + pt + pb + bt + bb;
+}
+
+fn ugIsReplacedInlineTag(ctag: []const u8, cdisp: []const u8): bool {
+    return std.mem.eql(u8, ctag, "img") ||
+        std.mem.eql(u8, ctag, "iframe") ||
+        std.mem.eql(u8, ctag, "svg") ||
+        std.mem.eql(u8, ctag, "canvas") ||
+        std.mem.eql(u8, ctag, "video") ||
+        std.mem.eql(u8, ctag, "object") ||
+        std.mem.eql(u8, ctag, "embed") ||
+        std.mem.eql(u8, ctag, "input") ||
+        std.mem.eql(u8, ctag, "select") ||
+        std.mem.eql(u8, ctag, "textarea") ||
+        !std.mem.eql(u8, cdisp, "inline");
+}
+
+fn ugParseBorderSpacingY(uctx: UgCtx, raw_map: JSValue, font_size: f64): f64 {
+    const raw = ugTrim(ugMapGetStr(uctx, raw_map, "border-spacing"));
+    if (raw.len == 0) return 2.0;
+    const sp = std.mem.indexOfAny(u8, raw, " \t");
+    if (sp_idx := sp) {
+        const y_part = ugTrim(raw[sp_idx + 1 ..]);
+        if (y_part.len > 0) {
+            if (vy := ugEvalCssLengthExpr(uctx, y_part, font_size, font_size, null)) {
+                if (!std.math.isNan(vy) && vy >= 0.0) return vy;
+            }
+        }
+        const x_part = ugTrim(raw[0..sp_idx]);
+        if (vx := ugEvalCssLengthExpr(uctx, x_part, font_size, font_size, null)) {
+            if (!std.math.isNan(vx) && vx >= 0.0) return vx;
+        }
+        return 2.0;
+    }
+    if (v := ugEvalCssLengthExpr(uctx, raw, font_size, font_size, null)) {
+        if (!std.math.isNan(v) && v >= 0.0) return v;
+    }
+    return 2.0;
+}
+
+fn ugComputeTableRowHeightPx(uctx: UgCtx, tr_el: JSValue, depth: i32, collapsed: bool, parent_fs: f64): f64 {
+    const cn_arr = ugGetPropStr(uctx.ctx, tr_el, "childNodes");
+    defer JS_FreeValue(uctx.ctx, cn_arr);
+    if (!ugIsValidObj(cn_arr)) return 0.0;
+    const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
+    let max_h: f64 = 0.0;
+    let ci: i32 = 0;
+    while (ci < cn_len) : (ci += 1) {
+        const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+        defer JS_FreeValue(uctx.ctx, cn);
+        if (ugGetIntProp(uctx.ctx, cn, "nodeType", 0) != 1) continue;
+        const ctag = ugGetElTagLower(uctx, cn);
+        if (!std.mem.eql(u8, ctag, "td") && !std.mem.eql(u8, ctag, "th")) continue;
+        const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+        const c_map = ugCollectRawComputedMapReadonly(uctx, cn, "");
+        defer JS_FreeValue(uctx.ctx, c_map);
+        const pt_raw = ugTrim(ugMapGetStr(uctx, c_map, "padding-top"));
+        const pb_raw = ugTrim(ugMapGetStr(uctx, c_map, "padding-bottom"));
+        const pt: f64 = if (pt_raw.len == 0) 1.0 else @max(0.0, ugGetBoxPropPxForQuirk(uctx, c_map, "padding-top", parent_fs, 0.0));
+        const pb: f64 = if (pb_raw.len == 0) 1.0 else @max(0.0, ugGetBoxPropPxForQuirk(uctx, c_map, "padding-bottom", parent_fs, 0.0));
+        let bt: f64 = 0.0;
+        let bb: f64 = 0.0;
+        if (!collapsed) {
+            bt = ugGetBorderWidthForQuirk(uctx, c_map, "top", parent_fs, 0.0);
+            bb = ugGetBorderWidthForQuirk(uctx, c_map, "bottom", parent_fs, 0.0);
+        }
+        const total_cell_h = ch_h + pt + pb + bt + bb;
+        if (total_cell_h > max_h) max_h = total_cell_h;
+    }
+    return max_h;
+}
+
+fn ugComputeAutoTableHeightPx(uctx: UgCtx, table_el: JSValue, raw_map: JSValue, font_size: f64, depth: i32): f64 {
+    const bc = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "border-collapse")));
+    const collapsed = std.mem.eql(u8, bc, "collapse");
+    const bs_y: f64 = if (collapsed) 0.0 else ugParseBorderSpacingY(uctx, raw_map, font_size);
+    const cn_arr = ugGetPropStr(uctx.ctx, table_el, "childNodes");
+    defer JS_FreeValue(uctx.ctx, cn_arr);
+    if (!ugIsValidObj(cn_arr)) return 0.0;
+    const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
+    let sum: f64 = 0.0;
+    let row_count: i32 = 0;
+    let ci: i32 = 0;
+    while (ci < cn_len) : (ci += 1) {
+        const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+        defer JS_FreeValue(uctx.ctx, cn);
+        if (ugGetIntProp(uctx.ctx, cn, "nodeType", 0) != 1) continue;
+        const ctag = ugGetElTagLower(uctx, cn);
+        if (std.mem.eql(u8, ctag, "tr")) {
+            sum += ugComputeTableRowHeightPx(uctx, cn, depth + 1, collapsed, font_size);
+            row_count += 1;
+        } else if (std.mem.eql(u8, ctag, "tbody") || std.mem.eql(u8, ctag, "thead") || std.mem.eql(u8, ctag, "tfoot")) {
+            const g_arr = ugGetPropStr(uctx.ctx, cn, "childNodes");
+            defer JS_FreeValue(uctx.ctx, g_arr);
+            if (ugIsValidObj(g_arr)) {
+                const g_len = ugGetIntProp(uctx.ctx, g_arr, "length", 0);
+                let gi: i32 = 0;
+                while (gi < g_len) : (gi += 1) {
+                    const gn = JS_GetPropertyUint32(uctx.ctx, g_arr, @as(u32, @intCast(gi)));
+                    defer JS_FreeValue(uctx.ctx, gn);
+                    if (ugGetIntProp(uctx.ctx, gn, "nodeType", 0) != 1) continue;
+                    const gtag = ugGetElTagLower(uctx, gn);
+                    if (std.mem.eql(u8, gtag, "tr")) {
+                        sum += ugComputeTableRowHeightPx(uctx, gn, depth + 2, collapsed, font_size);
+                        row_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    if (row_count > 0 && !collapsed) {
+        sum += @as(f64, @floatFromInt(row_count + 1)) * bs_y;
+    }
+    return sum;
+}
+
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
     const vh = ugGetViewportMetrics(uctx, element).vh;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
@@ -3037,6 +3166,9 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         const nh = ugGetF64Prop(uctx.ctx, element, "naturalHeight") ?? 0.0;
         return if (std.math.isNan(nh)) 0.0 else nh;
     }
+    if (std.mem.eql(u8, tag, "table")) {
+        return ugComputeAutoTableHeightPx(uctx, element, raw_map, font_size, depth);
+    }
 
     const pseudo_sum: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
     const is_quirks_ctx = ugIsQuirksOrLimitedQuirks(uctx, element);
@@ -3098,7 +3230,11 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                         const cdisp = ugGetChildDisplayLow(uctx, cn);
                         if (std.mem.eql(u8, cdisp, "none")) continue;
                         if (ugIsInlineDisplayLow(cdisp)) {
-                            const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                            let ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                            const ctag_in = ugGetElTagLower(uctx, cn);
+                            if (ugIsReplacedInlineTag(ctag_in, cdisp)) {
+                                ch_h += ugInlineReplacedVertBoxExtraPx(uctx, cn, font_size, 0.0);
+                            }
                             line_has_content = true;
                             if (ch_h > line_h) {
                                 line_h = ch_h;
@@ -3171,19 +3307,12 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                             line_has_strut = true;
                             prev_inline_ws = false;
                         }
-                        const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                        let ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
                         const ctag = ugGetElTagLower(uctx, cn);
-                        const is_replaced = std.mem.eql(u8, ctag, "img") ||
-                            std.mem.eql(u8, ctag, "iframe") ||
-                            std.mem.eql(u8, ctag, "svg") ||
-                            std.mem.eql(u8, ctag, "canvas") ||
-                            std.mem.eql(u8, ctag, "video") ||
-                            std.mem.eql(u8, ctag, "object") ||
-                            std.mem.eql(u8, ctag, "embed") ||
-                            std.mem.eql(u8, ctag, "input") ||
-                            std.mem.eql(u8, ctag, "select") ||
-                            std.mem.eql(u8, ctag, "textarea") ||
-                            !std.mem.eql(u8, cdisp, "inline");
+                        const is_replaced = ugIsReplacedInlineTag(ctag, cdisp);
+                        if (is_replaced) {
+                            ch_h += ugInlineReplacedVertBoxExtraPx(uctx, cn, font_size, 0.0);
+                        }
                         if (ch_h > 0.0) {
                             line_has_inline = true;
                             if (ch_h > line_h) line_h = ch_h;

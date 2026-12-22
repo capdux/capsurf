@@ -1617,3 +1617,7 @@
 ### P2530 (2026-12-22)
 - **79 consecutive positive `idlharness` batches (`+2,307` cumulative)**: `+30` in one batch (`5,390/5,823` & `2,476/2,831`).
 - `quirks/percentage-height-calculation.html` reached `46/52`; caught `img` border/padding height regression (`23/23 -> 20/23`) on `line-height-calculation.html` (fixing in `P2531`).
+
+### P2531 (2026-12-22)
+- **Milestone**: **80 consecutive positive `idlharness` batches (`+2,335` cumulative)**; crossed **`5,400`** on `.https` (`5,409/5,823`, `CanvasRenderingContext2D` 100% green!).
+- Restored `quirks/line-height-calculation.html` `23/23 PASS` (`PASS=11,595 FAIL=148`); `quirks/percentage-height-calculation.html` at `47/52` (only 5 XML tests left).
