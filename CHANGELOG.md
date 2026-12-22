@@ -2360,3 +2360,8 @@
 - `src/js/impl/window_lifecycle_doc_impl.cp`: add static `Document.parseHTMLUnsafe` and `Document.parseHTML`; add `wldRequireDocBrand` and apply to `domain`, `currentScript`, `referrer`, `styleSheets`, `baseURI`, `compatMode`, `charset`/`characterSet`/`inputEncoding`, `contentType`, `designMode`, `lastModified`, `fullscreenEnabled`, `visibilityState`, `readyState`, `fgColor`/`linkColor`/`vlinkColor`/`alinkColor`/`bgColor`, `dir`; drop premature `_contentWindow` guard on iframe connect.
 - `src/eval/wpt_native_runner.cp`: drop premature `_contentWindow` guard in `_connectDocIframes` and script pre-check; stop swallowing `TypeError` in `contentWindow`/`contentDocument` wrappers.
 - Result: `html/dom/idlharness.https.html` `4,762 -> 4,773/5,823` (`+11`), `html/dom/idlharness.any.html` `2,087 -> 2,091/2,831` (`+4`); **`+1,305` cumulative** across P2438–P2468.
+
+### P2469 (2026-12-22)
+- `src/js/impl/messaging_impl.cp`: remove unused `MessagePortData.peer_port` strong reference cycle; mark peer `entangled_slot=0` / `pending_close=true` in pure-state `qjs_messageport_finalizer`; export `flushPendingMessagePortCloses(ctx)`.
+- `src/eval/wpt_native_runner.cp`: call `flushPendingMessagePortCloses(ctx.raw_ctx)` in the async pump loop; set function names `'get contentWindow'` / `'get contentDocument'` and preserve `enumerable` on `HTMLIFrameElement.prototype` wrappers.
+- Result: **`webmessaging/message-channels/close-event/garbage-collected.tentative.any.html` `1/1 PASS`** (`PASS=11,589`, `FAIL=154`), `html/dom/idlharness.any.html` `2,091 -> 2,093/2,831` (`+2`, `HTMLIFrameElement` 100% green); **`+1,307` cumulative** across P2438–P2469.

@@ -4,6 +4,7 @@
 // with zero subprocess / zero WebSocket overhead, reporting both file-level and subtest counts.
 
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
+import { flushPendingMessagePortCloses } from "../js/impl/messaging_impl.cp";
 import { WasmBinaryImport, WasmBinaryExport, wasmParseBinaryImports, wasmParseBinaryExports } from "../js/wasm_rt.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
@@ -3301,9 +3302,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var cdDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentDocument');\n" ++
     "      var origCwGet = cwDesc && cwDesc.get;\n" ++
     "      var origCdGet = cdDesc && cdDesc.get;\n" ++
-    "      Object.defineProperty(iframeProto, 'contentWindow', {\n" ++
-    "        configurable: true,\n" ++
-    "        get: function() {\n" ++
+    "      var _cwGet = function() {\n" ++
     "          var win = null;\n" ++
     "          if (origCwGet) {\n" ++
     "            win = origCwGet.call(this);\n" ++
@@ -3317,11 +3316,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            this._capsurfWptWin = win;\n" ++
     "          }\n" ++
     "          return augmentFrameWindow(win, this, null);\n" ++
-    "        }\n" ++
-    "      });\n" ++
-    "      Object.defineProperty(iframeProto, 'contentDocument', {\n" ++
+    "      };\n" ++
+    "      try { Object.defineProperty(_cwGet, 'name', { value: 'get contentWindow', configurable: true }); } catch (_e) {}\n" ++
+    "      Object.defineProperty(iframeProto, 'contentWindow', {\n" ++
     "        configurable: true,\n" ++
-    "        get: function() {\n" ++
+    "        enumerable: cwDesc ? !!cwDesc.enumerable : true,\n" ++
+    "        get: _cwGet\n" ++
+    "      });\n" ++
+    "      var _cdGet = function() {\n" ++
     "          var fdoc = null;\n" ++
     "          if (origCdGet) {\n" ++
     "            fdoc = origCdGet.call(this);\n" ++
@@ -3338,7 +3340,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var resDoc = (win && win.document) || ensureFrameDoc(this);\n" ++
     "          applyWptFrameContentType(this, resDoc);\n" ++
     "          return resDoc;\n" ++
-    "        }\n" ++
+    "      };\n" ++
+    "      try { Object.defineProperty(_cdGet, 'name', { value: 'get contentDocument', configurable: true }); } catch (_e) {}\n" ++
+    "      Object.defineProperty(iframeProto, 'contentDocument', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: cdDesc ? !!cdDesc.enumerable : true,\n" ++
+    "        get: _cdGet\n" ++
     "      });\n" ++
     "      var origIframeDispatch = iframeProto.dispatchEvent;\n" ++
     "      if (typeof origIframeDispatch === 'function') {\n" ++
@@ -13000,6 +13007,7 @@ pub struct WptNativeRunner {
             }
             if (!has_pending) break;
 
+            flushPendingMessagePortCloses(ctx.raw_ctx);
             const wp_val = ctx.eval("if (typeof __capsurf_worker_pump === 'function') __capsurf_worker_pump();");
             if (!jsIsException(wp_val)) {
                 ctx.freeValue(wp_val);

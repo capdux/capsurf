@@ -1427,3 +1427,7 @@
 
 ### P2463–P2468 (2026-12-22)
 - Fixed `window.clientInformation instanceof Navigator` init ordering, added `Document.parseHTML{,Unsafe}`, branded 20+ `Document.prototype` accessors, fixed premature `_contentWindow` suppression of parser-inserted iframe connection, and removed `try/catch` swallowing `contentWindow`/`contentDocument` prototype `TypeError`. Reached **+1,305 cumulative subtests** across 27 consecutive positive batches.
+
+### P2469 (2026-12-22)
+- Closed `garbage-collected.tentative.any.html` (`1/1 PASS`, 190ms) by breaking the unused `peer_port` strong ref cycle in QuickJS and deferring peer `close` event scheduling out of the finalizer via `flushPendingMessagePortCloses`.
+- All `HTMLIFrameElement` checks in `html/dom/idlharness.any.html` are now green (**+1,307 cumulative subtests**).

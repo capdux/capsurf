@@ -367,7 +367,6 @@ struct MessagePortData {
     pending_close: bool,
     onmessage: JSValue,
     onclose: JSValue,
-    peer_port: JSValue,
     queue: ManagedVec<QueuedPortMessage>,
 }
 
@@ -445,7 +444,6 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         pending_close: false,
         onmessage: jsNull(),
         onclose: jsNull(),
-        peer_port: jsNull(),
         queue: ManagedVec<QueuedPortMessage>.init(alloc),
     };
     data.slot_id = allocPortSlot(ctx, obj, data);
@@ -460,10 +458,19 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
 @c fn qjs_messageport_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_messageport_class_id)) {
         const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
+        const peer_slot_id = data.entangled_slot;
+        data.entangled_slot = 0;
         freePortSlot(data.slot_id);
+        if (slot := getPortSlot(peer_slot_id)) {
+            if (peer_data := slot.data_ptr) {
+                if (!peer_data.closed) {
+                    peer_data.entangled_slot = 0;
+                    peer_data.pending_close = true;
+                }
+            }
+        }
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onclose);
-        JS_FreeValueRT(rt, data.peer_port);
         for (item of data.queue.items) {
             JS_FreeValueRT(rt, item.data);
             JS_FreeValueRT(rt, item.ports);
@@ -479,7 +486,6 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onclose, mark_func);
-        JS_MarkValue(rt, data.peer_port, mark_func);
         for (item of data.queue.items) {
             JS_MarkValue(rt, item.data, mark_func);
             JS_MarkValue(rt, item.ports, mark_func);
@@ -526,6 +532,23 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     const task_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_messageport_flush_task, "portFlush", 0, 0, 1, @ptrCast(&fdata)) };
     enqueueMessageTask(ctx, task_fn);
     JS_FreeValue(ctx, task_fn);
+}
+
+pub fn flushPendingMessagePortCloses(ctx: *JSContext) {
+    if (g_port_slots.items.len <= 1) return;
+    let i: usize = 1;
+    while (i < g_port_slots.items.len) : (i += 1) {
+        const slot = g_port_slots.items[i];
+        if (!slot.active) continue;
+        if (sctx := slot.ctx) {
+            if (sctx != ctx) continue;
+            if (peer_data := slot.data_ptr) {
+                if (peer_data.started && !peer_data.closed && peer_data.pending_close) {
+                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                }
+            }
+        }
+    }
 }
 
 @c fn qjs_messageport_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -627,14 +650,10 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
 
     const peer_slot_id = data.entangled_slot;
     data.entangled_slot = 0;
-    JS_FreeValue(ctx, data.peer_port);
-    data.peer_port = jsNull();
     if (slot := getPortSlot(peer_slot_id)) {
         if (peer_data := slot.data_ptr) {
             if (!peer_data.closed) {
                 peer_data.entangled_slot = 0;
-                JS_FreeValue(ctx, peer_data.peer_port);
-                peer_data.peer_port = jsNull();
                 peer_data.pending_close = true;
                 if (peer_data.started) {
                     schedulePortFlush(ctx, slot.port_obj, peer_data);
@@ -771,8 +790,6 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
         const d2 = unsafe { @as(*MessagePortData, @ptrCast(ptr2.?)) };
         d1.entangled_slot = d2.slot_id;
         d2.entangled_slot = d1.slot_id;
-        d1.peer_port = JS_DupValue(ctx, p2);
-        d2.peer_port = JS_DupValue(ctx, p1);
     }
 
     * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port1", p1, JS_PROP_C_W_E) };
@@ -1760,17 +1777,11 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                     if (!pdata.closed) {
                         pdata.entangled_slot = cdata.slot_id;
                         cdata.entangled_slot = pdata.slot_id;
-                        JS_FreeValue(ctx, pdata.peer_port);
-                        pdata.peer_port = JS_DupValue(ctx, pt.cloned);
-                        JS_FreeValue(ctx, cdata.peer_port);
-                        cdata.peer_port = JS_DupValue(ctx, pslot.port_obj);
                     }
                 }
             }
             odata.entangled_slot = 0;
             odata.closed = true;
-            JS_FreeValue(ctx, odata.peer_port);
-            odata.peer_port = jsNull();
         }
     }
 
