@@ -14616,10 +14616,6 @@ fn wtgTdUpdateHover(
     const old_target = unsafe { JS_GetPropertyStr(ctx, td_state, "lastOver") };
     defer JS_FreeValue(ctx, old_target);
 
-    if (wtgIsObj(old_target) && wtgIsObj(new_target) && wtgSameObj(old_target, new_target) && wtgTdIsConnected(ctx, old_target)) {
-        return;
-    }
-
     let old_chain = ManagedVec<JSValue>.init(alloc);
     defer wtgTdFreeChain(ctx, alloc, &old_chain);
     const saved_chain = unsafe { JS_GetPropertyStr(ctx, td_state, "lastOverChain") };
@@ -14640,15 +14636,89 @@ fn wtgTdUpdateHover(
     let new_chain = wtgTdCollectAncestors(ctx, alloc, new_target);
     defer wtgTdFreeChain(ctx, alloc, &new_chain);
 
+    const dbg_hover = std.c.getenv("WPT_DEBUG_HOVER") != null;
+    let dbg_chain_changed = false;
+
+    const same_connected_target = wtgIsObj(old_target) && wtgIsObj(new_target) && wtgSameObj(old_target, new_target) && wtgTdIsConnected(ctx, old_target);
+    if (same_connected_target) {
+        let chain_changed = false;
+        if (old_chain.items.len != new_chain.items.len) {
+            chain_changed = true;
+        } else {
+            let ci: usize = 0;
+            while (ci < old_chain.items.len) : (ci += 1) {
+                if (!wtgSameObj(old_chain.items[ci], new_chain.items[ci])) {
+                    chain_changed = true;
+                    break;
+                }
+            }
+        }
+        dbg_chain_changed = chain_changed;
+        if (!chain_changed) {
+            if (dbg_hover) {
+                std.debug.print("[WPT_HOVER] old_connected=true same_connected_target=true chain_changed=false old_reparented=false old_chain.len={d} new_chain.len={d}\n", .{ old_chain.items.len, new_chain.items.len });
+            }
+            return;
+        }
+        // Only re-fire mouseleave/mouseover/mouseenter when at least one departed ancestor is still connected.
+        let has_connected_left_ancestor = false;
+        for (anc of old_chain.items) {
+            if (!wtgTdChainContains(new_chain.items, anc) && wtgTdIsConnected(ctx, anc)) {
+                has_connected_left_ancestor = true;
+                break;
+            }
+        }
+        if (!has_connected_left_ancestor) {
+            if (dbg_hover) {
+                std.debug.print("[WPT_HOVER] old_connected=true same_connected_target=true chain_changed={} old_reparented=false old_chain.len={d} new_chain.len={d}\n", .{ chain_changed, old_chain.items.len, new_chain.items.len });
+            }
+            const save_arr = JS_NewArray(ctx);
+            let fi: u32 = 0;
+            for (anc of new_chain.items) {
+                * = JS_SetPropertyUint32(ctx, save_arr, fi, JS_DupValue(ctx, anc));
+                fi += 1;
+            }
+            unsafe {
+                * = JS_SetPropertyStr(ctx, td_state, "lastOver", JS_DupValue(ctx, new_target));
+                * = JS_SetPropertyStr(ctx, td_state, "lastOverChain", save_arr);
+            }
+            return;
+        }
+    }
+
     const old_connected = wtgTdIsConnected(ctx, old_target);
-    if (wtgIsObj(old_target) && (!wtgIsObj(new_target) || !wtgSameObj(old_target, new_target))) {
+    let old_reparented = false;
+    if (old_connected && old_chain.items.len >= 2 && wtgIsObj(old_target) && wtgIsObj(new_target) && !wtgSameObj(old_target, new_target)) {
+        const cur_old_parent = unsafe { JS_GetPropertyStr(ctx, old_target, "parentNode") };
+        if (!wtgSameObj(cur_old_parent, old_chain.items[1])) {
+            old_reparented = true;
+        }
+        JS_FreeValue(ctx, cur_old_parent);
+    }
+    if (dbg_hover) {
+        if (!same_connected_target) {
+            if (old_chain.items.len != new_chain.items.len) {
+                dbg_chain_changed = true;
+            } else {
+                let ci: usize = 0;
+                while (ci < old_chain.items.len) : (ci += 1) {
+                    if (!wtgSameObj(old_chain.items[ci], new_chain.items[ci])) {
+                        dbg_chain_changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        std.debug.print("[WPT_HOVER] old_connected={} same_connected_target={} chain_changed={} old_reparented={} old_chain.len={d} new_chain.len={d}\n", .{ old_connected, same_connected_target, dbg_chain_changed, old_reparented, old_chain.items.len, new_chain.items.len });
+    }
+    if (wtgIsObj(old_target) && old_connected && !old_reparented && (!wtgIsObj(new_target) || !wtgSameObj(old_target, new_target))) {
         * = wtgTdDispatchMouse(ctx, win, old_target, "pointerout", true, true, x, y, 0, buttons, 0, new_target, td_state);
         * = wtgTdDispatchMouse(ctx, win, old_target, "mouseout", true, true, x, y, 0, buttons, 0, new_target, td_state);
     }
 
-    // Fire mouseleave on nodes in old_chain that are not in new_chain (innermost to outermost)
+    // Fire mouseleave on connected nodes in old_chain that are not in new_chain (innermost to outermost)
     for (anc of old_chain.items) {
-        if (!wtgTdChainContains(new_chain.items, anc)) {
+        if (wtgTdIsConnected(ctx, anc) && !(old_reparented && wtgSameObj(anc, old_target)) && !wtgTdChainContains(new_chain.items, anc)) {
             * = wtgTdDispatchMouse(ctx, win, anc, "pointerleave", false, false, x, y, 0, buttons, 0, new_target, td_state);
             * = wtgTdDispatchMouse(ctx, win, anc, "mouseleave", false, false, x, y, 0, buttons, 0, new_target, td_state);
         }
@@ -14659,16 +14729,15 @@ fn wtgTdUpdateHover(
         * = wtgTdDispatchMouse(ctx, win, new_target, "pointerover", true, true, x, y, 0, buttons, 0, rel_old, td_state);
         * = wtgTdDispatchMouse(ctx, win, new_target, "mouseover", true, true, x, y, 0, buttons, 0, rel_old, td_state);
 
-        // Re-collect new_chain in case mouseover mutated DOM
-        let cur_chain = wtgTdCollectAncestors(ctx, alloc, new_target);
-        defer wtgTdFreeChain(ctx, alloc, &cur_chain);
-        if (wtgTdIsConnected(ctx, new_target) && cur_chain.items.len > 0) {
+        // Use the pre-mouseover new_chain for mouseenter and lastOverChain so DOM mutations
+        // inside mouseover are detected cleanly on the next hover sync (e.g. rAF).
+        if (new_chain.items.len > 0) {
             // Fire mouseenter outermost to innermost for nodes not already in old_chain
-            let idx = cur_chain.items.len;
+            let idx = new_chain.items.len;
             while (idx > 0) {
                 idx -= 1;
-                const anc = cur_chain.items[idx];
-                if (!wtgTdChainContains(old_chain.items, anc)) {
+                const anc = new_chain.items[idx];
+                if (!wtgTdChainContains(old_chain.items, anc) || (same_connected_target && wtgSameObj(anc, new_target))) {
                     * = wtgTdDispatchMouse(ctx, win, anc, "pointerenter", false, false, x, y, 0, buttons, 0, rel_old, td_state);
                     * = wtgTdDispatchMouse(ctx, win, anc, "mouseenter", false, false, x, y, 0, buttons, 0, rel_old, td_state);
                 }
@@ -14677,10 +14746,8 @@ fn wtgTdUpdateHover(
 
         // Persist updated lastOver & lastOverChain
         const save_arr = JS_NewArray(ctx);
-        let final_chain = wtgTdCollectAncestors(ctx, alloc, new_target);
-        defer wtgTdFreeChain(ctx, alloc, &final_chain);
         let fi: u32 = 0;
-        for (anc of final_chain.items) {
+        for (anc of new_chain.items) {
             * = JS_SetPropertyUint32(ctx, save_arr, fi, JS_DupValue(ctx, anc));
             fi += 1;
         }
@@ -15339,7 +15406,9 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
     if (!wtgIsObj(actions_arr)) return false;
     const num_sources = wtgTdArrLen(ctx, actions_arr);
     let has_pointer_src = false;
+    let has_pointer_move = false;
     let has_pointer_down = false;
+    let has_pointer_up = false;
     let has_mod_key = false;
     let si: u32 = 0;
     while (si < num_sources) : (si += 1) {
@@ -15381,7 +15450,9 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 const is_pd = std.mem.eql(u8, at, "pointerDown");
                 const is_pu = std.mem.eql(u8, at, "pointerUp");
                 unsafe { alloc.free(at); }
+                if (is_pm) has_pointer_move = true;
                 if (is_pd) has_pointer_down = true;
+                if (is_pu) has_pointer_up = true;
                 if (is_pd || is_pu) {
                     const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
                     if (btn != 0) return true;
@@ -15446,6 +15517,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
             }
         }
     }
+    if (has_pointer_move && !has_pointer_down && !has_pointer_up) return true;
     if (has_mod_key && !has_pointer_down) {
         if (has_pointer_src) return true;
         const st = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_td_state") };
@@ -17510,13 +17582,8 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                             }
                         }
                         JS_FreeValue(ctx, last_down);
-                        // Sync hover if click/mouseup handler removed the target under cursor
-                        const cur_lo = unsafe { JS_GetPropertyStr(ctx, td_state, "lastOver") };
-                        const lo_conn = !wtgIsObj(cur_lo) || wtgTdIsConnected(ctx, cur_lo);
-                        JS_FreeValue(ctx, cur_lo);
-                        if (!lo_conn) {
-                            wtgTdSyncHoverAtCurPos(ctx, alloc, win, doc, td_state);
-                        }
+                        // Sync hover after click/mouseup in case handler mutated layout/DOM under cursor
+                        wtgTdSyncHoverAtCurPos(ctx, alloc, win, doc, td_state);
                     }
                     unsafe {
                         * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", jsNull());

@@ -2807,6 +2807,9 @@ fn animParseCalcSizeVal(raw: []const u8, allow_kw: bool): AnimCsVal {
         res.basis = "any";
         return res;
     }
+    if (lv.ok && lv.is_num && lv.num == 0.0) {
+        return AnimCsVal{ ok: true, basis: "any", has_pct: false, pct: 0.0, has_px: true, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
     return animCsFail();
 }
 

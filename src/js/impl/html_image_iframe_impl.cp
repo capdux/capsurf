@@ -6684,6 +6684,34 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     }
 
     const alloc = std.heap.c_allocator;
+    if (std.c.getenv("WPT_DEBUG_IFRAME") != null) {
+        const dbg_has_srcdoc = iiHasAttribute(ctx, iframe_el, "srcdoc");
+        let dbg_src_slice: []const u8 = "";
+        let dbg_src_owned: ([]u8)? = null;
+        if (s := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
+            dbg_src_owned = s;
+            dbg_src_slice = s;
+        }
+        let dbg_srcdoc_slice: []const u8 = "";
+        let dbg_srcdoc_owned: ([]u8)? = null;
+        if (dbg_has_srcdoc) {
+            if (sd := iiGetAttrSlice(ctx, iframe_el, "srcdoc", alloc)) {
+                dbg_srcdoc_owned = sd;
+                dbg_srcdoc_slice = if (sd.len > 120) sd[0..120] else sd;
+            }
+        }
+        const dbg_ns = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_navSeq") };
+        let dbg_nav_seq: i32 = 0;
+        * = JS_ToInt32(ctx, &dbg_nav_seq, dbg_ns);
+        JS_FreeValue(ctx, dbg_ns);
+        const dbg_cw = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_contentWindow") };
+        const dbg_cw_obj = iiIsObjectOrFunction(dbg_cw);
+        const dbg_cw_tag = dbg_cw.tag;
+        JS_FreeValue(ctx, dbg_cw);
+        std.debug.print("[WPT_IFRAME] connected src={s} has_srcdoc={} srcdoc={s} _navSeq={d} _contentWindow_obj={} _contentWindow_tag={d}\n", .{ dbg_src_slice, dbg_has_srcdoc, dbg_srcdoc_slice, dbg_nav_seq, dbg_cw_obj, dbg_cw_tag });
+        if (s := dbg_src_owned) unsafe { alloc.free(s); }
+        if (sd := dbg_srcdoc_owned) unsafe { alloc.free(sd); }
+    }
     let force_lazy = false;
     if (iiIsObjectOrFunction(opts)) {
         const fl = unsafe { JS_GetPropertyStr(ctx, opts, "forceLazy") };

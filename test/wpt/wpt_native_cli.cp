@@ -266,7 +266,8 @@ fn failWorkerMain(arg: FailWorkerArg) {
                 sbuf.appendSlice(allocator, if (st.passed) "PASS" else "FAIL") catch {};
                 sbuf.appendSlice(allocator, "\",\"message\":\"") catch {};
                 if (!st.passed) {
-                    const m_end = @min(st.message.len, @as(usize, 240));
+                    const m_cap: usize = if (std.c.getenv("WPT_FULL_MSG") != null) 4096 else 240;
+                    const m_end = @min(st.message.len, m_cap);
                     appendJsonEscaped(allocator, *sbuf, st.message[0..m_end]);
                 }
                 sbuf.appendSlice(allocator, "\"}") catch {};

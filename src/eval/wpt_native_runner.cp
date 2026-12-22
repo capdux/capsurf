@@ -2330,7 +2330,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
-    "      return Promise.resolve().then(function() {\n" ++
+    "      var _runActionSeq = function() {\n" ++
     "      var doc = root.document;\n" ++
     "      var ptrDown = false;\n" ++
     "      var ptrDownBtn = 0;\n" ++
@@ -2498,6 +2498,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      function _isConn(n) {\n" ++
     "        return !!n && n.isConnected !== false;\n" ++
     "      }\n" ++
+    "      function _setHoverTarget(el) {\n" ++
+    "        var nid = (el && typeof el._nid === 'number') ? el._nid : 0;\n" ++
+    "        root.__capsurf_hovered_nid = nid;\n" ++
+    "        root.__capsurf_last_hovered_el = el || null;\n" ++
+    "      }\n" ++
     "      function _trimEnteredChain() {\n" ++
     "        var out = [];\n" ++
     "        for (var i = 0; i < enteredChain.length; i++) {\n" ++
@@ -2527,6 +2532,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        if (!newHit) {\n" ++
     "          curTarget = prevChain.length > 0 ? prevChain[prevChain.length - 1] : null;\n" ++
+    "          _setHoverTarget(curTarget);\n" ++
     "          return;\n" ++
     "        }\n" ++
     "        var fullAnc = _elAncestors(newHit).reverse();\n" ++
@@ -2540,11 +2546,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (!seen) toEnter.push(anc);\n" ++
     "        }\n" ++
     "        curTarget = newHit;\n" ++
+    "        _setHoverTarget(curTarget);\n" ++
     "        enteredChain = fullAnc;\n" ++
     "        disp(newHit, _mkMouse('mouseover', true, true, x, y, 0, 0, null));\n" ++
     "        _trimEnteredChain();\n" ++
     "        if (!_isConn(newHit)) {\n" ++
     "          curTarget = enteredChain.length > 0 ? enteredChain[enteredChain.length - 1] : null;\n" ++
+    "          _setHoverTarget(curTarget);\n" ++
     "        }\n" ++
     "        for (var ei = 0; ei < toEnter.length; ei++) {\n" ++
     "          if (_isConn(toEnter[ei]) && _inEnteredChain(toEnter[ei])) {\n" ++
@@ -2569,6 +2577,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        }\n" ++
     "        curTarget = nextTarget;\n" ++
+    "        _setHoverTarget(curTarget);\n" ++
     "        if (nextTarget) {\n" ++
     "          var nAnc = _elAncestors(nextTarget);\n" ++
     "          var fullChain = nAnc.slice().reverse();\n" ++
@@ -2582,6 +2591,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (!_isConn(nextTarget)) {\n" ++
     "            _trimEnteredChain();\n" ++
     "            curTarget = enteredChain.length > 0 ? enteredChain[enteredChain.length - 1] : null;\n" ++
+    "            _setHoverTarget(curTarget);\n" ++
     "          }\n" ++
     "          for (var ei = enterList.length - 1; ei >= 0; ei--) {\n" ++
     "            if (_isConn(enterList[ei]) && _inEnteredChain(enterList[ei])) {\n" ++
@@ -3007,7 +3017,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      });\n" ++
+    "      };\n" ++
+    "      var _tdRs = root.document ? (root.document._readyState || root.document.readyState || '') : '';\n" ++
+    "      if ((_tdRs === '' || _tdRs === 'loading') && !root.__capsurfWptWindowLoaded && typeof root.addEventListener === 'function') {\n" ++
+    "        return new Promise(function(resolve) {\n" ++
+    "          root.addEventListener('load', function() {\n" ++
+    "            Promise.resolve().then(_runActionSeq).then(resolve, resolve);\n" ++
+    "          }, { once: true });\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "      return Promise.resolve().then(_runActionSeq);\n" ++
     "    };\n" ++
     "    _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "    try {\n" ++

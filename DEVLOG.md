@@ -1328,3 +1328,8 @@
 - `srcdoc-lifecycle-crash-crbug-1472607.https.html` **2/2 PASS**, `sandbox_004.htm` **1/1 PASS**.
 - `WPT_DEBUG_SUBDOC_TF=1` exposed `0xAA` dangling memory in `body.style.transform`, tracing to 9x `out.push(cur.items)` sites in `cssom_norm_impl.cp` (plus 4x in `css_values_valid`/`used_p1`/`used_p2`). Fixed via `.toOwnedSlice()`; `scale(0.01..0.05)` verified exact (`150 -> 1.5..7.5`).
 - `shim_boot_bridges_impl.cp` + `dom_binding.cp` fast paths cut `viewport-relative-lengths-scaled-viewport.html` from `>90s` to `3.4s` (26x+).
+
+### P2394-P2401 (2026-12-22)
+- Routing pure `pointerMove` sequences through `wtgTdActionSequenceRun` unlocked persistent hover tracking & `rAF` sync for `mouse_boundary_events_after_reappending_last_over_target.tentative.html` (11/11 PASS).
+- Deferring parse-time `action_sequence` past `load` + syncing `__capsurf_hovered_nid` in the JS shim fixed `layout_change_should_fire_mouseover.html` (1/1 PASS).
+- Note: `iframe_sandbox_popups_` (`0/6`) and `auto-track-sizing-002.html` (`2,247px`) already fail even with current reverts — likely pre-existing regression from `069c4a73`/`d97ac79a` needing targeted bisect/fix.

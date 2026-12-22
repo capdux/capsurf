@@ -2186,3 +2186,10 @@
 
 ## P2381–P2388 (2026-12-22) — +2 PASS (FAIL 161 -> 159, 98.16%), RAII UAF fixes & 26x fast path
 - **Modified**: `src/js/impl/window_tail_globals_impl.cp` (`set_permission` in `wtgTdInternalSet`), `src/js/impl/html_image_iframe_impl.cp` (macrotask srcdoc nav + fallback `<object>` attrs), `src/layout/box_builder.cp`, `src/layout/box_retained.cp`, `src/js/impl/observer_impl.cp` (inline fallback `<object>` rect + `WPT_DEBUG_SUBDOC_TF` probe), `src/eval/wpt_native_runner.cp` (`requestStorageAccess` + `set_permission` + `<a target="_blank">` bridge), `src/js/impl/html_shim_parser_impl.cp` (`Parsed*` `hasChildNodes`/`remove` + `<a>` `click` delegation), `src/js/impl/shim_boot_bridges_impl.cp` & `src/js/dom_binding.cp` (fast path skipping redundant Proxy/checkGlobalThis), `src/js/impl/cssom_norm_impl.cp` (9x `.items` UAF -> `toOwnedSlice()`), `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/window_css_used_p2_impl.cp`.
+
+## P2394-P2401 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: route pure `pointerMove` sequences in `wtgTdShouldHandleLocally` to `wtgTdActionSequenceRun` (`mouse_boundary_events` `4/11 -> 11/11 PASS`).
+- `src/eval/wpt_native_runner.cp`: defer parse-time `action_sequence` until after `load` and sync `root.__capsurf_hovered_nid` / `root.__capsurf_last_hovered_el` via `_setHoverTarget` (`layout_change_should_fire_mouseover.html` `0/1 -> 1/1 PASS`).
+- `src/js/impl/animations_css_impl.cp`: accept unitless `"0"` in `animParseCalcSizeVal`.
+- `src/js/impl/html_image_iframe_impl.cp`: zero-cost `WPT_DEBUG_IFRAME` env probe.
+- `test/wpt/wpt_native_cli.cp`: add `WPT_FULL_MSG=1` env toggle (4096-byte failure message cap).
