@@ -2863,3 +2863,8 @@
 - `src/js/impl/events_core_impl.cp`: brand-check `CustomEvent.prototype.initCustomEvent` and register `EventTarget` with `JS_CFUNC_constructor` (throwing `TypeError` when called as a function).
 - `src/js/impl/node_core_impl.cp`: add `checkNodeReceiver` brand check to 14 `Node` getters/setters and `JS_PROP_ENUMERABLE` to 21 `Node`/`Element`/`Document` property descriptors.
 - Result: **`dom/idlharness.any.html` `553 -> 566/757` (`+13`, `+59` vs DB, `CustomEvent` 100% green!)**, **`dom/idlharness.window.html` `1,559 -> 1,572/1,960` (`+13`, `+53` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2581 (2026-12-23)
+- `src/js/impl/events_core_impl.cp`: stop `resolveEventTargetReceiver` from falling back `null`/`undefined` to `globalThis`; add brand check to `qjs_eventtarget_dispatch_event`.
+- `src/js/impl/node_core_impl.cp`: add `checkNodeReceiver` brand check to 10 `Node.prototype` methods (`appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `hasChildNodes`, `isSameNode`, `isEqualNode`, `getRootNode`, `normalize`, `cloneNode`) and register `parentNode` on `node_proto`.
+- Result: **`dom/idlharness.any.html` `566 -> 576/757` (`+10`, `+69` vs DB)**, **`dom/idlharness.window.html` `1,572 -> 1,582/1,960` (`+10`, `+63` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html` (`5,823/5,823`, `2,776/2,831`)!

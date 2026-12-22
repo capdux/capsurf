@@ -1734,3 +1734,7 @@
 ### P2579 (2026-12-23)
 - Completed `CustomEvent` and fixed `EventTarget` ctor (`JS_CFUNC_constructor`) in `events_core_impl.cp`; added `checkNodeReceiver` brand checks to 14 `Node` getters/setters and `JS_PROP_ENUMERABLE` to 21 descriptors in `node_core_impl.cp`.
 - **`dom/idlharness.any.html` `553 -> 566/757` (`+59` vs DB)**, **`dom/idlharness.window.html` `1,559 -> 1,572/1,960` (`+53` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2581 (2026-12-23)
+- Removed `null`/`undefined` -> `globalThis` fallback in `resolveEventTargetReceiver`, brand-checked `dispatchEvent` (`events_core_impl.cp`), and brand-checked 10 `Node.prototype` methods + registered `node_proto.parentNode` (`node_core_impl.cp`).
+- **`dom/idlharness.any.html` `566 -> 576/757` (`+69` vs DB)**, **`dom/idlharness.window.html` `1,572 -> 1,582/1,960` (`+63` vs DB)**, zero regression on `html/dom/idlharness.*`.

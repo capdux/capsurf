@@ -2686,9 +2686,7 @@ fn detachAbortFromEntry(ctx: *JSContext, entry: *ListenerEntry) {
 }
 
 fn resolveEventTargetReceiver(ctx: *JSContext, this_val: JSValue): JSValue {
-    if (jsIsNull(this_val) || jsIsUndefined(this_val)) {
-        return JS_GetGlobalObject(ctx);
-    }
+    * = ctx;
     return JS_DupValue(ctx, this_val);
 }
 
@@ -4768,6 +4766,9 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
 @c fn qjs_eventtarget_dispatch_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const target_val = resolveEventTargetReceiver(ctx, this_val);
     defer JS_FreeValue(ctx, target_val);
+    if (!isValidEventTargetReceiver(ctx, target_val)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent' on 'EventTarget': Illegal invocation");
+    }
     const event = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (event.tag != JS_TAG_OBJECT) {
         return webidlThrowTypeError(ctx, "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");

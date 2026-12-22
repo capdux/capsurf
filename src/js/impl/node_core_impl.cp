@@ -2288,9 +2288,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 }
 
 @c fn qjs_node_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) {
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (!isGenuineNode(ctx, child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -2477,9 +2475,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 }
 
 @c fn qjs_node_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) {
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     if (argc < 2) {
         return webidlThrowTypeError(ctx, "Failed to execute 'insertBefore' on 'Node': 2 arguments required.");
     }
@@ -2660,9 +2656,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 }
 
 @c fn qjs_node_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) {
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (!isGenuineNode(ctx, child)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -2671,9 +2665,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 }
 
 @c fn qjs_node_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) {
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const new_child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const old_child = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     if (!isGenuineNode(ctx, new_child)) {
@@ -2859,13 +2851,14 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
 @c fn qjs_node_has_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsBool(false);
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     const kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
     return jsBool(getArrayLength(ctx, kids) > 0);
 }
 
 @c fn qjs_node_is_same_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'isSameNode' on 'Node': 1 argument required, but only 0 present.");
     }
@@ -3083,6 +3076,7 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
 }
 
 @c fn qjs_node_is_equal_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'isEqualNode' on 'Node': 1 argument required, but only 0 present.");
     }
@@ -3095,7 +3089,7 @@ fn isEqualNodeRecursive(ctx: *JSContext, a: JSValue, b: JSValue): bool {
 }
 
 @c fn qjs_node_get_root_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     let n = JS_DupValue(ctx, this_val);
     let guard: i32 = 0;
     while (guard < 100000) : (guard += 1) {
@@ -3336,6 +3330,7 @@ fn normalizeVisit(ctx: *JSContext, parent: JSValue) {
 @c fn qjs_node_normalize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     normalizeVisit(ctx, this_val);
     return jsUndefined();
 }
@@ -3842,6 +3837,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
 }
 
 @c fn qjs_node_clone_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (checkNodeReceiver(ctx, this_val) == 0) return jsException();
     let s = getNodeCoreState(ctx);
     if (s != null && s.?.clone_depth > 128) {
         return webidlThrowTypeError(ctx, "cloneNode depth exceeded");
@@ -4818,6 +4814,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         defineGetterSetter(ctx, node_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "nextSibling", qjs_node_get_next_sibling, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        defineGetterSetter(ctx, node_proto, "parentNode", qjs_el_get_parent_node, qjs_el_set_parent_node, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "parentElement", qjs_node_get_parent_element, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "ownerDocument", qjs_node_get_owner_document, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         defineGetterSetter(ctx, node_proto, "isConnected", qjs_node_get_is_connected, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
