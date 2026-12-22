@@ -2995,8 +2995,14 @@ fn iiEnsureIframeLocationFacade(ctx: *JSContext, content_win: JSValue, iframe_el
                 \\    Object.defineProperty(doc, "location", {
                 \\      enumerable: true,
                 \\      configurable: false,
-                \\      get: function () { return (contentWindow && !contentWindow._detached) ? contentWindow.location : null; },
-                \\      set: function (value) { if (contentWindow && !contentWindow._detached) contentWindow.location = value; }
+                \\      get: function () {
+                \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
+                \\        return (contentWindow && !contentWindow._detached) ? contentWindow.location : null;
+                \\      },
+                \\      set: function (value) {
+                \\        if (!this || typeof this !== "object" || Object.prototype.hasOwnProperty.call(this, "constructor") || this.nodeType !== 9) throw new TypeError("Illegal invocation");
+                \\        if (contentWindow && !contentWindow._detached) contentWindow.location = value;
+                \\      }
                 \\    });
                 \\  } catch (e) {}
                 \\})

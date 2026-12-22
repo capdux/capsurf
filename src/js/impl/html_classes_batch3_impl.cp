@@ -2089,6 +2089,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
         * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(0));
         * = JS_SetPropertyStr(ctx, st, "networkState", jsInt(0));
         * = JS_SetPropertyStr(ctx, st, "currentSrc", jsNewString(ctx, ""));
+        * = JS_SetPropertyStr(ctx, st, "preservesPitch", jsBool(true));
     }
     const set_fn = unsafe { JS_GetPropertyStr(ctx, wm, "set") };
     if (JS_IsFunction(ctx, set_fn)) {
@@ -2152,6 +2153,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
     if (magic == 8) return unsafe { JS_GetPropertyStr(ctx, st, "seeking") };
     if (magic == 9) return unsafe { JS_GetPropertyStr(ctx, st, "readyState") };
     if (magic == 10) return unsafe { JS_GetPropertyStr(ctx, st, "networkState") };
+    if (magic == 11) return unsafe { JS_GetPropertyStr(ctx, st, "preservesPitch") };
     return jsUndefined();
 }
 
@@ -2177,6 +2179,15 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     unsafe { * = JS_SetPropertyStr(ctx, st, "muted", jsBool(JS_ToBool(ctx, v) > 0)); }
+    return jsUndefined();
+}
+
+@c fn qjs_media_preserves_pitch_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "preservesPitch", jsBool(JS_ToBool(ctx, v) > 0)); }
     return jsUndefined();
 }
 
@@ -3792,6 +3803,26 @@ fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, nam
     return JS_NewObject(ctx);
 }
 
+@c fn qjs_media_played_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    if (isObjectOrFunction(tr)) return tr;
+    JS_FreeValue(ctx, tr);
+    return JS_NewObject(ctx);
+}
+
+@c fn qjs_media_seekable_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tr = jsNewGlobalInstance(ctx, "TimeRanges");
+    if (isObjectOrFunction(tr)) return tr;
+    JS_FreeValue(ctx, tr);
+    return JS_NewObject(ctx);
+}
+
 fn defineMediaStateProp(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, magic: i32, setter: JSValue) {
     let dummy: [1]JSValue = [jsUndefined()];
     const p_atom = unsafe { JS_NewAtom(ctx, name) };
@@ -3943,6 +3974,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineMediaStateProp(ctx, media_proto, "seeking", 8, jsUndefined());
     defineMediaStateProp(ctx, media_proto, "readyState", 9, jsUndefined());
     defineMediaStateProp(ctx, media_proto, "networkState", 10, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "preservesPitch", 11, unsafe { JS_NewCFunction2(ctx, qjs_media_preserves_pitch_set, "preservesPitch", 1, JS_CFUNC_generic, 0) });
     webidlDefineGetterSetter(ctx, media_proto, "src", qjs_media_src_get, qjs_media_src_set);
     webidlDefineGetterSetter(ctx, media_proto, "currentSrc", qjs_media_current_src_get, null);
     {
@@ -3959,6 +3991,14 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         const buf_get = unsafe { JS_NewCFunction2(ctx, qjs_media_buffered_get, "get buffered", 0, JS_CFUNC_generic, 0) };
         * = JS_DefinePropertyGetSet(ctx, media_proto, buf_atom, buf_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         JS_FreeAtom(ctx, buf_atom);
+        const ply_atom = unsafe { JS_NewAtom(ctx, "played") };
+        const ply_get = unsafe { JS_NewCFunction2(ctx, qjs_media_played_get, "get played", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, ply_atom, ply_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, ply_atom);
+        const skb_atom = unsafe { JS_NewAtom(ctx, "seekable") };
+        const skb_get = unsafe { JS_NewCFunction2(ctx, qjs_media_seekable_get, "get seekable", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyGetSet(ctx, media_proto, skb_atom, skb_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, skb_atom);
     }
     defineB3ReflectBoolBranded(ctx, media_proto, "autoplay", 1, B3_BRAND_MEDIA);
     defineB3ReflectBoolBranded(ctx, media_proto, "controls", 2, B3_BRAND_MEDIA);

@@ -1453,3 +1453,6 @@
 
 ### P2480 (2026-12-22)
 - Added `HTMLMediaElement.prototype.{fastSeek,getStartDate}` and made `iframe.contentDocument.location` non-configurable: **`+13` subtests** (`idlharness.https.html` `4,878/5,822`, `idlharness.any.html` `2,179/2,831`, **`+1,498` cumulative**).
+
+### P2482 (2026-12-22)
+- Crossed **+1,500 cumulative subtests** (`+1,513` across 35 consecutive positive batches: `idlharness.https.html` `4,890/5,822`, `idlharness.any.html` `2,182/2,831`) after adding `preservesPitch`/`played`/`seekable` and branding `iframe.contentDocument.location`.

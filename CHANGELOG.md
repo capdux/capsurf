@@ -2407,3 +2407,8 @@
 - `src/js/impl/html_classes_batch3_impl.cp`: add branded `fastSeek(time)` and `getStartDate()` on `HTMLMediaElement.prototype`.
 - `src/js/impl/html_image_iframe_impl.cp`: set `configurable: false` on `iframe.contentDocument`'s `[LegacyUnforgeable]` `location` property.
 - Result: `html/dom/idlharness.https.html` `4,867 -> 4,878/5,822` (`+11`), `html/dom/idlharness.any.html` `2,177 -> 2,179/2,831` (`+2`); **`+13` in 1 batch, `+1,498` cumulative** across 34 consecutive positive batches (P2438–P2480).
+
+### P2482 (2026-12-22)
+- `src/js/impl/html_classes_batch3_impl.cp`: add branded `preservesPitch` (get/set, default `true`), `played`, and `seekable` (`TimeRanges`) on `HTMLMediaElement.prototype`.
+- `src/js/impl/html_image_iframe_impl.cp`: add brand check on `iframe.contentDocument`'s `location` getter and setter.
+- Result: `html/dom/idlharness.https.html` `4,878 -> 4,890/5,822` (`+12`), `html/dom/idlharness.any.html` `2,179 -> 2,182/2,831` (`+3`); **crossed `+1,500` milestone (`+1,513` cumulative across 35 consecutive positive batches, P2438–P2482).**
