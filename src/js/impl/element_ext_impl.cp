@@ -6788,6 +6788,175 @@ fn extGetCssPxProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f64 {
     return extParseFloatPrefix(s);
 }
 
+@tls let g_in_len_vp_lookup: bool = false;
+
+fn extGetCssLenPxForElement(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, el: JSValue, win: JSValue): f64 {
+    if (obj.tag != JS_TAG_OBJECT) return 0.0;
+    const v = JS_GetPropertyStr(ctx, obj, prop);
+    defer JS_FreeValue(ctx, v);
+    if (!extIsTruthy(ctx, v)) return 0.0;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return 0.0;
+    defer JS_FreeCString(ctx, ptr);
+    const s = extAsciiTrim(unsafe { ptr.?[0..len] });
+    if (s.len == 0 || std.mem.eql(u8, s, "auto")) return 0.0;
+
+    let end: usize = 0;
+    if (s[end] == '+' || s[end] == '-') end += 1;
+    let has_digit = false;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) {
+        has_digit = true;
+    }
+    if (end < s.len && s[end] == '.') {
+        end += 1;
+        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) {
+            has_digit = true;
+        }
+    }
+    if (!has_digit) return 0.0;
+    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
+        let exp_end = end + 1;
+        if (exp_end < s.len && (s[exp_end] == '+' || s[exp_end] == '-')) exp_end += 1;
+        let exp_digits = false;
+        while (exp_end < s.len && s[exp_end] >= '0' && s[exp_end] <= '9') : (exp_end += 1) {
+            exp_digits = true;
+        }
+        if (exp_digits) end = exp_end;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..end]) catch 0.0;
+    const unit = extAsciiTrim(s[end..]);
+    if (unit.len == 0) return num;
+
+    const is_vw = std.ascii.eqlIgnoreCase(unit, "vw") ||
+        std.ascii.eqlIgnoreCase(unit, "svw") ||
+        std.ascii.eqlIgnoreCase(unit, "lvw") ||
+        std.ascii.eqlIgnoreCase(unit, "dvw");
+    const is_vh = std.ascii.eqlIgnoreCase(unit, "vh") ||
+        std.ascii.eqlIgnoreCase(unit, "svh") ||
+        std.ascii.eqlIgnoreCase(unit, "lvh") ||
+        std.ascii.eqlIgnoreCase(unit, "dvh");
+    const is_vmin = std.ascii.eqlIgnoreCase(unit, "vmin");
+    const is_vmax = std.ascii.eqlIgnoreCase(unit, "vmax");
+    if (!is_vw && !is_vh && !is_vmin && !is_vmax) {
+        return num;
+    }
+
+    if (g_in_len_vp_lookup) {
+        let vw: f64 = 300.0;
+        let vh: f64 = 150.0;
+        if (win.tag == JS_TAG_OBJECT) {
+            const iw_v = JS_GetPropertyStr(ctx, win, "innerWidth");
+            const ih_v = JS_GetPropertyStr(ctx, win, "innerHeight");
+            const iw = extGetFloat64(ctx, iw_v);
+            const ih = extGetFloat64(ctx, ih_v);
+            JS_FreeValue(ctx, iw_v);
+            JS_FreeValue(ctx, ih_v);
+            if (iw > 0.0) vw = iw;
+            if (ih > 0.0) vh = ih;
+        }
+        if (is_vw) return num * vw * 0.01;
+        if (is_vh) return num * vh * 0.01;
+        if (is_vmin) return num * @min(vw, vh) * 0.01;
+        return num * @max(vw, vh) * 0.01;
+    }
+    g_in_len_vp_lookup = true;
+    defer g_in_len_vp_lookup = false;
+
+    let vw: f64 = 0.0;
+    let vh: f64 = 0.0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    let od = if (el.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, el, "ownerDocument") else jsNull();
+    if (el.tag == JS_TAG_OBJECT && od.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, od);
+        od = JS_GetPropertyStr(ctx, el, "_ownerDocument");
+    }
+    defer JS_FreeValue(ctx, od);
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    const diff_doc = (od.tag != JS_TAG_OBJECT) || !extIsSameObj(od, doc);
+    JS_FreeValue(ctx, doc);
+    let owner_iframe = if (od.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, od, "_iframeElement") else jsNull();
+    if (od.tag == JS_TAG_OBJECT && !extIsTruthy(ctx, owner_iframe)) {
+        JS_FreeValue(ctx, owner_iframe);
+        const od_dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        if (od_dv.tag == JS_TAG_OBJECT) {
+            owner_iframe = JS_GetPropertyStr(ctx, od_dv, "frameElement");
+        } else {
+            owner_iframe = jsNull();
+        }
+        JS_FreeValue(ctx, od_dv);
+    }
+    defer JS_FreeValue(ctx, owner_iframe);
+
+    if (extIsTruthy(ctx, owner_iframe) || diff_doc) {
+        vw = 300.0;
+        vh = 150.0;
+        if (owner_iframe.tag == JS_TAG_OBJECT && !extIsSameObj(owner_iframe, el)) {
+            let fw: f64 = 0.0;
+            let fh: f64 = 0.0;
+            const st = JS_GetPropertyStr(ctx, owner_iframe, "style");
+            if (st.tag == JS_TAG_OBJECT) {
+                fw = extGetCssPxProp(ctx, st, "width");
+                fh = extGetCssPxProp(ctx, st, "height");
+            }
+            JS_FreeValue(ctx, st);
+            if (fw <= 0.0) fw = extGetCssPxProp(ctx, owner_iframe, "width");
+            if (fh <= 0.0) fh = extGetCssPxProp(ctx, owner_iframe, "height");
+            if (fw <= 0.0) {
+                const w_k = jsNewString(ctx, "width");
+                const w_attr = extCallMethod1(ctx, owner_iframe, "getAttribute", w_k);
+                JS_FreeValue(ctx, w_k);
+                if (!jsIsException(w_attr) && w_attr.tag == JS_TAG_STRING) {
+                    let alen: usize = 0;
+                    const aptr = JS_ToCStringLen2(ctx, &alen, w_attr, 0);
+                    if (aptr != null) {
+                        const aval = extParseFloatPrefix(unsafe { aptr.?[0..alen] });
+                        JS_FreeCString(ctx, aptr);
+                        if (aval > 0.0) fw = aval;
+                    }
+                } else if (jsIsException(w_attr)) {
+                    extClearExc(ctx);
+                }
+                JS_FreeValue(ctx, w_attr);
+            }
+            if (fh <= 0.0) {
+                const h_k = jsNewString(ctx, "height");
+                const h_attr = extCallMethod1(ctx, owner_iframe, "getAttribute", h_k);
+                JS_FreeValue(ctx, h_k);
+                if (!jsIsException(h_attr) && h_attr.tag == JS_TAG_STRING) {
+                    let alen: usize = 0;
+                    const aptr = JS_ToCStringLen2(ctx, &alen, h_attr, 0);
+                    if (aptr != null) {
+                        const aval = extParseFloatPrefix(unsafe { aptr.?[0..alen] });
+                        JS_FreeCString(ctx, aptr);
+                        if (aval > 0.0) fh = aval;
+                    }
+                } else if (jsIsException(h_attr)) {
+                    extClearExc(ctx);
+                }
+                JS_FreeValue(ctx, h_attr);
+            }
+            if (fw > 0.0) vw = fw;
+            if (fh > 0.0) vh = fh;
+        }
+    } else if (win.tag == JS_TAG_OBJECT) {
+        const iw_v = JS_GetPropertyStr(ctx, win, "innerWidth");
+        const ih_v = JS_GetPropertyStr(ctx, win, "innerHeight");
+        const iw = extGetFloat64(ctx, iw_v);
+        const ih = extGetFloat64(ctx, ih_v);
+        JS_FreeValue(ctx, iw_v);
+        JS_FreeValue(ctx, ih_v);
+        if (iw > 0.0) vw = iw;
+        if (ih > 0.0) vh = ih;
+    }
+
+    if (is_vw) return num * vw * 0.01;
+    if (is_vh) return num * vh * 0.01;
+    if (is_vmin) return num * @min(vw, vh) * 0.01;
+    return num * @max(vw, vh) * 0.01;
+}
+
 fn extGetCssPxPropExact(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f64? {
     if (obj.tag != JS_TAG_OBJECT) return null;
     const v = JS_GetPropertyStr(ctx, obj, prop);
@@ -7423,8 +7592,8 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
         const style_obj = JS_GetPropertyStr(ctx, this_val, "style");
         defer JS_FreeValue(ctx, style_obj);
         if (style_obj.tag == JS_TAG_OBJECT) {
-            child_w = extGetCssPxProp(ctx, style_obj, "width");
-            child_h = extGetCssPxProp(ctx, style_obj, "height");
+            child_w = extGetCssLenPxForElement(ctx, style_obj, "width", this_val, win);
+            child_h = extGetCssLenPxForElement(ctx, style_obj, "height", this_val, win);
         }
 
         let self_cs = jsNull();
@@ -7444,8 +7613,8 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
             if (!jsIsException(cs_r) && cs_r.tag == JS_TAG_OBJECT) {
                 JS_FreeValue(ctx, self_cs);
                 self_cs = cs_r;
-                if (child_w == 0.0) child_w = extGetCssPxProp(ctx, self_cs, "width");
-                if (child_h == 0.0) child_h = extGetCssPxProp(ctx, self_cs, "height");
+                if (child_w == 0.0) child_w = extGetCssLenPxForElement(ctx, self_cs, "width", this_val, win);
+                if (child_h == 0.0) child_h = extGetCssLenPxForElement(ctx, self_cs, "height", this_val, win);
             } else {
                 if (jsIsException(cs_r)) extClearExc(ctx);
                 JS_FreeValue(ctx, cs_r);

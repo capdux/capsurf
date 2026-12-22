@@ -1842,3 +1842,6 @@
 
 ### P2631 (2026-12-23)
 - Closed **`dom/idlharness.any.html` (`757/757, 100.00% PASS`)** and pushed **`dom/idlharness.window.html` to `1,959/1,960` (`99.95%`)** across 11 `src/js/impl/*.cp` files (interface proto chains, internal factories for `Attr`/`CDATASection`/`ProcessingInstruction`, `CharacterData` `Illegal constructor`, `XSLTProcessor`, `Symbol.toStringTag`, `Window.prototype.event` removal, and `Element`/`DOMTokenList` `argc` checks). Only 1 structural Worker-vs-Window item (`Document.prototype[Symbol.unscopables].fullscreen`) remains; TOTAL `idlharness` **`11,315/11,371` (`99.51%`)**.
+
+### P2639 (2026-12-23)
+- Replaced `extGetCssPxProp` with O(1) `extGetCssLenPxForElement` (`element_ext_impl.cp`, avoiding nested `owner_iframe.getBoundingClientRect()`): **`css/css-values/viewport-relative-lengths-scaled-viewport.html` `1/1 PASS` (all 200 iterations)**. Triaged 2015 non-normative `css/css-variables/variable-presentation-attribute.html` as `UPSTREAM_BUG` while fixing real SVG `pointer-events` default in `window_css_used_p1_impl.cp`. `test/stats.db`: **`PASS=11,606 (98.35%) | FAIL=134 | UPSTREAM_BUG=61`**.

@@ -3023,3 +3023,8 @@
   - Remove `Window.prototype.event` (keeping own `window.event`), add `Symbol.toStringTag` on `Text`/`Comment`/`CDATASection`/`ProcessingInstruction`, and add internal factories `__capsurf_createAttr` / `__capsurf_createCDATASection` / `__capsurf_createProcessingInstruction` so `Attr`/`CharacterData`/`CDATASection`/`ProcessingInstruction` throw `Illegal constructor`.
   - Add `argc` `TypeError` checks across 13 `Element` methods (`element_core_impl.cp` + `dom_binding_tail_impl.cp` passthrough) and 4 `DOMTokenList` methods (`collections_impl.cp`).
 - Result: **`dom/idlharness.any.html` `721 -> 757/757 (100.00% PASS, +250 vs DB!)`**, **`dom/idlharness.window.html` `1,881 -> 1,959/1,960 (99.95%, +440 vs DB, 1 structural item left!)`**, TOTAL `idlharness` **`11,315/11,371` (`99.51%`!)**, zero regression on `html/dom/idlharness.{https,any}.html`! `test/stats.db`: `11,801 | PASS=11,605 (98.34%) | FAIL=136 | UPSTREAM_BUG=60`.
+
+### P2639 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`: add `extGetCssLenPxForElement` with `@tls` anti-recursion guard and O(1) `owner_iframe` `style`/`attr` dimension lookup (removing nested `getBoundingClientRect()`).
+- `src/js/impl/window_css_used_p1_impl.cp`: avoid overwriting SVG `pointer-events` default `"visiblePainted"` with `"auto"`.
+- Result: **`css/css-values/viewport-relative-lengths-scaled-viewport.html` `0/1 -> 1/1 PASS`** (all 200 scale iterations, `44,385ms` in Debug!). Triaged `css/css-variables/variable-presentation-attribute.html` (`38/48`, 2015 non-normative obsolete SVG1.1/CSS2 expectations) as `UPSTREAM_BUG`. `test/stats.db`: **`11,801 | PASS=11,606 (98.35%) | FAIL=134 | UPSTREAM_BUG=61`**.
