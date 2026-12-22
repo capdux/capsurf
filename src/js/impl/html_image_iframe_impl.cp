@@ -3208,17 +3208,130 @@ fn iiEnsureParsedElementLayoutProps(ctx: *JSContext, doc: JSValue) {
             \\        Object.setPrototypeOf(peProto, Element.prototype);
             \\      }
             \\    } catch (e) {}
-            \\    var cwDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
-            \\    var chDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
-            \\    if (cwDesc && cwDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientWidth")) {
-            \\      Object.defineProperty(peProto, "clientWidth", { get: cwDesc.get, configurable: true });
-            \\    }
-            \\    if (chDesc && chDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientHeight")) {
-            \\      Object.defineProperty(peProto, "clientHeight", { get: chDesc.get, configurable: true });
-            \\    }
             \\    var styleDesc = Object.getOwnPropertyDescriptor(Element.prototype, "style");
             \\    if (styleDesc && !Object.getOwnPropertyDescriptor(peProto, "style")) {
             \\      Object.defineProperty(peProto, "style", styleDesc);
+            \\    }
+            \\    if (peProto.__capsurf_pe_layout_props_installed) return;
+            \\    try {
+            \\      Object.defineProperty(peProto, "__capsurf_pe_layout_props_installed", { value: true, configurable: true, enumerable: false });
+            \\    } catch (e) {}
+            \\    var inPeLayout = false;
+            \\    function peParsePx(v) {
+            \\      if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+            \\      if (v === null || v === undefined || v === "") return 0;
+            \\      var n = parseFloat(String(v));
+            \\      return Number.isFinite(n) ? n : 0;
+            \\    }
+            \\    function peGetStyle(el) {
+            \\      try {
+            \\        var gcs = (typeof globalThis !== "undefined" && globalThis.getComputedStyle) || (typeof getComputedStyle === "function" ? getComputedStyle : null);
+            \\        if (typeof gcs === "function") return gcs(el) || null;
+            \\      } catch (e) {}
+            \\      return (el && el.style) || null;
+            \\    }
+            \\    function peGetRect(el) {
+            \\      try {
+            \\        if (el && typeof el.getBoundingClientRect === "function") {
+            \\          var r = el.getBoundingClientRect();
+            \\          if (r && typeof r.width === "number" && typeof r.height === "number") return r;
+            \\        }
+            \\      } catch (e) {}
+            \\      return null;
+            \\    }
+            \\    function peGetOffsetExtent(el, axis) {
+            \\      if (!el || inPeLayout) return 0;
+            \\      inPeLayout = true;
+            \\      try {
+            \\        var cs = peGetStyle(el);
+            \\        if (cs && cs.display === "none") return 0;
+            \\        var r = peGetRect(el);
+            \\        var val = r ? (axis === "width" ? r.width : r.height) : 0;
+            \\        if (Number.isFinite(val) && val > 0) return Math.round(val);
+            \\        if (cs) {
+            \\          var raw = peParsePx(cs[axis]);
+            \\          if (raw > 0) return Math.round(raw);
+            \\        }
+            \\        return 0;
+            \\      } finally {
+            \\        inPeLayout = false;
+            \\      }
+            \\    }
+            \\    function peGetClientExtent(el, axis) {
+            \\      if (!el || inPeLayout) return 0;
+            \\      inPeLayout = true;
+            \\      try {
+            \\        var tag = (el.tagName || el.nodeName || "").toUpperCase();
+            \\        var win = (el.ownerDocument && el.ownerDocument.defaultView) || null;
+            \\        if ((tag === "HTML" || tag === "BODY") && win) {
+            \\          var vp = axis === "width" ? Number(win.innerWidth) : Number(win.innerHeight);
+            \\          if (Number.isFinite(vp) && vp > 0) return Math.round(vp);
+            \\        }
+            \\        var cs = peGetStyle(el);
+            \\        if (cs && cs.display === "none") return 0;
+            \\        var r = peGetRect(el);
+            \\        var outer = r ? (axis === "width" ? r.width : r.height) : 0;
+            \\        if (!(Number.isFinite(outer) && outer > 0) && cs) {
+            \\          outer = peParsePx(cs[axis]);
+            \\        }
+            \\        if (!(Number.isFinite(outer) && outer > 0)) return 0;
+            \\        var bStart = cs ? peParsePx(axis === "width" ? cs.borderLeftWidth : cs.borderTopWidth) : 0;
+            \\        var bEnd = cs ? peParsePx(axis === "width" ? cs.borderRightWidth : cs.borderBottomWidth) : 0;
+            \\        var inner = outer - bStart - bEnd;
+            \\        return inner > 0 ? Math.round(inner) : 0;
+            \\      } finally {
+            \\        inPeLayout = false;
+            \\      }
+            \\    }
+            \\    function peGetScrollExtent(el, axis) {
+            \\      if (!el || inPeLayout) return 0;
+            \\      inPeLayout = true;
+            \\      try {
+            \\        var cs = peGetStyle(el);
+            \\        if (cs && cs.display === "none") return 0;
+            \\        var r = peGetRect(el);
+            \\        var outer = r ? (axis === "width" ? r.width : r.height) : 0;
+            \\        if (!(Number.isFinite(outer) && outer > 0) && cs) {
+            \\          outer = peParsePx(cs[axis]);
+            \\        }
+            \\        var bStart = cs ? peParsePx(axis === "width" ? cs.borderLeftWidth : cs.borderTopWidth) : 0;
+            \\        var bEnd = cs ? peParsePx(axis === "width" ? cs.borderRightWidth : cs.borderBottomWidth) : 0;
+            \\        var pEnd = cs ? peParsePx(axis === "width" ? cs.paddingRight : cs.paddingBottom) : 0;
+            \\        var client = outer - bStart - bEnd;
+            \\        if (!(client > 0)) client = 0;
+            \\        var maxExt = client;
+            \\        var kids = el.children || el._children;
+            \\        if (kids && kids.length > 0 && r) {
+            \\          var origin = (axis === "width" ? r.left : r.top) + bStart;
+            \\          var scrollOff = axis === "width" ? (Number(el._scrollLeft) || 0) : (Number(el._scrollTop) || 0);
+            \\          for (var i = 0; i < kids.length; i++) {
+            \\            var ch = kids[i];
+            \\            if (!ch || (ch.nodeType !== undefined && ch.nodeType !== 1)) continue;
+            \\            var cr = peGetRect(ch);
+            \\            if (!cr) continue;
+            \\            var edge = (axis === "width" ? cr.right : cr.bottom) - origin + scrollOff + pEnd;
+            \\            if (Number.isFinite(edge) && edge > maxExt) maxExt = edge;
+            \\            var chVal = axis === "width" ? cr.width : cr.height;
+            \\            if (Number.isFinite(chVal) && chVal + pEnd > maxExt) maxExt = chVal + pEnd;
+            \\          }
+            \\        }
+            \\        return maxExt > 0 ? Math.round(maxExt) : 0;
+            \\      } finally {
+            \\        inPeLayout = false;
+            \\      }
+            \\    }
+            \\    var props = {
+            \\      offsetWidth: function() { return peGetOffsetExtent(this, "width"); },
+            \\      offsetHeight: function() { return peGetOffsetExtent(this, "height"); },
+            \\      clientWidth: function() { return peGetClientExtent(this, "width"); },
+            \\      clientHeight: function() { return peGetClientExtent(this, "height"); },
+            \\      scrollWidth: function() { return peGetScrollExtent(this, "width"); },
+            \\      scrollHeight: function() { return peGetScrollExtent(this, "height"); }
+            \\    };
+            \\    var keys = Object.keys(props);
+            \\    for (var k = 0; k < keys.length; k++) {
+            \\      var name = keys[k];
+            \\      Object.defineProperty(peProto, name, { get: props[name], configurable: true });
             \\    }
             \\  } catch (e) {}
             \\})

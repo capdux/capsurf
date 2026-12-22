@@ -3201,10 +3201,53 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     return shadow;
 }
 
+fn coreHasOwnPropStr(ctx: *JSContext, obj: JSValue, prop_name: []const u8): bool {
+    if (obj.tag != JS_TAG_OBJECT) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const has_own = JS_GetPropertyStr(ctx, obj_ctor, "hasOwn");
+    defer JS_FreeValue(ctx, has_own);
+    if (!JS_IsFunction(ctx, has_own)) return false;
+    const pname = jsNewString(ctx, prop_name);
+    defer JS_FreeValue(ctx, pname);
+    let args: [2]JSValue = [obj, pname];
+    const r = unsafe { JS_Call(ctx, has_own, jsUndefined(), 2, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, r);
+    return JS_ToBool(ctx, r) > 0;
+}
+
+fn coreRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    if (coreHasOwnPropStr(ctx, this_val, "constructor")) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        clearPendingException(ctx);
+        return false;
+    }
+    return nt == 1;
+}
+
 @c fn qjs_element_get_shadow_root(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (!coreRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const core = getCoreState(ctx) orelse return jsNull();
     let wm_args: [1]JSValue = [this_val];
     const sr = unsafe { JS_Call(ctx, core.wm_get, core.shadow_root_wm, 1, @ptrCast(&wm_args[0])) };

@@ -1814,3 +1814,6 @@
 
 ### P2607 (2026-12-23)
 - Added `ShadowRoot.prototype.{onslotchange,customElementRegistry}` (`fragment_shadow_impl.cp`): **`ShadowRoot` 100% green in `dom/idlharness.any` (`674/757`, `+167` vs DB, 83 left -> `Element`!)**, `dom/idlharness.window` `1,812/1,960` (`+293` vs DB, 148 left).
+
+### P2608 (2026-12-23)
+- Added 15+ `Element.prototype` brand checks + readonly `namespaceURI` (`element_ext_impl.cp`, `element_core_impl.cp`, `dom_binding.cp`) and `ParsedElement.prototype` box getters (`html_image_iframe_impl.cp`): **`dom/idlharness.window` `1,828/1,960` (`+309` vs DB, crossed `+300`!)**, `dom/idlharness.any` `675/757` (`+168` vs DB, 82 left), TOTAL `idlharness` **`11,102/11,371`**.

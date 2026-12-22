@@ -5386,7 +5386,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNewString(ctx, "");
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsNewString(ctx, "");
     const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
@@ -5394,9 +5394,9 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 }
 
 @c fn js_element_set_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_id = jsToSlice(ctx, unsafe { argv[0] });
     defer unsafe { std.heap.c_allocator.free(new_id); }
@@ -5411,7 +5411,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNewString(ctx, "");
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsNewString(ctx, "");
     const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
@@ -5419,9 +5419,9 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 }
 
 @c fn js_element_set_class_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_cls = jsToSlice(ctx, unsafe { argv[0] });
     defer unsafe { std.heap.c_allocator.free(new_cls); }
@@ -5511,7 +5511,7 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNewString(ctx, "");
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsNewString(ctx, "");
     const doc = el.dom_ctx.doc;

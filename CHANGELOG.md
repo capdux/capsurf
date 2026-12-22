@@ -2977,3 +2977,8 @@
 ### P2607 (2026-12-23)
 - `src/js/impl/fragment_shadow_impl.cp`: implement `ShadowRoot.prototype.onslotchange` (with GC mark/finalizer and `slotchange` listener wiring) and readonly `ShadowRoot.prototype.customElementRegistry` with `getShadowRootData` brand checks.
 - Result: **`ShadowRoot` 100% GREEN in `dom/idlharness.any.html`!** — **`dom/idlharness.any.html` `672 -> 674/757` (`+2`, `+167` vs DB, 83 left -> `Element`!)**, **`dom/idlharness.window.html` `1,810 -> 1,812/1,960` (`+2`, `+293` vs DB, 148 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2608 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/element_core_impl.cp`, `src/js/dom_binding.cp`: add `Element` brand checks across 15+ `Element.prototype` properties (`namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, `classList`, `part`, `attributes`, `slot`, `shadowRoot`) and make `namespaceURI` readonly.
+- `src/js/impl/html_image_iframe_impl.cp`: add `offsetWidth`/`offsetHeight`/`clientWidth`/`clientHeight`/`scrollWidth`/`scrollHeight` fallback getters on `ParsedElement.prototype`.
+- Result: **`dom/idlharness.window.html` crossed `+300` (`1,812 -> 1,828/1,960`, `+16`, `+309` vs DB, 132 left)**, **`dom/idlharness.any.html` `674 -> 675/757` (`+1`, `+168` vs DB, 82 left)**, TOTAL `idlharness` **`11,102/11,371`**, zero regression on `html/dom/idlharness.*` & `scroll-cross-origin-iframes.html` & `iframe_sandbox_popups_nonescaping-1.html`!

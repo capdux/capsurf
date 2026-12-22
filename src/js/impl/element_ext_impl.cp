@@ -583,6 +583,25 @@ fn extHasOwnProp(ctx: *JSContext, st: *ElementExtState, obj: JSValue, prop_name:
     return JS_ToBool(ctx, res) > 0;
 }
 
+fn extRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const st = getExtState(ctx) orelse return false;
+    if (extIsSameObj(this_val, st.proto)) return false;
+    if (extHasOwnProp(ctx, st, this_val, "constructor")) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        extClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    const nt = extGetInt32(ctx, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == 1;
+}
+
 fn extGetDoc(ctx: *JSContext, el: JSValue): JSValue {
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) return od;
@@ -840,6 +859,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_tag_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsNewString(ctx, "");
     let qname_val = jsUndefined();
     const qn = JS_GetProperty(ctx, this_val, st.atom_qname);
@@ -979,6 +999,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_local_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st_opt = getExtState(ctx);
     const lno = if (st := st_opt) JS_GetProperty(ctx, this_val, st.atom_local_name_override) else JS_GetPropertyStr(ctx, this_val, "_localNameOverride");
     if (!jsIsUndefined(lno)) return lno;
@@ -1025,6 +1046,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const pfx = JS_GetPropertyStr(ctx, this_val, "_prefix");
     if (!jsIsUndefined(pfx)) return pfx;
     JS_FreeValue(ctx, pfx);
@@ -1045,6 +1067,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse {
         const ns_fb = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
         if (!jsIsUndefined(ns_fb)) return ns_fb;
@@ -1850,6 +1873,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_class_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached = JS_GetPropertyStr(ctx, this_val, "_classList");
     if (extIsTruthy(ctx, cached)) return cached;
     JS_FreeValue(ctx, cached);
@@ -1876,6 +1900,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 @c fn qjs_element_set_class_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const cl = JS_GetPropertyStr(ctx, this_val, "classList");
     defer JS_FreeValue(ctx, cl);
@@ -1931,12 +1956,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 fn extCheckPartReceiver(ctx: *JSContext, this_val: JSValue): bool {
-    const st = getExtState(ctx) orelse return false;
-    if (this_val.tag != JS_TAG_OBJECT || extIsSameObj(this_val, st.proto)) return false;
-    const ga = JS_GetPropertyStr(ctx, this_val, "getAttribute");
-    const is_fn = JS_IsFunction(ctx, ga);
-    JS_FreeValue(ctx, ga);
-    return is_fn;
+    return extRequireElementBrand(ctx, this_val);
 }
 
 @c fn qjs_element_get_part(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2592,6 +2612,7 @@ fn extFindXmlnsInRawAttrs(ctx: *JSContext, raw: JSValue, xmlns_key: []const u8):
 @c fn qjs_element_get_attributes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let map_obj = JS_GetPropertyStr(ctx, this_val, "_attributesMap");
     if (!extIsTruthy(ctx, map_obj)) {
         JS_FreeValue(ctx, map_obj);
@@ -2770,6 +2791,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
 @c fn qjs_element_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsNewString(ctx, "");
     if (JS_IsFunction(ctx, st.orig_id_get)) {
         let dummy: [1]JSValue = [jsUndefined()];
@@ -2779,6 +2801,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
 }
 
 @c fn qjs_element_set_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const old_val = extGetOldAttrOrNull(ctx, this_val, "id");
@@ -2866,6 +2889,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
 @c fn qjs_element_get_class_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!extIsHtmlElement(ctx, this_val)) {
         const cached = JS_GetPropertyStr(ctx, this_val, "_svgClassName");
         if (extIsTruthy(ctx, cached)) return cached;
@@ -2904,6 +2928,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
 }
 
 @c fn qjs_element_set_class_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const snap = extCallGlobal1(ctx, "__capsurf_ensureBeforeChangeSnapshot", this_val);
     if (jsIsException(snap)) extClearExc(ctx);
     JS_FreeValue(ctx, snap);
@@ -7969,6 +7994,7 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 @c fn qjs_element_get_slot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const k = jsNewString(ctx, "slot");
     defer JS_FreeValue(ctx, k);
     const v = extCallMethod1(ctx, this_val, "getAttribute", k);
@@ -7979,6 +8005,7 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 }
 
 @c fn qjs_element_set_slot(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const k = jsNewString(ctx, "slot");
     const s = extToStringVal(ctx, v);
@@ -8958,7 +8985,7 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     extDefineGetter(ctx, proto, "nodeName", qjs_element_get_node_name, JS_PROP_CONFIGURABLE);
     extDefineGetter(ctx, proto, "localName", qjs_element_get_local_name, JS_PROP_CONFIGURABLE);
     extDefineGetter(ctx, proto, "prefix", qjs_element_get_prefix, JS_PROP_CONFIGURABLE);
-    extDefineGetterSetter(ctx, proto, "namespaceURI", qjs_element_get_namespace_uri, qjs_element_set_namespace_uri, JS_PROP_CONFIGURABLE);
+    extDefineGetter(ctx, proto, "namespaceURI", qjs_element_get_namespace_uri, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "data", qjs_element_get_data, qjs_element_set_data, JS_PROP_CONFIGURABLE);
 
     if (node_proto.tag == JS_TAG_OBJECT) {
