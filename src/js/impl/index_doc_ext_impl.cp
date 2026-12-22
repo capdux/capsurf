@@ -32,6 +32,7 @@ import {
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
+    JS_CFUNC_constructor,
     JS_SetPrototype,
     JS_SetIsHTMLDDA,
     JS_Call,
@@ -5197,8 +5198,20 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
 @c fn qjs_de_impl_create_html_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
-    const orig = unsafe { func_data[0] };
+    const holder = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
+    const impl_owner_map = unsafe { func_data[2] };
+    const owner_doc = deWeakMapGet(ctx, impl_owner_map, this_val);
+    if (!deIsObj(owner_doc)) {
+        JS_FreeValue(ctx, owner_doc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    JS_FreeValue(ctx, owner_doc);
+    const orig = JS_GetPropertyStr(ctx, holder, "fn");
+    defer JS_FreeValue(ctx, orig);
+    if (!JS_IsFunction(ctx, orig)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const doc = JS_Call(ctx, orig, this_val, argc, argv);
     if (jsIsException(doc)) return doc;
     if (deIsObj(doc)) {
@@ -5325,12 +5338,19 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
 @c fn qjs_de_impl_create_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
-    if (argc < 2) {
-        return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required.");
-    }
     const create_html_doc = unsafe { func_data[0] };
     const doc_proto = unsafe { func_data[1] };
     const global = unsafe { func_data[2] };
+    const impl_owner_map = unsafe { func_data[3] };
+    const owner_doc = deWeakMapGet(ctx, impl_owner_map, this_val);
+    if (!deIsObj(owner_doc)) {
+        JS_FreeValue(ctx, owner_doc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    JS_FreeValue(ctx, owner_doc);
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required.");
+    }
 
     const ns_arg = deGetArg(argc, argv, 0);
     const qn_arg = deGetArg(argc, argv, 1);
@@ -5533,13 +5553,18 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 }
 
 @c fn qjs_de_impl_create_doctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
+    const global = unsafe { func_data[0] };
+    const impl_owner_map = unsafe { func_data[1] };
+    const owner_doc = deWeakMapGet(ctx, impl_owner_map, this_val);
+    if (!deIsObj(owner_doc)) {
+        JS_FreeValue(ctx, owner_doc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    defer JS_FreeValue(ctx, owner_doc);
     if (argc < 3) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createDocumentType' on 'DOMImplementation': 3 arguments required.");
     }
-    const global = unsafe { func_data[0] };
-    const owner_doc = unsafe { func_data[1] };
 
     const arena = std.heap.page_allocator;
     const qn_v = deGetArg(argc, argv, 0);
@@ -5587,6 +5612,27 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     return dt;
 }
 
+@c fn qjs_de_impl_has_feature(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const impl_owner_map = unsafe { func_data[0] };
+    const owner_doc = deWeakMapGet(ctx, impl_owner_map, this_val);
+    if (!deIsObj(owner_doc)) {
+        JS_FreeValue(ctx, owner_doc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    JS_FreeValue(ctx, owner_doc);
+    return jsBool(true);
+}
+
+@c fn qjs_de_dom_impl_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
 @c fn qjs_de_doc_implementation_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5594,8 +5640,9 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
     const impl_cache = unsafe { func_data[1] };
-    const doc_proto = unsafe { func_data[2] };
-    const global = unsafe { func_data[3] };
+    const impl_proto = unsafe { func_data[2] };
+    const impl_owner_map = unsafe { func_data[3] };
+    const chd_holder = unsafe { func_data[4] };
 
     const cached = deWeakMapGet(ctx, impl_cache, this_val);
     if (jsToBool(ctx, cached)) return cached;
@@ -5606,55 +5653,24 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     if (jsIsException(impl_obj)) return impl_obj;
     if (!deIsObj(impl_obj)) return impl_obj;
 
-    const impl_proto = JS_GetPrototype(ctx, impl_obj);
-    defer JS_FreeValue(ctx, impl_proto);
-    const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
-    const obj_proto = if (deIsObj(obj_ctor)) JS_GetPropertyStr(ctx, obj_ctor, "prototype") else jsUndefined();
-    JS_FreeValue(ctx, obj_ctor);
-    defer JS_FreeValue(ctx, obj_proto);
-    const proto_is_obj_proto = deIsObj(impl_proto) && deIsObj(obj_proto) && unsafe { impl_proto.u.uint64 == obj_proto.u.uint64 };
-    const impl_target = if (deIsObj(impl_proto) && !proto_is_obj_proto) impl_proto else impl_obj;
-
     const chd = JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument");
-    if (JS_IsFunction(ctx, chd) && deIsObj(impl_target) && !deHasTruthyProp(ctx, impl_target, "__capsurfWrapped")) {
-        * = JS_DefinePropertyValueStr(ctx, impl_target, "__capsurfWrapped", jsBool(true), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-        if (!proto_is_obj_proto) {
-            const atom_chd = JS_NewAtom(ctx, "createHTMLDocument");
-            * = JS_DeleteProperty(ctx, impl_obj, atom_chd, 0);
-            JS_FreeAtom(ctx, atom_chd);
+    if (JS_IsFunction(ctx, chd)) {
+        const cur_fn = JS_GetPropertyStr(ctx, chd_holder, "fn");
+        if (!JS_IsFunction(ctx, cur_fn)) {
+            * = JS_SetPropertyStr(ctx, chd_holder, "fn", JS_DupValue(ctx, chd));
         }
-
-        let wdata: [2]JSValue = [chd, global];
-        const wrapped_chd = JS_NewCFunctionData2(ctx, qjs_de_impl_create_html_doc, "createHTMLDocument", 1, 0, 2, &wdata);
-        deMarkNative(ctx, global, wrapped_chd, "createHTMLDocument");
-        * = JS_SetPropertyStr(ctx, impl_target, "createHTMLDocument", wrapped_chd);
+        JS_FreeValue(ctx, cur_fn);
+        const atom_chd = JS_NewAtom(ctx, "createHTMLDocument");
+        * = JS_DeleteProperty(ctx, impl_obj, atom_chd, 0);
+        JS_FreeAtom(ctx, atom_chd);
     }
     JS_FreeValue(ctx, chd);
 
-    const cd = JS_GetPropertyStr(ctx, impl_obj, "createDocument");
-    if (!JS_IsFunction(ctx, cd) && deIsObj(impl_target)) {
-        let chd_fn = JS_GetPropertyStr(ctx, impl_target, "createHTMLDocument");
-        if (!JS_IsFunction(ctx, chd_fn)) {
-            JS_FreeValue(ctx, chd_fn);
-            chd_fn = JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument");
-        }
-        let ddata: [3]JSValue = [chd_fn, doc_proto, global];
-        const cd_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doc, "createDocument", 3, 0, 3, &ddata);
-        deMarkNative(ctx, global, cd_fn, "createDocument");
-        * = JS_SetPropertyStr(ctx, impl_target, "createDocument", cd_fn);
-        JS_FreeValue(ctx, chd_fn);
+    if (deIsObj(impl_proto)) {
+        * = JS_SetPrototype(ctx, impl_obj, impl_proto);
     }
-    JS_FreeValue(ctx, cd);
 
-    const cdt = JS_GetPropertyStr(ctx, impl_obj, "createDocumentType");
-    if (!JS_IsFunction(ctx, cdt) && deIsObj(impl_target)) {
-        let dtdata: [2]JSValue = [global, this_val];
-        const cdt_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doctype, "createDocumentType", 3, 0, 2, &dtdata);
-        deMarkNative(ctx, global, cdt_fn, "createDocumentType");
-        * = JS_SetPropertyStr(ctx, impl_target, "createDocumentType", cdt_fn);
-    }
-    JS_FreeValue(ctx, cdt);
-
+    deWeakMapSet(ctx, impl_owner_map, impl_obj, this_val);
     deWeakMapSet(ctx, impl_cache, this_val, impl_obj);
     return impl_obj;
 }
@@ -6555,21 +6571,69 @@ fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSVal
     }
     JS_FreeValue(ctx, ed_fn);
 
-    // Wrap Document.prototype.implementation getter
+    // Install WebIDL DOMImplementation interface and wrap Document.prototype.implementation getter
     if (deIsObj(doc_proto)) {
+        const impl_cache = deNewWeakMap(ctx, global);
+        const impl_owner_map = deNewWeakMap(ctx, global);
+        const chd_holder = JS_NewObject(ctx);
+
+        const impl_proto = JS_NewObject(ctx);
+        const dom_impl_ctor = JS_NewCFunction2(ctx, qjs_de_dom_impl_ctor, "DOMImplementation", 0, JS_CFUNC_constructor, 0);
+        deMarkNative(ctx, global, dom_impl_ctor, "DOMImplementation");
+
+        * = JS_DefinePropertyValueStr(ctx, impl_proto, "constructor", JS_DupValue(ctx, dom_impl_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        const sym_ctor_di = JS_GetPropertyStr(ctx, global, "Symbol");
+        if (deIsObj(sym_ctor_di) || JS_IsFunction(ctx, sym_ctor_di)) {
+            const tag_sym_di = JS_GetPropertyStr(ctx, sym_ctor_di, "toStringTag");
+            if (!jsIsUndefined(tag_sym_di) && !jsIsException(tag_sym_di)) {
+                const tag_atom_di = JS_ValueToAtom(ctx, tag_sym_di);
+                * = JS_DefinePropertyValue(ctx, impl_proto, tag_atom_di, jsNewString(ctx, "DOMImplementation"), JS_PROP_CONFIGURABLE);
+                JS_FreeAtom(ctx, tag_atom_di);
+            }
+            JS_FreeValue(ctx, tag_sym_di);
+        }
+        JS_FreeValue(ctx, sym_ctor_di);
+
+        let wdata: [3]JSValue = [chd_holder, global, impl_owner_map];
+        const wrapped_chd = JS_NewCFunctionData2(ctx, qjs_de_impl_create_html_doc, "createHTMLDocument", 0, 0, 3, &wdata);
+        deMarkNative(ctx, global, wrapped_chd, "createHTMLDocument");
+        * = JS_DefinePropertyValueStr(ctx, impl_proto, "createHTMLDocument", JS_DupValue(ctx, wrapped_chd), JS_PROP_C_W_E);
+
+        let ddata: [4]JSValue = [wrapped_chd, doc_proto, global, impl_owner_map];
+        const cd_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doc, "createDocument", 2, 0, 4, &ddata);
+        deMarkNative(ctx, global, cd_fn, "createDocument");
+        * = JS_DefinePropertyValueStr(ctx, impl_proto, "createDocument", cd_fn, JS_PROP_C_W_E);
+        JS_FreeValue(ctx, wrapped_chd);
+
+        let dtdata: [2]JSValue = [global, impl_owner_map];
+        const cdt_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doctype, "createDocumentType", 3, 0, 2, &dtdata);
+        deMarkNative(ctx, global, cdt_fn, "createDocumentType");
+        * = JS_DefinePropertyValueStr(ctx, impl_proto, "createDocumentType", cdt_fn, JS_PROP_C_W_E);
+
+        let hdata: [1]JSValue = [impl_owner_map];
+        const hf_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_has_feature, "hasFeature", 0, 0, 1, &hdata);
+        deMarkNative(ctx, global, hf_fn, "hasFeature");
+        * = JS_DefinePropertyValueStr(ctx, impl_proto, "hasFeature", hf_fn, JS_PROP_C_W_E);
+
+        * = JS_DefinePropertyValueStr(ctx, dom_impl_ctor, "prototype", JS_DupValue(ctx, impl_proto), 0);
+        * = JS_DefinePropertyValueStr(ctx, global, "DOMImplementation", dom_impl_ctor, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+
         const impl_desc = deGetOwnPropDesc(ctx, global, doc_proto, "implementation");
         if (deIsObj(impl_desc)) {
             const orig_impl_get = JS_GetPropertyStr(ctx, impl_desc, "get");
             if (JS_IsFunction(ctx, orig_impl_get)) {
-                const impl_cache = deNewWeakMap(ctx, global);
-                let idata: [4]JSValue = [orig_impl_get, impl_cache, doc_proto, global];
-                const impl_get = JS_NewCFunctionData2(ctx, qjs_de_doc_implementation_get, "get implementation", 0, 0, 4, &idata);
+                let idata: [5]JSValue = [orig_impl_get, impl_cache, impl_proto, impl_owner_map, chd_holder];
+                const impl_get = JS_NewCFunctionData2(ctx, qjs_de_doc_implementation_get, "get implementation", 0, 0, 5, &idata);
                 deDefineGetSet(ctx, doc_proto, "implementation", impl_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-                JS_FreeValue(ctx, impl_cache);
             }
             JS_FreeValue(ctx, orig_impl_get);
         }
         JS_FreeValue(ctx, impl_desc);
+
+        JS_FreeValue(ctx, impl_proto);
+        JS_FreeValue(ctx, chd_holder);
+        JS_FreeValue(ctx, impl_owner_map);
+        JS_FreeValue(ctx, impl_cache);
     }
 
     // Mark all built-in / shim functions and prototype accessors as native

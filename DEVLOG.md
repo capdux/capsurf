@@ -1789,3 +1789,6 @@
 
 ### P2598 (2026-12-23)
 - Completed `XMLDocument` WebIDL conformance (`wpt_native_runner.cp`) and brand-checked `[LegacyLenientSetter]` on `fullscreenEnabled`/`fullscreen` (`window_tail_globals_impl.cp`): **`dom/idlharness.any.html` `631/757` (`+124` vs DB, entered `DOMImplementation`!)**, **`dom/idlharness.window.html` `1,738/1,960` (`+219` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2599 (2026-12-23)
+- Installed native WebIDL `DOMImplementation` (`index_doc_ext_impl.cp`) and `Document.prototype.{onfullscreenchange,onfullscreenerror}` (`html_innertext_slot_impl.cp`): **`dom/idlharness.any.html` `636/757` (`+129` vs DB, entered `DocumentType`!)**, **`dom/idlharness.window.html` `1,752/1,960` (`+233` vs DB, crossed `1,750`!)**.

@@ -2937,3 +2937,8 @@
 - `src/eval/wpt_native_runner.cp`: make `XMLDocument` throw `Illegal constructor`, lock `XMLDocument.prototype` non-writable/non-configurable, and define `Symbol.toStringTag = 'XMLDocument'`.
 - `src/js/impl/window_tail_globals_impl.cp`: add brand-checked `[LegacyLenientSetter]` setter/getter wrappers for `Document.prototype.{fullscreenEnabled,fullscreen}` with proper `.name`.
 - Result: **`XMLDocument` + `fullscreenEnabled` 100% GREEN** — **`dom/idlharness.any.html` `628 -> 631/757` (`+3`, `+124` vs DB -> `DOMImplementation`!)**, **`dom/idlharness.window.html` `1,734 -> 1,738/1,960` (`+4`, `+219` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2599 (2026-12-23)
+- `src/js/impl/index_doc_ext_impl.cp`: implement full native WebIDL `DOMImplementation` interface (`Illegal constructor`, frozen prototype, `Symbol.toStringTag`, WeakMap brand checks, `hasFeature`, `createHTMLDocument.length=0`, `createDocument.length=2`, `createDocumentType.length=3`).
+- `src/js/impl/html_innertext_slot_impl.cp`: add `onfullscreenchange` and `onfullscreenerror` EventHandler slots to `Document.prototype`.
+- Result: **`dom/idlharness.any.html` `631 -> 636/757` (`+5`, `+129` vs DB -> `DocumentType`!)**, **`dom/idlharness.window.html` `1,738 -> 1,752/1,960` (`+14`, `+233` vs DB, crossed `1,750`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
