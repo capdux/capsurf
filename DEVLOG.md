@@ -1592,3 +1592,7 @@
 ### P2524 (2026-12-22)
 - **Milestone**: Registering minimal `TrustedHTML` cleared the final `?include=HTML.+` failure (`HTMLIFrameElement.srcdoc`) — **100% of `?include=HTML.+` and `?include=(Document|Window)` are now green** (`5,262/5,822` & `2,374/2,831`, **73 consecutive positive batches, `+2,077` cumulative**).
 - `quirks/blocks-ignore-line-height.html` jumped `1/4 -> 3/4`.
+
+### P2525 (2026-12-22)
+- Cleared `Element.insertAdjacentHTML`, `DOMStringMap`, and `OffscreenCanvas` (`5,267/5,822` & `2,376/2,831`, **74 consecutive positive batches, `+2,084` cumulative**).
+- `quirks/line-height-calculation.html` doubled `5/23 -> 10/23`; both remaining quirks failures point to `almost standards mode` doctype detection.

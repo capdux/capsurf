@@ -5742,6 +5742,7 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
 
     // 2. DOMStringMap constructor & prototype
     const dsm_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, dsm_proto, "DOMStringMap");
     const dsm_ctor = unsafe { JS_NewCFunction2(ctx, qjs_dom_string_map_ctor, "DOMStringMap", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, dsm_ctor, dsm_proto);
     JS_FreeValue(ctx, dsm_proto);

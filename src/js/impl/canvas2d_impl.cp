@@ -9582,6 +9582,63 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     return jsUndefined();
 }
 
+fn ocGetEventHandler(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, prop) };
+    if (jsIsUndefined(v) || jsIsNull(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+fn ocSetEventHandler(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, evt_name: []const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
+    const stored = if (argc >= 1 && (JS_IsFunction(ctx, unsafe { argv[0] }) || unsafe { argv[0] }.tag == JS_TAG_OBJECT))
+        JS_DupValue(ctx, unsafe { argv[0] })
+    else
+        jsNull();
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, prop, JS_DupValue(ctx, stored)) };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
+    defer JS_FreeValue(ctx, set_slot);
+    if (JS_IsFunction(ctx, set_slot)) {
+        const evt_str = jsNewString(ctx, evt_name);
+        let args: [3]JSValue = [this_val, evt_str, stored];
+        const r = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, evt_str);
+        if (jsIsException(r)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+    JS_FreeValue(ctx, stored);
+    return jsUndefined();
+}
+
+@c fn qjs_offscreen_get_oncontextlost(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return ocGetEventHandler(ctx, this_val, "_oncontextlost");
+}
+
+@c fn qjs_offscreen_set_oncontextlost(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ocSetEventHandler(ctx, this_val, "_oncontextlost", "contextlost", argc, argv);
+}
+
+@c fn qjs_offscreen_get_oncontextrestored(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return ocGetEventHandler(ctx, this_val, "_oncontextrestored");
+}
+
+@c fn qjs_offscreen_set_oncontextrestored(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ocSetEventHandler(ctx, this_val, "_oncontextrestored", "contextrestored", argc, argv);
+}
+
 @c fn qjs_offscreen_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (webidlCheckBrand(ctx, this_val, g_offscreen_canvas_class_id) == null) return jsException();
     const type_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -10405,6 +10462,8 @@ fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineMethod(ctx, oc_proto, "transferToImageBitmap", qjs_offscreen_transfer_to_image_bitmap, 0);
     webidlDefineGetterSetter(ctx, oc_proto, "width", qjs_offscreen_get_width, qjs_offscreen_set_width);
     webidlDefineGetterSetter(ctx, oc_proto, "height", qjs_offscreen_get_height, qjs_offscreen_set_height);
+    webidlDefineGetterSetter(ctx, oc_proto, "oncontextlost", qjs_offscreen_get_oncontextlost, qjs_offscreen_set_oncontextlost);
+    webidlDefineGetterSetter(ctx, oc_proto, "oncontextrestored", qjs_offscreen_get_oncontextrestored, qjs_offscreen_set_oncontextrestored);
     webidlDefineToStringTag(ctx, oc_proto, "OffscreenCanvas");
     JS_SetClassProto(ctx, g_offscreen_canvas_class_id, JS_DupValue(ctx, oc_proto));
 

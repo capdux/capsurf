@@ -2578,8 +2578,15 @@ fn ugIsQuirksOrLimitedQuirks(uctx: UgCtx, element: JSValue): bool {
     const cm = ugGetStrProp(uctx, doc, "compatMode");
     if (std.mem.eql(u8, cm, "BackCompat")) return true;
 
-    const dt = ugGetPropStr(uctx.ctx, doc, "doctype");
-    defer JS_FreeValue(uctx.ctx, dt);
+    const reopen_dt = ugGetPropStr(uctx.ctx, doc, "_reopenDoctype");
+    defer JS_FreeValue(uctx.ctx, reopen_dt);
+    let doc_dt = jsNull();
+    defer JS_FreeValue(uctx.ctx, doc_dt);
+    let dt = reopen_dt;
+    if (!ugIsValidObj(dt)) {
+        doc_dt = ugGetPropStr(uctx.ctx, doc, "doctype");
+        dt = doc_dt;
+    }
     if (!ugIsValidObj(dt)) return false;
 
     const pub_id_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugGetStrProp(uctx, dt, "publicId")));
@@ -2631,6 +2638,32 @@ fn ugComputeElLineHeightPx(uctx: UgCtx, raw_map: JSValue, element: JSValue, font
         }
     }
     return lh_px;
+}
+
+fn ugElHasHorizBox(uctx: UgCtx, el: JSValue, font_size: f64, include_margin: bool): bool {
+    const c_map = ugCollectRawComputedMapReadonly(uctx, el, "");
+    defer JS_FreeValue(uctx.ctx, c_map);
+
+    const pl = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "padding-left")), font_size, font_size, null) ?? 0.0;
+    const pr = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "padding-right")), font_size, font_size, null) ?? 0.0;
+    if (pl > 0.0 || pr > 0.0) return true;
+
+    const bls = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "border-left-style")));
+    if (bls.len > 0 && !std.mem.eql(u8, bls, "none") && !std.mem.eql(u8, bls, "hidden")) {
+        const blw = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "border-left-width")), font_size, font_size, null) ?? 0.0;
+        if (blw > 0.0) return true;
+    }
+    const brs = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "border-right-style")));
+    if (brs.len > 0 && !std.mem.eql(u8, brs, "none") && !std.mem.eql(u8, brs, "hidden")) {
+        const brw = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "border-right-width")), font_size, font_size, null) ?? 0.0;
+        if (brw > 0.0) return true;
+    }
+    if (include_margin) {
+        const ml = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "margin-left")), font_size, font_size, null) ?? 0.0;
+        const mr = ugEvalCssLengthExpr(uctx, ugTrim(ugMapGetStr(uctx, c_map, "margin-right")), font_size, font_size, null) ?? 0.0;
+        if (ml != 0.0 || mr != 0.0) return true;
+    }
+    return false;
 }
 
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
@@ -2872,24 +2905,78 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         if (has_elem) {
             const self_lh = ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
             const ignore_strut = ugIsQuirksOrLimitedQuirks(uctx, element);
-            const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
-            defer JS_FreeValue(uctx.ctx, ch_arr);
-            if (ugIsValidObj(ch_arr)) {
-                const elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
-                let i: i32 = 0;
-                while (i < elem_len) : (i += 1) {
-                    const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
-                    defer JS_FreeValue(uctx.ctx, child);
-                    let ch_h = ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
-                    if (!ignore_strut && elem_len == 1) {
-                        const cdisp = ugGetChildDisplayLow(uctx, child);
-                        if (std.mem.eql(u8, cdisp, "inline") && self_lh > ch_h) {
-                            const ctag = ugGetElTagLower(uctx, child);
-                            if (!std.mem.eql(u8, ctag, "img")) ch_h = self_lh;
+            const ws_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "white-space")));
+            const ws_pre = std.mem.eql(u8, ws_low, "pre") || std.mem.eql(u8, ws_low, "pre-wrap") || std.mem.eql(u8, ws_low, "break-spaces");
+
+            let line_h: f64 = 0.0;
+            let line_has_inline = false;
+            let line_has_strut = false;
+            let prev_inline_ws = false;
+
+            ci = 0;
+            while (ci < cn_len) : (ci += 1) {
+                const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+                defer JS_FreeValue(uctx.ctx, cn);
+                const nt = ugGetIntProp(uctx.ctx, cn, "nodeType", 0);
+                if (nt == 3) {
+                    const txt = ugGetStrProp(uctx, cn, "nodeValue");
+                    if (txt.len > 0) {
+                        if (ws_pre) {
+                            line_has_inline = true;
+                            line_has_strut = true;
+                        } else if (line_has_inline) {
+                            prev_inline_ws = true;
                         }
                     }
-                    sum += ch_h;
+                } else if (nt == 1) {
+                    const cdisp = ugGetChildDisplayLow(uctx, cn);
+                    if (std.mem.eql(u8, cdisp, "none")) continue;
+                    if (ugIsInlineDisplayLow(cdisp)) {
+                        if (prev_inline_ws) {
+                            line_has_strut = true;
+                            prev_inline_ws = false;
+                        }
+                        const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                        const ctag = ugGetElTagLower(uctx, cn);
+                        const is_replaced = std.mem.eql(u8, ctag, "img") ||
+                            std.mem.eql(u8, ctag, "iframe") ||
+                            std.mem.eql(u8, ctag, "svg") ||
+                            std.mem.eql(u8, ctag, "canvas") ||
+                            std.mem.eql(u8, ctag, "video") ||
+                            std.mem.eql(u8, ctag, "object") ||
+                            std.mem.eql(u8, ctag, "embed") ||
+                            std.mem.eql(u8, ctag, "input") ||
+                            std.mem.eql(u8, ctag, "select") ||
+                            std.mem.eql(u8, ctag, "textarea") ||
+                            !std.mem.eql(u8, cdisp, "inline");
+                        if (ch_h > 0.0) {
+                            line_has_inline = true;
+                            if (ch_h > line_h) line_h = ch_h;
+                            if (!ignore_strut) line_has_strut = true;
+                        } else if (is_replaced) {
+                            line_has_inline = true;
+                            if (!ignore_strut) line_has_strut = true;
+                        } else {
+                            const has_hb = ugElHasHorizBox(uctx, cn, font_size, !ignore_strut);
+                            if (has_hb) {
+                                line_has_inline = true;
+                                line_has_strut = true;
+                            }
+                        }
+                    } else {
+                        if (line_has_inline) {
+                            sum += if (line_has_strut && self_lh > line_h) self_lh else line_h;
+                            line_h = 0.0;
+                            line_has_inline = false;
+                            line_has_strut = false;
+                            prev_inline_ws = false;
+                        }
+                        sum += ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                    }
                 }
+            }
+            if (line_has_inline) {
+                sum += if (line_has_strut && self_lh > line_h) self_lh else line_h;
             }
         }
     }

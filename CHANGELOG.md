@@ -2641,3 +2641,10 @@
 - `src/js/impl/web_apis_misc_impl.cp`: register minimal WebIDL `TrustedHTML` interface (unblocking `HTMLIFrameElement.srcdoc` and `Element.innerHTML`).
 - `src/js/impl/window_css_used_geom_impl.cp`: add line-run splitting over `childNodes` and quirks/limited-quirks strut handling in `ugComputeElementUsedHeightPx`.
 - Result: **`html/dom/idlharness.https.html` `5,255 -> 5,262/5,822` (`+7`, all `?include=HTML.+` cleared!)**, **`html/dom/idlharness.any.html` `2,372 -> 2,374/2,831` (`+2`)**, **`quirks/blocks-ignore-line-height.html` `1/4 -> 3/4`**; **73 consecutive positive batches (`+2,077` cumulative).**
+
+### P2525 (2026-12-22)
+- `src/js/impl/element_core_impl.cp`: throw `TypeError` when `argc < 2` in `Element.insertAdjacentHTML`.
+- `src/js/impl/html_element_impl.cp`: define `Symbol.toStringTag = "DOMStringMap"` on `DOMStringMap.prototype`.
+- `src/js/impl/canvas2d_impl.cp`: add branded `OffscreenCanvas.prototype.{oncontextlost, oncontextrestored}`.
+- `src/js/impl/window_css_used_geom_impl.cp`: check `doc._reopenDoctype` in `ugIsQuirksOrLimitedQuirks`, add `ugElHasHorizBox`, and group consecutive inline children into line runs in `ugComputeElementUsedHeightPx`.
+- Result: `html/dom/idlharness.https.html` `5,262 -> 5,267/5,822` (`+5`), `html/dom/idlharness.any.html` `2,374 -> 2,376/2,831` (`+2`), **`quirks/line-height-calculation.html` `5/23 -> 10/23`**; **74 consecutive positive batches (`+2,084` cumulative).**

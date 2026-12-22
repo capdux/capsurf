@@ -2085,9 +2085,16 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
 
 @c fn qjs_element_insert_adjacent_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'insertAdjacentHTML' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'insertAdjacentHTML' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const alloc = std.heap.c_allocator;
-    const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const text_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const pos_arg = unsafe { argv[0] };
+    const text_arg = unsafe { argv[1] };
     const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
     const pos = pos_ob.asSlice();
     const is_bb = std.ascii.eqlIgnoreCase(pos, "beforebegin");
