@@ -1579,3 +1579,6 @@
 
 ### P2520 (2026-12-22)
 - Branded `HTMLMarqueeElement` and fixed `CanvasRenderingContext2D` method arities: `+16` subtests (`5,223/5,822` & `2,353/2,831`, **69 consecutive positive batches, `+2,017` cumulative**).
+
+### P2521 (2026-12-22)
+- **Milestone**: **70 consecutive positive `idlharness` batches (`+2,034` cumulative)**; cleared `CanvasRenderingContext2D` and all remaining `?include=HTML.+` failures except `HTMLIFrameElement.srcdoc` (`TrustedHTML`).

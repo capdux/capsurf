@@ -2618,3 +2618,8 @@
 - `src/js/gen/html_reflect_idl.cp`: add `htmlReflectRequireLocalBrand(ctx, this_val, "marquee")` to `bgColor`, `trueSpeed`, `scrollAmount`, and `scrollDelay` getters/setters.
 - `src/js/impl/canvas2d_impl.cp`: fix `setTransform.length` (`6 -> 0`) and `createImageData.length` (`2 -> 1`).
 - Result: `html/dom/idlharness.https.html` `5,215 -> 5,223/5,822` (`+8`), `html/dom/idlharness.any.html` `2,345 -> 2,353/2,831` (`+8`); **69 consecutive positive batches (`+2,017` cumulative).**
+
+### P2521 (2026-12-22)
+- `src/js/gen/html_reflect_idl.cp`: add branded `HTMLMarqueeElement.prototype.{start, stop}`.
+- `src/js/impl/canvas2d_impl.cp`: add `image_smoothing_quality` to `CanvasState` plus branded `CanvasRenderingContext2D.prototype.{imageSmoothingQuality, drawFocusIfNeeded}`.
+- Result: **`html/dom/idlharness.https.html` `5,223 -> 5,235/5,822` (`+12`)**, **`html/dom/idlharness.any.html` `2,353 -> 2,358/2,831` (`+5`)**; **70 consecutive positive batches (`+2,034` cumulative).**

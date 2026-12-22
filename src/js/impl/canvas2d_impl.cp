@@ -3792,6 +3792,7 @@ struct CanvasState {
     lang: []u8;
     filter: []u8;
     image_smoothing_enabled: bool;
+    image_smoothing_quality: []u8;
     matrix: [6]f64;
     has_clip: bool;
     clip_x0: f64;
@@ -3879,6 +3880,7 @@ fn defaultCanvasState(ctx: *JSContext): CanvasState {
         lang: dupeStr("inherit") orelse g_empty_u8[0..0],
         filter: dupeStr("none") orelse g_empty_u8[0..0],
         image_smoothing_enabled: true,
+        image_smoothing_quality: dupeStr("low") orelse g_empty_u8[0..0],
         matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         has_clip: false,
         clip_x0: 0.0,
@@ -3933,6 +3935,7 @@ fn cloneCanvasState(ctx: *JSContext, s: *const CanvasState): CanvasState {
         lang: dupeStr(s.lang) orelse g_empty_u8[0..0],
         filter: dupeStr(s.filter) orelse g_empty_u8[0..0],
         image_smoothing_enabled: s.image_smoothing_enabled,
+        image_smoothing_quality: dupeStr(s.image_smoothing_quality) orelse g_empty_u8[0..0],
         matrix: s.matrix,
         has_clip: s.has_clip,
         clip_x0: s.clip_x0,
@@ -3965,6 +3968,7 @@ fn freeCanvasStateRT(rt: *JSRuntime, s: *CanvasState) {
     freeOwnedSlice(s.text_rendering);
     freeOwnedSlice(s.lang);
     freeOwnedSlice(s.filter);
+    freeOwnedSlice(s.image_smoothing_quality);
     freeOwnedSlice(s.clip_mask);
 }
 
@@ -5124,6 +5128,7 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
     freeOwnedSlice(s.text_rendering);
     freeOwnedSlice(s.lang);
     freeOwnedSlice(s.filter);
+    freeOwnedSlice(s.image_smoothing_quality);
     freeOwnedSlice(s.clip_mask);
 }
 
@@ -9204,6 +9209,33 @@ fn c2dDecodeImageElementRgbaEx(ctx: *JSContext, image: JSValue): C2dImgDecodeRes
     return jsUndefined();
 }
 
+@c fn qjs_ctx2d_get_image_smoothing_quality(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.image_smoothing_quality);
+}
+@c fn qjs_ctx2d_set_image_smoothing_quality(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "low") || std.mem.eql(u8, s, "medium") || std.mem.eql(u8, s, "high")) {
+                freeOwnedSlice(c.state.image_smoothing_quality);
+                c.state.image_smoothing_quality = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_draw_focus_if_needed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'drawFocusIfNeeded' on 'CanvasRenderingContext2D': 1 argument required.");
+    * = argv;
+    return jsUndefined();
+}
+
 // ---------------------------------------------------------------------------
 // Registration Entry Point
 // ---------------------------------------------------------------------------
@@ -9358,6 +9390,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineGetterSetter(ctx, ctx_proto, "lang", qjs_ctx2d_get_lang, qjs_ctx2d_set_lang);
     webidlDefineGetterSetter(ctx, ctx_proto, "filter", qjs_ctx2d_get_filter, qjs_ctx2d_set_filter);
     webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingEnabled", qjs_ctx2d_get_image_smoothing, qjs_ctx2d_set_image_smoothing);
+    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingQuality", qjs_ctx2d_get_image_smoothing_quality, qjs_ctx2d_set_image_smoothing_quality);
 
     webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
     webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
@@ -9385,6 +9418,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, ctx_proto, "fill", qjs_ctx2d_fill, 0);
     webidlDefineMethod(ctx, ctx_proto, "stroke", qjs_ctx2d_stroke, 0);
     webidlDefineMethod(ctx, ctx_proto, "clip", qjs_ctx2d_clip, 0);
+    webidlDefineMethod(ctx, ctx_proto, "drawFocusIfNeeded", qjs_ctx2d_draw_focus_if_needed, 1);
     webidlDefineMethod(ctx, ctx_proto, "isPointInPath", qjs_ctx2d_is_point_in_path, 2);
     webidlDefineMethod(ctx, ctx_proto, "isPointInStroke", qjs_ctx2d_is_point_in_stroke, 2);
     webidlDefineMethod(ctx, ctx_proto, "fillRect", qjs_ctx2d_fill_rect, 4);

@@ -1127,6 +1127,18 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
     return htmlReflectSetUInt(ctx, this_val, "scrolldelay", unsafe { argv[0] }, 85);
 }
 
+@c fn qjs_htmlmarqueeelement_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
+@c fn qjs_htmlmarqueeelement_stop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
 @c fn qjs_htmlmarqueeelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
     * = argc;
@@ -1162,6 +1174,8 @@ pub fn register_htmlmarqueeelement_idl(ctx: *JSContext, rt: *JSRuntime, global_o
     webidlDefineGetterSetter(ctx, proto, "loop", qjs_htmlmarqueeelement_get_loop, qjs_htmlmarqueeelement_set_loop);
     webidlDefineGetterSetter(ctx, proto, "scrollAmount", qjs_htmlmarqueeelement_get_scrollAmount, qjs_htmlmarqueeelement_set_scrollAmount);
     webidlDefineGetterSetter(ctx, proto, "scrollDelay", qjs_htmlmarqueeelement_get_scrollDelay, qjs_htmlmarqueeelement_set_scrollDelay);
+    webidlDefineMethod(ctx, proto, "start", qjs_htmlmarqueeelement_start, 0);
+    webidlDefineMethod(ctx, proto, "stop", qjs_htmlmarqueeelement_stop, 0);
     webidlDefineToStringTag(ctx, proto, "HTMLMarqueeElement");
     JS_SetClassProto(ctx, g_htmlmarqueeelement_class_id, JS_DupValue(ctx, proto));
     const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlmarqueeelement_ctor, "HTMLMarqueeElement", 0, 2, 0) };
