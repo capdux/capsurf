@@ -1750,3 +1750,7 @@
 ### P2585 (2026-12-23)
 - Added standard `<div id="log"></div>` to synthetic `.window.html` pages (`wpt_native_runner.cp`) and normalized `NodeList`/`HTMLCollection` ctors, `.length`, and `item()` across 8 `src/js/impl/*` files.
 - **`dom/idlharness.window.html` `1,627 -> 1,688/1,960` (`+61`, `+169` vs DB)**, **`dom/idlharness.any.html` `585 -> 588/757` (`+3`, `+81` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2587 (2026-12-23)
+- Marked `NodeList.prototype.{keys,values,entries,forEach}` enumerable, made `HTMLCollection` throw `Illegal constructor`, and added `argc < 1` checks on 4 `Attr` methods.
+- **`NodeList`, `HTMLCollection`, and all of `?include=Node` now 100% green**: `dom/idlharness.any.html` `590/757` (`+83` vs DB), `dom/idlharness.window.html` `1,694/1,960` (`+175` vs DB), zero regression on `html/dom/idlharness.*`.

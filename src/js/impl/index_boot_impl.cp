@@ -4552,25 +4552,25 @@ fn ibInstallDocumentEnhancements(ctx: *JSContext, global: JSValue, up_set: JSVal
         if (ibIsObj(nl_proto) && ibIsObj(arr_proto)) {
             const keys_fn = JS_GetPropertyStr(ctx, arr_proto, "keys");
             if (JS_IsFunction(ctx, keys_fn)) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "keys", keys_fn, IB_PROP_C_W); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "keys", keys_fn, JS_PROP_C_W_E); }
             } else {
                 JS_FreeValue(ctx, keys_fn);
             }
             const vals_fn = JS_GetPropertyStr(ctx, arr_proto, "values");
             if (JS_IsFunction(ctx, vals_fn)) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "values", vals_fn, IB_PROP_C_W); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "values", vals_fn, JS_PROP_C_W_E); }
             } else {
                 JS_FreeValue(ctx, vals_fn);
             }
             const ents_fn = JS_GetPropertyStr(ctx, arr_proto, "entries");
             if (JS_IsFunction(ctx, ents_fn)) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "entries", ents_fn, IB_PROP_C_W); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "entries", ents_fn, JS_PROP_C_W_E); }
             } else {
                 JS_FreeValue(ctx, ents_fn);
             }
             const fe_fn = JS_GetPropertyStr(ctx, arr_proto, "forEach");
             if (JS_IsFunction(ctx, fe_fn)) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "forEach", fe_fn, IB_PROP_C_W); }
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nl_proto, "forEach", fe_fn, JS_PROP_C_W_E); }
             } else {
                 JS_FreeValue(ctx, fe_fn);
             }

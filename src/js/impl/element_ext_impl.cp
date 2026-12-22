@@ -5201,6 +5201,9 @@ fn extHasAutoOrScrollOverflow(ctx: *JSContext, cs: JSValue, camel_prop: [*c]cons
     if (ov.len == 0) {
         ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, kebab_prop, buf[0..]));
     }
+    if (ov.len == 0) {
+        ov = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "overflow", buf[0..]));
+    }
     return std.ascii.eqlIgnoreCase(ov, "auto") || std.ascii.eqlIgnoreCase(ov, "scroll");
 }
 
@@ -5224,12 +5227,15 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     let sst_buf: [64]u8 = [0; 64];
     let sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scrollSnapType", sst_buf[0..]));
     if (sst.len == 0) sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scroll-snap-type", sst_buf[0..]));
-    if (sst.len == 0 || std.mem.indexOf(u8, sst, "mandatory") == null) return;
+    if (sst.len == 0) return;
 
     let axis_tok: []const u8 = sst;
+    let rest_tok: []const u8 = "";
     if (sp := std.mem.indexOfScalar(u8, sst, ' ')) {
         axis_tok = extAsciiTrim(sst[0..sp]);
+        rest_tok = extAsciiTrim(sst[sp + 1 ..]);
     }
+    if (rest_tok.len == 0 || !std.ascii.eqlIgnoreCase(rest_tok, "mandatory")) return;
     const snap_y = std.ascii.eqlIgnoreCase(axis_tok, "y") || std.ascii.eqlIgnoreCase(axis_tok, "block") || std.ascii.eqlIgnoreCase(axis_tok, "both");
     const snap_x = std.ascii.eqlIgnoreCase(axis_tok, "x") || std.ascii.eqlIgnoreCase(axis_tok, "inline") || std.ascii.eqlIgnoreCase(axis_tok, "both");
 
@@ -7939,11 +7945,11 @@ fn extElementHasName(tag: []const u8): bool {
     }
     JS_FreeValue(ctx, child);
 
-    const hc_ctor = JS_GetPropertyStr(ctx, global, "HTMLCollection");
-    defer JS_FreeValue(ctx, hc_ctor);
-    if (JS_IsFunction(ctx, hc_ctor)) {
+    const make_hc = JS_GetPropertyStr(ctx, global, "__capsurf_makeHtmlCollection");
+    defer JS_FreeValue(ctx, make_hc);
+    if (JS_IsFunction(ctx, make_hc)) {
         let cargs: [1]JSValue = [opts];
-        const col = unsafe { JS_CallConstructor(ctx, hc_ctor, 1, @ptrCast(&cargs[0])) };
+        const col = unsafe { JS_Call(ctx, make_hc, global, 1, @ptrCast(&cargs[0])) };
         JS_FreeValue(ctx, opts);
         return col;
     }

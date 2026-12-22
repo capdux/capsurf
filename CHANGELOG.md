@@ -2883,3 +2883,9 @@
 - `src/eval/wpt_native_runner.cp`: include `<div id="log"></div>` in `wptBuildSyntheticHtmlFromJs` for non-worker-only synthetic pages (matching `wptserve`).
 - `src/js/impl/collections_node_impl.cp` + 7 call sites (`selector`, `html_shim_parser`, `index_doc_ext`, `node_core`, `fragment_shadow`, `html_forms_aux`, `html_forms_core`): make `NodeList` ctor throw `Illegal constructor`, fix `NodeList.length`/`HTMLCollection.length` (`1->0`), add `argc < 1` check to `item()`, and migrate internal callers to `__capsurf_makeLiveNodeList` / `__capsurf_makeHtmlCollection`.
 - Result: **`dom/idlharness.window.html` `1,627 -> 1,688/1,960` (`+61`, `+169` vs DB)**, **`dom/idlharness.any.html` `585 -> 588/757` (`+3`, `+81` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2587 (2026-12-23)
+- `src/js/impl/index_boot_impl.cp`: mark `NodeList.prototype.{keys,values,entries,forEach}` `JS_PROP_ENUMERABLE`.
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/collections_node_impl.cp`: migrate last `new HTMLCollection` call to `__capsurf_makeHtmlCollection` and make `qjs_hc_ctor` throw `Illegal constructor`.
+- `src/js/impl/attr_map_impl.cp`: add `argc < 1` `TypeError` checks to `Attr`'s `lookupNamespaceURI`/`lookupPrefix`/`isDefaultNamespace`/`isSameNode`.
+- Result: **`NodeList` + `HTMLCollection` + ALL of `?include=Node` 100% GREEN** — **`dom/idlharness.any.html` `588 -> 590/757` (`+83` vs DB)**, **`dom/idlharness.window.html` `1,688 -> 1,694/1,960` (`+175` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

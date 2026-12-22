@@ -1109,9 +1109,8 @@ let HC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 };
 
 @c fn qjs_hc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
-    const src = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return createCollectionInstance(ctx, g_html_collection_class_id, src, jsUndefined(), null);
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_fcc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -498,6 +498,7 @@ fn createAttrObject(
 @c fn qjs_attr_lookup_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'lookupNamespaceURI' on 'Node': 1 argument required, but only 0 present.");
     const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
     if (jsIsException(oe)) return oe;
     defer JS_FreeValue(ctx, oe);
@@ -505,7 +506,7 @@ fn createAttrObject(
     const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "lookupNamespaceURI") };
     defer JS_FreeValue(ctx, fn_v);
     if (!JS_IsFunction(ctx, fn_v)) return jsNull();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const arg0 = unsafe { argv[0] };
     let args: [1]JSValue = [arg0];
     return unsafe { JS_Call(ctx, fn_v, oe, 1, @ptrCast(&args[0])) };
 }
@@ -513,6 +514,7 @@ fn createAttrObject(
 @c fn qjs_attr_lookup_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'lookupPrefix' on 'Node': 1 argument required, but only 0 present.");
     const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
     if (jsIsException(oe)) return oe;
     defer JS_FreeValue(ctx, oe);
@@ -520,7 +522,7 @@ fn createAttrObject(
     const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "lookupPrefix") };
     defer JS_FreeValue(ctx, fn_v);
     if (!JS_IsFunction(ctx, fn_v)) return jsNull();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const arg0 = unsafe { argv[0] };
     let args: [1]JSValue = [arg0];
     return unsafe { JS_Call(ctx, fn_v, oe, 1, @ptrCast(&args[0])) };
 }
@@ -528,10 +530,11 @@ fn createAttrObject(
 @c fn qjs_attr_is_default_namespace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'isDefaultNamespace' on 'Node': 1 argument required, but only 0 present.");
     const oe = qjs_attr_get_owner_element(ctx, this_val, 0, argv);
     if (jsIsException(oe)) return oe;
     defer JS_FreeValue(ctx, oe);
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const arg0 = unsafe { argv[0] };
     if (!jsIsNull(oe) && !jsIsUndefined(oe)) {
         const fn_v = unsafe { JS_GetPropertyStr(ctx, oe, "isDefaultNamespace") };
         defer JS_FreeValue(ctx, fn_v);
@@ -627,7 +630,7 @@ fn createAttrObject(
 @c fn qjs_attr_is_same_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_attr_class_id);
     if (ptr == null) return jsException();
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'isSameNode' on 'Node': 1 argument required, but only 0 present.");
     return jsBool(jsValSame(this_val, unsafe { argv[0] }));
 }
 
