@@ -2775,9 +2775,23 @@ fn hiWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
 
 @c fn qjs_input_get_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!checkIsInputInstance(ctx, this_val)) {
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_popoverTargetElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        const r1 = callMethod0(ctx, this_val, "getRootNode");
+        const r2 = callMethod0(ctx, stored, "getRootNode");
+        const same = isSameJsObject(ctx, r1, r2);
+        JS_FreeValue(ctx, r1);
+        JS_FreeValue(ctx, r2);
+        if (same) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) hiClearExc(ctx) else JS_FreeValue(ctx, stored);
+
     const explicit = hiWeakMapGet(ctx, "__capsurf_popoverTargetExplicitMap", this_val);
     if (!jsIsUndefined(explicit) && !jsIsNull(explicit)) {
         const r1 = callMethod0(ctx, this_val, "getRootNode");
@@ -2815,11 +2829,12 @@ fn hiWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
 }
 
 @c fn qjs_input_set_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!checkIsInputInstance(ctx, this_val)) {
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const v = argAt(argc, argv, 0);
     if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetElement", jsNull());
         hiWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, jsNull());
         hiWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
         removeAttr(ctx, this_val, "popovertarget");
@@ -2833,10 +2848,51 @@ fn hiWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
     if (JS_IsFunction(ctx, el_ctor) && JS_IsInstanceOf(ctx, v, el_ctor) <= 0) {
         return webidlThrowTypeError(ctx, "Failed to set the 'popoverTargetElement' property on 'HTMLInputElement': parameter 1 is not of type 'Element'.");
     }
+    * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetElement", JS_DupValue(ctx, v));
     hiWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, v);
     hiWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
     setAttrStr(ctx, this_val, "popovertarget", "");
     hiWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(false));
+    return jsUndefined();
+}
+
+@c fn qjs_input_get_popover_target_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const av = getAttrVal(ctx, this_val, "popovertargetaction");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "toggle");
+    let len: usize = 0;
+    const ptr_opt = JS_ToCStringLen2(ctx, &len, av, 0);
+    if (p := ptr_opt) {
+        defer JS_FreeCString(ctx, p);
+        if (len == 0 || len > 16) return jsNewString(ctx, "toggle");
+        let lower: [16]u8 = [0; 16];
+        let i: usize = 0;
+        while (i < len) : (i += 1) {
+            const ch = unsafe { p[i] };
+            lower[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+        }
+        const s = lower[0..len];
+        if (std.mem.eql(u8, s, "show")) return jsNewString(ctx, "show");
+        if (std.mem.eql(u8, s, "hide")) return jsNewString(ctx, "hide");
+        return jsNewString(ctx, "toggle");
+    }
+    hiClearExc(ctx);
+    return jsNewString(ctx, "toggle");
+}
+
+@c fn qjs_input_set_popover_target_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputLabelsBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc >= 1) {
+        setAttrJsVal(ctx, this_val, "popovertargetaction", unsafe { argv[0] });
+    } else {
+        setAttrStr(ctx, this_val, "popovertargetaction", "");
+    }
     return jsUndefined();
 }
 
@@ -3819,7 +3875,16 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, proto, "checkValidity", qjs_input_check_validity, 0);
     webidlDefineMethod(ctx, proto, "reportValidity", qjs_input_report_validity, 0);
     webidlDefineMethod(ctx, proto, "showPicker", qjs_input_show_picker, 0);
-    webidlDefineGetterSetter(ctx, proto, "popoverTargetElement", qjs_input_get_popover_target, qjs_input_set_popover_target);
+    const pte_atom = JS_NewAtom(ctx, "popoverTargetElement");
+    const pte_get = unsafe { JS_NewCFunction2(ctx, qjs_input_get_popover_target, "get popoverTargetElement", 0, JS_CFUNC_generic, 0) };
+    const pte_set = unsafe { JS_NewCFunction2(ctx, qjs_input_set_popover_target, "set popoverTargetElement", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, pte_atom, pte_get, pte_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, pte_atom);
+    const pta_atom = JS_NewAtom(ctx, "popoverTargetAction");
+    const pta_get = unsafe { JS_NewCFunction2(ctx, qjs_input_get_popover_target_action, "get popoverTargetAction", 0, JS_CFUNC_generic, 0) };
+    const pta_set = unsafe { JS_NewCFunction2(ctx, qjs_input_set_popover_target_action, "set popoverTargetAction", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, pta_atom, pta_get, pta_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, pta_atom);
 }
 
 @c fn qjs_input_show_picker(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

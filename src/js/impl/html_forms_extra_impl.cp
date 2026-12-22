@@ -35,6 +35,7 @@ import {
     JS_NewAtom,
     JS_FreeAtom,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
@@ -3265,9 +3266,107 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
     if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
 }
 
+fn feDefineGetterSetter(
+    ctx: *JSContext,
+    obj: JSValue,
+    name: []const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    setter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue)?,
+) {
+    let name_buf: [128]u8 = [0; 128];
+    const nlen = @min(name.len, name_buf.len - 1);
+    @memcpy(name_buf[0..nlen], name[0..nlen]);
+    name_buf[nlen] = 0;
+
+    const atom = unsafe { JS_NewAtom(ctx, @ptrCast(&name_buf)) };
+    defer JS_FreeAtom(ctx, atom);
+
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, @ptrCast(&name_buf), 0, JS_CFUNC_generic, 0) };
+    let s_fn = jsUndefined();
+    if (s := setter) {
+        s_fn = unsafe { JS_NewCFunction2(ctx, s, @ptrCast(&name_buf), 1, JS_CFUNC_generic, 0) };
+    }
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+}
+
+@c fn qjs_btn_get_command_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_commandForElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        if (feIsObj(stored)) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) feClearExc(ctx) else JS_FreeValue(ctx, stored);
+
+    const id_v = feGetAttr(ctx, this_val, "commandfor");
+    defer JS_FreeValue(ctx, id_v);
+    if (jsIsNull(id_v) || jsIsUndefined(id_v) || !jsToBool(ctx, id_v)) return jsNull();
+
+    let root = feCallMethod0(ctx, this_val, "getRootNode");
+    if (jsIsUndefined(root) || jsIsNull(root)) {
+        JS_FreeValue(ctx, root);
+        root = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    }
+    defer JS_FreeValue(ctx, root);
+    if (feIsObj(root)) {
+        const r = feCallMethod1(ctx, root, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    defer JS_FreeValue(ctx, od);
+    if (feIsObj(od)) {
+        const r = feCallMethod1(ctx, od, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    return jsNull();
+}
+
+@c fn qjs_btn_set_command_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_commandForElement", jsNull());
+        feRemoveAttr(ctx, this_val, "commandfor");
+        return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    JS_FreeValue(ctx, g);
+    const is_el_fn = JS_IsFunction(ctx, el_ctor);
+    const is_inst = if (is_el_fn) (JS_IsInstanceOf(ctx, v, el_ctor) > 0) else true;
+    JS_FreeValue(ctx, el_ctor);
+    if (is_el_fn && !is_inst) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'commandForElement' property on 'HTMLButtonElement': parameter 1 is not of type 'Element'.");
+    }
+    * = JS_SetPropertyStr(ctx, this_val, "_commandForElement", JS_DupValue(ctx, v));
+    const empty = jsNewString(ctx, "");
+    feSetAttr(ctx, this_val, "commandfor", empty);
+    JS_FreeValue(ctx, empty);
+    return jsUndefined();
+}
+
 @c fn qjs_btn_get_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (!feCheckIsButtonInstance(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_popoverTargetElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        const r1 = feCallMethod0(ctx, this_val, "getRootNode");
+        const r2 = feCallMethod0(ctx, stored, "getRootNode");
+        const same = feIsObj(r1) && feIsObj(r2) && feSameObj(r1, r2);
+        JS_FreeValue(ctx, r1);
+        JS_FreeValue(ctx, r2);
+        if (same) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) feClearExc(ctx) else JS_FreeValue(ctx, stored);
+
     const explicit = feWeakMapGet(ctx, "__capsurf_popoverTargetExplicitMap", this_val);
     if (!jsIsUndefined(explicit) && !jsIsNull(explicit)) {
         const r1 = feCallMethod0(ctx, this_val, "getRootNode");
@@ -3307,9 +3406,10 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
 }
 
 @c fn qjs_btn_set_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!feCheckIsButtonInstance(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetElement", jsNull());
         feWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, jsNull());
         feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
         feRemoveAttr(ctx, this_val, "popovertarget");
@@ -3325,12 +3425,51 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
     if (is_el_fn && !is_inst) {
         return webidlThrowTypeError(ctx, "Failed to set the 'popoverTargetElement' property on 'HTMLButtonElement': parameter 1 is not of type 'Element'.");
     }
+    * = JS_SetPropertyStr(ctx, this_val, "_popoverTargetElement", JS_DupValue(ctx, v));
     feWeakMapSet(ctx, "__capsurf_popoverTargetExplicitMap", this_val, v);
     feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(true));
     const empty = jsNewString(ctx, "");
     feSetAttr(ctx, this_val, "popovertarget", empty);
     JS_FreeValue(ctx, empty);
     feWeakMapSet(ctx, "__capsurf_settingPopoverTargetMap", this_val, jsBool(false));
+    return jsUndefined();
+}
+
+@c fn qjs_btn_get_popover_target_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const av = feGetAttr(ctx, this_val, "popovertargetaction");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "toggle");
+    let len: usize = 0;
+    const ptr_opt = JS_ToCStringLen2(ctx, &len, av, 0);
+    if (p := ptr_opt) {
+        defer JS_FreeCString(ctx, p);
+        if (len == 0 || len > 16) return jsNewString(ctx, "toggle");
+        let lower: [16]u8 = [0; 16];
+        let i: usize = 0;
+        while (i < len) : (i += 1) {
+            const ch = unsafe { p[i] };
+            lower[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+        }
+        const s = lower[0..len];
+        if (std.mem.eql(u8, s, "show")) return jsNewString(ctx, "show");
+        if (std.mem.eql(u8, s, "hide")) return jsNewString(ctx, "hide");
+        return jsNewString(ctx, "toggle");
+    }
+    feClearExc(ctx);
+    return jsNewString(ctx, "toggle");
+}
+
+@c fn qjs_btn_set_popover_target_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc >= 1) {
+        feSetAttr(ctx, this_val, "popovertargetaction", unsafe { argv[0] });
+    } else {
+        const empty = jsNewString(ctx, "");
+        feSetAttr(ctx, this_val, "popovertargetaction", empty);
+        JS_FreeValue(ctx, empty);
+    }
     return jsUndefined();
 }
 
@@ -3373,7 +3512,8 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
 
     webidlDefineGetterSetter(ctx, proto, "type", qjs_btn_get_type, qjs_btn_set_type);
     webidlDefineGetterSetter(ctx, proto, "name", qjs_btn_get_name, qjs_btn_set_name);
-    webidlDefineGetterSetter(ctx, proto, "command", qjs_btn_get_command, qjs_btn_set_command);
+    feDefineGetterSetter(ctx, proto, "command", qjs_btn_get_command, qjs_btn_set_command);
+    feDefineGetterSetter(ctx, proto, "commandForElement", qjs_btn_get_command_for_element, qjs_btn_set_command_for_element);
     webidlDefineGetterSetter(ctx, proto, "value", qjs_btn_get_value, qjs_btn_set_value);
     webidlDefineGetterSetter(ctx, proto, "disabled", qjs_btn_get_disabled, qjs_btn_set_disabled);
     webidlDefineGetterSetter(ctx, proto, "form", qjs_btn_get_form, null);
@@ -3388,7 +3528,8 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
     webidlDefineMethod(ctx, proto, "checkValidity", qjs_btn_check_validity, 0);
     webidlDefineMethod(ctx, proto, "reportValidity", qjs_btn_report_validity, 0);
     webidlDefineMethod(ctx, proto, "setCustomValidity", qjs_btn_set_custom_validity, 1);
-    webidlDefineGetterSetter(ctx, proto, "popoverTargetElement", qjs_btn_get_popover_target, qjs_btn_set_popover_target);
+    feDefineGetterSetter(ctx, proto, "popoverTargetElement", qjs_btn_get_popover_target, qjs_btn_set_popover_target);
+    feDefineGetterSetter(ctx, proto, "popoverTargetAction", qjs_btn_get_popover_target_action, qjs_btn_set_popover_target_action);
 
     if (feIsObj(el_proto)) {
         const existing_form = unsafe { JS_GetPropertyStr(ctx, el_proto, "form") };

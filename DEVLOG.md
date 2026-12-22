@@ -1532,3 +1532,7 @@
 
 ### P2506 (2026-12-22)
 - Crossed **`+1,800` cumulative** (**`+1,807` across 55 consecutive positive batches**: `idlharness.https.html` **`5,087/5,822`**, `idlharness.any.html` `2,279/2,831`) after fixing `HTMLInputElement.select.name` and adding `showPicker`.
+
+### P2507 (2026-12-22)
+- Crossed **`5,100`** on `idlharness.https.html` (`5,115/5,822`) and cleared `HTMLInputElement` on `idlharness.any.html` (`2,282/2,831`, **`+1,838` cumulative** across 56 consecutive positive batches).
+- Caught exponential re-entrancy cycle in `observer_impl.cp`: `isIoNodeBoxless -> callGetComputedStyle -> qjs_obs_get_bounding_client_rect -> isIoNodeBoxless`.

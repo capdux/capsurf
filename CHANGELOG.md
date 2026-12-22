@@ -2546,3 +2546,9 @@
 - `src/js/impl/html_input_impl.cp`: add branded `HTMLInputElement.prototype.showPicker`.
 - `src/js/impl/observer_impl.cp`: add `depth < 128` to `isIoNodeBoxless` and `sameJsObject(next, cur)` cycle guards to 6 parent-walk loops.
 - Result: **`html/dom/idlharness.https.html` `5,062 -> 5,087/5,822` (`+25`)**, `html/dom/idlharness.any.html` `2,277 -> 2,279/2,831` (`+2`); **crossed `+1,800` cumulative (`+1,807` across 55 consecutive positive batches, P2438–P2506).**
+
+### P2507 (2026-12-22)
+- `src/js/impl/html_input_impl.cp`: add branded `popoverTargetElement` and `popoverTargetAction` on `HTMLInputElement.prototype`.
+- `src/js/impl/html_forms_extra_impl.cp`: add branded `command`, `commandForElement`, `popoverTargetElement`, and `popoverTargetAction` on `HTMLButtonElement.prototype`.
+- `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` logs inside `isIoNodeBoxless`.
+- Result: **`html/dom/idlharness.https.html` `5,087 -> 5,115/5,822` (`+28`, crossed `5,100`!)**, `html/dom/idlharness.any.html` `2,279 -> 2,282/2,831` (`+3`, `HTMLInputElement` 100% green); **`+31` in 1 batch, `+1,838` cumulative** across 56 consecutive positive batches (P2438–P2507). `[WPT_IO]` caught `isIoNodeBoxless -> callGetComputedStyle -> qjs_obs_get_bounding_client_rect -> isIoNodeBoxless` re-entrancy cycle.

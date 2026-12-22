@@ -987,6 +987,7 @@ fn callGetBoundingClientRect(ctx: *JSContext, el: JSValue): IoRect {
 }
 
 fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
+    const dbg = std.c.getenv("WPT_DEBUG_IO") != null;
     let cur = JS_DupValue(ctx, el);
     let depth: usize = 0;
     while (isJsObject(cur) && depth < 128) : (depth += 1) {
@@ -998,14 +999,26 @@ fn isIoNodeBoxless(ctx: *JSContext, el: JSValue): bool {
             nt = toFiniteFloat(ctx, nt_v, 0.0);
             JS_FreeValue(ctx, nt_v);
         }
+        if (dbg) {
+            std.debug.print("[WPT_IO] boxless depth={d} nt={d:.0}\n", .{ depth, nt });
+        }
         if (nt != 1.0) {
             JS_FreeValue(ctx, cur);
             return false;
         }
+        if (dbg) {
+            std.debug.print("[WPT_IO] boxless depth={d} before gcs\n", .{depth});
+        }
         const cs = callGetComputedStyle(ctx, cur);
+        if (dbg) {
+            std.debug.print("[WPT_IO] boxless depth={d} after gcs is_obj={any}\n", .{ depth, isJsObject(cs) });
+        }
         if (isJsObject(cs)) {
             let dbuf: [24]u8 = undefined;
             const disp = getCssPropTrimmedLower(ctx, cs, "display", dbuf[0..]);
+            if (dbg) {
+                std.debug.print("[WPT_IO] boxless depth={d} disp='{s}'\n", .{ depth, disp });
+            }
             if (std.mem.eql(u8, disp, "none")) {
                 JS_FreeValue(ctx, cs);
                 JS_FreeValue(ctx, cur);
@@ -4166,6 +4179,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
         }
 
         const is_boxless = isIoNodeBoxless(ctx, target);
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] post-boxless ti={d} boxless={any}\n", .{ ti, is_boxless });
+        }
         if (!is_conn || doc_mismatch || is_boxless) {
             if (std.c.getenv("WPT_DEBUG_IO") != null) {
                 std.debug.print("[WPT_IO] skip ti={d} is_conn={any} doc_mismatch={any} boxless={any}\n", .{ ti, is_conn, doc_mismatch, is_boxless });
@@ -4207,7 +4223,13 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
 
         const orig_gbr = ioGetOrigGbrFn(ctx);
         defer JS_FreeValue(ctx, orig_gbr);
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] pre-target-gbr ti={d}\n", .{ti});
+        }
         let target_rect = callGetBoundingClientRect(ctx, target);
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] post-target-gbr ti={d} rect=[{d:.1},{d:.1},{d:.1},{d:.1}]\n", .{ ti, target_rect.left, target_rect.top, target_rect.width, target_rect.height });
+        }
         {
             let ttbuf: [32]u8 = undefined;
             const ttlen = ioGetLowerTagLen(ctx, target, ttbuf[0..]);
@@ -4224,6 +4246,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             in_root_tree = isInContainingBlockChain(ctx, target, data.root);
         }
 
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            std.debug.print("[WPT_IO] pre-target-clip ti={d} in_root_tree={any}\n", .{ ti, in_root_tree });
+        }
         let clipped: IoRect? = if (in_root_tree) target_rect else null;
         if (clipped != null) {
             const target_cs = callGetComputedStyle(ctx, target);
