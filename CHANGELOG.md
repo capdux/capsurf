@@ -2214,3 +2214,6 @@
 ## P2430-P2431 (2026-12-22)
 - `src/js/impl/window_css_rawmap_impl.cp`: lazily substitute relative color channels (`r`/`g`/`b`/`alpha`) inside `rwEvalRandomFn` for `rgb(from <origin> ...)` / `rgba(from <origin> ...)`.
 - `src/js/impl/window_tail_globals_impl.cp`: compute per-action `wheel_related_target` via `wtgTdHitTestDeep` while preserving `wheel_tx_target` latching (advances `shadow-dom/wheel-event-related-target.html` from timeout to shadow-retargeted `<div id="host">`).
+
+## P2435 (2026-12-22)
+- `src/render/painter.cp`: include formatted bullet marker strings (`•`/`◦`/`▪`/`▾`/`▸`) in `is_bullet_m` and shift outside bullet x-offset from `r.x - 24.0` to `r.x - 22.0` (`css/css-lists/outside-marker-covered-by-relpos-block-link.html` `3px -> 0px PASS`, `/css/css-lists/` `172/182`).

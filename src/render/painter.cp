@@ -10187,7 +10187,7 @@ fn paintNodeCore(
                 const marker_cols = countUtf8Cols(marker_str);
                 const is_explicit_str = style.has_list_style_string || style.has_marker_content;
                 const is_rtl_m = (style.direction == Direction.Rtl);
-                const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square || style.list_style_type == ListStyleType.DisclosureOpen || style.list_style_type == ListStyleType.DisclosureClosed) && !is_explicit_str;
+                const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square || style.list_style_type == ListStyleType.DisclosureOpen || style.list_style_type == ListStyleType.DisclosureClosed || std.mem.eql(u8, marker_str, "\xE2\x80\xA2") || std.mem.eql(u8, marker_str, "\xE2\x97\xA6") || std.mem.eql(u8, marker_str, "\xE2\x96\xAA") || std.mem.eql(u8, marker_str, "\xE2\x96\xBE") || std.mem.eql(u8, marker_str, "\xE2\x96\xB8")) && !is_explicit_str;
                 const marker_color = if (style.has_marker_color) style.marker_color else (if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color);
                 const marker_w_px = @as(f32, @floatFromInt(marker_cols)) * scaled_h_m;
                 let marker_y = r.y;
@@ -10249,7 +10249,7 @@ fn paintNodeCore(
                 else if (!is_bullet_m)
                     (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
                 else
-                    @max(2.0, r.x - 24.0);
+                    @max(2.0, r.x - 22.0);
                 if (marker_color.a > 0) {
                     if (textHasBidiSignal(marker_str) || (is_rtl_m && is_explicit_str)) {
                         let mitems: [128]BidiCharItem = [BidiCharItem{}; 128];
