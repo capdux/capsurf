@@ -573,6 +573,16 @@ const B3_STR_ATTRS: [11][]const u8 = [
     "preload",
 ];
 
+const B3_BRAND_NONE: i32 = 0;
+const B3_BRAND_EMBED: i32 = 1;
+const B3_BRAND_TEMPLATE: i32 = 2;
+
+fn b3CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
+    if (brand == B3_BRAND_EMBED) return b3RequireLocalBrand(ctx, this_val, "embed");
+    if (brand == B3_BRAND_TEMPLATE) return b3RequireLocalBrand(ctx, this_val, "template");
+    return true;
+}
+
 @c fn qjs_b3_reflect_str_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -584,8 +594,13 @@ const B3_STR_ATTRS: [11][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    if (magic < 0 || magic >= 11) return jsNewString(ctx, "");
-    const attr = B3_STR_ATTRS[@as(usize, @intCast(magic))];
+    const brand = magic >> 8;
+    const attr_idx = magic & 0xFF;
+    if (brand != B3_BRAND_NONE && !b3CheckBrand(ctx, this_val, brand)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (attr_idx < 0 || attr_idx >= 11) return jsNewString(ctx, "");
+    const attr = B3_STR_ATTRS[@as(usize, @intCast(attr_idx))];
     return htmlReflectGetStr(ctx, this_val, attr);
 }
 
@@ -598,19 +613,29 @@ const B3_STR_ATTRS: [11][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (magic < 0 || magic >= 11) return jsUndefined();
-    const attr = B3_STR_ATTRS[@as(usize, @intCast(magic))];
+    const brand = magic >> 8;
+    const attr_idx = magic & 0xFF;
+    if (brand != B3_BRAND_NONE && !b3CheckBrand(ctx, this_val, brand)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (attr_idx < 0 || attr_idx >= 11) return jsUndefined();
+    const attr = B3_STR_ATTRS[@as(usize, @intCast(attr_idx))];
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, attr, v);
 }
 
-fn defineB3ReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+fn defineB3ReflectStrBranded(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32, brand: i32) {
     const atom = unsafe { JS_NewAtom(ctx, prop_name) };
     defer JS_FreeAtom(ctx, atom);
+    const packed_magic = (brand << 8) | (magic & 0xFF);
     let dummy: [1]JSValue = [jsUndefined()];
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_get, prop_name, 0, magic, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_set, prop_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_get, prop_name, 0, packed_magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_set, prop_name, 1, packed_magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineB3ReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+    defineB3ReflectStrBranded(ctx, proto, prop_name, magic, B3_BRAND_NONE);
 }
 
 const B3_BOOL_ATTRS: [9][]const u8 = [
@@ -669,6 +694,45 @@ fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
     return std.ascii.eqlIgnoreCase(s, "VIDEO") || std.ascii.eqlIgnoreCase(s, "AUDIO");
 }
 
+fn b3RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
+}
+
 @c fn qjs_b3_reflect_bool_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -680,11 +744,16 @@ fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
     * = argc;
     * = argv;
     * = func_data;
-    if (magic >= 1 && magic <= 4) {
+    const brand = magic >> 8;
+    const attr_idx = magic & 0xFF;
+    if (brand != B3_BRAND_NONE && !b3CheckBrand(ctx, this_val, brand)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (attr_idx >= 1 && attr_idx <= 4) {
         if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    if (magic < 0 || magic >= 9) return jsBool(false);
-    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
+    if (attr_idx < 0 || attr_idx >= 9) return jsBool(false);
+    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(attr_idx))];
     return htmlReflectGetBool(ctx, this_val, attr);
 }
 
@@ -697,11 +766,16 @@ fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (magic >= 1 && magic <= 4) {
+    const brand = magic >> 8;
+    const attr_idx = magic & 0xFF;
+    if (brand != B3_BRAND_NONE && !b3CheckBrand(ctx, this_val, brand)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (attr_idx >= 1 && attr_idx <= 4) {
         if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    if (magic < 0 || magic >= 9) return jsUndefined();
-    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
+    if (attr_idx < 0 || attr_idx >= 9) return jsUndefined();
+    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(attr_idx))];
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, attr, v);
 }
@@ -727,13 +801,18 @@ fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
     return htmlReflectSetStr(ctx, this_val, "loading", v);
 }
 
-fn defineB3ReflectBool(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+fn defineB3ReflectBoolBranded(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32, brand: i32) {
     const atom = unsafe { JS_NewAtom(ctx, prop_name) };
     defer JS_FreeAtom(ctx, atom);
+    const packed_magic = (brand << 8) | (magic & 0xFF);
     let dummy: [1]JSValue = [jsUndefined()];
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_get, prop_name, 0, magic, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_set, prop_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_get, prop_name, 0, packed_magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_set, prop_name, 1, packed_magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineB3ReflectBool(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+    defineB3ReflectBoolBranded(ctx, proto, prop_name, magic, B3_BRAND_NONE);
 }
 
 // ============================================================================
@@ -3290,17 +3369,27 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
     return frag;
 }
 
+@c fn qjs_embed_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_source_src_get(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_embed_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_source_src_set(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_template_content_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return initTemplateContentJS(ctx, this_val);
 }
 
 @c fn qjs_template_inner_html_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const content = unsafe { JS_GetPropertyStr(ctx, this_val, "content") };
     defer JS_FreeValue(ctx, content);
     if (!isObjectOrFunction(content)) return jsNewString(ctx, "");
@@ -3363,7 +3452,7 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 }
 
 @c fn qjs_template_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const content = unsafe { JS_GetPropertyStr(ctx, this_val, "content") };
     defer JS_FreeValue(ctx, content);
@@ -3432,7 +3521,7 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 @c fn qjs_template_shadow_root_mode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "shadowrootmode");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -3449,7 +3538,7 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 }
 
 @c fn qjs_template_shadow_root_mode_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "template")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const r = callSetAttribute(ctx, this_val, "shadowrootmode", v);
     JS_FreeValue(ctx, r);
@@ -3653,14 +3742,14 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 5. HTMLEmbedElement
     const embed_proto = initBatch3Class(ctx, rt, global_obj, &g_html_embed_element_class_id, "HTMLEmbedElement", "HTMLEmbedElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
     defer JS_FreeValue(ctx, embed_proto);
-    webidlDefineGetterSetter(ctx, embed_proto, "src", qjs_source_src_get, qjs_source_src_set);
+    webidlDefineGetterSetter(ctx, embed_proto, "src", qjs_embed_src_get, qjs_embed_src_set);
     webidlDefineGetterSetter(ctx, embed_proto, "contentWindow", qjs_embed_content_window_get, null);
     webidlDefineMethod(ctx, embed_proto, "getSVGDocument", qjs_embed_get_svg_document, 0);
-    defineB3ReflectStr(ctx, embed_proto, "type", 2);
-    defineB3ReflectStr(ctx, embed_proto, "width", 5);
-    defineB3ReflectStr(ctx, embed_proto, "height", 6);
-    defineB3ReflectStr(ctx, embed_proto, "align", 7);
-    defineB3ReflectStr(ctx, embed_proto, "name", 0);
+    defineB3ReflectStrBranded(ctx, embed_proto, "type", 2, B3_BRAND_EMBED);
+    defineB3ReflectStrBranded(ctx, embed_proto, "width", 5, B3_BRAND_EMBED);
+    defineB3ReflectStrBranded(ctx, embed_proto, "height", 6, B3_BRAND_EMBED);
+    defineB3ReflectStrBranded(ctx, embed_proto, "align", 7, B3_BRAND_EMBED);
+    defineB3ReflectStrBranded(ctx, embed_proto, "name", 0, B3_BRAND_EMBED);
 
     // 6. HTMLTrackElement
     const track_proto = initBatch3Class(ctx, rt, global_obj, &g_html_track_element_class_id, "HTMLTrackElement", "HTMLTrackElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
@@ -3773,15 +3862,15 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, tmpl_proto, "content", qjs_template_content_get, null);
     webidlDefineGetterSetter(ctx, tmpl_proto, "innerHTML", qjs_template_inner_html_get, qjs_template_inner_html_set);
     webidlDefineGetterSetter(ctx, tmpl_proto, "shadowRootMode", qjs_template_shadow_root_mode_get, qjs_template_shadow_root_mode_set);
-    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5);
-    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootClonable", 6);
-    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootSerializable", 7);
+    defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5, B3_BRAND_TEMPLATE);
+    defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootClonable", 6, B3_BRAND_TEMPLATE);
+    defineB3ReflectBoolBranded(ctx, tmpl_proto, "shadowRootSerializable", 7, B3_BRAND_TEMPLATE);
 }
 
 @c fn qjs_embed_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (!b3RequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
     if (cached.tag == JS_TAG_OBJECT) return cached;
     JS_FreeValue(ctx, cached);
@@ -3897,7 +3986,7 @@ fn b3IsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): bool
 @c fn qjs_embed_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (!b3RequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
     if (cached_doc.tag == JS_TAG_OBJECT) {
         if (b3IsCrossDomainDoc(ctx, this_val, cached_doc)) {

@@ -2259,3 +2259,8 @@
 - `src/js/impl/history_location_impl.cp`: add `webidlCheckBrand` to `DOMStringList.prototype.{length,item,contains}` and set opaque on `location.ancestorOrigins`.
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLLinkElement`, `HTMLScriptElement`, `HTMLStyleElement`, and `HTMLMetaElement`.
 - Result: `html/dom/idlharness.https.html` `4,405 -> 4,452/5,823` (`+47`), `html/dom/idlharness.any.html` `1,763 -> 1,810/2,831` (`+47`); **`+703` cumulative** across P2438–P2446.
+
+## P2447 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `window.status` getter/setter with `wmCheckGlobalThis`.
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_element_impl.cp`: add case-insensitive `localName` brand checks for `HTMLObjectElement`, `HTMLEmbedElement`, `HTMLTemplateElement`, and `HTMLDialogElement`.
+- Result: `html/dom/idlharness.https.html` `4,452 -> 4,487/5,823` (`+35`), `html/dom/idlharness.any.html` `1,810 -> 1,844/2,831` (`+34`); **`+772` cumulative** across P2438–P2447.

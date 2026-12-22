@@ -12,6 +12,7 @@ import {
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
@@ -52,6 +53,7 @@ import {
     JS_IsArray,
     JS_IsFunction,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_ENUMERABLE,
     JS_PROP_C_W_E,
     jsInt,
@@ -1110,7 +1112,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, cb_ctor);
     JS_FreeValue(ctx, cb_proto);
 
-    // 10. User Interaction Prompts (alert, confirm, prompt, stop)
+    // 10. User Interaction Prompts (alert, confirm, prompt, stop) & Window.status
     const alert_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_alert, "alert", 1, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "alert", alert_fn);
     JS_FreeValue(ctx, alert_fn);
@@ -1124,12 +1126,51 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     wmInstallGlobalAlias(ctx, global_obj, "stop", stop_fn);
     JS_FreeValue(ctx, stop_fn);
 
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    const st_atom = unsafe { JS_NewAtom(ctx, "status") };
+    const st_get = unsafe { JS_NewCFunction2(ctx, qjs_window_get_status, "get status", 0, JS_CFUNC_generic, 0) };
+    const st_set = unsafe { JS_NewCFunction2(ctx, qjs_window_set_status, "set status", 1, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, st_atom, st_get, st_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    const win_st = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (!jsIsUndefined(win_st) && !jsIsNull(win_st) && win_st.tag == JS_TAG_OBJECT && !wmSameObj(win_st, global_obj)) {
+        const st_get_w = unsafe { JS_NewCFunction2(ctx, qjs_window_get_status, "get status", 0, JS_CFUNC_generic, 0) };
+        const st_set_w = unsafe { JS_NewCFunction2(ctx, qjs_window_set_status, "set status", 1, JS_CFUNC_generic, 0) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, win_st, st_atom, st_get_w, st_set_w, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    }
+    JS_FreeValue(ctx, win_st);
+    JS_FreeAtom(ctx, st_atom);
+
     // 11. CDP Runtime.addBinding & Runtime.bindingCalled queue
     const bq = JS_NewArray(ctx);
     * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_binding_queue", bq) };
     webidlDefineMethod(ctx, global_obj, "__capsurf_call_binding", qjs_call_binding, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_drain_bindings", qjs_drain_bindings, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_window_misc_tail", qjs_install_window_misc_tail, 0);
+}
+
+@c fn qjs_window_get_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_window_status") };
+    if (v.tag == JS_TAG_STRING) return v;
+    JS_FreeValue(ctx, v);
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_window_set_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, val, 0);
+    if (sptr == null) return jsException();
+    defer JS_FreeCString(ctx, sptr);
+    const s = unsafe { sptr.?[0..slen] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__capsurf_window_status", jsNewString(ctx, s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    return jsUndefined();
 }
 
 fn wmIsHeadlessNonBlockingDialog(ctx: *JSContext, g: JSValue): bool {

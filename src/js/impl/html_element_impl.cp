@@ -2234,7 +2234,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_dialog_show(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     if (isDialogOpen(ctx, this_val)) {
         const is_modal = jsCollGet(ctx, state.dialog_modal_map, this_val);
@@ -2254,7 +2254,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_dialog_show_modal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     if (isDialogOpen(ctx, this_val)) {
         const is_modal = jsCollGet(ctx, state.dialog_modal_map, this_val);
@@ -2282,7 +2282,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_dialog_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!isDialogOpen(ctx, this_val)) return jsUndefined();
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     if (argc >= 1) {
@@ -2303,7 +2303,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_dialog_request_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!isDialogOpen(ctx, this_val)) return jsUndefined();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -2339,7 +2339,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_dialog_get_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsBool(false);
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const has_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "hasAttribute") };
     defer JS_FreeValue(ctx, has_fn);
     if (!JS_IsFunction(ctx, has_fn)) return jsBool(false);
@@ -2352,7 +2352,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_dialog_set_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (JS_ToBool(ctx, val) > 0) {
         callElSetAttr(ctx, this_val, "open", "");
@@ -2368,7 +2368,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_dialog_get_return_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return jsNewString(ctx, "");
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = getCeRealmState(ctx) orelse return jsNewString(ctx, "");
     const v = jsCollGet(ctx, state.dialog_return_values, this_val);
     if (jsIsUndefined(v) || jsIsNull(v)) {
@@ -2379,7 +2379,7 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_dialog_set_return_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return jsUndefined();
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = jsToStringValue(ctx, arg0);
@@ -3396,6 +3396,45 @@ fn heRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
         return false;
     }
     return nt == 1;
+}
+
+fn heRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        heClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        heClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
 }
 
 @c fn qjs_he_get_dataset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5402,7 +5441,7 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
 @c fn qjs_he_object_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (!heRequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
 
     const conn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
     const is_conn = JS_ToBool(ctx, conn_v) > 0;
@@ -5494,7 +5533,7 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
 @c fn qjs_he_object_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    if (!heRequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
     if (cached_doc.tag == JS_TAG_OBJECT) {
         if (heObjIsCrossDomainDoc(ctx, this_val, cached_doc)) {
