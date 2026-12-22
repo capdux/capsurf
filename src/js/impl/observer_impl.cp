@@ -4464,7 +4464,21 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                         const next_fe = getIframeElementForDoc(ctx, parent_doc_for_clip);
                         const next_has_fe = isJsObject(next_fe);
                         JS_FreeValue(ctx, next_fe);
-                        std.debug.print("[WPT_IO] fdepth={d}->next same_root={any} has_fe={any} clipped_null={any}\n", .{ fdepth, next_same_root, next_has_fe, clipped == null });
+                        const cur_url_v = JS_GetPropertyStr(ctx, cur_doc, "URL");
+                        const par_url_v = JS_GetPropertyStr(ctx, parent_doc_for_clip, "URL");
+                        let clen: usize = 0;
+                        let plen: usize = 0;
+                        const cur_url_p = JS_ToCStringLen2(ctx, &clen, cur_url_v, 0);
+                        const par_url_p = JS_ToCStringLen2(ctx, &plen, par_url_v, 0);
+                        let cur_s: []const u8 = "";
+                        let par_s: []const u8 = "";
+                        if (p := cur_url_p) cur_s = unsafe { p[0..clen] };
+                        if (p := par_url_p) par_s = unsafe { p[0..plen] };
+                        std.debug.print("[WPT_IO] fdepth={d}->next same_root={any} has_fe={any} clipped_null={any} cur='{s}' par='{s}'\n", .{ fdepth, next_same_root, next_has_fe, clipped == null, cur_s, par_s });
+                        if (p := cur_url_p) JS_FreeCString(ctx, p);
+                        if (p := par_url_p) JS_FreeCString(ctx, p);
+                        JS_FreeValue(ctx, cur_url_v);
+                        JS_FreeValue(ctx, par_url_v);
                     }
                     JS_FreeValue(ctx, cur_doc);
                     cur_doc = parent_doc_for_clip;

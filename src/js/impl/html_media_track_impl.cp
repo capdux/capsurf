@@ -587,23 +587,34 @@ fn hmtCallAttrRemove(ctx: *JSContext, el: JSValue, attr: []const u8) {
     return hmtReflectSet(ctx, t, prop, val);
 }
 
-@c fn qjs_ttcl_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const get_cues_fn = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+fn hmtRequireTextTrackCueListBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_getCues") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_IsFunction(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
+fn hmtCreateTextTrackCueList(ctx: *JSContext, get_cues_fn: JSValue): JSValue {
     const obj = JS_NewObject(ctx);
     if (jsIsException(obj)) return obj;
 
-    let proto = jsUndefined();
-    if (hmtIsObj(this_val)) {
-        proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
-    }
-    if (!hmtIsObj(proto)) {
-        JS_FreeValue(ctx, proto);
-        const g = JS_GetGlobalObject(ctx);
-        const ctor = unsafe { JS_GetPropertyStr(ctx, g, "TextTrackCueList") };
-        proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
-        JS_FreeValue(ctx, ctor);
-        JS_FreeValue(ctx, g);
-    }
+    const g = JS_GetGlobalObject(ctx);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "TextTrackCueList") };
+    const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    JS_FreeValue(ctx, ctor);
+    JS_FreeValue(ctx, g);
     if (hmtIsObj(proto)) {
         * = JS_SetPrototype(ctx, obj, proto);
     }
@@ -624,7 +635,22 @@ fn hmtCallAttrRemove(ctx: *JSContext, el: JSValue, attr: []const u8) {
     return proxy;
 }
 
+@c fn qjs_ttcl_length_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!hmtRequireTextTrackCueListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const get_cues = unsafe { JS_GetPropertyStr(ctx, this_val, "_getCues") };
+    defer JS_FreeValue(ctx, get_cues);
+    if (!JS_IsFunction(ctx, get_cues)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const arr = hmtCall0(ctx, get_cues, this_val);
+    if (jsIsException(arr)) return arr;
+    const alen = hmtGetArrayLen(ctx, arr);
+    JS_FreeValue(ctx, arr);
+    return jsInt(@as(i32, @intCast(alen)));
+}
+
 @c fn qjs_ttcl_get_cue_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackCueListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s_val = hmtToJsString(ctx, arg0);
     if (jsIsException(s_val)) return s_val;
@@ -1261,22 +1287,16 @@ fn hmtSyncActiveCues(ctx: *JSContext, track: JSValue) {
         * = JS_SetPropertyStr(ctx, obj, "_activeCuesArr", JS_NewArray(ctx));
     }
 
-    const ttcl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TextTrackCueList") };
-    defer JS_FreeValue(ctx, ttcl_ctor);
     JS_FreeValue(ctx, g);
 
     let tdata: [1]JSValue = [obj];
     const sorted_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tt_sorted_cues, "sortedCues", 0, 0, 1, @ptrCast(&tdata[0])) };
     const active_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tt_get_active_cues, "", 0, 0, 1, @ptrCast(&tdata[0])) };
 
-    if (JS_IsFunction(ctx, ttcl_ctor)) {
-        let sargs: [1]JSValue = [sorted_fn];
-        const clist = JS_CallConstructor(ctx, ttcl_ctor, 1, unsafe { @ptrCast(&sargs[0]) });
-        unsafe { * = JS_SetPropertyStr(ctx, obj, "_cuesList", clist); }
-        let aargs: [1]JSValue = [active_fn];
-        const alist = JS_CallConstructor(ctx, ttcl_ctor, 1, unsafe { @ptrCast(&aargs[0]) });
-        unsafe { * = JS_SetPropertyStr(ctx, obj, "_activeCuesList", alist); }
-    }
+    const clist = hmtCreateTextTrackCueList(ctx, sorted_fn);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_cuesList", clist); }
+    const alist = hmtCreateTextTrackCueList(ctx, active_fn);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_activeCuesList", alist); }
     JS_FreeValue(ctx, sorted_fn);
     JS_FreeValue(ctx, active_fn);
 
@@ -2902,8 +2922,9 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     defer JS_FreeValue(ctx, obj_create);
 
     // 1. TextTrackCueList
-    const ttcl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttcl_ctor, "TextTrackCueList", 1, JS_CFUNC_constructor, 0) };
+    const ttcl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "TextTrackCueList", 0, JS_CFUNC_constructor, 0) };
     const ttcl_proto = unsafe { JS_GetPropertyStr(ctx, ttcl_ctor, "prototype") };
+    webidlDefineGetterSetter(ctx, ttcl_proto, "length", qjs_ttcl_length_get, null);
     webidlDefineMethod(ctx, ttcl_proto, "getCueById", qjs_ttcl_get_cue_by_id, 1);
     JS_FreeValue(ctx, ttcl_proto);
     hmtMarkNative(ctx, global_obj, ttcl_ctor, "TextTrackCueList");

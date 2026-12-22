@@ -1493,3 +1493,7 @@
 
 ### P2495 (2026-12-22)
 - Cleared all `TextTrack` checks on `idlharness.any.html` (`2,251/2,831`) and reached `4,995/5,822` on `idlharness.https.html` (5 away from **5,000**, **`+1,687` cumulative** across 44 consecutive positive batches).
+
+### P2496 (2026-12-22)
+- Reached `4,999/5,822` on `idlharness.https.html` (1 away from **5,000**!) and `2,253/2,831` on `idlharness.any.html` (**`+1,693` cumulative** across 45 consecutive positive batches).
+- `[WPT_IO]` confirmed `grandchild_iframe.ownerDocument` returns `top_doc` instead of `child_doc`.

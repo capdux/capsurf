@@ -2475,3 +2475,10 @@
 - `src/js/impl/html_image_iframe_impl.cp`: stamp own `ownerDocument: newDoc` on nested iframes in `iiApplyLoadedIframeHtml`.
 - `src/js/dom_binding.cp`: propagate non-global `ownerDocument` across DOM traversal helpers (`propagateOwnerDocIfNonGlobal`).
 - Result: `html/dom/idlharness.https.html` `4,991 -> 4,995/5,822` (`+4`, 5 away from **5,000**), `html/dom/idlharness.any.html` `2,249 -> 2,251/2,831` (`+2`, `TextTrack` 100% green); **`+1,687` cumulative** across 44 consecutive positive batches (P2438–P2495).
+
+### P2496 (2026-12-22)
+- `src/js/impl/index_doc_ext_impl.cp`: throw `TypeError` when `argc < 1` on `qjs_de_all_named_item`.
+- `src/js/impl/collections_node_impl.cp`: throw `TypeError` when `argc < 1` on `qjs_hoc_remove`.
+- `src/js/impl/html_media_track_impl.cp`: make `TextTrackCueList` non-constructible (`length = 0`) and brand `length`/`getCueById`.
+- `src/js/impl/observer_impl.cp`: extend `WPT_DEBUG_IO` transition log with `cur`/`par` URLs.
+- Result: `html/dom/idlharness.https.html` `4,995 -> 4,999/5,822` (`+4`, 1 away from **5,000**), `html/dom/idlharness.any.html` `2,251 -> 2,253/2,831` (`+2`); **`+1,693` cumulative** across 45 consecutive positive batches (P2438–P2496).

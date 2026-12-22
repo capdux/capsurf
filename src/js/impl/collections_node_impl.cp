@@ -1515,6 +1515,7 @@ let HOC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_hoc_remove(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_html_options_collection_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'remove' on 'HTMLOptionsCollection': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
     const select = data.owner;
     if (jsIsNull(select) || jsIsUndefined(select)) return jsUndefined();

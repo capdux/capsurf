@@ -3535,6 +3535,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_all_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'HTMLAllCollection': 1 argument required, but only 0 present.");
     const doc_ref = unsafe { func_data[0] };
     const qsa = JS_GetPropertyStr(ctx, doc_ref, "querySelectorAll");
     defer JS_FreeValue(ctx, qsa);
