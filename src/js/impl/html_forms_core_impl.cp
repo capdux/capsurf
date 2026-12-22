@@ -2088,6 +2088,7 @@ fn fcDefineReadonlyGetter(
 
 @c fn qjs_select_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!fcRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLSelectElement': 1 argument required, but only 0 present.");
     return qjs_fc_set_custom_validity(ctx, this_val, argc, argv);
 }
 
@@ -2139,6 +2140,7 @@ fn fcGetLabelsForControl(ctx: *JSContext, this_val: JSValue): JSValue {
 
 @c fn qjs_textarea_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!fcRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLTextAreaElement': 1 argument required, but only 0 present.");
     return qjs_fc_set_custom_validity(ctx, this_val, argc, argv);
 }
 

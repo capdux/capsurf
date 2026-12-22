@@ -1554,3 +1554,6 @@
 ### P2512 (2026-12-22)
 - Eliminated the `gdb`-confirmed cross-iframe `getIframeViewportDim` re-entrancy fanout: closed **`cross-origin-tall-iframe-rendering.sub.html`** (`1/1 PASS`, 896ms, `PASS=11,591`, `FAIL=152`), sped up `same-origin-grand-child-iframe.sub.html` 9.5x (`1,592ms`), and unblocked `cross-origin-tall-iframe.sub.html` (`6,240ms`).
 - Reached **61 consecutive positive `idlharness` batches (`+1,909` cumulative)**.
+
+### P2513 (2026-12-22)
+- Completed `HTMLOutputElement` prototype branding and `select`/`textarea` `setCustomValidity` arity checks: `+27` subtests (`5,180/5,822` & `2,315/2,831`), **62 consecutive positive batches (`+1,936` cumulative)**.

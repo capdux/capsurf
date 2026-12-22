@@ -2015,6 +2015,181 @@ fn hmtRequireOutputBrand(ctx: *JSContext, this_val: JSValue): bool {
     return jsUndefined();
 }
 
+fn hmtOutputToStrVal(ctx: *JSContext, val: JSValue): JSValue {
+    let len: usize = 0;
+    const ptr = unsafe { JS_ToCStringLen2(ctx, &len, val, 0) };
+    if (ptr == null) return jsException();
+    const out = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    unsafe { JS_FreeCString(ctx, ptr); }
+    return out;
+}
+
+@c fn qjs_output_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "findAssociatedForm") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    return hmtCall1(ctx, fn_val, jsUndefined(), this_val);
+}
+
+@c fn qjs_output_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, "output");
+}
+
+@c fn qjs_output_get_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const dv = unsafe { JS_GetPropertyStr(ctx, this_val, "_outputDefaultValue") };
+    if (dv.tag == JS_TAG_STRING) return dv;
+    JS_FreeValue(ctx, dv);
+    const tc = unsafe { JS_GetPropertyStr(ctx, this_val, "textContent") };
+    if (jsIsNull(tc) || jsIsUndefined(tc)) {
+        JS_FreeValue(ctx, tc);
+        return jsNewString(ctx, "");
+    }
+    return tc;
+}
+
+@c fn qjs_output_set_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const s = hmtOutputToStrVal(ctx, raw);
+    if (jsIsException(s)) return s;
+    const mode = unsafe { JS_GetPropertyStr(ctx, this_val, "_outputValueModeDefault") };
+    const is_default_mode = !jsIsUndefined(mode) && JS_ToBool(ctx, mode) != 0;
+    const mode_unset = jsIsUndefined(mode);
+    JS_FreeValue(ctx, mode);
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_outputDefaultValue", JS_DupValue(ctx, s)) };
+    if (mode_unset || is_default_mode) {
+        * = unsafe { JS_SetPropertyStr(ctx, this_val, "textContent", s) };
+    } else {
+        JS_FreeValue(ctx, s);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_output_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tc = unsafe { JS_GetPropertyStr(ctx, this_val, "textContent") };
+    if (jsIsNull(tc) || jsIsUndefined(tc)) {
+        JS_FreeValue(ctx, tc);
+        return jsNewString(ctx, "");
+    }
+    return tc;
+}
+
+@c fn qjs_output_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const s = hmtOutputToStrVal(ctx, raw);
+    if (jsIsException(s)) return s;
+    const dv = unsafe { JS_GetPropertyStr(ctx, this_val, "_outputDefaultValue") };
+    const has_dv = dv.tag == JS_TAG_STRING;
+    JS_FreeValue(ctx, dv);
+    if (!has_dv) {
+        const cur = unsafe { JS_GetPropertyStr(ctx, this_val, "textContent") };
+        if (cur.tag == JS_TAG_STRING) {
+            * = unsafe { JS_SetPropertyStr(ctx, this_val, "_outputDefaultValue", cur) };
+        } else {
+            JS_FreeValue(ctx, cur);
+            * = unsafe { JS_SetPropertyStr(ctx, this_val, "_outputDefaultValue", jsNewString(ctx, "")) };
+        }
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_outputValueModeDefault", jsBool(false)) };
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "textContent", s) };
+    return jsUndefined();
+}
+
+@c fn qjs_output_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
+}
+
+@c fn qjs_output_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "makeValidityState") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    return hmtCall1(ctx, fn_val, jsUndefined(), this_val);
+}
+
+@c fn qjs_output_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_output_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getLabelsForControl") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    return hmtCall1(ctx, fn_val, jsUndefined(), this_val);
+}
+
+@c fn qjs_output_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_output_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_output_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLOutputElement': 1 argument required, but only 0 present.");
+    const s = hmtOutputToStrVal(ctx, unsafe { argv[0] });
+    if (jsIsException(s)) return s;
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_customValidityMessage", s) };
+    return jsUndefined();
+}
+
+fn hmtDefineReadonlyGetter(
+    ctx: *JSContext,
+    proto: JSValue,
+    prop_name: [*:0]const u8,
+    get_name: [*:0]const u8,
+    getter_fn: auto,
+) {
+    const g = unsafe { JS_NewCFunction2(ctx, getter_fn, get_name, 0, JS_CFUNC_generic, 0) };
+    const atom = unsafe { JS_NewAtom(ctx, prop_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+}
+
+fn hmtDefineReadWriteGetterSetter(
+    ctx: *JSContext,
+    proto: JSValue,
+    prop_name: [*:0]const u8,
+    get_name: [*:0]const u8,
+    set_name: [*:0]const u8,
+    getter_fn: auto,
+    setter_fn: auto,
+) {
+    const g = unsafe { JS_NewCFunction2(ctx, getter_fn, get_name, 0, JS_CFUNC_generic, 0) };
+    const s = unsafe { JS_NewCFunction2(ctx, setter_fn, set_name, 1, JS_CFUNC_generic, 0) };
+    const atom = unsafe { JS_NewAtom(ctx, prop_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+}
+
 @c fn qjs_hmt_meta_attr_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3373,11 +3548,18 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLOutputElement");
         if (hmtIsObj(p)) {
             hmtDefineReflectStrBranded(ctx, p, "name", "name", false, 10);
-            const hf_get = unsafe { JS_NewCFunction2(ctx, qjs_output_get_html_for, "get htmlFor", 0, JS_CFUNC_generic, 0) };
-            const hf_set = unsafe { JS_NewCFunction2(ctx, qjs_output_set_html_for, "set htmlFor", 1, JS_CFUNC_generic, 0) };
-            const hf_atom = unsafe { JS_NewAtom(ctx, "htmlFor") };
-            * = JS_DefinePropertyGetSet(ctx, p, hf_atom, hf_get, hf_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-            JS_FreeAtom(ctx, hf_atom);
+            hmtDefineReadWriteGetterSetter(ctx, p, "htmlFor", "get htmlFor", "set htmlFor", qjs_output_get_html_for, qjs_output_set_html_for);
+            hmtDefineReadonlyGetter(ctx, p, "form", "get form", qjs_output_get_form);
+            hmtDefineReadonlyGetter(ctx, p, "type", "get type", qjs_output_get_type);
+            hmtDefineReadWriteGetterSetter(ctx, p, "defaultValue", "get defaultValue", "set defaultValue", qjs_output_get_default_value, qjs_output_set_default_value);
+            hmtDefineReadWriteGetterSetter(ctx, p, "value", "get value", "set value", qjs_output_get_value, qjs_output_set_value);
+            hmtDefineReadonlyGetter(ctx, p, "willValidate", "get willValidate", qjs_output_get_will_validate);
+            hmtDefineReadonlyGetter(ctx, p, "validity", "get validity", qjs_output_get_validity);
+            hmtDefineReadonlyGetter(ctx, p, "validationMessage", "get validationMessage", qjs_output_get_validation_message);
+            hmtDefineReadonlyGetter(ctx, p, "labels", "get labels", qjs_output_get_labels);
+            webidlDefineMethod(ctx, p, "checkValidity", qjs_output_check_validity, 0);
+            webidlDefineMethod(ctx, p, "reportValidity", qjs_output_report_validity, 0);
+            webidlDefineMethod(ctx, p, "setCustomValidity", qjs_output_set_custom_validity, 1);
         }
         JS_FreeValue(ctx, p);
     }

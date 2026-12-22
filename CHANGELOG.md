@@ -2581,3 +2581,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`: guard `el.clientWidth`/`el.clientHeight` inside `if (!inVpDims)` and replace closure-local `__in_iframe_vp_dim` with shared `g.__capsurf_in_iframe_vp_dim`.
 - `src/js/impl/window_css_rawmap_impl.cp` & `src/js/impl/animations_css_impl.cp`: set `global.__capsurf_in_vp_dims = true` around `innerWidth`/`innerHeight` lookups.
 - Result: **`intersection-observer/cross-origin-tall-iframe-rendering.sub.html` `1/1 PASS`** (896ms, `PASS=11,591`, `FAIL=152`), `same-origin-grand-child-iframe.sub.html` **`1/1 PASS`** (`15,068ms -> 1,592ms`, 9.5x faster), `cross-origin-tall-iframe.sub.html` now finishes in `6,240ms`, `html/dom/idlharness.https.html` `5,159 -> 5,164/5,822` (`+5`), `html/dom/idlharness.any.html` `2,302 -> 2,304/2,831` (`+2`); **61 consecutive positive batches (`+1,909` cumulative, P2438–P2512).**
+
+### P2513 (2026-12-22)
+- `src/js/impl/html_forms_core_impl.cp`: throw `TypeError` when `argc < 1` in `qjs_select_set_custom_validity` and `qjs_textarea_set_custom_validity`.
+- `src/js/impl/html_media_track_impl.cp`: define own branded `HTMLOutputElement.prototype` accessors (`htmlFor`, `form`, `type`, `defaultValue`, `value`, `willValidate`, `validity`, `validationMessage`, `labels`) and methods (`checkValidity`, `reportValidity`, `setCustomValidity` with `argc < 1`).
+- Result: `html/dom/idlharness.https.html` `5,164 -> 5,180/5,822` (`+16`), `html/dom/idlharness.any.html` `2,304 -> 2,315/2,831` (`+11`); **62 consecutive positive batches (`+1,936` cumulative, P2438–P2513).**
