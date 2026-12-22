@@ -3182,15 +3182,15 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     }
     if (jsIsException(shadow)) return shadow;
 
-    * = JS_SetPropertyStr(ctx, shadow, "slotAssignment", jsNewString(ctx, if (is_manual_slot) "manual" else "named"));
+    * = JS_SetPropertyStr(ctx, shadow, "_slotAssignment", jsNewString(ctx, if (is_manual_slot) "manual" else "named"));
     const df_v = JS_GetPropertyStr(ctx, init, "delegatesFocus");
-    * = JS_SetPropertyStr(ctx, shadow, "delegatesFocus", jsBool(JS_ToBool(ctx, df_v) > 0));
+    * = JS_SetPropertyStr(ctx, shadow, "_delegatesFocus", jsBool(JS_ToBool(ctx, df_v) > 0));
     JS_FreeValue(ctx, df_v);
     const ser_v = JS_GetPropertyStr(ctx, init, "serializable");
-    * = JS_SetPropertyStr(ctx, shadow, "serializable", jsBool(JS_ToBool(ctx, ser_v) > 0));
+    * = JS_SetPropertyStr(ctx, shadow, "_serializable", jsBool(JS_ToBool(ctx, ser_v) > 0));
     JS_FreeValue(ctx, ser_v);
     const clo_v = JS_GetPropertyStr(ctx, init, "clonable");
-    * = JS_SetPropertyStr(ctx, shadow, "clonable", jsBool(JS_ToBool(ctx, clo_v) > 0));
+    * = JS_SetPropertyStr(ctx, shadow, "_clonable", jsBool(JS_ToBool(ctx, clo_v) > 0));
     JS_FreeValue(ctx, clo_v);
 
     let wm_set_args: [2]JSValue = [this_val, shadow];

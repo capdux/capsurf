@@ -3337,6 +3337,7 @@ fn fsCallDocElementFromPoint(ctx: *JSContext, global: JSValue, vx: f64, vy: f64)
 }
 
 @c fn qjs_sr_element_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const x_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const y_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     let vx: f64 = 0.0;
@@ -3526,6 +3527,7 @@ fn fsFindAssignedSlotInternal(ctx: *JSContext, global: JSValue, node: JSValue, c
 }
 
 @c fn qjs_sr_elements_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const out = JS_NewArray(ctx);
     const x_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const y_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
@@ -4763,6 +4765,18 @@ fn installCaretPositionAndShadowWrap(ctx: *JSContext, global: JSValue) {
 // Registration Entrypoint
 // ============================================================================
 
+fn defineInternalSetter(
+    ctx: *JSContext,
+    obj: JSValue,
+    name: [*c]const u8,
+    setter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+) {
+    const atom = JS_NewAtom(ctx, name);
+    defer JS_FreeAtom(ctx, atom);
+    const s_fn = JS_NewCFunction2(ctx, setter, name, 1, JS_CFUNC_generic, 0);
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, jsUndefined(), s_fn, JS_PROP_CONFIGURABLE);
+}
+
 @c fn qjs_register_fragment_shadow_hook(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -4856,10 +4870,14 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, sr_proto, "parentNode", qjs_sr_get_parent_node, null);
     webidlDefineGetterSetter(ctx, sr_proto, "host", qjs_sr_get_host, null);
     webidlDefineGetterSetter(ctx, sr_proto, "mode", qjs_sr_get_mode, null);
-    webidlDefineGetterSetter(ctx, sr_proto, "slotAssignment", qjs_sr_get_slot_assignment, qjs_sr_set_slot_assignment);
-    webidlDefineGetterSetter(ctx, sr_proto, "delegatesFocus", qjs_sr_get_delegates_focus, qjs_sr_set_delegates_focus);
-    webidlDefineGetterSetter(ctx, sr_proto, "serializable", qjs_sr_get_serializable, qjs_sr_set_serializable);
-    webidlDefineGetterSetter(ctx, sr_proto, "clonable", qjs_sr_get_clonable, qjs_sr_set_clonable);
+    webidlDefineGetterSetter(ctx, sr_proto, "slotAssignment", qjs_sr_get_slot_assignment, null);
+    webidlDefineGetterSetter(ctx, sr_proto, "delegatesFocus", qjs_sr_get_delegates_focus, null);
+    webidlDefineGetterSetter(ctx, sr_proto, "serializable", qjs_sr_get_serializable, null);
+    webidlDefineGetterSetter(ctx, sr_proto, "clonable", qjs_sr_get_clonable, null);
+    defineInternalSetter(ctx, sr_proto, "_slotAssignment", qjs_sr_set_slot_assignment);
+    defineInternalSetter(ctx, sr_proto, "_delegatesFocus", qjs_sr_set_delegates_focus);
+    defineInternalSetter(ctx, sr_proto, "_serializable", qjs_sr_set_serializable);
+    defineInternalSetter(ctx, sr_proto, "_clonable", qjs_sr_set_clonable);
     webidlDefineGetterSetter(ctx, sr_proto, "_nid", qjs_sr_get_nid, qjs_sr_set_nid);
     webidlDefineGetterSetter(ctx, sr_proto, "_children", qjs_sr_get_children, qjs_sr_set_children);
     webidlDefineGetterSetter(ctx, sr_proto, "styleSheets", qjs_sr_get_style_sheets, null);

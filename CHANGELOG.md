@@ -2969,3 +2969,7 @@
 - `src/js/impl/fragment_shadow_impl.cp` & `src/js/impl/node_dom_core_impl.cp`: mark `moveBefore` `JS_PROP_C_W_E` on `DocumentFragment`/`Element`/`Document`, set `Object.setPrototypeOf(ShadowRoot, DocumentFragment)`, `ShadowRoot.length=0`, and brand-check `qjs_sr_get_style_sheets`.
 - `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/xpath_impl.cp`: add `argc` `TypeError` checks to `createExpression`, `evaluate`, and `createNSResolver`.
 - Result: **`DocumentFragment` 100% GREEN, `dom/idlharness.window.html` crossed `1,800`!** — **`dom/idlharness.any.html` `665 -> 668/757` (`+3`, `+161` vs DB, 89 left)**, **`dom/idlharness.window.html` `1,795 -> 1,806/1,960` (`+11`, `+287` vs DB, 154 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2606 (2026-12-23)
+- `src/js/impl/fragment_shadow_impl.cp` & `src/js/impl/element_core_impl.cp`: remove public setters on `ShadowRoot.prototype.{slotAssignment,delegatesFocus,serializable,clonable}` (moving internal setters to `_slotAssignment`/`_delegatesFocus`/`_serializable`/`_clonable`), and brand-check `elementFromPoint`/`elementsFromPoint`.
+- Result: **`dom/idlharness.any.html` `668 -> 672/757` (`+4`, `+165` vs DB, 85 left)**, **`dom/idlharness.window.html` `1,806 -> 1,810/1,960` (`+4`, `+291` vs DB, 150 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!

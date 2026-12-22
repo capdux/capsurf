@@ -1808,3 +1808,6 @@
 
 ### P2605 (2026-12-23)
 - Marked `moveBefore` enumerable, fixed `ShadowRoot` proto chain & `length=0`, and added XPath `argc` checks across 5 files: **`DocumentFragment` 100% green**, `dom/idlharness.any` `668/757` (`+161` vs DB, 89 left), `dom/idlharness.window` `1,806/1,960` (`+287` vs DB, crossed `1,800`!).
+
+### P2606 (2026-12-23)
+- Removed public setters on 4 readonly `ShadowRoot.prototype` attributes and brand-checked `elementFromPoint`/`elementsFromPoint` (`fragment_shadow_impl.cp` + `element_core_impl.cp`): `dom/idlharness.any` `672/757` (`+165` vs DB, 85 left), `dom/idlharness.window` `1,810/1,960` (`+291` vs DB, 150 left).
