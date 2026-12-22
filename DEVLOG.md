@@ -1341,3 +1341,6 @@
 
 ### P2425 (2026-12-22)
 - Restored `12/12` on `grid-self-baseline-changes-grid-area-size-001..012` (`+6/-1` net `+5`) by removing the `td_textIsVerticalSidewaysOnly` fallback re-introduced in P2289. Follow-up: distinguish `vertical-rl` alphabetic vs `vertical-lr` central only if spec justifies it.
+
+### P2426 (2026-12-22)
+- Fixed `viewport-units-scrollbars-compute.html` (`0/34 -> 34/34 PASS`) by matching Chromium's `1/64px` LayoutUnit truncation on viewport units and preserving up to 6 decimal digits in `ugFormatCssPx`.

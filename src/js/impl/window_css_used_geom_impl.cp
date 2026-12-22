@@ -482,7 +482,7 @@ fn ugFmtPrecision6(alloc: std.mem.Allocator, n: f64): []const u8 {
 
 fn ugFormatCssPx(alloc: std.mem.Allocator, n: f64): []const u8 {
     if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0px";
-    const num_s = ugFmtFixed4(alloc, n);
+    const num_s = ugFmtPrecision6(alloc, n);
     return std.fmt.allocPrint(alloc, "{s}px", .{num_s}) catch "0px";
 }
 
@@ -1189,12 +1189,12 @@ fn ugResolveUnitPx(uctx: UgCtx, num: f64, unit_raw: []const u8, ref_px_opt: f64?
     defer JS_FreeValue(uctx.ctx, active_el);
     const vp = ugGetViewportMetrics(uctx, active_el);
 
-    if (std.mem.eql(u8, unit, "vw") || std.mem.eql(u8, unit, "svw") || std.mem.eql(u8, unit, "lvw") || std.mem.eql(u8, unit, "dvw")) return (num / 100.0) * vp.vw;
-    if (std.mem.eql(u8, unit, "vh") || std.mem.eql(u8, unit, "svh") || std.mem.eql(u8, unit, "lvh") || std.mem.eql(u8, unit, "dvh")) return (num / 100.0) * vp.vh;
-    if (std.mem.eql(u8, unit, "vi") || std.mem.eql(u8, unit, "svi") || std.mem.eql(u8, unit, "lvi") || std.mem.eql(u8, unit, "dvi")) return (num / 100.0) * vp.vi;
-    if (std.mem.eql(u8, unit, "vb") || std.mem.eql(u8, unit, "svb") || std.mem.eql(u8, unit, "lvb") || std.mem.eql(u8, unit, "dvb")) return (num / 100.0) * vp.vb;
-    if (std.mem.eql(u8, unit, "vmin") || std.mem.eql(u8, unit, "svmin") || std.mem.eql(u8, unit, "lvmin") || std.mem.eql(u8, unit, "dvmin")) return (num / 100.0) * @min(vp.vw, vp.vh);
-    if (std.mem.eql(u8, unit, "vmax") || std.mem.eql(u8, unit, "svmax") || std.mem.eql(u8, unit, "lvmax") || std.mem.eql(u8, unit, "dvmax")) return (num / 100.0) * @max(vp.vw, vp.vh);
+    if (std.mem.eql(u8, unit, "vw") || std.mem.eql(u8, unit, "svw") || std.mem.eql(u8, unit, "lvw") || std.mem.eql(u8, unit, "dvw")) return @trunc(((num / 100.0) * vp.vw) * 64.0) / 64.0;
+    if (std.mem.eql(u8, unit, "vh") || std.mem.eql(u8, unit, "svh") || std.mem.eql(u8, unit, "lvh") || std.mem.eql(u8, unit, "dvh")) return @trunc(((num / 100.0) * vp.vh) * 64.0) / 64.0;
+    if (std.mem.eql(u8, unit, "vi") || std.mem.eql(u8, unit, "svi") || std.mem.eql(u8, unit, "lvi") || std.mem.eql(u8, unit, "dvi")) return @trunc(((num / 100.0) * vp.vi) * 64.0) / 64.0;
+    if (std.mem.eql(u8, unit, "vb") || std.mem.eql(u8, unit, "svb") || std.mem.eql(u8, unit, "lvb") || std.mem.eql(u8, unit, "dvb")) return @trunc(((num / 100.0) * vp.vb) * 64.0) / 64.0;
+    if (std.mem.eql(u8, unit, "vmin") || std.mem.eql(u8, unit, "svmin") || std.mem.eql(u8, unit, "lvmin") || std.mem.eql(u8, unit, "dvmin")) return @trunc(((num / 100.0) * @min(vp.vw, vp.vh)) * 64.0) / 64.0;
+    if (std.mem.eql(u8, unit, "vmax") || std.mem.eql(u8, unit, "svmax") || std.mem.eql(u8, unit, "lvmax") || std.mem.eql(u8, unit, "dvmax")) return @trunc(((num / 100.0) * @max(vp.vw, vp.vh)) * 64.0) / 64.0;
 
     if (std.mem.eql(u8, unit, "ex")) {
         let ex_factor: f64 = 0.5;

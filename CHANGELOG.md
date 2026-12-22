@@ -2207,3 +2207,6 @@
 
 ## P2425 (2026-12-22)
 - `src/layout/taffy_driver.cp`: remove `to_found == 0 && td_textIsVerticalSidewaysOnly` fallback in `td_findVerticalBaselineOffset` so `text-orientation: mixed` vertical text uses the `0.5em` central baseline (`grid-self-baseline-changes-grid-area-size-001..012` `12/12 PASS`, `grid-item-content-baseline-` `4/4 PASS`; trade-off: `grid-baseline-justify-001.html` `FAIL 8766px`).
+
+## P2426 (2026-12-22)
+- `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/window_css_used_geom_impl.cp`: truncate viewport unit pixel conversions to `1/64px` (`@trunc(px * 64.0) / 64.0`) and switch `ugFormatCssPx` from `ugFmtFixed4` to `ugFmtPrecision6` (`viewport-units-scrollbars-compute.html` `0/34 -> 34/34 PASS`, `viewport-units-compute.html` `34/34 PASS`).

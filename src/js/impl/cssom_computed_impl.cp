@@ -677,30 +677,34 @@ const LenParser = struct {
     }
 };
 
+fn cmQuantizeViewportPx(px: f64): f64 {
+    return @trunc(px * 64.0) / 64.0;
+}
+
 fn cmConvertViewportUnitToPx(unit: []const u8, v: f64, vw: f64, vh: f64): f64? {
     if (cmEqlIgnoreCase(unit, "vw") || cmEqlIgnoreCase(unit, "vi") ||
         cmEqlIgnoreCase(unit, "svw") || cmEqlIgnoreCase(unit, "svi") ||
         cmEqlIgnoreCase(unit, "lvw") || cmEqlIgnoreCase(unit, "lvi") ||
         cmEqlIgnoreCase(unit, "dvw") || cmEqlIgnoreCase(unit, "dvi"))
     {
-        return v * vw / 100.0;
+        return cmQuantizeViewportPx(v * vw / 100.0);
     }
     if (cmEqlIgnoreCase(unit, "vh") || cmEqlIgnoreCase(unit, "vb") ||
         cmEqlIgnoreCase(unit, "svh") || cmEqlIgnoreCase(unit, "svb") ||
         cmEqlIgnoreCase(unit, "lvh") || cmEqlIgnoreCase(unit, "lvb") ||
         cmEqlIgnoreCase(unit, "dvh") || cmEqlIgnoreCase(unit, "dvb"))
     {
-        return v * vh / 100.0;
+        return cmQuantizeViewportPx(v * vh / 100.0);
     }
     if (cmEqlIgnoreCase(unit, "vmin") || cmEqlIgnoreCase(unit, "svmin") ||
         cmEqlIgnoreCase(unit, "lvmin") || cmEqlIgnoreCase(unit, "dvmin"))
     {
-        return v * @min(vw, vh) / 100.0;
+        return cmQuantizeViewportPx(v * @min(vw, vh) / 100.0);
     }
     if (cmEqlIgnoreCase(unit, "vmax") || cmEqlIgnoreCase(unit, "svmax") ||
         cmEqlIgnoreCase(unit, "lvmax") || cmEqlIgnoreCase(unit, "dvmax"))
     {
-        return v * @max(vw, vh) / 100.0;
+        return cmQuantizeViewportPx(v * @max(vw, vh) / 100.0);
     }
     return null;
 }
