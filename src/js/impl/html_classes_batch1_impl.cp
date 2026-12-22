@@ -661,7 +661,7 @@ fn b1ClearExc(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
-fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
+fn b1RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
     if (this_val.tag != JS_TAG_OBJECT) return false;
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
@@ -695,9 +695,13 @@ fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
         return false;
     }
     defer JS_FreeCString(ctx, ptr);
-    if (len != 5) return false;
-    const s = unsafe { ptr.?[0..5] };
-    return std.ascii.eqlIgnoreCase(s, "table");
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
+}
+
+fn b1RequireTableBrand(ctx: *JSContext, this_val: JSValue): bool {
+    return b1RequireLocalBrand(ctx, this_val, "table");
 }
 
 @c fn qjs_table_tbodies_source(
@@ -1551,12 +1555,12 @@ fn progressGetMaxVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_progress_get_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsFloat(progressGetMaxVal(ctx, this_val));
 }
 
 @c fn qjs_progress_set_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "max", v, true);
 }
@@ -1564,7 +1568,7 @@ fn progressGetMaxVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_progress_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!hasElAttr(ctx, this_val, "value")) return jsFloat(0.0);
     if (n := getAttrValidFloat(ctx, this_val, "value")) {
         if (n <= 0.0) return jsFloat(0.0);
@@ -1575,7 +1579,7 @@ fn progressGetMaxVal(ctx: *JSContext, el: JSValue): f64 {
 }
 
 @c fn qjs_progress_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "value", v, false);
 }
@@ -1583,7 +1587,7 @@ fn progressGetMaxVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_progress_get_position(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!hasElAttr(ctx, this_val, "value")) return jsFloat(-1.0);
     let clamped: f64 = 0.0;
     if (n := getAttrValidFloat(ctx, this_val, "value")) {
@@ -1625,12 +1629,12 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_min(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsFloat(meterGetMinVal(ctx, this_val));
 }
 
 @c fn qjs_meter_set_min(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "min", v, false);
 }
@@ -1638,12 +1642,12 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsFloat(meterGetMaxVal(ctx, this_val));
 }
 
 @c fn qjs_meter_set_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "max", v, false);
 }
@@ -1651,7 +1655,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const min_v = meterGetMinVal(ctx, this_val);
     const max_v = meterGetMaxVal(ctx, this_val);
     if (!hasElAttr(ctx, this_val, "value")) return jsFloat(clampMeter(0.0, min_v, max_v));
@@ -1660,7 +1664,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 }
 
 @c fn qjs_meter_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "value", v, false);
 }
@@ -1668,12 +1672,12 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_low(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsFloat(meterGetLowVal(ctx, this_val));
 }
 
 @c fn qjs_meter_set_low(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "low", v, false);
 }
@@ -1681,7 +1685,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_high(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const min_v = meterGetMinVal(ctx, this_val);
     const max_v = meterGetMaxVal(ctx, this_val);
     const low_v = meterGetLowVal(ctx, this_val);
@@ -1694,7 +1698,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 }
 
 @c fn qjs_meter_set_high(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "high", v, false);
 }
@@ -1702,7 +1706,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 @c fn qjs_meter_get_optimum(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const min_v = meterGetMinVal(ctx, this_val);
     const max_v = meterGetMaxVal(ctx, this_val);
     const mid = (min_v + max_v) / 2.0;
@@ -1714,7 +1718,7 @@ fn meterGetLowVal(ctx: *JSContext, el: JSValue): f64 {
 }
 
 @c fn qjs_meter_set_optimum(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return setDoubleAttr(ctx, this_val, "optimum", v, false);
 }
@@ -1920,6 +1924,16 @@ fn walkLabelsRecursive(ctx: *JSContext, node: JSValue, control: JSValue, out: JS
         }
     }
     return makeLiveNodeList(ctx, this_val, qjs_labels_source);
+}
+
+@c fn qjs_meter_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireLocalBrand(ctx, this_val, "meter")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_get_labels(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_progress_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b1RequireLocalBrand(ctx, this_val, "progress")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_get_labels(ctx, this_val, argc, argv);
 }
 
 // ============================================================================
@@ -2163,7 +2177,7 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, meter_proto, "low", qjs_meter_get_low, qjs_meter_set_low);
     webidlDefineGetterSetter(ctx, meter_proto, "high", qjs_meter_get_high, qjs_meter_set_high);
     webidlDefineGetterSetter(ctx, meter_proto, "optimum", qjs_meter_get_optimum, qjs_meter_set_optimum);
-    webidlDefineGetterSetter(ctx, meter_proto, "labels", qjs_get_labels, null);
+    webidlDefineGetterSetter(ctx, meter_proto, "labels", qjs_meter_get_labels, null);
 
     // 14. HTMLProgressElement
     const prog_proto = initBatch1Class(ctx, rt, global_obj, &g_html_progress_element_class_id, "HTMLProgressElement", "HTMLProgressElement", html_el_ctor, html_el_proto);
@@ -2171,7 +2185,7 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, prog_proto, "value", qjs_progress_get_value, qjs_progress_set_value);
     webidlDefineGetterSetter(ctx, prog_proto, "max", qjs_progress_get_max, qjs_progress_set_max);
     webidlDefineGetterSetter(ctx, prog_proto, "position", qjs_progress_get_position, null);
-    webidlDefineGetterSetter(ctx, prog_proto, "labels", qjs_get_labels, null);
+    webidlDefineGetterSetter(ctx, prog_proto, "labels", qjs_progress_get_labels, null);
 
     // 15. HTMLGeolocationElement
     const geo_proto = initBatch1Class(ctx, rt, global_obj, &g_html_geolocation_element_class_id, "HTMLGeolocationElement", "HTMLGeolocationElement", html_el_ctor, html_el_proto);

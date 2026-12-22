@@ -2264,3 +2264,9 @@
 - `src/js/impl/web_apis_misc_impl.cp`: add `window.status` getter/setter with `wmCheckGlobalThis`.
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_element_impl.cp`: add case-insensitive `localName` brand checks for `HTMLObjectElement`, `HTMLEmbedElement`, `HTMLTemplateElement`, and `HTMLDialogElement`.
 - Result: `html/dom/idlharness.https.html` `4,452 -> 4,487/5,823` (`+35`), `html/dom/idlharness.any.html` `1,810 -> 1,844/2,831` (`+34`); **`+772` cumulative** across P2438–P2447.
+
+## P2448 (2026-12-22)
+- `src/js/impl/html_element_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: reject receivers with an own `constructor` property in `heRequireElementBrand` and `isInvalidDomThis` (prevents `HTMLElement.prototype` inheriting `Element.prototype.nodeType === 1`).
+- `src/js/impl/web_apis_misc_impl.cp`: expose `window.close()`.
+- `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_forms_aux_impl.cp`: add case-insensitive `localName` brand checks for `HTMLSourceElement`, `HTMLTrackElement`, `HTMLProgressElement`, `HTMLMeterElement`, `HTMLLegendElement`, and `HTMLLabelElement`.
+- Result: `html/dom/idlharness.https.html` `4,487 -> 4,530/5,823` (`+43`), `html/dom/idlharness.any.html` `1,844 -> 1,886/2,831` (`+42`); **`+857` cumulative** across P2438–P2448.

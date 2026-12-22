@@ -1379,3 +1379,6 @@
 
 ### P2447 (2026-12-22)
 - Added +69 subtests across `html/dom/idlharness.{https,any}.html` (+772 cumulative across P2438–P2447).
+
+### P2448 (2026-12-22)
+- Rejecting own-`constructor` prototype objects in `heRequireElementBrand`/`isInvalidDomThis` + 6 more brand checks added +85 subtests (**+857 cumulative** across P2438–P2448).

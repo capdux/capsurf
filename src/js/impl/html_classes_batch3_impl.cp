@@ -576,10 +576,14 @@ const B3_STR_ATTRS: [11][]const u8 = [
 const B3_BRAND_NONE: i32 = 0;
 const B3_BRAND_EMBED: i32 = 1;
 const B3_BRAND_TEMPLATE: i32 = 2;
+const B3_BRAND_SOURCE: i32 = 3;
+const B3_BRAND_TRACK: i32 = 4;
 
 fn b3CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B3_BRAND_EMBED) return b3RequireLocalBrand(ctx, this_val, "embed");
     if (brand == B3_BRAND_TEMPLATE) return b3RequireLocalBrand(ctx, this_val, "template");
+    if (brand == B3_BRAND_SOURCE) return b3RequireLocalBrand(ctx, this_val, "source");
+    if (brand == B3_BRAND_TRACK) return b3RequireLocalBrand(ctx, this_val, "track");
     return true;
 }
 
@@ -1410,11 +1414,12 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 @c fn qjs_source_srcset_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "srcset");
 }
 
 @c fn qjs_source_srcset_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const uv = b3ToUSVJsValue(ctx, v);
     defer JS_FreeValue(ctx, uv);
@@ -1432,6 +1437,7 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     * = argc;
     * = argv;
     * = func_data;
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr: []const u8 = if (magic == 0) "width" else "height";
     const raw = callGetAttribute(ctx, this_val, attr);
     defer JS_FreeValue(ctx, raw);
@@ -1470,6 +1476,7 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr: []const u8 = if (magic == 0) "width" else "height";
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let f: f64 = 0.0;
@@ -1963,7 +1970,7 @@ fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
 @c fn qjs_track_kind_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const tt = getOrCreateTrackObjectJS(ctx, this_val);
     defer JS_FreeValue(ctx, tt);
     if (!isObjectOrFunction(tt)) return jsNewString(ctx, "metadata");
@@ -1971,7 +1978,7 @@ fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
 }
 
 @c fn qjs_track_kind_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const res = callSetAttribute(ctx, this_val, "kind", v);
     JS_FreeValue(ctx, res);
@@ -1981,7 +1988,7 @@ fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
 @c fn qjs_track_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "src");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -1989,7 +1996,7 @@ fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
 }
 
 @c fn qjs_track_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const res = callSetAttribute(ctx, this_val, "src", v);
     JS_FreeValue(ctx, res);
@@ -2000,14 +2007,14 @@ fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
 @c fn qjs_track_track_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return getOrCreateTrackObjectJS(ctx, this_val);
 }
 
 @c fn qjs_track_ready_state_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireLocalBrand(ctx, this_val, "track")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const rs = unsafe { JS_GetPropertyStr(ctx, this_val, "_readyState") };
     defer JS_FreeValue(ctx, rs);
     if (rs.tag == JS_TAG_INT) return JS_DupValue(ctx, rs);
@@ -3369,6 +3376,16 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
     return frag;
 }
 
+@c fn qjs_source_branded_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_source_src_get(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_source_branded_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireLocalBrand(ctx, this_val, "source")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_source_src_set(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_embed_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b3RequireLocalBrand(ctx, this_val, "embed")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return qjs_source_src_get(ctx, this_val, argc, argv);
@@ -3714,11 +3731,11 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 3. HTMLSourceElement
     const src_proto = initBatch3Class(ctx, rt, global_obj, &g_html_source_element_class_id, "HTMLSourceElement", "HTMLSourceElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
     defer JS_FreeValue(ctx, src_proto);
-    webidlDefineGetterSetter(ctx, src_proto, "src", qjs_source_src_get, qjs_source_src_set);
+    webidlDefineGetterSetter(ctx, src_proto, "src", qjs_source_branded_src_get, qjs_source_branded_src_set);
     webidlDefineGetterSetter(ctx, src_proto, "srcset", qjs_source_srcset_get, qjs_source_srcset_set);
-    defineB3ReflectStr(ctx, src_proto, "type", 2);
-    defineB3ReflectStr(ctx, src_proto, "media", 3);
-    defineB3ReflectStr(ctx, src_proto, "sizes", 4);
+    defineB3ReflectStrBranded(ctx, src_proto, "type", 2, B3_BRAND_SOURCE);
+    defineB3ReflectStrBranded(ctx, src_proto, "media", 3, B3_BRAND_SOURCE);
+    defineB3ReflectStrBranded(ctx, src_proto, "sizes", 4, B3_BRAND_SOURCE);
     {
         let dummy: [1]JSValue = [jsUndefined()];
         const w_atom = unsafe { JS_NewAtom(ctx, "width") };
@@ -3756,9 +3773,9 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defer JS_FreeValue(ctx, track_proto);
     webidlDefineGetterSetter(ctx, track_proto, "kind", qjs_track_kind_get, qjs_track_kind_set);
     webidlDefineGetterSetter(ctx, track_proto, "src", qjs_track_src_get, qjs_track_src_set);
-    defineB3ReflectStr(ctx, track_proto, "srclang", 8);
-    defineB3ReflectStr(ctx, track_proto, "label", 9);
-    defineB3ReflectBool(ctx, track_proto, "default", 0);
+    defineB3ReflectStrBranded(ctx, track_proto, "srclang", 8, B3_BRAND_TRACK);
+    defineB3ReflectStrBranded(ctx, track_proto, "label", 9, B3_BRAND_TRACK);
+    defineB3ReflectBoolBranded(ctx, track_proto, "default", 0, B3_BRAND_TRACK);
     webidlDefineGetterSetter(ctx, track_proto, "track", qjs_track_track_get, null);
     webidlDefineGetterSetter(ctx, track_proto, "readyState", qjs_track_ready_state_get, null);
     const track_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLTrackElement") };

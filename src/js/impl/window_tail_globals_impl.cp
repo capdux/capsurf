@@ -13113,6 +13113,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\    var p = Object.getPrototypeOf(t);
         \\    if (!p || !Object.prototype.hasOwnProperty.call(p, "constructor")) return true;
+        \\    if (Object.prototype.hasOwnProperty.call(t, "constructor")) return true;
         \\    if (isNativeObjFn && isNativeObjFn(t)) return false;
         \\    if (Object.getOwnPropertyNames(t).length === 0) return true;
         \\    return false;

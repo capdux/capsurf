@@ -1125,6 +1125,9 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const stop_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_stop, "stop", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "stop", stop_fn);
     JS_FreeValue(ctx, stop_fn);
+    const close_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_close, "close", 0, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "close", close_fn);
+    JS_FreeValue(ctx, close_fn);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };
@@ -1249,6 +1252,13 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
     defer JS_FreeValue(ctx, g);
     * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_pending_navigation", jsNewString(ctx, "")) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_window_stopped", jsBool(true)) };
+    return jsUndefined();
+}
+
+@c fn qjs_window_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsUndefined();
 }
 

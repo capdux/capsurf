@@ -5,6 +5,7 @@ import {
     JSRuntime,
     JSContext,
     JSClassDef,
+    JSPropertyDescriptor,
     JSGCObjectHeader,
     JSValue,
     JS_NewClassID,
@@ -87,6 +88,7 @@ import {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
     fn JS_SetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue): i32;
     fn JS_EnqueueJob(
         ctx: *JSContext,
@@ -3379,6 +3381,20 @@ fn heCreateDatasetProxy(ctx: *JSContext, el: JSValue): JSValue {
 
 fn heRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (!isObjectOrFunction(this_val)) return false;
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const has_own_ctor = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (has_own_ctor < 0) {
+        heClearExc(ctx);
+        return false;
+    }
+    if (has_own_ctor > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return false;
+    }
     const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
     if (jsIsException(nt_v)) {
         heClearExc(ctx);
