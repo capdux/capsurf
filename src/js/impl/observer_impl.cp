@@ -4113,6 +4113,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
 
         // For implicit root, skip targets in detached documents (no active browsing context)
         if (!isJsObject(data.root) && !hasActiveBrowsingContext(ctx, target_doc, doc)) {
+            if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                std.debug.print("[WPT_IO] skip no_active_bc ti={d}\n", .{ti});
+            }
             JS_FreeValue(ctx, target_doc);
             continue;
         }
@@ -4128,7 +4131,11 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             }
         }
 
-        if (!is_conn || doc_mismatch || isIoNodeBoxless(ctx, target)) {
+        const is_boxless = isIoNodeBoxless(ctx, target);
+        if (!is_conn || doc_mismatch || is_boxless) {
+            if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                std.debug.print("[WPT_IO] skip ti={d} is_conn={any} doc_mismatch={any} boxless={any}\n", .{ ti, is_conn, doc_mismatch, is_boxless });
+            }
             JS_FreeValue(ctx, target_doc);
             const key = "false|-1|false";
             let changed = true;
@@ -4320,6 +4327,11 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
         let accum_dy: f64 = 0.0;
         let had_frame_transform = false;
         let saved_local_clipped: IoRect? = null;
+        if (std.c.getenv("WPT_DEBUG_IO") != null) {
+            if (clipped == null || root_is_element || sameJsObject(target_doc, root_doc)) {
+                std.debug.print("[WPT_IO] skip_cf ti={d} clipped_null={any} root_is_el={any} same_doc={any}\n", .{ ti, clipped == null, root_is_element, sameJsObject(target_doc, root_doc) });
+            }
+        }
         if (clipped != null && !root_is_element && !sameJsObject(target_doc, root_doc)) {
             let cur_doc = JS_DupValue(ctx, target_doc);
             let fdepth: usize = 0;
@@ -4327,13 +4339,20 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             while (fdepth < 16 && clipped != null && isJsObject(cur_doc) && !sameJsObject(cur_doc, root_doc)) : (fdepth += 1) {
                 const fe = getIframeElementForDoc(ctx, cur_doc);
                 if (!isJsObject(fe)) {
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        std.debug.print("[WPT_IO] fdepth={d}->break no_fe\n", .{fdepth});
+                    }
                     JS_FreeValue(ctx, fe);
                     break;
                 }
                 const fe_conn_v = JS_GetPropertyStr(ctx, fe, "isConnected");
                 const fe_conn = if (jsIsException(fe_conn_v)) false else jsToBool(ctx, fe_conn_v);
                 if (jsIsException(fe_conn_v)) clearPendingException(ctx) else JS_FreeValue(ctx, fe_conn_v);
-                if (!fe_conn || isIoNodeBoxless(ctx, fe)) {
+                const fe_boxless = isIoNodeBoxless(ctx, fe);
+                if (!fe_conn || fe_boxless) {
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        std.debug.print("[WPT_IO] fdepth={d}->break fe_conn={any} fe_boxless={any}\n", .{ fdepth, fe_conn, fe_boxless });
+                    }
                     clipped = null;
                     JS_FreeValue(ctx, fe);
                     break;
@@ -4355,6 +4374,9 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                 };
                 clipped = clipIoRect(clipped.?, frame_clip);
                 if (clipped == null) {
+                    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+                        std.debug.print("[WPT_IO] fdepth={d}->break frame_clip_null vp=[{d:.1},{d:.1},{d:.1},{d:.1}] t=[{d:.1},{d:.1},{d:.1},{d:.1}]\n", .{ fdepth, frame_vp.left, frame_vp.top, frame_vp.right, frame_vp.bottom, target_rect.left, target_rect.top, target_rect.right, target_rect.bottom });
+                    }
                     JS_FreeValue(ctx, fe);
                     break;
                 }
@@ -5086,6 +5108,9 @@ fn scheduleIoPollTimer(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
         * = unsafe { JS_EnqueueJob(ctx, qjs_io_microtask_job, 1, @ptrCast(&job_args)) };
     }
     scheduleIoPollTimer(ctx, this_val, data);
+    if (std.c.getenv("WPT_DEBUG_IO") != null) {
+        std.debug.print("[WPT_IO] observe targets={d} pending_mt={any} poll_sched={any}\n", .{ data.targets.items.len, data.pending_microtask, data.poll_scheduled });
+    }
     return jsUndefined();
 }
 

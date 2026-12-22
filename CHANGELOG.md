@@ -2522,3 +2522,9 @@
 - `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: set `requestSubmit.length = 0`.
 - `src/js/impl/html_image_iframe_impl.cp`: use `!Object.prototype.hasOwnProperty.call(nWin, nid/nname)` and bind nested `iframe` `id`/`name` to prevent child scripts from overwriting `top.iframe`.
 - Result: `html/dom/idlharness.https.html` `5,057 -> 5,058/5,822` (`+1`), `html/dom/idlharness.any.html` `2,273 -> 2,274/2,831` (`+1`); **51 consecutive positive batches (`+1,773` cumulative, P2438–P2502).** Grandchild iframe now navigates `nf[0]` (`_navSeq=0`) instead of clobbering `top.iframe`.
+
+### P2503 (2026-12-22)
+- `src/js/impl/html_forms_core_impl.cp`: define own branded `relList` accessor directly on `HTMLFormElement.prototype`.
+- `src/js/impl/html_input_impl.cp`: set `get value` / `set value` function names on `HTMLInputElement.prototype.value`.
+- `src/js/impl/observer_impl.cp`: add `WPT_DEBUG_IO` logs for `observe` and early guards in `evaluateIntersectionObserverWithTime`.
+- Result: `html/dom/idlharness.https.html` `5,058 -> 5,059/5,822` (`+1`), `html/dom/idlharness.any.html` `2,274 -> 2,275/2,831` (`+1`, `HTMLFormElement` 100% green); **52 consecutive positive batches (`+1,775` cumulative, P2438–P2503).**

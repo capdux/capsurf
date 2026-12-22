@@ -28,6 +28,7 @@ import {
     JS_NewAtom,
     JS_FreeAtom,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
@@ -49,6 +50,7 @@ import {
     JS_GetGlobalObject,
     JS_GetRuntime,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     JS_PROP_C_W_E,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
@@ -2001,6 +2003,36 @@ fn fcRequireLocalNameBrand(ctx: *JSContext, this_val: JSValue, expected: []const
     return std.ascii.eqlIgnoreCase(s, expected);
 }
 
+fn fcHasOwnProp(ctx: *JSContext, obj: JSValue, prop_name: [*:0]const u8): bool {
+    if (!fcIsObj(obj)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!fcIsObj(obj_ctor)) return false;
+    const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+    defer JS_FreeValue(ctx, obj_proto);
+    if (!fcIsObj(obj_proto)) return false;
+    const hop = unsafe { JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty") };
+    defer JS_FreeValue(ctx, hop);
+    if (!JS_IsFunction(ctx, hop)) return false;
+    const key = jsNewString(ctx, std.mem.span(prop_name));
+    defer JS_FreeValue(ctx, key);
+    const res = fcCall1(ctx, hop, obj, key);
+    if (jsIsException(res)) {
+        taClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn fcRequireFormRelListBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!fcIsObj(this_val)) return false;
+    if (fcHasOwnProp(ctx, this_val, "constructor")) return false;
+    return fcRequireLocalNameBrand(ctx, this_val, "form");
+}
+
 fn fcRequireFormBrand(ctx: *JSContext, this_val: JSValue): bool {
     return fcRequireLocalNameBrand(ctx, this_val, "form");
 }
@@ -2359,6 +2391,67 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
 }
 @c fn qjs_form_set_rel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!fcRequireFormBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectSetStr(ctx, this_val, "rel", fcArgAt(argc, argv, 0));
+}
+
+@c fn qjs_form_rel_get_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const form = unsafe { func_data[0] };
+    return htmlReflectGetStr(ctx, form, "rel");
+}
+
+@c fn qjs_form_rel_set_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const form = unsafe { func_data[0] };
+    return htmlReflectSetStr(ctx, form, "rel", fcArgAt(argc, argv, 0));
+}
+
+@c fn qjs_form_get_rel_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!fcRequireFormRelListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_relList") };
+    if (!jsIsUndefined(cached) && !jsIsNull(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const dtl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMTokenList") };
+    defer JS_FreeValue(ctx, dtl_ctor);
+    if (!JS_IsFunction(ctx, dtl_ctor)) return jsUndefined();
+
+    let sup_set = jsNull();
+    const set_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Set") };
+    if (JS_IsFunction(ctx, set_ctor)) {
+        const arr = JS_NewArray(ctx);
+        * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "noopener"));
+        * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "noreferrer"));
+        * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "opener"));
+        let sargs: [1]JSValue = [arr];
+        sup_set = JS_CallConstructor(ctx, set_ctor, 1, unsafe { @ptrCast(&sargs[0]) });
+        JS_FreeValue(ctx, arr);
+        if (jsIsException(sup_set)) {
+            taClearExc(ctx);
+            sup_set = jsNull();
+        }
+    }
+    JS_FreeValue(ctx, set_ctor);
+    defer JS_FreeValue(ctx, sup_set);
+
+    let fdata: [1]JSValue = [this_val];
+    const get_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_form_rel_get_cb, "getRel", 0, 0, 1, @ptrCast(&fdata[0])) };
+    const set_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_form_rel_set_cb, "setRel", 1, 0, 1, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, get_fn);
+    defer JS_FreeValue(ctx, set_fn);
+
+    let cargs: [3]JSValue = [get_fn, set_fn, sup_set];
+    const list_obj = JS_CallConstructor(ctx, dtl_ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+    if (jsIsException(list_obj)) return list_obj;
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_relList", JS_DupValue(ctx, list_obj)) };
+    return list_obj;
+}
+
+@c fn qjs_form_set_rel_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fcRequireFormRelListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "rel", fcArgAt(argc, argv, 0));
 }
 
@@ -4837,6 +4930,11 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, form_proto, "acceptCharset", qjs_form_get_accept_charset, qjs_form_set_accept_charset);
     webidlDefineGetterSetter(ctx, form_proto, "noValidate", qjs_form_get_no_validate, qjs_form_set_no_validate);
     webidlDefineGetterSetter(ctx, form_proto, "rel", qjs_form_get_rel, qjs_form_set_rel);
+    const rel_list_atom = JS_NewAtom(ctx, "relList");
+    const rel_list_get = unsafe { JS_NewCFunction2(ctx, qjs_form_get_rel_list, "get relList", 0, JS_CFUNC_generic, 0) };
+    const rel_list_set = unsafe { JS_NewCFunction2(ctx, qjs_form_set_rel_list, "set relList", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, form_proto, rel_list_atom, rel_list_get, rel_list_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, rel_list_atom);
     webidlDefineMethod(ctx, form_proto, "submit", qjs_form_submit, 0);
     webidlDefineMethod(ctx, form_proto, "requestSubmit", qjs_form_request_submit, 0);
     webidlDefineMethod(ctx, form_proto, "reset", qjs_form_reset, 0);

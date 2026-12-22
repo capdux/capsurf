@@ -22,7 +22,10 @@ import {
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_NewAtom,
+    JS_FreeAtom,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
     JS_NewCFunction2,
     JS_CFUNC_generic,
     JS_CFUNC_constructor,
@@ -43,6 +46,7 @@ import {
     JS_GetRuntime,
     JS_GetException,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     JS_TAG_OBJECT,
@@ -3669,7 +3673,11 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     // Core value / type / checked / files
     webidlDefineGetterSetter(ctx, proto, "type", qjs_input_get_type, qjs_input_set_type);
-    webidlDefineGetterSetter(ctx, proto, "value", qjs_input_get_value, qjs_input_set_value);
+    const val_atom = JS_NewAtom(ctx, "value");
+    const val_get = unsafe { JS_NewCFunction2(ctx, qjs_input_get_value, "get value", 0, JS_CFUNC_generic, 0) };
+    const val_set = unsafe { JS_NewCFunction2(ctx, qjs_input_set_value, "set value", 1, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, val_atom, val_get, val_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, val_atom);
     webidlDefineGetterSetter(ctx, proto, "files", qjs_input_get_files, qjs_input_set_files);
     webidlDefineGetterSetter(ctx, proto, "defaultValue", qjs_input_get_default_value, qjs_input_set_default_value);
     webidlDefineGetterSetter(ctx, proto, "checked", qjs_input_get_checked, qjs_input_set_checked);
