@@ -2836,3 +2836,7 @@
 - `src/js/impl/window_tail_globals_impl.cp`: expose un-brand-checked `global.__capsurf_raw_open` from `installWindowOpen`.
 - `src/js/impl/html_image_iframe_impl.cp`: call `g.__capsurf_raw_open || g.open` from iframe `contentWindow.open` so `window.open` / `<a target="_blank">.click()` inside iframes no longer throw `TypeError: Illegal invocation`.
 - Result: **`iframe_sandbox_iframe_pdf_viewer.html` PASS (`91ms`)**, **`iframe_sandbox_popups_nonescaping-3.html` PASS**, **`iframe_sandbox_popups_escaping-{1,2,3}.html` PASS** (`5/7`); **`PASS=11,601 (98.31%) FAIL=141 UPSTREAM_BUG=59`**!
+
+### P2562 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: extend `root.__capsurf_open_popup` sandbox inheritance walk to check `curW._opaqueSandbox`, `curW._frameElement`, and `curW.frameElement`, setting `pop._opaqueSandbox = true` and `sandbox="allow-scripts allow-popups"`.
+- Result: **`iframe_sandbox_popups_nonescaping-{1,2,3}.html` + `iframe_sandbox_popups_escaping-{1,2,3}.html` 6/6 PASS (`1,529ms`)**; `/html/semantics/embedded-content/the-iframe-element/` reduced to 3 FAILs; **`PASS=11,602 (98.31%) FAIL=140 UPSTREAM_BUG=59`**!

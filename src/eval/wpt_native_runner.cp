@@ -3431,23 +3431,36 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          pop._isTopLevelPopup = true;\n" ++
     "          pop._openerWin = isNoopener ? null : (callerWin || root);\n" ++
     "          var inheritSb = false;\n" ++
+    "          var curW = callerWin;\n" ++
     "          var curD = callerDoc;\n" ++
-    "          while (curD) {\n" ++
-    "            var feP = curD._frameElement || curD.frameElement;\n" ++
+    "          var sbDepth = 0;\n" ++
+    "          while ((curW || curD) && sbDepth < 8) {\n" ++
+    "            sbDepth++;\n" ++
+    "            if (curW && curW._opaqueSandbox) {\n" ++
+    "              var feChk = curW._frameElement || (curD && (curD._frameElement || curD.frameElement)) || curW.frameElement;\n" ++
+    "              if (feChk && typeof feChk.getAttribute === 'function' && feChk.hasAttribute && feChk.hasAttribute('sandbox')) {\n" ++
+    "                var sbChk = String(feChk.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
+    "                var toksChk = sbChk ? sbChk.split(/\\s+/) : [];\n" ++
+    "                if (toksChk.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
+    "              } else { inheritSb = true; break; }\n" ++
+    "            }\n" ++
+    "            var feP = (curD && (curD._frameElement || curD.frameElement)) || (curW && (curW._frameElement || curW.frameElement));\n" ++
     "            if (feP && typeof feP.hasAttribute === 'function' && feP.hasAttribute('sandbox')) {\n" ++
     "              var sbP = String(feP.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
     "              var toksP = sbP ? sbP.split(/\\s+/) : [];\n" ++
     "              if (toksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
     "            }\n" ++
-    "            if (curD._cspSandbox) {\n" ++
+    "            if (curD && curD._cspSandbox) {\n" ++
     "              var csbP = String(curD._cspSandbox).trim().toLowerCase();\n" ++
     "              var ctoksP = csbP ? csbP.split(/\\s+/) : [];\n" ++
     "              if (ctoksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
     "            }\n" ++
     "            if (!feP) break;\n" ++
     "            curD = feP.ownerDocument || null;\n" ++
+    "            curW = (curD && curD.defaultView) || null;\n" ++
     "          }\n" ++
     "          if (inheritSb && typeof pop.setAttribute === 'function') {\n" ++
+    "            pop._opaqueSandbox = true;\n" ++
     "            pop.setAttribute('sandbox', 'allow-scripts allow-popups');\n" ++
     "          }\n" ++
     "          if (pop.style) pop.style.display = 'none';\n" ++

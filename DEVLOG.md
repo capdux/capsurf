@@ -1715,3 +1715,6 @@
 ### P2561 (2026-12-23)
 - Fixed two iframe sandbox regressions: (1) offline `wptCompositeOfflineIframes` now skips sandboxed `.pdf` and renders a PDF `<embed>` placeholder when unsandboxed (`iframe_sandbox_iframe_pdf_viewer.html` **PASS** in `91ms`); (2) iframe `contentWindow.open` now invokes `g.__capsurf_raw_open` instead of brand-checked `g.open` (`TypeError: Illegal invocation`), passing `nonescaping-3` and `escaping-{1,2,3}`.
 - **`PASS=11,601 (98.31%) FAIL=141 UPSTREAM_BUG=59`**. Next: trace why `nonescaping-{1,2}` still report `origin="http://web-platform.test:8000"` instead of `"null"`.
+
+### P2562 (2026-12-23)
+- Fixed `root.__capsurf_open_popup` to walk `callerWin._frameElement` / `_opaqueSandbox` (matching `wtgGetInternalFrameElement`), closing `iframe_sandbox_popups_nonescaping-{1,2}.html`. All 6 `iframe_sandbox_popups_*` tests now pass (`1,529ms`), bringing `the-iframe-element/` to 3 remaining FAILs and **`PASS=11,602 FAIL=140 UPSTREAM_BUG=59`**.
