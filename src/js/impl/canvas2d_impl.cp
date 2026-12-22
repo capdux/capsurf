@@ -5159,7 +5159,9 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
 
 @c fn qjs_ctx2d_scale(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 2) return jsUndefined();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'scale' on 'CanvasRenderingContext2D': 2 arguments required.");
+    }
     let ok0 = false; let ok1 = false;
     const sx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
     const sy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -5173,7 +5175,9 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
 
 @c fn qjs_ctx2d_rotate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 1) return jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'rotate' on 'CanvasRenderingContext2D': 1 argument required.");
+    }
     let ok = false;
     const ang = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
     if (!ok) return jsUndefined();
@@ -5186,7 +5190,9 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
 
 @c fn qjs_ctx2d_translate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 2) return jsUndefined();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'translate' on 'CanvasRenderingContext2D': 2 arguments required.");
+    }
     let ok0 = false; let ok1 = false;
     const tx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
     const ty = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
@@ -5198,7 +5204,9 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
 
 @c fn qjs_ctx2d_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 6) return jsUndefined();
+    if (argc < 6) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'transform' on 'CanvasRenderingContext2D': 6 arguments required.");
+    }
     let ok = true;
     let m2: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let i: i32 = 0;
@@ -6575,7 +6583,9 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
 
 @c fn qjs_ctx2d_clear_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 4) return jsUndefined();
+    if (argc < 4) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'clearRect' on 'CanvasRenderingContext2D': 4 arguments required.");
+    }
     const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
     const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
     const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
@@ -6756,7 +6766,9 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
 @c fn qjs_ctx2d_fill_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 4) return jsUndefined();
+    if (argc < 4) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'fillRect' on 'CanvasRenderingContext2D': 4 arguments required.");
+    }
     const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
     const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
     const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
@@ -7018,7 +7030,9 @@ fn compositeRgbaPixel(pix: []u8, idx: usize, sr: u8, sg: u8, sb: u8, sa_in: f64,
 
 @c fn qjs_ctx2d_stroke_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 4) return jsUndefined();
+    if (argc < 4) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'strokeRect' on 'CanvasRenderingContext2D': 4 arguments required.");
+    }
     const col = parseJsCssColor(ctx, c.state.stroke_style_val) orelse return jsUndefined();
     const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
     const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
@@ -7214,7 +7228,9 @@ fn c2dDrawTextImpl(
 
 @c fn qjs_ctx2d_fill_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 3) return jsUndefined();
+    if (argc < 3) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'fillText' on 'CanvasRenderingContext2D': 3 arguments required.");
+    }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 0), 0);
     if (ptr == null) return jsUndefined();
@@ -7247,7 +7263,9 @@ fn c2dDrawTextImpl(
 
 @c fn qjs_ctx2d_stroke_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
-    if (argc < 3) return jsUndefined();
+    if (argc < 3) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'strokeText' on 'CanvasRenderingContext2D': 3 arguments required.");
+    }
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 0), 0);
     if (ptr == null) return jsUndefined();

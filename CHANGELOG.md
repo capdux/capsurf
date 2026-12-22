@@ -2674,3 +2674,13 @@
 - `src/js/impl/html_element_impl.cp`: make `CustomStateSet` throw `Illegal constructor` (`.length=0`) and fix `ElementInternals.setValidity.length` (`1 -> 0`).
 - `src/js/impl/window_css_used_geom_impl.cp`: implement `ugResolveQuirksPctCbHeight` for quirks-mode percentage height resolution (subtracting vertical margin/border/padding, handling `position: absolute/fixed`, stopping at `flex`/`grid`, excluding `calc(...)`).
 - Result: **`quirks/percentage-height-calculation.html` `6/52 -> 41/52` (`+35`!)**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, `quirks/line-height-calculation.html` `23/23 PASS`, `html/dom/idlharness.https.html` `5,370/5,823` (`+6`), `html/dom/idlharness.any.html` `2,466/2,831` (`+3`); **78 consecutive positive batches (`+2,277` cumulative).**
+
+### P2530 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: add `Symbol.toStringTag = "TrackEvent"`.
+- `src/js/impl/canvas2d_impl.cp`: throw `TypeError` on missing required args for 9 `CanvasRenderingContext2D` methods (`scale`, `rotate`, `translate`, `transform`, `clearRect`, `fillRect`, `strokeRect`, `fillText`, `strokeText`).
+- `src/js/impl/html_element_impl.cp`: make `CustomStateSet[Symbol.iterator]` reuse `values`.
+- `src/js/impl/performance_impl.cp`: register `VisibilityStateEntry`.
+- `src/js/impl/window_css_rawmap_impl.cp`: add `rwParseHtmlDimensionAttr` (`img` `height`/`border`, `table` `height`) and `rwIsHtmlBodyEl`.
+- `src/js/impl/window_css_used_geom_impl.cp`: guard `from_parent_walk` `body` fallback to quirks mode only.
+- `src/js/impl/index_doc_ext_impl.cp`: keep `doc.documentElement` in sync during `replaceChild`.
+- Result: **`html/dom/idlharness.https.html` `5,370 -> 5,390/5,823` (`+20`)**, **`html/dom/idlharness.any.html` `2,466 -> 2,476/2,831` (`+10`)**, **`quirks/percentage-height-calculation.html` `41/52 -> 46/52`**; **79 consecutive positive batches (`+2,307` cumulative).** (`quirks/line-height-calculation.html` `23/23 -> 20/23` queued for fix in `P2531`.)

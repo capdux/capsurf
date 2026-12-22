@@ -3284,6 +3284,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     unsafe { * = JS_DefinePropertyValueStr(ctx, te_proto, "constructor", JS_DupValue(ctx, te_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, te_ctor, "prototype", JS_DupValue(ctx, te_proto), 0); }
     webidlDefineGetterSetter(ctx, te_proto, "track", qjs_track_event_track_get, null);
+    webidlDefineToStringTag(ctx, te_proto, "TrackEvent");
     JS_FreeValue(ctx, te_proto);
     hmtMarkNative(ctx, global_obj, te_ctor, "TrackEvent");
     hmtRegisterGlobal(ctx, global_obj, "TrackEvent", te_ctor);

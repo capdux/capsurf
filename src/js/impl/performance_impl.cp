@@ -93,6 +93,7 @@ import {
 pub let g_perf_entry_class_id: u32 = 0;
 pub let g_perf_mark_class_id: u32 = 0;
 pub let g_perf_measure_class_id: u32 = 0;
+pub let g_vis_state_entry_class_id: u32 = 0;
 pub let g_perf_resource_class_id: u32 = 0;
 pub let g_perf_nav_timing_class_id: u32 = 0;
 pub let g_perf_timing_class_id: u32 = 0;
@@ -397,6 +398,7 @@ fn getEntryOpaqueAny(val: JSValue): *!? {
     if (p := JS_GetOpaque(val, g_perf_entry_class_id)) return p;
     if (p := JS_GetOpaque(val, g_perf_mark_class_id)) return p;
     if (p := JS_GetOpaque(val, g_perf_measure_class_id)) return p;
+    if (p := JS_GetOpaque(val, g_vis_state_entry_class_id)) return p;
     if (p := JS_GetOpaque(val, g_perf_resource_class_id)) return p;
     if (p := JS_GetOpaque(val, g_perf_nav_timing_class_id)) return p;
     return null;
@@ -2422,6 +2424,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     if (g_perf_entry_class_id == 0) * = JS_NewClassID(rt, &g_perf_entry_class_id);
     if (g_perf_mark_class_id == 0) * = JS_NewClassID(rt, &g_perf_mark_class_id);
     if (g_perf_measure_class_id == 0) * = JS_NewClassID(rt, &g_perf_measure_class_id);
+    if (g_vis_state_entry_class_id == 0) * = JS_NewClassID(rt, &g_vis_state_entry_class_id);
     if (g_perf_resource_class_id == 0) * = JS_NewClassID(rt, &g_perf_resource_class_id);
     if (g_perf_nav_timing_class_id == 0) * = JS_NewClassID(rt, &g_perf_nav_timing_class_id);
     if (g_perf_timing_class_id == 0) * = JS_NewClassID(rt, &g_perf_timing_class_id);
@@ -2477,6 +2480,24 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_SetPrototype(ctx, measure_ctor, entry_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceMeasure", measure_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, measure_proto);
+
+    // 3b. VisibilityStateEntry (extends PerformanceEntry)
+    let vis_def = JSClassDef{ class_name: "VisibilityStateEntry", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_vis_state_entry_class_id, &vis_def);
+    webidlRegisterDescriptor(g_vis_state_entry_class_id, g_perf_entry_class_id, "VisibilityStateEntry");
+    const vis_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, vis_proto, entry_proto);
+    webidlDefineGetterSetter(ctx, vis_proto, "name", qjs_perf_entry_get_name, null);
+    webidlDefineGetterSetter(ctx, vis_proto, "entryType", qjs_perf_entry_get_entry_type, null);
+    webidlDefineGetterSetter(ctx, vis_proto, "startTime", qjs_perf_entry_get_start_time, null);
+    webidlDefineGetterSetter(ctx, vis_proto, "duration", qjs_perf_entry_get_duration, null);
+    webidlDefineToStringTag(ctx, vis_proto, "VisibilityStateEntry");
+    JS_SetClassProto(ctx, g_vis_state_entry_class_id, JS_DupValue(ctx, vis_proto));
+    const vis_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_entry_ctor, "VisibilityStateEntry", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, vis_ctor, vis_proto);
+    * = JS_SetPrototype(ctx, vis_ctor, entry_ctor);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "VisibilityStateEntry", vis_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, vis_proto);
 
     // 4. PerformanceResourceTiming (extends PerformanceEntry)
     let res_def = JSClassDef{ class_name: "PerformanceResourceTiming", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };

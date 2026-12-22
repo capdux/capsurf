@@ -3029,7 +3029,9 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
 
     const tag = ugGetElTagLower(uctx, element);
     if (from_parent_walk) {
-        return if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body")) vh else 0.0;
+        if (std.mem.eql(u8, tag, "html")) return vh;
+        if (std.mem.eql(u8, tag, "body") && ugIsQuirksModeOnly(uctx, element)) return vh;
+        return 0.0;
     }
     if (std.mem.eql(u8, tag, "img")) {
         const nh = ugGetF64Prop(uctx.ctx, element, "naturalHeight") ?? 0.0;

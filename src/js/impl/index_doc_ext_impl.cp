@@ -3418,6 +3418,18 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
             deDocChildrenRemove(ctx, kids, old_child);
             JS_FreeValue(ctx, kids);
             deDocSyncChildMeta(ctx, this_val, new_child);
+            const de_atom = JS_NewAtom(ctx, "documentElement");
+            let de_desc: JSPropertyDescriptor = undefined;
+            if (JS_GetOwnProperty(ctx, &de_desc, this_val, de_atom) > 0) {
+                const is_getter = (de_desc.flags & @as(i32, 1 << 4)) != 0;
+                if (!is_getter && deSameObj(de_desc.value, old_child)) {
+                    * = JS_DefinePropertyValue(ctx, this_val, de_atom, JS_DupValue(ctx, new_child), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
+                }
+                JS_FreeValue(ctx, de_desc.value);
+                JS_FreeValue(ctx, de_desc.getter);
+                JS_FreeValue(ctx, de_desc.setter);
+            }
+            JS_FreeAtom(ctx, de_atom);
             const pn = JS_GetPropertyStr(ctx, old_child, "parentNode");
             const same_p = deSameObj(pn, this_val);
             JS_FreeValue(ctx, pn);

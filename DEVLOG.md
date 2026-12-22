@@ -1613,3 +1613,7 @@
 ### P2529 (2026-12-22)
 - `ugResolveQuirksPctCbHeight` jumped `quirks/percentage-height-calculation.html` `6/52 -> 41/52` (`+35`) with zero regression on `blocks-ignore-line-height` (`4/4`) and `line-height-calculation` (`23/23`).
 - `idlharness` hit `5,370/5,823` & `2,466/2,831` (**78 consecutive positive batches, `+2,277` cumulative**).
+
+### P2530 (2026-12-22)
+- **79 consecutive positive `idlharness` batches (`+2,307` cumulative)**: `+30` in one batch (`5,390/5,823` & `2,476/2,831`).
+- `quirks/percentage-height-calculation.html` reached `46/52`; caught `img` border/padding height regression (`23/23 -> 20/23`) on `line-height-calculation.html` (fixing in `P2531`).

@@ -2483,8 +2483,8 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
         const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
         if (!jsIsUndefined(sym_iter) && !jsIsException(sym_iter)) {
             const sym_atom = JS_ValueToAtom(ctx, sym_iter);
-            const iter_fn = unsafe { JS_NewCFunction2(ctx, qjs_custom_state_set_values, "[Symbol.iterator]", 0, JS_CFUNC_generic, 0) };
-            * = unsafe { JS_DefinePropertyValue(ctx, css_proto, sym_atom, iter_fn, JS_PROP_C_W_E) };
+            const values_fn = unsafe { JS_GetPropertyStr(ctx, css_proto, "values") };
+            * = unsafe { JS_DefinePropertyValue(ctx, css_proto, sym_atom, values_fn, JS_PROP_C_W_E) };
             JS_FreeAtom(ctx, sym_atom);
         }
         JS_FreeValue(ctx, sym_iter);

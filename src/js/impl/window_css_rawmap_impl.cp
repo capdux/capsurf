@@ -10066,6 +10066,51 @@ fn rwFormatPxStr(alloc: std.mem.Allocator, raw_v: f64): ([]const u8)? {
     return unsafe { std.fmt.allocPrint(alloc, "{s}px", .{s[0..end]}) } catch null;
 }
 
+fn rwParseHtmlDimensionAttr(alloc: std.mem.Allocator, raw_in: []const u8, ignore_zero: bool): ([]const u8)? {
+    const raw = rwTrim(raw_in);
+    if (raw.len == 0) return null;
+    let i: usize = 0;
+    let has_digit = false;
+    while (i < raw.len && raw[i] >= '0' && raw[i] <= '9') : (i += 1) {
+        has_digit = true;
+    }
+    if (!has_digit) return null;
+    let dot_idx: usize = i;
+    if (i < raw.len && raw[i] == '.') {
+        dot_idx = i;
+        i += 1;
+        while (i < raw.len && raw[i] >= '0' && raw[i] <= '9') : (i += 1) {}
+    }
+    const num_str = raw[0..i];
+    if (ignore_zero) {
+        const val = std.fmt.parseFloat(f64, num_str) catch return null;
+        if (val <= 0.0) return null;
+    }
+    * = dot_idx;
+    const is_pct = i < raw.len && raw[i] == '%';
+    if (is_pct) {
+        return unsafe { std.fmt.allocPrint(alloc, "{s}%", .{num_str}) } catch null;
+    }
+    return unsafe { std.fmt.allocPrint(alloc, "{s}px", .{num_str}) } catch null;
+}
+
+fn rwIsHtmlBodyEl(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue): bool {
+    const ns_v = JS_GetPropertyStr(ctx, element, "namespaceURI");
+    defer JS_FreeValue(ctx, ns_v);
+    if (ns_v.tag == JS_TAG_NULL) return false;
+    if (ns_v.tag == JS_TAG_STRING) {
+        const ns_s = rwToAllocStr(ctx, alloc, ns_v) ?? "";
+        if (!std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml")) return false;
+    }
+    const ln_v = JS_GetPropertyStr(ctx, element, "localName");
+    defer JS_FreeValue(ctx, ln_v);
+    if (ln_v.tag == JS_TAG_STRING) {
+        const ln_s = rwToAllocStr(ctx, alloc, ln_v) ?? "";
+        if (!std.mem.eql(u8, ln_s, "body")) return false;
+    }
+    return true;
+}
+
 fn rwApplyAttrUaDefaults(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, el_tag_ua: []const u8, map: JSValue) {
     if (std.mem.eql(u8, el_tag_ua, "font")) {
         const fsz = rwTrim(rwGetAttribute(ctx, alloc, element, "size") ?? "");
@@ -10080,6 +10125,37 @@ fn rwApplyAttrUaDefaults(ctx: *JSContext, alloc: std.mem.Allocator, element: JSV
         if (m := mapped) rwMapSetStr(ctx, map, "font-size", m);
     } else if ((std.mem.eql(u8, el_tag_ua, "a") || std.mem.eql(u8, el_tag_ua, "area")) && rwHasAttribute(ctx, element, "href")) {
         rwMapSetStr(ctx, map, "color", "rgb(0, 0, 238)");
+    } else if (std.mem.eql(u8, el_tag_ua, "img")) {
+        if (h_attr := rwGetAttribute(ctx, alloc, element, "height")) {
+            if (dim := rwParseHtmlDimensionAttr(alloc, h_attr, false)) {
+                rwMapSetStr(ctx, map, "height", dim);
+            }
+        }
+        if (b_attr := rwGetAttribute(ctx, alloc, element, "border")) {
+            const bt = rwTrim(b_attr);
+            let bi: usize = 0;
+            while (bi < bt.len && bt[bi] >= '0' && bt[bi] <= '9') : (bi += 1) {}
+            if (bi > 0) {
+                const bv = std.fmt.parseInt(u32, bt[0..bi], 10) catch 0;
+                if (bv > 0) {
+                    const bpx = unsafe { std.fmt.allocPrint(alloc, "{d}px", .{bv}) } catch "0px";
+                    rwMapSetStr(ctx, map, "border-top-width", bpx);
+                    rwMapSetStr(ctx, map, "border-right-width", bpx);
+                    rwMapSetStr(ctx, map, "border-bottom-width", bpx);
+                    rwMapSetStr(ctx, map, "border-left-width", bpx);
+                    rwMapSetStr(ctx, map, "border-top-style", "solid");
+                    rwMapSetStr(ctx, map, "border-right-style", "solid");
+                    rwMapSetStr(ctx, map, "border-bottom-style", "solid");
+                    rwMapSetStr(ctx, map, "border-left-style", "solid");
+                }
+            }
+        }
+    } else if (std.mem.eql(u8, el_tag_ua, "table")) {
+        if (h_attr := rwGetAttribute(ctx, alloc, element, "height")) {
+            if (dim := rwParseHtmlDimensionAttr(alloc, h_attr, true)) {
+                rwMapSetStr(ctx, map, "height", dim);
+            }
+        }
     }
 }
 
@@ -10167,7 +10243,7 @@ fn rwApplyHtml5UaMapDefaults(
         else if (std.mem.eql(u8, tag, "h6")) fs_px = 10.72;
     }
 
-    if (std.mem.eql(u8, tag, "body")) {
+    if (std.mem.eql(u8, tag, "body") && rwIsHtmlBodyEl(ctx, alloc, element)) {
         rwMapSetStr(ctx, ua_map, "margin-top", "8px");
         rwMapSetStr(ctx, ua_map, "margin-right", "8px");
         rwMapSetStr(ctx, ua_map, "margin-bottom", "8px");
