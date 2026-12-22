@@ -5398,6 +5398,9 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     if (JS_GetOpaque(this_val, g_document_class_id) != null) return jsNull();
+    const od = getOwnDataPropStr(ctx, this_val, "_ownerDocument");
+    if (jsIsObject(od)) return od;
+    JS_FreeValue(ctx, od);
     const g = JS_GetGlobalObject(ctx);
     const doc = JS_GetPropertyStr(ctx, g, "document");
     JS_FreeValue(ctx, g);
@@ -5939,6 +5942,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const parent_id = node.parent;
     if (parent_id == NULL_NODE || @as(usize, parent_id) >= doc.nodes.items.len) {
         if (el.node_id == doc.root_element && doc.root_element != NULL_NODE) {
+            const od = getOwnDataPropStr(ctx, this_val, "ownerDocument");
+            if (jsIsObject(od)) return od;
+            JS_FreeValue(ctx, od);
             const global_obj = JS_GetGlobalObject(ctx);
             defer JS_FreeValue(ctx, global_obj);
             return JS_GetPropertyStr(ctx, global_obj, "document");
@@ -5958,13 +5964,20 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const parent_node = &doc.nodes.items[@as(usize, parent_id)];
     if (parent_node.node_type == NodeType.Document) {
         if (std.mem.eql(u8, parent_node.tag_name, "#shadow-root")) {
-            return createJsElement(ctx, el.dom_ctx, parent_id);
+            const sr_el = createJsElement(ctx, el.dom_ctx, parent_id);
+            propagateOwnerDocIfNonGlobal(ctx, this_val, sr_el);
+            return sr_el;
         }
+        const od = getOwnDataPropStr(ctx, this_val, "ownerDocument");
+        if (jsIsObject(od)) return od;
+        JS_FreeValue(ctx, od);
         const global_obj = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global_obj);
         return JS_GetPropertyStr(ctx, global_obj, "document");
     }
-    return createJsElement(ctx, el.dom_ctx, parent_id);
+    const parent_el = createJsElement(ctx, el.dom_ctx, parent_id);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, parent_el);
+    return parent_el;
 }
 
 @c fn js_element_set_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5994,7 +6007,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const node = &doc.nodes.items[@as(usize, el.node_id)];
     if (node.first_child == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, node.first_child);
+    const fc = createJsElement(ctx, el.dom_ctx, node.first_child);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, fc);
+    return fc;
 }
 
 @c fn js_element_get_first_element_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6009,7 +6024,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
         if (cn.node_type == NodeType.Element) {
-            return createJsElement(ctx, el.dom_ctx, ch);
+            const fec = createJsElement(ctx, el.dom_ctx, ch);
+            propagateOwnerDocIfNonGlobal(ctx, this_val, fec);
+            return fec;
         }
         ch = cn.next_sibling;
     }
@@ -6036,7 +6053,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const node = &doc.nodes.items[@as(usize, el.node_id)];
     if (node.last_child == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, node.last_child);
+    const lc = createJsElement(ctx, el.dom_ctx, node.last_child);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, lc);
+    return lc;
 }
 
 @c fn js_element_get_previous_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6049,7 +6068,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const node = &doc.nodes.items[@as(usize, el.node_id)];
     if (node.prev_sibling == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, node.prev_sibling);
+    const ps = createJsElement(ctx, el.dom_ctx, node.prev_sibling);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, ps);
+    return ps;
 }
 
 @c fn js_element_get_next_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6062,7 +6083,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
     const node = &doc.nodes.items[@as(usize, el.node_id)];
     if (node.next_sibling == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, node.next_sibling);
+    const ns = createJsElement(ctx, el.dom_ctx, node.next_sibling);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, ns);
+    return ns;
 }
 
 @c fn js_document_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -6120,7 +6143,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     defer unsafe { std.heap.c_allocator.free(sel_str); }
     const target_id = Matcher.querySelectorScoped(doc, el.node_id, sel_str);
     if (target_id == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, target_id);
+    const res_el = createJsElement(ctx, el.dom_ctx, target_id);
+    propagateOwnerDocIfNonGlobal(ctx, this_val, res_el);
+    return res_el;
 }
 
 @c fn js_element_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6144,6 +6169,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     let i: u32 = 0;
     while (i < matched_count) : (i += 1) {
         const el_val = createJsElement(ctx, el.dom_ctx, matched_ids[@as(usize, i)]);
+        propagateOwnerDocIfNonGlobal(ctx, this_val, el_val);
         * = JS_SetPropertyUint32(ctx, arr, i, el_val);
     }
     return arr;
@@ -6213,6 +6239,19 @@ fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValu
     }
     JS_FreeValue(ctx, gdoc);
     JS_FreeValue(ctx, g);
+}
+
+fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValue) {
+    if (dst_el.tag != JS_TAG_OBJECT || src_el.tag != JS_TAG_OBJECT) return;
+    let od = getOwnDataPropStr(ctx, src_el, "ownerDocument");
+    if (!jsIsObject(od)) {
+        JS_FreeValue(ctx, od);
+        od = getOwnDataPropStr(ctx, src_el, "_ownerDocument");
+    }
+    if (jsIsObject(od)) {
+        attachOwnerDocIfNonGlobal(ctx, od, dst_el);
+    }
+    JS_FreeValue(ctx, od);
 }
 
 @c fn js_document_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

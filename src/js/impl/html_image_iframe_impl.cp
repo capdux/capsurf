@@ -5867,8 +5867,15 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        var nestedFrames = newDoc.querySelectorAll("iframe, frame");
             \\        for (var nfi = 0; nfi < nestedFrames.length; nfi++) {
             \\          var nf = nestedFrames[nfi];
-            \\          if (nf && !nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function") {
-            \\            globalThis.__capsurf_on_iframe_connected(nf, allowScripts ? undefined : { forceLazy: true });
+            \\          if (nf) {
+            \\            try {
+            \\              if (newDoc !== globalThis.document && nf.ownerDocument !== newDoc) {
+            \\                Object.defineProperty(nf, "ownerDocument", { value: newDoc, writable: true, configurable: true });
+            \\              }
+            \\            } catch (_eOd) {}
+            \\            if (!nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function") {
+            \\              globalThis.__capsurf_on_iframe_connected(nf, allowScripts ? undefined : { forceLazy: true });
+            \\            }
             \\          }
             \\        }
             \\      } catch (e) {}

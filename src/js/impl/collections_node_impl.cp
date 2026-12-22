@@ -1152,6 +1152,7 @@ let HC_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(this_val, &cid);
     if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'namedItem': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
     const list = evalCollectionList(ctx, data, cid);
     if (jsIsException(list)) return list;
@@ -2141,6 +2142,7 @@ let ALL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_all_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_html_all_collection_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'HTMLAllCollection': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
     const name_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const key = jsValToSliceAlloc(ctx, name_val) orelse return jsException();

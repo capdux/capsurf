@@ -1379,6 +1379,13 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
     return hmtTrackAttrOrManualGet(ctx, this_val, "id", "id", true);
 }
 
+@c fn qjs_tt_in_band_metadata_track_dispatch_type_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNewString(ctx, "");
+}
+
 @c fn qjs_tt_mode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1559,7 +1566,7 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
     const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_simple_ev_prop_get, "", 0, 0, 1, @ptrCast(&data[0])) };
     const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_simple_ev_prop_set, "", 1, 0, 1, @ptrCast(&data[0])) };
     const atom = JS_NewAtom(ctx, prop_name.ptr);
-    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
 }
 
@@ -2959,6 +2966,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     webidlDefineGetterSetter(ctx, tt_proto, "label", qjs_tt_label_get, null);
     webidlDefineGetterSetter(ctx, tt_proto, "language", qjs_tt_language_get, null);
     webidlDefineGetterSetter(ctx, tt_proto, "id", qjs_tt_id_get, null);
+    webidlDefineGetterSetter(ctx, tt_proto, "inBandMetadataTrackDispatchType", qjs_tt_in_band_metadata_track_dispatch_type_get, null);
     webidlDefineGetterSetter(ctx, tt_proto, "mode", qjs_tt_mode_get, qjs_tt_mode_set);
     webidlDefineGetterSetter(ctx, tt_proto, "cues", qjs_tt_cues_get, null);
     webidlDefineGetterSetter(ctx, tt_proto, "activeCues", qjs_tt_active_cues_get, null);
