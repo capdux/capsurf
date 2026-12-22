@@ -1690,3 +1690,7 @@
 
 ### P2551 (2026-12-22)
 - **Historic Milestone**: **`100` consecutive positive `idlharness` batches (P2438–P2551)** — **`8,467 / 8,654 (97.8%)`**, **`+2,908` cumulative subtests** (`4,096 -> 5,709` https, `1,463 -> 2,758` any; `Worker` 100% green, only 114 / 73 fails remaining!).
+
+### P2552 (2026-12-22)
+- Crossed **`98.0%` combined** on `html/dom/idlharness.{https,any}.html` (`8,483 / 8,654`: `5,717/5,823` & `2,766/2,831`, **101 consecutive positive batches, `+2,924` cumulative**; only 106 / 65 fails left!).
+- Reverted `layout.cp`/`painter.cp` vertical marker experiment after diff grew slightly (`2940->3068`, `3054->3166`).

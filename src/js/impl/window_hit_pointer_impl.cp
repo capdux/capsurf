@@ -3427,6 +3427,29 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     return jsUndefined();
 }
 
+@c fn whpSharedWorkerPortGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!whpIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const ws = unsafe { JS_GetPropertyStr(ctx, this_val, "_ws") };
+    defer JS_FreeValue(ctx, ws);
+    if (jsIsException(ws)) return ws;
+    if (!whpIsObj(ws)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const is_shared = unsafe { JS_GetPropertyStr(ctx, ws, "is_shared") };
+    const shared = jsToBool(ctx, is_shared);
+    JS_FreeValue(ctx, is_shared);
+    if (!shared) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const cp_port = unsafe { JS_GetPropertyStr(ctx, ws, "client_port") };
+    if (jsIsException(cp_port)) return cp_port;
+    return cp_port;
+}
+
 @c fn whpSharedWorkerPortMsgFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -3478,7 +3501,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
                 const p1 = unsafe { JS_GetPropertyStr(ctx, mc, "port1") };
                 const p2 = unsafe { JS_GetPropertyStr(ctx, mc, "port2") };
                 if (whpIsObj(p1)) {
-                    unsafe { * = JS_DefinePropertyValueStr(ctx, sw_obj, "port", JS_DupValue(ctx, p1), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE); }
+                    unsafe { * = JS_SetPropertyStr(ctx, ws, "client_port", JS_DupValue(ctx, p1)); }
                 }
                 if (whpIsObj(p2)) {
                     let pdata: [1]JSValue = [ sw_obj ];
@@ -3560,6 +3583,12 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
         JS_FreeAtom(ctx, atom);
         JS_FreeValue(ctx, kv);
     }
+    {
+        const port_g = JS_NewCFunction2(ctx, whpSharedWorkerPortGet, "get port", 0, JS_CFUNC_generic, 0);
+        const port_atom = JS_NewAtom(ctx, "port");
+        * = JS_DefinePropertyGetSet(ctx, sw_proto, port_atom, port_g, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, port_atom);
+    }
     whpMarkNative(ctx, global, sw_ctor, "SharedWorker");
     JS_FreeValue(ctx, sw_proto);
 
@@ -3567,6 +3596,52 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     whpSetGlobalAll(ctx, global, "SharedWorker", sw_ctor);
     JS_FreeValue(ctx, w_ctor);
     JS_FreeValue(ctx, sw_ctor);
+}
+
+fn whpRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): JSValue {
+    const te_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TypeError") };
+    defer JS_FreeValue(ctx, te_ctor);
+    let e_val = jsUndefined();
+    if (JS_IsFunction(ctx, te_ctor)) {
+        const m_v = jsNewString(ctx, msg);
+        const args: [1]JSValue = [ m_v ];
+        const created = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, m_v);
+        if (!jsIsException(created)) {
+            e_val = created;
+        } else {
+            whpClearExc(ctx);
+        }
+    }
+    const res = whpPromiseReject(ctx, global, e_val);
+    JS_FreeValue(ctx, e_val);
+    return res;
+}
+
+@c fn whpWorkletCtorFn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn whpWorkletAddModuleFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!whpIsObj(this_val)) {
+        return whpRejectTypeError(ctx, global, "Illegal invocation");
+    }
+    const brand = unsafe { JS_GetPropertyStr(ctx, this_val, "_is_worklet") };
+    const is_wk = jsToBool(ctx, brand);
+    JS_FreeValue(ctx, brand);
+    if (!is_wk) {
+        return whpRejectTypeError(ctx, global, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return whpRejectTypeError(ctx, global, "Failed to execute 'addModule' on 'Worklet': 1 argument required, but only 0 present.");
+    }
+    return whpPromiseResolve(ctx, global, jsUndefined());
 }
 
 // ============================================================================
@@ -5613,6 +5688,32 @@ fn installWebRtcAndMisc(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, ie_ctor);
     JS_FreeValue(ctx, dce_ctor);
     JS_FreeValue(ctx, te_ctor);
+
+    // 10. Worklet (illegal constructor, addModule(moduleURL, optional options))
+    const wk_ctor = JS_NewCFunction2(ctx, whpWorkletCtorFn, "Worklet", 0, WHP_CFUNC_CONSTRUCTOR_OR_FUNC, 0);
+    const wk_proto = JS_NewObject(ctx);
+    JS_SetConstructor(ctx, wk_ctor, wk_proto);
+    webidlDefineToStringTag(ctx, wk_proto, "Worklet");
+    webidlDefineMethod(ctx, wk_proto, "addModule", whpWorkletAddModuleFn, 1);
+    whpMarkNative(ctx, global, wk_ctor, "Worklet");
+    {
+        const cur_wk = unsafe { JS_GetPropertyStr(ctx, global, "Worklet") };
+        if (jsIsUndefined(cur_wk)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, global, "Worklet", JS_DupValue(ctx, wk_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+        }
+        JS_FreeValue(ctx, cur_wk);
+        const win_wk = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+        if (whpIsObj(win_wk) && !whpSameObj(win_wk, global)) {
+            const cur_wwk = unsafe { JS_GetPropertyStr(ctx, win_wk, "Worklet") };
+            if (jsIsUndefined(cur_wwk)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, win_wk, "Worklet", JS_DupValue(ctx, wk_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+            }
+            JS_FreeValue(ctx, cur_wwk);
+        }
+        JS_FreeValue(ctx, win_wk);
+    }
+    JS_FreeValue(ctx, wk_proto);
+    JS_FreeValue(ctx, wk_ctor);
 
     // 10. IdleDetector
     const cur_idle = unsafe { JS_GetPropertyStr(ctx, global, "IdleDetector") };

@@ -2799,3 +2799,7 @@
 - `src/js/impl/window_hit_pointer_impl.cp`: add brand checks to `Worker.prototype.{terminate, postMessage, onmessage, onmessageerror, onerror}`.
 - `src/eval/wpt_native_runner.cp`: remove Window-scope `WorkerGlobalScope`/`DedicatedWorkerGlobalScope` injection from `worker_shim_js`.
 - Result: **`html/dom/idlharness.https.html` `5,709/5,823` (`+7`, 114 left)**, **`html/dom/idlharness.any.html` `2,758/2,831` (`+9`, 73 left)**; **100 consecutive positive batches (`+2,908` cumulative, `8,467/8,654 = 97.8%`)!**
+
+### P2552 (2026-12-22)
+- `src/js/impl/window_hit_pointer_impl.cp`: move `SharedWorker.port` to branded prototype getter and register `Worklet` interface.
+- Result: **`html/dom/idlharness.https.html` `5,717/5,823` (`+8`, 106 left)**, **`html/dom/idlharness.any.html` `2,766/2,831` (`+8`, 65 left)**; **101 consecutive positive batches (`8,483/8,654 = 98.0%`, `+2,924` cumulative)!**
