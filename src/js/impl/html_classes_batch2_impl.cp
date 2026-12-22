@@ -514,6 +514,60 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     "name",           // 15 (27)
 ];
 
+const B2_BRAND_NONE: i32 = 0;
+const B2_BRAND_A: i32 = 1;
+const B2_BRAND_AREA: i32 = 2;
+
+fn b2ClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn b2RequireTagBrand(ctx: *JSContext, this_val: JSValue, expected_tag: []const u8): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+    if (jsIsException(tv)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_tag.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_tag);
+}
+
+fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
+    if (brand == B2_BRAND_A) return b2RequireTagBrand(ctx, this_val, "A");
+    if (brand == B2_BRAND_AREA) return b2RequireTagBrand(ctx, this_val, "AREA");
+    return true;
+}
+
 @c fn qjs_b2_reflect_str_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -525,7 +579,8 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx < REFLECT_STR_ATTRS.len) {
         return htmlReflectGetStr(ctx, this_val, REFLECT_STR_ATTRS[idx]);
     }
@@ -545,7 +600,8 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (idx < REFLECT_STR_ATTRS.len) {
         if (idx == 2) {
@@ -589,7 +645,8 @@ const REFLECT_BOOL_ATTRS: [7][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
     return htmlReflectGetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx]);
 }
@@ -603,28 +660,39 @@ const REFLECT_BOOL_ATTRS: [7][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx], v);
 }
 
-fn defineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+fn defineReflectStrBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectStrBranded(ctx, proto, js_name, attr_idx, B2_BRAND_NONE);
+}
+
+fn defineReflectBoolBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
 }
 
 fn defineReflectBool(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
-    let dummy: [1]JSValue = [jsUndefined()];
-    const atom = unsafe { JS_NewAtom(ctx, js_name) };
-    defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_bool_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
-    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+    defineReflectBoolBranded(ctx, proto, js_name, attr_idx, B2_BRAND_NONE);
 }
 
 const REFLECT_URL_ATTRS: [3][]const u8 = [
@@ -895,7 +963,8 @@ const DTL_SLOT_NAMES: [4]cstring = [
     * = argv;
     * = func_data;
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= DTL_SLOT_NAMES.len) return jsUndefined();
     const slot_name = DTL_SLOT_NAMES[idx];
     const cached = unsafe { JS_GetPropertyStr(ctx, this_val, slot_name.ptr) };
@@ -909,9 +978,10 @@ const DTL_SLOT_NAMES: [4]cstring = [
     if (!JS_IsFunction(ctx, dtl_ctor)) return jsUndefined();
 
     let fd: [1]JSValue = [this_val];
-    const getter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_get, "get", 0, magic, 1, @ptrCast(&fd[0])) };
+    const idx_i32 = @as(i32, @intCast(idx));
+    const getter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_get, "get", 0, idx_i32, 1, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, getter_fn);
-    const setter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_set, "set", 1, magic, 1, @ptrCast(&fd[0])) };
+    const setter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_cb_set, "set", 1, idx_i32, 1, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, setter_fn);
 
     let sup_set = jsNull();
@@ -963,19 +1033,25 @@ const DTL_SLOT_NAMES: [4]cstring = [
 ): JSValue {
     * = func_data;
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= DTL_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, DTL_ATTRS[idx], v);
 }
 
-fn defineAttrTokenList(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, dtl_idx: i32) {
+fn defineAttrTokenListBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, dtl_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_get, js_name, 0, dtl_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_set, js_name, 1, dtl_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (dtl_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_dtl_prop_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineAttrTokenList(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, dtl_idx: i32) {
+    defineAttrTokenListBranded(ctx, proto, js_name, dtl_idx, B2_BRAND_NONE);
 }
 
 // ============================================================================
@@ -1075,7 +1151,8 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     * = argv;
     * = func_data;
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= URL_DECOMP_PROPS.len) return jsNewString(ctx, "");
 
     const raw = callGetAttribute(ctx, this_val, "href");
@@ -1137,7 +1214,8 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
 ): JSValue {
     * = func_data;
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx == 0 || idx >= URL_DECOMP_PROPS.len) return jsUndefined(); // origin is readonly
     const raw = callGetAttribute(ctx, this_val, "href");
     defer JS_FreeValue(ctx, raw);
@@ -1166,19 +1244,86 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     return jsUndefined();
 }
 
-fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
-    webidlDefineGetterSetter(ctx, proto, "href", qjs_hyperlink_href_get, qjs_hyperlink_href_set);
+@c fn qjs_a_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_tostring(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_anchor_text_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_anchor_text_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_a_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_area_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_area_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_area_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_tostring(ctx, this_val, argc, argv);
+}
+@c fn qjs_area_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_area_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
+fn installHyperlinkDecompositionBranded(ctx: *JSContext, proto: JSValue, brand: i32) {
+    if (brand == B2_BRAND_A) {
+        webidlDefineGetterSetter(ctx, proto, "href", qjs_a_href_get, qjs_a_href_set);
+    } else if (brand == B2_BRAND_AREA) {
+        webidlDefineGetterSetter(ctx, proto, "href", qjs_area_href_get, qjs_area_href_set);
+    } else {
+        webidlDefineGetterSetter(ctx, proto, "href", qjs_hyperlink_href_get, qjs_hyperlink_href_set);
+    }
     let dummy: [1]JSValue = [jsUndefined()];
     let i: usize = 0;
     while (i < URL_DECOMP_PROPS.len) : (i += 1) {
         const pname = URL_DECOMP_PROPS[i].ptr;
         const atom = unsafe { JS_NewAtom(ctx, pname) };
-        const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_get, pname, 0, @as(i32, @intCast(i)), 0, @ptrCast(&dummy[0])) };
-        const s = if (i == 0) jsUndefined() else unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_set, pname, 1, @as(i32, @intCast(i)), 0, @ptrCast(&dummy[0])) };
+        const magic = (brand << 8) | (@as(i32, @intCast(i)) & 0xFF);
+        const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_get, pname, 0, magic, 0, @ptrCast(&dummy[0])) };
+        const s = if (i == 0) jsUndefined() else unsafe { JS_NewCFunctionData2(ctx, qjs_hyperlink_part_set, pname, 1, magic, 0, @ptrCast(&dummy[0])) };
         * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
         JS_FreeAtom(ctx, atom);
     }
-    webidlDefineMethod(ctx, proto, "toString", qjs_hyperlink_tostring, 0);
+    if (brand == B2_BRAND_A) {
+        webidlDefineMethod(ctx, proto, "toString", qjs_a_tostring, 0);
+    } else if (brand == B2_BRAND_AREA) {
+        webidlDefineMethod(ctx, proto, "toString", qjs_area_tostring, 0);
+    } else {
+        webidlDefineMethod(ctx, proto, "toString", qjs_hyperlink_tostring, 0);
+    }
+}
+
+fn installHyperlinkDecomposition(ctx: *JSContext, proto: JSValue) {
+    installHyperlinkDecompositionBranded(ctx, proto, B2_BRAND_NONE);
 }
 
 // ============================================================================
@@ -2995,37 +3140,37 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 1. HTMLAnchorElement
     const a_proto = initBatch2Class(ctx, rt, global_obj, &g_html_anchor_element_class_id, "HTMLAnchorElement", "HTMLAnchorElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, a_proto);
-    installHyperlinkDecomposition(ctx, a_proto);
-    defineReflectStr(ctx, a_proto, "target", 0);
-    defineReflectStr(ctx, a_proto, "download", 1);
-    defineReflectStr(ctx, a_proto, "ping", 2);
-    defineReflectStr(ctx, a_proto, "rel", 3);
-    defineAttrTokenList(ctx, a_proto, "relList", 0);
-    defineReflectStr(ctx, a_proto, "hreflang", 4);
-    defineReflectStr(ctx, a_proto, "type", 5);
-    defineReflectStr(ctx, a_proto, "coords", 7);
-    defineReflectStr(ctx, a_proto, "shape", 8);
-    defineReflectStr(ctx, a_proto, "charset", 15);
-    defineReflectStr(ctx, a_proto, "rev", 16);
-    webidlDefineGetterSetter(ctx, a_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
-    webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
+    installHyperlinkDecompositionBranded(ctx, a_proto, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "target", 0, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "download", 1, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "ping", 2, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "rel", 3, B2_BRAND_A);
+    defineAttrTokenListBranded(ctx, a_proto, "relList", 0, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "hreflang", 4, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "type", 5, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "coords", 7, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "shape", 8, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "charset", 15, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "rev", 16, B2_BRAND_A);
+    webidlDefineGetterSetter(ctx, a_proto, "text", qjs_a_text_get, qjs_a_text_set);
+    webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_a_referrer_policy_get, qjs_a_referrer_policy_set);
 
     // 2. HTMLAreaElement
     const area_proto = initBatch2Class(ctx, rt, global_obj, &g_html_area_element_class_id, "HTMLAreaElement", "HTMLAreaElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, area_proto);
-    installHyperlinkDecomposition(ctx, area_proto);
-    defineReflectStr(ctx, area_proto, "alt", 6);
-    defineReflectStr(ctx, area_proto, "coords", 7);
-    defineReflectStr(ctx, area_proto, "shape", 8);
-    defineReflectStr(ctx, area_proto, "target", 0);
-    defineReflectStr(ctx, area_proto, "type", 5);
-    defineReflectStr(ctx, area_proto, "download", 1);
-    defineReflectStr(ctx, area_proto, "ping", 2);
-    defineReflectStr(ctx, area_proto, "rel", 3);
-    defineAttrTokenList(ctx, area_proto, "relList", 0);
-    defineReflectStr(ctx, area_proto, "hreflang", 4);
-    webidlDefineGetterSetter(ctx, area_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
-    defineReflectBool(ctx, area_proto, "noHref", 0);
+    installHyperlinkDecompositionBranded(ctx, area_proto, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "alt", 6, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "coords", 7, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "shape", 8, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "target", 0, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "type", 5, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "download", 1, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "ping", 2, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "rel", 3, B2_BRAND_AREA);
+    defineAttrTokenListBranded(ctx, area_proto, "relList", 0, B2_BRAND_AREA);
+    defineReflectStrBranded(ctx, area_proto, "hreflang", 4, B2_BRAND_AREA);
+    webidlDefineGetterSetter(ctx, area_proto, "referrerPolicy", qjs_area_referrer_policy_get, qjs_area_referrer_policy_set);
+    defineReflectBoolBranded(ctx, area_proto, "noHref", 0, B2_BRAND_AREA);
 
     // 3. HTMLBaseElement
     const base_proto = initBatch2Class(ctx, rt, global_obj, &g_html_base_element_class_id, "HTMLBaseElement", "HTMLBaseElement", html_el_ctor, html_el_proto);

@@ -42,6 +42,7 @@ import {
     JS_FreeValue,
     JS_FreeValueRT,
     JS_DupValue,
+    JS_GetException,
     JS_GetOpaque,
     JS_SetOpaque,
     JS_MarkValue,
@@ -3976,13 +3977,59 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     return obj;
 }
 
+fn taClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn taRequireTextAreaBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!fcIsObj(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        taClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        taClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+    if (jsIsException(tv)) {
+        taClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        taClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 8) return false;
+    const s = unsafe { ptr.?[0..8] };
+    return std.ascii.eqlIgnoreCase(s, "textarea");
+}
+
 @c fn qjs_textarea_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val; * = argc; * = argv;
+    * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, "textarea");
 }
 
 @c fn qjs_textarea_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (fcGetPropBool(ctx, this_val, "_valueDirty")) {
         const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_value") };
         if (!jsIsUndefined(v)) return v;
@@ -3999,6 +4046,7 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_textarea_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cur_v = qjs_textarea_get_value(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, cur_v);
     const cur_s = fcJsValToAlloc(ctx, cur_v) ?? "";
@@ -4026,10 +4074,12 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
 
 @c fn qjs_textarea_get_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return getTextAreaDefaultValueJs(ctx, this_val);
 }
 
 @c fn qjs_textarea_set_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const prev_v = getTextAreaDefaultValueJs(ctx, this_val);
     const prev_raw = fcJsValToAlloc(ctx, prev_v) ?? "";
     const has_prev = !jsIsNull(prev_v) && !jsIsUndefined(prev_v);
@@ -4061,6 +4111,7 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
 
 @c fn qjs_textarea_get_text_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "value") };
     defer JS_FreeValue(ctx, v);
     return jsInt(@as(i32, @intCast(fcGetPropU32(ctx, v, "length"))));
@@ -4119,80 +4170,101 @@ fn fcReflectSetPosU32(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8, v
 
 @c fn qjs_textarea_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcReflectGetPosU32(ctx, this_val, "rows", 2);
 }
 @c fn qjs_textarea_set_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcReflectSetPosU32(ctx, this_val, "rows", fcArgAt(argc, argv, 0), 2);
 }
 
 @c fn qjs_textarea_get_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcReflectGetPosU32(ctx, this_val, "cols", 20);
 }
 @c fn qjs_textarea_set_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcReflectSetPosU32(ctx, this_val, "cols", fcArgAt(argc, argv, 0), 20);
 }
 
 @c fn qjs_textarea_get_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "wrap");
 }
 @c fn qjs_textarea_set_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "wrap", fcArgAt(argc, argv, 0));
 }
 
 @c fn qjs_textarea_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "autocomplete");
 }
 @c fn qjs_textarea_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "autocomplete", fcArgAt(argc, argv, 0));
 }
 
 @c fn qjs_textarea_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 @c fn qjs_textarea_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "name", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_dirname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "dirname");
 }
 @c fn qjs_textarea_set_dirname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "dirname", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "disabled");
 }
 @c fn qjs_textarea_set_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "disabled", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "required");
 }
 @c fn qjs_textarea_set_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "required", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_read_only(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "readonly");
 }
 @c fn qjs_textarea_set_read_only(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "readonly", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_placeholder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "placeholder");
 }
 @c fn qjs_textarea_set_placeholder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "placeholder", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_textarea_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcFindAssociatedForm(ctx, this_val);
 }
 
@@ -4209,9 +4281,11 @@ fn getLengthAttr(ctx: *JSContext, el: JSValue, attr: [*:0]const u8): i32 {
 
 @c fn qjs_textarea_get_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(getLengthAttr(ctx, this_val, "maxlength"));
 }
 @c fn qjs_textarea_set_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let n: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &n, fcArgAt(argc, argv, 0)) };
     if (n < 0) return webidlThrowDOMException(ctx, "maxLength: negative value", "IndexSizeError");
@@ -4223,9 +4297,11 @@ fn getLengthAttr(ctx: *JSContext, el: JSValue, attr: [*:0]const u8): i32 {
 
 @c fn qjs_textarea_get_min_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(getLengthAttr(ctx, this_val, "minlength"));
 }
 @c fn qjs_textarea_set_min_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let n: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &n, fcArgAt(argc, argv, 0)) };
     if (n < 0) return webidlThrowDOMException(ctx, "minLength: negative value", "IndexSizeError");
@@ -4315,9 +4391,11 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 
 @c fn qjs_ta_get_sel_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(fcGetPropI32(ctx, this_val, "_selectionStart", 0));
 }
 @c fn qjs_ta_set_sel_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let n: u32 = 0;
     let n_i: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &n_i, fcArgAt(argc, argv, 0)) };
@@ -4333,9 +4411,11 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 
 @c fn qjs_ta_get_sel_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(fcGetPropI32(ctx, this_val, "_selectionEnd", 0));
 }
 @c fn qjs_ta_set_sel_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const start_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionStart") };
     const dir_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionDirection") };
     defer JS_FreeValue(ctx, start_v);
@@ -4345,12 +4425,14 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 
 @c fn qjs_ta_get_sel_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionDirection") };
     if (!jsIsUndefined(v) && !jsIsNull(v)) return v;
     JS_FreeValue(ctx, v);
     return jsNewString(ctx, "none");
 }
 @c fn qjs_ta_set_sel_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const start_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionStart") };
     const end_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionEnd") };
     defer JS_FreeValue(ctx, start_v);
@@ -4359,12 +4441,14 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 }
 
 @c fn qjs_ta_set_selection_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'setSelectionRange': 2 arguments required.");
     return taSetSelectionRangeImpl(ctx, this_val, fcArgAt(argc, argv, 0), fcArgAt(argc, argv, 1), fcArgAt(argc, argv, 2));
 }
 
 @c fn qjs_ta_select(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
@@ -4395,6 +4479,7 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 }
 
 @c fn qjs_ta_set_range_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!taRequireTextAreaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setRangeText': 1 argument required.");
     const repl_v = fcArgAt(argc, argv, 0);
     const repl_s = fcJsValToAlloc(ctx, repl_v) ?? return jsUndefined();

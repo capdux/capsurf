@@ -1356,3 +1356,7 @@
 
 ### P2439-P2440 (2026-12-22)
 - Brand-checking 52 `Document.prototype` and 99 `HTMLInputElement.prototype` handlers added +116 subtests in `html/dom/idlharness.{https,any}.html` (+138 total with `HTMLElement` in P2438).
+
+### P2441 (2026-12-22)
+- Closed 103-file directory `#71` `/html/semantics/forms/the-input-element/` (`103/103 = 100.0%`).
+- Brand-checking `HTMLTextAreaElement`/`HTMLAnchorElement`/`HTMLAreaElement` (case-insensitive for XHTML `tagName`) added +144 subtests (+282 cumulative across P2438–P2441).

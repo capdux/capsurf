@@ -15699,15 +15699,31 @@ fn wtgTdInsertTextIntoFormEl(
     } else {
         let actual_ins = ins;
         if (wtgTdHasAttr(ctx, el, "maxlength")) {
-            const ml = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, el, "maxLength", -1.0)));
-            if (ml >= 0) {
-                const max_u = @as(usize, @intCast(ml));
-                const base_len = cur.len - (sel_e - sel_s);
-                if (base_len >= max_u) {
-                    actual_ins = "";
-                } else {
-                    const rem = max_u - base_len;
-                    if (actual_ins.len > rem) actual_ins = actual_ins[0..rem];
+            let maxlength_applies = wtgTdTagIs(ctx, el, "TEXTAREA");
+            if (!maxlength_applies) {
+                const tp_v = unsafe { JS_GetPropertyStr(ctx, el, "type") };
+                const tp_s = wtgToSlice(ctx, alloc, tp_v);
+                JS_FreeValue(ctx, tp_v);
+                defer unsafe { alloc.free(tp_s); }
+                maxlength_applies =
+                    std.ascii.eqlIgnoreCase(tp_s, "text") ||
+                    std.ascii.eqlIgnoreCase(tp_s, "search") ||
+                    std.ascii.eqlIgnoreCase(tp_s, "url") ||
+                    std.ascii.eqlIgnoreCase(tp_s, "tel") ||
+                    std.ascii.eqlIgnoreCase(tp_s, "email") ||
+                    std.ascii.eqlIgnoreCase(tp_s, "password");
+            }
+            if (maxlength_applies) {
+                const ml = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, el, "maxLength", -1.0)));
+                if (ml >= 0) {
+                    const max_u = @as(usize, @intCast(ml));
+                    const base_len = cur.len - (sel_e - sel_s);
+                    if (base_len >= max_u) {
+                        actual_ins = "";
+                    } else {
+                        const rem = max_u - base_len;
+                        if (actual_ins.len > rem) actual_ins = actual_ins[0..rem];
+                    }
                 }
             }
         }

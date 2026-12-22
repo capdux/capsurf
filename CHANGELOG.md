@@ -2224,3 +2224,8 @@
 ## P2439-P2440 (2026-12-22)
 - `src/js/impl/index_doc_ext_impl.cp`: add `deRequireDocBrand` brand checks to 52 `Document.prototype` getters/setters/methods.
 - `src/js/impl/html_input_impl.cp`: add `hiRequireInputBrand` brand checks to 99 `HTMLInputElement.prototype` handlers (+116 subtests across `html/dom/idlharness.{https,any}.html`; `/html/semantics/forms/the-input-element/` `102/103`).
+
+## P2441 (2026-12-22)
+- `src/js/impl/window_tail_globals_impl.cp`: gate `maxlength` truncation in `wtgTdInsertTextIntoFormEl` to `TEXTAREA` and `text/search/url/tel/email/password` (`maxlength-number.html` `1/1 PASS`, closes dir `#71` `/html/semantics/forms/the-input-element/` `103/103`).
+- `src/js/impl/html_forms_core_impl.cp`: add case-insensitive `taRequireTextAreaBrand` to 30 `HTMLTextAreaElement` handlers (`the-textarea-element/` `17/17 PASS`).
+- `src/js/impl/html_classes_batch2_impl.cp`: add case-insensitive magic-encoded `A`/`AREA` brand checks (+144 subtests across `html/dom/idlharness.{https,any}.html`).
