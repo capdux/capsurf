@@ -2499,10 +2499,28 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     return jsUndefined();
 }
 
+fn b3RejectTypeError(ctx: *JSContext, msg: []const u8): JSValue {
+    * = webidlThrowTypeError(ctx, msg);
+    const err_val = JS_GetException(ctx);
+    defer JS_FreeValue(ctx, err_val);
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
+    if (jsIsException(promise)) return promise;
+    const resolve_fn = funcs[0];
+    const reject_fn = funcs[1];
+    defer {
+        JS_FreeValue(ctx, resolve_fn);
+        JS_FreeValue(ctx, reject_fn);
+    }
+    const rr = jsCall1(ctx, reject_fn, jsUndefined(), err_val);
+    JS_FreeValue(ctx, rr);
+    return promise;
+}
+
 @c fn qjs_media_play(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return b3RejectTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };

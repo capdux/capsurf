@@ -88,6 +88,7 @@ let g_sw_reg_class_id: u32 = 0;
 let g_sw_class_id: u32 = 0;
 let g_visual_viewport_class_id: u32 = 0;
 let g_bar_prop_class_id: u32 = 0;
+let g_external_class_id: u32 = 0;
 let g_vtt_region_class_id: u32 = 0;
 let g_navigate_event_class_id: u32 = 0;
 let g_navigation_class_id: u32 = 0;
@@ -272,6 +273,27 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
 @c fn qjs_bar_prop_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
     return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+// ============================================================================
+// 4c. External
+// ============================================================================
+
+@c fn qjs_external_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_external_add_search_provider(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!webidlCheckBrand(ctx, this_val, g_external_class_id)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
+@c fn qjs_external_is_search_provider_installed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!webidlCheckBrand(ctx, this_val, g_external_class_id)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
 }
 
 @c fn qjs_bar_prop_get_visible(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -983,6 +1005,38 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
             JS_FreeAtom(ctx, bp_atom);
             JS_FreeValue(ctx, bp_inst);
         }
+    }
+
+    // 4c. External + Window.external readonly [SameObject] attribute
+    if (g_external_class_id == 0) * = JS_NewClassID(rt, &g_external_class_id);
+    let ext_def = JSClassDef{ class_name: "External", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_external_class_id, &ext_def);
+    webidlRegisterDescriptor(g_external_class_id, 0, "External");
+    const ext_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, ext_proto, "AddSearchProvider", qjs_external_add_search_provider, 0);
+    webidlDefineMethod(ctx, ext_proto, "IsSearchProviderInstalled", qjs_external_is_search_provider_installed, 0);
+    webidlDefineToStringTag(ctx, ext_proto, "External");
+    JS_SetClassProto(ctx, g_external_class_id, JS_DupValue(ctx, ext_proto));
+    const ext_ctor = unsafe { JS_NewCFunction2(ctx, qjs_external_ctor, "External", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ext_ctor, ext_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "External", ext_ctor);
+    JS_FreeValue(ctx, ext_ctor);
+    JS_FreeValue(ctx, ext_proto);
+
+    const ext_inst = JS_NewObjectClass(ctx, g_external_class_id);
+    if (!jsIsException(ext_inst)) {
+        const ext_atom = unsafe { JS_NewAtom(ctx, "external") };
+        let ext_fd: [1]JSValue = [ext_inst];
+        const ext_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get external", 0, 0, 1, @ptrCast(&ext_fd[0])) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, ext_atom, ext_getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        const win_ext = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+        if (!jsIsUndefined(win_ext) && !jsIsNull(win_ext) && win_ext.tag == JS_TAG_OBJECT && !wmSameObj(win_ext, global_obj)) {
+            const ext_getter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, "get external", 0, 0, 1, @ptrCast(&ext_fd[0])) };
+            * = unsafe { JS_DefinePropertyGetSet(ctx, win_ext, ext_atom, ext_getter_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        }
+        JS_FreeValue(ctx, win_ext);
+        JS_FreeAtom(ctx, ext_atom);
+        JS_FreeValue(ctx, ext_inst);
     }
 
     // 5. VTTRegion

@@ -2157,7 +2157,31 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_decode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) {
+        let resolvers: [2]JSValue = [jsUndefined(), jsUndefined()];
+        const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolvers[0]) });
+        if (jsIsException(promise)) return promise;
+        const resolve_fn = resolvers[0];
+        const reject_fn = resolvers[1];
+        defer JS_FreeValue(ctx, resolve_fn);
+        defer JS_FreeValue(ctx, reject_fn);
+
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const te_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TypeError") };
+        defer JS_FreeValue(ctx, te_ctor);
+        let err_obj = jsNewString(ctx, "Illegal invocation");
+        if (JS_IsFunction(ctx, te_ctor)) {
+            let eargs: [1]JSValue = [err_obj];
+            const constructed = JS_CallConstructor(ctx, te_ctor, 1, unsafe { @ptrCast(&eargs[0]) });
+            JS_FreeValue(ctx, err_obj);
+            err_obj = constructed;
+        }
+        const rres = jsCall1(ctx, reject_fn, jsUndefined(), err_obj);
+        JS_FreeValue(ctx, err_obj);
+        JS_FreeValue(ctx, rres);
+        return promise;
+    }
 
     let resolvers: [2]JSValue = [jsUndefined(), jsUndefined()];
     const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolvers[0]) });

@@ -2336,3 +2336,8 @@
 - `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLAnchorElement.prototype.name`.
 - `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_media_track_impl.cp`: brand all remaining `defineReflect*` call sites (all 5 HTML reflect files now have 0 unbranded calls).
 - Result: `html/dom/idlharness.https.html` `4,728 -> 4,734/5,823` (`+6`), `html/dom/idlharness.any.html` `2,064 -> 2,068/2,831` (`+4`); **`+1,243` cumulative** across P2438–P2459.
+
+## P2460 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `External` interface and readonly `SameObject` `window.external` getter.
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: return rejected `TypeError` Promises from `HTMLImageElement.decode()` and `HTMLMediaElement.play()` on invalid `this` (WebIDL §3.7.5).
+- Result: `html/dom/idlharness.https.html` `4,734 -> 4,749/5,823` (`+15`), `html/dom/idlharness.any.html` `2,068 -> 2,078/2,831` (`+10`); **`+1,268` cumulative** across P2438–P2460.

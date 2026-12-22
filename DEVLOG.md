@@ -1415,3 +1415,6 @@
 
 ### P2459 (2026-12-22)
 - Completed 100% brand-check coverage across all 5 HTML reflect files (`batch1/2/3`, `media_track`, `reflect_idl`); reached **+1,243 cumulative subtests** across 21 consecutive positive batches.
+
+### P2460 (2026-12-22)
+- Reached **+1,268 cumulative subtests** across 22 consecutive positive batches on `html/dom/idlharness.{https,any}.html`.
