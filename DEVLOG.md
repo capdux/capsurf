@@ -1470,3 +1470,6 @@
 
 ### P2486–P2487 (2026-12-22)
 - Cleared all `?include=(Document|Window)` checks on `idlharness.https.html` (`4,947/5,822`) and `AudioTrackList`/`VideoTrackList` on `idlharness.any.html` (`2,211/2,831`, **`+1,599` cumulative** across 39 consecutive positive batches).
+
+### P2488 (2026-12-22)
+- Hit `4,971/5,822` on `idlharness.https.html` and `2,233/2,831` on `idlharness.any.html` (**`+46` in 1 batch, `+1,645` cumulative** across 40 consecutive positive batches) by linking `document.all` to `HTMLAllCollection.prototype` and registering `AudioTrack`/`VideoTrack`.

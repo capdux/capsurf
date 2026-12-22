@@ -3719,6 +3719,15 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const base = JS_NewObject(ctx);
+    const all_ctor = deGetGlobalOrFallback(ctx, global, "HTMLAllCollection");
+    if (deIsObj(all_ctor)) {
+        const all_proto = JS_GetPropertyStr(ctx, all_ctor, "prototype");
+        if (deIsObj(all_proto)) {
+            * = JS_SetPrototype(ctx, base, all_proto);
+        }
+        JS_FreeValue(ctx, all_proto);
+    }
+    JS_FreeValue(ctx, all_ctor);
     let bdata: [2]JSValue = [this_val, base];
     const ni = JS_NewCFunctionData2(ctx, qjs_de_all_named_item, "namedItem", 1, 0, 1, &bdata);
     const it = JS_NewCFunctionData2(ctx, qjs_de_all_item, "item", 1, 0, 2, &bdata);
