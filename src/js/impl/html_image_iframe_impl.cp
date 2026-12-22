@@ -5264,22 +5264,21 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      }
             \\    });
             \\  } catch (e) {}
-            \\  var __in_iframe_vp_dim = false;
             \\  function getIframeViewportDim(el, axis) {
-            \\    if (__in_iframe_vp_dim) return axis === "width" ? 300 : 150;
+            \\    if (g && g.__capsurf_in_iframe_vp_dim) return axis === "width" ? 300 : 150;
             \\    var inVpDims = Boolean(g && g.__capsurf_in_vp_dims);
-            \\    __in_iframe_vp_dim = true;
+            \\    if (g) g.__capsurf_in_iframe_vp_dim = true;
             \\    try {
             \\      try {
             \\        var inlineRaw = el && el.style && el.style[axis] ? String(el.style[axis]).trim() : "";
             \\        var im = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(inlineRaw);
             \\        if (im) { var n = parseFloat(im[1]); if (Number.isFinite(n) && n > 0) return Math.round(n); }
             \\      } catch (e) {}
-            \\      try {
-            \\        var cval = axis === "width" ? el.clientWidth : el.clientHeight;
-            \\        if (typeof cval === "number" && cval > 0) return cval;
-            \\      } catch (e) {}
             \\      if (!inVpDims) {
+            \\        try {
+            \\          var cval = axis === "width" ? el.clientWidth : el.clientHeight;
+            \\          if (typeof cval === "number" && cval > 0) return cval;
+            \\        } catch (e) {}
             \\        try {
             \\          if (typeof el.getBoundingClientRect === "function") {
             \\            var r = el.getBoundingClientRect();
@@ -5303,7 +5302,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      } catch (e) {}
             \\      return axis === "width" ? 300 : 150;
             \\    } finally {
-            \\      __in_iframe_vp_dim = false;
+            \\      if (g) g.__capsurf_in_iframe_vp_dim = false;
             \\    }
             \\  }
             \\  Object.defineProperty(contentWindow, "innerWidth", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "width"); } });

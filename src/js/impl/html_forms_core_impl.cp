@@ -51,6 +51,7 @@ import {
     JS_GetRuntime,
     JS_PROP_CONFIGURABLE,
     JS_PROP_ENUMERABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
@@ -3877,6 +3878,7 @@ fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_select_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'HTMLSelectElement': 1 argument required, but only 0 present.");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     return fcCallMethod1(ctx, opts, "item", fcArgAt(argc, argv, 0));
@@ -3884,6 +3886,7 @@ fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_select_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'HTMLSelectElement': 1 argument required, but only 0 present.");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     return fcCallMethod1(ctx, opts, "namedItem", fcArgAt(argc, argv, 0));
@@ -5138,6 +5141,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
 
     const legacy_opt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_option_legacy_ctor, "Option", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, legacy_opt_ctor, opt_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, opt_proto, "constructor", JS_DupValue(ctx, opt_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
     fcSetGlobalOnAll(ctx, global_obj, "Option", legacy_opt_ctor, true);
     JS_FreeValue(ctx, legacy_opt_ctor);
 

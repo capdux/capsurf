@@ -2574,3 +2574,10 @@
 ### P2511 (2026-12-22)
 - `src/js/impl/html_forms_core_impl.cp`: add branded `showPicker` on `HTMLSelectElement.prototype` and own branded `labels` getters on `HTMLSelectElement.prototype` and `HTMLTextAreaElement.prototype`.
 - Result: **`html/dom/idlharness.https.html` `5,155 -> 5,159/5,822` (`+4`)**, **`html/dom/idlharness.any.html` `2,299 -> 2,302/2,831` (`+3`, crossed `2,300`!)**; **`60` consecutive positive batches (`+1,902` cumulative, P2438–P2511).**
+
+### P2512 (2026-12-22)
+- `src/js/impl/html_forms_core_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLSelectElement.{item,namedItem}` and restore `HTMLOptionElement.prototype.constructor = HTMLOptionElement`.
+- `src/js/impl/html_media_track_impl.cp`: add branded `HTMLOutputElement.prototype.htmlFor` (`DOMTokenList`).
+- `src/js/impl/html_image_iframe_impl.cp`: guard `el.clientWidth`/`el.clientHeight` inside `if (!inVpDims)` and replace closure-local `__in_iframe_vp_dim` with shared `g.__capsurf_in_iframe_vp_dim`.
+- `src/js/impl/window_css_rawmap_impl.cp` & `src/js/impl/animations_css_impl.cp`: set `global.__capsurf_in_vp_dims = true` around `innerWidth`/`innerHeight` lookups.
+- Result: **`intersection-observer/cross-origin-tall-iframe-rendering.sub.html` `1/1 PASS`** (896ms, `PASS=11,591`, `FAIL=152`), `same-origin-grand-child-iframe.sub.html` **`1/1 PASS`** (`15,068ms -> 1,592ms`, 9.5x faster), `cross-origin-tall-iframe.sub.html` now finishes in `6,240ms`, `html/dom/idlharness.https.html` `5,159 -> 5,164/5,822` (`+5`), `html/dom/idlharness.any.html` `2,302 -> 2,304/2,831` (`+2`); **61 consecutive positive batches (`+1,909` cumulative, P2438–P2512).**

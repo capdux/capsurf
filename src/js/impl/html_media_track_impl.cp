@@ -1937,6 +1937,84 @@ fn hmtRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []co
     return std.ascii.eqlIgnoreCase(s, expected_local);
 }
 
+fn hmtRequireOutputBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    return hmtRequireLocalBrand(ctx, this_val, "output");
+}
+
+@c fn qjs_output_for_get_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const el = unsafe { func_data[0] };
+    const raw = hmtCallAttrGet(ctx, el, "for");
+    if (jsIsException(raw)) {
+        hmtClearException(ctx);
+        return jsNewString(ctx, "");
+    }
+    if (jsIsNull(raw) || jsIsUndefined(raw)) {
+        JS_FreeValue(ctx, raw);
+        return jsNewString(ctx, "");
+    }
+    return raw;
+}
+
+@c fn qjs_output_for_set_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val; * = magic;
+    const el = unsafe { func_data[0] };
+    const val = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const res = hmtCallAttrSet(ctx, el, "for", val);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+@c fn qjs_output_get_html_for(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_htmlFor") };
+    if (!jsIsUndefined(cached) && !jsIsNull(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const dtl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMTokenList") };
+    defer JS_FreeValue(ctx, dtl_ctor);
+    if (!JS_IsFunction(ctx, dtl_ctor)) return jsUndefined();
+
+    let fdata: [1]JSValue = [this_val];
+    const get_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_output_for_get_cb, "getFor", 0, 0, 1, @ptrCast(&fdata[0])) };
+    const set_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_output_for_set_cb, "setFor", 1, 0, 1, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, get_fn);
+    defer JS_FreeValue(ctx, set_fn);
+
+    let cargs: [3]JSValue = [get_fn, set_fn, jsNull()];
+    const list_obj = JS_CallConstructor(ctx, dtl_ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+    if (jsIsException(list_obj)) return list_obj;
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_htmlFor", JS_DupValue(ctx, list_obj)) };
+    return list_obj;
+}
+
+@c fn qjs_output_set_html_for(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireOutputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const res = hmtCallAttrSet(ctx, this_val, "for", val);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
 @c fn qjs_hmt_meta_attr_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3295,6 +3373,11 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLOutputElement");
         if (hmtIsObj(p)) {
             hmtDefineReflectStrBranded(ctx, p, "name", "name", false, 10);
+            const hf_get = unsafe { JS_NewCFunction2(ctx, qjs_output_get_html_for, "get htmlFor", 0, JS_CFUNC_generic, 0) };
+            const hf_set = unsafe { JS_NewCFunction2(ctx, qjs_output_set_html_for, "set htmlFor", 1, JS_CFUNC_generic, 0) };
+            const hf_atom = unsafe { JS_NewAtom(ctx, "htmlFor") };
+            * = JS_DefinePropertyGetSet(ctx, p, hf_atom, hf_get, hf_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+            JS_FreeAtom(ctx, hf_atom);
         }
         JS_FreeValue(ctx, p);
     }

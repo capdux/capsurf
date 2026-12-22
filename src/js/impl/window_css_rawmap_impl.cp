@@ -1190,6 +1190,9 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
     }
     g_in_rw_view_dims = true;
     defer { g_in_rw_view_dims = false; }
+    const prev_vp = rwGetBoolProp(ctx, global_obj, "__capsurf_in_vp_dims", false);
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
+    defer { * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(prev_vp)); }
 
     let target = global_obj;
     let owned_win: JSValue = jsNull();

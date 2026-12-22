@@ -1522,6 +1522,13 @@ fn getAnimViewportSizeForEl(ctx: *JSContext, el: JSValue, vw_out: *f64, vh_out: 
     }
     g_in_anim_vp_lookup = true;
     defer { g_in_anim_vp_lookup = false; }
+    const anim_g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, anim_g);
+    const prev_anim_vp_v = unsafe { JS_GetPropertyStr(ctx, anim_g, "__capsurf_in_vp_dims") };
+    const prev_anim_vp = if (jsIsException(prev_anim_vp_v)) false else jsToBool(ctx, prev_anim_vp_v);
+    if (jsIsException(prev_anim_vp_v)) clearPendingException(ctx) else JS_FreeValue(ctx, prev_anim_vp_v);
+    unsafe { * = JS_SetPropertyStr(ctx, anim_g, "__capsurf_in_vp_dims", jsBool(true)); }
+    defer { unsafe { * = JS_SetPropertyStr(ctx, anim_g, "__capsurf_in_vp_dims", jsBool(prev_anim_vp)); } }
 
     vw_out.* = 1280.0;
     vh_out.* = 720.0;

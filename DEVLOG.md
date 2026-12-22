@@ -1550,3 +1550,7 @@
 
 ### P2511 (2026-12-22)
 - Triple milestone: **`60` consecutive positive `idlharness` batches**, crossed **`2,300`** on `idlharness.any.html` (`2,302/2,831`), and crossed **`+1,900` cumulative** (`+1,902`: `5,159/5,822` & `2,302/2,831`).
+
+### P2512 (2026-12-22)
+- Eliminated the `gdb`-confirmed cross-iframe `getIframeViewportDim` re-entrancy fanout: closed **`cross-origin-tall-iframe-rendering.sub.html`** (`1/1 PASS`, 896ms, `PASS=11,591`, `FAIL=152`), sped up `same-origin-grand-child-iframe.sub.html` 9.5x (`1,592ms`), and unblocked `cross-origin-tall-iframe.sub.html` (`6,240ms`).
+- Reached **61 consecutive positive `idlharness` batches (`+1,909` cumulative)**.
