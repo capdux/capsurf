@@ -2570,3 +2570,7 @@
 - `src/js/impl/html_forms_core_impl.cp`: add branded constraint validation members (`willValidate`/`validity`/`validationMessage`/`setCustomValidity`/`checkValidity`/`reportValidity`) on `HTMLSelectElement` and `HTMLTextAreaElement`.
 - `src/js/impl/observer_impl.cp`: default `<iframe>` replaced-element dimensions to `300.0 x 150.0` in `ioComputeSubdocElementRect`.
 - Result: **`intersection-observer/same-origin-grand-child-iframe.sub.html` `1/1 PASS`** (`PASS=11,590`, `FAIL=153`), `html/dom/idlharness.https.html` `5,143 -> 5,155/5,822` (`+12`), `html/dom/idlharness.any.html` `2,287 -> 2,299/2,831` (`+12`); **`+24` in 1 batch, `+1,895` cumulative** across 59 consecutive positive batches (P2438–P2510).
+
+### P2511 (2026-12-22)
+- `src/js/impl/html_forms_core_impl.cp`: add branded `showPicker` on `HTMLSelectElement.prototype` and own branded `labels` getters on `HTMLSelectElement.prototype` and `HTMLTextAreaElement.prototype`.
+- Result: **`html/dom/idlharness.https.html` `5,155 -> 5,159/5,822` (`+4`)**, **`html/dom/idlharness.any.html` `2,299 -> 2,302/2,831` (`+3`, crossed `2,300`!)**; **`60` consecutive positive batches (`+1,902` cumulative, P2438–P2511).**

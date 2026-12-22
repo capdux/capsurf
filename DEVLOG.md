@@ -1547,3 +1547,6 @@
 ### P2510 (2026-12-22)
 - Closed **`intersection-observer/same-origin-grand-child-iframe.sub.html`** (`1/1 PASS`, `PASS=11,590`, `FAIL=153`) after the 6-stage chain (P2489 `DOMRect` clone -> P2491 `right`/`bottom` -> P2502 `nWin` `hasOwnProperty` -> P2508 `g_io_in_boxless` -> P2509 cross-iframe `vp_dims` re-entrancy -> P2510 default `300x150` iframe size).
 - Hit `5,155/5,822` & `2,299/2,831` (**`+1,895` cumulative** across 59 consecutive positive batches).
+
+### P2511 (2026-12-22)
+- Triple milestone: **`60` consecutive positive `idlharness` batches**, crossed **`2,300`** on `idlharness.any.html` (`2,302/2,831`), and crossed **`+1,900` cumulative** (`+1,902`: `5,159/5,822` & `2,302/2,831`).
