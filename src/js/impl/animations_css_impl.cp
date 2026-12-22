@@ -690,23 +690,34 @@ fn absUnitScale(unit: []const u8): f64? {
     return null;
 }
 
+fn animViewportUnitScale(unit: []const u8): f64? {
+    if (eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "dvw")) {
+        return g_anim_vp_vw / 100.0;
+    }
+    if (eqlIgnoreCase(unit, "vh") || eqlIgnoreCase(unit, "svh") || eqlIgnoreCase(unit, "lvh") || eqlIgnoreCase(unit, "dvh")) {
+        return g_anim_vp_vh / 100.0;
+    }
+    if (eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "dvi")) {
+        return g_anim_vp_vi / 100.0;
+    }
+    if (eqlIgnoreCase(unit, "vb") || eqlIgnoreCase(unit, "svb") || eqlIgnoreCase(unit, "lvb") || eqlIgnoreCase(unit, "dvb")) {
+        return g_anim_vp_vb / 100.0;
+    }
+    if (eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "dvmin")) {
+        return @min(g_anim_vp_vw, g_anim_vp_vh) / 100.0;
+    }
+    if (eqlIgnoreCase(unit, "vmax") || eqlIgnoreCase(unit, "svmax") || eqlIgnoreCase(unit, "lvmax") || eqlIgnoreCase(unit, "dvmax")) {
+        return @max(g_anim_vp_vw, g_anim_vp_vh) / 100.0;
+    }
+    return null;
+}
+
 fn isSupportedLengthUnit(unit: []const u8): bool {
     if (absUnitScale(unit) != null) return true;
+    if (animViewportUnitScale(unit) != null) return true;
     return eqlIgnoreCase(unit, "em") || eqlIgnoreCase(unit, "rem") ||
         eqlIgnoreCase(unit, "lh") || eqlIgnoreCase(unit, "rlh") ||
         eqlIgnoreCase(unit, "ex") || eqlIgnoreCase(unit, "ch") ||
-        eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "vh") ||
-        eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "vb") ||
-        eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "vmax") ||
-        eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "svh") ||
-        eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "svb") ||
-        eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "svmax") ||
-        eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "lvh") ||
-        eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "lvb") ||
-        eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "lvmax") ||
-        eqlIgnoreCase(unit, "dvw") || eqlIgnoreCase(unit, "dvh") ||
-        eqlIgnoreCase(unit, "dvi") || eqlIgnoreCase(unit, "dvb") ||
-        eqlIgnoreCase(unit, "dvmin") || eqlIgnoreCase(unit, "dvmax") ||
         std.mem.eql(u8, unit, "%");
 }
 
@@ -816,6 +827,12 @@ fn parseLinearLengthTerms(val: []const u8, prop: []const u8, out: *LinearTerms):
         const final_num = next_sign * num_val;
         if (scale := absUnitScale(raw_u)) {
             linearTermsAdd(out, "px", final_num * scale);
+        } else if (g_anim_has_vp) {
+            if (vp_scale := animViewportUnitScale(raw_u)) {
+                linearTermsAdd(out, "px", final_num * vp_scale);
+            } else {
+                linearTermsAdd(out, raw_u, final_num);
+            }
         } else {
             linearTermsAdd(out, raw_u, final_num);
         }
@@ -1170,24 +1187,7 @@ fn lengthToPx(s: []const u8, fs_px: f64): f64? {
     if (scale := absUnitScale(unit)) return num_val * scale;
     if (eqlIgnoreCase(unit, "em")) return num_val * (if (fs_px > 0.0) fs_px else 16.0);
     if (eqlIgnoreCase(unit, "rem")) return num_val * 16.0;
-    if (eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "dvw")) {
-        return num_val * (g_anim_vp_vw / 100.0);
-    }
-    if (eqlIgnoreCase(unit, "vh") || eqlIgnoreCase(unit, "svh") || eqlIgnoreCase(unit, "lvh") || eqlIgnoreCase(unit, "dvh")) {
-        return num_val * (g_anim_vp_vh / 100.0);
-    }
-    if (eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "dvi")) {
-        return num_val * (g_anim_vp_vi / 100.0);
-    }
-    if (eqlIgnoreCase(unit, "vb") || eqlIgnoreCase(unit, "svb") || eqlIgnoreCase(unit, "lvb") || eqlIgnoreCase(unit, "dvb")) {
-        return num_val * (g_anim_vp_vb / 100.0);
-    }
-    if (eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "dvmin")) {
-        return num_val * (@min(g_anim_vp_vw, g_anim_vp_vh) / 100.0);
-    }
-    if (eqlIgnoreCase(unit, "vmax") || eqlIgnoreCase(unit, "svmax") || eqlIgnoreCase(unit, "lvmax") || eqlIgnoreCase(unit, "dvmax")) {
-        return num_val * (@max(g_anim_vp_vw, g_anim_vp_vh) / 100.0);
-    }
+    if (vp_scale := animViewportUnitScale(unit)) return num_val * vp_scale;
     return null;
 }
 
@@ -3254,6 +3254,13 @@ fn interpolateAnimValue(
                 let buf: [64]u8 = [0; 64];
                 const s = std.fmt.bufPrint(&buf, "{d}", .{r}) catch return null;
                 return dupeStr(alloc, s);
+            }
+            if (g_anim_has_vp) {
+                if (vp_scale := animViewportUnitScale(unit)) {
+                    const ns = formatAnimNum(alloc, v * vp_scale) ?? return null;
+                    defer freeSlice(alloc, ns);
+                    return appendSuffix(alloc, ns, "px");
+                }
             }
             const ns = formatAnimNum(alloc, v) ?? return null;
             defer freeSlice(alloc, ns);

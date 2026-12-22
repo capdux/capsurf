@@ -70,12 +70,17 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { getUserActivationClassId } from "./html_element_impl.cp";
 
 pub let g_navigator_class_id: u32 = 0;
+pub let g_plugin_array_class_id: u32 = 0;
+pub let g_mime_type_array_class_id: u32 = 0;
 pub let g_screenorientation_class_id: u32 = 0;
 pub let g_screen_class_id: u32 = 0;
 pub let g_mediaquerylist_class_id: u32 = 0;
 pub let g_mediaquerylistevent_class_id: u32 = 0;
+
+let g_navigator_brand_sentinel: u8 = 0;
 
 const BEACON_QUOTA_BYTES: usize = 65536;
 
@@ -197,15 +202,28 @@ fn parseFloatSimple(s: []const u8): f64? {
 // ---------------------------------------------------------------------------
 
 struct NavigatorData {
-    dummy: u8,
+    user_activation: JSValue,
+    plugins: JSValue,
+    mime_types: JSValue,
 }
 
 @c fn qjs_navigator_finalizer(rt: *JSRuntime, val: JSValue) {
-    * = rt;
     if (ptr := JS_GetOpaque(val, g_navigator_class_id)) {
         const data = unsafe { @as(*NavigatorData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.user_activation);
+        JS_FreeValueRT(rt, data.plugins);
+        JS_FreeValueRT(rt, data.mime_types);
         // QuickJS opaque objects freed in GC finalizers.
-    unsafe { std.heap.c_allocator.destroy(data); }
+        unsafe { std.heap.c_allocator.destroy(data); }
+    }
+}
+
+@c fn qjs_navigator_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_navigator_class_id)) {
+        const data = unsafe { @as(*NavigatorData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.user_activation, mark_func);
+        JS_MarkValue(rt, data.plugins, mark_func);
+        JS_MarkValue(rt, data.mime_types, mark_func);
     }
 }
 
@@ -214,6 +232,158 @@ struct NavigatorData {
     * = argc;
     * = argv;
     return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_navigator_get_oscpu(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    return newJsStr(ctx, "Linux x86_64");
+}
+
+@c fn qjs_navigator_taint_enabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    return jsBool(false);
+}
+
+@c fn qjs_navigator_java_enabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    return jsBool(false);
+}
+
+@c fn qjs_navigator_get_user_activation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_navigator_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*NavigatorData, @ptrCast(ptr.?)) };
+    if (jsIsUndefined(data.user_activation)) {
+        const ua_cid = getUserActivationClassId();
+        if (ua_cid != 0) {
+            const ua = JS_NewObjectClass(ctx, ua_cid);
+            if (jsIsException(ua)) return jsException();
+            * = unsafe { JS_SetOpaque(ua, @ptrCast(&g_navigator_brand_sentinel)) };
+            data.user_activation = ua;
+        } else {
+            const global = JS_GetGlobalObject(ctx);
+            const ua_ctor = unsafe { JS_GetPropertyStr(ctx, global, "UserActivation") };
+            const ua_proto = unsafe { JS_GetPropertyStr(ctx, ua_ctor, "prototype") };
+            const ua = JS_NewObject(ctx);
+            if (!jsIsUndefined(ua_proto) && !jsIsException(ua_proto) && ua_proto.tag == JS_TAG_OBJECT) {
+                * = JS_SetPrototype(ctx, ua, ua_proto);
+            }
+            JS_FreeValue(ctx, ua_proto);
+            JS_FreeValue(ctx, ua_ctor);
+            JS_FreeValue(ctx, global);
+            data.user_activation = ua;
+        }
+    }
+    return JS_DupValue(ctx, data.user_activation);
+}
+
+@c fn qjs_navigator_get_plugins(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_navigator_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*NavigatorData, @ptrCast(ptr.?)) };
+    if (jsIsUndefined(data.plugins)) {
+        const pa = JS_NewObjectClass(ctx, g_plugin_array_class_id);
+        if (jsIsException(pa)) return jsException();
+        * = unsafe { JS_SetOpaque(pa, @ptrCast(&g_navigator_brand_sentinel)) };
+        data.plugins = pa;
+    }
+    return JS_DupValue(ctx, data.plugins);
+}
+
+@c fn qjs_navigator_get_mime_types(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_navigator_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*NavigatorData, @ptrCast(ptr.?)) };
+    if (jsIsUndefined(data.mime_types)) {
+        const ma = JS_NewObjectClass(ctx, g_mime_type_array_class_id);
+        if (jsIsException(ma)) return jsException();
+        * = unsafe { JS_SetOpaque(ma, @ptrCast(&g_navigator_brand_sentinel)) };
+        data.mime_types = ma;
+    }
+    return JS_DupValue(ctx, data.mime_types);
+}
+
+@c fn qjs_plugin_array_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_plugin_array_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_array_class_id) == null) return jsException();
+    return jsInt(0);
+}
+
+@c fn qjs_plugin_array_refresh(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_array_class_id) == null) return jsException();
+    return jsUndefined();
+}
+
+@c fn qjs_plugin_array_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_array_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'PluginArray': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
+}
+
+@c fn qjs_plugin_array_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_plugin_array_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'PluginArray': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
+}
+
+@c fn qjs_mime_type_array_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_mime_type_array_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_array_class_id) == null) return jsException();
+    return jsInt(0);
+}
+
+@c fn qjs_mime_type_array_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_array_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'MimeTypeArray': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
+}
+
+@c fn qjs_mime_type_array_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mime_type_array_class_id) == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'namedItem' on 'MimeTypeArray': 1 argument required, but only 0 present.");
+    }
+    return jsNull();
 }
 
 @c fn qjs_navigator_get_user_agent(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2013,7 +2183,7 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     let nav_def = JSClassDef{
         class_name: "Navigator",
         finalizer: qjs_navigator_finalizer,
-        gc_mark: null,
+        gc_mark: qjs_navigator_gc_mark,
         call_fn: null,
         exotic: null,
     };
@@ -2023,6 +2193,7 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, nav_proto, "userAgent", qjs_navigator_get_user_agent, null);
     webidlDefineGetterSetter(ctx, nav_proto, "appVersion", qjs_navigator_get_app_version, null);
     webidlDefineGetterSetter(ctx, nav_proto, "platform", qjs_navigator_get_platform, null);
+    webidlDefineGetterSetter(ctx, nav_proto, "oscpu", qjs_navigator_get_oscpu, null);
     webidlDefineGetterSetter(ctx, nav_proto, "appName", qjs_navigator_get_app_name, null);
     webidlDefineGetterSetter(ctx, nav_proto, "appCodeName", qjs_navigator_get_app_code_name, null);
     webidlDefineGetterSetter(ctx, nav_proto, "product", qjs_navigator_get_product, null);
@@ -2038,6 +2209,11 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, nav_proto, "maxTouchPoints", qjs_navigator_get_max_touch_points, null);
     webidlDefineGetterSetter(ctx, nav_proto, "webdriver", qjs_navigator_get_webdriver, null);
     webidlDefineGetterSetter(ctx, nav_proto, "pdfViewerEnabled", qjs_navigator_get_pdf_viewer_enabled, null);
+    webidlDefineGetterSetter(ctx, nav_proto, "userActivation", qjs_navigator_get_user_activation, null);
+    webidlDefineGetterSetter(ctx, nav_proto, "plugins", qjs_navigator_get_plugins, null);
+    webidlDefineGetterSetter(ctx, nav_proto, "mimeTypes", qjs_navigator_get_mime_types, null);
+    webidlDefineMethod(ctx, nav_proto, "taintEnabled", qjs_navigator_taint_enabled, 0);
+    webidlDefineMethod(ctx, nav_proto, "javaEnabled", qjs_navigator_java_enabled, 0);
     webidlDefineMethod(ctx, nav_proto, "sendBeacon", qjs_navigator_send_beacon, 1);
     webidlDefineMethod(ctx, nav_proto, "registerProtocolHandler", qjs_navigator_register_protocol_handler, 2);
     webidlDefineMethod(ctx, nav_proto, "unregisterProtocolHandler", qjs_navigator_unregister_protocol_handler, 2);
@@ -2049,11 +2225,60 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Navigator", nav_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, nav_proto);
 
+    // 1b. PluginArray
+    if (g_plugin_array_class_id == 0) * = JS_NewClassID(rt, &g_plugin_array_class_id);
+    let pa_def = JSClassDef{
+        class_name: "PluginArray",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_plugin_array_class_id, &pa_def);
+    webidlRegisterDescriptor(g_plugin_array_class_id, 0, "PluginArray");
+    const pa_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, pa_proto, "length", qjs_plugin_array_get_length, null);
+    webidlDefineMethod(ctx, pa_proto, "refresh", qjs_plugin_array_refresh, 0);
+    webidlDefineMethod(ctx, pa_proto, "item", qjs_plugin_array_item, 1);
+    webidlDefineMethod(ctx, pa_proto, "namedItem", qjs_plugin_array_named_item, 1);
+    webidlDefineToStringTag(ctx, pa_proto, "PluginArray");
+    JS_SetClassProto(ctx, g_plugin_array_class_id, JS_DupValue(ctx, pa_proto));
+    const pa_ctor = unsafe { JS_NewCFunction2(ctx, qjs_plugin_array_ctor, "PluginArray", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, pa_ctor, pa_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PluginArray", pa_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, pa_proto);
+
+    // 1c. MimeTypeArray
+    if (g_mime_type_array_class_id == 0) * = JS_NewClassID(rt, &g_mime_type_array_class_id);
+    let ma_def = JSClassDef{
+        class_name: "MimeTypeArray",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_mime_type_array_class_id, &ma_def);
+    webidlRegisterDescriptor(g_mime_type_array_class_id, 0, "MimeTypeArray");
+    const ma_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, ma_proto, "length", qjs_mime_type_array_get_length, null);
+    webidlDefineMethod(ctx, ma_proto, "item", qjs_mime_type_array_item, 1);
+    webidlDefineMethod(ctx, ma_proto, "namedItem", qjs_mime_type_array_named_item, 1);
+    webidlDefineToStringTag(ctx, ma_proto, "MimeTypeArray");
+    JS_SetClassProto(ctx, g_mime_type_array_class_id, JS_DupValue(ctx, ma_proto));
+    const ma_ctor = unsafe { JS_NewCFunction2(ctx, qjs_mime_type_array_ctor, "MimeTypeArray", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ma_ctor, ma_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MimeTypeArray", ma_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ma_proto);
+
     const nav_inst = JS_NewObjectClass(ctx, g_navigator_class_id);
     if (!jsIsException(nav_inst)) {
         // QuickJS opaque object freed in GC finalizer.
         if (nav_data := unsafe { std.heap.c_allocator.create(NavigatorData) } catch null) {
-            nav_data.* = NavigatorData{ dummy: 0 };
+            nav_data.* = NavigatorData{
+                user_activation: jsUndefined(),
+                plugins: jsUndefined(),
+                mime_types: jsUndefined(),
+            };
             * = unsafe { JS_SetOpaque(nav_inst, @ptrCast(nav_data)) };
             unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "navigator", nav_inst, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
         } else {

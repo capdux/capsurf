@@ -1671,3 +1671,7 @@
 
 ### P2546 (2026-12-22)
 - Cleared **`DOMParser`** and **`Sanitizer`** (`+58`: `5,638/5,823` & `2,692/2,831`, **95 consecutive positive batches, `+2,771` cumulative, `96.3%`** — only 185 / 139 fails remaining!).
+
+### P2547 (2026-12-22)
+- Cleared `Navigator` (`+58`: `5,669/5,823` & `2,719/2,831`, **96 consecutive positive batches, `+2,829` cumulative, `96.9%`** — only 154 / 112 fails remaining!).
+- `viewport-units-keyframes.html` now converts all 24 viewport units to `px` (`"50vw" -> "300px"`, next fix: iframe viewport width `200` instead of `600`).

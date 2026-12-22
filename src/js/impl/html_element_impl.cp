@@ -105,6 +105,10 @@ pub let g_custom_element_registry_class_id: u32 = 0;
 pub let g_html_dialog_element_class_id: u32 = 0;
 pub let g_user_activation_class_id: u32 = 0;
 
+pub fn getUserActivationClassId(): u32 {
+    return g_user_activation_class_id;
+}
+
 let g_empty_u8_arr: [0]u8 = [];
 const ARIA_PROP_COUNT: usize = 43;
 

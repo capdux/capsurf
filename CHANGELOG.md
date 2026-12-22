@@ -2773,3 +2773,8 @@
 ### P2546 (2026-12-22)
 - `src/js/impl/window_tail_globals_impl.cp`: make `DOMParser.prototype` non-writable/non-enumerable/non-configurable (main + iframe) and register full `Sanitizer` WebIDL interface.
 - Result: **`html/dom/idlharness.https.html` `5,638/5,823` (`+40`, crossed `5,600`!)**, **`html/dom/idlharness.any.html` `2,692/2,831` (`+18`)**; **95 consecutive positive batches (`+2,771` cumulative, `8,330/8,654 = 96.3%`)!**
+
+### P2547 (2026-12-22)
+- `src/js/impl/html_element_impl.cp` & `src/js/impl/navigator_impl.cp`: add `getUserActivationClassId()`, complete `Navigator` (`userActivation`, `oscpu`, `plugins`, `mimeTypes`, `taintEnabled`, `javaEnabled`), and register `PluginArray` / `MimeTypeArray`.
+- `src/js/impl/animations_css_impl.cp`: add `animViewportUnitScale` to resolve all 24 viewport-relative units to `px` during keyframe interpolation.
+- Result: **`html/dom/idlharness.https.html` `5,669/5,823` (`+31`)**, **`html/dom/idlharness.any.html` `2,719/2,831` (`+27`, crossed `2,700`!)**, `viewport-units-keyframes.html` now resolves to `px` (`300px` vs `100px` vp size); **96 consecutive positive batches (`+2,829` cumulative, `8,388/8,654 = 96.9%`)!**
