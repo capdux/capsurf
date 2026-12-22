@@ -29,6 +29,7 @@ import {
     JS_GetProperty,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyGetSet,
     JS_NewAtom,
@@ -3293,6 +3294,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_element_matches(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'matches' on 'Element': 1 argument required, but only 0 present.");
     }
@@ -3577,6 +3579,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_element_webkit_matches_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'webkitMatchesSelector' on 'Element': 1 argument required, but only 0 present.");
     }
@@ -3586,6 +3589,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_element_closest(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'closest' on 'Element': 1 argument required, but only 0 present.");
     }
@@ -3983,6 +3987,7 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
 }
 
 @c fn qjs_element_ext_get_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsNull();
     if (!JS_IsFunction(ctx, st.orig_core_get_attribute)) return jsNull();
     if (this_val.tag != JS_TAG_OBJECT) {
@@ -8970,6 +8975,28 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     return false;
 }
 
+@c fn qjs_element_brand_wrap_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, data: [*]JSValue!): JSValue {
+    * = magic;
+    if (!extRequireElementBrand(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const orig_fn = unsafe { data[0] };
+    if (!JS_IsFunction(ctx, orig_fn)) return jsUndefined();
+    return unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+}
+
+fn extWrapMethodWithBrand(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, length: i32) {
+    const orig_fn = JS_GetPropertyStr(ctx, proto, name);
+    if (!JS_IsFunction(ctx, orig_fn)) {
+        JS_FreeValue(ctx, orig_fn);
+        return;
+    }
+    let fdata: [1]JSValue = [orig_fn];
+    const wrapped = unsafe { JS_NewCFunctionData2(ctx, qjs_element_brand_wrap_cb, name, length, 0, 1, @ptrCast(&fdata[0])) };
+    JS_FreeValue(ctx, orig_fn);
+    * = JS_DefinePropertyValueStr(ctx, proto, name, wrapped, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE);
+}
+
 @c fn qjs_install_element_extensions(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const global = JS_GetGlobalObject(ctx);
@@ -9393,6 +9420,45 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
         JS_FreeValue(ctx, svg_gfx_proto);
     }
     JS_FreeValue(ctx, svg_gfx_ctor);
+
+    extWrapMethodWithBrand(ctx, proto, "hasAttributes", 0);
+    extWrapMethodWithBrand(ctx, proto, "getAttributeNames", 0);
+    extWrapMethodWithBrand(ctx, proto, "getAttributeNS", 2);
+    extWrapMethodWithBrand(ctx, proto, "setAttribute", 2);
+    extWrapMethodWithBrand(ctx, proto, "setAttributeNS", 3);
+    extWrapMethodWithBrand(ctx, proto, "removeAttribute", 1);
+    extWrapMethodWithBrand(ctx, proto, "removeAttributeNS", 2);
+    extWrapMethodWithBrand(ctx, proto, "toggleAttribute", 1);
+    extWrapMethodWithBrand(ctx, proto, "hasAttribute", 1);
+    extWrapMethodWithBrand(ctx, proto, "hasAttributeNS", 2);
+    extWrapMethodWithBrand(ctx, proto, "getAttributeNode", 1);
+    extWrapMethodWithBrand(ctx, proto, "getAttributeNodeNS", 2);
+    extWrapMethodWithBrand(ctx, proto, "setAttributeNode", 1);
+    extWrapMethodWithBrand(ctx, proto, "setAttributeNodeNS", 1);
+    extWrapMethodWithBrand(ctx, proto, "removeAttributeNode", 1);
+    extWrapMethodWithBrand(ctx, proto, "attachShadow", 1);
+
+    // Element.prototype[Symbol.unscopables] (ChildNode + ParentNode mixins)
+    {
+        const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
+        const unsc_sym = JS_GetPropertyStr(ctx, sym_ctor, "unscopables");
+        if (!jsIsUndefined(unsc_sym) && !jsIsNull(unsc_sym)) {
+            const unsc_atom = JS_ValueToAtom(ctx, unsc_sym);
+            const unsc_obj = JS_NewObject(ctx);
+            * = JS_SetPrototype(ctx, unsc_obj, jsNull());
+            * = JS_SetPropertyStr(ctx, unsc_obj, "before", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "after", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "replaceWith", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "remove", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "prepend", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "append", jsBool(true));
+            * = JS_SetPropertyStr(ctx, unsc_obj, "replaceChildren", jsBool(true));
+            * = JS_DefinePropertyValue(ctx, proto, unsc_atom, unsc_obj, JS_PROP_CONFIGURABLE);
+            JS_FreeAtom(ctx, unsc_atom);
+        }
+        JS_FreeValue(ctx, unsc_sym);
+        JS_FreeValue(ctx, sym_ctor);
+    }
 
     return jsUndefined();
 }

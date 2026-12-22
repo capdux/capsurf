@@ -2988,3 +2988,8 @@
 - `src/js/impl/element_ext_impl.cp`: mark `extDefineGetter`/`extDefineGetterSetter` `JS_PROP_ENUMERABLE`, format accessor `.name` as `"get <name>"` / `"set <name>"` (zero-alloc stack buffer), and add readonly `Element.prototype.customElementRegistry`.
 - `src/js/impl/fragment_shadow_impl.cp`: add readonly `ShadowRoot.prototype.fullscreenElement` (using `r.u.uint64 == this_val.u.uint64`).
 - Result: **`dom/idlharness.any.html` `675 -> 684/757` (`+9`, `+177` vs DB, 73 left!)**, **`dom/idlharness.window.html` `1,828 -> 1,838/1,960` (`+10`, `+319` vs DB, 122 left!)**, zero regression on `html/dom/idlharness.*` & `scroll-cross-origin-iframes.html`!
+
+### P2611 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp`: define `Element.prototype[Symbol.unscopables]` and brand-wrap 20 `Element.prototype` methods (`matches`, `closest`, `getAttribute*`, `setAttribute*`, `removeAttribute*`, `hasAttribute*`, `toggleAttribute`, `attachShadow`, etc.) preserving WebIDL `.name`/`.length`.
+- `src/js/impl/fragment_shadow_impl.cp`: add brand-checked `[LegacyLenientSetter]` for `ShadowRoot.prototype.fullscreenElement`.
+- Result: **`+31` subtests, TOTAL `idlharness` `11,152/11,371` (`98.07%`!)** — **`dom/idlharness.any.html` `684 -> 699/757` (`+15`, `+192` vs DB, 1 away from `700`, 58 left!)**, **`dom/idlharness.window.html` `1,838 -> 1,854/1,960` (`+16`, `+335` vs DB, 106 left!)**; zero regression on `html/dom/idlharness.{https,any}.html`!

@@ -1821,3 +1821,6 @@
 ### P2609-P2610 (2026-12-23)
 - Moved `ParsedElement` box getters to `HTMLElement.prototype` (`html_image_iframe_impl.cp`), made `extDefineGetter*` enumerable with proper accessor names + added `Element.customElementRegistry` (`element_ext_impl.cp`), and added `ShadowRoot.fullscreenElement` (`fragment_shadow_impl.cp`).
 - **`dom/idlharness.any` `684/757` (`+177` vs DB, 73 left)**, **`dom/idlharness.window` `1,838/1,960` (`+319` vs DB, 122 left)**.
+
+### P2611 (2026-12-23)
+- Added `Element.prototype[Symbol.unscopables]`, 20 `Element.prototype` method brand wrappers (`element_ext_impl.cp`), and `ShadowRoot.fullscreenElement` `[LegacyLenientSetter]` (`fragment_shadow_impl.cp`): **`dom/idlharness.any` `699/757` (`+192` vs DB, 58 left!)**, **`dom/idlharness.window` `1,854/1,960` (`+335` vs DB, 106 left!)**, TOTAL `idlharness` **`11,152/11,371` (`98.07%`)**.

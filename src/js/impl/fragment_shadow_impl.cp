@@ -2331,6 +2331,13 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
     return jsNull();
 }
 
+@c fn qjs_sr_set_fullscreen_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
 fn fsDefineAccessor(
     ctx: *JSContext,
     proto: JSValue,
@@ -5004,7 +5011,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, sr_proto, "activeElement", qjs_sr_get_active_element, null);
     fsDefineAccessor(ctx, sr_proto, "onslotchange", "get onslotchange", qjs_sr_get_onslotchange, "set onslotchange", qjs_sr_set_onslotchange);
     fsDefineAccessor(ctx, sr_proto, "customElementRegistry", "get customElementRegistry", qjs_sr_get_custom_element_registry, "", null);
-    fsDefineAccessor(ctx, sr_proto, "fullscreenElement", "get fullscreenElement", qjs_sr_get_fullscreen_element, "", null);
+    fsDefineAccessor(ctx, sr_proto, "fullscreenElement", "get fullscreenElement", qjs_sr_get_fullscreen_element, "set fullscreenElement", qjs_sr_set_fullscreen_element);
     webidlDefineMethod(ctx, sr_proto, "elementFromPoint", qjs_sr_element_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "elementsFromPoint", qjs_sr_elements_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 0);
