@@ -2452,3 +2452,7 @@
 - `src/js/impl/html_classes_batch3_impl.cp`: add branded `VideoTrackList.prototype.selectedIndex` (returns `-1`).
 - `src/js/impl/html_media_track_impl.cp`: set `TextTrackList` constructor prototype to `EventTarget`.
 - Result: `html/dom/idlharness.https.html` `4,971 -> 4,972/5,822` (`+1`), `html/dom/idlharness.any.html` `2,233 -> 2,234/2,831` (`+1`); **`+1,647` cumulative** across 41 consecutive positive batches (P2438–P2490).
+
+### P2491 (2026-12-22)
+- `src/js/impl/observer_impl.cp`: support `right` and `bottom` offsets in `ioComputeSubdocElementRect` for `position: absolute/fixed` elements in iframe sub-documents.
+- Result: `intersection-observer/same-origin-grand-child-iframe.sub.html` advanced from `expected 200 got 8` to `expected 292 got 300` (`top === 8` and `left === 200` pass); `empty-root-margin.html` `1/1`, `scroll-margin-iframe.html` `2/2` pass.

@@ -1479,3 +1479,6 @@
 
 ### P2490 (2026-12-22)
 - Added `VideoTrackList.selectedIndex` (`VideoTrackList` 100% green), linked `TextTrackList` constructor prototype to `EventTarget`, and added `qjs_de_all_proxy_has` (**`+1,647` cumulative** across 41 consecutive positive batches).
+
+### P2491 (2026-12-22)
+- Added `right`/`bottom` handling in `ioComputeSubdocElementRect` (`observer_impl.cp`); `same-origin-grand-child-iframe.sub.html` now passes `top === 8` and `left === 200`, leaving only the `8px` ancestor-frame right-edge clip (`expected 292 got 300`).

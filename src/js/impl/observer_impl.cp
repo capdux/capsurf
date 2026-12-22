@@ -2654,8 +2654,22 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
     const h = if (is_inline_fallback_auto_h) ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0) else (ioSubdocParseStyleLen(ctx, el, "height", body_h, fw, fh) ?? ioSubdocMeasureElemHeight(ctx, el, body_w, body_h, fw, fh, 0));
 
     if (is_fixed || is_abs) {
-        const ax = ioSubdocParseStyleLen(ctx, el, "left", fw, fw, fh) ?? bm[0];
-        const ay = ioSubdocParseStyleLen(ctx, el, "top", fh, fw, fh) ?? bm[1];
+        const left_opt = ioSubdocParseStyleLen(ctx, el, "left", fw, fw, fh);
+        const right_opt = ioSubdocParseStyleLen(ctx, el, "right", fw, fw, fh);
+        let ax: f64 = bm[0];
+        if (lv := left_opt) {
+            ax = lv;
+        } else if (rv := right_opt) {
+            ax = fw - rv - w;
+        }
+        const top_opt = ioSubdocParseStyleLen(ctx, el, "top", fh, fw, fh);
+        const bottom_opt = ioSubdocParseStyleLen(ctx, el, "bottom", fh, fw, fh);
+        let ay: f64 = bm[1];
+        if (tv := top_opt) {
+            ay = tv;
+        } else if (bv := bottom_opt) {
+            ay = fh - bv - h;
+        }
         const l = if (is_fixed) ax else ax - sc[0];
         const t = if (is_fixed) ay else ay - sc[1];
         return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
