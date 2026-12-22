@@ -1786,3 +1786,6 @@
 
 ### P2597 (2026-12-23)
 - Fixed `XMLDocument` prototype chain (`wpt_native_runner.cp`), removed `Document.prototype[Symbol.unscopables].fullscreen` (`index_doc_ext_impl.cp`), and removed un-brand-checked `fsSet` (`window_tail_globals_impl.cp`): **`dom/idlharness.any.html` `628/757` (`+121` vs DB, `Document` 100% green!)**.
+
+### P2598 (2026-12-23)
+- Completed `XMLDocument` WebIDL conformance (`wpt_native_runner.cp`) and brand-checked `[LegacyLenientSetter]` on `fullscreenEnabled`/`fullscreen` (`window_tail_globals_impl.cp`): **`dom/idlharness.any.html` `631/757` (`+124` vs DB, entered `DOMImplementation`!)**, **`dom/idlharness.window.html` `1,738/1,960` (`+219` vs DB)**, zero regression on `html/dom/idlharness.*`.

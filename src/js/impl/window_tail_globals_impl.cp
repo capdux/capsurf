@@ -12248,11 +12248,45 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        }
         \\        return origFsGet ? origFsGet.call(this) : false;
         \\      };
+        \\      var fsSet = function fullscreenEnabled(v) {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return undefined;
+        \\      };
+        \\      try { Object.defineProperty(fsGet, "name", { value: "get fullscreenEnabled", configurable: true }); } catch (e) {}
+        \\      try { Object.defineProperty(fsSet, "name", { value: "set fullscreenEnabled", configurable: true }); } catch (e) {}
         \\      try {
         \\        Object.defineProperty(g.Document.prototype, "fullscreenEnabled", {
         \\          get: fsGet,
-        \\          set: undefined,
+        \\          set: fsSet,
         \\          enumerable: fsDesc ? fsDesc.enumerable : true,
+        \\          configurable: true
+        \\        });
+        \\      } catch (e) {}
+        \\    }
+        \\    var fsStateDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "fullscreen");
+        \\    if (!fsStateDesc || (fsStateDesc.configurable && !fsStateDesc.set)) {
+        \\      var origFsStateGet = fsStateDesc && typeof fsStateDesc.get === "function" ? fsStateDesc.get : null;
+        \\      var fsStateGet = function fullscreen() {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return origFsStateGet ? origFsStateGet.call(this) : false;
+        \\      };
+        \\      var fsStateSet = function fullscreen(v) {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        return undefined;
+        \\      };
+        \\      try { Object.defineProperty(fsStateGet, "name", { value: "get fullscreen", configurable: true }); } catch (e) {}
+        \\      try { Object.defineProperty(fsStateSet, "name", { value: "set fullscreen", configurable: true }); } catch (e) {}
+        \\      try {
+        \\        Object.defineProperty(g.Document.prototype, "fullscreen", {
+        \\          get: fsStateGet,
+        \\          set: fsStateSet,
+        \\          enumerable: fsStateDesc ? fsStateDesc.enumerable : true,
         \\          configurable: true
         \\        });
         \\      } catch (e) {}

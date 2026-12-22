@@ -2932,3 +2932,8 @@
 - `src/eval/wpt_native_runner.cp`: set `Object.setPrototypeOf(XMLDocument, Document)` and `XMLDocument.prototype.__proto__ === Document.prototype`.
 - `src/js/impl/index_doc_ext_impl.cp`: remove non-standard `Document.prototype[Symbol.unscopables].fullscreen`.
 - Result: **`dom/idlharness.any.html` `627 -> 628/757` (`+1`, `+121` vs DB, `Document` 100% GREEN -> `XMLDocument`!)**, **`dom/idlharness.window.html` `1,734/1,960` (`+215` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2598 (2026-12-23)
+- `src/eval/wpt_native_runner.cp`: make `XMLDocument` throw `Illegal constructor`, lock `XMLDocument.prototype` non-writable/non-configurable, and define `Symbol.toStringTag = 'XMLDocument'`.
+- `src/js/impl/window_tail_globals_impl.cp`: add brand-checked `[LegacyLenientSetter]` setter/getter wrappers for `Document.prototype.{fullscreenEnabled,fullscreen}` with proper `.name`.
+- Result: **`XMLDocument` + `fullscreenEnabled` 100% GREEN** — **`dom/idlharness.any.html` `628 -> 631/757` (`+3`, `+124` vs DB -> `DOMImplementation`!)**, **`dom/idlharness.window.html` `1,734 -> 1,738/1,960` (`+4`, `+219` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

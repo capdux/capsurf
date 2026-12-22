@@ -1517,31 +1517,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    if (typeof root.XMLDocument === 'undefined') {\n" ++
     "      function XMLDocument() {\n" ++
-    "        if (!(this instanceof XMLDocument)) {\n" ++
-    "          throw new TypeError(\"Failed to construct 'XMLDocument': Please use the 'new' operator\");\n" ++
-    "        }\n" ++
-    "        if (impl && typeof impl.createDocument === 'function') {\n" ++
-    "          var xd = impl.createDocument(null, '', null);\n" ++
-    "          if (xd && typeof xd === 'object') {\n" ++
-    "            try { Object.setPrototypeOf(xd, XMLDocument.prototype); } catch (_e) {}\n" ++
-    "            return xd;\n" ++
-    "          }\n" ++
-    "        }\n" ++
-    "        var fallback = Object.create(XMLDocument.prototype);\n" ++
-    "        fallback.nodeType = 9;\n" ++
-    "        fallback.nodeName = '#document';\n" ++
-    "        fallback.contentType = 'application/xml';\n" ++
-    "        fallback.documentElement = null;\n" ++
-    "        return fallback;\n" ++
+    "        throw new TypeError(\"Illegal constructor\");\n" ++
     "      }\n" ++
     "      if (typeof root.Document === 'function') {\n" ++
     "        try { Object.setPrototypeOf(XMLDocument, root.Document); } catch (_e) {}\n" ++
     "      }\n" ++
-    "      XMLDocument.prototype = Object.create(docProto || Object.prototype);\n" ++
-    "      XMLDocument.prototype.constructor = XMLDocument;\n" ++
+    "      var xmlProto = Object.create(docProto || Object.prototype);\n" ++
     "      try {\n" ++
-    "        Object.defineProperty(XMLDocument.prototype, Symbol.toStringTag, { value: 'XMLDocument', configurable: true });\n" ++
+    "        Object.defineProperty(xmlProto, 'constructor', { value: XMLDocument, writable: true, enumerable: false, configurable: true });\n" ++
+    "      } catch (_e) { xmlProto.constructor = XMLDocument; }\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(xmlProto, Symbol.toStringTag, { value: 'XMLDocument', writable: false, enumerable: false, configurable: true });\n" ++
     "      } catch (_e) {}\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(XMLDocument, 'prototype', { value: xmlProto, writable: false, enumerable: false, configurable: false });\n" ++
+    "      } catch (_e) { XMLDocument.prototype = xmlProto; }\n" ++
     "      try { Object.defineProperty(root, 'XMLDocument', { value: XMLDocument, writable: true, enumerable: false, configurable: true }); } catch (_e) { root.XMLDocument = XMLDocument; }\n" ++
     "    }\n" ++
     "    if (typeof root.XMLDocument === 'function' && typeof root.Document === 'function') {\n" ++
