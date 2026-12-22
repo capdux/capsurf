@@ -3662,7 +3662,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
 
 @c fn qjs_object_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "object")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLObjectElement': 1 argument required, but only 0 present.");
+    const v = unsafe { argv[0] };
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
     if (ptr == null) return jsException();

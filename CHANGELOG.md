@@ -2489,3 +2489,10 @@
 - `src/js/impl/html_image_iframe_impl.cp`: record `newDoc._parentDocument` and stamp `nf._ownerDocument`/`nf._parentDoc` on nested iframes.
 - `src/js/impl/observer_impl.cp`: prefer `cur_doc._parentDocument` then `fe._ownerDocument` before `fe.ownerDocument`.
 - Result: **`html/dom/idlharness.https.html` `4,999 -> 5,008/5,822` (`+9`, crossed `5,000`!)**, `html/dom/idlharness.any.html` `2,253 -> 2,258/2,831` (`+5`, `TextTrackCueList` 100% green); **crossed `+1,700` cumulative (`+1,707` across 46 consecutive positive batches, P2438–P2497).**
+
+### P2498 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: link `TextTrackCue` ctor prototype to `EventTarget`, add `hmtRequireTextTrackCueBrand`, and fix `onenter`/`onexit` brand check.
+- `src/js/impl/html_classes_batch2_impl.cp`: throw `TypeError` when `argc < 1` on `HTMLObjectElement.setCustomValidity`.
+- `src/js/impl/html_image_iframe_impl.cp`: prefer `iframeEl._parentDoc`/`_ownerDocument` when resolving `_pDoc` and `parentWin`.
+- `src/js/impl/observer_impl.cp`: prefer `fe._parentDoc`/`_ownerDocument` before `cur_doc._parentDocument`/`fe.ownerDocument`.
+- Result: `html/dom/idlharness.https.html` `5,008 -> 5,015/5,822` (`+7`), `html/dom/idlharness.any.html` `2,258 -> 2,264/2,831` (`+6`); **`+13` in 1 batch, `+1,720` cumulative** across 47 consecutive positive batches (P2438–P2498).

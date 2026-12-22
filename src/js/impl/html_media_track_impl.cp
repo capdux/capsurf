@@ -730,6 +730,25 @@ fn hmtCreateTextTrackCueList(ctx: *JSContext, get_cues_fn: JSValue): JSValue {
     return hmtCall1(ctx, fn_val, this_val, ev);
 }
 
+fn hmtRequireTextTrackCueBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_isTextTrackCue") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_ToBool(ctx, own_desc.value) > 0;
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
 @c fn qjs_ttc_ev_prop_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -741,7 +760,7 @@ fn hmtCreateTextTrackCueList(ctx: *JSContext, get_cues_fn: JSValue): JSValue {
     * = argc;
     * = argv;
     * = magic;
-    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const priv_key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, priv_key);
     const val = unsafe { JS_GetProperty(ctx, this_val, atom) };
@@ -762,7 +781,7 @@ fn hmtCreateTextTrackCueList(ctx: *JSContext, get_cues_fn: JSValue): JSValue {
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const priv_key = unsafe { func_data[0] };
     const wrap_key = unsafe { func_data[1] };
@@ -823,6 +842,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_ttc_track_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_track") };
     if (jsIsUndefined(v)) {
         JS_FreeValue(ctx, v);
@@ -834,6 +854,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_ttc_id_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_id") };
     if (jsIsUndefined(v)) {
         JS_FreeValue(ctx, v);
@@ -843,6 +864,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 }
 
 @c fn qjs_ttc_id_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = hmtToJsString(ctx, v);
     if (jsIsException(s)) return s;
@@ -853,6 +875,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_ttc_start_time_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_startTime") };
     if (jsIsUndefined(v)) {
         JS_FreeValue(ctx, v);
@@ -862,6 +885,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 }
 
 @c fn qjs_ttc_start_time_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let n: f64 = 0.0;
     if (JS_ToFloat64(ctx, &n, v) < 0) return jsException();
@@ -875,6 +899,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_ttc_end_time_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_endTime") };
     if (jsIsUndefined(v)) {
         JS_FreeValue(ctx, v);
@@ -884,6 +909,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 }
 
 @c fn qjs_ttc_end_time_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let n: f64 = 0.0;
     if (JS_ToFloat64(ctx, &n, v) < 0) return jsException();
@@ -897,6 +923,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 @c fn qjs_ttc_pause_on_exit_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_pauseOnExit") };
     const b = JS_ToBool(ctx, v) > 0;
     JS_FreeValue(ctx, v);
@@ -904,6 +931,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
 }
 
 @c fn qjs_ttc_pause_on_exit_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const b = JS_ToBool(ctx, v) > 0;
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_pauseOnExit", jsBool(b)); }
@@ -958,6 +986,7 @@ fn hmtDefineCueEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const u8,
     JS_FreeValue(ctx, g);
 
     unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "_isTextTrackCue", jsBool(true));
         * = JS_SetPropertyStr(ctx, obj, "_id", jsNewString(ctx, ""));
         * = JS_SetPropertyStr(ctx, obj, "_startTime", jsFloat(st));
         * = JS_SetPropertyStr(ctx, obj, "_endTime", jsFloat(et));
@@ -1569,7 +1598,7 @@ fn hmtTrackAttrOrManualGet(ctx: *JSContext, this_val: JSValue, manual_prop: [*:0
     func_data: [*]JSValue!,
 ): JSValue {
     * = magic;
-    if (!hmtRequireTextTrackBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!hmtRequireTextTrackCueBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const priv_key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, priv_key);
@@ -2935,6 +2964,9 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 2. TextTrackCue
     const ttc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "TextTrackCue", 0, JS_CFUNC_constructor, 0) };
+    if (hmtIsObj(et_ctor)) {
+        * = JS_SetPrototype(ctx, ttc_ctor, et_ctor);
+    }
     const ttc_proto = if (hmtIsObj(et_proto) && JS_IsFunction(ctx, obj_create))
         hmtCall1(ctx, obj_create, obj_ctor, et_proto)
     else

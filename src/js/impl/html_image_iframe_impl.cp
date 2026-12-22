@@ -4524,7 +4524,8 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         const js_src =
             \\(function(iframeEl, initialDoc) {
             \\  var g = globalThis;
-            \\  var parentWin = (iframeEl && iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView) || g.window || g;
+            \\  var _pDocEl = iframeEl && (iframeEl._parentDoc || iframeEl._ownerDocument || iframeEl.ownerDocument);
+            \\  var parentWin = (_pDocEl && _pDocEl.defaultView) || g.window || g;
             \\  var frameListeners = new Map();
             \\  var frameCurrentEvent = undefined;
             \\  var frameErrDepth = 0;
@@ -5850,8 +5851,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    iframeEl._contentDocument = newDoc;
             \\    iframeEl._hasLoadedDocument = true;
             \\    try {
-            \\      var _pDoc = (iframeEl._contentWindow && iframeEl._contentWindow.parent && iframeEl._contentWindow.parent.document) ||
-            \\        iframeEl._parentDoc || iframeEl._ownerDocument || iframeEl.ownerDocument;
+            \\      var _pDoc = iframeEl._parentDoc || iframeEl._ownerDocument ||
+            \\        (iframeEl._contentWindow && iframeEl._contentWindow.parent && iframeEl._contentWindow.parent.document) ||
+            \\        iframeEl.ownerDocument;
             \\      if (_pDoc && typeof _pDoc === "object" && _pDoc !== newDoc) {
             \\        newDoc._parentDocument = _pDoc;
             \\      }
