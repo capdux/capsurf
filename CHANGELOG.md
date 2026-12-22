@@ -3005,3 +3005,8 @@
 ### P2614 (2026-12-23)
 - `src/js/impl/element_core_impl.cp` & `src/js/impl/window_lifecycle_doc_impl.cp`: return rejected `Promise` (`TypeError("Illegal invocation")`) from `Element.prototype.requestFullscreen` and brand-check `Document.prototype.exitFullscreen`.
 - Result: **`dom/idlharness.window.html` `1,863 -> 1,864/1,960` (`+1`, `+345` vs DB, 96 left!)**, zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2615 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/node_core_impl.cp`: add 26 WebIDL brand checks across `Element` (`previousElementSibling`, `nextElementSibling`, `role`, `aria*`, `append`, `prepend`, `replaceChildren`, `remove`), `CharacterData` (8), `Text` (2), and `ProcessingInstruction.target`.
+- `src/js/impl/window_tail_globals_impl.cp`: harden `wtgTdFindScrollbarTarget` for iframe inner scrollbars (`_contentDocument` fallback, `ownerDocument` leak guard, fallback hit-test).
+- Result: **`+18` subtests, TOTAL `idlharness` `11,190/11,377` (`98.36%`!)** — **`dom/idlharness.any.html` `708 -> 717/757` (`+9`, `+210` vs DB, ONLY `40` left -> `NamedNodeMap`!)**, **`dom/idlharness.window.html` `1,864 -> 1,873/1,960` (`+9`, `+354` vs DB, ONLY `87` left!)**, zero regression on `html/dom/idlharness.{https,any}.html`!

@@ -4491,10 +4491,73 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
     return characterDataReplaceDataImpl(ctx, node, offset, count, data_val, false);
 }
 
+fn ncHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    const has_own_fn = JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty");
+    defer JS_FreeValue(ctx, has_own_fn);
+    if (JS_IsFunction(ctx, has_own_fn)) {
+        const key_val = jsNewString(ctx, "constructor");
+        let args: [1]JSValue = [key_val];
+        const has_own = unsafe { JS_Call(ctx, has_own_fn, this_val, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, key_val);
+        const is_proto = jsToBool(ctx, has_own);
+        JS_FreeValue(ctx, has_own);
+        if (is_proto) return true;
+    }
+    return false;
+}
+
+fn ncRequireCharDataBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return false;
+    if (ncHasOwnCtor(ctx, this_val)) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == 7 || nt == COMMENT_NODE;
+}
+
+fn ncRequireTextBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return false;
+    if (ncHasOwnCtor(ctx, this_val)) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == TEXT_NODE || nt == CDATA_SECTION_NODE;
+}
+
+fn ncRequirePiBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return false;
+    if (ncHasOwnCtor(ctx, this_val)) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == 7;
+}
+
 @c fn qjs_char_data_get_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = JS_GetPropertyStr(ctx, this_val, "_data");
     if (!jsIsUndefined(d)) return d;
     JS_FreeValue(ctx, d);
@@ -4505,7 +4568,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_set_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = JS_GetPropertyStr(ctx, this_val, "data");
     const alloc = std.heap.c_allocator;
     const old_s = ncUtf16OrEmpty(ctx, d, alloc);
@@ -4518,6 +4581,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 @c fn qjs_char_data_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
     const alloc = std.heap.c_allocator;
@@ -4526,6 +4590,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_substring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
     let offset: u32 = 0;
     let count: u32 = 0;
@@ -4546,6 +4611,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "1 argument required");
     const d = qjs_char_data_get_data(ctx, this_val, 0, argv);
     defer JS_FreeValue(ctx, d);
@@ -4556,6 +4622,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_insert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
     let offset: u32 = 0;
     if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
@@ -4563,6 +4630,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) return webidlThrowTypeError(ctx, "2 arguments required");
     let offset: u32 = 0;
     let count: u32 = 0;
@@ -4574,6 +4642,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_char_data_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireCharDataBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 3) return webidlThrowTypeError(ctx, "3 arguments required");
     let offset: u32 = 0;
     let count: u32 = 0;
@@ -4583,6 +4652,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 }
 
 @c fn qjs_text_split_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ncRequireTextBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "1 argument required");
     let offset: u32 = 0;
     if (ncToUint32(ctx, &offset, unsafe { argv[0] }) < 0) return jsException();
@@ -4658,7 +4728,7 @@ pub fn nodeCoreSyncNativeTextContent(ctx: *JSContext, node: JSValue, text_val: J
 @c fn qjs_text_get_whole_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
+    if (!ncRequireTextBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const p = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, p);
     if (p.tag != JS_TAG_OBJECT) {
@@ -5652,6 +5722,7 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
 
 @c fn qjs_nc_pi_target_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!ncRequirePiBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const tv = JS_GetPropertyStr(ctx, this_val, "_target");
     if (jsIsUndefined(tv) || jsIsNull(tv) || !jsToBool(ctx, tv)) {
         JS_FreeValue(ctx, tv);

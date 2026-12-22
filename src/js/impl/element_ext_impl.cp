@@ -626,6 +626,44 @@ fn extRequireElementBrand(ctx: *JSContext, this_val: JSValue): bool {
     return nt == 1;
 }
 
+fn extRequireParentNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const st = getExtState(ctx) orelse return false;
+    if (extIsSameObj(this_val, st.proto)) return false;
+    if (extHasOwnProp(ctx, st, this_val, "constructor")) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        extClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    const nt = extGetInt32(ctx, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == 1 || nt == 9 || nt == 11;
+}
+
+fn extRequireChildNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const st = getExtState(ctx) orelse return false;
+    if (extIsSameObj(this_val, st.proto)) return false;
+    if (extHasOwnProp(ctx, st, this_val, "constructor")) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        extClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    const nt = extGetInt32(ctx, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    return nt == 1 || nt == 3 || nt == 4 || nt == 7 || nt == 8 || nt == 10;
+}
+
 fn extGetDoc(ctx: *JSContext, el: JSValue): JSValue {
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) return od;
@@ -1508,6 +1546,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 @c fn qjs_element_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return jsUndefined();
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, od);
@@ -1521,6 +1560,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 @c fn qjs_element_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return jsUndefined();
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, od);
@@ -1540,6 +1580,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 }
 
 @c fn qjs_element_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireParentNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return replaceChildrenOnParent(ctx, this_val, argc, argv);
 }
 
@@ -1562,6 +1603,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_remove(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     * = JS_SetPropertyStr(ctx, this_val, "_capsurf_disconnected", jsBool(true));
     let tbuf: [64]u8 = [0; 64];
     let raw_buf: [64]u8 = [0; 64];
@@ -1710,6 +1752,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_prev_element_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let sib = JS_GetPropertyStr(ctx, this_val, "previousSibling");
     let depth: usize = 0;
     while (sib.tag == JS_TAG_OBJECT && depth < 100000) : (depth += 1) {
@@ -1728,6 +1771,7 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
 @c fn qjs_element_get_next_element_sibling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let sib = JS_GetPropertyStr(ctx, this_val, "nextSibling");
     let depth: usize = 0;
     while (sib.tag == JS_TAG_OBJECT && depth < 100000) : (depth += 1) {
@@ -3700,6 +3744,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 @c fn qjs_element_get_role(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ga = JS_GetPropertyStr(ctx, this_val, "getAttribute");
     defer JS_FreeValue(ctx, ga);
     if (!JS_IsFunction(ctx, ga)) return jsNull();
@@ -3710,6 +3755,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_element_set_role(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     const arg_s = jsNewString(ctx, "role");
     defer JS_FreeValue(ctx, arg_s);
@@ -3860,6 +3906,7 @@ fn extAriaReflectEnum(ctx: *JSContext, attr_name: []const u8, raw: JSValue): JSV
     * = argc;
     * = argv;
     * = magic;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ga = JS_GetPropertyStr(ctx, this_val, "getAttribute");
     defer JS_FreeValue(ctx, ga);
     if (!JS_IsFunction(ctx, ga)) return jsNull();
@@ -3879,6 +3926,7 @@ fn extAriaReflectEnum(ctx: *JSContext, attr_name: []const u8, raw: JSValue): JSV
 
 @c fn qjs_aria_str_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     const attr_js = unsafe { func_data[0] };
     if (jsIsNull(v) || jsIsUndefined(v)) {
@@ -4013,6 +4061,7 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
 @c fn qjs_aria_active_descendant_el_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsNull();
     const emap = JS_GetPropertyStr(ctx, this_val, "_ariaExplicitMap");
     defer JS_FreeValue(ctx, emap);
@@ -4068,6 +4117,7 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
 }
 
 @c fn qjs_aria_active_descendant_el_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
     if (jsIsNull(v) || jsIsUndefined(v)) {
@@ -4292,6 +4342,7 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsNull();
     const attr_js = unsafe { func_data[1] };
 
@@ -4385,6 +4436,7 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
 
 @c fn qjs_aria_elements_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getExtState(ctx) orelse return jsUndefined();
     const prop_js = unsafe { func_data[0] };
     const attr_js = unsafe { func_data[1] };

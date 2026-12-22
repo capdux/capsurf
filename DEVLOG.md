@@ -1833,3 +1833,6 @@
 
 ### P2614 (2026-12-23)
 - Switched `requestFullscreen` / `exitFullscreen` invalid-receiver handling to rejected `Promise` (`element_core_impl.cp`, `window_lifecycle_doc_impl.cp`): `dom/idlharness.window` `1,864/1,960` (`+345` vs DB, 96 left), zero regression on `html/dom/idlharness.*`.
+
+### P2615 (2026-12-23)
+- Added 26 WebIDL brand checks (`element_ext_impl.cp`, `node_core_impl.cp`) and hardened iframe scrollbar hit-testing (`window_tail_globals_impl.cp`): **`dom/idlharness.any` `717/757` (`+210` vs DB, ONLY `40` left!)**, **`dom/idlharness.window` `1,873/1,960` (`+354` vs DB, ONLY `87` left!)**, TOTAL `idlharness` **`11,190/11,377` (`98.36%`)**.

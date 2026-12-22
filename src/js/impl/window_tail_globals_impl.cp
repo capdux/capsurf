@@ -15546,7 +15546,11 @@ fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSVa
     let hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
     let depth: u32 = 0;
     while (wtgIsObj(hit) && depth < 8) : (depth += 1) {
-        const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+        let cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+        if (!wtgIsObj(cdoc)) {
+            JS_FreeValue(ctx, cdoc);
+            cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "_contentDocument") };
+        }
         if (!wtgIsObj(cdoc)) {
             JS_FreeValue(ctx, cdoc);
             break;
@@ -15572,6 +15576,22 @@ fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSVa
         cur_doc = cdoc;
         JS_FreeValue(ctx, hit);
         hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
+        // Guard against iframe elementFromPoint leaking hits from the parent document
+        if (wtgIsObj(hit)) {
+            const h_od = unsafe { JS_GetPropertyStr(ctx, hit, "ownerDocument") };
+            const wrong_doc = wtgIsObj(h_od) && !wtgSameObj(h_od, cur_doc);
+            JS_FreeValue(ctx, h_od);
+            if (wrong_doc) {
+                JS_FreeValue(ctx, hit);
+                let fb = unsafe { JS_GetPropertyStr(ctx, cur_doc, "body") };
+                if (!wtgIsObj(fb)) {
+                    JS_FreeValue(ctx, fb);
+                    fb = unsafe { JS_GetPropertyStr(ctx, cur_doc, "documentElement") };
+                }
+                hit = fb;
+                break;
+            }
+        }
     }
 
     let cur = hit;
@@ -15608,6 +15628,61 @@ fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSVa
         cur = pe;
     }
     JS_FreeValue(ctx, cur);
+    if (depth > 0 && wtgIsObj(cur_doc)) {
+        const qsa = unsafe { JS_GetPropertyStr(ctx, cur_doc, "querySelectorAll") };
+        defer JS_FreeValue(ctx, qsa);
+        if (JS_IsFunction(ctx, qsa)) {
+            const sel_js = jsNewString(ctx, "*");
+            defer JS_FreeValue(ctx, sel_js);
+            const qargs: [1]JSValue = [sel_js];
+            const list = unsafe { JS_Call(ctx, qsa, cur_doc, 1, @ptrCast(&qargs[0])) };
+            if (!jsIsException(list) && wtgIsObj(list)) {
+                const llen = wtgTdArrLen(ctx, list);
+                let li = llen;
+                while (li > 0) {
+                    li -= 1;
+                    const cand = JS_GetPropertyUint32(ctx, list, li);
+                    if (!wtgIsObj(cand)) {
+                        JS_FreeValue(ctx, cand);
+                        continue;
+                    }
+                    const ow = wtgTdGetNumProp(ctx, cand, "offsetWidth", 0.0);
+                    const cw = wtgTdGetNumProp(ctx, cand, "clientWidth", 0.0);
+                    const ch = wtgTdGetNumProp(ctx, cand, "clientHeight", 0.0);
+                    const sh = wtgTdGetNumProp(ctx, cand, "scrollHeight", 0.0);
+                    if (ow > cw && ch > 0.0 && sh > ch) {
+                        const gbcr = unsafe { JS_GetPropertyStr(ctx, cand, "getBoundingClientRect") };
+                        let on_sb = false;
+                        if (JS_IsFunction(ctx, gbcr)) {
+                            let no_args: [1]JSValue = [jsUndefined()];
+                            const rect = unsafe { JS_Call(ctx, gbcr, cand, 0, @ptrCast(&no_args[0])) };
+                            if (!jsIsException(rect) && wtgIsObj(rect)) {
+                                const rl = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+                                const rt = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+                                const rr = wtgTdGetNumProp(ctx, rect, "right", 0.0);
+                                const rb = wtgTdGetNumProp(ctx, rect, "bottom", 0.0);
+                                if (cx >= rl + cw - 1.0 && cx <= rr + 1.0 && cy >= rt - 1.0 && cy <= rb + 1.0) {
+                                    on_sb = true;
+                                }
+                            } else {
+                                wtgClearExc(ctx);
+                            }
+                            JS_FreeValue(ctx, rect);
+                        }
+                        JS_FreeValue(ctx, gbcr);
+                        if (on_sb) {
+                            JS_FreeValue(ctx, list);
+                            return cand;
+                        }
+                    }
+                    JS_FreeValue(ctx, cand);
+                }
+                JS_FreeValue(ctx, list);
+            } else {
+                if (jsIsException(list)) wtgClearExc(ctx) else JS_FreeValue(ctx, list);
+            }
+        }
+    }
     return jsNull();
 }
 
