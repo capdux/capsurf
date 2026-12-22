@@ -1927,9 +1927,11 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     defer JS_FreeValue(ctx, cases);
     const ns_attrs = JS_GetPropertyStr(ctx, this_val, "_nsAttrs");
     defer JS_FreeValue(ctx, ns_attrs);
-    const attr_ctor = getGlobalProp(ctx, "Attr");
-    defer JS_FreeValue(ctx, attr_ctor);
-    const has_attr_ctor = JS_IsFunction(ctx, attr_ctor);
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const attr_factory = JS_GetPropertyStr(ctx, global_obj, "__capsurf_createAttr");
+    defer JS_FreeValue(ctx, attr_factory);
+    const has_attr_factory = JS_IsFunction(ctx, attr_factory);
     const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, owner_doc);
 
@@ -2010,9 +2012,9 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         * = found_ns;
 
         let attr_obj = jsUndefined();
-        if (has_attr_ctor) {
+        if (has_attr_factory) {
             let cargs: [6]JSValue = [name_v, val_v, this_val, ns_uri, local_name, prefix];
-            attr_obj = JS_CallConstructor(ctx, attr_ctor, 6, unsafe { @ptrCast(&cargs[0]) });
+            attr_obj = JS_Call(ctx, attr_factory, jsUndefined(), 6, unsafe { @ptrCast(&cargs[0]) });
             * = JS_SetPropertyStr(ctx, attr_obj, "_ownerDocument", if (jsToBool(ctx, owner_doc)) JS_DupValue(ctx, owner_doc) else jsNull());
             if (!jsIsNull(ns_uri)) * = JS_SetPropertyStr(ctx, attr_obj, "_namespaceURI", JS_DupValue(ctx, ns_uri));
             if (!jsIsNull(prefix)) * = JS_SetPropertyStr(ctx, attr_obj, "_prefix", JS_DupValue(ctx, prefix));
@@ -4373,11 +4375,11 @@ fn hasScopePseudo(s: []const u8): bool {
     }
     const s_js = jsNewString(ctx, s);
     defer JS_FreeValue(ctx, s_js);
-    const cd_ctor = getGlobalProp(ctx, "CDATASection");
-    defer JS_FreeValue(ctx, cd_ctor);
-    if (JS_IsFunction(ctx, cd_ctor)) {
+    const cd_factory = getGlobalProp(ctx, "__capsurf_createCDATASection");
+    defer JS_FreeValue(ctx, cd_factory);
+    if (JS_IsFunction(ctx, cd_factory)) {
         let args: [1]JSValue = [s_js];
-        const node = JS_CallConstructor(ctx, cd_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        const node = JS_Call(ctx, cd_factory, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
         * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
         * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -4424,11 +4426,11 @@ fn isValidXmlName(s: []const u8): bool {
     const d_js = jsNewString(ctx, d);
     defer JS_FreeValue(ctx, d_js);
 
-    const pi_ctor = getGlobalProp(ctx, "ProcessingInstruction");
-    defer JS_FreeValue(ctx, pi_ctor);
-    if (JS_IsFunction(ctx, pi_ctor)) {
+    const pi_factory = getGlobalProp(ctx, "__capsurf_createProcessingInstruction");
+    defer JS_FreeValue(ctx, pi_factory);
+    if (JS_IsFunction(ctx, pi_factory)) {
         let args: [2]JSValue = [t_js, d_js];
-        const node = JS_CallConstructor(ctx, pi_ctor, 2, unsafe { @ptrCast(&args[0]) });
+        const node = JS_Call(ctx, pi_factory, jsUndefined(), 2, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
         * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
         * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -5305,12 +5307,12 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
                 const pd_js = jsNewString(ctx, pi_data);
                 defer JS_FreeValue(ctx, pt_js);
                 defer JS_FreeValue(ctx, pd_js);
-                const pi_ctor = getGlobalProp(ctx, "ProcessingInstruction");
-                defer JS_FreeValue(ctx, pi_ctor);
+                const pi_factory = getGlobalProp(ctx, "__capsurf_createProcessingInstruction");
+                defer JS_FreeValue(ctx, pi_factory);
                 let pi_node = jsUndefined();
-                if (JS_IsFunction(ctx, pi_ctor)) {
+                if (JS_IsFunction(ctx, pi_factory)) {
                     let pargs: [2]JSValue = [pt_js, pd_js];
-                    pi_node = JS_CallConstructor(ctx, pi_ctor, 2, unsafe { @ptrCast(&pargs[0]) });
+                    pi_node = JS_Call(ctx, pi_factory, jsUndefined(), 2, unsafe { @ptrCast(&pargs[0]) });
                 } else {
                     pi_node = JS_NewObject(ctx);
                     * = JS_SetPropertyStr(ctx, pi_node, "nodeType", jsInt(NODE_PROCESSING_INSTRUCTION));

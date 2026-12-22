@@ -1079,10 +1079,9 @@ fn niPrevInTree(ctx: *JSContext, root: JSValue, node: JSValue): JSValue {
 }
 
 @c fn qjs_ni_detach(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_node_iterator_class_id) == null) return jsException();
     return jsUndefined();
 }
 
@@ -1289,7 +1288,7 @@ pub fn registerTraversalClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, tw_proto, "previousNode", qjs_tw_previous_node, 0);
     webidlDefineToStringTag(ctx, tw_proto, "TreeWalker");
     JS_SetClassProto(ctx, g_tree_walker_class_id, JS_DupValue(ctx, tw_proto));
-    const tw_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tw_ctor, "TreeWalker", 3, JS_CFUNC_constructor, 0) };
+    const tw_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tw_ctor, "TreeWalker", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, tw_ctor, tw_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TreeWalker", tw_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, tw_proto);
@@ -1317,7 +1316,7 @@ pub fn registerTraversalClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, ni_proto, "detach", qjs_ni_detach, 0);
     webidlDefineToStringTag(ctx, ni_proto, "NodeIterator");
     JS_SetClassProto(ctx, g_node_iterator_class_id, JS_DupValue(ctx, ni_proto));
-    const ni_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ni_ctor, "NodeIterator", 3, JS_CFUNC_constructor, 0) };
+    const ni_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ni_ctor, "NodeIterator", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ni_ctor, ni_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "NodeIterator", ni_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ni_proto);

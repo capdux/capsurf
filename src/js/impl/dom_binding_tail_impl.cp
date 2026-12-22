@@ -5641,6 +5641,9 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 ): JSValue {
     * = magic;
     const orig_set_attr = unsafe { func_data[0]; }
+    if (argc < 2) {
+        return JS_Call(ctx, orig_set_attr, this_val, argc, argv);
+    }
     const name_v = dtlGetArg(argc, argv, 0);
     const val_v = dtlGetArg(argc, argv, 1);
 
@@ -5862,6 +5865,9 @@ fn dtlSyncCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 ): JSValue {
     * = magic;
     const orig_rm_attr = unsafe { func_data[0]; }
+    if (argc < 1) {
+        return JS_Call(ctx, orig_rm_attr, this_val, argc, argv);
+    }
     const name_v = dtlGetArg(argc, argv, 0);
 
     let r_args: [1]JSValue = [name_v];

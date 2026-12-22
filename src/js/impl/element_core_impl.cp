@@ -866,8 +866,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_get_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getAttribute' on 'Element': 1 argument required, but only 0 present.");
     const alloc = std.heap.c_allocator;
-    const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const name_arg = unsafe { argv[0] };
     const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsNull();
     const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
@@ -940,9 +941,16 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_set_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'setAttribute' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'setAttribute' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const alloc = std.heap.c_allocator;
-    const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const val_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const name_arg = unsafe { argv[0] };
+    const val_arg = unsafe { argv[1] };
     const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
     const raw_name = raw_name_ob.asSlice();
     if (!isValidAttrName(raw_name)) {
@@ -1111,8 +1119,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_remove_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'removeAttribute' on 'Element': 1 argument required, but only 0 present.");
     const alloc = std.heap.c_allocator;
-    const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const name_arg = unsafe { argv[0] };
     const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsUndefined();
     const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
@@ -1237,8 +1246,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_has_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'hasAttribute' on 'Element': 1 argument required, but only 0 present.");
     const alloc = std.heap.c_allocator;
-    const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const name_arg = unsafe { argv[0] };
     const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsBool(false);
     const raw_name = raw_name_ob.asSlice();
     const is_html = isHtmlElementJs(ctx, this_val);
@@ -1299,6 +1309,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_toggle_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'toggleAttribute' on 'Element': 1 argument required, but only 0 present.");
     const alloc = std.heap.c_allocator;
     const name_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const raw_name_ob = jsValToAllocSlice(ctx, name_arg, alloc) orelse return jsException();
@@ -1423,7 +1434,13 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_get_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 2) return jsNull();
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'getAttributeNS' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'getAttributeNS' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const loc_arg = unsafe { argv[1] };
     if (loc_arg.tag != JS_TAG_STRING) return jsNull();
     ensureAttrsSynced(ctx, this_val);
@@ -1547,6 +1564,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 }
 
 @c fn qjs_element_has_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'hasAttributeNS' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'hasAttributeNS' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const res = qjs_element_get_attribute_ns(ctx, this_val, argc, argv);
     if (jsIsException(res)) return res;
     const has = !jsIsNull(res);
@@ -1556,10 +1581,19 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_set_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 3) {
+        const msg = if (argc == 0)
+            "Failed to execute 'setAttributeNS' on 'Element': 3 arguments required, but only 0 present."
+        else if (argc == 1)
+            "Failed to execute 'setAttributeNS' on 'Element': 3 arguments required, but only 1 present."
+        else
+            "Failed to execute 'setAttributeNS' on 'Element': 3 arguments required, but only 2 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const alloc = std.heap.c_allocator;
-    const ns_arg = if (argc >= 1) unsafe { argv[0] } else jsNull();
-    const qname_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    const val_arg = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    const ns_arg = unsafe { argv[0] };
+    const qname_arg = unsafe { argv[1] };
+    const val_arg = unsafe { argv[2] };
 
     const qname_ob = jsValToAllocSlice(ctx, qname_arg, alloc) orelse return jsException();
 
@@ -1766,7 +1800,13 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
 
 @c fn qjs_element_remove_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 2) return jsUndefined();
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'removeAttributeNS' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'removeAttributeNS' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const loc_arg = unsafe { argv[1] };
     if (loc_arg.tag != JS_TAG_STRING) return jsUndefined();
     const alloc = std.heap.c_allocator;
@@ -1912,22 +1952,30 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
 
 @c fn qjs_element_get_attribute_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getAttributeNode' on 'Element': 1 argument required, but only 0 present.");
     const am = ensureAttributesMap(ctx, this_val);
     if (jsIsException(am)) return am;
     defer JS_FreeValue(ctx, am);
     if (am.tag != JS_TAG_OBJECT) return jsNull();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const arg0 = unsafe { argv[0] };
     return callMethod1(ctx, am, "getNamedItem", arg0);
 }
 
 @c fn qjs_element_get_attribute_node_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'getAttributeNodeNS' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'getAttributeNodeNS' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const am = ensureAttributesMap(ctx, this_val);
     if (jsIsException(am)) return am;
     defer JS_FreeValue(ctx, am);
     if (am.tag != JS_TAG_OBJECT) return jsNull();
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNull();
-    const arg1 = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const arg0 = unsafe { argv[0] };
+    const arg1 = unsafe { argv[1] };
     return callMethod2(ctx, am, "getNamedItemNS", arg0, arg1);
 }
 
@@ -1992,9 +2040,16 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
 
 @c fn qjs_element_insert_adjacent_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'insertAdjacentElement' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'insertAdjacentElement' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const alloc = std.heap.c_allocator;
-    const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const elem_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const pos_arg = unsafe { argv[0] };
+    const elem_arg = unsafe { argv[1] };
     const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
     const pos = pos_ob.asSlice();
     if (std.ascii.eqlIgnoreCase(pos, "beforebegin")) {
@@ -2024,9 +2079,16 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
 
 @c fn qjs_element_insert_adjacent_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'insertAdjacentText' on 'Element': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'insertAdjacentText' on 'Element': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const alloc = std.heap.c_allocator;
-    const pos_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const data_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const pos_arg = unsafe { argv[0] };
+    const data_arg = unsafe { argv[1] };
     const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
     const pos = pos_ob.asSlice();
     const data_str_ob = jsValToAllocSlice(ctx, data_arg, alloc) orelse return jsException();

@@ -1839,3 +1839,6 @@
 
 ### P2616 (2026-12-23)
 - Brand-checked `assignedSlot`, added `Element.prototype.{onfullscreenchange,onfullscreenerror}`, and introduced `__capsurf_createNamedNodeMap` so `NamedNodeMap` throws `Illegal constructor` (`length=0`): **`dom/idlharness.any` `721/757` (`+214` vs DB, ONLY `36` left!)**, **`dom/idlharness.window` `1,881/1,960` (`+362` vs DB, ONLY `79` left!)**, TOTAL `idlharness` **`11,201/11,371` (`98.50%`)**.
+
+### P2631 (2026-12-23)
+- Closed **`dom/idlharness.any.html` (`757/757, 100.00% PASS`)** and pushed **`dom/idlharness.window.html` to `1,959/1,960` (`99.95%`)** across 11 `src/js/impl/*.cp` files (interface proto chains, internal factories for `Attr`/`CDATASection`/`ProcessingInstruction`, `CharacterData` `Illegal constructor`, `XSLTProcessor`, `Symbol.toStringTag`, `Window.prototype.event` removal, and `Element`/`DOMTokenList` `argc` checks). Only 1 structural Worker-vs-Window item (`Document.prototype[Symbol.unscopables].fullscreen`) remains; TOTAL `idlharness` **`11,315/11,371` (`99.51%`)**.

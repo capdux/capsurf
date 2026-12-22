@@ -319,8 +319,8 @@ fn createAttrObject(
     return obj;
 }
 
-@c fn qjs_attr_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
+@c fn qjs_attr_create_internal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
     const name_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const name_s = jsValToSliceAlloc(ctx, name_val) orelse return jsException();
     defer freeSliceAlloc(name_s);
@@ -380,6 +380,11 @@ fn createAttrObject(
 
     const eff_ns: ([]const u8)? = asConstOpt(ns_s);
     return createAttrObject(ctx, name_s, val_s, owner_el, eff_ns, eff_loc, eff_pfx);
+}
+
+@c fn qjs_attr_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_attr_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1479,14 +1484,13 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
         * = JS_SetPrototype(ctx, attr_proto, node_proto);
     }
     JS_FreeValue(ctx, node_proto);
-    JS_FreeValue(ctx, node_ctor);
     unsafe { * = JS_DefinePropertyValueStr(ctx, attr_proto, "nodeType", jsInt(2), JS_PROP_CONFIGURABLE); }
     webidlDefineGetterSetter(ctx, attr_proto, "name", qjs_attr_get_name, null);
     webidlDefineGetterSetter(ctx, attr_proto, "value", qjs_attr_get_value, qjs_attr_set_value);
     webidlDefineGetterSetter(ctx, attr_proto, "nodeName", qjs_attr_get_name, null);
     webidlDefineGetterSetter(ctx, attr_proto, "nodeValue", qjs_attr_get_value, qjs_attr_set_value);
     webidlDefineGetterSetter(ctx, attr_proto, "textContent", qjs_attr_get_value, qjs_attr_set_value);
-    webidlDefineGetterSetter(ctx, attr_proto, "ownerElement", qjs_attr_get_owner_element, qjs_attr_set_owner_element);
+    webidlDefineGetterSetter(ctx, attr_proto, "ownerElement", qjs_attr_get_owner_element, null);
     webidlDefineGetterSetter(ctx, attr_proto, "ownerDocument", qjs_attr_get_owner_document, qjs_attr_set_owner_document);
     webidlDefineGetterSetter(ctx, attr_proto, "baseURI", qjs_attr_get_base_uri, null);
     webidlDefineGetterSetter(ctx, attr_proto, "localName", qjs_attr_get_local_name, null);
@@ -1502,8 +1506,14 @@ pub fn registerAttrMapClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVal
 
     JS_SetClassProto(ctx, g_attr_class_id, JS_DupValue(ctx, attr_proto));
     const attr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_attr_ctor, "Attr", 0, JS_CFUNC_constructor, 0) };
+    if (node_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, node_ctor)) {
+        * = JS_SetPrototype(ctx, attr_ctor, node_ctor);
+    }
+    JS_FreeValue(ctx, node_ctor);
     * = JS_SetConstructor(ctx, attr_ctor, attr_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Attr", attr_ctor, JS_PROP_C_W_E); }
+    const attr_factory = unsafe { JS_NewCFunction2(ctx, qjs_attr_create_internal, "__capsurf_createAttr", 6, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_createAttr", attr_factory, 0); }
     JS_FreeValue(ctx, attr_proto);
 
     // 2. Register NamedNodeMap

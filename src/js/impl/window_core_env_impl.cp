@@ -906,8 +906,6 @@ fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
         }
         defer JS_FreeValue(ctx, ev_desc);
 
-        wceDefineWindowEventProp(ctx, aw_proto, ev_desc);
-
         let targets: [3]JSValue = [jsUndefined(), jsUndefined(), jsUndefined()];
         const tcount = wceGetGlobalWindowTargets(ctx, global, &targets);
         let ti: usize = 0;

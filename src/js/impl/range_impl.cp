@@ -3505,7 +3505,8 @@ pub fn registerRangeClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue
     JS_SetClassProto(ctx, g_abstract_range_class_id, JS_DupValue(ctx, ar_proto));
     const ar_ctor = unsafe { JS_NewCFunction2(ctx, qjs_abstract_range_ctor, "AbstractRange", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ar_ctor, ar_proto);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "AbstractRange", ar_ctor, JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "AbstractRange", JS_DupValue(ctx, ar_ctor), JS_PROP_C_W_E); }
+    defer JS_FreeValue(ctx, ar_ctor);
 
     // StaticRange
     if (g_static_range_class_id == 0) * = JS_NewClassID(rt, &g_static_range_class_id);
@@ -3524,6 +3525,7 @@ pub fn registerRangeClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue
     webidlDefineToStringTag(ctx, sr_proto, "StaticRange");
     JS_SetClassProto(ctx, g_static_range_class_id, JS_DupValue(ctx, sr_proto));
     const sr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_static_range_ctor, "StaticRange", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetPrototype(ctx, sr_ctor, ar_ctor);
     * = JS_SetConstructor(ctx, sr_ctor, sr_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "StaticRange", sr_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, sr_proto);
@@ -3571,6 +3573,7 @@ pub fn registerRangeClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue
     JS_SetClassProto(ctx, g_range_class_id, JS_DupValue(ctx, r_proto));
 
     const r_ctor = unsafe { JS_NewCFunction2(ctx, qjs_range_ctor, "Range", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetPrototype(ctx, r_ctor, ar_ctor);
     * = JS_SetConstructor(ctx, r_ctor, r_proto);
     webidlDefineConstant(ctx, r_ctor, r_proto, "START_TO_START", 0);
     webidlDefineConstant(ctx, r_ctor, r_proto, "START_TO_END", 1);

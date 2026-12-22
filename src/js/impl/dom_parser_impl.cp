@@ -2193,16 +2193,16 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
             let pi_data: []const u8 = if (sp := sp_opt) raw_pi[sp + 1 ..] else "";
             pi_data = std.mem.trimStart(u8, pi_data, " \t\n\r");
             if (!eqlIgnoreCase(pi_target, "xml")) {
-                const pi_ctor = JS_GetPropertyStr(ctx, global, "ProcessingInstruction");
-                defer JS_FreeValue(ctx, pi_ctor);
+                const pi_factory = JS_GetPropertyStr(ctx, global, "__capsurf_createProcessingInstruction");
+                defer JS_FreeValue(ctx, pi_factory);
                 const tgt_js = jsNewString(ctx, pi_target);
                 defer JS_FreeValue(ctx, tgt_js);
                 const dat_js = jsNewString(ctx, pi_data);
                 defer JS_FreeValue(ctx, dat_js);
                 let pi_node = jsUndefined();
-                if (JS_IsFunction(ctx, pi_ctor)) {
+                if (JS_IsFunction(ctx, pi_factory)) {
                     let args: [2]JSValue = [tgt_js, dat_js];
-                    pi_node = JS_CallConstructor(ctx, pi_ctor, 2, unsafe { @ptrCast(&args[0]) });
+                    pi_node = JS_Call(ctx, pi_factory, jsUndefined(), 2, unsafe { @ptrCast(&args[0]) });
                 } else {
                     pi_node = JS_NewObject(ctx);
                     * = JS_SetPropertyStr(ctx, pi_node, "nodeType", jsInt(7));
@@ -2629,6 +2629,129 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): O
     return jsNewString(ctx, out.asSlice());
 }
 
+pub let g_xsltprocessor_class_id: u32 = 0;
+
+@c fn qjs_xsltprocessor_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
+    const obj = JS_NewObjectClass(ctx, g_xsltprocessor_class_id);
+    if (jsIsException(obj)) return obj;
+    * = JS_DefinePropertyValueStr(ctx, obj, "_stylesheet", jsNull(), 3);
+    * = JS_DefinePropertyValueStr(ctx, obj, "_params", JS_NewObject(ctx), 3);
+    return obj;
+}
+
+@c fn qjs_xsltprocessor_import_stylesheet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "XSLTProcessor", "importStylesheet")) return jsException();
+    const style = unsafe { argv[0] };
+    if (!jsIsObject(style)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'importStylesheet' on 'XSLTProcessor': parameter 1 is not of type 'Node'.");
+    }
+    * = JS_SetPropertyStr(ctx, this_val, "_stylesheet", JS_DupValue(ctx, style));
+    return jsUndefined();
+}
+
+@c fn qjs_xsltprocessor_transform_to_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 2, "XSLTProcessor", "transformToFragment")) return jsException();
+    if (!jsIsObject(unsafe { argv[0] }) || !jsIsObject(unsafe { argv[1] })) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'transformToFragment' on 'XSLTProcessor': invalid arguments.");
+    }
+    const ss = JS_GetPropertyStr(ctx, this_val, "_stylesheet");
+    defer JS_FreeValue(ctx, ss);
+    if (!jsIsObject(ss)) return jsNull();
+    const owner_doc = unsafe { argv[1] };
+    const create_frag = JS_GetPropertyStr(ctx, owner_doc, "createDocumentFragment");
+    defer JS_FreeValue(ctx, create_frag);
+    if (!JS_IsFunction(ctx, create_frag)) return jsNull();
+    let dummy_args: [1]JSValue = [jsUndefined()];
+    const frag = unsafe { JS_Call(ctx, create_frag, owner_doc, 0, @ptrCast(&dummy_args[0])) };
+    if (jsIsException(frag)) return frag;
+    return frag;
+}
+
+@c fn qjs_xsltprocessor_transform_to_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "XSLTProcessor", "transformToDocument")) return jsException();
+    if (!jsIsObject(unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'transformToDocument' on 'XSLTProcessor': parameter 1 is not of type 'Node'.");
+    }
+    const ss = JS_GetPropertyStr(ctx, this_val, "_stylesheet");
+    defer JS_FreeValue(ctx, ss);
+    if (!jsIsObject(ss)) return jsNull();
+    return parseDocumentNative(ctx, jsNewString(ctx, "<document/>"), jsNewString(ctx, "application/xml"));
+}
+
+fn xsltParamKey(ctx: *JSContext, ns_val: JSValue, local_val: JSValue): OwnedBytes! {
+    const alloc = std.heap.c_allocator;
+    const ns = if (jsIsNull(ns_val) || jsIsUndefined(ns_val)) OwnedBytes.init(alloc) else jsValToOwnedBytes(ctx, alloc, ns_val)?;
+    const local = jsValToOwnedBytes(ctx, alloc, local_val)?;
+    let buf = OwnedBytes.init(alloc);
+    buf.appendSlice(ns.asSlice())?;
+    buf.appendByte(0x1f)?;
+    buf.appendSlice(local.asSlice())?;
+    buf.appendByte(0)?;
+    return buf;
+}
+
+@c fn qjs_xsltprocessor_set_parameter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 3, "XSLTProcessor", "setParameter")) return jsException();
+    const params = JS_GetPropertyStr(ctx, this_val, "_params");
+    defer JS_FreeValue(ctx, params);
+    if (!jsIsObject(params)) return jsUndefined();
+    const key = xsltParamKey(ctx, unsafe { argv[0] }, unsafe { argv[1] }) catch return jsException();
+    const kptr: [*:0]const u8 = unsafe { @ptrCast(key.asSlice().ptr) };
+    * = JS_SetPropertyStr(ctx, params, kptr, JS_DupValue(ctx, unsafe { argv[2] }));
+    return jsUndefined();
+}
+
+@c fn qjs_xsltprocessor_get_parameter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 2, "XSLTProcessor", "getParameter")) return jsException();
+    const params = JS_GetPropertyStr(ctx, this_val, "_params");
+    defer JS_FreeValue(ctx, params);
+    if (!jsIsObject(params)) return jsNull();
+    const key = xsltParamKey(ctx, unsafe { argv[0] }, unsafe { argv[1] }) catch return jsException();
+    const kptr: [*:0]const u8 = unsafe { @ptrCast(key.asSlice().ptr) };
+    const v = JS_GetPropertyStr(ctx, params, kptr);
+    if (jsIsUndefined(v)) return jsNull();
+    return v;
+}
+
+@c fn qjs_xsltprocessor_remove_parameter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    if (!webidlRequireArgc(ctx, argc, 2, "XSLTProcessor", "removeParameter")) return jsException();
+    const params = JS_GetPropertyStr(ctx, this_val, "_params");
+    defer JS_FreeValue(ctx, params);
+    if (!jsIsObject(params)) return jsUndefined();
+    const key = xsltParamKey(ctx, unsafe { argv[0] }, unsafe { argv[1] }) catch return jsException();
+    const kptr: [*:0]const u8 = unsafe { @ptrCast(key.asSlice().ptr) };
+    * = JS_SetPropertyStr(ctx, params, kptr, jsUndefined());
+    return jsUndefined();
+}
+
+@c fn qjs_xsltprocessor_clear_parameters(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    * = JS_SetPropertyStr(ctx, this_val, "_params", JS_NewObject(ctx));
+    return jsUndefined();
+}
+
+@c fn qjs_xsltprocessor_reset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_xsltprocessor_class_id) == null) return jsException();
+    * = JS_SetPropertyStr(ctx, this_val, "_stylesheet", jsNull());
+    * = JS_SetPropertyStr(ctx, this_val, "_params", JS_NewObject(ctx));
+    return jsUndefined();
+}
+
 pub fn registerDomParserAndSerializer(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_domparser_class_id == 0) {
         * = JS_NewClassID(rt, &g_domparser_class_id);
@@ -2671,6 +2794,34 @@ pub fn registerDomParserAndSerializer(ctx: *JSContext, rt: *JSRuntime, global_ob
     const xs_ctor = JS_NewCFunction2(ctx, qjs_xmlserializer_ctor, "XMLSerializer", 0, JS_CFUNC_constructor, 0);
     JS_SetConstructor(ctx, xs_ctor, xs_proto);
     * = JS_DefinePropertyValueStr(ctx, global_obj, "XMLSerializer", xs_ctor, JS_PROP_C_W_E);
+
+    if (g_xsltprocessor_class_id == 0) {
+        * = JS_NewClassID(rt, &g_xsltprocessor_class_id);
+    }
+    let xp_def = JSClassDef {
+        class_name: "XSLTProcessor",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_xsltprocessor_class_id, &xp_def);
+    webidlRegisterDescriptor(g_xsltprocessor_class_id, 0, "XSLTProcessor");
+
+    const xp_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, xp_proto, "importStylesheet", qjs_xsltprocessor_import_stylesheet, 1);
+    webidlDefineMethod(ctx, xp_proto, "transformToFragment", qjs_xsltprocessor_transform_to_fragment, 2);
+    webidlDefineMethod(ctx, xp_proto, "transformToDocument", qjs_xsltprocessor_transform_to_document, 1);
+    webidlDefineMethod(ctx, xp_proto, "setParameter", qjs_xsltprocessor_set_parameter, 3);
+    webidlDefineMethod(ctx, xp_proto, "getParameter", qjs_xsltprocessor_get_parameter, 2);
+    webidlDefineMethod(ctx, xp_proto, "removeParameter", qjs_xsltprocessor_remove_parameter, 2);
+    webidlDefineMethod(ctx, xp_proto, "clearParameters", qjs_xsltprocessor_clear_parameters, 0);
+    webidlDefineMethod(ctx, xp_proto, "reset", qjs_xsltprocessor_reset, 0);
+    webidlDefineToStringTag(ctx, xp_proto, "XSLTProcessor");
+    JS_SetClassProto(ctx, g_xsltprocessor_class_id, xp_proto);
+    const xp_ctor = JS_NewCFunction2(ctx, qjs_xsltprocessor_ctor, "XSLTProcessor", 0, JS_CFUNC_constructor, 0);
+    JS_SetConstructor(ctx, xp_ctor, xp_proto);
+    * = JS_DefinePropertyValueStr(ctx, global_obj, "XSLTProcessor", xp_ctor, JS_PROP_C_W_E);
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_serializeHtmlNode", qjs_capsurf_serialize_html_node, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_serializeXmlNode", qjs_capsurf_serialize_xml_node, 3);

@@ -42,10 +42,12 @@ import {
     JS_AtomToCStringLen,
     JS_ToInt32,
     JS_GetException,
+    JS_IsFunction,
     js_malloc,
     JS_PROP_C_W_E,
     JS_PROP_ENUMERABLE,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     jsInt,
     jsBool,
     jsToBool,
@@ -273,6 +275,9 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 
 @c fn qjs_dtl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
+    if (argc < 2 || !JS_IsFunction(ctx, unsafe { argv[0] }) || !JS_IsFunction(ctx, unsafe { argv[1] })) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
     const alloc = std.heap.c_allocator;
     // QuickJS opaque state object released by GC finalizer (`qjs_dtl_finalizer`).
     let data = unsafe { alloc.create(DomTokenListData) } catch return jsException();
@@ -335,6 +340,7 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'DOMTokenList': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     let idx: i32 = 0;
     if (argc >= 1) * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
@@ -352,6 +358,7 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_contains(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'contains' on 'DOMTokenList': 1 argument required, but only 0 present.");
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     let t_len: usize = 0;
     const t_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -486,7 +493,8 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_toggle(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
-    let s = validateDomTokenOwned(ctx, if (argc >= 1) unsafe { argv[0] } else jsUndefined()) orelse return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'toggle' on 'DOMTokenList': 1 argument required, but only 0 present.");
+    let s = validateDomTokenOwned(ctx, unsafe { argv[0] }) orelse return jsException();
     defer s.deinit();
 
     const has_v = qjs_dtl_contains(ctx, this_val, argc, argv);
@@ -515,6 +523,13 @@ let DTL_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 @c fn qjs_dtl_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_domtokenlist_class_id);
     if (ptr == null) return jsException();
+    if (argc < 2) {
+        const msg = if (argc == 0)
+            "Failed to execute 'replace' on 'DOMTokenList': 2 arguments required, but only 0 present."
+        else
+            "Failed to execute 'replace' on 'DOMTokenList': 2 arguments required, but only 1 present.";
+        return webidlThrowTypeError(ctx, msg);
+    }
     const data = unsafe { @as(*const DomTokenListData, @ptrCast(ptr.?)) };
     const alloc = std.heap.c_allocator;
 
@@ -658,7 +673,7 @@ pub fn registerCollectionClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
         const sym_atom = JS_ValueToAtom(ctx, sym_iter);
         const arr_iter = unsafe { JS_GetProperty(ctx, arr_proto, sym_atom) };
-        * = unsafe { JS_DefinePropertyValue(ctx, proto, sym_atom, arr_iter, JS_PROP_C_W_E) };
+        * = unsafe { JS_DefinePropertyValue(ctx, proto, sym_atom, arr_iter, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
         JS_FreeAtom(ctx, sym_atom);
         JS_FreeValue(ctx, sym_iter);
         JS_FreeValue(ctx, sym_ctor);

@@ -770,15 +770,15 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
         return deThrowDomEx(ctx, "This operation is not supported for HTML documents.", "NotSupportedError");
     }
 
-    const ctor = deGetGlobalOrFallback(ctx, global, "CDATASection");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) {
+    const factory = deGetGlobalOrFallback(ctx, global, "__capsurf_createCDATASection");
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) {
         return deThrowDomEx(ctx, "This operation is not supported.", "NotSupportedError");
     }
     const s_val = jsNewString(ctx, s);
     defer JS_FreeValue(ctx, s_val);
     let args: [1]JSValue = [s_val];
-    const node = JS_CallConstructor(ctx, ctor, 1, &args);
+    const node = JS_Call(ctx, factory, jsUndefined(), 1, &args);
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
         * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
@@ -844,9 +844,9 @@ fn deIsValidPiTarget(t: []const u8): bool {
         return deThrowDomEx(ctx, "String contains an invalid character", "InvalidCharacterError");
     }
 
-    const ctor = deGetGlobalOrFallback(ctx, global, "ProcessingInstruction");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) {
+    const factory = deGetGlobalOrFallback(ctx, global, "__capsurf_createProcessingInstruction");
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) {
         return deThrowDomEx(ctx, "This operation is not supported.", "NotSupportedError");
     }
     const tv = jsNewString(ctx, t);
@@ -854,7 +854,7 @@ fn deIsValidPiTarget(t: []const u8): bool {
     const dv = jsNewString(ctx, d);
     defer JS_FreeValue(ctx, dv);
     let args: [2]JSValue = [tv, dv];
-    const node = JS_CallConstructor(ctx, ctor, 2, &args);
+    const node = JS_Call(ctx, factory, jsUndefined(), 2, &args);
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
         * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
@@ -2979,15 +2979,15 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     const final_name = if (is_html_doc) (deAsciiLowerAlloc(arena, name) catch return jsException()) else name;
     defer if (is_html_doc) unsafe { arena.free(final_name); }
 
-    const ctor = deGetGlobalOrFallback(ctx, global, "Attr");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    const factory = JS_GetPropertyStr(ctx, global, "__capsurf_createAttr");
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) return jsUndefined();
     const fn_js = jsNewString(ctx, final_name);
     const empty_s = jsNewString(ctx, "");
     defer JS_FreeValue(ctx, fn_js);
     defer JS_FreeValue(ctx, empty_s);
     let args: [6]JSValue = [fn_js, empty_s, jsNull(), jsNull(), fn_js, jsNull()];
-    const attr = JS_CallConstructor(ctx, ctor, 6, &args);
+    const attr = JS_Call(ctx, factory, jsUndefined(), 6, &args);
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
         * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
@@ -3081,11 +3081,11 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     defer JS_FreeValue(ctx, qn_js);
     defer JS_FreeValue(ctx, empty_s);
 
-    const ctor = deGetGlobalOrFallback(ctx, global, "Attr");
-    defer JS_FreeValue(ctx, ctor);
-    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    const factory = JS_GetPropertyStr(ctx, global, "__capsurf_createAttr");
+    defer JS_FreeValue(ctx, factory);
+    if (!JS_IsFunction(ctx, factory)) return jsUndefined();
     let args: [6]JSValue = [qn_js, empty_s, jsNull(), ns_js, local_js, prefix_js];
-    const attr = JS_CallConstructor(ctx, ctor, 6, &args);
+    const attr = JS_Call(ctx, factory, jsUndefined(), 6, &args);
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
         * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
