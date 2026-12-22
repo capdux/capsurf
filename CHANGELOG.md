@@ -2635,3 +2635,9 @@
 - `src/js/impl/shim_boot_bridges_impl.cp`: add `Element.prototype.setHTML` (`length = 1`).
 - `src/js/impl/element_ext_impl.cp`: add `extHasAutoOrScrollOverflow` fallback in `extReconcileMandatoryScrollSnap`.
 - Result: `html/dom/idlharness.https.html` `5,246 -> 5,255/5,822` (`+9`), `html/dom/idlharness.any.html` `2,367 -> 2,372/2,831` (`+5`); **72 consecutive positive batches (`+2,068` cumulative).**
+
+### P2524 (2026-12-22)
+- `src/js/impl/canvas2d_impl.cp`: fix `OffscreenCanvas.{getContext, convertToBlob}` `.length` (`2 -> 1`, `1 -> 0`).
+- `src/js/impl/web_apis_misc_impl.cp`: register minimal WebIDL `TrustedHTML` interface (unblocking `HTMLIFrameElement.srcdoc` and `Element.innerHTML`).
+- `src/js/impl/window_css_used_geom_impl.cp`: add line-run splitting over `childNodes` and quirks/limited-quirks strut handling in `ugComputeElementUsedHeightPx`.
+- Result: **`html/dom/idlharness.https.html` `5,255 -> 5,262/5,822` (`+7`, all `?include=HTML.+` cleared!)**, **`html/dom/idlharness.any.html` `2,372 -> 2,374/2,831` (`+2`)**, **`quirks/blocks-ignore-line-height.html` `1/4 -> 3/4`**; **73 consecutive positive batches (`+2,077` cumulative).**

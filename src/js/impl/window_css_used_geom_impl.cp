@@ -2566,6 +2566,73 @@ fn ugMeasurePseudoAxisPx(uctx: UgCtx, element: JSValue, is_horiz: bool, font_siz
     return total;
 }
 
+fn ugIsQuirksOrLimitedQuirks(uctx: UgCtx, element: JSValue): bool {
+    let doc = ugGetPropStr(uctx.ctx, element, "ownerDocument");
+    if (!ugIsValidObj(doc)) {
+        JS_FreeValue(uctx.ctx, doc);
+        doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+    }
+    defer JS_FreeValue(uctx.ctx, doc);
+    if (!ugIsValidObj(doc)) return false;
+
+    const cm = ugGetStrProp(uctx, doc, "compatMode");
+    if (std.mem.eql(u8, cm, "BackCompat")) return true;
+
+    const dt = ugGetPropStr(uctx.ctx, doc, "doctype");
+    defer JS_FreeValue(uctx.ctx, dt);
+    if (!ugIsValidObj(dt)) return false;
+
+    const pub_id_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugGetStrProp(uctx, dt, "publicId")));
+    if (pub_id_raw.len == 0) return false;
+    if ((pub_id_raw.len >= 32 && std.mem.eql(u8, pub_id_raw[0..32], "-//w3c//dtd xhtml 1.0 frameset//")) ||
+        (pub_id_raw.len >= 36 && std.mem.eql(u8, pub_id_raw[0..36], "-//w3c//dtd xhtml 1.0 transitional//"))) {
+        return true;
+    }
+    if ((pub_id_raw.len >= 32 && std.mem.eql(u8, pub_id_raw[0..32], "-//w3c//dtd html 4.01 frameset//")) ||
+        (pub_id_raw.len >= 36 && std.mem.eql(u8, pub_id_raw[0..36], "-//w3c//dtd html 4.01 transitional//"))) {
+        const sys_id = ugTrim(ugGetStrProp(uctx, dt, "systemId"));
+        if (sys_id.len > 0) return true;
+    }
+    return false;
+}
+
+fn ugGetChildDisplayLow(uctx: UgCtx, child: JSValue): []const u8 {
+    const c_map = ugCollectRawComputedMapReadonly(uctx, child, "");
+    defer JS_FreeValue(uctx.ctx, c_map);
+    let disp = ugMapGetStr(uctx, c_map, "display");
+    if (disp.len == 0) disp = ugGetDefaultDisplay(uctx, child);
+    return ugToLowerAlloc(uctx.alloc, ugTrim(disp));
+}
+
+fn ugIsInlineDisplayLow(disp_low: []const u8): bool {
+    return std.mem.eql(u8, disp_low, "inline") ||
+        std.mem.eql(u8, disp_low, "inline-block") ||
+        std.mem.eql(u8, disp_low, "inline-flex") ||
+        std.mem.eql(u8, disp_low, "inline-grid") ||
+        std.mem.eql(u8, disp_low, "inline-table") ||
+        std.mem.eql(u8, disp_low, "ruby");
+}
+
+fn ugComputeElLineHeightPx(uctx: UgCtx, raw_map: JSValue, element: JSValue, font_size: f64): f64 {
+    let lh_px = ugNormalLineHeightPxForEl(uctx, element, font_size);
+    const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
+    if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
+        let parsed_num = false;
+        if (nu := ugParseNumberPrefix(lh_raw, 0)) {
+            if (nu.end_pos == lh_raw.len && nu.unit.len == 0) {
+                lh_px = nu.num * font_size;
+                parsed_num = true;
+            }
+        }
+        if (!parsed_num) {
+            if (lp := ugEvalCssLengthExpr(uctx, lh_raw, font_size, font_size, null)) {
+                if (lp > 0.0) lh_px = lp;
+            }
+        }
+    }
+    return lh_px;
+}
+
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
     const vh = ugGetViewportMetrics(uctx, element).vh;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
@@ -2724,62 +2791,105 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         return if (std.math.isNan(nh)) 0.0 else nh;
     }
 
-    const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
-    defer JS_FreeValue(uctx.ctx, ch_arr);
-    let sum: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
-    let elem_len: i32 = 0;
-    if (ugIsValidObj(ch_arr)) {
-        elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
-        let i: i32 = 0;
-        while (i < elem_len) : (i += 1) {
-            const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
-            defer JS_FreeValue(uctx.ctx, child);
-            sum += ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
+    const pseudo_sum: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
+    let sum: f64 = pseudo_sum;
+    const cn_arr = ugGetPropStr(uctx.ctx, element, "childNodes");
+    defer JS_FreeValue(uctx.ctx, cn_arr);
+    if (ugIsValidObj(cn_arr)) {
+        const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
+        let has_non_ws_text = false;
+        let has_br = false;
+        let has_elem = false;
+        let ci: i32 = 0;
+        while (ci < cn_len) : (ci += 1) {
+            const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+            defer JS_FreeValue(uctx.ctx, cn);
+            const nt = ugGetIntProp(uctx.ctx, cn, "nodeType", 0);
+            if (nt == 3) {
+                const txt = ugGetStrProp(uctx, cn, "nodeValue");
+                if (ugHasNonAsciiWs(txt)) has_non_ws_text = true;
+            } else if (nt == 1) {
+                has_elem = true;
+                const ctag = ugGetElTagLower(uctx, cn);
+                if (std.mem.eql(u8, ctag, "br")) has_br = true;
+            }
         }
-    }
-    if (elem_len == 0 && sum == 0.0) {
-        const cn_arr = ugGetPropStr(uctx.ctx, element, "childNodes");
-        defer JS_FreeValue(uctx.ctx, cn_arr);
-        if (ugIsValidObj(cn_arr)) {
-            const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
-            let has_non_ws_text = false;
-            let ci: i32 = 0;
+
+        if (has_non_ws_text || has_br) {
+            const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+            defer JS_FreeValue(uctx.ctx, doc);
+            const doc_el = if (ugIsValidObj(doc)) ugGetPropStr(uctx.ctx, doc, "documentElement") else jsNull();
+            defer JS_FreeValue(uctx.ctx, doc_el);
+            const is_doc_el = ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el);
+            const self_lh = if (is_doc_el) ugGetRootLineHeightPx(uctx) else ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
+            const ignore_strut = !is_doc_el && ugIsQuirksOrLimitedQuirks(uctx, element);
+
+            let line_h: f64 = 0.0;
+            let line_has_content = false;
+            ci = 0;
             while (ci < cn_len) : (ci += 1) {
                 const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
                 defer JS_FreeValue(uctx.ctx, cn);
-                if (ugGetIntProp(uctx.ctx, cn, "nodeType", 0) == 3) {
+                const nt = ugGetIntProp(uctx.ctx, cn, "nodeType", 0);
+                if (nt == 3) {
                     const txt = ugGetStrProp(uctx, cn, "nodeValue");
                     if (ugHasNonAsciiWs(txt)) {
-                        has_non_ws_text = true;
-                        break;
+                        line_has_content = true;
+                        if (self_lh > line_h) line_h = self_lh;
+                    }
+                } else if (nt == 1) {
+                    const ctag = ugGetElTagLower(uctx, cn);
+                    if (std.mem.eql(u8, ctag, "br")) {
+                        if (line_has_content) {
+                            sum += if (!ignore_strut && self_lh > line_h) self_lh else line_h;
+                            line_h = 0.0;
+                            line_has_content = false;
+                        }
+                    } else {
+                        const cdisp = ugGetChildDisplayLow(uctx, cn);
+                        if (std.mem.eql(u8, cdisp, "none")) continue;
+                        if (ugIsInlineDisplayLow(cdisp)) {
+                            const ch_h = ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                            line_has_content = true;
+                            if (ch_h > line_h) line_h = ch_h;
+                        } else {
+                            if (line_has_content) {
+                                sum += if (!ignore_strut && self_lh > line_h) self_lh else line_h;
+                                line_h = 0.0;
+                                line_has_content = false;
+                            }
+                            sum += ugComputeElementUsedHeightPx(uctx, cn, depth + 1, false);
+                        }
                     }
                 }
             }
-            if (has_non_ws_text) {
-                const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
-                defer JS_FreeValue(uctx.ctx, doc);
-                const doc_el = if (ugIsValidObj(doc)) ugGetPropStr(uctx.ctx, doc, "documentElement") else jsNull();
-                defer JS_FreeValue(uctx.ctx, doc_el);
-                if (ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el)) {
-                    return ugGetRootLineHeightPx(uctx);
-                }
-                let lh_px = ugNormalLineHeightPxForEl(uctx, element, font_size);
-                const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
-                if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
-                    let parsed_num = false;
-                    if (nu := ugParseNumberPrefix(lh_raw, 0)) {
-                        if (nu.end_pos == lh_raw.len && nu.unit.len == 0) {
-                            lh_px = nu.num * font_size;
-                            parsed_num = true;
+            if (line_has_content) {
+                sum += if (!ignore_strut && self_lh > line_h) self_lh else line_h;
+            }
+            return sum;
+        }
+
+        if (has_elem) {
+            const self_lh = ugComputeElLineHeightPx(uctx, raw_map, element, font_size);
+            const ignore_strut = ugIsQuirksOrLimitedQuirks(uctx, element);
+            const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
+            defer JS_FreeValue(uctx.ctx, ch_arr);
+            if (ugIsValidObj(ch_arr)) {
+                const elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
+                let i: i32 = 0;
+                while (i < elem_len) : (i += 1) {
+                    const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
+                    defer JS_FreeValue(uctx.ctx, child);
+                    let ch_h = ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
+                    if (!ignore_strut && elem_len == 1) {
+                        const cdisp = ugGetChildDisplayLow(uctx, child);
+                        if (std.mem.eql(u8, cdisp, "inline") && self_lh > ch_h) {
+                            const ctag = ugGetElTagLower(uctx, child);
+                            if (!std.mem.eql(u8, ctag, "img")) ch_h = self_lh;
                         }
                     }
-                    if (!parsed_num) {
-                        if (lp := ugEvalCssLengthExpr(uctx, lh_raw, font_size, font_size, null)) {
-                            if (lp > 0.0) lh_px = lp;
-                        }
-                    }
+                    sum += ch_h;
                 }
-                return lh_px;
             }
         }
     }

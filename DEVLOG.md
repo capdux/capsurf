@@ -1588,3 +1588,7 @@
 
 ### P2523 (2026-12-22)
 - Branded `OffscreenCanvas` and added `Element.setHTML`: `5,255/5,822` & `2,372/2,831` (**72 consecutive positive batches, `+2,068` cumulative**).
+
+### P2524 (2026-12-22)
+- **Milestone**: Registering minimal `TrustedHTML` cleared the final `?include=HTML.+` failure (`HTMLIFrameElement.srcdoc`) — **100% of `?include=HTML.+` and `?include=(Document|Window)` are now green** (`5,262/5,822` & `2,374/2,831`, **73 consecutive positive batches, `+2,077` cumulative**).
+- `quirks/blocks-ignore-line-height.html` jumped `1/4 -> 3/4`.

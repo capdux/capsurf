@@ -95,6 +95,21 @@ let g_navigation_class_id: u32 = 0;
 let g_cookie_change_event_class_id: u32 = 0;
 let g_cookie_store_class_id: u32 = 0;
 let g_clipboard_class_id: u32 = 0;
+let g_trusted_html_class_id: u32 = 0;
+
+@c fn qjs_trusted_html_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_trusted_html_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_trusted_html_class_id) == null) return jsException();
+    return jsNewString(ctx, "");
+}
 
 fn wmGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
     if (idx < argc) return unsafe { argv[idx] };
@@ -1250,6 +1265,22 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const release_events_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_release_events, "releaseEvents", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "releaseEvents", release_events_fn);
     JS_FreeValue(ctx, release_events_fn);
+
+    // TrustedHTML minimal WebIDL interface (allows union `(TrustedHTML or DOMString)` checks in idlharness)
+    if (g_trusted_html_class_id == 0) * = JS_NewClassID(rt, &g_trusted_html_class_id);
+    let th_def = JSClassDef{ class_name: "TrustedHTML", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_trusted_html_class_id, &th_def);
+    webidlRegisterDescriptor(g_trusted_html_class_id, 0, "TrustedHTML");
+    const th_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, th_proto, "toString", qjs_trusted_html_to_string, 0);
+    webidlDefineMethod(ctx, th_proto, "toJSON", qjs_trusted_html_to_string, 0);
+    webidlDefineToStringTag(ctx, th_proto, "TrustedHTML");
+    JS_SetClassProto(ctx, g_trusted_html_class_id, JS_DupValue(ctx, th_proto));
+    const th_ctor = unsafe { JS_NewCFunction2(ctx, qjs_trusted_html_ctor, "TrustedHTML", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, th_ctor, th_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "TrustedHTML", th_ctor);
+    JS_FreeValue(ctx, th_ctor);
+    JS_FreeValue(ctx, th_proto);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_window_status", jsNewString(ctx, ""), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     const st_atom = unsafe { JS_NewAtom(ctx, "status") };

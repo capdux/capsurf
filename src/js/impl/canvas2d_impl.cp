@@ -10400,8 +10400,8 @@ fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         JS_FreeValue(ctx, et_proto);
     }
 
-    webidlDefineMethod(ctx, oc_proto, "getContext", qjs_offscreen_get_context, 2);
-    webidlDefineMethod(ctx, oc_proto, "convertToBlob", qjs_offscreen_convert_to_blob, 1);
+    webidlDefineMethod(ctx, oc_proto, "getContext", qjs_offscreen_get_context, 1);
+    webidlDefineMethod(ctx, oc_proto, "convertToBlob", qjs_offscreen_convert_to_blob, 0);
     webidlDefineMethod(ctx, oc_proto, "transferToImageBitmap", qjs_offscreen_transfer_to_image_bitmap, 0);
     webidlDefineGetterSetter(ctx, oc_proto, "width", qjs_offscreen_get_width, qjs_offscreen_set_width);
     webidlDefineGetterSetter(ctx, oc_proto, "height", qjs_offscreen_get_height, qjs_offscreen_set_height);
