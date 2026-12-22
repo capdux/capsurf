@@ -1476,3 +1476,6 @@
 
 ### P2489 (2026-12-22)
 - Fixed `DOMRect`/`DOMRectReadOnly` structured cloning across `postMessage` in `messaging_impl.cp`; `same-origin-grand-child-iframe.sub.html` now passes `intersectionRect.top === 8` (next assertion: `expected 200 got 8`).
+
+### P2490 (2026-12-22)
+- Added `VideoTrackList.selectedIndex` (`VideoTrackList` 100% green), linked `TextTrackList` constructor prototype to `EventTarget`, and added `qjs_de_all_proxy_has` (**`+1,647` cumulative** across 41 consecutive positive batches).

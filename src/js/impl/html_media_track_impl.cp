@@ -2843,6 +2843,9 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
 
     // 6. TextTrackList
     const ttl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttl_ctor, "TextTrackList", 0, JS_CFUNC_constructor, 0) };
+    if (hmtIsObj(et_ctor)) {
+        * = JS_SetPrototype(ctx, ttl_ctor, et_ctor);
+    }
     const ttl_proto = if (hmtIsObj(et_proto) && JS_IsFunction(ctx, obj_create))
         hmtCall1(ctx, obj_create, obj_ctor, et_proto)
     else

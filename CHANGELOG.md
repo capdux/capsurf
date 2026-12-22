@@ -2446,3 +2446,9 @@
 ### P2489 (2026-12-22)
 - `src/js/impl/messaging_impl.cp`: clone `DOMRect` and `DOMRectReadOnly` instances in `cloneValueRec` (preserving `x`/`y`/`width`/`height` and prototype getters `top`/`left`/`right`/`bottom` across `postMessage`).
 - Result: `intersection-observer/same-origin-grand-child-iframe.sub.html` advanced from `expected 8 got undefined` to `expected 200 got 8` (`intersectionRect.top === 8` now passes).
+
+### P2490 (2026-12-22)
+- `src/js/impl/index_doc_ext_impl.cp`: inherit `namedItem`/`item` from `HTMLAllCollection.prototype` and add `qjs_de_all_proxy_has`.
+- `src/js/impl/html_classes_batch3_impl.cp`: add branded `VideoTrackList.prototype.selectedIndex` (returns `-1`).
+- `src/js/impl/html_media_track_impl.cp`: set `TextTrackList` constructor prototype to `EventTarget`.
+- Result: `html/dom/idlharness.https.html` `4,971 -> 4,972/5,822` (`+1`), `html/dom/idlharness.any.html` `2,233 -> 2,234/2,831` (`+1`); **`+1,647` cumulative** across 41 consecutive positive batches (P2438–P2490).

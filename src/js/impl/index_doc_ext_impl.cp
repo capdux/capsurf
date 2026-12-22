@@ -3666,6 +3666,16 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
             return jsInt(len);
         }
 
+        if (std.mem.eql(u8, pstr, "namedItem")) {
+            let bdata: [1]JSValue = [doc_ref];
+            return JS_NewCFunctionData2(ctx, qjs_de_all_named_item, "namedItem", 1, 0, 1, &bdata);
+        }
+
+        if (std.mem.eql(u8, pstr, "item")) {
+            let bdata: [2]JSValue = [doc_ref, target];
+            return JS_NewCFunctionData2(ctx, qjs_de_all_item, "item", 1, 0, 2, &bdata);
+        }
+
         const atom = JS_ValueToAtom(ctx, prop);
         const tval = JS_GetProperty(ctx, target, atom);
         JS_FreeAtom(ctx, atom);
@@ -3695,14 +3705,11 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
             return item;
         }
 
-        const ni = JS_GetPropertyStr(ctx, target, "namedItem");
-        defer JS_FreeValue(ctx, ni);
-        if (JS_IsFunction(ctx, ni)) {
-            let args: [1]JSValue = [prop];
-            const res = JS_Call(ctx, ni, target, 1, &args);
-            if (jsToBool(ctx, res)) return res;
-            JS_FreeValue(ctx, res);
-        }
+        let ndata: [1]JSValue = [doc_ref];
+        let nargs: [1]JSValue = [prop];
+        const res = qjs_de_all_named_item(ctx, target, 1, &nargs, 0, &ndata);
+        if (jsToBool(ctx, res)) return res;
+        JS_FreeValue(ctx, res);
         return jsUndefined();
     }
 
@@ -3710,6 +3717,17 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     const tv = JS_GetProperty(ctx, target, atom);
     JS_FreeAtom(ctx, atom);
     return tv;
+}
+
+@c fn qjs_de_all_proxy_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const target = deGetArg(argc, argv, 0);
+    const prop = deGetArg(argc, argv, 1);
+    const atom = JS_ValueToAtom(ctx, prop);
+    const rc = JS_HasProperty(ctx, target, atom);
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) return jsException();
+    return jsBool(rc > 0);
 }
 
 @c fn qjs_de_doc_all_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3720,7 +3738,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     const global = unsafe { func_data[0] };
     const base = JS_NewObject(ctx);
     const all_ctor = deGetGlobalOrFallback(ctx, global, "HTMLAllCollection");
-    if (deIsObj(all_ctor)) {
+    if (deIsObj(all_ctor) || JS_IsFunction(ctx, all_ctor)) {
         const all_proto = JS_GetPropertyStr(ctx, all_ctor, "prototype");
         if (deIsObj(all_proto)) {
             * = JS_SetPrototype(ctx, base, all_proto);
@@ -3728,16 +3746,13 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
         JS_FreeValue(ctx, all_proto);
     }
     JS_FreeValue(ctx, all_ctor);
-    let bdata: [2]JSValue = [this_val, base];
-    const ni = JS_NewCFunctionData2(ctx, qjs_de_all_named_item, "namedItem", 1, 0, 1, &bdata);
-    const it = JS_NewCFunctionData2(ctx, qjs_de_all_item, "item", 1, 0, 2, &bdata);
-    * = JS_SetPropertyStr(ctx, base, "namedItem", ni);
-    * = JS_SetPropertyStr(ctx, base, "item", it);
 
     const handler = JS_NewObject(ctx);
     let hdata: [1]JSValue = [this_val];
     const get_trap = JS_NewCFunctionData2(ctx, qjs_de_all_proxy_get, "get", 2, 0, 1, &hdata);
+    const has_trap = JS_NewCFunction2(ctx, qjs_de_all_proxy_has, "has", 2, JS_CFUNC_generic, 0);
     * = JS_SetPropertyStr(ctx, handler, "get", get_trap);
+    * = JS_SetPropertyStr(ctx, handler, "has", has_trap);
 
     const proxy_ctor = deGetGlobalOrFallback(ctx, global, "Proxy");
     defer JS_FreeValue(ctx, proxy_ctor);

@@ -3173,6 +3173,14 @@ fn b3RequireTrackListBrand(ctx: *JSContext, this_val: JSValue, kind: i32): bool 
     return jsInt(0);
 }
 
+@c fn qjs_track_list_selected_index_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!b3RequireTrackListBrand(ctx, this_val, magic)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsInt(-1);
+}
+
 @c fn qjs_empty_track_get_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3214,6 +3222,13 @@ fn defineTrackListInterfaceProps(ctx: *JSContext, proto: JSValue, kind: i32) {
     const len_get = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_length_get, "get length", 0, kind, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, len_atom, len_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, len_atom);
+
+    if (kind == 1) {
+        const si_atom = unsafe { JS_NewAtom(ctx, "selectedIndex") };
+        const si_get = unsafe { JS_NewCFunctionData2(ctx, qjs_track_list_selected_index_get, "get selectedIndex", 0, kind, 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, proto, si_atom, si_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, si_atom);
+    }
 
     const gbi_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_empty_track_get_by_id, "getTrackById", 1, kind, 0, @ptrCast(&dummy[0])) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, proto, "getTrackById", gbi_fn, JS_PROP_C_W_E); }
