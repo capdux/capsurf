@@ -1373,14 +1373,61 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn hiClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn hiRequireInputBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        hiClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        hiClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+    if (jsIsException(tv)) {
+        hiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        hiClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 5) return false;
+    let lower_buf: [5]u8 = [0; 5];
+    const lower = asciiLowerSlice(unsafe { ptr.?[0..5] }, lower_buf[0..]);
+    return std.mem.eql(u8, lower, "input");
+}
+
 @c fn qjs_input_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     return jsNewString(ctx, getInputTypeStr(ctx, this_val, type_buf[0..]));
 }
 
 @c fn qjs_input_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let old_type_buf: [32]u8 = [0; 32];
     const old_t = getInputTypeStr(ctx, this_val, old_type_buf[0..]);
@@ -1458,10 +1505,12 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
 @c fn qjs_input_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return getInputValueJs(ctx, this_val);
 }
 
 @c fn qjs_input_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return setInputValueJs(ctx, this_val, v);
 }
@@ -1469,6 +1518,7 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
 @c fn qjs_input_get_files(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     if (!std.mem.eql(u8, getInputTypeStr(ctx, this_val, type_buf[0..]), "file")) return jsNull();
     const fl = unsafe { JS_GetPropertyStr(ctx, this_val, "_fileList") };
@@ -1492,6 +1542,7 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
 }
 
 @c fn qjs_input_set_files(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     if (!std.mem.eql(u8, getInputTypeStr(ctx, this_val, type_buf[0..]), "file")) return jsUndefined();
     const v = argAt(argc, argv, 0);
@@ -1532,10 +1583,12 @@ fn setInputValueJs(ctx: *JSContext, el: JSValue, v: JSValue): JSValue {
 @c fn qjs_input_get_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "value");
 }
 
 @c fn qjs_input_set_default_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "value", v);
 }
@@ -1555,6 +1608,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_checked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (getPropBool(ctx, this_val, "_checkedDirty")) {
         return jsBool(getPropBool(ctx, this_val, "_checked"));
     }
@@ -1562,6 +1616,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 }
 
 @c fn qjs_input_set_checked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     const b = JS_ToBool(ctx, v) > 0;
     setPropStrVal(ctx, this_val, "_checkedDirty", jsBool(true));
@@ -1634,10 +1689,12 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_default_checked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "checked");
 }
 
 @c fn qjs_input_set_default_checked(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "checked", v);
 }
@@ -1645,10 +1702,12 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_indeterminate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(getPropBool(ctx, this_val, "_indeterminate"));
 }
 
 @c fn qjs_input_set_indeterminate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     setPropStrVal(ctx, this_val, "_indeterminate", jsBool(JS_ToBool(ctx, v) > 0));
     return jsUndefined();
@@ -1657,6 +1716,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_text_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = getInputValueJs(ctx, this_val);
     defer JS_FreeValue(ctx, v);
     return jsInt(@as(i32, @intCast(getPropU32(ctx, v, "length"))));
@@ -1669,6 +1729,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_value_as_number(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     const t_len = getElNormalizedTypeLen(ctx, this_val, type_buf[0..]);
     const t = type_buf[0..t_len];
@@ -1684,6 +1745,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 }
 
 @c fn qjs_input_set_value_as_number(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let n: f64 = 0.0;
     if (JS_ToFloat64(ctx, &n, v) < 0) return jsUndefined();
@@ -1717,6 +1779,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 @c fn qjs_input_get_value_as_date(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     const t_len = getElNormalizedTypeLen(ctx, this_val, type_buf[0..]);
     const t = type_buf[0..t_len];
@@ -1737,6 +1800,7 @@ fn syncNativeCheckedState(ctx: *JSContext, el: JSValue, b: bool) {
 }
 
 @c fn qjs_input_set_value_as_date(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let type_buf: [32]u8 = [0; 32];
     const t_len = getElNormalizedTypeLen(ctx, this_val, type_buf[0..]);
@@ -1907,10 +1971,12 @@ fn parseStepArg(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): i32 {
 }
 
 @c fn qjs_input_step_up(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return applyStep(ctx, this_val, parseStepArg(ctx, argc, argv));
 }
 
 @c fn qjs_input_step_down(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return applyStep(ctx, this_val, -parseStepArg(ctx, argc, argv));
 }
 
@@ -1921,10 +1987,12 @@ fn parseStepArg(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): i32 {
 @c fn qjs_input_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 
 @c fn qjs_input_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     const s = jsValToAlloc(ctx, v) ?? return jsUndefined();
     defer unsafe { std.heap.c_allocator.free(s); }
@@ -1952,24 +2020,29 @@ fn parseStepArg(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): i32 {
 @c fn qjs_input_get_dirname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "dirname");
 }
 @c fn qjs_input_set_dirname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "dirname", v);
 }
 
 @c fn qjs_input_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "disabled");
 }
 @c fn qjs_input_set_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "disabled", v);
 }
 
 @c fn qjs_input_get_form_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const resolve_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_resolveFormActionUrl") };
@@ -1982,105 +2055,128 @@ fn parseStepArg(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): i32 {
     return htmlReflectGetStr(ctx, this_val, "formaction");
 }
 @c fn qjs_input_set_form_action(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "formaction", v);
 }
 
 @c fn qjs_input_get_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "required");
 }
 @c fn qjs_input_set_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "required", v);
 }
 
 @c fn qjs_input_get_read_only(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "readonly");
 }
 @c fn qjs_input_set_read_only(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "readonly", v);
 }
 
 @c fn qjs_input_get_multiple(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "multiple");
 }
 @c fn qjs_input_set_multiple(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "multiple", v);
 }
 
 @c fn qjs_input_get_webkitdirectory(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "webkitdirectory");
 }
 @c fn qjs_input_set_webkitdirectory(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "webkitdirectory", v);
 }
 
 @c fn qjs_input_get_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "autofocus");
 }
 @c fn qjs_input_set_autofocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "autofocus", v);
 }
 
 @c fn qjs_input_get_placeholder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "placeholder");
 }
 @c fn qjs_input_set_placeholder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "placeholder", v);
 }
 
 @c fn qjs_input_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "autocomplete");
 }
 @c fn qjs_input_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "autocomplete", v);
 }
 
 @c fn qjs_input_get_pattern(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "pattern");
 }
 @c fn qjs_input_set_pattern(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "pattern", v);
 }
 
 @c fn qjs_input_get_min(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "min");
 }
 @c fn qjs_input_set_min(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "min", v);
 }
 
 @c fn qjs_input_get_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "max");
 }
 @c fn qjs_input_set_max(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "max", v);
 }
 
 @c fn qjs_input_get_step(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "step");
 }
 @c fn qjs_input_set_step(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "step", v);
 }
@@ -2112,9 +2208,11 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 
 @c fn qjs_input_get_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(getNonNegIntAttr(ctx, this_val, "maxlength", -1, 0));
 }
 @c fn qjs_input_set_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let n: i32 = 0;
     * = JS_ToInt32(ctx, &n, v);
@@ -2127,9 +2225,11 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 
 @c fn qjs_input_get_min_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(getNonNegIntAttr(ctx, this_val, "minlength", -1, 0));
 }
 @c fn qjs_input_set_min_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let n: i32 = 0;
     * = JS_ToInt32(ctx, &n, v);
@@ -2142,9 +2242,11 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 
 @c fn qjs_input_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(getNonNegIntAttr(ctx, this_val, "size", 20, 1));
 }
 @c fn qjs_input_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     let raw: i32 = 0;
     if (JS_ToInt32(ctx, &raw, v) != 0) return jsException();
@@ -2159,15 +2261,18 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 
 @c fn qjs_input_get_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "alpha");
 }
 @c fn qjs_input_set_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "alpha", v);
 }
 
 @c fn qjs_input_get_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = getAttrVal(ctx, this_val, "formenctype");
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
@@ -2178,12 +2283,14 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     return jsNewString(ctx, "application/x-www-form-urlencoded");
 }
 @c fn qjs_input_set_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "formenctype", v);
 }
 
 @c fn qjs_input_get_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = getAttrVal(ctx, this_val, "formmethod");
     defer JS_FreeValue(ctx, av);
     if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
@@ -2194,66 +2301,80 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     return jsNewString(ctx, "get");
 }
 @c fn qjs_input_set_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "formmethod", v);
 }
 
 @c fn qjs_input_get_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "formnovalidate");
 }
 @c fn qjs_input_set_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "formnovalidate", v);
 }
 
 @c fn qjs_input_get_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "formtarget");
 }
 @c fn qjs_input_set_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "formtarget", v);
 }
 
 @c fn qjs_input_get_accept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "accept");
 }
 @c fn qjs_input_set_accept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "accept", v);
 }
 
 @c fn qjs_input_get_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "alt");
 }
 @c fn qjs_input_set_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "alt", v);
 }
 
 @c fn qjs_input_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "align");
 }
 @c fn qjs_input_set_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "align", v);
 }
 
 @c fn qjs_input_get_use_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "usemap");
 }
 @c fn qjs_input_set_use_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "usemap", v);
 }
 
 @c fn qjs_input_get_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = getAttrVal(ctx, this_val, "src");
     if (jsIsException(raw)) return raw;
     if (jsIsNull(raw) || jsIsUndefined(raw)) {
@@ -2300,36 +2421,42 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     return raw;
 }
 @c fn qjs_input_set_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "src", v);
 }
 
 @c fn qjs_input_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let tbuf: [32]u8 = [0; 32];
     const t = getInputTypeStr(ctx, this_val, tbuf[0..]);
     if (!std.mem.eql(u8, t, "image")) return jsInt(0);
     return htmlReflectGetUInt(ctx, this_val, "width", 0);
 }
 @c fn qjs_input_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetUInt(ctx, this_val, "width", v, 0);
 }
 
 @c fn qjs_input_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let tbuf: [32]u8 = [0; 32];
     const t = getInputTypeStr(ctx, this_val, tbuf[0..]);
     if (!std.mem.eql(u8, t, "image")) return jsInt(0);
     return htmlReflectGetUInt(ctx, this_val, "height", 0);
 }
 @c fn qjs_input_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetUInt(ctx, this_val, "height", v, 0);
 }
 
 @c fn qjs_input_get_color_space(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = getAttrVal(ctx, this_val, "colorspace");
     defer JS_FreeValue(ctx, av);
     if (!jsIsNull(av) && !jsIsUndefined(av)) {
@@ -2343,6 +2470,7 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     return jsNewString(ctx, "limited-srgb");
 }
 @c fn qjs_input_set_color_space(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetStr(ctx, this_val, "colorspace", v);
 }
@@ -2408,6 +2536,7 @@ fn callElementProtoAttrMethod(ctx: *JSContext, this_val: JSValue, is_set: bool, 
 
 @c fn qjs_input_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return findAssociatedForm(ctx, this_val);
 }
 
@@ -2449,6 +2578,7 @@ fn walkFindById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue 
 
 @c fn qjs_input_get_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let type_buf: [32]u8 = [0; 32];
     const t_len = getElNormalizedTypeLen(ctx, this_val, type_buf[0..]);
     const t = type_buf[0..t_len];
@@ -3000,11 +3130,13 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 
 @c fn qjs_input_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(computeWillValidate(ctx, this_val));
 }
 
 @c fn qjs_input_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (rs := getRealmState(ctx)) {
         if (isObjectOrFunction(rs.validity_cache) && isObjectOrFunction(this_val)) {
             const cached = callMethod1(ctx, rs.validity_cache, "get", this_val);
@@ -3040,6 +3172,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 
 @c fn qjs_input_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!computeWillValidate(ctx, this_val)) return jsNewString(ctx, "");
     const f = computeValidityFlags(ctx, this_val);
     if (f.valid) return jsNewString(ctx, "");
@@ -3061,6 +3194,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 }
 
 @c fn qjs_input_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const msg_v = argAt(argc, argv, 0);
     if (jsIsNull(msg_v) || jsIsUndefined(msg_v)) {
         setPropStrVal(ctx, this_val, "_customValidityMessage", jsNewString(ctx, ""));
@@ -3084,6 +3218,7 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
 
 @c fn qjs_input_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!computeWillValidate(ctx, this_val)) return jsBool(true);
     const f = computeValidityFlags(ctx, this_val);
     if (!f.valid) {
@@ -3209,10 +3344,12 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
 @c fn qjs_input_get_sel_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) return jsNull();
     return jsInt(@as(i32, @intCast(getPropU32(ctx, this_val, "_selectionStart"))));
 }
 @c fn qjs_input_set_sel_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) {
         return webidlThrowDOMException(ctx, "The object is in an invalid state.", "InvalidStateError");
     }
@@ -3229,10 +3366,12 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
 @c fn qjs_input_get_sel_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) return jsNull();
     return jsInt(@as(i32, @intCast(getPropU32(ctx, this_val, "_selectionEnd"))));
 }
 @c fn qjs_input_set_sel_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) {
         return webidlThrowDOMException(ctx, "The object is in an invalid state.", "InvalidStateError");
     }
@@ -3247,6 +3386,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
 @c fn qjs_input_get_sel_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) return jsNull();
     const d = unsafe { JS_GetPropertyStr(ctx, this_val, "_selectionDirection") };
     if (!jsIsUndefined(d) && !jsIsNull(d)) return d;
@@ -3254,6 +3394,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
     return jsNewString(ctx, "none");
 }
 @c fn qjs_input_set_sel_dir(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) {
         return webidlThrowDOMException(ctx, "The object is in an invalid state.", "InvalidStateError");
     }
@@ -3264,6 +3405,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 }
 
 @c fn qjs_input_set_selection_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const s = argAt(argc, argv, 0);
     const e = argAt(argc, argv, 1);
     const d = argAt(argc, argv, 2);
@@ -3272,6 +3414,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 
 @c fn qjs_input_select(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!supportsSelection(ctx, this_val)) {
         let type_buf: [32]u8 = [0; 32];
         if (std.mem.eql(u8, getInputTypeStr(ctx, this_val, type_buf[0..]), "number")) {
@@ -3305,6 +3448,7 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
 }
 
 @c fn qjs_input_set_range_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'setRangeText': 1 argument required, but only 0 present.");
     }

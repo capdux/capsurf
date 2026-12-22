@@ -1353,3 +1353,6 @@
 
 ### P2438 (2026-12-22)
 - Added `heRequireElementBrand` in `html_element_impl.cp` (shared by `HTMLElement`/`SVGElement`/`MathMLElement`), yielding +22 subtests across `html/dom/idlharness.{https,any}.html`.
+
+### P2439-P2440 (2026-12-22)
+- Brand-checking 52 `Document.prototype` and 99 `HTMLInputElement.prototype` handlers added +116 subtests in `html/dom/idlharness.{https,any}.html` (+138 total with `HTMLElement` in P2438).

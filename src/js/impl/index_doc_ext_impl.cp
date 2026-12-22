@@ -499,6 +499,29 @@ fn deIsJsDocument(ctx: *JSContext, obj: JSValue): bool {
     return jsToBool(ctx, v);
 }
 
+fn deRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!deIsObj(this_val)) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    return nt == 9;
+}
+
 fn deHasTruthyProp(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): bool {
     if (!deIsObj(obj)) return false;
     const v = JS_GetPropertyStr(ctx, obj, prop);
@@ -547,6 +570,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
 
 @c fn qjs_de_doc_create_comment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
     }
@@ -618,8 +642,8 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
 }
 
 @c fn qjs_de_doc_create_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createEvent' on 'Document': 1 argument required, but only 0 present.");
     }
@@ -706,6 +730,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
 
 @c fn qjs_de_doc_create_cdata(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createCDATASection' on 'Document': 1 argument required, but only 0 present.");
     }
@@ -795,6 +820,7 @@ fn deIsValidPiTarget(t: []const u8): bool {
 
 @c fn qjs_de_doc_create_pi(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createProcessingInstruction' on 'Document': 2 arguments required.");
     }
@@ -995,6 +1021,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
 @c fn qjs_de_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_ns = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
     const up_set = unsafe { func_data[2] };
@@ -1337,6 +1364,7 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
 
 @c fn qjs_de_doc_adopt_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const node = deGetArg(argc, argv, 0);
     if (!deIsObj(node)) return JS_DupValue(ctx, node);
@@ -1495,6 +1523,7 @@ fn deFindLightElementById(ctx: *JSContext, global: JSValue, root: JSValue, targe
 
 @c fn qjs_de_doc_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
     const id_arg = deGetArg(argc, argv, 0);
@@ -1598,6 +1627,7 @@ fn deIsSimpleIdSelector(sel: []const u8): ([]const u8)? {
 
 @c fn qjs_de_doc_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
@@ -1727,6 +1757,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
 
 @c fn qjs_de_doc_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
     const orig = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
@@ -1838,6 +1869,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const ctor = deGetGlobalOrFallback(ctx, global, "Range");
     defer JS_FreeValue(ctx, ctor);
@@ -1848,6 +1880,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
 
 @c fn qjs_de_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (deIsDynamicMarkupBlocked(ctx)) {
         return deThrowDomEx(ctx, "Failed to execute 'open' on 'Document': Cannot call open() during custom element reactions.", "InvalidStateError");
     }
@@ -1873,6 +1906,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
 
 @c fn qjs_de_doc_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (deIsDynamicMarkupBlocked(ctx)) {
         return deThrowDomEx(ctx, "Failed to execute 'close' on 'Document': Cannot call close() during custom element reactions.", "InvalidStateError");
     }
@@ -1898,6 +1932,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
 
 @c fn qjs_de_doc_write_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (deIsDynamicMarkupBlocked(ctx)) {
         return deThrowDomEx(ctx, "Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
     }
@@ -2640,6 +2675,7 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
 
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (deIsDynamicMarkupBlocked(ctx)) {
         return deThrowDomEx(ctx, "Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
     }
@@ -2764,6 +2800,7 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
 }
 
 @c fn qjs_de_doc_writeln(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const arena = std.heap.page_allocator;
     let buf = OwnedBytes.init(arena);
     let i: i32 = 0;
@@ -2872,6 +2909,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 
 @c fn qjs_de_doc_create_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const name = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
@@ -2922,6 +2960,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 
 @c fn qjs_de_doc_create_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const ns_arg = deGetArg(argc, argv, 0);
     const qn_arg = deGetArg(argc, argv, 1);
@@ -3017,8 +3056,8 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 }
 
 @c fn qjs_de_doc_create_tree_walker(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const ctor = deGetGlobalOrFallback(ctx, global, "TreeWalker");
     defer JS_FreeValue(ctx, ctor);
@@ -3028,8 +3067,8 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 }
 
 @c fn qjs_de_doc_create_node_iterator(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const ctor = deGetGlobalOrFallback(ctx, global, "NodeIterator");
     defer JS_FreeValue(ctx, ctor);
@@ -3043,17 +3082,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     * = argv;
     * = magic;
     const global = unsafe { func_data[0] };
-    if (!deIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
-    if (jsIsException(nt_v)) {
-        const exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
-    let nt: i32 = 0;
-    const nt_ok = JS_ToInt32(ctx, &nt, nt_v) == 0;
-    JS_FreeValue(ctx, nt_v);
-    if (!nt_ok || nt != 9) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
 
     const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
     if (jsIsException(dv)) return dv;
@@ -3077,6 +3106,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 @c fn qjs_de_doc_get_animations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const anim_for = JS_GetPropertyStr(ctx, gt, "__capsurf_animationsFor");
@@ -3087,10 +3117,9 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 }
 
 @c fn qjs_de_doc_has_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(true);
 }
 
@@ -3222,6 +3251,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 
 @c fn qjs_de_doc_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 1 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);
@@ -3272,6 +3302,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 
 @c fn qjs_de_doc_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig = unsafe { func_data[0] };
     let res = jsUndefined();
     if (JS_IsFunction(ctx, orig)) {
@@ -3310,6 +3341,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 
 @c fn qjs_de_doc_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 1 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);
@@ -3339,6 +3371,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 
 @c fn qjs_de_doc_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig = unsafe { func_data[0] };
     const old_parent = if (deIsObj(this_val) && argc >= 2 && deIsObj(unsafe { argv[0] })) JS_GetPropertyStr(ctx, unsafe { argv[0] }, "parentNode") else jsUndefined();
     defer JS_FreeValue(ctx, old_parent);
@@ -3378,12 +3411,14 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     * = func_data;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return parentAppendOnNode(ctx, this_val, argc, argv);
 }
 
 @c fn qjs_de_doc_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     * = func_data;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return parentPrependOnNode(ctx, this_val, argc, argv);
 }
 
@@ -3433,7 +3468,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     * = argc;
     * = argv;
     * = magic;
-    if (!deIsObj(this_val)) return jsUndefined();
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const cached = JS_GetPropertyStr(ctx, this_val, "_childNodesCache");
     if (cached.tag == JS_TAG_OBJECT) return cached;
     JS_FreeValue(ctx, cached);
@@ -3480,6 +3515,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_replace_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     * = func_data;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return replaceChildrenOnParent(ctx, this_val, argc, argv);
 }
 
@@ -3672,6 +3708,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const base = JS_NewObject(ctx);
     let bdata: [2]JSValue = [this_val, base];
@@ -3701,6 +3738,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const fn_val = deGetGlobalOrFallback(ctx, global, "getElementChildrenCollection");
     defer JS_FreeValue(ctx, fn_val);
@@ -3712,6 +3750,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_first_elem_child_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     if (deIsObj(kids) && deGetArrayLen(ctx, kids) > 0) {
@@ -3723,6 +3762,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_last_elem_child_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     const len = deGetArrayLen(ctx, kids);
@@ -3735,6 +3775,7 @@ fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
 @c fn qjs_de_doc_child_elem_count_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const kids = JS_GetPropertyStr(ctx, this_val, "children");
     defer JS_FreeValue(ctx, kids);
     return jsInt(deGetArrayLen(ctx, kids));
@@ -3819,6 +3860,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
 @c fn qjs_de_live_col_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const mhc = deGetGlobalOrFallback(ctx, global, "makeHtmlCollection");
     defer JS_FreeValue(ctx, mhc);
@@ -3840,6 +3882,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     let fn_val = JS_GetPropertyStr(ctx, global, "getOrCreateStyleSheetList");
     if (!JS_IsFunction(ctx, fn_val)) {
@@ -3858,6 +3901,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = unsafe { func_data[0] };
     const orig_get = unsafe { func_data[1] };
     if (JS_IsFunction(ctx, orig_get)) {
@@ -3887,6 +3931,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
 
 @c fn qjs_de_doc_title_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const state = unsafe { func_data[0] };
     const orig_set = unsafe { func_data[2] };
     const arena = std.heap.page_allocator;
@@ -3923,8 +3968,8 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
-    if (!deIsObj(this_val)) return jsNull();
     let tl = JS_GetPropertyStr(ctx, this_val, "_defaultTimeline");
     if (!jsToBool(ctx, tl)) {
         JS_FreeValue(ctx, tl);
@@ -3949,6 +3994,7 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     if (deIsObj(this_val)) {
         const gdoc = JS_GetPropertyStr(ctx, global, "document");
@@ -3973,6 +4019,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
 @c fn qjs_de_doc_url_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const orig_get = unsafe { func_data[1] };
     const orig_val = unsafe { func_data[2] };
@@ -4040,6 +4087,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
 
 @c fn qjs_de_doc_url_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = func_data;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const field: [:0]const u8 = if (magic == 0) "_url" else "_documentURI";
     const v = deGetArg(argc, argv, 0);
     if (deIsObj(this_val)) {
@@ -4058,7 +4106,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
 @c fn qjs_de_doc_active_elem_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!deIsObj(this_val)) return jsNull();
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ae = JS_GetPropertyStr(ctx, this_val, "_activeElement");
     if (deIsObj(ae)) {
         const ic = JS_GetPropertyStr(ctx, ae, "isConnected");
@@ -4104,6 +4152,7 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
 }
 
 @c fn qjs_de_doc_active_elem_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (deIsObj(this_val)) {
         const v = deGetArg(argc, argv, 0);
         * = JS_SetPropertyStr(ctx, this_val, "_activeElement", if (jsToBool(ctx, v)) JS_DupValue(ctx, v) else jsNull());
@@ -4205,6 +4254,7 @@ fn deGetDocUrlAlloc(ctx: *JSContext, alloc: std.mem.Allocator, global: JSValue, 
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const state = unsafe { func_data[1] };
     if (deIsCookieAverseDoc(ctx, global, this_val)) return jsNewString(ctx, "");
@@ -4252,6 +4302,7 @@ fn deHasCookieControlChars(s: []const u8): bool {
 
 @c fn qjs_de_doc_cookie_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const state = unsafe { func_data[1] };
     if (deIsCookieAverseDoc(ctx, global, this_val)) return jsUndefined();
@@ -4377,6 +4428,7 @@ fn deHasCookieControlChars(s: []const u8): bool {
 
 @c fn qjs_de_doc_evaluate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const eval_xp = deGetGlobalOrFallback(ctx, global, "evaluateXPath");
     defer JS_FreeValue(ctx, eval_xp);
@@ -4388,8 +4440,8 @@ fn deHasCookieControlChars(s: []const u8): bool {
 }
 
 @c fn qjs_de_doc_create_expression(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     const ce = deGetGlobalOrFallback(ctx, global, "createExpression");
     defer JS_FreeValue(ctx, ce);
@@ -4399,8 +4451,7 @@ fn deHasCookieControlChars(s: []const u8): bool {
 }
 
 @c fn qjs_de_doc_create_ns_resolver(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return JS_DupValue(ctx, deGetArg(argc, argv, 0));
 }
 
@@ -4508,6 +4559,7 @@ fn deHasCookieControlChars(s: []const u8): bool {
 }
 
 @c fn qjs_de_doc_elements_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const out = JS_NewArray(ctx);
     const efp = JS_GetPropertyStr(ctx, this_val, "elementFromPoint");
     defer JS_FreeValue(ctx, efp);
@@ -4530,6 +4582,7 @@ fn deHasCookieControlChars(s: []const u8): bool {
 
 @c fn qjs_de_doc_caret_range_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
     let xf: f64 = 0.0;
     let yf: f64 = 0.0;
@@ -5287,6 +5340,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     * = argc;
     * = argv;
     * = magic;
+    if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
     const impl_cache = unsafe { func_data[1] };
     const doc_proto = unsafe { func_data[2] };

@@ -2220,3 +2220,7 @@
 
 ## P2438 (2026-12-22)
 - `src/js/impl/html_element_impl.cp`: add `heRequireElementBrand` brand check to `HTMLElement` getters/setters/methods (`idlharness.https.html` `4,096 -> 4,109`, `idlharness.any.html` `1,463 -> 1,472`).
+
+## P2439-P2440 (2026-12-22)
+- `src/js/impl/index_doc_ext_impl.cp`: add `deRequireDocBrand` brand checks to 52 `Document.prototype` getters/setters/methods.
+- `src/js/impl/html_input_impl.cp`: add `hiRequireInputBrand` brand checks to 99 `HTMLInputElement.prototype` handlers (+116 subtests across `html/dom/idlharness.{https,any}.html`; `/html/semantics/forms/the-input-element/` `102/103`).
