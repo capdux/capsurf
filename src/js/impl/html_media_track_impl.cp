@@ -3420,6 +3420,29 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         }
     }
 
+    // 7d. HTMLSelectedContentElement (inherits from HTMLElement)
+    {
+        const existing_sc = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLSelectedContentElement") };
+        const has_sc = JS_IsFunction(ctx, existing_sc);
+        JS_FreeValue(ctx, existing_sc);
+        if (!has_sc) {
+            const sc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ttc_illegal_ctor, "HTMLSelectedContentElement", 0, JS_CFUNC_constructor, 0) };
+            const sc_proto = JS_NewObject(ctx);
+            if (hmtIsObj(html_el_proto)) {
+                * = JS_SetPrototype(ctx, sc_proto, html_el_proto);
+            }
+            webidlDefineToStringTag(ctx, sc_proto, "HTMLSelectedContentElement");
+            unsafe { * = JS_DefinePropertyValueStr(ctx, sc_proto, "constructor", JS_DupValue(ctx, sc_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, sc_ctor, "prototype", JS_DupValue(ctx, sc_proto), 0); }
+            JS_FreeValue(ctx, sc_proto);
+            if (JS_IsFunction(ctx, html_el_ctor)) {
+                * = JS_SetPrototype(ctx, sc_ctor, html_el_ctor);
+            }
+            hmtMarkNative(ctx, global_obj, sc_ctor, "HTMLSelectedContentElement");
+            hmtRegisterGlobal(ctx, global_obj, "HTMLSelectedContentElement", sc_ctor);
+        }
+    }
+
     // 8. HTMLTitleElement.prototype.text
     const title_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLTitleElement") };
     if (JS_IsFunction(ctx, title_ctor)) {

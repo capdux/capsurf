@@ -26,6 +26,9 @@ import {
     JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
+    JS_NewAtom,
+    JS_FreeAtom,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
@@ -45,6 +48,8 @@ import {
     JS_IsFunction,
     JS_GetException,
     JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     jsInt,
     jsBool,
     jsToBool,
@@ -397,11 +402,70 @@ fn walkFormListedDescendants(ctx: *JSContext, node: JSValue, out_arr: JSValue, i
     return unsafe { JS_Call(ctx, cb, jsUndefined(), 0, @ptrCast(&dummy[0])) };
 }
 
+fn faDefineReadonlyGetter(
+    ctx: *JSContext,
+    proto: JSValue,
+    prop_name: [*:0]const u8,
+    getter_name: [*:0]const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+) {
+    const atom = JS_NewAtom(ctx, prop_name);
+    defer JS_FreeAtom(ctx, atom);
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, getter_name, 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g_fn, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+}
+
+@c fn qjs_fieldset_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(false);
+}
+
+@c fn qjs_fieldset_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "makeValidityState") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [1]JSValue = [this_val];
+    return unsafe { JS_Call(ctx, fn_val, jsUndefined(), 1, @ptrCast(&args[0])) };
+}
+
 @c fn qjs_fieldset_get_validation_msg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsNewString(ctx, "");
+}
+
+@c fn qjs_fieldset_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_fieldset_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(true);
+}
+
+@c fn qjs_fieldset_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!faRequireFieldSetBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'setCustomValidity' on 'HTMLFieldSetElement': 1 argument required, but only 0 present.");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_customValidityMessage", jsNewString(ctx, s)); }
+    return jsUndefined();
 }
 
 @c fn qjs_legend_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1107,9 +1171,15 @@ fn faRequireLabelableBrand(ctx: *JSContext, this_val: JSValue): bool {
     webidlDefineGetterSetter(ctx, fs_proto, "name", qjs_fieldset_get_name, qjs_fieldset_set_name);
     webidlDefineGetterSetter(ctx, fs_proto, "form", qjs_fieldset_get_form, null);
     webidlDefineGetterSetter(ctx, fs_proto, "elements", qjs_fieldset_get_elements, null);
-    webidlDefineGetterSetter(ctx, fs_proto, "validationMessage", qjs_fieldset_get_validation_msg, null);
+    faDefineReadonlyGetter(ctx, fs_proto, "willValidate", "get willValidate", qjs_fieldset_get_will_validate);
+    faDefineReadonlyGetter(ctx, fs_proto, "validity", "get validity", qjs_fieldset_get_validity);
+    faDefineReadonlyGetter(ctx, fs_proto, "validationMessage", "get validationMessage", qjs_fieldset_get_validation_msg);
+    webidlDefineMethod(ctx, fs_proto, "checkValidity", qjs_fieldset_check_validity, 0);
+    webidlDefineMethod(ctx, fs_proto, "reportValidity", qjs_fieldset_report_validity, 0);
+    webidlDefineMethod(ctx, fs_proto, "setCustomValidity", qjs_fieldset_set_custom_validity, 1);
     webidlDefineToStringTag(ctx, fs_proto, "HTMLFieldSetElement");
     const fs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_empty_html_ctor, "HTMLFieldSetElement", 0, JS_CFUNC_constructor, 0) };
+    if (faIsObj(html_ctor) || JS_IsFunction(ctx, html_ctor)) * = JS_SetPrototype(ctx, fs_ctor, html_ctor);
     * = JS_SetConstructor(ctx, fs_ctor, fs_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, g, "HTMLFieldSetElement", fs_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, fs_proto);
@@ -1121,6 +1191,7 @@ fn faRequireLabelableBrand(ctx: *JSContext, this_val: JSValue): bool {
     webidlDefineGetterSetter(ctx, leg_proto, "align", qjs_legend_get_align, qjs_legend_set_align);
     webidlDefineToStringTag(ctx, leg_proto, "HTMLLegendElement");
     const leg_ctor = unsafe { JS_NewCFunction2(ctx, qjs_empty_html_ctor, "HTMLLegendElement", 0, JS_CFUNC_constructor, 0) };
+    if (faIsObj(html_ctor) || JS_IsFunction(ctx, html_ctor)) * = JS_SetPrototype(ctx, leg_ctor, html_ctor);
     * = JS_SetConstructor(ctx, leg_ctor, leg_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, g, "HTMLLegendElement", leg_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, leg_proto);
@@ -1133,6 +1204,7 @@ fn faRequireLabelableBrand(ctx: *JSContext, this_val: JSValue): bool {
     webidlDefineGetterSetter(ctx, lbl_proto, "form", qjs_label_get_form, null);
     webidlDefineToStringTag(ctx, lbl_proto, "HTMLLabelElement");
     const lbl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_empty_html_ctor, "HTMLLabelElement", 0, JS_CFUNC_constructor, 0) };
+    if (faIsObj(html_ctor) || JS_IsFunction(ctx, html_ctor)) * = JS_SetPrototype(ctx, lbl_ctor, html_ctor);
     * = JS_SetConstructor(ctx, lbl_ctor, lbl_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, g, "HTMLLabelElement", lbl_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, lbl_proto);

@@ -1557,3 +1557,10 @@
 
 ### P2513 (2026-12-22)
 - Completed `HTMLOutputElement` prototype branding and `select`/`textarea` `setCustomValidity` arity checks: `+27` subtests (`5,180/5,822` & `2,315/2,831`), **62 consecutive positive batches (`+1,936` cumulative)**.
+
+### P2514-P2515 (2026-12-22)
+- Closed 2 WPT files in one cycle (`PASS=11,593 FAIL=150`):
+  - `nested-cross-origin-iframe.sub.html`: `scrollIntoViewInternal` hardcoded `global.window` instead of `doc.defaultView`.
+  - `scrollend-event-fired-after-snap.html`: touch action sequence bypassed `_suppressScrollSnap` + `pointerUp` snap reconcile, snapping every 20px step back to `0`.
+- Reverted the experimental `getIframeViewportDim` change in `html_image_iframe_impl.cp` after it re-introduced cross-iframe recursion.
+- `idlharness` hit `5,191/5,822` & `2,326/2,831` (**64 consecutive positive batches, `+1,958` cumulative**).

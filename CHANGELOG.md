@@ -2586,3 +2586,10 @@
 - `src/js/impl/html_forms_core_impl.cp`: throw `TypeError` when `argc < 1` in `qjs_select_set_custom_validity` and `qjs_textarea_set_custom_validity`.
 - `src/js/impl/html_media_track_impl.cp`: define own branded `HTMLOutputElement.prototype` accessors (`htmlFor`, `form`, `type`, `defaultValue`, `value`, `willValidate`, `validity`, `validationMessage`, `labels`) and methods (`checkValidity`, `reportValidity`, `setCustomValidity` with `argc < 1`).
 - Result: `html/dom/idlharness.https.html` `5,164 -> 5,180/5,822` (`+16`), `html/dom/idlharness.any.html` `2,304 -> 2,315/2,831` (`+11`); **62 consecutive positive batches (`+1,936` cumulative, P2438–P2513).**
+
+### P2514-P2515 (2026-12-22)
+- `src/js/impl/element_core_impl.cp`: resolve `doc` (`el.ownerDocument`) before `win` (`doc.defaultView`) in `scrollIntoViewInternal` so child iframe `scrollIntoView()` scrolls the child frame instead of the top-level window.
+- `src/js/impl/window_tail_globals_impl.cp`: add `WtgSnapTrack` + `wtgTdPerformWheelScrollEx` to suppress scroll snap during touch `pointerMove` drags and reconcile snap on `pointerUp` (matching `wpt_native_runner.cp`).
+- `src/js/impl/html_forms_aux_impl.cp`: add branded `HTMLFieldSetElement` accessors/methods (`willValidate`, `validity`, `validationMessage`, `checkValidity`, `reportValidity`, `setCustomValidity` with `argc < 1`) and `HTMLElement` ctor proto chain for `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`.
+- `src/js/impl/html_media_track_impl.cp`: register `HTMLSelectedContentElement` (inherits `HTMLElement`, illegal constructor).
+- Result: **`intersection-observer/nested-cross-origin-iframe.sub.html` `1/1 PASS`**, **`dom/events/scrolling/scrollend-event-fired-after-snap.html` `2/2 PASS` (`4,275ms`)**, `html/dom/idlharness.https.html` `5,180 -> 5,191/5,822` (`+11`), `html/dom/idlharness.any.html` `2,315 -> 2,326/2,831` (`+11`); **`PASS=11,593 FAIL=150 UPSTREAM_BUG=58`, 64 consecutive positive batches (`+1,958` cumulative).**

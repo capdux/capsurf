@@ -2490,7 +2490,32 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
     if (el.tag != JS_TAG_OBJECT) return;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const win = JS_GetPropertyStr(ctx, global, "window");
+    let doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (jsIsException(doc)) {
+        clearPendingException(ctx);
+        doc = JS_GetPropertyStr(ctx, global, "document");
+    } else if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetPropertyStr(ctx, global, "document");
+    }
+    if (jsIsException(doc)) {
+        clearPendingException(ctx);
+        doc = jsNull();
+    }
+    defer JS_FreeValue(ctx, doc);
+
+    let win = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "defaultView") else jsNull();
+    if (jsIsException(win)) {
+        clearPendingException(ctx);
+        win = JS_GetPropertyStr(ctx, global, "window");
+    } else if (win.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, win);
+        win = JS_GetPropertyStr(ctx, global, "window");
+    }
+    if (jsIsException(win)) {
+        clearPendingException(ctx);
+        win = jsNull();
+    }
     defer JS_FreeValue(ctx, win);
 
     let vw: f64 = 1280.0;
@@ -2520,12 +2545,6 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
     let ty = r_top;
     let tx = r_left;
 
-    let doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
-    if (doc.tag != JS_TAG_OBJECT) {
-        JS_FreeValue(ctx, doc);
-        doc = JS_GetPropertyStr(ctx, global, "document");
-    }
-    defer JS_FreeValue(ctx, doc);
     const doc_body = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "body") else jsNull();
     defer JS_FreeValue(ctx, doc_body);
     const doc_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "documentElement") else jsNull();

@@ -14959,6 +14959,69 @@ fn wtgTdDispatchWheel(
     return not_canceled && !dp;
 }
 
+struct WtgSnapTrack {
+    enabled: bool,
+    nodes: [16]JSValue,
+    len: usize,
+}
+
+fn wtgTdMakeSnapTrack(enabled: bool): WtgSnapTrack {
+    return WtgSnapTrack{
+        enabled: enabled,
+        nodes: [
+            jsNull(), jsNull(), jsNull(), jsNull(),
+            jsNull(), jsNull(), jsNull(), jsNull(),
+            jsNull(), jsNull(), jsNull(), jsNull(),
+            jsNull(), jsNull(), jsNull(), jsNull(),
+        ],
+        len: 0,
+    };
+}
+
+fn wtgTdRecordSnapSuppressed(ctx: *JSContext, el: JSValue, axis_bit: i32, track: *WtgSnapTrack) {
+    const already = wtgTdGetBoolProp(ctx, el, "_suppressScrollSnap");
+    if (!already) {
+        unsafe { * = JS_SetPropertyStr(ctx, el, "_suppressScrollSnap", jsBool(true)); }
+        if (track.len < 16) {
+            track.nodes[track.len] = JS_DupValue(ctx, el);
+            track.len += 1;
+        }
+    }
+    const prev_axes = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, el, "__capsurfSnapAxes", 0.0)));
+    const next_axes = prev_axes | axis_bit;
+    unsafe { * = JS_SetPropertyStr(ctx, el, "__capsurfSnapAxes", jsInt(next_axes)); }
+}
+
+fn wtgTdReconcileSnapSuppressed(ctx: *JSContext, track: *WtgSnapTrack) {
+    let i: usize = 0;
+    while (i < track.len) : (i += 1) {
+        const node = track.nodes[i];
+        track.nodes[i] = jsNull();
+        if (!wtgIsObj(node)) {
+            JS_FreeValue(ctx, node);
+            continue;
+        }
+        const axes = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, node, "__capsurfSnapAxes", 0.0)));
+        unsafe { * = JS_SetPropertyStr(ctx, node, "_suppressScrollSnap", jsBool(false)); }
+        const ss_atom = JS_NewAtom(ctx, "_suppressScrollSnap");
+        * = JS_DeleteProperty(ctx, node, ss_atom, 0);
+        JS_FreeAtom(ctx, ss_atom);
+        const sa_atom = JS_NewAtom(ctx, "__capsurfSnapAxes");
+        * = JS_DeleteProperty(ctx, node, sa_atom, 0);
+        JS_FreeAtom(ctx, sa_atom);
+        if ((axes & 1) != 0) {
+            const cur_x = wtgTdGetNumProp(ctx, node, "scrollLeft", 0.0);
+            unsafe { * = JS_SetPropertyStr(ctx, node, "scrollLeft", jsFloat(cur_x)); }
+        }
+        if ((axes & 2) != 0) {
+            const cur_y = wtgTdGetNumProp(ctx, node, "scrollTop", 0.0);
+            unsafe { * = JS_SetPropertyStr(ctx, node, "scrollTop", jsFloat(cur_y)); }
+        }
+        JS_FreeValue(ctx, node);
+    }
+    track.len = 0;
+}
+
 fn wtgTdPerformWheelScroll(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -14971,6 +15034,24 @@ fn wtgTdPerformWheelScroll(
     frame_els: []const JSValue,
     frame_wins: []const JSValue,
     frame_docs: []const JSValue,
+) {
+    let no_snap = wtgTdMakeSnapTrack(false);
+    wtgTdPerformWheelScrollEx(ctx, alloc, win, doc, global, target, delta_x, delta_y, frame_els, frame_wins, frame_docs, &no_snap);
+}
+
+fn wtgTdPerformWheelScrollEx(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    win: JSValue,
+    doc: JSValue,
+    global: JSValue,
+    target: JSValue,
+    delta_x: f64,
+    delta_y: f64,
+    frame_els: []const JSValue,
+    frame_wins: []const JSValue,
+    frame_docs: []const JSValue,
+    snap_track: *WtgSnapTrack,
 ) {
     if (delta_x == 0.0 && delta_y == 0.0) return;
     let rem_x = delta_x;
@@ -15014,6 +15095,9 @@ fn wtgTdPerformWheelScroll(
                     const max_x = sw - cw;
                     const next_x = @min(max_x, @max(0.0, cur_x + rem_x));
                     if (next_x != cur_x) {
+                        if (snap_track.enabled) {
+                            wtgTdRecordSnapSuppressed(ctx, cur, 1, snap_track);
+                        }
                         unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsFloat(next_x)); }
                         const after_x = wtgTdGetNumProp(ctx, cur, "scrollLeft", cur_x);
                         rem_x -= (after_x - cur_x);
@@ -15028,6 +15112,9 @@ fn wtgTdPerformWheelScroll(
                     const max_y = sh - ch;
                     const next_y = @min(max_y, @max(0.0, cur_y + rem_y));
                     if (next_y != cur_y) {
+                        if (snap_track.enabled) {
+                            wtgTdRecordSnapSuppressed(ctx, cur, 2, snap_track);
+                        }
                         unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsFloat(next_y)); }
                         const after_y = wtgTdGetNumProp(ctx, cur, "scrollTop", cur_y);
                         rem_y -= (after_y - cur_y);
@@ -15134,7 +15221,7 @@ fn wtgTdPerformWheelScroll(
                 const p_target = unsafe { JS_GetPropertyStr(ctx, p_frame, "parentElement") };
                 defer JS_FreeValue(ctx, p_target);
                 if (wtgIsObj(p_target)) {
-                    wtgTdPerformWheelScroll(
+                    wtgTdPerformWheelScrollEx(
                         ctx,
                         alloc,
                         p_win,
@@ -15146,6 +15233,7 @@ fn wtgTdPerformWheelScroll(
                         frame_els[0..last_idx],
                         frame_wins[0..last_idx],
                         frame_docs[0..last_idx],
+                        snap_track,
                     );
                 }
             }
@@ -16945,7 +17033,9 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
     let touch_doc = jsNull();
     let touch_last_x: f64 = 0.0;
     let touch_last_y: f64 = 0.0;
+    let snap_track = wtgTdMakeSnapTrack(true);
     defer {
+        wtgTdReconcileSnapSuppressed(ctx, &snap_track);
         JS_FreeValue(ctx, touch_target);
         JS_FreeValue(ctx, touch_win);
         JS_FreeValue(ctx, touch_doc);
@@ -17132,7 +17222,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         const not_canceled = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchmove", target_x, target_y);
                         if (not_canceled && (scroll_dx != 0.0 || scroll_dy != 0.0) && wtgIsObj(touch_target)) {
                             let empty_f: [0]JSValue = [];
-                            wtgTdPerformWheelScroll(
+                            wtgTdPerformWheelScrollEx(
                                 ctx,
                                 alloc,
                                 touch_win,
@@ -17144,6 +17234,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                                 empty_f[0..0],
                                 empty_f[0..0],
                                 empty_f[0..0],
+                                &snap_track,
                             );
                         }
                     }
@@ -17513,6 +17604,9 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                 const cx = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
                 const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
                 if (is_touch_src) {
+                    if (snap_track.len > 0) {
+                        wtgTdReconcileSnapSuppressed(ctx, &snap_track);
+                    }
                     if (wtgIsObj(touch_target)) {
                         * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchend", cx, cy);
                         * = wtgTdDispatchMouse(ctx, touch_win, touch_target, "pointerup", true, true, cx, cy, 0, 0, 1, jsNull(), td_state);
