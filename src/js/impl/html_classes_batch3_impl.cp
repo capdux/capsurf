@@ -57,6 +57,7 @@ import {
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     JS_TAG_OBJECT,
     JS_TAG_UNDEFINED,
     JS_TAG_NULL,
@@ -3715,9 +3716,9 @@ fn initBatch3Class(
 
 fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, name: [*:0]const u8, val: i32) {
     if (isObjectOrFunction(ctor)) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, ctor, name, jsInt(val), JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ctor, name, jsInt(val), JS_PROP_ENUMERABLE); }
     }
-    unsafe { * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_C_W_E); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_ENUMERABLE); }
 }
 
 fn defineMediaStateProp(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, magic: i32, setter: JSValue) {

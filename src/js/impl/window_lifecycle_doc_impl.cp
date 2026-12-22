@@ -2876,6 +2876,18 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
     return jsNewString(ctx, "off");
 }
 
+@c fn qjs_wld_doc_designmode_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
+@c fn qjs_wld_doc_noop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
 @c fn qjs_wld_doc_lastmodified_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!wldRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3421,7 +3433,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         if (!wldHasOwnDesc(ctx, g, doc_proto, "charset")) wldDefinePropGetSet(ctx, doc_proto, "charset", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "inputEncoding")) wldDefinePropGetSet(ctx, doc_proto, "inputEncoding", qjs_wld_doc_charset_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "contentType")) wldDefinePropGetSet(ctx, doc_proto, "contentType", qjs_wld_doc_contenttype_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_noop, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "designMode")) wldDefinePropGetSet(ctx, doc_proto, "designMode", qjs_wld_doc_designmode_get, qjs_wld_doc_designmode_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "lastModified")) wldDefinePropGetSet(ctx, doc_proto, "lastModified", qjs_wld_doc_lastmodified_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreenEnabled")) wldDefinePropGetSet(ctx, doc_proto, "fullscreenEnabled", qjs_wld_doc_fullscreen_enabled_get, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (!wldHasOwnDesc(ctx, g, doc_proto, "fullscreen")) wldDefinePropGetSet(ctx, doc_proto, "fullscreen", qjs_wld_return_false, null, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -3449,7 +3461,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 
         const clr_v = unsafe { JS_GetPropertyStr(ctx, doc_proto, "clear") };
         if (!jsToBool(ctx, clr_v)) {
-            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_noop, "clear", 0, JS_CFUNC_generic, 0) };
+            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_noop, "clear", 0, JS_CFUNC_generic, 0) };
             wldMarkNative(ctx, g, f, "clear");
             unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "clear", f, JS_PROP_C_W_E); }
         }
@@ -3457,7 +3469,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 
         const ce_v = unsafe { JS_GetPropertyStr(ctx, doc_proto, "captureEvents") };
         if (!jsToBool(ctx, ce_v)) {
-            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_noop, "captureEvents", 0, JS_CFUNC_generic, 0) };
+            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_noop, "captureEvents", 0, JS_CFUNC_generic, 0) };
             wldMarkNative(ctx, g, f, "captureEvents");
             unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "captureEvents", f, JS_PROP_C_W_E); }
         }
@@ -3465,7 +3477,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
 
         const re_v = unsafe { JS_GetPropertyStr(ctx, doc_proto, "releaseEvents") };
         if (!jsToBool(ctx, re_v)) {
-            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_noop, "releaseEvents", 0, JS_CFUNC_generic, 0) };
+            const f = unsafe { JS_NewCFunction2(ctx, qjs_wld_doc_noop, "releaseEvents", 0, JS_CFUNC_generic, 0) };
             wldMarkNative(ctx, g, f, "releaseEvents");
             unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "releaseEvents", f, JS_PROP_C_W_E); }
         }

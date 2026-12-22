@@ -1441,3 +1441,6 @@
 
 ### P2472 (2026-12-22)
 - Crossed **4,800** on `html/dom/idlharness.https.html` (`4,801/5,823`) and cleared all `HTMLVideoElement`/`HTMLAudioElement` checks on `idlharness.any.html` (`2,125/2,831`, **`+1,367` cumulative** across 30 consecutive positive batches). Reverted non-Ahem vertical marker change in `painter.cp` after diff grew.
+
+### P2474 (2026-12-22)
+- Marked `HTMLTrackElement` & `HTMLMediaElement` WebIDL constants non-writable/non-configurable/enumerable and branded `designMode`/`clear`/`captureEvents`/`releaseEvents`/`getElementsByName`: **`+59` subtests in one batch** (`idlharness.https.html` `4,829/5,823`, `idlharness.any.html` `2,156/2,831`, **`+1,426` cumulative**).

@@ -3079,7 +3079,30 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     return jsBool(std.mem.eql(u8, a_s, t_s));
 }
 
+fn ibRequireDocBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!ibIsObj(this_val)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (ibHasOwnProp(ctx, g, this_val, "constructor")) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt_v);
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) return false;
+    let nt_i: i32 = 0;
+    if (JS_ToInt32(ctx, &nt_i, nt_v) != 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    return nt_i == 9;
+}
+
 @c fn qjs_ib_doc_get_elements_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) return webidlThrowTypeError(ctx, "getElementsByName: 1 argument required");
     const alloc = std.heap.c_allocator;
     const tn = ibToOwnedSlice(ctx, alloc, unsafe { argv[0] }) catch return jsException();
