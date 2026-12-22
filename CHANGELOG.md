@@ -2702,3 +2702,9 @@
 - `src/js/impl/web_apis_misc_impl.cp`: register zero-alloc `CloseWatcher` interface (inherits `EventTarget`).
 - `src/js/impl/index_doc_ext_impl.cp`: set `_capsurfIdDirty = true` in `qjs_de_doc_replace_child` and walk live `documentElement` in `qjs_de_html_doc_get_elem_by_id`.
 - Result: **`html/dom/idlharness.https.html` `5,431 -> 5,442/5,823` (`+11`)**, **`html/dom/idlharness.any.html` `2,502 -> 2,513/2,831` (`+11`)**; **82 consecutive positive batches (`+2,396` cumulative).**
+
+### P2534 (2026-12-22)
+- `src/js/impl/blob_file_impl.cp`: add `g_dt_class_id` brand check to `DataTransfer.prototype.setDragImage`.
+- `src/js/impl/ui_events_impl.cp`: set `ctor.__proto__ = base_ctor` in `registerUiEventClass` (fixing `DragEvent` and 10 sibling `UIEvent` subclasses).
+- `src/js/impl/window_css_used_geom_impl.cp`: add zero-overhead `WPT_DEBUG_PCT`-gated ancestor walk trace to `ugResolveQuirksPctCbHeight`.
+- Result: **`html/dom/idlharness.https.html` `5,444/5,823` (`+2`)**, **`html/dom/idlharness.any.html` `2,515/2,831` (`+2`)**; **83 consecutive positive batches, `+2,400` cumulative!**

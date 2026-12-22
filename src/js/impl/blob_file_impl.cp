@@ -1995,8 +1995,8 @@ const DTIL_EXOTIC = JSClassExoticMethods{
 }
 
 @c fn qjs_dt_set_drag_image(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    * = ptr;
     * = argc;
     * = argv;
     return jsUndefined();

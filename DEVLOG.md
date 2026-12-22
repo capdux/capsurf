@@ -1628,3 +1628,7 @@
 
 ### P2533 (2026-12-22)
 - Registered `CloseWatcher` cleanly on the first verification run (`+22` subtests: `5,442/5,823` & `2,513/2,831`, **82 consecutive positive batches, `+2,396` cumulative**).
+
+### P2534 (2026-12-22)
+- **Milestone**: Hit **`+2,400` cumulative `idlharness` subtests** (`5,444/5,823` & `2,515/2,831`, **83 consecutive positive batches**).
+- `WPT_DEBUG_PCT=1` proved all 5 failing XML tests in `quirks/percentage-height-calculation.html` still read the stale `div -> body -> html` HTML tree after `replaceChild`.

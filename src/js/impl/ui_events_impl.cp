@@ -344,6 +344,13 @@ fn registerUiEventClass(
 
     const ctor = unsafe { JS_NewCFunction2(ctx, ctor_fn, name_c, ctor_len, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
+    if (!jsIsUndefined(base_proto) && !jsIsException(base_proto)) {
+        const base_ctor = unsafe { JS_GetPropertyStr(ctx, base_proto, "constructor") };
+        if (!jsIsUndefined(base_ctor) && !jsIsNull(base_ctor) && !jsIsException(base_ctor)) {
+            * = JS_SetPrototype(ctx, ctor, base_ctor);
+        }
+        JS_FreeValue(ctx, base_ctor);
+    }
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name_c, ctor, JS_PROP_C_W_E); }
     return proto;
 }
