@@ -9368,7 +9368,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
     webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);
     webidlDefineMethod(ctx, ctx_proto, "transform", qjs_ctx2d_transform, 6);
-    webidlDefineMethod(ctx, ctx_proto, "setTransform", qjs_ctx2d_set_transform, 6);
+    webidlDefineMethod(ctx, ctx_proto, "setTransform", qjs_ctx2d_set_transform, 0);
     webidlDefineMethod(ctx, ctx_proto, "resetTransform", qjs_ctx2d_reset_transform, 0);
     webidlDefineMethod(ctx, ctx_proto, "getTransform", qjs_ctx2d_get_transform, 0);
     webidlDefineMethod(ctx, ctx_proto, "beginPath", qjs_ctx2d_begin_path, 0);
@@ -9396,7 +9396,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, ctx_proto, "strokeTextCluster", qjs_ctx2d_stroke_text_cluster, 3);
     webidlDefineMethod(ctx, ctx_proto, "measureText", qjs_ctx2d_measure_text, 1);
     webidlDefineMethod(ctx, ctx_proto, "drawImage", qjs_ctx2d_draw_image, 3);
-    webidlDefineMethod(ctx, ctx_proto, "createImageData", qjs_ctx2d_create_image_data, 2);
+    webidlDefineMethod(ctx, ctx_proto, "createImageData", qjs_ctx2d_create_image_data, 1);
     webidlDefineMethod(ctx, ctx_proto, "getImageData", qjs_ctx2d_get_image_data, 4);
     webidlDefineMethod(ctx, ctx_proto, "putImageData", qjs_ctx2d_put_image_data, 3);
     webidlDefineMethod(ctx, ctx_proto, "createLinearGradient", qjs_ctx2d_create_linear_gradient, 4);

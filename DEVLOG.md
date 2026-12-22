@@ -1576,3 +1576,6 @@
 
 ### P2519 (2026-12-22)
 - **Milestone**: Crossed **`+2,000` cumulative `idlharness` subtests** (`+2,001`: `5,215/5,822` & `2,345/2,831`, **68 consecutive positive batches**).
+
+### P2520 (2026-12-22)
+- Branded `HTMLMarqueeElement` and fixed `CanvasRenderingContext2D` method arities: `+16` subtests (`5,223/5,822` & `2,353/2,831`, **69 consecutive positive batches, `+2,017` cumulative**).

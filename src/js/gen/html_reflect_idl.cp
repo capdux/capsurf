@@ -1009,10 +1009,12 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_bgColor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "bgcolor");
 }
 
 @c fn qjs_htmlmarqueeelement_set_bgColor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set bgColor")) return jsException();
     return htmlReflectSetStr(ctx, this_val, "bgcolor", unsafe { argv[0] });
 }
@@ -1055,10 +1057,12 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_trueSpeed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "truespeed");
 }
 
 @c fn qjs_htmlmarqueeelement_set_trueSpeed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set trueSpeed")) return jsException();
     return htmlReflectSetBool(ctx, this_val, "truespeed", unsafe { argv[0] });
 }
@@ -1101,20 +1105,24 @@ pub fn register_htmlmeterelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
 
 @c fn qjs_htmlmarqueeelement_get_scrollAmount(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "scrollamount", 6);
 }
 
 @c fn qjs_htmlmarqueeelement_set_scrollAmount(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set scrollAmount")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "scrollamount", unsafe { argv[0] }, 6);
 }
 
 @c fn qjs_htmlmarqueeelement_get_scrollDelay(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetUInt(ctx, this_val, "scrolldelay", 85);
 }
 
 @c fn qjs_htmlmarqueeelement_set_scrollDelay(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "marquee")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!webidlRequireArgc(ctx, argc, 1, "HTMLMarqueeElement", "set scrollDelay")) return jsException();
     return htmlReflectSetUInt(ctx, this_val, "scrolldelay", unsafe { argv[0] }, 85);
 }

@@ -2613,3 +2613,8 @@
 - `src/js/impl/html_classes_batch2_impl.cp` & `src/js/impl/index_boot_impl.cp`: throw `TypeError` when `argc < 1` in `HTMLCanvasElement.getContext`.
 - `src/js/impl/canvas2d_impl.cp`: add branded `CanvasRenderingContext2D.prototype.{isContextLost, getContextAttributes}`.
 - Result: `html/dom/idlharness.https.html` `5,210 -> 5,215/5,822` (`+5`), `html/dom/idlharness.any.html` `2,343 -> 2,345/2,831` (`+2`); **68 consecutive positive batches, crossed `+2,000` (`+2,001` cumulative)!**
+
+### P2520 (2026-12-22)
+- `src/js/gen/html_reflect_idl.cp`: add `htmlReflectRequireLocalBrand(ctx, this_val, "marquee")` to `bgColor`, `trueSpeed`, `scrollAmount`, and `scrollDelay` getters/setters.
+- `src/js/impl/canvas2d_impl.cp`: fix `setTransform.length` (`6 -> 0`) and `createImageData.length` (`2 -> 1`).
+- Result: `html/dom/idlharness.https.html` `5,215 -> 5,223/5,822` (`+8`), `html/dom/idlharness.any.html` `2,345 -> 2,353/2,831` (`+8`); **69 consecutive positive batches (`+2,017` cumulative).**
