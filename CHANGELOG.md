@@ -2623,3 +2623,9 @@
 - `src/js/gen/html_reflect_idl.cp`: add branded `HTMLMarqueeElement.prototype.{start, stop}`.
 - `src/js/impl/canvas2d_impl.cp`: add `image_smoothing_quality` to `CanvasState` plus branded `CanvasRenderingContext2D.prototype.{imageSmoothingQuality, drawFocusIfNeeded}`.
 - Result: **`html/dom/idlharness.https.html` `5,223 -> 5,235/5,822` (`+12`)**, **`html/dom/idlharness.any.html` `2,353 -> 2,358/2,831` (`+5`)**; **70 consecutive positive batches (`+2,034` cumulative).**
+
+### P2522 (2026-12-22)
+- `src/js/impl/history_location_impl.cp`: throw `TypeError` when `argc < 1` in `DOMStringList.{item,contains}`.
+- `src/js/impl/canvas2d_impl.cp`: make `TextMetrics` throw `Illegal constructor` and register `ImageBitmapRenderingContext`.
+- `src/js/impl/element_ext_impl.cp`: schedule `scrollend` timer in `extReconcileMandatoryScrollSnap` when a mandatory snap box exists without offset change.
+- Result: `html/dom/idlharness.https.html` `5,235 -> 5,246/5,822` (`+11`), `html/dom/idlharness.any.html` `2,358 -> 2,367/2,831` (`+9`); **71 consecutive positive batches (`+2,054` cumulative).**

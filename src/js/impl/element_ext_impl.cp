@@ -5218,6 +5218,7 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     if (sst.len == 0 || std.mem.indexOf(u8, sst, "mandatory") == null) return;
 
     let changed = false;
+    let has_mandatory_snap_box = false;
     if (extHasScrollBox(ctx, global, el, "overflowY", "overflow-y")) {
         const sh_v = JS_GetPropertyStr(ctx, el, "scrollHeight");
         const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
@@ -5225,6 +5226,7 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
         JS_FreeValue(ctx, sh_v);
         JS_FreeValue(ctx, ch_v);
         if (max_y > 0.0) {
+            has_mandatory_snap_box = true;
             const prev_v = JS_GetPropertyStr(ctx, el, "_scrollTop");
             const cur_y = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
             JS_FreeValue(ctx, prev_v);
@@ -5243,6 +5245,7 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
         JS_FreeValue(ctx, sw_v);
         JS_FreeValue(ctx, cw_v);
         if (max_x > 0.0) {
+            has_mandatory_snap_box = true;
             const prev_v = JS_GetPropertyStr(ctx, el, "_scrollLeft");
             const cur_x = if (extIsTruthy(ctx, prev_v)) extGetFloat64(ctx, prev_v) else 0.0;
             JS_FreeValue(ctx, prev_v);
@@ -5256,6 +5259,8 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     }
     if (changed) {
         extTriggerScrollEvents(ctx, el);
+    } else if (has_mandatory_snap_box) {
+        extScheduleScrollEndTimer(ctx, el);
     }
 }
 

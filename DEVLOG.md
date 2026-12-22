@@ -1582,3 +1582,6 @@
 
 ### P2521 (2026-12-22)
 - **Milestone**: **70 consecutive positive `idlharness` batches (`+2,034` cumulative)**; cleared `CanvasRenderingContext2D` and all remaining `?include=HTML.+` failures except `HTMLIFrameElement.srcdoc` (`TrustedHTML`).
+
+### P2522 (2026-12-22)
+- Cleared `DOMStringList`, `TextMetrics`, and `ImageBitmapRenderingContext`: `+20` subtests (`5,246/5,822` & `2,367/2,831`, **71 consecutive positive batches, `+2,054` cumulative**).

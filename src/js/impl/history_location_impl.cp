@@ -1003,16 +1003,16 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
 }
 
 @c fn qjs_dom_string_list_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
     * = argv;
     if (webidlCheckBrand(ctx, this_val, g_dom_string_list_class_id) == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'item' on 'DOMStringList': 1 argument required, but only 0 present.");
     return jsNull();
 }
 
 @c fn qjs_dom_string_list_contains(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
     * = argv;
     if (webidlCheckBrand(ctx, this_val, g_dom_string_list_class_id) == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'contains' on 'DOMStringList': 1 argument required, but only 0 present.");
     return jsBool(false);
 }
 

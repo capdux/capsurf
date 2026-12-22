@@ -98,6 +98,7 @@ import {
 
 pub let g_image_data_class_id: u32 = 0;
 pub let g_image_bitmap_class_id: u32 = 0;
+pub let g_image_bitmap_rendering_ctx_class_id: u32 = 0;
 pub let g_text_metrics_class_id: u32 = 0;
 pub let g_canvas_gradient_class_id: u32 = 0;
 pub let g_canvas_pattern_class_id: u32 = 0;
@@ -2265,30 +2266,9 @@ fn createTextMetricsObject(ctx: *JSContext, text_len: usize, font_str: []const u
 
 @c fn qjs_text_metrics_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
-    let text_len: usize = 0;
-    if (argc >= 1) {
-        const a0 = getArg(argc, argv, 0);
-        if (!jsIsUndefined(a0) && !jsIsNull(a0)) {
-            let l: usize = 0;
-            const p = JS_ToCStringLen2(ctx, &l, a0, 0);
-            if (p != null) {
-                text_len = l;
-                JS_FreeCString(ctx, p);
-            }
-        }
-    }
-    let font_slice: []const u8 = "10px sans-serif";
-    let owned_font: ([]u8)? = null;
-    if (argc >= 2) {
-        const a1 = getArg(argc, argv, 1);
-        if (!jsIsUndefined(a1) && !jsIsNull(a1)) {
-            owned_font = jsValToOwnedString(ctx, a1);
-            if (f := owned_font) font_slice = f;
-        }
-    }
-    const obj = createTextMetricsObject(ctx, text_len, font_slice);
-    if (f := owned_font) freeOwnedSlice(f);
-    return obj;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn getTextMetricsNative(ctx: *JSContext, this_val: JSValue): (*TextMetricsNative)? {
@@ -9452,6 +9432,7 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_createCanvasRenderingContext2D", qjs_create_ctx2d_factory, 1);
     registerImageBitmapClass(ctx, rt, global_obj);
+    registerImageBitmapRenderingContextClass(ctx, rt, global_obj);
     registerOffscreenCanvasClasses(ctx, rt, global_obj, ctx_ctor);
     webidlDefineMethod(ctx, global_obj, "__capsurf_encode_png_base64", qjs_canvas2d_encode_png_data_url, 3);
     webidlDefineMethod(ctx, global_obj, "__capsurf_get_canvas_bitmaps", qjs_get_canvas_bitmaps, 0);
@@ -10201,6 +10182,64 @@ fn registerImageBitmapClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue
     JS_FreeValue(ctx, ib_proto);
 
     webidlDefineMethod(ctx, global_obj, "createImageBitmap", qjs_create_image_bitmap, 1);
+}
+
+@c fn qjs_ibrc_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    * = val;
+}
+
+@c fn qjs_ibrc_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_ibrc_get_canvas(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_image_bitmap_rendering_ctx_class_id) == null) return jsException();
+    return jsNull();
+}
+
+@c fn qjs_ibrc_transfer_from_image_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_image_bitmap_rendering_ctx_class_id) == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': 1 argument required, but only 0 present.");
+    const arg0 = getArg(argc, argv, 0);
+    if (!jsIsNull(arg0) && !jsIsUndefined(arg0)) {
+        const ptr = JS_GetOpaque(arg0, g_image_bitmap_class_id);
+        if (ptr == null) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'.");
+        }
+        let ib = unsafe { @as(*ImageBitmapNative, @ptrCast(ptr.?)) };
+        if (ib.closed) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': The input ImageBitmap has been detached.", "InvalidStateError");
+        }
+        if (ib.rgba.len > 0) {
+            unsafe { std.heap.c_allocator.free(ib.rgba); }
+            ib.rgba = [];
+        }
+        ib.width = 0;
+        ib.height = 0;
+        ib.closed = true;
+    }
+    return jsUndefined();
+}
+
+fn registerImageBitmapRenderingContextClass(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_image_bitmap_rendering_ctx_class_id == 0) * = JS_NewClassID(rt, &g_image_bitmap_rendering_ctx_class_id);
+    let ibrc_def = JSClassDef{ class_name: "ImageBitmapRenderingContext", finalizer: qjs_ibrc_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_image_bitmap_rendering_ctx_class_id, &ibrc_def);
+    webidlRegisterDescriptor(g_image_bitmap_rendering_ctx_class_id, 0, "ImageBitmapRenderingContext");
+
+    const ibrc_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, ibrc_proto, "canvas", qjs_ibrc_get_canvas, null);
+    webidlDefineMethod(ctx, ibrc_proto, "transferFromImageBitmap", qjs_ibrc_transfer_from_image_bitmap, 1);
+    webidlDefineToStringTag(ctx, ibrc_proto, "ImageBitmapRenderingContext");
+    JS_SetClassProto(ctx, g_image_bitmap_rendering_ctx_class_id, JS_DupValue(ctx, ibrc_proto));
+
+    const ibrc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ibrc_ctor, "ImageBitmapRenderingContext", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ibrc_ctor, ibrc_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ImageBitmapRenderingContext", ibrc_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ibrc_proto);
 }
 
 @c fn qjs_canvas2d_get_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
