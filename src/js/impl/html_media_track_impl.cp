@@ -1692,6 +1692,81 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
     return jsUndefined();
 }
 
+fn hmtRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
+    if (!hmtIsObj(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        hmtClearException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        hmtClearException(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
+}
+
+@c fn qjs_hmt_meta_attr_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "meta")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_get(ctx, this_val, argc, argv, magic, func_data);
+}
+
+@c fn qjs_hmt_meta_attr_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    if (!hmtRequireLocalBrand(ctx, this_val, "meta")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_frameset_attr_set(ctx, this_val, argc, argv, magic, func_data);
+}
+
+fn hmtDefineMetaReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
+    const aname = jsNewString(ctx, attr_name);
+    let adata: [1]JSValue = [aname];
+    const magic: i32 = if (legacy_null_empty) 1 else 0;
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_meta_attr_get, "", 0, 0, 1, @ptrCast(&adata[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_hmt_meta_attr_set, "", 1, magic, 1, @ptrCast(&adata[0])) };
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, aname);
+}
+
 fn hmtDefineReflectStr(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_name: []const u8, legacy_null_empty: bool) {
     const aname = jsNewString(ctx, attr_name);
     let adata: [1]JSValue = [aname];
@@ -2651,10 +2726,10 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLMetaElement");
         if (hmtIsObj(p)) {
-            hmtDefineReflectStr(ctx, p, "httpEquiv", "http-equiv", false);
-            hmtDefineReflectStr(ctx, p, "content", "content", false);
-            hmtDefineReflectStr(ctx, p, "media", "media", false);
-            hmtDefineReflectStr(ctx, p, "scheme", "scheme", false);
+            hmtDefineMetaReflectStr(ctx, p, "httpEquiv", "http-equiv", false);
+            hmtDefineMetaReflectStr(ctx, p, "content", "content", false);
+            hmtDefineMetaReflectStr(ctx, p, "media", "media", false);
+            hmtDefineMetaReflectStr(ctx, p, "scheme", "scheme", false);
         }
         JS_FreeValue(ctx, p);
     }

@@ -518,6 +518,9 @@ const B2_BRAND_NONE: i32 = 0;
 const B2_BRAND_A: i32 = 1;
 const B2_BRAND_AREA: i32 = 2;
 const B2_BRAND_IMG: i32 = 3;
+const B2_BRAND_SCRIPT: i32 = 4;
+const B2_BRAND_STYLE: i32 = 5;
+const B2_BRAND_LINK: i32 = 6;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -563,10 +566,52 @@ fn b2RequireTagBrand(ctx: *JSContext, this_val: JSValue, expected_tag: []const u
     return std.ascii.eqlIgnoreCase(s, expected_tag);
 }
 
+fn b2RequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b2ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != expected_local.len) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(s, expected_local);
+}
+
 fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_A) return b2RequireTagBrand(ctx, this_val, "A");
     if (brand == B2_BRAND_AREA) return b2RequireTagBrand(ctx, this_val, "AREA");
     if (brand == B2_BRAND_IMG) return b2RequireTagBrand(ctx, this_val, "IMG");
+    if (brand == B2_BRAND_SCRIPT) return b2RequireLocalBrand(ctx, this_val, "script");
+    if (brand == B2_BRAND_STYLE) return b2RequireLocalBrand(ctx, this_val, "style");
+    if (brand == B2_BRAND_LINK) return b2RequireLocalBrand(ctx, this_val, "link");
     return true;
 }
 
@@ -1322,11 +1367,71 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
     return qjs_referrer_policy_set(ctx, this_val, argc, argv);
 }
 
+@c fn qjs_link_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_href_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_hyperlink_tostring(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_reflect_bool_disabled_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_link_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
+@c fn qjs_script_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_script_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_script_text_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_anchor_text_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_script_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_anchor_text_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_script_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_script_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
 fn installHyperlinkDecompositionBranded(ctx: *JSContext, proto: JSValue, brand: i32) {
     if (brand == B2_BRAND_A) {
         webidlDefineGetterSetter(ctx, proto, "href", qjs_a_href_get, qjs_a_href_set);
     } else if (brand == B2_BRAND_AREA) {
         webidlDefineGetterSetter(ctx, proto, "href", qjs_area_href_get, qjs_area_href_set);
+    } else if (brand == B2_BRAND_LINK) {
+        webidlDefineGetterSetter(ctx, proto, "href", qjs_link_href_get, qjs_link_href_set);
     } else {
         webidlDefineGetterSetter(ctx, proto, "href", qjs_hyperlink_href_get, qjs_hyperlink_href_set);
     }
@@ -1345,6 +1450,8 @@ fn installHyperlinkDecompositionBranded(ctx: *JSContext, proto: JSValue, brand: 
         webidlDefineMethod(ctx, proto, "toString", qjs_a_tostring, 0);
     } else if (brand == B2_BRAND_AREA) {
         webidlDefineMethod(ctx, proto, "toString", qjs_area_tostring, 0);
+    } else if (brand == B2_BRAND_LINK) {
+        webidlDefineMethod(ctx, proto, "toString", qjs_link_tostring, 0);
     } else {
         webidlDefineMethod(ctx, proto, "toString", qjs_hyperlink_tostring, 0);
     }
@@ -2520,7 +2627,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 @c fn qjs_script_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "src");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -2528,6 +2635,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_script_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "src", v);
 }
@@ -2535,7 +2643,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 @c fn qjs_script_async_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const is_fa_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_isScriptForceAsync") };
@@ -2554,7 +2662,7 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 }
 
 @c fn qjs_script_async_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const clr_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_clearScriptForceAsync") };
@@ -2641,14 +2749,14 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_style_sheet_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "style")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return getSheetForElement(ctx, this_val);
 }
 
 @c fn qjs_style_disabled_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "style")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const s = getSheetForElement(ctx, this_val);
     defer JS_FreeValue(ctx, s);
     if (!isObjectOrFunction(s)) return jsBool(false);
@@ -2658,7 +2766,7 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_style_disabled_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "style")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const s = getSheetForElement(ctx, this_val);
     defer JS_FreeValue(ctx, s);
     if (isObjectOrFunction(s)) {
@@ -2671,7 +2779,7 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_link_sheet_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (callHasAttribute(ctx, this_val, "disabled")) return jsNull();
     const rel = callGetAttribute(ctx, this_val, "rel");
     defer JS_FreeValue(ctx, rel);
@@ -2686,7 +2794,7 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_link_disabled_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const bool_val = JS_ToBool(ctx, v) > 0;
     const g = JS_GetGlobalObject(ctx);
@@ -2745,7 +2853,7 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_link_fetch_priority_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "fetchpriority");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "auto");
@@ -2760,6 +2868,7 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_link_fetch_priority_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "fetchpriority", v);
 }
@@ -2774,7 +2883,7 @@ const LINK_AS_DESTS: [23][]const u8 = [
 @c fn qjs_link_as_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "as");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "");
@@ -2790,6 +2899,7 @@ const LINK_AS_DESTS: [23][]const u8 = [
 }
 
 @c fn qjs_link_as_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "link")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "as", v);
 }
@@ -3325,18 +3435,18 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const script_proto = initBatch2Class(ctx, rt, global_obj, &g_html_script_element_class_id, "HTMLScriptElement", "HTMLScriptElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, script_proto);
     webidlDefineGetterSetter(ctx, script_proto, "src", qjs_script_src_get, qjs_script_src_set);
-    defineReflectStr(ctx, script_proto, "type", 5);
-    defineReflectBool(ctx, script_proto, "noModule", 2);
+    defineReflectStrBranded(ctx, script_proto, "type", 5, B2_BRAND_SCRIPT);
+    defineReflectBoolBranded(ctx, script_proto, "noModule", 2, B2_BRAND_SCRIPT);
     webidlDefineGetterSetter(ctx, script_proto, "async", qjs_script_async_get, qjs_script_async_set);
-    defineReflectBool(ctx, script_proto, "defer", 3);
-    webidlDefineGetterSetter(ctx, script_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
-    webidlDefineGetterSetter(ctx, script_proto, "text", qjs_anchor_text_get, qjs_anchor_text_set);
-    defineReflectStr(ctx, script_proto, "integrity", 11);
-    defineReflectStr(ctx, script_proto, "charset", 15);
-    defineReflectStr(ctx, script_proto, "event", 17);
-    defineReflectStr(ctx, script_proto, "htmlFor", 18);
-    webidlDefineGetterSetter(ctx, script_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
-    defineAttrTokenList(ctx, script_proto, "blocking", 2);
+    defineReflectBoolBranded(ctx, script_proto, "defer", 3, B2_BRAND_SCRIPT);
+    webidlDefineGetterSetter(ctx, script_proto, "crossOrigin", qjs_script_cross_origin_get, qjs_script_cross_origin_set);
+    webidlDefineGetterSetter(ctx, script_proto, "text", qjs_script_text_get, qjs_script_text_set);
+    defineReflectStrBranded(ctx, script_proto, "integrity", 11, B2_BRAND_SCRIPT);
+    defineReflectStrBranded(ctx, script_proto, "charset", 15, B2_BRAND_SCRIPT);
+    defineReflectStrBranded(ctx, script_proto, "event", 17, B2_BRAND_SCRIPT);
+    defineReflectStrBranded(ctx, script_proto, "htmlFor", 18, B2_BRAND_SCRIPT);
+    webidlDefineGetterSetter(ctx, script_proto, "referrerPolicy", qjs_script_referrer_policy_get, qjs_script_referrer_policy_set);
+    defineAttrTokenListBranded(ctx, script_proto, "blocking", 2, B2_BRAND_SCRIPT);
     const script_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLScriptElement") };
     defer JS_FreeValue(ctx, script_ctor);
     if (isObjectOrFunction(script_ctor)) {
@@ -3347,31 +3457,31 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const style_proto = initBatch2Class(ctx, rt, global_obj, &g_html_style_element_class_id, "HTMLStyleElement", "HTMLStyleElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, style_proto);
     webidlDefineGetterSetter(ctx, style_proto, "disabled", qjs_style_disabled_get, qjs_style_disabled_set);
-    defineReflectStr(ctx, style_proto, "media", 10);
-    defineReflectStr(ctx, style_proto, "type", 5);
+    defineReflectStrBranded(ctx, style_proto, "media", 10, B2_BRAND_STYLE);
+    defineReflectStrBranded(ctx, style_proto, "type", 5, B2_BRAND_STYLE);
     webidlDefineGetterSetter(ctx, style_proto, "sheet", qjs_style_sheet_get, null);
-    defineAttrTokenList(ctx, style_proto, "blocking", 2);
+    defineAttrTokenListBranded(ctx, style_proto, "blocking", 2, B2_BRAND_STYLE);
 
     // 8. HTMLLinkElement
     const link_proto = initBatch2Class(ctx, rt, global_obj, &g_html_link_element_class_id, "HTMLLinkElement", "HTMLLinkElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, link_proto);
-    installHyperlinkDecomposition(ctx, link_proto);
-    webidlDefineGetterSetter(ctx, link_proto, "disabled", qjs_reflect_bool_disabled_get, qjs_link_disabled_set);
-    webidlDefineGetterSetter(ctx, link_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
-    defineReflectStr(ctx, link_proto, "rel", 3);
-    defineAttrTokenList(ctx, link_proto, "relList", 3);
-    defineReflectStr(ctx, link_proto, "media", 10);
-    defineReflectStr(ctx, link_proto, "hreflang", 4);
-    defineReflectStr(ctx, link_proto, "type", 5);
+    installHyperlinkDecompositionBranded(ctx, link_proto, B2_BRAND_LINK);
+    webidlDefineGetterSetter(ctx, link_proto, "disabled", qjs_link_disabled_get, qjs_link_disabled_set);
+    webidlDefineGetterSetter(ctx, link_proto, "crossOrigin", qjs_link_cross_origin_get, qjs_link_cross_origin_set);
+    defineReflectStrBranded(ctx, link_proto, "rel", 3, B2_BRAND_LINK);
+    defineAttrTokenListBranded(ctx, link_proto, "relList", 3, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "media", 10, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "hreflang", 4, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "type", 5, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "as", qjs_link_as_get, qjs_link_as_set);
-    defineReflectStr(ctx, link_proto, "integrity", 11);
-    defineReflectStr(ctx, link_proto, "charset", 15);
-    defineReflectStr(ctx, link_proto, "rev", 16);
-    defineReflectStr(ctx, link_proto, "target", 0);
-    webidlDefineGetterSetter(ctx, link_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
-    defineAttrTokenList(ctx, link_proto, "sizes", 1);
+    defineReflectStrBranded(ctx, link_proto, "integrity", 11, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "charset", 15, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "rev", 16, B2_BRAND_LINK);
+    defineReflectStrBranded(ctx, link_proto, "target", 0, B2_BRAND_LINK);
+    webidlDefineGetterSetter(ctx, link_proto, "referrerPolicy", qjs_link_referrer_policy_get, qjs_link_referrer_policy_set);
+    defineAttrTokenListBranded(ctx, link_proto, "sizes", 1, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "sheet", qjs_link_sheet_get, null);
-    defineAttrTokenList(ctx, link_proto, "blocking", 2);
+    defineAttrTokenListBranded(ctx, link_proto, "blocking", 2, B2_BRAND_LINK);
     webidlDefineGetterSetter(ctx, link_proto, "fetchPriority", qjs_link_fetch_priority_get, qjs_link_fetch_priority_set);
 
     // 9. HTMLDataElement

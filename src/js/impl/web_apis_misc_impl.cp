@@ -303,6 +303,27 @@ fn wmCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
     return unsafe { JS_DupValue(ctx, func_data[0]) };
 }
 
+@c fn qjs_bar_prop_set_replaceable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = func_data;
+    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const target = if (jsIsUndefined(this_val) || jsIsNull(this_val)) JS_GetGlobalObject(ctx) else JS_DupValue(ctx, this_val);
+    defer JS_FreeValue(ctx, target);
+    const val = if (argc >= 1) unsafe { JS_DupValue(ctx, argv[0]) } else jsUndefined();
+    const bp_names: [6][:0]const u8 = [
+        "locationbar", "menubar", "personalbar",
+        "scrollbars", "statusbar", "toolbar",
+    ];
+    if (magic < 0 || magic >= 6) {
+        JS_FreeValue(ctx, val);
+        return jsUndefined();
+    }
+    const atom = unsafe { JS_NewAtom(ctx, bp_names[@as(usize, @intCast(magic))].ptr) };
+    defer JS_FreeAtom(ctx, atom);
+    const rc = unsafe { JS_DefinePropertyValue(ctx, target, atom, val, JS_PROP_C_W_E) };
+    if (rc < 0) return jsException();
+    return jsUndefined();
+}
+
 fn wmReadGlobalF64(ctx: *JSContext, prop: [*:0]const u8, fallback: f64): f64 {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -948,11 +969,13 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
             const bp_atom = unsafe { JS_NewAtom(ctx, bp_names[bp_i].ptr) };
             let bp_fd: [1]JSValue = [bp_inst];
             const bp_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, bp_names[bp_i].ptr, 0, 0, 1, @ptrCast(&bp_fd[0])) };
-            * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, bp_atom, bp_getter, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+            const bp_setter = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, bp_names[bp_i].ptr, 1, @as(i32, @intCast(bp_i)), 1, @ptrCast(&bp_fd[0])) };
+            * = unsafe { JS_DefinePropertyGetSet(ctx, global_obj, bp_atom, bp_getter, bp_setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
             const win_bp = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
             if (!jsIsUndefined(win_bp) && !jsIsNull(win_bp) && win_bp.tag == JS_TAG_OBJECT) {
                 const bp_getter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_return_data, bp_names[bp_i].ptr, 0, 0, 1, @ptrCast(&bp_fd[0])) };
-                * = unsafe { JS_DefinePropertyGetSet(ctx, win_bp, bp_atom, bp_getter_w, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+                const bp_setter_w = unsafe { JS_NewCFunctionData2(ctx, qjs_bar_prop_set_replaceable, bp_names[bp_i].ptr, 1, @as(i32, @intCast(bp_i)), 1, @ptrCast(&bp_fd[0])) };
+                * = unsafe { JS_DefinePropertyGetSet(ctx, win_bp, bp_atom, bp_getter_w, bp_setter_w, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
             }
             JS_FreeValue(ctx, win_bp);
             JS_FreeAtom(ctx, bp_atom);

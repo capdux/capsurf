@@ -2253,3 +2253,9 @@
 - `src/js/impl/history_location_impl.cp`: expose existing `DOMStringList` interface globally (`Illegal constructor`).
 - `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`: add case-insensitive `localName` brand checks for `HTMLTableElement`, `HTMLCanvasElement`, and `HTMLIFrameElement`.
 - Result: `html/dom/idlharness.https.html` `4,356 -> 4,405/5,823` (`+49`), `html/dom/idlharness.any.html` `1,715 -> 1,763/2,831` (`+48`); **`+609` cumulative** across P2438–P2445.
+
+## P2446 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `[Replaceable]` setter for all 6 `BarProp` attributes on `Window`.
+- `src/js/impl/history_location_impl.cp`: add `webidlCheckBrand` to `DOMStringList.prototype.{length,item,contains}` and set opaque on `location.ancestorOrigins`.
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLLinkElement`, `HTMLScriptElement`, `HTMLStyleElement`, and `HTMLMetaElement`.
+- Result: `html/dom/idlharness.https.html` `4,405 -> 4,452/5,823` (`+47`), `html/dom/idlharness.any.html` `1,763 -> 1,810/2,831` (`+47`); **`+703` cumulative** across P2438–P2446.

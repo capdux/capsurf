@@ -998,24 +998,21 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
 @c fn qjs_dom_string_list_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    * = ctx;
-    * = this_val;
+    if (webidlCheckBrand(ctx, this_val, g_dom_string_list_class_id) == null) return jsException();
     return jsInt(0);
 }
 
 @c fn qjs_dom_string_list_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_dom_string_list_class_id) == null) return jsException();
     return jsNull();
 }
 
 @c fn qjs_dom_string_list_contains(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
     * = argc;
     * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_dom_string_list_class_id) == null) return jsException();
     return jsBool(false);
 }
 
@@ -1207,7 +1204,11 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     * = argv;
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
-    return JS_NewObjectClass(ctx, g_dom_string_list_class_id);
+    const dsl = JS_NewObjectClass(ctx, g_dom_string_list_class_id);
+    if (!jsIsException(dsl)) {
+        unsafe { JS_SetOpaque(dsl, @ptrFromInt(1)); }
+    }
+    return dsl;
 }
 
 @c fn qjs_location_assign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
