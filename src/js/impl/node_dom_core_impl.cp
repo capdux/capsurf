@@ -3739,7 +3739,7 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         if (el_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, el_ctor)) {
             * = JS_SetPrototype(ctx, el_ctor, node_ctor);
         }
-        * = JS_SetPropertyStr(ctx, el_proto, "moveBefore", JS_DupValue(ctx, move_before_fn));
+        * = JS_DefinePropertyValueStr(ctx, el_proto, "moveBefore", JS_DupValue(ctx, move_before_fn), JS_PROP_C_W_E);
         * = JS_SetPropertyStr(ctx, global, "__capsurf_moveBeforeFn", JS_DupValue(ctx, move_before_fn));
 
         if (JS_IsFunction(ctx, gopd)) {
@@ -3801,7 +3801,7 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         if (doc_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, doc_ctor)) {
             * = JS_SetPrototype(ctx, doc_ctor, node_ctor);
             const dp = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
-            if (dp.tag == JS_TAG_OBJECT) * = JS_SetPropertyStr(ctx, dp, "moveBefore", JS_DupValue(ctx, move_before_fn));
+            if (dp.tag == JS_TAG_OBJECT) * = JS_DefinePropertyValueStr(ctx, dp, "moveBefore", JS_DupValue(ctx, move_before_fn), JS_PROP_C_W_E);
             JS_FreeValue(ctx, dp);
         }
         JS_FreeValue(ctx, doc_ctor);

@@ -4537,13 +4537,13 @@ fn isValidXmlName(s: []const u8): bool {
 }
 
 @c fn qjs_parsed_document_create_ns_resolver(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
     * = this_val;
-    if (argc >= 1) return JS_DupValue(ctx, unsafe { argv[0] });
-    return jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createNSResolver' on 'Document': 1 argument required, but only 0 present.");
+    return JS_DupValue(ctx, unsafe { argv[0] });
 }
 
 @c fn qjs_parsed_document_evaluate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'evaluate' on 'Document': 2 arguments required.");
     const eval_fn = getGlobalProp(ctx, "evaluateXPath");
     defer JS_FreeValue(ctx, eval_fn);
     if (JS_IsFunction(ctx, eval_fn)) {
@@ -4562,6 +4562,7 @@ fn isValidXmlName(s: []const u8): bool {
 
 @c fn qjs_parsed_document_create_expression(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createExpression' on 'Document': 1 argument required, but only 0 present.");
     const ce_fn = getGlobalProp(ctx, "createExpression");
     defer JS_FreeValue(ctx, ce_fn);
     if (JS_IsFunction(ctx, ce_fn)) {

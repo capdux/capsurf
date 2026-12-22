@@ -2218,6 +2218,7 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
 @c fn qjs_sr_get_style_sheets(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const fn_v = JS_GetPropertyStr(ctx, global, "getOrCreateStyleSheetList");
@@ -4806,7 +4807,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
 
     const move_before_fn = JS_GetPropertyStr(ctx, global, "__capsurf_moveBeforeFn");
     if (JS_IsFunction(ctx, move_before_fn)) {
-        * = JS_DefinePropertyValueStr(ctx, df_proto, "moveBefore", JS_DupValue(ctx, move_before_fn), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, df_proto, "moveBefore", JS_DupValue(ctx, move_before_fn), JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, move_before_fn);
 
@@ -4842,7 +4843,6 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     if (gt_obj.tag == JS_TAG_OBJECT) {
         * = JS_DefinePropertyValueStr(ctx, gt_obj, "DocumentFragment", JS_DupValue(ctx, df_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
-    JS_FreeValue(ctx, df_ctor);
 
     // ShadowRoot.prototype
     const sr_proto = JS_NewObject(ctx);
@@ -4880,8 +4880,10 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     }
     JS_FreeValue(ctx, adopt_fn);
 
-    const sr_ctor = JS_NewCFunction2(ctx, qjs_shadow_root_ctor, "ShadowRoot", 3, JS_CFUNC_constructor, 0);
+    const sr_ctor = JS_NewCFunction2(ctx, qjs_shadow_root_ctor, "ShadowRoot", 0, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, sr_ctor, sr_proto);
+    * = JS_SetPrototype(ctx, sr_ctor, df_ctor);
+    JS_FreeValue(ctx, df_ctor);
     JS_SetClassProto(ctx, g_shadow_root_class_id, sr_proto);
     * = JS_DefinePropertyValueStr(ctx, global, "ShadowRoot", JS_DupValue(ctx, sr_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (gt_obj.tag == JS_TAG_OBJECT) {

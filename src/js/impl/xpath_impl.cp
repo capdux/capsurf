@@ -2751,7 +2751,8 @@ fn evaluateCompiledExpr(ctx: *JSContext, data: *XPathExpressionData, context_nod
 
 @c fn qjs_xe_evaluate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const data = checkXPathExpression(ctx, this_val) orelse return jsException();
-    const context_node = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'evaluate' on 'XPathExpression': 1 argument required, but only 0 present.");
+    const context_node = unsafe { argv[0] };
     const type_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const reuse_val = if (argc >= 3) unsafe { argv[2] } else jsNull();
     return evaluateCompiledExpr(ctx, data, context_node, type_val, reuse_val);
@@ -2759,7 +2760,8 @@ fn evaluateCompiledExpr(ctx: *JSContext, data: *XPathExpressionData, context_nod
 
 @c fn qjs_xev_create_expression(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = checkXPathEvaluator(ctx, this_val) orelse return jsException();
-    const expr_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createExpression' on 'XPathEvaluator': 1 argument required, but only 0 present.");
+    const expr_val = unsafe { argv[0] };
     const resolver = if (argc >= 2) unsafe { argv[1] } else jsNull();
     return compileExpression(ctx, expr_val, resolver);
 }
@@ -2771,14 +2773,16 @@ fn checkXPathEvaluator(ctx: *JSContext, this_val: JSValue): (*XPathEvaluatorData
 
 @c fn qjs_xev_create_ns_resolver(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = checkXPathEvaluator(ctx, this_val) orelse return jsException();
-    const node_resolver = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createNSResolver' on 'XPathEvaluator': 1 argument required, but only 0 present.");
+    const node_resolver = unsafe { argv[0] };
     return JS_DupValue(ctx, node_resolver);
 }
 
 @c fn qjs_xev_evaluate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = checkXPathEvaluator(ctx, this_val) orelse return jsException();
-    const expr_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const context_node = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'evaluate' on 'XPathEvaluator': 2 arguments required.");
+    const expr_val = unsafe { argv[0] };
+    const context_node = unsafe { argv[1] };
     const resolver = if (argc >= 3) unsafe { argv[2] } else jsNull();
     const type_val = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
     const reuse_val = if (argc >= 5) unsafe { argv[4] } else jsNull();

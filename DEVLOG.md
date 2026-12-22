@@ -1805,3 +1805,6 @@
 
 ### P2604 (2026-12-23)
 - Added `fsRequireDocumentFragmentBrand`/`fsRequireParentNodeBrand` (`fragment_shadow_impl.cp`) and `getElementById` `argc < 1` (`index_doc_ext_impl.cp`): **`dom/idlharness.any` `665/757` (`+158` vs DB, <100 fails left!)**, **`dom/idlharness.window` `1,795/1,960` (`+276` vs DB)**, zero regression on `html/dom/idlharness.*`.
+
+### P2605 (2026-12-23)
+- Marked `moveBefore` enumerable, fixed `ShadowRoot` proto chain & `length=0`, and added XPath `argc` checks across 5 files: **`DocumentFragment` 100% green**, `dom/idlharness.any` `668/757` (`+161` vs DB, 89 left), `dom/idlharness.window` `1,806/1,960` (`+287` vs DB, crossed `1,800`!).

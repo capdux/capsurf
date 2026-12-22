@@ -2964,3 +2964,8 @@
 - `src/js/impl/fragment_shadow_impl.cp`: add `fsRequireDocumentFragmentBrand` and `fsRequireParentNodeBrand` across `DocumentFragment`/`ParentNode` getters & methods (`childNodes`, `children`, `firstElementChild`, `lastElementChild`, `childElementCount`, `getElementById`, `append`, `prepend`, `replaceChildren`, `querySelector*`).
 - `src/js/impl/index_doc_ext_impl.cp`: add `deRequireDocBrand` / `argc < 1` checks to `qjs_de_doc_get_element_by_id` and `qjs_de_html_doc_get_elem_by_id`.
 - Result: **`dom/idlharness.any.html` `653 -> 665/757` (`+12`, `+158` vs DB, UNDER 100 FAILS LEFT -> `92`! `DocumentFragment` -> `ShadowRoot`)**, **`dom/idlharness.window.html` `1,781 -> 1,795/1,960` (`+14`, `+276` vs DB, 5 away from `1,800`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2605 (2026-12-23)
+- `src/js/impl/fragment_shadow_impl.cp` & `src/js/impl/node_dom_core_impl.cp`: mark `moveBefore` `JS_PROP_C_W_E` on `DocumentFragment`/`Element`/`Document`, set `Object.setPrototypeOf(ShadowRoot, DocumentFragment)`, `ShadowRoot.length=0`, and brand-check `qjs_sr_get_style_sheets`.
+- `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/xpath_impl.cp`: add `argc` `TypeError` checks to `createExpression`, `evaluate`, and `createNSResolver`.
+- Result: **`DocumentFragment` 100% GREEN, `dom/idlharness.window.html` crossed `1,800`!** — **`dom/idlharness.any.html` `665 -> 668/757` (`+3`, `+161` vs DB, 89 left)**, **`dom/idlharness.window.html` `1,795 -> 1,806/1,960` (`+11`, `+287` vs DB, 154 left)**; zero regression on `html/dom/idlharness.{https,any}.html`!

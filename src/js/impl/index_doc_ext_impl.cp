@@ -4649,6 +4649,9 @@ fn deHasCookieControlChars(s: []const u8): bool {
 @c fn qjs_de_doc_evaluate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'evaluate' on 'Document': 2 arguments required.");
+    }
     const global = unsafe { func_data[0] };
     const eval_xp = deGetGlobalOrFallback(ctx, global, "evaluateXPath");
     defer JS_FreeValue(ctx, eval_xp);
@@ -4662,6 +4665,9 @@ fn deHasCookieControlChars(s: []const u8): bool {
 @c fn qjs_de_doc_create_expression(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createExpression' on 'Document': 1 argument required, but only 0 present.");
+    }
     const global = unsafe { func_data[0] };
     const ce = deGetGlobalOrFallback(ctx, global, "createExpression");
     defer JS_FreeValue(ctx, ce);
@@ -4672,6 +4678,9 @@ fn deHasCookieControlChars(s: []const u8): bool {
 
 @c fn qjs_de_doc_create_ns_resolver(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createNSResolver' on 'Document': 1 argument required, but only 0 present.");
+    }
     return JS_DupValue(ctx, deGetArg(argc, argv, 0));
 }
 
