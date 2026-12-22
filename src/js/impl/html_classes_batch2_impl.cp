@@ -517,6 +517,7 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
 const B2_BRAND_NONE: i32 = 0;
 const B2_BRAND_A: i32 = 1;
 const B2_BRAND_AREA: i32 = 2;
+const B2_BRAND_IMG: i32 = 3;
 
 fn b2ClearExc(ctx: *JSContext) {
     const exc = JS_GetException(ctx);
@@ -565,6 +566,7 @@ fn b2RequireTagBrand(ctx: *JSContext, this_val: JSValue, expected_tag: []const u
 fn b2CheckBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == B2_BRAND_A) return b2RequireTagBrand(ctx, this_val, "A");
     if (brand == B2_BRAND_AREA) return b2RequireTagBrand(ctx, this_val, "AREA");
+    if (brand == B2_BRAND_IMG) return b2RequireTagBrand(ctx, this_val, "IMG");
     return true;
 }
 
@@ -712,8 +714,13 @@ const REFLECT_URL_ATTRS: [3][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    if (brand != B2_BRAND_NONE) {
+        if (!b2CheckBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    } else {
+        if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_URL_ATTRS.len) return jsUndefined();
     const raw = callGetAttribute(ctx, this_val, REFLECT_URL_ATTRS[idx]);
     defer JS_FreeValue(ctx, raw);
@@ -730,19 +737,25 @@ const REFLECT_URL_ATTRS: [3][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    const idx = @as(usize, @intCast(magic));
+    if (!b2CheckBrand(ctx, this_val, magic >> 8)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_URL_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, REFLECT_URL_ATTRS[idx], v);
 }
 
-fn defineReflectUrl(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+fn defineReflectUrlBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_url_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_url_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_url_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_url_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectUrl(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectUrlBranded(ctx, proto, js_name, attr_idx, B2_BRAND_NONE);
 }
 
 const REFLECT_UINT_ATTRS: [2][]const u8 = [
@@ -787,8 +800,13 @@ fn b2ParseReflectUint(s: []const u8): u32 {
     * = argc;
     * = argv;
     * = func_data;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    if (brand != B2_BRAND_NONE) {
+        if (!b2CheckBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    } else {
+        if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_UINT_ATTRS.len) return jsUndefined();
     const raw = callGetAttribute(ctx, this_val, REFLECT_UINT_ATTRS[idx]);
     defer JS_FreeValue(ctx, raw);
@@ -810,8 +828,13 @@ fn b2ParseReflectUint(s: []const u8): u32 {
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const idx = @as(usize, @intCast(magic));
+    const brand = magic >> 8;
+    if (brand != B2_BRAND_NONE) {
+        if (!b2CheckBrand(ctx, this_val, brand)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    } else {
+        if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const idx = @as(usize, @intCast(magic & 0xFF));
     if (idx >= REFLECT_UINT_ATTRS.len) return jsUndefined();
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let f: f64 = 0.0;
@@ -832,13 +855,18 @@ fn b2ParseReflectUint(s: []const u8): u32 {
     return jsUndefined();
 }
 
-fn defineReflectUint(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+fn defineReflectUintBranded(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32, brand: i32) {
     let dummy: [1]JSValue = [jsUndefined()];
     const atom = unsafe { JS_NewAtom(ctx, js_name) };
     defer JS_FreeAtom(ctx, atom);
-    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_uint_get, js_name, 0, attr_idx, 0, @ptrCast(&dummy[0])) };
-    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_uint_set, js_name, 1, attr_idx, 0, @ptrCast(&dummy[0])) };
+    const magic = (brand << 8) | (attr_idx & 0xFF);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_uint_get, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_uint_set, js_name, 1, magic, 0, @ptrCast(&dummy[0])) };
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+fn defineReflectUint(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, attr_idx: i32) {
+    defineReflectUintBranded(ctx, proto, js_name, attr_idx, B2_BRAND_NONE);
 }
 
 @c fn qjs_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1760,10 +1788,27 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
     return .{ w: 0, h: 0 };
 }
 
+@c fn qjs_img_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_img_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_cross_origin_set(ctx, this_val, argc, argv);
+}
+@c fn qjs_img_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_get(ctx, this_val, argc, argv);
+}
+@c fn qjs_img_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
 @c fn qjs_img_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "src");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -1771,7 +1816,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
@@ -1796,7 +1841,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_srcset_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     * = htmlReflectSetStr(ctx, this_val, "srcset", v);
     const g = JS_GetGlobalObject(ctx);
@@ -1824,7 +1869,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_current_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const sel_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_selectImageSource") };
@@ -1843,7 +1888,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_natural_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = getImageResolvedDims(ctx, this_val);
     return jsInt(if (d.w > 0) d.w else 0);
 }
@@ -1851,7 +1896,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_natural_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const d = getImageResolvedDims(ctx, this_val);
     return jsInt(if (d.h > 0) d.h else 0);
 }
@@ -1859,7 +1904,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = callGetAttribute(ctx, this_val, "width");
     defer JS_FreeValue(ctx, attr);
     if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
@@ -1873,7 +1918,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let n: i32 = 0;
     const ret = unsafe { JS_ToInt32(ctx, &n, v) };
@@ -1891,7 +1936,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const attr = callGetAttribute(ctx, this_val, "height");
     defer JS_FreeValue(ctx, attr);
     if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
@@ -1905,7 +1950,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let n: i32 = 0;
     const ret = unsafe { JS_ToInt32(ctx, &n, v) };
@@ -1923,7 +1968,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_complete_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!callHasAttribute(ctx, this_val, "srcset")) {
         const src = callGetAttribute(ctx, this_val, "src");
         defer JS_FreeValue(ctx, src);
@@ -1946,7 +1991,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_decoding_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "decoding");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "auto");
@@ -1961,6 +2006,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_decoding_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "decoding", v);
 }
@@ -1968,7 +2014,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "loading");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "eager");
@@ -1982,6 +2028,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 }
 
 @c fn qjs_img_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetStr(ctx, this_val, "loading", v);
 }
@@ -1989,7 +2036,7 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
 @c fn qjs_img_decode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
 
     let resolvers: [2]JSValue = [jsUndefined(), jsUndefined()];
     const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolvers[0]) });
@@ -2961,7 +3008,7 @@ fn stylePropNonAuto(ctx: *JSContext, el: JSValue, prop: [*:0]const u8): bool {
 @c fn qjs_img_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b2RequireTagBrand(ctx, this_val, "IMG")) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (isImgDisplayNone(ctx, this_val)) {
         return makeDOMRectJS(ctx, 0.0, 0.0, 0.0, 0.0);
     }
@@ -3181,22 +3228,21 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     // 4. HTMLImageElement & Image constructor
     const img_proto = initBatch2Class(ctx, rt, global_obj, &g_html_image_element_class_id, "HTMLImageElement", "HTMLImageElement", html_el_ctor, html_el_proto);
     defer JS_FreeValue(ctx, img_proto);
-    defineReflectStr(ctx, img_proto, "alt", 6);
+    defineReflectStrBranded(ctx, img_proto, "alt", 6, B2_BRAND_IMG);
     webidlDefineGetterSetter(ctx, img_proto, "src", qjs_img_src_get, qjs_img_src_set);
-    defineReflectStr(ctx, img_proto, "srcset", 13);
-    // Override srcset setter to trigger image load
+    // srcset getter (branded) + setter triggering image load
     {
         const ss_atom = unsafe { JS_NewAtom(ctx, "srcset") };
         defer JS_FreeAtom(ctx, ss_atom);
         let dummy_ss: [1]JSValue = [jsUndefined()];
-        const ss_g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, "srcset", 0, 13, 0, @ptrCast(&dummy_ss[0])) };
+        const ss_g = unsafe { JS_NewCFunctionData2(ctx, qjs_b2_reflect_str_get, "srcset", 0, (B2_BRAND_IMG << 8) | 13, 0, @ptrCast(&dummy_ss[0])) };
         const ss_s = unsafe { JS_NewCFunction2(ctx, qjs_img_srcset_set, "srcset", 1, JS_CFUNC_generic, 0) };
         * = JS_DefinePropertyGetSet(ctx, img_proto, ss_atom, ss_g, ss_s, JS_PROP_C_W_E);
     }
-    defineReflectStr(ctx, img_proto, "sizes", 14);
-    webidlDefineGetterSetter(ctx, img_proto, "crossOrigin", qjs_cross_origin_get, qjs_cross_origin_set);
-    defineReflectStr(ctx, img_proto, "useMap", 9);
-    defineReflectBool(ctx, img_proto, "isMap", 1);
+    defineReflectStrBranded(ctx, img_proto, "sizes", 14, B2_BRAND_IMG);
+    webidlDefineGetterSetter(ctx, img_proto, "crossOrigin", qjs_img_cross_origin_get, qjs_img_cross_origin_set);
+    defineReflectStrBranded(ctx, img_proto, "useMap", 9, B2_BRAND_IMG);
+    defineReflectBoolBranded(ctx, img_proto, "isMap", 1, B2_BRAND_IMG);
     webidlDefineGetterSetter(ctx, img_proto, "width", qjs_img_width_get, qjs_img_width_set);
     webidlDefineGetterSetter(ctx, img_proto, "height", qjs_img_height_get, qjs_img_height_set);
     webidlDefineGetterSetter(ctx, img_proto, "naturalWidth", qjs_img_natural_width_get, null);
@@ -3205,13 +3251,13 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, img_proto, "currentSrc", qjs_img_current_src_get, null);
     webidlDefineGetterSetter(ctx, img_proto, "decoding", qjs_img_decoding_get, qjs_img_decoding_set);
     webidlDefineGetterSetter(ctx, img_proto, "loading", qjs_img_loading_get, qjs_img_loading_set);
-    webidlDefineGetterSetter(ctx, img_proto, "referrerPolicy", qjs_referrer_policy_get, qjs_referrer_policy_set);
-    defineReflectStr(ctx, img_proto, "align", 19);
-    defineReflectStr(ctx, img_proto, "border", 20);
-    defineReflectUrl(ctx, img_proto, "lowsrc", 0);
-    defineReflectUrl(ctx, img_proto, "longDesc", 1);
-    defineReflectUint(ctx, img_proto, "hspace", 0);
-    defineReflectUint(ctx, img_proto, "vspace", 1);
+    webidlDefineGetterSetter(ctx, img_proto, "referrerPolicy", qjs_img_referrer_policy_get, qjs_img_referrer_policy_set);
+    defineReflectStrBranded(ctx, img_proto, "align", 19, B2_BRAND_IMG);
+    defineReflectStrBranded(ctx, img_proto, "border", 20, B2_BRAND_IMG);
+    defineReflectUrlBranded(ctx, img_proto, "lowsrc", 0, B2_BRAND_IMG);
+    defineReflectUrlBranded(ctx, img_proto, "longDesc", 1, B2_BRAND_IMG);
+    defineReflectUintBranded(ctx, img_proto, "hspace", 0, B2_BRAND_IMG);
+    defineReflectUintBranded(ctx, img_proto, "vspace", 1, B2_BRAND_IMG);
     webidlDefineMethod(ctx, img_proto, "decode", qjs_img_decode, 0);
     webidlDefineMethod(ctx, img_proto, "getBoundingClientRect", qjs_img_get_bounding_client_rect, 0);
 

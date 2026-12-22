@@ -794,6 +794,10 @@ fn installWindowConstructorAndGlobals(ctx: *JSContext, global: JSValue) {
         defer JS_FreeValue(ctx, et_ctor);
         defer JS_FreeValue(ctx, et_proto);
 
+        if (JS_IsFunction(ctx, et_ctor)) {
+            if (JS_SetPrototype(ctx, active_window, et_ctor) < 0) wceClearExc(ctx);
+        }
+
         let aw_proto = unsafe { JS_GetPropertyStr(ctx, active_window, "prototype") };
         if (!wceIsObj(aw_proto) || wceSameObj(aw_proto, obj_proto)) {
             JS_FreeValue(ctx, aw_proto);

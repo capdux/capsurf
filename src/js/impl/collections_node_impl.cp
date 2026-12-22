@@ -2315,6 +2315,11 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     JS_SetClassProto(ctx, g_html_form_controls_class_id, JS_DupValue(ctx, fcc_proto));
     const fcc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_fcc_ctor, "HTMLFormControlsCollection", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, fcc_ctor, fcc_proto);
+    const hc_ctor_ref = JS_GetPropertyStr(ctx, global_obj, "HTMLCollection");
+    if (JS_IsFunction(ctx, hc_ctor_ref)) {
+        * = JS_SetPrototype(ctx, fcc_ctor, hc_ctor_ref);
+    }
+    JS_FreeValue(ctx, hc_ctor_ref);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLFormControlsCollection", fcc_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, fcc_proto);
 
@@ -2410,7 +2415,7 @@ pub fn registerCollectionsNodeClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
 
     const all_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, all_proto, "length", qjs_all_get_length, null);
-    webidlDefineMethod(ctx, all_proto, "item", qjs_all_item, 1);
+    webidlDefineMethod(ctx, all_proto, "item", qjs_all_item, 0);
     webidlDefineMethod(ctx, all_proto, "namedItem", qjs_all_named_item, 1);
     webidlDefineMethod(ctx, all_proto, "tags", qjs_all_tags, 1);
     defineSymbolIterator(ctx, all_proto, qjs_all_iterator);

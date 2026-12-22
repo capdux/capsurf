@@ -1575,6 +1575,16 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
     return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
+@c fn qjs_window_get_history(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    return JS_DupValue(ctx, unsafe { func_data[0] });
+}
+
 @c fn qjs_window_set_location(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -1895,7 +1905,11 @@ pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     if (!jsIsException(hist_obj)) {
         retainNavState(nav);
         * = JS_SetOpaque(hist_obj, unsafe { @ptrCast(nav) });
-        * = JS_DefinePropertyValueStr(ctx, global_obj, "history", JS_DupValue(ctx, hist_obj), JS_PROP_C_W_E);
+        const hist_atom = JS_NewAtom(ctx, "history");
+        let hfdata: [1]JSValue = [hist_obj];
+        const hist_get = unsafe { JS_NewCFunctionData2(ctx, qjs_window_get_history, "get history", 0, 0, 1, @ptrCast(&hfdata[0])) };
+        * = JS_DefinePropertyGetSet(ctx, global_obj, hist_atom, hist_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, hist_atom);
         JS_FreeValue(ctx, hist_obj);
     }
 

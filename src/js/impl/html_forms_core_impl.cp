@@ -3284,14 +3284,55 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
     return obj;
 }
 
+fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!fcIsObj(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        taClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        taClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(tv)) {
+        taClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        taClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 6) return false;
+    const s = unsafe { ptr.?[0..6] };
+    return std.ascii.eqlIgnoreCase(s, "select");
+}
+
 @c fn qjs_select_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (fcGetPropBool(ctx, this_val, "multiple")) return jsNewString(ctx, "select-multiple");
     return jsNewString(ctx, "select-one");
 }
 
 @c fn qjs_select_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = fcGetAttrVal(ctx, this_val, "size");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(0);
@@ -3303,6 +3344,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 }
 
 @c fn qjs_select_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let n: i32 = 0;
     const ret = unsafe { JS_ToInt32(ctx, &n, fcArgAt(argc, argv, 0)) };
     if (ret < 0) return jsException();
@@ -3316,6 +3358,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_options(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getSelectOptionsCollection") };
@@ -3328,12 +3371,14 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     return unsafe { JS_GetPropertyStr(ctx, opts, "length") };
 }
 
 @c fn qjs_select_set_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     fcSetProp(ctx, opts, "length", JS_DupValue(ctx, fcArgAt(argc, argv, 0)));
     JS_FreeValue(ctx, opts);
@@ -3342,10 +3387,12 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_selected_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsInt(computeSelectedIndex(ctx, this_val));
 }
 
 @c fn qjs_select_set_selected_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let idx: i32 = -1;
     * = unsafe { JS_ToInt32(ctx, &idx, fcArgAt(argc, argv, 0)) };
     const sst = getSelectState(ctx, this_val);
@@ -3389,6 +3436,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_selected_options(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let cb_data: [1]JSValue = [this_val];
     const getter_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_select_selected_options_cb, "getSelectedOptions", 0, 0, 1, @ptrCast(&cb_data[0])) };
     const col = fcMakeHtmlCollection(ctx, getter_fn, jsUndefined());
@@ -3398,6 +3446,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const idx = fcGetPropI32(ctx, this_val, "selectedIndex", -1);
     if (idx >= 0) {
         const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
@@ -3414,6 +3463,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 }
 
 @c fn qjs_select_set_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const s = fcJsValToAlloc(ctx, fcArgAt(argc, argv, 0)) ?? return jsUndefined();
     defer hfCFree(s);
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
@@ -3443,45 +3493,57 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "autocomplete");
 }
 @c fn qjs_select_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "autocomplete", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_select_get_multiple(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "multiple");
 }
 @c fn qjs_select_set_multiple(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "multiple", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_select_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetStr(ctx, this_val, "name");
 }
 @c fn qjs_select_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetStr(ctx, this_val, "name", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_select_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "disabled");
 }
 @c fn qjs_select_set_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "disabled", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_select_get_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, "required");
 }
 @c fn qjs_select_set_required(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectSetBool(ctx, this_val, "required", fcArgAt(argc, argv, 0));
 }
 @c fn qjs_select_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return fcFindAssociatedForm(ctx, this_val);
 }
 
 @c fn qjs_select_add(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const sst = getSelectState(ctx, this_val);
     fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
     JS_FreeValue(ctx, sst);
@@ -3491,6 +3553,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 }
 
 @c fn qjs_select_remove(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const sst = getSelectState(ctx, this_val);
     fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
     JS_FreeValue(ctx, sst);
@@ -3513,12 +3576,14 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 }
 
 @c fn qjs_select_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     return fcCallMethod1(ctx, opts, "item", fcArgAt(argc, argv, 0));
 }
 
 @c fn qjs_select_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const opts = unsafe { JS_GetPropertyStr(ctx, this_val, "options") };
     defer JS_FreeValue(ctx, opts);
     return fcCallMethod1(ctx, opts, "namedItem", fcArgAt(argc, argv, 0));
@@ -3526,6 +3591,7 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 
 @c fn qjs_select_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!selRequireSelectBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let base = jsNull();
     if (rs := fcGetRealmState(ctx)) {
         if (JS_IsFunction(ctx, rs.base_select_child_nodes_get)) {
@@ -4002,7 +4068,7 @@ fn taRequireTextAreaBrand(ctx: *JSContext, this_val: JSValue): bool {
     }
     if (nt != 1) return false;
 
-    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
     if (jsIsException(tv)) {
         taClearExc(ctx);
         return false;

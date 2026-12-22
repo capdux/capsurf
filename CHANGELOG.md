@@ -2229,3 +2229,10 @@
 - `src/js/impl/window_tail_globals_impl.cp`: gate `maxlength` truncation in `wtgTdInsertTextIntoFormEl` to `TEXTAREA` and `text/search/url/tel/email/password` (`maxlength-number.html` `1/1 PASS`, closes dir `#71` `/html/semantics/forms/the-input-element/` `103/103`).
 - `src/js/impl/html_forms_core_impl.cp`: add case-insensitive `taRequireTextAreaBrand` to 30 `HTMLTextAreaElement` handlers (`the-textarea-element/` `17/17 PASS`).
 - `src/js/impl/html_classes_batch2_impl.cp`: add case-insensitive magic-encoded `A`/`AREA` brand checks (+144 subtests across `html/dom/idlharness.{https,any}.html`).
+
+## P2442 (2026-12-22)
+- `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`, `src/js/impl/html_forms_core_impl.cp`: add case-insensitive brand checks for `HTMLImageElement`, `HTMLMediaElement`, and `HTMLSelectElement`, and check `localName` in `selRequireSelectBrand` / `taRequireTextAreaBrand` (`the-select-element/` `54/54 PASS`, `the-textarea-element/` `17/17 PASS`).
+- `src/js/impl/collections_node_impl.cp`: set `HTMLFormControlsCollection` prototype to `HTMLCollection` and `HTMLAllCollection.prototype.item.length` to `0`.
+- `src/js/impl/window_core_env_impl.cp`: set `Window` prototype to `EventTarget`.
+- `src/js/impl/history_location_impl.cp`: expose `window.history` as a readonly getter (`setter === undefined`).
+- Result: `html/dom/idlharness.https.html` `4,239 -> 4,292/5,823`, `html/dom/idlharness.any.html` `1,602 -> 1,655/2,831` (`+106`, `+388` cumulative across P2438–P2442).

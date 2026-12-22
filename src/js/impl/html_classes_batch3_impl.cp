@@ -625,6 +625,50 @@ const B3_BOOL_ATTRS: [9][]const u8 = [
     "playsinline",
 ];
 
+fn b3ClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn b3RequireMediaBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) {
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    let nt: i32 = 0;
+    const rc = unsafe { JS_ToInt32(ctx, &nt, nt_v) };
+    JS_FreeValue(ctx, nt_v);
+    if (rc < 0) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    if (nt != 1) return false;
+
+    const tv = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+    if (jsIsException(tv)) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tv);
+    if (jsIsUndefined(tv) || jsIsNull(tv)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len != 5) return false;
+    const s = unsafe { ptr.?[0..5] };
+    return std.ascii.eqlIgnoreCase(s, "VIDEO") || std.ascii.eqlIgnoreCase(s, "AUDIO");
+}
+
 @c fn qjs_b3_reflect_bool_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -636,6 +680,9 @@ const B3_BOOL_ATTRS: [9][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
+    if (magic >= 1 && magic <= 4) {
+        if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     if (magic < 0 || magic >= 9) return jsBool(false);
     const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
     return htmlReflectGetBool(ctx, this_val, attr);
@@ -650,6 +697,9 @@ const B3_BOOL_ATTRS: [9][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
+    if (magic >= 1 && magic <= 4) {
+        if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     if (magic < 0 || magic >= 9) return jsUndefined();
     const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -1925,7 +1975,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_media_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = callGetAttribute(ctx, this_val, "crossorigin");
     defer JS_FreeValue(ctx, v);
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNull();
@@ -1938,7 +1988,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_media_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (jsIsNull(v) || jsIsUndefined(v)) {
         const res = callRemoveAttribute(ctx, this_val, "crossorigin");
@@ -1961,7 +2011,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
     * = argc;
     * = argv;
     * = func_data;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     if (magic == 0) return unsafe { JS_GetPropertyStr(ctx, st, "paused") };
@@ -1979,7 +2029,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_media_volume_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let num: f64 = 0.0;
     if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
@@ -1995,7 +2045,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_media_muted_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
@@ -2012,7 +2062,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let num: f64 = 0.0;
     if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
@@ -2034,7 +2084,7 @@ fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 @c fn qjs_media_current_time_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let num: f64 = 0.0;
     if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
@@ -2193,7 +2243,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "src");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
@@ -2201,7 +2251,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 }
 
 @c fn qjs_media_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const s = toJsStringVal(ctx, v);
     defer JS_FreeValue(ctx, s);
@@ -2248,7 +2298,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_current_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     const cs = unsafe { JS_GetPropertyStr(ctx, st, "currentSrc") };
@@ -2263,7 +2313,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_preload_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw = callGetAttribute(ctx, this_val, "preload");
     defer JS_FreeValue(ctx, raw);
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "metadata");
@@ -2280,7 +2330,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 }
 
 @c fn qjs_media_preload_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const r = callSetAttribute(ctx, this_val, "preload", v);
     JS_FreeValue(ctx, r);
@@ -2353,7 +2403,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_play(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
@@ -2409,7 +2459,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_pause(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
@@ -2438,7 +2488,7 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 @c fn qjs_media_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const st = getMediaStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     unsafe {
@@ -2497,7 +2547,7 @@ fn codecAllowedForContainer(mime_lower: []const u8, base_codec: []const u8): boo
 }
 
 @c fn qjs_media_can_play_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return jsNewString(ctx, "");
     const tv = toJsStringVal(ctx, unsafe { argv[0] });
     defer JS_FreeValue(ctx, tv);
@@ -2878,7 +2928,7 @@ fn isAllDigits(s: []const u8): bool {
 @c fn qjs_media_text_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const existing = unsafe { JS_GetPropertyStr(ctx, this_val, "_textTracks") };
     if (isObjectOrFunction(existing)) return existing;
     JS_FreeValue(ctx, existing);
@@ -2921,7 +2971,7 @@ fn isAllDigits(s: []const u8): bool {
 }
 
 @c fn qjs_media_add_text_track(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addTextTrack' on 'HTMLMediaElement': 1 argument required.");
     const k_js = toJsStringVal(ctx, unsafe { argv[0] });
     defer JS_FreeValue(ctx, k_js);
