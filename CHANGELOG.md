@@ -2330,3 +2330,9 @@
 - `src/js/impl/html_media_track_impl.cp`: add case-insensitive `localName` brand checks for `HTMLHeadingElement`, `HTMLBRElement`, `HTMLDivElement`, `HTMLParagraphElement`, `HTMLHRElement`, `HTMLDListElement`, and `HTMLPreElement`.
 - `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/html_classes_batch3_impl.cp`: brand remaining `HTMLDirectoryElement.compact` and `HTMLMediaElement` bool attributes (0 unbranded `defineReflect*` left in either file).
 - Result: `html/dom/idlharness.https.html` `4,714 -> 4,728/5,823` (`+14`), `html/dom/idlharness.any.html` `2,050 -> 2,064/2,831` (`+14`); **`+1,233` cumulative** across P2438–P2458.
+
+## P2459 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: add `window.captureEvents()` and `window.releaseEvents()` with `wmCheckGlobalThis`.
+- `src/js/impl/html_classes_batch2_impl.cp`: add branded `HTMLAnchorElement.prototype.name`.
+- `src/js/impl/html_classes_batch1_impl.cp`, `src/js/impl/html_media_track_impl.cp`: brand all remaining `defineReflect*` call sites (all 5 HTML reflect files now have 0 unbranded calls).
+- Result: `html/dom/idlharness.https.html` `4,728 -> 4,734/5,823` (`+6`), `html/dom/idlharness.any.html` `2,064 -> 2,068/2,831` (`+4`); **`+1,243` cumulative** across P2438–P2459.

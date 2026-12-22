@@ -1412,3 +1412,6 @@
 
 ### P2458 (2026-12-22)
 - Reached **+1,233 cumulative subtests** across 20 consecutive positive batches on `html/dom/idlharness.{https,any}.html`; `html_classes_batch{2,3}_impl.cp` and `html_reflect_idl.cp` are now 100% brand-checked.
+
+### P2459 (2026-12-22)
+- Completed 100% brand-check coverage across all 5 HTML reflect files (`batch1/2/3`, `media_track`, `reflect_idl`); reached **+1,243 cumulative subtests** across 21 consecutive positive batches.

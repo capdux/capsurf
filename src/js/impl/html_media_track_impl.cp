@@ -2034,6 +2034,8 @@ fn hmtCheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
             hmtRequireLocalBrand(ctx, this_val, "listing") ||
             hmtRequireLocalBrand(ctx, this_val, "xmp");
     }
+    if (brand == 8) return hmtRequireLocalBrand(ctx, this_val, "menu");
+    if (brand == 9) return hmtRequireLocalBrand(ctx, this_val, "font");
     return true;
 }
 
@@ -2925,7 +2927,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
             webidlDefineToStringTag(ctx, menu_proto, "HTMLMenuElement");
             unsafe { * = JS_DefinePropertyValueStr(ctx, menu_proto, "constructor", JS_DupValue(ctx, menu_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
             unsafe { * = JS_DefinePropertyValueStr(ctx, menu_ctor, "prototype", JS_DupValue(ctx, menu_proto), 0); }
-            hmtDefineReflectBool(ctx, menu_proto, "compact", "compact");
+            hmtDefineReflectBoolBranded(ctx, menu_proto, "compact", "compact", 8);
             JS_FreeValue(ctx, menu_proto);
             if (JS_IsFunction(ctx, html_el_ctor)) {
                 * = JS_SetPrototype(ctx, menu_ctor, html_el_ctor);
@@ -3045,7 +3047,7 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
     {
         const p = hmtGetClassProto(ctx, global_obj, "HTMLFontElement");
         if (hmtIsObj(p)) {
-            hmtDefineReflectStr(ctx, p, "color", "color", true);
+            hmtDefineReflectStrBranded(ctx, p, "color", "color", true, 9);
         }
         JS_FreeValue(ctx, p);
     }

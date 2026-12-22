@@ -758,6 +758,7 @@ fn b1CheckReflectBrand(ctx: *JSContext, this_val: JSValue, brand: i32): bool {
     if (brand == 10) return b1RequireLocalBrand(ctx, this_val, "ul");
     if (brand == 11) return b1RequireLocalBrand(ctx, this_val, "li");
     if (brand == 12) return b1RequireLocalBrand(ctx, this_val, "caption");
+    if (brand == 13) return b1RequireLocalBrand(ctx, this_val, "geolocation");
     return true;
 }
 
@@ -2194,7 +2195,7 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStrBranded(ctx, cell_proto, "ch", 9, 4);
     defineReflectStrBranded(ctx, cell_proto, "chOff", 10, 4);
     defineReflectStrBranded(ctx, cell_proto, "height", 16, 4);
-    defineReflectBool(ctx, cell_proto, "noWrap", 0);
+    defineReflectBoolBranded(ctx, cell_proto, "noWrap", 0, 4);
     defineReflectStrBranded(ctx, cell_proto, "vAlign", 11, 4);
     defineReflectStrBranded(ctx, cell_proto, "width", 5, 4);
 
@@ -2273,8 +2274,8 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defer JS_FreeValue(ctx, geo_proto);
     definePermConst(ctx, geo_proto, "position", 0, 0, qjs_perm_const_get);
     definePermConst(ctx, geo_proto, "error", 0, 0, qjs_perm_const_get);
-    defineReflectBool(ctx, geo_proto, "autolocate", 3);
-    defineReflectBool(ctx, geo_proto, "watch", 4);
+    defineReflectBoolBranded(ctx, geo_proto, "autolocate", 3, 13);
+    defineReflectBoolBranded(ctx, geo_proto, "watch", 4, 13);
     definePermEventHandler(ctx, geo_proto, "onlocation", 0);
     // InPagePermissionMixin
     definePermConst(ctx, geo_proto, "isValid", 0, 1, qjs_perm_const_get);

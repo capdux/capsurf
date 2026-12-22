@@ -3362,6 +3362,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStrBranded(ctx, a_proto, "shape", 8, B2_BRAND_A);
     defineReflectStrBranded(ctx, a_proto, "charset", 15, B2_BRAND_A);
     defineReflectStrBranded(ctx, a_proto, "rev", 16, B2_BRAND_A);
+    defineReflectStrBranded(ctx, a_proto, "name", 27, B2_BRAND_A);
     webidlDefineGetterSetter(ctx, a_proto, "text", qjs_a_text_get, qjs_a_text_set);
     webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_a_referrer_policy_get, qjs_a_referrer_policy_set);
 
