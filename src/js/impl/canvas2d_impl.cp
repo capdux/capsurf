@@ -5127,6 +5127,25 @@ fn freeCanvasStateCtx(ctx: *JSContext, s: *CanvasState) {
     freeOwnedSlice(s.clip_mask);
 }
 
+@c fn qjs_ctx2d_is_context_lost(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c_opt = getCtx2DNative(ctx, this_val);
+    if (c_opt == null) return jsException();
+    return jsBool(false);
+}
+
+@c fn qjs_ctx2d_get_context_attributes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c_opt = getCtx2DNative(ctx, this_val);
+    if (c_opt == null) return jsException();
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "alpha", jsBool(true)); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "colorSpace", jsNewString(ctx, "srgb")); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "desynchronized", jsBool(false)); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "willReadFrequently", jsBool(false)); }
+    return obj;
+}
+
 @c fn qjs_ctx2d_reset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
@@ -9343,6 +9362,8 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
     webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
     webidlDefineMethod(ctx, ctx_proto, "reset", qjs_ctx2d_reset, 0);
+    webidlDefineMethod(ctx, ctx_proto, "isContextLost", qjs_ctx2d_is_context_lost, 0);
+    webidlDefineMethod(ctx, ctx_proto, "getContextAttributes", qjs_ctx2d_get_context_attributes, 0);
     webidlDefineMethod(ctx, ctx_proto, "scale", qjs_ctx2d_scale, 2);
     webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
     webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);

@@ -1573,3 +1573,6 @@
 
 ### P2518 (2026-12-22)
 - Cleared `HTMLTemplateElement`: `5,210/5,822` & `2,343/2,831` (**67 consecutive positive batches, `+1,994` cumulative**).
+
+### P2519 (2026-12-22)
+- **Milestone**: Crossed **`+2,000` cumulative `idlharness` subtests** (`+2,001`: `5,215/5,822` & `2,345/2,831`, **68 consecutive positive batches**).

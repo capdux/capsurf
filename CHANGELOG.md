@@ -2608,3 +2608,8 @@
 ### P2518 (2026-12-22)
 - `src/js/impl/html_classes_batch3_impl.cp`: add branded `HTMLTemplateElement.prototype.{shadowRootSlotAssignment, shadowRootCustomElementRegistry}` accessors.
 - Result: `html/dom/idlharness.https.html` `5,206 -> 5,210/5,822` (`+4`), `html/dom/idlharness.any.html` `2,341 -> 2,343/2,831` (`+2`); **67 consecutive positive batches (`+1,994` cumulative).**
+
+### P2519 (2026-12-22)
+- `src/js/impl/html_classes_batch2_impl.cp` & `src/js/impl/index_boot_impl.cp`: throw `TypeError` when `argc < 1` in `HTMLCanvasElement.getContext`.
+- `src/js/impl/canvas2d_impl.cp`: add branded `CanvasRenderingContext2D.prototype.{isContextLost, getContextAttributes}`.
+- Result: `html/dom/idlharness.https.html` `5,210 -> 5,215/5,822` (`+5`), `html/dom/idlharness.any.html` `2,343 -> 2,345/2,831` (`+2`); **68 consecutive positive batches, crossed `+2,000` (`+2,001` cumulative)!**

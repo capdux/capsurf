@@ -2499,7 +2499,8 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 
 @c fn qjs_canvas_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireCanvasBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const t_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.");
+    const t_val = unsafe { argv[0] };
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, t_val, 0);
     if (ptr == null) return jsNull();

@@ -1665,6 +1665,7 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
 }
 
 @c fn qjs_ib_el_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const up_fn = JS_GetPropertyStr(ctx, gt, "upgradeElement");
