@@ -1394,3 +1394,6 @@
 
 ### P2452 (2026-12-22)
 - Added +7 subtests across `html/dom/idlharness.{https,any}.html` (**+1,045 cumulative** across P2438–P2452).
+
+### P2453 (2026-12-22)
+- Reached **+1,056 cumulative subtests** on `html/dom/idlharness.{https,any}.html`; all non-event-handler `HTMLElement` attributes are now green.

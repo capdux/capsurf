@@ -1840,7 +1840,7 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
     const nav_desc = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, nav_desc, "get", nav_get);
-        * = JS_SetPropertyStr(ctx, nav_desc, "configurable", jsBool(false));
+        * = JS_SetPropertyStr(ctx, nav_desc, "configurable", jsBool(true));
         * = JS_SetPropertyStr(ctx, nav_desc, "enumerable", jsBool(true));
     }
     const nav_key = jsNewString(ctx, "navigator");

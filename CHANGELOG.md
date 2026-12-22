@@ -2295,3 +2295,8 @@
 - `src/js/impl/window_tail_globals_impl.cp`: set `Window.open.length` to `0`.
 - `src/js/impl/html_element_impl.cp`: set `togglePopover.length` to `0`, add `heRequireElementBrand` to `qjs_helper_attach_internals`, and ensure `attachInternals` is defined on `HTMLElement.prototype`.
 - Result: `html/dom/idlharness.https.html` `4,623 -> 4,627/5,823` (`+4`), `html/dom/idlharness.any.html` `1,974 -> 1,977/2,831` (`+3`); **`+1,045` cumulative** across P2438–P2452.
+
+## P2453 (2026-12-22)
+- `src/js/impl/window_core_env_impl.cp`: make `global.navigator` `configurable: true`.
+- `src/js/impl/html_element_impl.cp`: add `HTMLElement.prototype.headingOffset` and `headingReset` with brand check and `JS_PROP_ENUMERABLE`.
+- Result: `html/dom/idlharness.https.html` `4,627 -> 4,635/5,823` (`+8`), `html/dom/idlharness.any.html` `1,977 -> 1,980/2,831` (`+3`); **`+1,056` cumulative** across P2438–P2453.

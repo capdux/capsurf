@@ -3572,6 +3572,77 @@ fn heRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []con
     return jsUndefined();
 }
 
+@c fn qjs_he_get_heading_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const alloc = std.heap.c_allocator;
+    const v = heElGetAttr(ctx, this_val, "headingoffset");
+    if (!jsIsNull(v) && !jsIsUndefined(v)) {
+        if (s := heJsValToSlice(ctx, v, alloc)) {
+            const parsed = heParseLeadingInt(s);
+            heFree(alloc, s);
+            if (n := parsed) {
+                JS_FreeValue(ctx, v);
+                if (n <= 0.0) return jsInt(0);
+                if (n >= 9.0) return jsInt(9);
+                return jsInt(@as(i32, @intFromFloat(n)));
+            }
+        }
+    }
+    JS_FreeValue(ctx, v);
+    return jsInt(0);
+}
+
+@c fn qjs_he_set_heading_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let iv: i32 = 0;
+    if (JS_ToInt32(ctx, &iv, v) < 0) return jsException();
+    const uv = @as(u32, @bitCast(iv));
+    const clamped: u32 = if (uv > 9) 9 else uv;
+    let ds: string = "0";
+    if (clamped == 1) {
+        ds = "1";
+    } else if (clamped == 2) {
+        ds = "2";
+    } else if (clamped == 3) {
+        ds = "3";
+    } else if (clamped == 4) {
+        ds = "4";
+    } else if (clamped == 5) {
+        ds = "5";
+    } else if (clamped == 6) {
+        ds = "6";
+    } else if (clamped == 7) {
+        ds = "7";
+    } else if (clamped == 8) {
+        ds = "8";
+    } else if (clamped == 9) {
+        ds = "9";
+    }
+    heElSetAttrStr(ctx, this_val, "headingoffset", ds);
+    return jsUndefined();
+}
+
+@c fn qjs_he_get_heading_reset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(heElHasAttr(ctx, this_val, "headingreset"));
+}
+
+@c fn qjs_he_set_heading_reset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (JS_ToBool(ctx, v) > 0) {
+        heElSetAttrStr(ctx, this_val, "headingreset", "");
+    } else {
+        callElRemoveAttr(ctx, this_val, "headingreset");
+    }
+    return jsUndefined();
+}
+
 fn heParseLeadingInt(s: []const u8): f64? {
     let i: usize = 0;
     while (i < s.len && heIsWs(s[i])) : (i += 1) {}
@@ -5717,6 +5788,8 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineGetterSetterFlags(ctx, proto, "contentEditable", qjs_he_get_content_editable, qjs_he_set_content_editable, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "isContentEditable", qjs_he_get_is_content_editable, null, JS_PROP_CONFIGURABLE);
     heDefineGetterSetterFlags(ctx, proto, "writingSuggestions", qjs_he_get_writing_suggestions, qjs_he_set_writing_suggestions, JS_PROP_CONFIGURABLE);
+    heDefineGetterSetterFlags(ctx, proto, "headingOffset", qjs_he_get_heading_offset, qjs_he_set_heading_offset, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    heDefineGetterSetterFlags(ctx, proto, "headingReset", qjs_he_get_heading_reset, qjs_he_set_heading_reset, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // Ensure HTMLDialogElement inherits from HTMLElement even if registered earlier
     const dlg_ctor = unsafe { JS_GetPropertyStr(ctx, global, "HTMLDialogElement") };
