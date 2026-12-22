@@ -651,7 +651,8 @@ fn hmtCreateTextTrackCueList(ctx: *JSContext, get_cues_fn: JSValue): JSValue {
 
 @c fn qjs_ttcl_get_cue_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hmtRequireTextTrackCueListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getCueById' on 'TextTrackCueList': 1 argument required, but only 0 present.");
+    const arg0 = unsafe { argv[0] };
     const s_val = hmtToJsString(ctx, arg0);
     if (jsIsException(s_val)) return s_val;
     defer JS_FreeValue(ctx, s_val);

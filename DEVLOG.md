@@ -1609,3 +1609,7 @@
 
 ### P2528 (2026-12-22)
 - Closed **`quirks/line-height-calculation.html`** (`23/23 PASS`, **`PASS=11,595 FAIL=148`**) and crossed **`+1,000` cumulative** on `idlharness.any.html` (`2,463/2,831`; `5,364/5,823` on `.https`, **77 consecutive positive batches, `+2,268` cumulative**).
+
+### P2529 (2026-12-22)
+- `ugResolveQuirksPctCbHeight` jumped `quirks/percentage-height-calculation.html` `6/52 -> 41/52` (`+35`) with zero regression on `blocks-ignore-line-height` (`4/4`) and `line-height-calculation` (`23/23`).
+- `idlharness` hit `5,370/5,823` & `2,466/2,831` (**78 consecutive positive batches, `+2,277` cumulative**).

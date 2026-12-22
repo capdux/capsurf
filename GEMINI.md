@@ -820,3 +820,7 @@
 
 
 
+
+### Iteration-21 固化提效经验（2026-12-22 P2513–P2529）
+- **双轨正交合批编译（`idlharness` + 文件清零并行）**：每批将 1 路 `idlharness` 子智能体与 1 路单文件清零子智能体绑定到严格正交的 `.cp` 文件集，两路过完 `--strict-raii` 后统一执行 **1 次** `fast_build.sh`（单次 ~48s），将重编次数减半，本周期连续达成 **7 文件清零**（`PASS=11,595 / FAIL=148`）与 **`+2,277` `idlharness` 子测试**（78 批连续正向）。
+- **`document.write` iframe 模式检查优先查 `doc._reopenDoctype`**：遇到 `almost standards mode` / `quirks mode` 在 `document.write(doctype + html)` 的 iframe 中失效时，优先检查 `deUpdateCompatModeFromWrite`（`index_doc_ext_impl.cp`）与 `doc._reopenDoctype`，避免只看 `doc.doctype` 误判。

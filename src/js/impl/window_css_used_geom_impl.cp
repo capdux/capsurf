@@ -2709,6 +2709,132 @@ fn ugComputePseudoInlineLineHeightPx(uctx: UgCtx, element: JSValue, font_size: f
     return max_lh;
 }
 
+fn ugIsQuirksModeOnly(uctx: UgCtx, element: JSValue): bool {
+    let doc = ugGetPropStr(uctx.ctx, element, "ownerDocument");
+    if (!ugIsValidObj(doc)) {
+        JS_FreeValue(uctx.ctx, doc);
+        doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+    }
+    defer JS_FreeValue(uctx.ctx, doc);
+    if (!ugIsValidObj(doc)) return false;
+    const cm = ugGetStrProp(uctx, doc, "compatMode");
+    return std.mem.eql(u8, cm, "BackCompat");
+}
+
+fn ugIsAutoOrDefaultHeight(h_raw: []const u8): bool {
+    return h_raw.len == 0 ||
+        std.mem.eql(u8, h_raw, "auto") ||
+        std.mem.eql(u8, h_raw, "initial") ||
+        std.mem.eql(u8, h_raw, "unset") ||
+        std.mem.eql(u8, h_raw, "revert") ||
+        std.mem.eql(u8, h_raw, "revert-layer");
+}
+
+fn ugIsPurePercentageStr(s_raw: []const u8): bool {
+    const s = ugTrim(s_raw);
+    if (s.len < 2 || s[s.len - 1] != '%') return false;
+    if (nu := ugParseNumberPrefix(s, 0)) {
+        return nu.end_pos == s.len && std.mem.eql(u8, nu.unit, "%");
+    }
+    return false;
+}
+
+fn ugGetBorderWidthForQuirk(uctx: UgCtx, raw_map: JSValue, side: []const u8, font_size: f64, cb_w: f64): f64 {
+    const style_prop = if (std.mem.eql(u8, side, "top")) "border-top-style" else "border-bottom-style";
+    const width_prop = if (std.mem.eql(u8, side, "top")) "border-top-width" else "border-bottom-width";
+    const st = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, style_prop)));
+    if (st.len == 0 || std.mem.eql(u8, st, "none") || std.mem.eql(u8, st, "hidden")) return 0.0;
+    const w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, width_prop)));
+    if (w_raw.len == 0 || std.mem.eql(u8, w_raw, "0") || std.mem.eql(u8, w_raw, "0px")) return 0.0;
+    if (std.mem.eql(u8, w_raw, "thin")) return 1.0;
+    if (std.mem.eql(u8, w_raw, "medium")) return 3.0;
+    if (std.mem.eql(u8, w_raw, "thick")) return 5.0;
+    if (v := ugEvalCssLengthExpr(uctx, w_raw, cb_w, font_size, null)) {
+        if (!std.math.isNan(v) && v > 0.0) return v;
+    }
+    return 0.0;
+}
+
+fn ugGetBoxPropPxForQuirk(uctx: UgCtx, raw_map: JSValue, prop: []const u8, font_size: f64, cb_w: f64): f64 {
+    const v_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, prop)));
+    if (v_raw.len == 0 || std.mem.eql(u8, v_raw, "auto")) return 0.0;
+    if (v := ugEvalCssLengthExpr(uctx, v_raw, cb_w, font_size, null)) {
+        if (!std.math.isNan(v)) return v;
+    }
+    return 0.0;
+}
+
+fn ugGetElVertBoxLossPx(uctx: UgCtx, raw_map: JSValue, font_size: f64, cb_w: f64): f64 {
+    const mt = ugGetBoxPropPxForQuirk(uctx, raw_map, "margin-top", font_size, cb_w);
+    const mb = ugGetBoxPropPxForQuirk(uctx, raw_map, "margin-bottom", font_size, cb_w);
+    const pt = @max(0.0, ugGetBoxPropPxForQuirk(uctx, raw_map, "padding-top", font_size, cb_w));
+    const pb = @max(0.0, ugGetBoxPropPxForQuirk(uctx, raw_map, "padding-bottom", font_size, cb_w));
+    const bt = ugGetBorderWidthForQuirk(uctx, raw_map, "top", font_size, cb_w);
+    const bb = ugGetBorderWidthForQuirk(uctx, raw_map, "bottom", font_size, cb_w);
+    return mt + mb + pt + pb + bt + bb;
+}
+
+fn ugResolveQuirksPctCbHeight(uctx: UgCtx, start_el: JSValue, depth: i32, vw: f64, vh: f64): f64 {
+    let doc = ugGetPropStr(uctx.ctx, start_el, "ownerDocument");
+    if (!ugIsValidObj(doc)) {
+        JS_FreeValue(uctx.ctx, doc);
+        doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+    }
+    defer JS_FreeValue(uctx.ctx, doc);
+    const doc_el = if (ugIsValidObj(doc)) ugGetPropStr(uctx.ctx, doc, "documentElement") else jsNull();
+    defer JS_FreeValue(uctx.ctx, doc_el);
+
+    let subtract: f64 = 0.0;
+    let cur = ugGetParentElOrNode(uctx.ctx, start_el);
+    let steps: i32 = 0;
+    while (ugIsValidObj(cur) && ugGetIntProp(uctx.ctx, cur, "nodeType", 0) == 1 && steps < 64) {
+        steps += 1;
+        const c_map = ugCollectRawComputedMapReadonly(uctx, cur, "");
+        const c_bs = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "block-size")));
+        const c_h = if (c_bs.len > 0) c_bs else ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "height")));
+        const c_pos = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "position")));
+        let c_disp = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, c_map, "display")));
+        if (c_disp.len == 0) c_disp = ugToLowerAlloc(uctx.alloc, ugTrim(ugGetDefaultDisplay(uctx, cur)));
+        let c_fs: f64 = 16.0;
+        const c_fs_raw = ugTrim(ugMapGetStr(uctx, c_map, "font-size"));
+        if (c_fs_raw.len > 0) {
+            if (fs_v := ugEvalCssLengthExpr(uctx, c_fs_raw, 16.0, 16.0, null)) {
+                if (fs_v > 0.0 && !std.math.isNan(fs_v)) c_fs = fs_v;
+            }
+        }
+
+        if (!ugIsAutoOrDefaultHeight(c_h)) {
+            const cur_used = ugComputeElementUsedHeightPx(uctx, cur, depth + 1, true);
+            JS_FreeValue(uctx.ctx, c_map);
+            JS_FreeValue(uctx.ctx, cur);
+            return @max(0.0, cur_used - subtract);
+        }
+
+        if (std.mem.eql(u8, c_pos, "absolute") || std.mem.eql(u8, c_pos, "fixed")) {
+            JS_FreeValue(uctx.ctx, c_map);
+            JS_FreeValue(uctx.ctx, cur);
+            return 0.0;
+        }
+        if (std.mem.eql(u8, c_disp, "flex") || std.mem.eql(u8, c_disp, "inline-flex") ||
+            std.mem.eql(u8, c_disp, "grid") || std.mem.eql(u8, c_disp, "inline-grid")) {
+            JS_FreeValue(uctx.ctx, c_map);
+            JS_FreeValue(uctx.ctx, cur);
+            return 0.0;
+        }
+
+        const is_doc_el = ugIsValidObj(doc_el) && ugSameJsValue(cur, doc_el);
+        if (is_doc_el || !std.mem.eql(u8, c_disp, "inline")) {
+            subtract += ugGetElVertBoxLossPx(uctx, c_map, c_fs, vw);
+        }
+        JS_FreeValue(uctx.ctx, c_map);
+        const nxt = ugGetParentElOrNode(uctx.ctx, cur);
+        JS_FreeValue(uctx.ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(uctx.ctx, cur);
+    return @max(0.0, vh - subtract);
+}
+
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
     const vh = ugGetViewportMetrics(uctx, element).vh;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
@@ -2845,16 +2971,59 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         !std.mem.eql(u8, h_raw, "max-content") &&
         !std.mem.eql(u8, h_raw, "fit-content")) {
         let cb_h: f64 = 0.0;
+        let fall_through_auto = false;
         if (std.mem.indexOfScalar(u8, h_raw, '%') != null) {
-            const parent_el = ugGetParentElOrNode(uctx.ctx, element);
-            defer JS_FreeValue(uctx.ctx, parent_el);
-            cb_h = if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
-                ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true)
-            else
-                vh;
+            const vp_m = ugGetViewportMetrics(uctx, element);
+            const pos_self = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "position")));
+            if (std.mem.eql(u8, pos_self, "fixed")) {
+                cb_h = vp_m.vh;
+            } else if (std.mem.eql(u8, pos_self, "absolute")) {
+                let anc = ugGetParentElOrNode(uctx.ctx, element);
+                let found_cb = false;
+                let a_steps: i32 = 0;
+                while (ugIsValidObj(anc) && ugGetIntProp(uctx.ctx, anc, "nodeType", 0) == 1 && a_steps < 64) {
+                    a_steps += 1;
+                    const a_map = ugCollectRawComputedMapReadonly(uctx, anc, "");
+                    const a_pos = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, a_map, "position")));
+                    JS_FreeValue(uctx.ctx, a_map);
+                    if (a_pos.len > 0 && !std.mem.eql(u8, a_pos, "static")) {
+                        cb_h = ugComputeElementUsedHeightPx(uctx, anc, depth + 1, true);
+                        found_cb = true;
+                        JS_FreeValue(uctx.ctx, anc);
+                        break;
+                    }
+                    const nxt = ugGetParentElOrNode(uctx.ctx, anc);
+                    JS_FreeValue(uctx.ctx, anc);
+                    anc = nxt;
+                }
+                if (!found_cb) {
+                    JS_FreeValue(uctx.ctx, anc);
+                    cb_h = vp_m.vh;
+                }
+            } else if (ugIsQuirksModeOnly(uctx, element) && ugIsPurePercentageStr(h_raw)) {
+                cb_h = ugResolveQuirksPctCbHeight(uctx, element, depth, vp_m.vw, vp_m.vh);
+            } else {
+                const parent_el = ugGetParentElOrNode(uctx.ctx, element);
+                defer JS_FreeValue(uctx.ctx, parent_el);
+                if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1) {
+                    const p_map = ugCollectRawComputedMapReadonly(uctx, parent_el, "");
+                    const p_bs = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, p_map, "block-size")));
+                    const p_h = if (p_bs.len > 0) p_bs else ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, p_map, "height")));
+                    JS_FreeValue(uctx.ctx, p_map);
+                    if (ugIsAutoOrDefaultHeight(p_h)) {
+                        fall_through_auto = true;
+                    } else {
+                        cb_h = ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true);
+                    }
+                } else {
+                    cb_h = vp_m.vh;
+                }
+            }
         }
-        if (h := ugEvalCssLengthExpr(uctx, h_raw, cb_h, font_size, null)) {
-            return @max(0.0, h);
+        if (!fall_through_auto) {
+            if (h := ugEvalCssLengthExpr(uctx, h_raw, cb_h, font_size, null)) {
+                return @max(0.0, h);
+            }
         }
     }
 

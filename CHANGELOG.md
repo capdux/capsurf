@@ -2667,3 +2667,10 @@
 - `src/js/impl/html_element_impl.cp`: make `ElementInternals` throw `Illegal constructor` and set `.length = 0`.
 - `src/js/impl/window_css_used_geom_impl.cp`: add `ugBorderSideWidthPx`, `ugMapHasHorizBox`, `ugComputePseudoInlineLineHeightPx`, and standards-mode inline horizontal-box check.
 - Result: **`quirks/line-height-calculation.html` `23/23 PASS` (`10,063ms`)**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, **`html/dom/idlharness.https.html` `5,364/5,823` (`+4`)**, **`html/dom/idlharness.any.html` `2,463/2,831` (`+2`, `+1,000` cumulative on `.any`!)**; **`PASS=11,595 FAIL=148 UPSTREAM_BUG=58`, 77 consecutive positive batches (`+2,268` cumulative)!**
+
+### P2529 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: throw `TypeError` when `argc < 1` in `TextTrackCueList.getCueById`.
+- `src/js/impl/web_apis_misc_impl.cp`: throw `TypeError` when `argc < 1` in `TimeRanges.{start,end}`.
+- `src/js/impl/html_element_impl.cp`: make `CustomStateSet` throw `Illegal constructor` (`.length=0`) and fix `ElementInternals.setValidity.length` (`1 -> 0`).
+- `src/js/impl/window_css_used_geom_impl.cp`: implement `ugResolveQuirksPctCbHeight` for quirks-mode percentage height resolution (subtracting vertical margin/border/padding, handling `position: absolute/fixed`, stopping at `flex`/`grid`, excluding `calc(...)`).
+- Result: **`quirks/percentage-height-calculation.html` `6/52 -> 41/52` (`+35`!)**, `quirks/blocks-ignore-line-height.html` `4/4 PASS`, `quirks/line-height-calculation.html` `23/23 PASS`, `html/dom/idlharness.https.html` `5,370/5,823` (`+6`), `html/dom/idlharness.any.html` `2,466/2,831` (`+3`); **78 consecutive positive batches (`+2,277` cumulative).**

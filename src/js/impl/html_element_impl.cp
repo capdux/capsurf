@@ -521,18 +521,10 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
 }
 
 @c fn qjs_custom_state_set_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (jsIsUndefined(new_target)) {
-        return webidlThrowTypeError(ctx, "Failed to construct 'CustomStateSet': Please use the 'new' operator.");
-    }
-    const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const obj = createCustomStateSetInstance(ctx, el);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (!jsIsUndefined(nt_proto)) {
-        * = JS_SetPrototype(ctx, obj, nt_proto);
-    }
-    JS_FreeValue(ctx, nt_proto);
-    return obj;
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_custom_state_set_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2500,7 +2492,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     JS_FreeValue(ctx, sym_ctor);
 
     JS_SetClassProto(ctx, g_custom_state_set_class_id, JS_DupValue(ctx, css_proto));
-    const css_ctor = unsafe { JS_NewCFunction2(ctx, qjs_custom_state_set_ctor, "CustomStateSet", 1, JS_CFUNC_constructor, 0) };
+    const css_ctor = unsafe { JS_NewCFunction2(ctx, qjs_custom_state_set_ctor, "CustomStateSet", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, css_ctor, css_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CustomStateSet", css_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, css_proto);
@@ -2529,7 +2521,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineGetterSetter(ctx, ei_proto, "validationMessage", qjs_element_internals_get_validation_message, null);
     webidlDefineGetterSetter(ctx, ei_proto, "labels", qjs_element_internals_get_labels, null);
     webidlDefineMethod(ctx, ei_proto, "setFormValue", qjs_element_internals_set_form_value, 1);
-    webidlDefineMethod(ctx, ei_proto, "setValidity", qjs_element_internals_set_validity, 1);
+    webidlDefineMethod(ctx, ei_proto, "setValidity", qjs_element_internals_set_validity, 0);
     webidlDefineMethod(ctx, ei_proto, "checkValidity", qjs_element_internals_check_validity, 0);
     webidlDefineMethod(ctx, ei_proto, "reportValidity", qjs_element_internals_report_validity, 0);
     webidlDefineToStringTag(ctx, ei_proto, "ElementInternals");

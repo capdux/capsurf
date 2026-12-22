@@ -190,8 +190,9 @@ pub fn createEmptyTimeRanges(ctx: *JSContext): JSValue {
 }
 
 @c fn qjs_timeranges_range_err(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
+    * = argv;
     if (webidlCheckBrand(ctx, this_val, g_timeranges_class_id) == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "1 argument required, but only 0 present.");
     return webidlThrowDOMException(ctx, "Index out of range", "IndexSizeError");
 }
 
