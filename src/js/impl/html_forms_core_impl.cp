@@ -5071,8 +5071,8 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, sel_proto, "setCustomValidity", qjs_fc_set_custom_validity, 1);
     webidlDefineMethod(ctx, sel_proto, "checkValidity", qjs_fc_check_validity, 0);
     webidlDefineMethod(ctx, sel_proto, "reportValidity", qjs_fc_report_validity, 0);
-    webidlDefineMethod(ctx, sel_proto, "add", qjs_select_add, 2);
-    webidlDefineMethod(ctx, sel_proto, "remove", qjs_select_remove, 1);
+    webidlDefineMethod(ctx, sel_proto, "add", qjs_select_add, 1);
+    webidlDefineMethod(ctx, sel_proto, "remove", qjs_select_remove, 0);
     webidlDefineMethod(ctx, sel_proto, "item", qjs_select_item, 1);
     webidlDefineMethod(ctx, sel_proto, "namedItem", qjs_select_named_item, 1);
 

@@ -2865,8 +2865,10 @@ fn gcsBuildLiveComputedMap(
     const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");
     const is_capturing = JS_ToBool(ctx, cap_val) != 0;
     JS_FreeValue(ctx, cap_val);
+    const dbg_io = std.c.getenv("WPT_DEBUG_IO") != null;
 
     if (!is_capturing) {
+        if (dbg_io) std.debug.print("[WPT_IO] gcs build: before flushPendingStyleChecks\n", .{});
         const flush_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_flushPendingStyleChecks");
         if (JS_IsFunction(ctx, flush_fn)) {
             let dummy: [1]JSValue = [jsUndefined()];
@@ -2875,6 +2877,7 @@ fn gcsBuildLiveComputedMap(
         }
         JS_FreeValue(ctx, flush_fn);
     }
+    if (dbg_io) std.debug.print("[WPT_IO] gcs build: before syncAtProperties\n", .{});
     const sync_at_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncAtProperties");
     if (JS_IsFunction(ctx, sync_at_fn)) {
         let sa: [1]JSValue = [live_doc];
@@ -2883,11 +2886,13 @@ fn gcsBuildLiveComputedMap(
     }
     JS_FreeValue(ctx, sync_at_fn);
 
+    if (dbg_io) std.debug.print("[WPT_IO] gcs build: before collectRawComputedMap\n", .{});
     const jp = jsNewString(ctx, normalized_pseudo);
     defer JS_FreeValue(ctx, jp);
     let rc_args: [2]JSValue = [element, jp];
     const raw_map = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_collectRawComputedMap", "collectRawComputedMap", 2, unsafe { @ptrCast(&rc_args[0]) });
     defer JS_FreeValue(ctx, raw_map);
+    if (dbg_io) std.debug.print("[WPT_IO] gcs build: after collectRawComputedMap\n", .{});
 
     const map = gcsNewMap(ctx, global_obj, raw_map);
     const raw_cmw = JS_GetPropertyStr(ctx, raw_map, "_calcMixWidth");
@@ -2901,9 +2906,11 @@ fn gcsBuildLiveComputedMap(
     }
     JS_FreeValue(ctx, raw_arw);
 
+    if (dbg_io) std.debug.print("[WPT_IO] gcs build: before applyUsedValues\n", .{});
     let ap_args: [3]JSValue = [element, map, jp];
     const ap_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_args[0]) });
     JS_FreeValue(ctx, ap_r);
+    if (dbg_io) std.debug.print("[WPT_IO] gcs build: after applyUsedValues\n", .{});
 
     const url_mod_props: [2][]const u8 = ["background-image", "mask-image"];
     for (ump of url_mod_props) {
@@ -3389,9 +3396,13 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
 
     let computed_map = JS_GetPropertyStr(ctx, state_obj, "cmap");
     const vp_reentrant = g_in_gcs_vp_dims;
-    if (vp_reentrant && !gcsIsNullOrUndef(computed_map)) {
-        return computed_map;
+    if (vp_reentrant) {
+        if (!gcsIsNullOrUndef(computed_map)) return computed_map;
+        JS_FreeValue(ctx, computed_map);
+        return jsNull();
     }
+    const dbg_io = std.c.getenv("WPT_DEBUG_IO") != null;
+    if (dbg_io) std.debug.print("[WPT_IO] gcs ensure: before vp_dims\n", .{});
     const cur_style_attr = gcsGetAttrStr(ctx, alloc, element, "style");
     const cur_active_el = if (gcsIsObj(live_doc)) JS_GetPropertyStr(ctx, live_doc, "activeElement") else jsNull();
     defer JS_FreeValue(ctx, cur_active_el);
@@ -3404,6 +3415,7 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     const has_active_anim = gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true);
     const cur_anim_tick: f64 = if (has_active_anim) gcsGetPerfNow(ctx, global_obj) else -1.0;
     const vp = gcsGetViewportDims(ctx, global_obj, live_doc);
+    if (dbg_io) std.debug.print("[WPT_IO] gcs ensure: after vp_dims vw={d:.0} vh={d:.0}\n", .{ vp.vw, vp.vh });
     const cur_vw = vp.vw;
     const cur_vh = vp.vh;
 
