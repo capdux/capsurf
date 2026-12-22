@@ -1703,3 +1703,7 @@
 
 ### P2555 (2026-12-22)
 - **Historic Milestone**: `html/dom/idlharness.https.html` hit **`5,822 / 5,823` (`99.983%` — 1 single subtest left!)**, combined **`8,596 / 8,654` (`99.33%`)**, **`104` consecutive positive batches, `+3,037` cumulative**!
+
+### P2556-P2557 (2026-12-22)
+- **Historic Closure**: **`html/dom/idlharness.https.html` PASSED `5,823 / 5,823 (100.00%)`** in `3,893ms` (`4,096 -> 5,823`, **`+1,727` subtests across 105 consecutive positive batches**; combined `8,598/8,654 = 99.35%`, **`+3,039` cumulative**; **`PASS=11,599 FAIL=144`**)!
+- Next: close `html/dom/idlharness.any.html` (only `56` subtests left) and verify why `isPdfDoc` in `iframe_sandbox_iframe_pdf_viewer.html` still showed `diff_pixels=0`.

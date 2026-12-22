@@ -205,6 +205,7 @@ import {
     PROP_ALIGN_ITEMS,
 } from "../css/cascade.cp";
 import { Direction } from "../css/bidi.cp";
+import { webidlThrowTypeError } from "./webidl_runtime.cp";
 import {
     MediaQueryList,
     MediaEnv,
@@ -5712,7 +5713,7 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNewString(ctx, "");
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const html = el.dom_ctx.doc.getOuterHtml(el.node_id) catch return jsNewString(ctx, "");
     defer unsafe { el.dom_ctx.doc.allocator.free(html); }

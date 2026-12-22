@@ -2819,3 +2819,9 @@
 - `src/js/impl/fragment_shadow_impl.cp`: add `ShadowRoot.prototype.setHTML`, fix `getHTML.length` (`1->0`), and brand-check `activeElement`.
 - `src/js/impl/element_ext_impl.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/element_core_impl.cp`: add `nodeType == 1` brand checks to `setHTMLUnsafe`, `getHTML`, `outerHTML`, and `insertAdjacentHTML`.
 - Result: **`html/dom/idlharness.https.html` `5,822/5,823` (`+29`, `99.983%` — 1 SUBTEST LEFT!)**, **`html/dom/idlharness.any.html` `2,774/2,831` (`+6`, 57 left!)**; **104 consecutive positive batches (`8,596/8,654 = 99.33%`, `+3,037` cumulative)!**
+
+### P2556-P2557 (2026-12-22)
+- `src/js/dom_binding.cp`: throw `TypeError("Illegal invocation")` in `js_element_get_outer_html` when opaque is null.
+- `src/js/impl/index_boot_impl.cp`: add `nodeType == 1` brand check to `qjs_ib_el_outer_html_set`.
+- `src/js/impl/html_image_iframe_impl.cp`: add `isPdfDoc` placeholder/blank handling, `window`/`self` guard in `wrapCrossOriginWin`, and `onplay` `addEventListener` dedup in `runAutoplayMedia`.
+- Result: **`html/dom/idlharness.https.html` `5,823/5,823 (100.00% PASS, 3,893ms)`**, **`html/dom/idlharness.any.html` `2,775/2,831 (98.02%, 56 left)`**; **`PASS=11,599 (98.29%) FAIL=144 UPSTREAM_BUG=58`, 105 consecutive positive batches (`8,598/8,654 = 99.35%`, `+3,039` cumulative)!**

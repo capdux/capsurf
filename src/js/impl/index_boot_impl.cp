@@ -1508,6 +1508,17 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
 }
 
 @c fn qjs_ib_el_outer_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!ibIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = ibGetArg(argc, argv, 0);
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);

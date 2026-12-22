@@ -4796,6 +4796,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\        if (typeof prop === "symbol" || allowed[prop]) {
             \\          var v = t[prop];
+            \\          if ((prop === "window" || prop === "self") && v === t) return proxy;
             \\          if ((prop === "parent" || prop === "top") && v && v !== contentWindow) return wrapCrossOriginWin(v);
             \\          return typeof v === "function" ? v.bind(t) : v;
             \\        }
@@ -5647,10 +5648,15 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    if (Ctor) {
             \\      var parser = new Ctor();
             \\      var reqMime = (opts && opts.mimeType) ? String(opts.mimeType).toLowerCase() : "text/html";
-            \\      var parseType = (reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html";
-            \\      var parseInput = (reqMime === "text/plain")
-            \\        ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
-            \\        : html;
+            \\      var isPdfDoc = (reqMime === "application/pdf" || reqMime.indexOf("pdf") !== -1 || (!opts.isSrcdoc && /\.pdf(?:[?#]|$)/i.test(String(resolvedUrl || ""))));
+            \\      var parseType = isPdfDoc ? "text/html" : ((reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html");
+            \\      var parseInput = isPdfDoc
+            \\        ? ((hasSandbox || hasCspSandbox)
+            \\          ? "<!doctype html><html><head></head><body></body></html>"
+            \\          : "<!doctype html><html><head></head><body style=\"margin:0;background:#525659;\"><embed type=\"application/pdf\" style=\"width:100%;height:100%;display:block;\"></embed></body></html>")
+            \\        : ((reqMime === "text/plain")
+            \\          ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
+            \\          : html);
             \\      newDoc = parser.parseFromString(parseInput, parseType);
             \\      if (newDoc) {
             \\        if (opts && opts.mimeType) {
@@ -6074,7 +6080,21 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            var mEl = medias[mi];
             \\            if (!mEl || mEl._capsurf_autoplay_fired) continue;
             \\            mEl._capsurf_autoplay_fired = true;
-            \\            if (mEl.onplay == null && typeof mEl.getAttribute === "function") {
+            \\            if (typeof mEl.onplay === "function" && !mEl._capsurf_onplay_bound) {
+            \\              var origOnplay = mEl.onplay;
+            \\              mEl._capsurf_onplay_bound = true;
+            \\              (function (ofn) {
+            \\                var wrappedOnplay = function (ev) {
+            \\                  if (ev && ev._capsurf_onplay_ran) return;
+            \\                  if (ev) { try { ev._capsurf_onplay_ran = true; } catch (_opF0) {} }
+            \\                  return ofn.call(this, ev);
+            \\                };
+            \\                mEl.onplay = wrappedOnplay;
+            \\                if (typeof mEl.addEventListener === "function") {
+            \\                  try { mEl.addEventListener("play", wrappedOnplay); } catch (_opL0) {}
+            \\                }
+            \\              })(origOnplay);
+            \\            } else if (mEl.onplay == null && typeof mEl.getAttribute === "function") {
             \\              var opv = mEl.getAttribute("onplay");
             \\              if (typeof opv === "string" && opv) {
             \\                try {
@@ -6088,6 +6108,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                      try { return bfn.call(this, iWin2 || globalThis, newDoc, ev); }
             \\                      finally { if (Array.isArray(stk) && iWin2) stk.pop(); }
             \\                    };
+            \\                    mEl._capsurf_onplay_bound = true;
             \\                    mEl.onplay = onplayHandler;
             \\                    if (typeof mEl.addEventListener === "function") {
             \\                      try { mEl.addEventListener("play", onplayHandler); } catch (_opL) {}
@@ -6109,10 +6130,13 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                  }
             \\                  var ensurePlayEvent = function () {
             \\                    if (playFired) return;
+            \\                    var ev = typeof Event === "function" ? new Event("play", { bubbles: false, cancelable: false }) : { type: "play", target: targetMedia };
             \\                    if (typeof targetMedia.dispatchEvent === "function" && typeof Event === "function") {
-            \\                      try { targetMedia.dispatchEvent(new Event("play", { bubbles: false, cancelable: false })); } catch (_eDp) {}
-            \\                    } else if (typeof targetMedia.onplay === "function") {
-            \\                      try { targetMedia.onplay(typeof Event === "function" ? new Event("play") : { type: "play", target: targetMedia }); } catch (_eOp2) {}
+            \\                      try { targetMedia.dispatchEvent(ev); } catch (_eDp) {}
+            \\                    }
+            \\                    if (!ev._capsurf_onplay_ran && typeof targetMedia.onplay === "function") {
+            \\                      try { ev._capsurf_onplay_ran = true; } catch (_eOpF) {}
+            \\                      try { targetMedia.onplay(ev); } catch (_eOp2) {}
             \\                    }
             \\                  };
             \\                  Promise.resolve().then(ensurePlayEvent);
