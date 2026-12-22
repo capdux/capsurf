@@ -4457,32 +4457,34 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     info.win_y = win_y;
 
     // Clamp document scroll offsets for layout/sticky calculation to actual scrollable document bounds
-    let max_doc_w: f32 = lt.viewport_width;
-    let max_doc_h: f32 = lt.viewport_height;
-    let scan_i: usize = 1;
-    while (scan_i < doc.nodes.items.len && scan_i < lt.boxes.items.len) : (scan_i += 1) {
-        const sn = &doc.nodes.items[scan_i];
-        if (sn.node_type == NodeType.Element) {
-            const sb = &lt.boxes.items[scan_i];
-            if (sn.hasTag("html") || sn.hasTag("body")) {
-                const bw = @max(sb.rect.width, @max(sb.content_width, sb.scroll_content_width));
-                const bh = @max(sb.rect.height, @max(sb.content_height, sb.scroll_content_height));
-                if (bw > max_doc_w) max_doc_w = bw;
-                if (bh > max_doc_h) max_doc_h = bh;
-            } else if (sb.rect.visible && sb.position != CssPosition.Fixed) {
-                const er = sb.rect.x + sb.rect.width;
-                const eb = sb.rect.y + sb.rect.height;
-                if (er > max_doc_w) max_doc_w = er;
-                if (eb > max_doc_h) max_doc_h = eb;
+    if (win_x < 0.0) win_x = 0.0;
+    if (win_y < 0.0) win_y = 0.0;
+    if (win_x > 0.0 || win_y > 0.0) {
+        let max_doc_w: f32 = lt.viewport_width;
+        let max_doc_h: f32 = lt.viewport_height;
+        let scan_i: usize = 1;
+        while (scan_i < doc.nodes.items.len && scan_i < lt.boxes.items.len) : (scan_i += 1) {
+            const sn = &doc.nodes.items[scan_i];
+            if (sn.node_type == NodeType.Element) {
+                const sb = &lt.boxes.items[scan_i];
+                if (sn.hasTag("html") || sn.hasTag("body")) {
+                    const bw = @max(sb.rect.width, @max(sb.content_width, sb.scroll_content_width));
+                    const bh = @max(sb.rect.height, @max(sb.content_height, sb.scroll_content_height));
+                    if (bw > max_doc_w) max_doc_w = bw;
+                    if (bh > max_doc_h) max_doc_h = bh;
+                } else if (sb.rect.visible && sb.position != CssPosition.Fixed) {
+                    const er = sb.rect.x + sb.rect.width;
+                    const eb = sb.rect.y + sb.rect.height;
+                    if (er > max_doc_w) max_doc_w = er;
+                    if (eb > max_doc_h) max_doc_h = eb;
+                }
             }
         }
+        const max_scroll_x = @max(0.0, max_doc_w - lt.viewport_width);
+        const max_scroll_y = @max(0.0, max_doc_h - lt.viewport_height);
+        if (win_x > max_scroll_x) win_x = max_scroll_x;
+        if (win_y > max_scroll_y) win_y = max_scroll_y;
     }
-    const max_scroll_x = @max(0.0, max_doc_w - lt.viewport_width);
-    const max_scroll_y = @max(0.0, max_doc_h - lt.viewport_height);
-    if (win_x < 0.0) win_x = 0.0;
-    if (win_x > max_scroll_x) win_x = max_scroll_x;
-    if (win_y < 0.0) win_y = 0.0;
-    if (win_y > max_scroll_y) win_y = max_scroll_y;
 
     const cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
     defer JS_FreeValue(ctx, cache);
@@ -4812,14 +4814,18 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
         * = JS_SetPropertyStr(ctx, obj, "bottom", jsFloat(0.0));
         return obj;
     }
-    ensureLayoutUpToDate(el.dom_ctx);
+    const global_obj = JS_GetGlobalObject(ctx);
+    const fast_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_reconcile_snap_fast");
+    const skip_layout_check = !el.dom_ctx.layout_dirty && jsToBool(ctx, fast_val);
+    JS_FreeValue(ctx, fast_val);
+    if (!skip_layout_check) {
+        ensureLayoutUpToDate(el.dom_ctx);
+    }
     let rect = Rect.zero();
     if (lt := el.dom_ctx.layout) {
-        const global_obj = JS_GetGlobalObject(ctx);
         const ignore_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_ignore_sticky");
         const ignore_sticky = jsToBool(ctx, ignore_val);
         JS_FreeValue(ctx, ignore_val);
-        JS_FreeValue(ctx, global_obj);
 
         const info = computeViewportRect(ctx, el.dom_ctx, lt, el.node_id, ignore_sticky);
         // runtime.js subtracts (win_x + anc_scroll_x, win_y + anc_scroll_y) from the returned rect,
@@ -4832,6 +4838,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
             visible: info.rect.visible,
         };
     }
+    JS_FreeValue(ctx, global_obj);
     const obj = JS_NewObject(ctx);
     * = JS_SetPropertyStr(ctx, obj, "x", jsFloat(@floatCast(rect.x)));
     * = JS_SetPropertyStr(ctx, obj, "y", jsFloat(@floatCast(rect.y)));
@@ -6152,7 +6159,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 
 @c fn js_document_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsNull();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'querySelector' on 'Document': 1 argument required, but only 0 present.");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6167,7 +6174,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 
 @c fn js_document_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return JS_NewArray(ctx);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'querySelectorAll' on 'Document': 1 argument required, but only 0 present.");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return JS_NewArray(ctx);
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6277,7 +6284,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
 
 @c fn js_document_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsNull();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getElementById' on 'Document': 1 argument required, but only 0 present.");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -6316,7 +6323,7 @@ fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValu
 
 @c fn js_document_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!requireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsNull();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createElement' on 'Document': 1 argument required, but only 0 present.");
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };

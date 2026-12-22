@@ -2953,3 +2953,9 @@
 - `src/js/impl/fragment_shadow_impl.cp`: set `Object.setPrototypeOf(DocumentFragment, Node)`.
 - `src/js/impl/window_tail_globals_impl.cp`: add brand-checked `[LegacyLenientSetter]` for `Document.prototype.fullscreenElement`.
 - Result: **`DOMImplementation` 100% GREEN, TOTAL `idlharness` crossed `11,000 / 11,371` (`96.76%`!)** — **`dom/idlharness.any.html` `636 -> 643/757` (`+7`, `+136` vs DB)**, **`dom/idlharness.window.html` `1,752 -> 1,761/1,960` (`+9`, `+242` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2602-P2603 (2026-12-23)
+- `src/js/impl/element_ext_impl.cp` & `src/js/dom_binding.cp`: eliminate redundant `getComputedStyle(el)` & ancestor walks on non-mandatory elements, skip `ensureLayoutUpToDate` during synchronous `extWalkReconcileSnapDescendants`, and skip `max_doc_w`/`max_doc_h` full tree scan in `computeViewportRect` when `win_x == 0 && win_y == 0`.
+- `src/js/impl/fragment_shadow_impl.cp`: add `fsRequireChildNodeBrand` to `before`, `after`, `replaceWith`, and `remove`.
+- `src/js/impl/index_boot_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/dom_binding.cp`: add `argc` `TypeError` checks to `createElement*`, `createAttribute*`, `adoptNode`, `querySelector*`, and `getElementById`.
+- Result: **NEW FILE CLOSED: `dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html` `0/1 -> 1/1 PASS (932ms)` (`PASS=11,604 (98.33%) FAIL=137 UPSTREAM_BUG=60`, `scrolling/` down to 1 FAIL!)**; **`DocumentType` 100% GREEN** — **`dom/idlharness.any.html` `643 -> 653/757` (`+10`, `+146` vs DB)**, **`dom/idlharness.window.html` `1,761 -> 1,781/1,960` (`+20`, `+262` vs DB)**, zero regression on `html/dom/idlharness.{https,any}.html` & `scrollend-event-fired-after-snap.html` (`2/2`)!

@@ -1825,8 +1825,24 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     const res = extCallGlobal1(ctx, "__capsurf_notifyCssStyleChange", el);
     if (jsIsException(res)) extClearExc(ctx);
     JS_FreeValue(ctx, res);
-    if (!had_box && extHasLayoutBox(ctx, global, el)) {
-        extReconcileMandatoryScrollSnap(ctx, global, el);
+    if (!had_box && extHasActiveView(ctx, el)) {
+        const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
+        if (JS_IsFunction(ctx, gcs)) {
+            let gargs: [1]JSValue = [el];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                let dbuf: [32]u8 = [0; 32];
+                const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+                const el_has_box = !std.ascii.eqlIgnoreCase(disp, "none") && !std.ascii.eqlIgnoreCase(disp, "contents");
+                if (el_has_box && extStyleHasMandatorySnap(ctx, cs) && extAncestorsHaveLayoutBox(ctx, global, gcs, el)) {
+                    extReconcileMandatoryScrollSnapWithStyle(ctx, global, gcs, el, cs);
+                }
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+        JS_FreeValue(ctx, gcs);
     }
     return jsUndefined();
 }
@@ -4560,6 +4576,73 @@ fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
     return has_dv;
 }
 
+fn extAncestorsHaveLayoutBox(ctx: *JSContext, global: JSValue, gcs: JSValue, el: JSValue): bool {
+    let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (cur.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, cur);
+        cur = JS_GetPropertyStr(ctx, el, "parentNode");
+    }
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 128) : (depth += 1) {
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, cur, "host");
+            JS_FreeValue(ctx, cur);
+            cur = host;
+            continue;
+        }
+        if (nt == 1) {
+            let gargs: [1]JSValue = [cur];
+            const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && cs.tag == JS_TAG_OBJECT) {
+                let dbuf: [32]u8 = [0; 32];
+                const disp = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "display", dbuf[0..]));
+                if (std.ascii.eqlIgnoreCase(disp, "none")) {
+                    JS_FreeValue(ctx, cs);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+            } else if (jsIsException(cs)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, cs);
+        }
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return true;
+}
+
+fn extStyleHasMandatorySnap(ctx: *JSContext, cs: JSValue): bool {
+    if (cs.tag != JS_TAG_OBJECT) return false;
+    let sst_buf: [64]u8 = [0; 64];
+    let sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scrollSnapType", sst_buf[0..]));
+    if (sst.len == 0) sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scroll-snap-type", sst_buf[0..]));
+    if (sst.len == 0) return false;
+
+    let axis_tok: []const u8 = sst;
+    let rest_tok: []const u8 = "";
+    if (sp := std.mem.indexOfScalar(u8, sst, ' ')) {
+        axis_tok = extAsciiTrim(sst[0..sp]);
+        rest_tok = extAsciiTrim(sst[sp + 1 ..]);
+    }
+    if (rest_tok.len == 0 || !std.ascii.eqlIgnoreCase(rest_tok, "mandatory")) return false;
+    return std.ascii.eqlIgnoreCase(axis_tok, "y") ||
+        std.ascii.eqlIgnoreCase(axis_tok, "block") ||
+        std.ascii.eqlIgnoreCase(axis_tok, "x") ||
+        std.ascii.eqlIgnoreCase(axis_tok, "inline") ||
+        std.ascii.eqlIgnoreCase(axis_tok, "both");
+}
+
 fn extHasLayoutBox(ctx: *JSContext, global: JSValue, el: JSValue): bool {
     if (!extHasActiveView(ctx, el)) return false;
     const gcs = JS_GetPropertyStr(ctx, global, "getComputedStyle");
@@ -5492,6 +5575,12 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
     }
     defer JS_FreeValue(ctx, cs);
     if (cs.tag != JS_TAG_OBJECT) return;
+    extReconcileMandatoryScrollSnapWithStyle(ctx, global, gcs, el, cs);
+}
+
+fn extReconcileMandatoryScrollSnapWithStyle(ctx: *JSContext, global: JSValue, gcs: JSValue, el: JSValue, cs: JSValue) {
+    if (el.tag != JS_TAG_OBJECT || cs.tag != JS_TAG_OBJECT) return;
+    if (extIsDocElementForOwner(ctx, global, el)) return;
 
     let sst_buf: [64]u8 = [0; 64];
     let sst = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "scrollSnapType", sst_buf[0..]));
@@ -5622,6 +5711,10 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
                             let cand_count_x: u32 = 0;
                             let cands_x_overflow = false;
 
+                            const prev_fast_v = JS_GetPropertyStr(ctx, global, "__capsurf_reconcile_snap_fast");
+                            const prev_fast = extIsTruthy(ctx, prev_fast_v);
+                            JS_FreeValue(ctx, prev_fast_v);
+                            * = JS_SetPropertyStr(ctx, global, "__capsurf_reconcile_snap_fast", jsBool(true));
                             extWalkReconcileSnapDescendants(
                                 ctx, s, global, gcs, el,
                                 pad_left_edge, pad_top_edge, pad_right_edge, pad_bottom_edge,
@@ -5636,6 +5729,7 @@ fn extReconcileMandatoryScrollSnap(ctx: *JSContext, global: JSValue, el: JSValue
                                 unsafe { @ptrCast(&cands_y[0]) }, &cand_count_y, &cands_y_overflow,
                                 unsafe { @ptrCast(&cands_x[0]) }, &cand_count_x, &cands_x_overflow,
                             );
+                            * = JS_SetPropertyStr(ctx, global, "__capsurf_reconcile_snap_fast", jsBool(prev_fast));
 
                             if (do_y) {
                                 const max_y = @max(0.0, @round(max_h) - ch);

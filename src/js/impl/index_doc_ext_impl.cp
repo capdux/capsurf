@@ -1031,6 +1031,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 @c fn qjs_de_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createElementNS' on 'Document': 2 arguments required.");
     const orig_ns = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
     const up_set = unsafe { func_data[2] };
@@ -1235,6 +1236,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
 @c fn qjs_de_parsed_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createElementNS' on 'Document': 2 arguments required.");
     const orig_pd_ns = unsafe { func_data[0] };
     const global = unsafe { func_data[1] };
 
@@ -1374,6 +1376,7 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
 @c fn qjs_de_doc_adopt_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'adoptNode' on 'Document': 1 argument required, but only 0 present.");
     const global = unsafe { func_data[0] };
     const node = deGetArg(argc, argv, 0);
     if (!deIsObj(node)) return JS_DupValue(ctx, node);
@@ -2942,6 +2945,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 @c fn qjs_de_doc_create_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createAttribute' on 'Document': 1 argument required, but only 0 present.");
     const global = unsafe { func_data[0] };
     const arena = std.heap.page_allocator;
     const name = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
@@ -2993,6 +2997,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 @c fn qjs_de_doc_create_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createAttributeNS' on 'Document': 2 arguments required.");
     const global = unsafe { func_data[0] };
     const ns_arg = deGetArg(argc, argv, 0);
     const qn_arg = deGetArg(argc, argv, 1);

@@ -1798,3 +1798,7 @@
 
 ### P2601 (2026-12-23)
 - Finished `DOMImplementation`, `DocumentType` WebIDL, `DocumentFragment` proto chain, and `fullscreenElement` `[LegacyLenientSetter]` across 6 files: **`idlharness` combined crossed `11,003 / 11,371`** (`dom/idlharness.any` `643/757`, `dom/idlharness.window` `1,761/1,960`, `html/dom/idlharness.https` `5,823/5,823`, `html/dom/idlharness.any` `2,776/2,831`).
+
+### P2602-P2603 (2026-12-23)
+- **NEW FILE CLOSED**: **`dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html` (`0/1 -> 1/1 PASS`, `932ms`)** by skipping per-descendant `ensureLayoutUpToDate` and zero-scroll `max_doc_w`/`max_doc_h` full tree scans (`element_ext_impl.cp` + `dom_binding.cp`). **`dom/events/scrolling/` down to 1 remaining FAIL!**
+- Added `ChildNode` brand checks and `Document` `argc` checks (`fragment_shadow_impl.cp`, `index_boot_impl.cp`, `index_doc_ext_impl.cp`, `dom_binding.cp`): **`dom/idlharness.any` `653/757` (`+146` vs DB, `DocumentType` 100% green!)**, **`dom/idlharness.window` `1,781/1,960` (`+262` vs DB)**; **`PASS=11,604 (98.33%) FAIL=137 UPSTREAM_BUG=60`**.

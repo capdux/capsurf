@@ -1659,7 +1659,25 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 // ChildNode Methods (before, after, replaceWith, remove)
 // ============================================================================
 
+fn fsRequireChildNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        fsClearException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt_v);
+    if (nt_v.tag != JS_TAG_INT && nt_v.tag != JS_TAG_FLOAT64) return false;
+    let nt: i32 = 0;
+    if (JS_ToInt32(ctx, &nt, nt_v) != 0) {
+        fsClearException(ctx);
+        return false;
+    }
+    return nt == ELEMENT_NODE || nt == TEXT_NODE || nt == 4 || nt == PROCESSING_INSTRUCTION_NODE || nt == COMMENT_NODE || nt == DOCUMENT_TYPE_NODE;
+}
+
 @c fn qjs_child_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag != JS_TAG_OBJECT) return jsUndefined();
@@ -1694,6 +1712,7 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_child_after(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag != JS_TAG_OBJECT) return jsUndefined();
@@ -1719,6 +1738,7 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 }
 
 @c fn qjs_child_replace_with(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!fsRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag != JS_TAG_OBJECT) return jsUndefined();
@@ -1773,6 +1793,7 @@ fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JS
 @c fn qjs_child_remove(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!fsRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (parent.tag == JS_TAG_OBJECT) {

@@ -3846,6 +3846,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 @c fn qjs_ib_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!ibRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createElement' on 'Document': 1 argument required, but only 0 present.");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const orig_ce = unsafe { func_data[0] };
@@ -4074,6 +4075,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
 @c fn qjs_ib_parsed_doc_create_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createElement' on 'Document': 1 argument required, but only 0 present.");
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const orig_pd_ce = unsafe { func_data[0] };
