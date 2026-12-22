@@ -2916,3 +2916,7 @@
 - `src/eval/wpt_native_runner.cp`: preserve exact getter `.name` (`"get baseURI"` / `"get compatMode"`) on `docProto` wrappers.
 - `src/js/dom_binding.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/node_core_impl.cp`: add `Document` brand checks to 27 getters/setters/methods (`getElementsByTagName*`, `getElementsByClassName`, `getElementById`, `querySelector*`, `createElement`, `createTextNode`, `createComment`, `createDocumentFragment`, `importNode`, etc.) and fix `body`/`head`/`documentElement` getter names.
 - Result: **`dom/idlharness.any.html` `612 -> 622/757` (`+10`, `+115` vs DB)**, **`dom/idlharness.window.html` `1,716 -> 1,726/1,960` (`+10`, `+207` vs DB, crossed `+200`!)**; zero regression on `html/dom/idlharness.{https,any}.html`!
+
+### P2595 (2026-12-23)
+- `src/js/impl/node_core_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`: fix `Document.prototype` & `ParsedDocument.prototype` method `.length` (`importNode` `2->1`, `createTreeWalker` `3->1`, `createNodeIterator` `3->1`, `evaluate` `5->2`, `createExpression` `2->1`, `addEventListener`/`removeEventListener` `3->2`) and add `argc < 1` checks.
+- Result: **`dom/idlharness.any.html` `622 -> 627/757` (`+5`, `+120` vs DB, `Document` -> `XMLDocument`!)**, **`dom/idlharness.window.html` `1,726 -> 1,731/1,960` (`+5`, `+212` vs DB)**; zero regression on `html/dom/idlharness.{https,any}.html`!

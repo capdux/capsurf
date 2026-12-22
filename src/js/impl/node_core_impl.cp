@@ -5466,7 +5466,7 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
 
     const orig_imp = JS_GetPropertyStr(ctx, doc_proto, "importNode");
     let fd: [1]JSValue = [orig_imp];
-    const imp_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_nc_doc_import_node, "importNode", 2, 0, 1, @ptrCast(&fd[0])) };
+    const imp_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_nc_doc_import_node, "importNode", 1, 0, 1, @ptrCast(&fd[0])) };
     * = JS_SetPropertyStr(ctx, doc_proto, "importNode", JS_DupValue(ctx, imp_fn));
     JS_FreeValue(ctx, orig_imp);
 

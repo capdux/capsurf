@@ -1775,3 +1775,7 @@
 ### P2593 (2026-12-23)
 - Fixed zero-alloc `"get <prop>"`/`"set <prop>"` accessor names in `defineGetterSetter` (`qjs_engine.cp`), `docProto` wrappers (`wpt_native_runner.cp`), and added 27 `Document` brand checks across `dom_binding.cp`, `index_boot_impl.cp`, and `node_core_impl.cp`.
 - **`dom/idlharness.any.html` `622/757` (`+115` vs DB)**, **`dom/idlharness.window.html` `1,726/1,960` (`+207` vs DB, crossed `+200`!)**, zero regression on `html/dom/idlharness.*`.
+
+### P2595 (2026-12-23)
+- Fixed `Document.prototype` & `ParsedDocument.prototype` method `.length` values and `argc < 1` checks across `node_core_impl.cp`, `index_doc_ext_impl.cp`, and `html_shim_parser_impl.cp`.
+- **`dom/idlharness.any.html` `627/757` (`+120` vs DB, entered `XMLDocument`!)**, **`dom/idlharness.window.html` `1,731/1,960` (`+212` vs DB)**, zero regression on `html/dom/idlharness.*`.

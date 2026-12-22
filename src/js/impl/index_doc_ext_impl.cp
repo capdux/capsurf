@@ -3089,6 +3089,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 @c fn qjs_de_doc_create_tree_walker(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createTreeWalker' on 'Document': 1 argument required, but only 0 present.");
     const global = unsafe { func_data[0] };
     const ctor = deGetGlobalOrFallback(ctx, global, "TreeWalker");
     defer JS_FreeValue(ctx, ctor);
@@ -3100,6 +3101,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
 @c fn qjs_de_doc_create_node_iterator(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createNodeIterator' on 'Document': 1 argument required, but only 0 present.");
     const global = unsafe { func_data[0] };
     const ctor = deGetGlobalOrFallback(ctx, global, "NodeIterator");
     defer JS_FreeValue(ctx, ctor);
@@ -6081,11 +6083,11 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     deMarkNative(ctx, global, cans_fn, "createAttributeNS");
     * = JS_SetPropertyStr(ctx, doc_proto, "createAttributeNS", JS_DupValue(ctx, cans_fn));
 
-    const ctw_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_tree_walker, "createTreeWalker", 3, 0, 1, &ce_data);
+    const ctw_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_tree_walker, "createTreeWalker", 1, 0, 1, &ce_data);
     deMarkNative(ctx, global, ctw_fn, "createTreeWalker");
     * = JS_SetPropertyStr(ctx, doc_proto, "createTreeWalker", JS_DupValue(ctx, ctw_fn));
 
-    const cni_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_node_iterator, "createNodeIterator", 3, 0, 1, &ce_data);
+    const cni_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_node_iterator, "createNodeIterator", 1, 0, 1, &ce_data);
     deMarkNative(ctx, global, cni_fn, "createNodeIterator");
     * = JS_SetPropertyStr(ctx, doc_proto, "createNodeIterator", JS_DupValue(ctx, cni_fn));
 
@@ -6352,11 +6354,11 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     // XPath evaluate / createExpression / createNSResolver
     const eval_xp = deGetGlobalOrFallback(ctx, global, "evaluateXPath");
     if (!jsIsUndefined(eval_xp)) {
-        const ev_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_evaluate, "evaluate", 5, 0, 1, &ce_data);
+        const ev_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_evaluate, "evaluate", 2, 0, 1, &ce_data);
         deMarkNative(ctx, global, ev_fn, "evaluate");
         * = JS_SetPropertyStr(ctx, doc_proto, "evaluate", ev_fn);
 
-        const cex_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_expression, "createExpression", 2, 0, 1, &ce_data);
+        const cex_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_create_expression, "createExpression", 1, 0, 1, &ce_data);
         deMarkNative(ctx, global, cex_fn, "createExpression");
         * = JS_SetPropertyStr(ctx, doc_proto, "createExpression", cex_fn);
 

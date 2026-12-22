@@ -5883,11 +5883,11 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, pd_proto, "getElementsByTagNameNS", qjs_container_get_elements_by_tag_name_ns, 2);
     webidlDefineMethod(ctx, pd_proto, "getElementsByClassName", qjs_container_get_elements_by_class_name, 1);
     webidlDefineMethod(ctx, pd_proto, "createNSResolver", qjs_parsed_document_create_ns_resolver, 1);
-    webidlDefineMethod(ctx, pd_proto, "evaluate", qjs_parsed_document_evaluate, 5);
-    webidlDefineMethod(ctx, pd_proto, "createExpression", qjs_parsed_document_create_expression, 2);
+    webidlDefineMethod(ctx, pd_proto, "evaluate", qjs_parsed_document_evaluate, 2);
+    webidlDefineMethod(ctx, pd_proto, "createExpression", qjs_parsed_document_create_expression, 1);
     webidlDefineMethod(ctx, pd_proto, "lookupNamespaceURI", qjs_parsed_document_lookup_namespace_uri, 1);
-    defineMagicMethod(ctx, pd_proto, "addEventListener", 3, 0, qjs_delegate_event_target_method);
-    defineMagicMethod(ctx, pd_proto, "removeEventListener", 3, 1, qjs_delegate_event_target_method);
+    defineMagicMethod(ctx, pd_proto, "addEventListener", 2, 0, qjs_delegate_event_target_method);
+    defineMagicMethod(ctx, pd_proto, "removeEventListener", 2, 1, qjs_delegate_event_target_method);
     defineMagicMethod(ctx, pd_proto, "dispatchEvent", 1, 2, qjs_delegate_event_target_method);
     webidlDefineMethod(ctx, pd_proto, "hasChildNodes", qjs_parsed_document_has_child_nodes, 0);
     webidlDefineMethod(ctx, pd_proto, "contains", qjs_parsed_document_contains, 1);
@@ -5896,10 +5896,10 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, pd_proto, "removeChild", qjs_parsed_document_remove_child, 1);
     webidlDefineMethod(ctx, pd_proto, "replaceChild", qjs_parsed_document_replace_child, 2);
     webidlDefineMethod(ctx, pd_proto, "createRange", qjs_parsed_document_create_range, 0);
-    webidlDefineMethod(ctx, pd_proto, "importNode", qjs_parsed_document_import_node, 2);
+    webidlDefineMethod(ctx, pd_proto, "importNode", qjs_parsed_document_import_node, 1);
     webidlDefineMethod(ctx, pd_proto, "adoptNode", qjs_parsed_document_adopt_node, 1);
-    defineMagicMethod(ctx, pd_proto, "createNodeIterator", 3, 0, qjs_parsed_document_create_traversal);
-    defineMagicMethod(ctx, pd_proto, "createTreeWalker", 3, 1, qjs_parsed_document_create_traversal);
+    defineMagicMethod(ctx, pd_proto, "createNodeIterator", 1, 0, qjs_parsed_document_create_traversal);
+    defineMagicMethod(ctx, pd_proto, "createTreeWalker", 1, 1, qjs_parsed_document_create_traversal);
 
     webidlDefineMethod(ctx, pd_proto, "isEqualNode", qjs_parsed_node_is_equal_node, 1);
     const pd_ctor = JS_NewCFunction2(ctx, qjs_parsed_document_ctor, "ParsedDocument", 2, JS_CFUNC_constructor, 0);
