@@ -1268,15 +1268,15 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
 @c fn qjs_location_assign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
-    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'assign' on 'Location': 1 argument required, but only 0 present.");
+    return hlHandleLocationNavigate(ctx, nav_opt.?, unsafe { argv[0] }, false);
 }
 
 @c fn qjs_location_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
-    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return hlHandleLocationNavigate(ctx, nav_opt.?, val, true);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'replace' on 'Location': 1 argument required, but only 0 present.");
+    return hlHandleLocationNavigate(ctx, nav_opt.?, unsafe { argv[0] }, true);
 }
 
 @c fn qjs_location_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -2725,3 +2725,9 @@
 - `src/js/impl/history_location_impl.cp`: add `protocol..search` setters and make `Location.prototype.toString` unforgeable.
 - `src/js/impl/window_core_env_impl.cp` & `src/js/impl/performance_impl.cp`: add brand checks to `isSecureContext` and `crossOriginIsolated`.
 - Result: **`html/dom/idlharness.https.html` `5,465/5,823` (`+7`)**, **`html/dom/idlharness.any.html` `2,539/2,831` (`+3`)**; **crossed `8,004/8,654` combined, 86 consecutive positive batches (`+2,445` cumulative)!**
+
+### P2538 (2026-12-22)
+- `src/js/impl/history_location_impl.cp`: throw `TypeError` when `argc < 1` in `Location.{assign, replace}`.
+- `src/js/impl/timers_raf_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`: set timer `.length` (`setTimeout`/`setInterval` -> `1`, `clearTimeout`/`clearInterval` -> `0`).
+- `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/html_shim_parser_impl.cp`, `src/js/impl/dom_binding_tail_impl.cp`: add zero-overhead `WPT_DEBUG_PCT` probe.
+- Result: **`html/dom/idlharness.https.html` `5,467/5,823` (`+2`, `Location` 100% green!)**; **87 consecutive positive batches (`+2,447` cumulative).**

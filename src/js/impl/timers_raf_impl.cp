@@ -1218,20 +1218,20 @@ pub fn registerTimersAndRaf(ctx: *JSContext, global: JSValue) {
     const gt_obj = JS_GetPropertyStr(ctx, global, "globalThis");
     defer JS_FreeValue(ctx, gt_obj);
 
-    const set_timeout_fn = JS_NewCFunction2(ctx, qjs_set_timeout, "setTimeout", 2, 0, 0);
+    const set_timeout_fn = JS_NewCFunction2(ctx, qjs_set_timeout, "setTimeout", 1, 0, 0);
     defer JS_FreeValue(ctx, set_timeout_fn);
     definePropOnTargets(ctx, global, win_obj, gt_obj, "setTimeout", set_timeout_fn);
     definePropOnTargets(ctx, global, win_obj, gt_obj, "__capsurf_native_setTimeout", set_timeout_fn);
 
-    const clear_timeout_fn = JS_NewCFunction2(ctx, qjs_clear_timeout, "clearTimeout", 1, 0, 0);
+    const clear_timeout_fn = JS_NewCFunction2(ctx, qjs_clear_timeout, "clearTimeout", 0, 0, 0);
     defer JS_FreeValue(ctx, clear_timeout_fn);
     definePropOnTargets(ctx, global, win_obj, gt_obj, "clearTimeout", clear_timeout_fn);
 
-    const set_interval_fn = JS_NewCFunction2(ctx, qjs_set_interval, "setInterval", 2, 0, 0);
+    const set_interval_fn = JS_NewCFunction2(ctx, qjs_set_interval, "setInterval", 1, 0, 0);
     defer JS_FreeValue(ctx, set_interval_fn);
     definePropOnTargets(ctx, global, win_obj, gt_obj, "setInterval", set_interval_fn);
 
-    const clear_interval_fn = JS_NewCFunction2(ctx, qjs_clear_interval, "clearInterval", 1, 0, 0);
+    const clear_interval_fn = JS_NewCFunction2(ctx, qjs_clear_interval, "clearInterval", 0, 0, 0);
     defer JS_FreeValue(ctx, clear_interval_fn);
     definePropOnTargets(ctx, global, win_obj, gt_obj, "clearInterval", clear_interval_fn);
 

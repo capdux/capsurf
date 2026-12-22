@@ -4023,10 +4023,10 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "close", JS_NewCFunctionData2(ctx, wtgPopupClose, "close", 0, 0, 2, @ptrCast(&c_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "requestAnimationFrame", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "requestAnimationFrame", 1, 0, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "cancelAnimationFrame", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "cancelAnimationFrame", 1, 1, 1, @ptrCast(&w_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "setTimeout", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "setTimeout", 2, 2, 1, @ptrCast(&w_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "clearTimeout", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "clearTimeout", 1, 3, 1, @ptrCast(&w_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "setInterval", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "setInterval", 2, 4, 1, @ptrCast(&w_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "clearInterval", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "clearInterval", 1, 5, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "setTimeout", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "setTimeout", 1, 2, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "clearTimeout", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "clearTimeout", 0, 3, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "setInterval", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "setInterval", 1, 4, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "clearInterval", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "clearInterval", 0, 5, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "queueMicrotask", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "queueMicrotask", 1, 6, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "window", JS_DupValue(ctx, popup_win));
         * = JS_SetPropertyStr(ctx, popup_win, "self", JS_DupValue(ctx, popup_win));
