@@ -2456,3 +2456,8 @@
 ### P2491 (2026-12-22)
 - `src/js/impl/observer_impl.cp`: support `right` and `bottom` offsets in `ioComputeSubdocElementRect` for `position: absolute/fixed` elements in iframe sub-documents.
 - Result: `intersection-observer/same-origin-grand-child-iframe.sub.html` advanced from `expected 200 got 8` to `expected 292 got 300` (`top === 8` and `left === 200` pass); `empty-root-margin.html` `1/1`, `scroll-margin-iframe.html` `2/2` pass.
+
+### P2492 (2026-12-22)
+- `src/js/impl/html_media_track_impl.cp`: make `new TextTrackList()` throw `TypeError("Illegal constructor")` and add branded `length`/`getTrackById`/`onchange`/`onaddtrack`/`onremovetrack`.
+- `src/js/impl/html_classes_batch3_impl.cp`: mark `media.textTracks` proxy target with `_isTextTrackList: true`.
+- Result: `html/dom/idlharness.any.html` `2,234 -> 2,240/2,831` (`+6`, `TextTrackList` 100% green); **`+1,653` cumulative** across 42 consecutive positive batches (P2438–P2492).

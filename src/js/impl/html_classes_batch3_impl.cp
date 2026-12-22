@@ -3420,6 +3420,7 @@ fn makeEmptyTrackList(ctx: *JSContext, this_val: JSValue, cache_prop: [*:0]const
     defer JS_FreeValue(ctx, ttl_proto);
 
     const target = JS_NewObject(ctx);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, target, "_isTextTrackList", jsBool(true), 0); }
     if (isObjectOrFunction(ttl_proto)) {
         * = JS_SetPrototype(ctx, target, ttl_proto);
     }

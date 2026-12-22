@@ -7,6 +7,7 @@ import {
     JSRuntime,
     JSContext,
     JSValue,
+    JSPropertyDescriptor,
     JS_NewObject,
     JS_NewArray,
     JS_IsFunction,
@@ -61,6 +62,7 @@ import {
 
 @c {
     fn JS_SetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 import {
     webidlThrowTypeError,
@@ -1521,16 +1523,98 @@ fn hmtDefineSimpleEventProp(ctx: *JSContext, proto: JSValue, prop_name: []const 
 }
 
 @c fn qjs_ttl_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
     * = argc;
     * = argv;
-    const obj = JS_NewObject(ctx);
-    if (jsIsException(obj)) return obj;
-    if (hmtIsObj(this_val)) {
-        const proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
-        if (hmtIsObj(proto)) * = JS_SetPrototype(ctx, obj, proto);
-        JS_FreeValue(ctx, proto);
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn hmtHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    const ctor_atom = unsafe { JS_NewAtom(ctx, "constructor") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, ctor_atom) };
+    JS_FreeAtom(ctx, ctor_atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
     }
-    return obj;
+    if (rc > 0) {
+        JS_FreeValue(ctx, own_desc.value);
+        JS_FreeValue(ctx, own_desc.getter);
+        JS_FreeValue(ctx, own_desc.setter);
+        return true;
+    }
+    return false;
+}
+
+fn hmtRequireTextTrackListBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!hmtIsObj(this_val)) return false;
+    if (hmtHasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_isTextTrackList") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        hmtClearException(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_ToBool(ctx, own_desc.value) > 0;
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
+@c fn qjs_ttl_length_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!hmtRequireTextTrackListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsInt(0);
+}
+
+@c fn qjs_ttl_get_track_by_id_proto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!hmtRequireTextTrackListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsNull();
+}
+
+fn hmtTtlEventStorageProp(magic: i32): [*:0]const u8 {
+    if (magic == 1) return "_onaddtrack";
+    if (magic == 2) return "_onremovetrack";
+    return "_onchange";
+}
+
+@c fn qjs_ttl_event_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!hmtRequireTextTrackListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, hmtTtlEventStorageProp(magic)) };
+    if (jsIsUndefined(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+@c fn qjs_ttl_event_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = func_data;
+    if (!hmtRequireTextTrackListBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, hmtTtlEventStorageProp(magic), val); }
+    return jsUndefined();
+}
+
+fn hmtDefineTtlEventProp(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, get_name: [*:0]const u8, set_name: [*:0]const u8, magic: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, prop_name) };
+    const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_ttl_event_get, get_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_ttl_event_set, set_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
 }
 
 // ============================================================================
@@ -2852,9 +2936,15 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         JS_NewObject(ctx);
     unsafe { * = JS_DefinePropertyValueStr(ctx, ttl_proto, "constructor", JS_DupValue(ctx, ttl_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, ttl_ctor, "prototype", JS_DupValue(ctx, ttl_proto), 0); }
-    hmtDefineSimpleEventProp(ctx, ttl_proto, "onchange", "_onchange");
-    hmtDefineSimpleEventProp(ctx, ttl_proto, "onaddtrack", "_onaddtrack");
-    hmtDefineSimpleEventProp(ctx, ttl_proto, "onremovetrack", "_onremovetrack");
+    const ttl_len_atom = unsafe { JS_NewAtom(ctx, "length") };
+    const ttl_len_get = unsafe { JS_NewCFunction2(ctx, qjs_ttl_length_get, "get length", 0, JS_CFUNC_generic, 0) };
+    * = JS_DefinePropertyGetSet(ctx, ttl_proto, ttl_len_atom, ttl_len_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, ttl_len_atom);
+    const ttl_gbi_fn = unsafe { JS_NewCFunction2(ctx, qjs_ttl_get_track_by_id_proto, "getTrackById", 1, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, ttl_proto, "getTrackById", ttl_gbi_fn, JS_PROP_C_W_E); }
+    hmtDefineTtlEventProp(ctx, ttl_proto, "onchange", "get onchange", "set onchange", 0);
+    hmtDefineTtlEventProp(ctx, ttl_proto, "onaddtrack", "get onaddtrack", "set onaddtrack", 1);
+    hmtDefineTtlEventProp(ctx, ttl_proto, "onremovetrack", "get onremovetrack", "set onremovetrack", 2);
     webidlDefineToStringTag(ctx, ttl_proto, "TextTrackList");
     JS_FreeValue(ctx, ttl_proto);
     hmtMarkNative(ctx, global_obj, ttl_ctor, "TextTrackList");

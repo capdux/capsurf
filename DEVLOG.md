@@ -1482,3 +1482,7 @@
 
 ### P2491 (2026-12-22)
 - Added `right`/`bottom` handling in `ioComputeSubdocElementRect` (`observer_impl.cp`); `same-origin-grand-child-iframe.sub.html` now passes `top === 8` and `left === 200`, leaving only the `8px` ancestor-frame right-edge clip (`expected 292 got 300`).
+
+### P2492 (2026-12-22)
+- Cleared all `TextTrackList` checks on `idlharness.any.html` (`2,240/2,831`, **`+1,653` cumulative** across 42 consecutive positive batches).
+- `[WPT_IO]` narrowed `same-origin-grand-child-iframe.sub.html` (`expected 292 got 300`) to `fdepth=1` not running after `fdepth=0` succeeded (`fe_rect=[8,8,300]`).
