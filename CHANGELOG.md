@@ -3037,3 +3037,10 @@
 - `src/js/impl/cssom_color_impl.cp`: replace missing source channel `none` with `0.0` in relative color `evalRelExpr`, preserve explicit `h` in `parseAnyColorWithCC` for `lch`/`oklch`, and allow `0% + 0%` in `color-mix()`.
 - `src/js/impl/css_style_decl_impl.cp`: skip `color-mix(` in `rewriteLegacyNoneColors` so nested `hsl(... none ...)` / `hwb(... none ...)` keep missing components intact for `mixColorsWithCC`.
 - Result: **`css/css-color/parsing/color-computed-color-mix-function.html` `799 -> 943/956` (`+144`, `98.64%`, only `13` left!)**, **`css/css-color/parsing/color-computed-relative-color.html` `1,107 -> 1,135/1,169` (`+28`)**, **`editing/run/delete.html?4001-5000` `875 -> 981/1,000` (`+106`)**, **`editing/run/forwarddelete.html?5001-6000` `851 -> 972/1,000` (`+121`)**, **`editing/run/forwarddelete.html?6001-7000` `785 -> 959/1,000` (`+174`)**.
+
+### P2653 (2026-12-23)
+- `src/js/impl/cssom_color_impl.cp`:
+  - Fix premultiplied zero-alpha channel output (`pa <= 0.0 -> 0.0`, fixing 10 negative-alpha `color-mix()` cases while preserving positive-alpha wide-gamut negatives).
+  - Fix `oklab`/`lab` -> `oklch`/`lch` missing `a`/`b` check order so both-`none` carries missing `c`/`h` as `null`.
+  - Use sequential 50/50 weights when `mixManyColorsWithCC` `total_sum == 0.0`, and resolve `em`/`rem`/`px` inside `color-mix()` percentage `calc(...)` (`evalColorExprExt` with `resolve_len = true`).
+- Result: **`css/css-color/parsing/color-computed-color-mix-function.html` `799 -> 956/956 (100.00% PASS, +157 vs DB!)`**, **`editing/run/delete.html?2001-3000` `865 -> 968/1,000` (`+103`)**, **`editing/run/delete.html?5001-6000` `852 -> 972/1,000` (`+120`)**, **`editing/run/delete.html?7001-last` `490 -> 729/842` (`+239`)**. `test/stats.db`: **`11,801 | PASS=11,607 (98.36%) | FAIL=132 | UPSTREAM_BUG=62`**.

@@ -694,6 +694,7 @@ struct ExprVal {
 struct ExprParser {
     body: []const u8;
     pos: usize;
+    resolve_len: bool;
 }
 
 fn skipParserWs(p: *ExprParser) {
@@ -920,6 +921,16 @@ fn parseExprFactor(p: *ExprParser): ExprVal? {
             break;
         }
     }
+    if (unit.len == 0 && p.resolve_len) {
+        const len_units: [3][]const u8 = ["rem", "em", "px"];
+        for (lun of len_units) {
+            if (startsWithIgnoreCase(u_rest, lun)) {
+                unit = u_rest[0..lun.len];
+                p.pos += lun.len;
+                break;
+            }
+        }
+    }
     let final_val = num_val;
     let final_unit = unit;
     if (std.ascii.eqlIgnoreCase(unit, "rad")) {
@@ -931,12 +942,15 @@ fn parseExprFactor(p: *ExprParser): ExprVal? {
     } else if (std.ascii.eqlIgnoreCase(unit, "turn")) {
         final_val = num_val * 360.0;
         final_unit = "deg";
+    } else if (p.resolve_len && (std.ascii.eqlIgnoreCase(unit, "em") || std.ascii.eqlIgnoreCase(unit, "rem"))) {
+        final_val = num_val * 16.0;
+        final_unit = "px";
     }
     return ExprVal{ v: final_val, u: final_unit };
 }
 
 fn evalArithPureExt(body: []const u8, allow_angle: bool): f64? {
-    let p = ExprParser{ body: body, pos: 0 };
+    let p = ExprParser{ body: body, pos: 0, resolve_len: false };
     const res_opt = parseExprAdd(&p);
     skipParserWs(&p);
     if (p.pos != p.body.len) return null;
@@ -953,7 +967,7 @@ fn evalArithPure(body: []const u8): f64? {
     return evalArithPureExt(body, false);
 }
 
-fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
+fn evalColorExprExt(alloc: std.mem.Allocator, tok: []const u8, resolve_len: bool): []const u8 {
     const t = toLowerAlloc(alloc, trimCss(tok));
     if (!startsWithIgnoreCase(t, "calc(") &&
         !startsWithIgnoreCase(t, "min(") &&
@@ -966,7 +980,7 @@ fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
     if (startsWithIgnoreCase(t, "calc(")) {
         body = t[4..];
     }
-    let p = ExprParser{ body: body, pos: 0 };
+    let p = ExprParser{ body: body, pos: 0, resolve_len: resolve_len };
     const res_opt = parseExprAdd(&p);
     skipParserWs(&p);
     if (p.pos != p.body.len) return t;
@@ -978,6 +992,10 @@ fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
         return std.fmt.allocPrint(alloc, "{s}{s}", .{ nstr, res.u }) catch t;
     }
     return t;
+}
+
+fn evalColorExpr(alloc: std.mem.Allocator, tok: []const u8): []const u8 {
+    return evalColorExprExt(alloc, tok, false);
 }
 
 fn canonCalcColor(alloc: std.mem.Allocator, t: []const u8): []const u8 {
@@ -1462,10 +1480,10 @@ fn convertColor(parsed: ParsedColor, targetSpace: []const u8): ([4](f64?))? {
                 const cat = srcCats[i];
                 if (cat == 'r') missing_r = true;
                 else if (cat == 'g') missing_g = true;
+                else if (cat == 'b' && (std.mem.eql(u8, parsed.space, "lab") || std.mem.eql(u8, parsed.space, "oklab"))) missing_ab_b = true;
                 else if (cat == 'b') missing_b = true;
                 else if (cat == 'L') missing_L = true;
                 else if (cat == 'a') missing_a = true;
-                else if (cat == 'b' && (std.mem.eql(u8, parsed.space, "lab") || std.mem.eql(u8, parsed.space, "oklab"))) missing_ab_b = true;
                 else if (cat == 'C') missing_C = true;
                 else if (cat == 'S') missing_S = true;
                 else if (cat == 'H') missing_H = true;
@@ -1775,7 +1793,7 @@ fn mixColorsWithCC(
         }
         const n1 = v1.?;
         const n2 = v2.?;
-        res[i] = if (pa > 0.0) (n1 * pa1 * t1 + n2 * pa2 * t2) / pa else (n1 * t1 + n2 * t2);
+        res[i] = if (pa > 0.0) (n1 * pa1 * t1 + n2 * pa2 * t2) / pa else 0.0;
     }
 
     let outSpace = space;
@@ -1884,10 +1902,21 @@ fn mixManyColorsWithCC(
 
     const alphaMult = if (total_sum < 100.0) total_sum / 100.0 else 1.0;
     let weights = ManagedVec<f64>.init(alloc);
-    const n_f = @as(f64, @floatFromInt(item_strs.len));
-    for (pv of resolved_pcts.items) {
-        const w = if (total_sum > 0.0) pv / total_sum else 1.0 / n_f;
-        weights.push(w) catch return null;
+    if (total_sum > 0.0) {
+        for (pv of resolved_pcts.items) {
+            weights.push(pv / total_sum) catch return null;
+        }
+    } else {
+        const n = item_strs.len;
+        let idx_w: usize = 0;
+        while (idx_w < n) : (idx_w += 1) {
+            let exp: usize = if (idx_w == 0) n - 1 else n - idx_w;
+            let w: f64 = 1.0;
+            while (exp > 0) : (exp -= 1) {
+                w *= 0.5;
+            }
+            weights.push(w) catch return null;
+        }
     }
 
     let a_sum: f64 = 0.0;
@@ -2229,7 +2258,7 @@ fn parseMixPctTok(alloc: std.mem.Allocator, tok: []const u8): f64? {
         startsWithIgnoreCase(tok, "max(") ||
         startsWithIgnoreCase(tok, "clamp("))
     {
-        return parsePctToken(evalColorExpr(alloc, tok));
+        return parsePctToken(evalColorExprExt(alloc, tok, true));
     }
     return null;
 }
