@@ -2419,3 +2419,9 @@
 - `src/js/impl/html_classes_batch3_impl.cp`: expose `loading`, `audioTracks`, and `videoTracks` on `HTMLMediaElement.prototype`.
 - `src/js/impl/window_kbd_focus_impl.cp`: add `WPT_DEBUG_IFRAME`-gated `[postMessage]` trace in `wkfDispatchPostMessageFn`.
 - Result: `html/dom/idlharness.https.html` `4,890 -> 4,901/5,822` (`+11`, crossed **4,900**), `html/dom/idlharness.any.html` `2,182 -> 2,186/2,831` (`+4`, `HTMLMediaElement` 100% green); **`+15` in 1 batch, `+1,528` cumulative** across 36 consecutive positive batches (P2438–P2483).
+
+### P2484 (2026-12-22)
+- `src/js/impl/web_apis_misc_impl.cp`: make `new MediaError()` throw `TypeError("Illegal constructor")` and add branded `code`/`message` getters on `MediaError.prototype`.
+- `src/js/impl/editing_modelcontext_impl.cp`: throw `TypeError` when `argc < 1` on `execCommand` and all 5 `queryCommand*` methods.
+- `src/js/impl/html_image_iframe_impl.cp`: compare against `topWin` in `get top()` via `shouldWrapParentForCaller(topWin)`; add `WPT_DEBUG_IFRAME`-gated `nav`/`scripts`/error logs.
+- Result: `html/dom/idlharness.https.html` `4,901 -> 4,922/5,822` (`+21`), `html/dom/idlharness.any.html` `2,186 -> 2,189/2,831` (`+3`, `MediaError` 100% green); **`+24` in 1 batch, `+1,552` cumulative** across 37 consecutive positive batches (P2438–P2484).

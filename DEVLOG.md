@@ -1460,3 +1460,7 @@
 ### P2483 (2026-12-22)
 - Crossed **4,900** on `html/dom/idlharness.https.html` (`4,901/5,822`) and cleared all `HTMLMediaElement` checks on `idlharness.any.html` (`2,186/2,831`, **`+1,528` cumulative** across 36 consecutive positive batches).
 - Confirmed `same-origin-grand-child-iframe.sub.html` emits zero `[postMessage]` traces (stuck before `postMessage`).
+
+### P2484 (2026-12-22)
+- Cleared all `MediaError` checks and added `argc < 1` TypeError to `execCommand`/`queryCommand*`: **`+24` subtests** (`idlharness.https.html` `4,922/5,822`, `idlharness.any.html` `2,189/2,831`, **`+1,552` cumulative**).
+- Confirmed `same-origin-grand-child-iframe.sub.html` fetches & executes scripts at all 3 levels without JS errors, stopping before `postMessage`.

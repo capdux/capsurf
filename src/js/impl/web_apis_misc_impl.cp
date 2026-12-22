@@ -175,9 +175,20 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
 // ============================================================================
 
 @c fn qjs_mediaerror_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_mediaerror_get_code(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    return JS_NewObjectClass(ctx, g_mediaerror_class_id);
+    if (webidlCheckBrand(ctx, this_val, g_mediaerror_class_id) == null) return jsException();
+    return jsInt(0);
+}
+
+@c fn qjs_mediaerror_get_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_mediaerror_class_id) == null) return jsException();
+    return jsNewString(ctx, "");
 }
 
 // ============================================================================
@@ -869,6 +880,14 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_NewClass(rt, g_mediaerror_class_id, &me_def);
     webidlRegisterDescriptor(g_mediaerror_class_id, 0, "MediaError");
     const me_proto = JS_NewObject(ctx);
+    const me_code_atom = unsafe { JS_NewAtom(ctx, "code") };
+    const me_code_get = unsafe { JS_NewCFunction2(ctx, qjs_mediaerror_get_code, "get code", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, me_proto, me_code_atom, me_code_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    JS_FreeAtom(ctx, me_code_atom);
+    const me_msg_atom = unsafe { JS_NewAtom(ctx, "message") };
+    const me_msg_get = unsafe { JS_NewCFunction2(ctx, qjs_mediaerror_get_message, "get message", 0, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyGetSet(ctx, me_proto, me_msg_atom, me_msg_get, jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+    JS_FreeAtom(ctx, me_msg_atom);
     webidlDefineToStringTag(ctx, me_proto, "MediaError");
     JS_SetClassProto(ctx, g_mediaerror_class_id, JS_DupValue(ctx, me_proto));
     const me_ctor = unsafe { JS_NewCFunction2(ctx, qjs_mediaerror_ctor, "MediaError", 0, JS_CFUNC_constructor, 0) };

@@ -21703,7 +21703,7 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_edit_query_command_supported(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'queryCommandSupported' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
     const alloc = std.heap.c_allocator;
@@ -21714,7 +21714,7 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_edit_query_command_enabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'queryCommandEnabled' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
     const alloc = std.heap.c_allocator;
@@ -21737,7 +21737,7 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_edit_query_command_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'queryCommandState' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     let cmd: []u8 = [];
@@ -21858,7 +21858,7 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_edit_query_command_indeterm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'queryCommandIndeterm' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     let cmd: []u8 = [];
@@ -22023,7 +22023,7 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
 
 @c fn qjs_edit_query_command_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsNewString(ctx, "");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'queryCommandValue' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     let cmd: []u8 = [];
@@ -22428,7 +22428,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
 
 @c fn qjs_edit_exec_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!editRequireDocumentBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1) return jsBool(false);
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'execCommand' on 'Document': 1 argument required, but only 0 present.");
     const arg0 = unsafe { argv[0] };
     const alloc = std.heap.c_allocator;
     let cmd: []u8 = [];
