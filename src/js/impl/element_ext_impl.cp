@@ -2009,14 +2009,15 @@ fn extCheckPartReceiver(ctx: *JSContext, this_val: JSValue): bool {
 }
 
 fn extIsRelListElement(ctx: *JSContext, el: JSValue, is_link_out: *bool): bool {
+    is_link_out.* = false;
+    if (el.tag != JS_TAG_OBJECT) return false;
+    const st = getExtState(ctx) orelse return false;
+    if (extHasOwnProp(ctx, st, el, "constructor")) return false;
     let ns_buf: [128]u8 = [0; 128];
     const ns = extGetPropStringAlloc(ctx, el, "namespaceURI", ns_buf[0..]);
     const is_xhtml = std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
     const is_svg_or_math = std.mem.eql(u8, ns, "http://www.w3.org/2000/svg") || std.mem.eql(u8, ns, "http://www.w3.org/1998/Math/MathML");
-    if (!is_xhtml && !is_svg_or_math) {
-        is_link_out.* = false;
-        return false;
-    }
+    if (!is_xhtml && !is_svg_or_math) return false;
     let tag_buf: [64]u8 = [0; 64];
     const local = extGetElementLowerTag(ctx, el, tag_buf[0..]);
     is_link_out.* = std.mem.eql(u8, local, "link");
@@ -2030,7 +2031,9 @@ fn extIsRelListElement(ctx: *JSContext, el: JSValue, is_link_out: *bool): bool {
     * = argc;
     * = argv;
     let is_link = false;
-    if (!extIsRelListElement(ctx, this_val, &is_link)) return jsUndefined();
+    if (!extIsRelListElement(ctx, this_val, &is_link)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
 
     const cached = JS_GetPropertyStr(ctx, this_val, "_relList");
     if (extIsTruthy(ctx, cached)) return cached;
@@ -2085,7 +2088,12 @@ fn extIsRelListElement(ctx: *JSContext, el: JSValue, is_link_out: *bool): bool {
 }
 
 @c fn qjs_element_set_rel_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let is_link = false;
+    if (!extIsRelListElement(ctx, this_val, &is_link)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const rl = JS_GetPropertyStr(ctx, this_val, "relList");
+    if (jsIsException(rl)) return rl;
     const is_undef = jsIsUndefined(rl);
     JS_FreeValue(ctx, rl);
     if (is_undef) return jsUndefined();
@@ -8406,7 +8414,7 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
 
     extDefineGetterSetter(ctx, proto, "classList", qjs_element_get_class_list, qjs_element_set_class_list, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "part", qjs_element_get_part, qjs_element_set_part, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-    extDefineGetterSetter(ctx, proto, "relList", qjs_element_get_rel_list, qjs_element_set_rel_list, JS_PROP_CONFIGURABLE);
+    extDefineGetterSetter(ctx, proto, "relList", qjs_element_get_rel_list, qjs_element_set_rel_list, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 
     // WeakMap-backed _attrs, _attrList, _displayNone
     {

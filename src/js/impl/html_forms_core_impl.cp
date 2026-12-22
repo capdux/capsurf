@@ -4838,7 +4838,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, form_proto, "noValidate", qjs_form_get_no_validate, qjs_form_set_no_validate);
     webidlDefineGetterSetter(ctx, form_proto, "rel", qjs_form_get_rel, qjs_form_set_rel);
     webidlDefineMethod(ctx, form_proto, "submit", qjs_form_submit, 0);
-    webidlDefineMethod(ctx, form_proto, "requestSubmit", qjs_form_request_submit, 1);
+    webidlDefineMethod(ctx, form_proto, "requestSubmit", qjs_form_request_submit, 0);
     webidlDefineMethod(ctx, form_proto, "reset", qjs_form_reset, 0);
     webidlDefineMethod(ctx, form_proto, "checkValidity", qjs_form_check_validity, 0);
     webidlDefineMethod(ctx, form_proto, "reportValidity", qjs_form_report_validity, 0);
@@ -4851,7 +4851,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
         if (!JS_IsFunction(ctx, eres)) webidlDefineMethod(ctx, el_proto, "reset", qjs_el_fallback_reset, 0);
         JS_FreeValue(ctx, eres);
         const erqs = unsafe { JS_GetPropertyStr(ctx, el_proto, "requestSubmit") };
-        if (!JS_IsFunction(ctx, erqs)) webidlDefineMethod(ctx, el_proto, "requestSubmit", qjs_el_fallback_request_submit, 1);
+        if (!JS_IsFunction(ctx, erqs)) webidlDefineMethod(ctx, el_proto, "requestSubmit", qjs_el_fallback_request_submit, 0);
         JS_FreeValue(ctx, erqs);
     }
 

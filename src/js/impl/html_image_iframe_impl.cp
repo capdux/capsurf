@@ -5899,9 +5899,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            } catch (_eNOd) {}
             \\          }
             \\          var nid = nel && nel.getAttribute ? nel.getAttribute("id") : "";
-            \\          if (nid && nWin[nid] === undefined) nWin[nid] = nel;
+            \\          if (nid && !Object.prototype.hasOwnProperty.call(nWin, nid)) nWin[nid] = nel;
             \\          var nname = nel && nel.getAttribute ? nel.getAttribute("name") : "";
-            \\          if (nname && nWin[nname] === undefined) nWin[nname] = nel;
+            \\          if (nname && !Object.prototype.hasOwnProperty.call(nWin, nname)) nWin[nname] = nel;
             \\        }
             \\      } catch (e) {}
             \\    }
@@ -5926,6 +5926,12 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\              odErr = String(_eOd && _eOd.message ? _eOd.message : _eOd);
             \\            }
             \\            var willConnect = (!nf._navSeq && !nf._contentWindow && typeof globalThis.__capsurf_on_iframe_connected === "function");
+            \\            try {
+            \\              var _nfId = nf.getAttribute ? nf.getAttribute("id") : "";
+            \\              if (_nfId && !Object.prototype.hasOwnProperty.call(nWin, _nfId)) nWin[_nfId] = nf;
+            \\              var _nfName = nf.getAttribute ? nf.getAttribute("name") : "";
+            \\              if (_nfName && !Object.prototype.hasOwnProperty.call(nWin, _nfName)) nWin[_nfName] = nf;
+            \\            } catch (_eNfBind) {}
             \\            if (ioDbg) {
             \\              ioDbg("applyLoaded nf[" + nfi + "] doc='" + String(newDoc.URL || "") + "' src='" + String(nf.getAttribute ? nf.getAttribute("src") : "") + "' hasOwner=" + (nf._ownerDocument === newDoc) + " hasParent=" + (nf._parentDoc === newDoc) + " odErr='" + odErr + "' willConnect=" + willConnect + " navSeq=" + String(nf._navSeq || 0) + " hasCW=" + Boolean(nf._contentWindow));
             \\            }

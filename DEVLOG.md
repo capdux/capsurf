@@ -1514,3 +1514,6 @@
 
 ### P2501 (2026-12-22)
 - Reached **50 consecutive positive `idlharness` batches** (**`+1,771` cumulative**: `idlharness.https.html` `5,057/5,822`, `idlharness.any.html` `2,273/2,831`). Both files now converge on `HTMLFormElement.{relList,requestSubmit}`.
+
+### P2502 (2026-12-22)
+- Fixed named-element lookup on `nWin` (`hasOwnProperty`) so child `<script>iframe.src = ...</script>` navigates `nf[0]` instead of overwriting `top.iframe`. Reached **51 consecutive positive `idlharness` batches (`+1,773` cumulative)**.

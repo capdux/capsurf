@@ -5674,7 +5674,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     defineMagicMethod(ctx, pe_proto, "focus", 0, 1, qjs_delegate_html_element_method);
     defineMagicMethod(ctx, pe_proto, "blur", 0, 2, qjs_delegate_html_element_method);
     webidlDefineMethod(ctx, pe_proto, "submit", qjs_parsed_element_submit, 0);
-    webidlDefineMethod(ctx, pe_proto, "requestSubmit", qjs_parsed_element_submit, 1);
+    webidlDefineMethod(ctx, pe_proto, "requestSubmit", qjs_parsed_element_submit, 0);
     webidlDefineMethod(ctx, pe_proto, "getRootNode", qjs_parsed_element_get_root_node, 0);
     webidlDefineMethod(ctx, pe_proto, "contains", qjs_parsed_element_contains, 1);
     webidlDefineMethod(ctx, pe_proto, "scrollIntoView", qjs_noop, 0);

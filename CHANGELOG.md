@@ -2516,3 +2516,9 @@
 - `src/js/impl/html_classes_batch1_impl.cp`: throw `TypeError` when `argc < 1` on `deleteRow` (`HTMLTableElement`/`HTMLTableSectionElement`) and `deleteCell` (`HTMLTableRowElement`).
 - `src/js/impl/html_image_iframe_impl.cp`: backfill `iframeEl._parentDoc`/`_ownerDocument` and stamp `namedEls` iframe wrappers before `nWin[name]`.
 - Result: **`html/dom/idlharness.https.html` `5,050 -> 5,057/5,822` (`+7`)**, `html/dom/idlharness.any.html` `2,271 -> 2,273/2,831` (`+2`, `TrackEvent` 100% green); **`50` consecutive positive batches (`+1,771` cumulative, P2438–P2501).**
+
+### P2502 (2026-12-22)
+- `src/js/impl/element_ext_impl.cp`: harden `extIsRelListElement` against own `"constructor"` and make `relList` enumerable.
+- `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/html_shim_parser_impl.cp`: set `requestSubmit.length = 0`.
+- `src/js/impl/html_image_iframe_impl.cp`: use `!Object.prototype.hasOwnProperty.call(nWin, nid/nname)` and bind nested `iframe` `id`/`name` to prevent child scripts from overwriting `top.iframe`.
+- Result: `html/dom/idlharness.https.html` `5,057 -> 5,058/5,822` (`+1`), `html/dom/idlharness.any.html` `2,273 -> 2,274/2,831` (`+1`); **51 consecutive positive batches (`+1,773` cumulative, P2438–P2502).** Grandchild iframe now navigates `nf[0]` (`_navSeq=0`) instead of clobbering `top.iframe`.
