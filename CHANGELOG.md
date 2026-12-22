@@ -2812,3 +2812,10 @@
 ### P2554 (2026-12-22)
 - `src/js/impl/svg_classes_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`: copy all 86+10 `GlobalEventHandlers` `on*` descriptors onto `SVGElement.prototype` and `MathMLElement.prototype`.
 - Result: **`html/dom/idlharness.https.html` `5,793/5,823` (`+66`, `99.48%` — ONLY 30 FAILS LEFT!)**, **`html/dom/idlharness.any.html` `2,768/2,831`**; **103 consecutive positive batches, CROSSED `+3,000` (`+3,002` cumulative, `8,561/8,654 = 98.93%`)!**
+
+### P2555 (2026-12-22)
+- `src/js/impl/svg_classes_impl.cp`: add `HTMLOrSVGElement` 7 properties onto `SVGElement.prototype`.
+- `src/js/impl/window_tail_globals_impl.cp`: forward 18 `WindowEventHandlers` on `SVGSVGElement.prototype`.
+- `src/js/impl/fragment_shadow_impl.cp`: add `ShadowRoot.prototype.setHTML`, fix `getHTML.length` (`1->0`), and brand-check `activeElement`.
+- `src/js/impl/element_ext_impl.cp`, `src/js/impl/index_boot_impl.cp`, `src/js/impl/element_core_impl.cp`: add `nodeType == 1` brand checks to `setHTMLUnsafe`, `getHTML`, `outerHTML`, and `insertAdjacentHTML`.
+- Result: **`html/dom/idlharness.https.html` `5,822/5,823` (`+29`, `99.983%` — 1 SUBTEST LEFT!)**, **`html/dom/idlharness.any.html` `2,774/2,831` (`+6`, 57 left!)**; **104 consecutive positive batches (`8,596/8,654 = 99.33%`, `+3,037` cumulative)!**

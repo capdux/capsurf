@@ -2085,6 +2085,15 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
 
 @c fn qjs_element_insert_adjacent_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v_chk = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v_chk)) {
+        clearPendingException(ctx);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt_chk: i32 = 0;
+    * = JS_ToInt32(ctx, &nt_chk, nt_v_chk);
+    JS_FreeValue(ctx, nt_v_chk);
+    if (nt_chk != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 2) {
         const msg = if (argc == 0)
             "Failed to execute 'insertAdjacentHTML' on 'Element': 2 arguments required, but only 0 present."

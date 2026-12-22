@@ -7364,6 +7364,17 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 // ============================================================================
 
 @c fn qjs_element_get_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const html_impl = JS_GetPropertyStr(ctx, global, "__capsurf_getHTMLImpl");
@@ -7382,6 +7393,17 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
 }
 
 @c fn qjs_element_set_html_unsafe(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'setHTMLUnsafe' on 'Element': 1 argument required, but only 0 present.");
     }

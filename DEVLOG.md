@@ -1700,3 +1700,6 @@
 
 ### P2554 (2026-12-22)
 - **Historic Milestone**: Crossed **`+3,000` cumulative `idlharness` subtests** (`+3,002` across `103` consecutive positive batches, **`8,561 / 8,654 = 98.93%`**!). `html/dom/idlharness.https.html` exploded **`+66` to `5,793/5,823` (`99.48%`)** — only **30** subtests left to close the entire 5,823-subtest suite!
+
+### P2555 (2026-12-22)
+- **Historic Milestone**: `html/dom/idlharness.https.html` hit **`5,822 / 5,823` (`99.983%` — 1 single subtest left!)**, combined **`8,596 / 8,654` (`99.33%`)**, **`104` consecutive positive batches, `+3,037` cumulative**!

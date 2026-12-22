@@ -2061,6 +2061,7 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
 @c fn qjs_sr_get_active_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const doc = JS_GetPropertyStr(ctx, global, "document");
@@ -3822,6 +3823,29 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
+@c fn qjs_sr_set_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setHTML' on 'ShadowRoot': 1 argument required, but only 0 present.");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const html_impl = JS_GetPropertyStr(ctx, global, "__capsurf_setHTMLImpl");
+    if (JS_IsFunction(ctx, html_impl)) {
+        const opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+        let args: [3]JSValue = [this_val, unsafe { argv[0] }, opts];
+        const r = unsafe { JS_Call(ctx, html_impl, global, 3, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, html_impl);
+        if (jsIsException(r)) return r;
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    JS_FreeValue(ctx, html_impl);
+    const val = unsafe { argv[0] };
+    * = JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, val));
+    return jsUndefined();
+}
+
 @c fn qjs_sr_set_html_unsafe(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc == 0) {
@@ -4666,7 +4690,8 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, sr_proto, "activeElement", qjs_sr_get_active_element, null);
     webidlDefineMethod(ctx, sr_proto, "elementFromPoint", qjs_sr_element_from_point, 2);
     webidlDefineMethod(ctx, sr_proto, "elementsFromPoint", qjs_sr_elements_from_point, 2);
-    webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 1);
+    webidlDefineMethod(ctx, sr_proto, "getHTML", qjs_sr_get_html, 0);
+    webidlDefineMethod(ctx, sr_proto, "setHTML", qjs_sr_set_html, 1);
     webidlDefineMethod(ctx, sr_proto, "setHTMLUnsafe", qjs_sr_set_html_unsafe, 1);
     webidlDefineMethod(ctx, sr_proto, "getElementById", qjs_sr_get_element_by_id, 1);
 

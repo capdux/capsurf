@@ -1333,6 +1333,17 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     * = argc;
     * = argv;
     * = magic;
+    if (!ibIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
     const raw_val = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
     if (jsIsException(raw_val)) return raw_val;

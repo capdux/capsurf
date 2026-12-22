@@ -1469,9 +1469,13 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
     defineDataGetterSetter(ctx, svg_el_proto, "className", qjs_svg_el_get_className, qjs_svg_el_set_className, 0, &anim_str_data, 1, JS_PROP_C_W_E);
     webidlDefineGetterSetter(ctx, svg_el_proto, "ownerSVGElement", qjs_svg_el_get_ownerSVGElement, null);
     if (JS_IsFunction(ctx, get_desc_fn) && JS_IsFunction(ctx, def_prop_fn)) {
-        copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, svg_el_proto, "dataset");
-        copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, html_el_proto, "dataset");
-        copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, svg_el_proto, "dataset");
+        const sprops: [7][]const u8 = ["style", "dataset", "tabIndex", "focus", "blur", "nonce", "autofocus"];
+        let spi: usize = 0;
+        while (spi < 7) : (spi += 1) {
+            const p = sprops[spi];
+            copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, svg_el_proto, p);
+            copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, svg_el_proto, p);
+        }
         copyGlobalEventHandlersIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, svg_el_proto);
     }
     const svg_el_ctor = unsafe { JS_NewCFunction2(ctx, qjs_svg_noop_ctor, "SVGElement", 0, JS_CFUNC_constructor, 0) };

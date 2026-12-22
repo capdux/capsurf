@@ -20501,6 +20501,59 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\      })(bproto, bodyReflectingExtra[ri]);
         \\    }
         \\  }
+        \\
+        \\  // 4. Forward WindowEventHandlers on SVGSVGElement.prototype to window
+        \\  if (g.SVGSVGElement && g.SVGSVGElement.prototype) {
+        \\    var svgWinHandlers = [
+        \\      "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange",
+        \\      "onlanguagechange", "onmessage", "onmessageerror", "onoffline",
+        \\      "ononline", "onpagehide", "onpagereveal", "onpageshow", "onpageswap",
+        \\      "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload"
+        \\    ];
+        \\    var sproto = g.SVGSVGElement.prototype;
+        \\    for (var si = 0; si < svgWinHandlers.length; si++) {
+        \\      (function(targetProto, prop) {
+        \\        if (Object.prototype.hasOwnProperty.call(targetProto, prop)) return;
+        \\        var getter = function() {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var doc = this.ownerDocument;
+        \\          var dv = doc && doc.defaultView;
+        \\          if (dv) {
+        \\            var v = dv[prop];
+        \\            return v === undefined ? null : v;
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          return (m && Object.prototype.hasOwnProperty.call(m, prop)) ? m[prop] : null;
+        \\        };
+        \\        var setter = function(v) {
+        \\          if (!isValidHandlerTarget(this, targetProto)) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var doc = this.ownerDocument;
+        \\          var dv = doc && doc.defaultView;
+        \\          if (dv) {
+        \\            dv[prop] = v;
+        \\            return;
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          if (!m) { m = Object.create(null); elHandlerMap.set(this, m); }
+        \\          m[prop] = normalizeHandler(v);
+        \\        };
+        \\        try { Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true }); } catch (e) {}
+        \\        try { Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true }); } catch (e) {}
+        \\        try {
+        \\          Object.defineProperty(targetProto, prop, {
+        \\            get: getter,
+        \\            set: setter,
+        \\            enumerable: true,
+        \\            configurable: true
+        \\          });
+        \\        } catch (e) {}
+        \\      })(sproto, svgWinHandlers[si]);
+        \\    }
+        \\  }
         \\})
     ;
     const fn_val = unsafe { JS_Eval(ctx, js_src.ptr, js_src.len, "<wtg-events-messaging>", 0) };
