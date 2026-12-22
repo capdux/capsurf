@@ -1473,3 +1473,6 @@
 
 ### P2488 (2026-12-22)
 - Hit `4,971/5,822` on `idlharness.https.html` and `2,233/2,831` on `idlharness.any.html` (**`+46` in 1 batch, `+1,645` cumulative** across 40 consecutive positive batches) by linking `document.all` to `HTMLAllCollection.prototype` and registering `AudioTrack`/`VideoTrack`.
+
+### P2489 (2026-12-22)
+- Fixed `DOMRect`/`DOMRectReadOnly` structured cloning across `postMessage` in `messaging_impl.cp`; `same-origin-grand-child-iframe.sub.html` now passes `intersectionRect.top === 8` (next assertion: `expected 200 got 8`).

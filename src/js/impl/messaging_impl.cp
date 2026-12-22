@@ -1398,6 +1398,49 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         }
     }
 
+    // DOMRect / DOMRectReadOnly (x/y/width/height/top/left/right/bottom are prototype getters)
+    {
+        const is_dr = isInstanceOfGlobal(ctx, v, "DOMRect");
+        const is_drro = !is_dr && isInstanceOfGlobal(ctx, v, "DOMRectReadOnly");
+        if (is_dr || is_drro) {
+            const global = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, global);
+            const ctor = if (is_dr) unsafe { JS_GetPropertyStr(ctx, global, "DOMRect") } else unsafe { JS_GetPropertyStr(ctx, global, "DOMRectReadOnly") };
+            defer JS_FreeValue(ctx, ctor);
+            if (JS_IsFunction(ctx, ctor)) {
+                const xv = unsafe { JS_GetPropertyStr(ctx, v, "x") };
+                if (jsIsException(xv)) return jsException();
+                const yv = unsafe { JS_GetPropertyStr(ctx, v, "y") };
+                if (jsIsException(yv)) {
+                    JS_FreeValue(ctx, xv);
+                    return jsException();
+                }
+                const wv = unsafe { JS_GetPropertyStr(ctx, v, "width") };
+                if (jsIsException(wv)) {
+                    JS_FreeValue(ctx, xv);
+                    JS_FreeValue(ctx, yv);
+                    return jsException();
+                }
+                const hv = unsafe { JS_GetPropertyStr(ctx, v, "height") };
+                if (jsIsException(hv)) {
+                    JS_FreeValue(ctx, xv);
+                    JS_FreeValue(ctx, yv);
+                    JS_FreeValue(ctx, wv);
+                    return jsException();
+                }
+                let args: [4]JSValue = [xv, yv, wv, hv];
+                const rect = unsafe { JS_CallConstructor(ctx, ctor, 4, @ptrCast(&args)) };
+                JS_FreeValue(ctx, xv);
+                JS_FreeValue(ctx, yv);
+                JS_FreeValue(ctx, wv);
+                JS_FreeValue(ctx, hv);
+                if (jsIsException(rect)) return jsException();
+                state.memo.push(ClonePair{ key_ptr: key, val: JS_DupValue(ctx, rect) }) catch {};
+                return rect;
+            }
+        }
+    }
+
     // DOMException
     if (isInstanceOfGlobal(ctx, v, "DOMException")) {
         const global = JS_GetGlobalObject(ctx);

@@ -2442,3 +2442,7 @@
 - `src/js/impl/index_doc_ext_impl.cp`: link `document.all` Proxy target to `HTMLAllCollection.prototype`.
 - `src/js/impl/html_classes_batch3_impl.cp`: register non-constructible `AudioTrack` and `VideoTrack` interfaces with branded `id`/`kind`/`label`/`language` and `enabled`/`selected`.
 - Result: `html/dom/idlharness.https.html` `4,947 -> 4,971/5,822` (`+24`), `html/dom/idlharness.any.html` `2,211 -> 2,233/2,831` (`+22`); **`+46` in 1 batch, `+1,645` cumulative** across 40 consecutive positive batches (P2438–P2488).
+
+### P2489 (2026-12-22)
+- `src/js/impl/messaging_impl.cp`: clone `DOMRect` and `DOMRectReadOnly` instances in `cloneValueRec` (preserving `x`/`y`/`width`/`height` and prototype getters `top`/`left`/`right`/`bottom` across `postMessage`).
+- Result: `intersection-observer/same-origin-grand-child-iframe.sub.html` advanced from `expected 8 got undefined` to `expected 200 got 8` (`intersectionRect.top === 8` now passes).
