@@ -20417,6 +20417,7 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
         \\  if (g.HTMLElement && g.HTMLElement.prototype) targetProtos.push(g.HTMLElement.prototype);
         \\  if (g.Document && g.Document.prototype) targetProtos.push(g.Document.prototype);
         \\  if (g.SVGElement && g.SVGElement.prototype) targetProtos.push(g.SVGElement.prototype);
+        \\  if (g.MathMLElement && g.MathMLElement.prototype) targetProtos.push(g.MathMLElement.prototype);
         \\  for (var pi = 0; pi < targetProtos.length; pi++) {
         \\    var proto = targetProtos[pi];
         \\    for (var ei = 0; ei < elMissingHandlers.length; ei++) {

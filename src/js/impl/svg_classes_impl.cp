@@ -1357,6 +1357,40 @@ fn toCStrBuf(s: []const u8, buf: *[64]u8): [*:0]const u8 {
     return unsafe { @ptrCast(&buf[0]) };
 }
 
+const SVG_GLOBAL_EVENT_HANDLER_NAMES: [86][]const u8 = [
+    "onabort", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart",
+    "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay",
+    "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextmenu",
+    "oncopy", "oncut", "ondblclick", "ondrag", "ondragend", "ondragenter",
+    "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange",
+    "onemptied", "onended", "onerror", "onfocus", "onformdata", "ongotpointercapture",
+    "oninput", "oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload",
+    "onloadeddata", "onloadedmetadata", "onloadstart", "onlostpointercapture",
+    "onmousedown", "onmouseenter", "onmouseleave", "onmousemove", "onmouseout",
+    "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying",
+    "onpointercancel", "onpointerdown", "onpointerenter", "onpointerleave",
+    "onpointermove", "onpointerout", "onpointerover", "onpointerup", "onprogress",
+    "onratechange", "onreset", "onresize", "onscroll", "onscrollend", "onseeked",
+    "onseeking", "onselect", "onselectionchange", "onselectstart", "onstalled",
+    "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "ontransitioncancel",
+    "ontransitionend", "ontransitionrun", "ontransitionstart", "onvolumechange",
+    "onwaiting", "onwheel",
+];
+
+fn copyGlobalEventHandlersIfMissing(
+    ctx: *JSContext,
+    object_ctor: JSValue,
+    get_desc: JSValue,
+    def_prop: JSValue,
+    src_proto: JSValue,
+    dst_proto: JSValue,
+) {
+    let i: usize = 0;
+    while (i < 86) : (i += 1) {
+        copyOwnPropertyIfMissing(ctx, object_ctor, get_desc, def_prop, src_proto, dst_proto, SVG_GLOBAL_EVENT_HANDLER_NAMES[i]);
+    }
+}
+
 fn copyOwnPropertyIfMissing(
     ctx: *JSContext,
     object_ctor: JSValue,
@@ -1438,6 +1472,7 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
         copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, svg_el_proto, "dataset");
         copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, html_el_proto, "dataset");
         copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, svg_el_proto, "dataset");
+        copyGlobalEventHandlersIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, svg_el_proto);
     }
     const svg_el_ctor = unsafe { JS_NewCFunction2(ctx, qjs_svg_noop_ctor, "SVGElement", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, svg_el_ctor, svg_el_proto);
@@ -1573,6 +1608,7 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
             copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, mathml_proto, p);
             copyOwnPropertyIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, el_proto, mathml_proto, p);
         }
+        copyGlobalEventHandlersIfMissing(ctx, obj_ctor, get_desc_fn, def_prop_fn, html_el_proto, mathml_proto);
     }
     const mathml_ctor = unsafe { JS_NewCFunction2(ctx, qjs_svg_illegal_ctor, "MathMLElement", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, mathml_ctor, mathml_proto);
