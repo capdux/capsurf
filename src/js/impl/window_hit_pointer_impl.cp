@@ -3262,12 +3262,18 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 }
 
 @c fn whpWorkerPostMessageFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc == 0) {
-        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'Worker': 1 argument required, but only 0 present.");
+    if (!whpIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const ws = unsafe { JS_GetPropertyStr(ctx, this_val, "_ws") };
     defer JS_FreeValue(ctx, ws);
-    if (!whpIsObj(ws)) return jsUndefined();
+    if (jsIsException(ws)) return ws;
+    if (!whpIsObj(ws)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'Worker': 1 argument required, but only 0 present.");
+    }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3341,10 +3347,16 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     * = argc;
     * = argv;
     * = magic;
+    if (!whpIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const wstate = unsafe { func_data[0] };
     const ws = unsafe { JS_GetPropertyStr(ctx, this_val, "_ws") };
     defer JS_FreeValue(ctx, ws);
-    if (!whpIsObj(ws)) return jsUndefined();
+    if (jsIsException(ws)) return ws;
+    if (!whpIsObj(ws)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
 
     const done_v = unsafe { JS_GetPropertyStr(ctx, ws, "done") };
     const is_done = jsToBool(ctx, done_v);
@@ -3377,6 +3389,15 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     * = argc;
     * = argv;
     * = magic;
+    if (!whpIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const ws = unsafe { JS_GetPropertyStr(ctx, this_val, "_ws") };
+    defer JS_FreeValue(ctx, ws);
+    if (jsIsException(ws)) return ws;
+    if (!whpIsObj(ws)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const key = unsafe { func_data[0] };
     const atom = JS_ValueToAtom(ctx, key);
     const v = JS_GetProperty(ctx, this_val, atom);
@@ -3388,6 +3409,15 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
 @c fn whpWorkerOnSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
+    if (!whpIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const ws = unsafe { JS_GetPropertyStr(ctx, this_val, "_ws") };
+    defer JS_FreeValue(ctx, ws);
+    if (jsIsException(ws)) return ws;
+    if (!whpIsObj(ws)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const key = unsafe { func_data[0] };
     const v = whpGetArg(argc, argv, 0);
     const val = if (v.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();

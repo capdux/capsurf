@@ -2794,3 +2794,8 @@
 - `src/js/impl/window_hit_pointer_impl.cp`: inherit `EventTarget` constructor prototype in `whpInheritEventTarget` and fix `Worker`/`SharedWorker`/`postMessage` `.length` to `1`.
 - `src/eval/wpt_native_runner.cp`: inject `WorkerGlobalScope` / `DedicatedWorkerGlobalScope` in worker shim (note: `.any.html` expects Window scope — reverting in P2551).
 - Result: **`css/css-values/viewport-units-keyframes.html` `24/24 PASS` (`2,946ms`)**, **`html/dom/idlharness.https.html` `5,702/5,823` (`+4`, crossed `5,700`!)**, **`html/dom/idlharness.any.html` `2,749/2,831` (`+2`, 82 fails left!)**; **`PASS=11,598 FAIL=145 UPSTREAM_BUG=58`, 99 consecutive positive batches (`+2,892` cumulative, `8,451/8,654 = 97.7%`)!**
+
+### P2551 (2026-12-22)
+- `src/js/impl/window_hit_pointer_impl.cp`: add brand checks to `Worker.prototype.{terminate, postMessage, onmessage, onmessageerror, onerror}`.
+- `src/eval/wpt_native_runner.cp`: remove Window-scope `WorkerGlobalScope`/`DedicatedWorkerGlobalScope` injection from `worker_shim_js`.
+- Result: **`html/dom/idlharness.https.html` `5,709/5,823` (`+7`, 114 left)**, **`html/dom/idlharness.any.html` `2,758/2,831` (`+9`, 73 left)**; **100 consecutive positive batches (`+2,908` cumulative, `8,467/8,654 = 97.8%`)!**

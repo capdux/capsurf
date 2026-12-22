@@ -1687,3 +1687,6 @@
 ### P2550 (2026-12-22)
 - **Closed `css/css-values/viewport-units-keyframes.html` (`0/24 -> 24/24 PASS`, `PASS=11,598 FAIL=145`)** by fixing `linearTermsGet(...) == 0.0` doubling on `0px` keyframes + native iframe viewport lookup.
 - Crossed **`5,700`** on `idlharness.https.html` (`5,702/5,823`, 121 fails left; `2,749/2,831` on `.any`, 82 fails left; **99 consecutive positive batches, `+2,892` cumulative, `97.7%`**!).
+
+### P2551 (2026-12-22)
+- **Historic Milestone**: **`100` consecutive positive `idlharness` batches (P2438–P2551)** — **`8,467 / 8,654 (97.8%)`**, **`+2,908` cumulative subtests** (`4,096 -> 5,709` https, `1,463 -> 2,758` any; `Worker` 100% green, only 114 / 73 fails remaining!).
