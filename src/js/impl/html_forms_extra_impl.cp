@@ -1523,9 +1523,7 @@ fn feComputeValidationMessage(ctx: *JSContext, control: JSValue): JSValue {
 // ValidityState Constructor & Prototype & makeValidityState
 // ============================================================================
 
-@c fn qjs_validity_state_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
-    const ctrl = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+fn feCreateValidityStateObj(ctx: *JSContext, ctrl: JSValue): JSValue {
     const st = getFormsExtraState(ctx) orelse return webidlThrowTypeError(ctx, "ValidityState state missing");
     const obj = JS_NewObject(ctx);
     if (jsIsException(obj)) return obj;
@@ -1536,6 +1534,13 @@ fn feComputeValidationMessage(ctx: *JSContext, control: JSValue): JSValue {
         feWmSet(ctx, st, st.validity_control_map, obj, ctrl);
     }
     return obj;
+}
+
+@c fn qjs_validity_state_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn feGetValidityFlag(ctx: *JSContext, this_val: JSValue, idx: i32): JSValue {
@@ -1594,15 +1599,13 @@ fn feGetValidityFlag(ctx: *JSContext, this_val: JSValue, idx: i32): JSValue {
 fn feMakeValidityState(ctx: *JSContext, control: JSValue): JSValue {
     const st = getFormsExtraState(ctx) orelse return jsNull();
     if (!feIsObj(control)) {
-        let args: [1]JSValue = [control];
-        return unsafe { JS_CallConstructor(ctx, st.validity_ctor, 1, @ptrCast(&args[0])) };
+        return feCreateValidityStateObj(ctx, control);
     }
     const cached = feWmGet(ctx, st, st.validity_state_cache, control);
     if (!jsIsUndefined(cached) && !jsIsNull(cached)) return cached;
     JS_FreeValue(ctx, cached);
 
-    let args: [1]JSValue = [control];
-    const vs = unsafe { JS_CallConstructor(ctx, st.validity_ctor, 1, @ptrCast(&args[0])) };
+    const vs = feCreateValidityStateObj(ctx, control);
     if (!jsIsException(vs) && feIsObj(vs)) {
         feWmSet(ctx, st, st.validity_state_cache, control, vs);
     }
@@ -3599,7 +3602,7 @@ pub fn registerHtmlFormsExtra(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, vs_proto, "customError", qjs_vs_get_custom_error, null);
     webidlDefineGetterSetter(ctx, vs_proto, "valid", qjs_vs_get_valid, null);
 
-    const vs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_validity_state_ctor, "ValidityState", 1, JS_CFUNC_constructor, 0) };
+    const vs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_validity_state_ctor, "ValidityState", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, vs_ctor, vs_proto);
 
     const wm_ctor = unsafe { JS_GetPropertyStr(ctx, global, "WeakMap") };

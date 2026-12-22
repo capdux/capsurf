@@ -2593,3 +2593,9 @@
 - `src/js/impl/html_forms_aux_impl.cp`: add branded `HTMLFieldSetElement` accessors/methods (`willValidate`, `validity`, `validationMessage`, `checkValidity`, `reportValidity`, `setCustomValidity` with `argc < 1`) and `HTMLElement` ctor proto chain for `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`.
 - `src/js/impl/html_media_track_impl.cp`: register `HTMLSelectedContentElement` (inherits `HTMLElement`, illegal constructor).
 - Result: **`intersection-observer/nested-cross-origin-iframe.sub.html` `1/1 PASS`**, **`dom/events/scrolling/scrollend-event-fired-after-snap.html` `2/2 PASS` (`4,275ms`)**, `html/dom/idlharness.https.html` `5,180 -> 5,191/5,822` (`+11`), `html/dom/idlharness.any.html` `2,315 -> 2,326/2,831` (`+11`); **`PASS=11,593 FAIL=150 UPSTREAM_BUG=58`, 64 consecutive positive batches (`+1,958` cumulative).**
+
+### P2516 (2026-12-22)
+- `src/js/impl/html_forms_extra_impl.cp`: extract `feCreateValidityStateObj`, make `ValidityState` throw `TypeError("Illegal constructor")`, and change `ValidityState.length` from `1` to `0`.
+- `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/html_input_impl.cp`: use `makeValidityState` helper instead of `new ValidityState(...)`.
+- `src/js/impl/html_element_impl.cp`: add branded `HTMLDialogElement.prototype.closedBy` getter/setter.
+- Result: `html/dom/idlharness.https.html` `5,191 -> 5,194/5,822` (`+3`), `html/dom/idlharness.any.html` `2,326 -> 2,329/2,831` (`+3`); **65 consecutive positive batches (`+1,964` cumulative).**

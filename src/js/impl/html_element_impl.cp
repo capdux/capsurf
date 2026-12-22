@@ -2338,6 +2338,45 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
     return qjs_dialog_close(ctx, this_val, argc, argv);
 }
 
+@c fn qjs_dialog_get_closed_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "getAttribute") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsNewString(ctx, "auto");
+    const attr_s = jsNewString(ctx, "closedby");
+    defer JS_FreeValue(ctx, attr_s);
+    const res = jsCall1(ctx, get_fn, this_val, attr_s);
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res) || jsIsNull(res) || jsIsUndefined(res)) return jsNewString(ctx, "auto");
+    let raw_len: usize = 0;
+    const raw_ptr = unsafe { JS_ToCStringLen2(ctx, &raw_len, res, 0) };
+    if (raw_ptr == null) return jsNewString(ctx, "auto");
+    defer unsafe { JS_FreeCString(ctx, raw_ptr); }
+    const raw = unsafe { raw_ptr.?[0..raw_len] };
+    if (std.ascii.eqlIgnoreCase(raw, "any")) return jsNewString(ctx, "any");
+    if (std.ascii.eqlIgnoreCase(raw, "closerequest")) return jsNewString(ctx, "closerequest");
+    if (std.ascii.eqlIgnoreCase(raw, "none")) return jsNewString(ctx, "none");
+    return jsNewString(ctx, "auto");
+}
+
+@c fn qjs_dialog_set_closed_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!heRequireLocalBrand(ctx, this_val, "dialog")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const s = jsToStringValue(ctx, arg0);
+    if (jsIsException(s)) return s;
+    defer JS_FreeValue(ctx, s);
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "setAttribute") };
+    defer JS_FreeValue(ctx, set_fn);
+    if (!JS_IsFunction(ctx, set_fn)) return jsUndefined();
+    const attr_s = jsNewString(ctx, "closedby");
+    defer JS_FreeValue(ctx, attr_s);
+    const res = jsCall2(ctx, set_fn, this_val, attr_s, s);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
 @c fn qjs_dialog_get_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -2620,6 +2659,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
 
     webidlDefineGetterSetter(ctx, dlg_proto, "open", qjs_dialog_get_open, qjs_dialog_set_open);
     webidlDefineGetterSetter(ctx, dlg_proto, "returnValue", qjs_dialog_get_return_value, qjs_dialog_set_return_value);
+    webidlDefineGetterSetter(ctx, dlg_proto, "closedBy", qjs_dialog_get_closed_by, qjs_dialog_set_closed_by);
     webidlDefineMethod(ctx, dlg_proto, "show", qjs_dialog_show, 0);
     webidlDefineMethod(ctx, dlg_proto, "showModal", qjs_dialog_show_modal, 0);
     webidlDefineMethod(ctx, dlg_proto, "close", qjs_dialog_close, 1);

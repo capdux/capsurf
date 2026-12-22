@@ -851,7 +851,11 @@ fn fcComputeValidityFlags(ctx: *JSContext, control: JSValue): FcValidityFlags {
             JS_FreeValue(ctx, cached);
         }
     }
-    let st = fcNewGlobal1(ctx, "ValidityState", this_val);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const make_fn = unsafe { JS_GetPropertyStr(ctx, g, "makeValidityState") };
+    defer JS_FreeValue(ctx, make_fn);
+    let st = if (JS_IsFunction(ctx, make_fn)) fcCall1(ctx, make_fn, jsUndefined(), this_val) else JS_NewObject(ctx);
     if (jsIsUndefined(st) || jsIsException(st)) {
         if (jsIsException(st)) JS_FreeValue(ctx, st);
         st = JS_NewObject(ctx);

@@ -1564,3 +1564,6 @@
   - `scrollend-event-fired-after-snap.html`: touch action sequence bypassed `_suppressScrollSnap` + `pointerUp` snap reconcile, snapping every 20px step back to `0`.
 - Reverted the experimental `getIframeViewportDim` change in `html_image_iframe_impl.cp` after it re-introduced cross-iframe recursion.
 - `idlharness` hit `5,191/5,822` & `2,326/2,831` (**64 consecutive positive batches, `+1,958` cumulative**).
+
+### P2516 (2026-12-22)
+- Cleared `ValidityState` and added `HTMLDialogElement.closedBy`: `5,194/5,822` & `2,329/2,831` (**65 consecutive positive batches, `+1,964` cumulative**).

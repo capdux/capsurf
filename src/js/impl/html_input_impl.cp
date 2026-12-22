@@ -3285,12 +3285,12 @@ fn computeValidityFlags(ctx: *JSContext, control: JSValue): ValidityFlags {
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const vs_ctor = unsafe { JS_GetPropertyStr(ctx, g, "ValidityState") };
-    defer JS_FreeValue(ctx, vs_ctor);
+    const vs_fn = unsafe { JS_GetPropertyStr(ctx, g, "makeValidityState") };
+    defer JS_FreeValue(ctx, vs_fn);
     let st = jsUndefined();
-    if (JS_IsFunction(ctx, vs_ctor)) {
+    if (JS_IsFunction(ctx, vs_fn)) {
         let args: [1]JSValue = [this_val];
-        st = JS_CallConstructor(ctx, vs_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        st = JS_Call(ctx, vs_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
     } else {
         st = JS_NewObject(ctx);
     }
