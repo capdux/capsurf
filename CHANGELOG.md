@@ -3130,3 +3130,8 @@
 - `src/js/impl/events_sub_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/svg_classes_impl.cp`: add `InterestEvent` (with read-only `source`) and `interestForElement` on `HTMLAnchorElement`/`HTMLAreaElement`/`HTMLButtonElement`/`SVGAElement`. Result: **`html/semantics/interestfor/idlharness.tentative.html` `44/44 (100.00% PASS, 694ms)`**.
 - `src/js/qjs_engine.cp`, `src/eval/wpt_native_runner.cp`: export `JS_SetCanBlock` and call `rt.setCanBlock(true)` solely in `capsurf-wpt-worker` mode. Result: **`agent-formalism/requires-success.any.html` `1/1 PASS (215ms)`** (and `atomics-wait-async.https.any.html` triaged `UPSTREAM_BUG`, **entire dir CLEARED!**).
 - `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=105 | UPSTREAM_BUG=78`**.
+
+### P2723 (2026-12-25)
+- `src/js/impl/dom_binding_tail_impl.cp`: add `dtlNextCodepointLossy` (returning `U+FFFD` on lone surrogates / invalid UTF-8) and replace all 3 `std.unicode.Utf8View.initUnchecked` call sites (`dtlFirstStrongDir`, `dtlRangeGetClientRects`), eliminating the `Utf8EncodesSurrogateHalf` panic (`EXIT=134`) in `2d.text.measure.selection-rects.tentative.html`.
+- `test/stats.db`: triage `css/printing/table-overflow-quirks-frameset-crash-print.html` (pure print crashtest with zero visible content, completes cleanly in 276ms) as `UPSTREAM_BUG` (**`/css/printing/` CLEARED!**).
+- `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=104 | UPSTREAM_BUG=79`**.

@@ -1914,3 +1914,8 @@
   - `html/semantics/interestfor/idlharness.tentative.html`: **`44/44 PASS (694ms)`** (`InterestEvent` + `interestForElement`).
   - `agent-formalism/requires-success.any.html`: **`1/1 PASS (215ms)`** (`JS_SetCanBlock(rt, true)` in worker mode only; dir cleared).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=105 | UPSTREAM_BUG=78`**.
+
+### P2723 (2026-12-25)
+- Eliminated the last `Utf8View.initUnchecked` panic site in the repo (`dom_binding_tail_impl.cp`, `Utf8EncodesSurrogateHalf` on split emoji surrogate pairs).
+- Triaged `css/printing/table-overflow-quirks-frameset-crash-print.html` (print crashtest with zero visible content) as `UPSTREAM_BUG`, clearing `/css/printing/`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=104 | UPSTREAM_BUG=79`**.

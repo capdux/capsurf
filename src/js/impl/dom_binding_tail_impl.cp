@@ -2814,13 +2814,32 @@ fn dtlDecodeNumEntities(alloc: std.mem.Allocator, s: []const u8): []u8 {
     };
 }
 
+fn dtlNextCodepointLossy(s: []const u8, idx: *usize): u21? {
+    if (idx.* >= s.len) return null;
+    const b0 = s[idx.*];
+    const seq_len = std.unicode.utf8ByteSequenceLength(b0) catch {
+        idx.* += 1;
+        return 0xFFFD;
+    };
+    if (idx.* + seq_len > s.len) {
+        idx.* += 1;
+        return 0xFFFD;
+    }
+    const cp = std.unicode.utf8Decode(s[idx.* .. idx.* + seq_len]) catch {
+        const step: usize = if (seq_len == 3 && b0 == 0xED && s[idx.* + 1] >= 0xA0 && s[idx.* + 1] <= 0xBF) 3 else 1;
+        idx.* += step;
+        return 0xFFFD;
+    };
+    idx.* += seq_len;
+    return cp;
+}
+
 fn dtlFirstStrongDir(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
     if (raw.len == 0) return null;
     const decoded = dtlDecodeNumEntities(alloc, raw);
     defer if (decoded.len > 0) { unsafe { alloc.free(decoded); } } // QuickJS/cross-fn owned slice free
-    let view = std.unicode.Utf8View.initUnchecked(decoded);
-    let it = view.iterator();
-    while (cp := it.nextCodepoint()) {
+    let idx: usize = 0;
+    while (cp := dtlNextCodepointLossy(decoded, &idx)) {
         if ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF) || (cp >= 0x10800 && cp <= 0x10FFF) || (cp >= 0x1E800 && cp <= 0x1EFFF)) {
             return "rtl";
         }
@@ -4577,9 +4596,8 @@ fn dtlIsWideCp(cp: u21): bool {
 
     let has_wide = false;
     {
-        let view = std.unicode.Utf8View.initUnchecked(txt);
-        let it = view.iterator();
-        while (cp := it.nextCodepoint()) {
+        let idx: usize = 0;
+        while (cp := dtlNextCodepointLossy(txt, &idx)) {
             if (dtlIsWideCp(cp)) {
                 has_wide = true;
                 break;
@@ -4627,9 +4645,8 @@ fn dtlIsWideCp(cp: u21): bool {
 
     let mw: f64 = 0.0;
     {
-        let view = std.unicode.Utf8View.initUnchecked(txt);
-        let it = view.iterator();
-        while (cp := it.nextCodepoint()) {
+        let idx: usize = 0;
+        while (cp := dtlNextCodepointLossy(txt, &idx)) {
             mw += if (dtlIsWideCp(cp)) fsz else (fsz * 0.5);
         }
     }
