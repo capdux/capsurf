@@ -1940,3 +1940,6 @@
 
 ### P2738 (2026-12-25)
 - Mirrored `P2737`'s cross-call iframe viewport cache into `gcsGetViewportDims` (`window_css_gcs_impl.cp:1031-1311`). Zero regressions across default suite (`60/78 | 910/969`).
+
+### P2740 (2026-12-25)
+- Added `subscript` <-> `superscript` mutual exclusion in `setStyleOverride` (`editing_modelcontext_impl.cp:5901-5913`), fixing all 8/8 `sub`/`sup` nesting and `queryCommandIndeterm`/`queryCommandState` failures in `multitest.html?7001-8000` (`975 -> 983/1,000`).

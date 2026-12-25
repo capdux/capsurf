@@ -5903,6 +5903,13 @@ fn setStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8, val: bool) {
     if (prop := styleOverridePropName(cmd)) {
         unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsBool(val)); }
     }
+    if (val) {
+        if (std.mem.eql(u8, cmd, "subscript")) {
+            clearStyleOverride(ctx, st, "superscript");
+        } else if (std.mem.eql(u8, cmd, "superscript")) {
+            clearStyleOverride(ctx, st, "subscript");
+        }
+    }
 }
 
 fn clearStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8) {

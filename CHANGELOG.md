@@ -3164,3 +3164,7 @@
 ### P2738 (2026-12-25)
 - `src/js/impl/window_css_gcs_impl.cp` (`L1031-L1311`): mirror `P2737`'s 8-slot direct-mapped `@tls` cross-call iframe viewport cache (`g_gcs_iframe_vp_cache`) inside `gcsGetViewportDims`, keyed by `(ctx_ptr, global_ptr, doc_ptr, fe_ptr, fe_nid, parent_css_sig)`.
 - Verified: `cpc brief --strict-raii` `PASS` (`raw_alloc: 0, zig_unmanaged: 0`); `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`.
+
+### P2740 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`setStyleOverride`, `L5901-L5913`): mutually clear `superscript`/`subscript` override when enabling the other.
+- Verified: **`editing/run/multitest.html?7001-8000` `975 -> 983/1,000 (+8/8, 98.3%)`**.
