@@ -16308,6 +16308,13 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 delPruneEmptyInlineAncestors(ctx, range, new_sc, host);
             }
         }
+        const prune_root1 = if (jsIsObj(start_block)) start_block else host;
+        if (jsIsObj(prune_root1)) {
+            pruneEmptyInlineSubtree(ctx, range, prune_root1, jsNull(), alloc);
+        }
+        if (jsIsObj(end_block) && (!jsIsObj(prune_root1) || !jsStrictEq(end_block, prune_root1))) {
+            pruneEmptyInlineSubtree(ctx, range, end_block, jsNull(), alloc);
+        }
 
         if (jsIsObj(start_block) && jsIsObj(end_block) && !jsStrictEq(start_block, end_block)) {
             const sp = getPropCStr(ctx, start_block, "parentNode");

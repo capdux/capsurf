@@ -1879,3 +1879,6 @@
 - Proved `queryCommandState("stylewithcss") before` leak is WPT's upstream `editing/run/*.html` init (`styleWithCSS=true`) + `common/subset-tests.js` skipping out-of-slice `execCommand` calls; triaged `delete?3001-4000` (`999/1,000`) and `multitest?{1-1000,3001-4000}` (0 real engine bugs) as `UPSTREAM_BUG`.
 - Rebuilt fresh `-O ReleaseFast` `bin_wpt_rel/wpt_native_cli` and confirmed `Range-surroundContents.html`, `property-interpolations.html`, and `scroll-margin-propagation.html` still hit `timeout 120` under ReleaseFast (real hang/loop).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=112 | UPSTREAM_BUG=76`**.
+
+### P2700 (2026-12-25)
+- Fixed empty sibling inline shells after non-collapsed `delete` by invoking existing `pruneEmptyInlineSubtree` inside `performDeleteOrForwardDelete` (`L16311-L16317`), matching `performInsertText`: `multitest?8001-9000` jumped `942 -> 964/1,000 (+22)` with zero regressions on `delete?1k` (`989/1,000`) and `forwarddelete?1k` (`990/1,000`).

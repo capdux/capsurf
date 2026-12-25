@@ -3087,3 +3087,7 @@
 - `test/stats.db` triage (`Batch2692a`, `Batch2693a`, `Batch2694b`): proven 100% upstream WPT contradictions / `subsetTest` shard-boundary bugs -> `UPSTREAM_BUG` (`editing/run/delete.html?3001-4000` `999/1,000`, `editing/run/multitest.html?1-1000` `970/1,000`, `editing/run/multitest.html?3001-4000` `979/1,000`). Updated `editing/run/multitest.html?4001-5000` **`982 -> 992/1,000 (+10)`**.
 - Confirmed via fresh `-O ReleaseFast` build (`bin_wpt_rel/wpt_native_cli`) that `Range-surroundContents.html`, `css-anchor-position/property-interpolations.html`, and `intersection-observer/scroll-margin-propagation.html` all hit `timeout 120` due to real runtime hang/loop rather than debug slowness.
 - `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=112 | UPSTREAM_BUG=76`**.
+
+### P2700 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`performDeleteOrForwardDelete`, `L16311-L16317`): call `pruneEmptyInlineSubtree` on `start_block`/`host` (and `end_block`) after `delPruneEmptyInlineAncestors` to remove empty sibling inline shells (`<b></b>`, `<i></i>`, `<a></a>`, etc.) left by cross-boundary `deleteContents()`.
+- Verified: **`editing/run/multitest.html?8001-9000` `942 -> 964/1,000 (+22)`**, `delete.html?1001-2000` `989/1,000` (0 reg), `forwarddelete.html?1001-2000` `990/1,000` (0 reg).
