@@ -3325,3 +3325,13 @@
 - `src/js/impl/observer_impl.cp` (`L1840-1848`): set `__capsurf_in_vp_dims` guard inside `getDocViewportRect` (with `defer` restore) to bypass `wtgCvClientPropGetWrapper -> getComputedStyle`.
 - `src/js/impl/selector_impl.cp` (`L2046`): added missing `defer parts.deinit();` in `canonicalizeSelectorList`.
 - All 3 files pass `cpc fix` + `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).
+
+### P2765 (2026-12-26)
+- **Advanced `css/css-values/random-computed.tentative.html` (`157/160 -> 159/160`, `+2 subtests`, 1 left; cumulative `+11` from `148/160`)**:
+  - `src/js/impl/window_css_used_geom_impl.cp` (`L442-463`): added `ugRoundHalfToEven` for `ugFmtPrecision6` (`150000.5px -> 150000px`).
+  - `src/js/impl/window_css_rawmap_impl.cp`: added `rwIsRadialGradColorStopArg` so `radial-gradient` color stops resolve `%` while `at ...` keeps `random(fixed ...)`; inherited unregistered `varTemplates` properly and re-evaluated deferred `random()` under consuming property.
+- **Aligned list-marker module foundation (`_ref/moli/moli-layout/src/list.rs` + `taffy_tree.rs:941-971`)**:
+  - `src/layout/style_bridge.cp`: added `LayoutDisplay.InlineListItem = 21`.
+  - `src/layout/taffy_pass.cp` (`L4248-4298`): aligned `finishOutsideListMarkers` (`gap = font_size * 0.5`, relative to `content_box.x`) and used `isListItem()`.
+- `src/layout/taffy_driver.cp` (`L14060, 15613-15725`): added `td_axisHasIntrinsicOrRepeat` so orthogonal abspos grid items preserve Taffy's computed layout for intrinsic/repeat tracks (`grid-template-rows-fit-content-001.html` **`56,866 -> 50,881 px`, `-5,985 px`**).
+- Verified: `/css/css-lists/` **`173/182` (`413/422`, 0 regressions)**; all 5 modified files pass `cpc fix` + `cpc brief --strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`).

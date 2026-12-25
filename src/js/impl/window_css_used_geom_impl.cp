@@ -439,6 +439,16 @@ fn ugFmtFixed6(alloc: std.mem.Allocator, n: f64): []const u8 {
     return trimmed;
 }
 
+fn ugRoundHalfToEven(x: f64): f64 {
+    const fl = @floor(x);
+    const diff = x - fl;
+    if (diff < 0.5) return fl;
+    if (diff > 0.5) return fl + 1.0;
+    const half = fl * 0.5;
+    if (half == @floor(half)) return fl;
+    return fl + 1.0;
+}
+
 fn ugFmtPrecision6(alloc: std.mem.Allocator, n: f64): []const u8 {
     if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0";
     const a = @abs(n);
@@ -447,7 +457,7 @@ fn ugFmtPrecision6(alloc: std.mem.Allocator, n: f64): []const u8 {
     const dec_places_i = 5 - exp_i;
     if (dec_places_i <= 0) {
         const factor = std.math.pow(f64, 10.0, @as(f64, @floatFromInt(dec_places_i)));
-        const rounded = @round(n * factor) / factor;
+        const rounded = ugRoundHalfToEven(n * factor) / factor;
         const raw = std.fmt.allocPrint(alloc, "{d:.0}", .{rounded}) catch return "0";
         if (std.mem.eql(u8, raw, "-0")) return "0";
         return raw;

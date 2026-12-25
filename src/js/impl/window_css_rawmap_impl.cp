@@ -4102,6 +4102,35 @@ fn rwIsPctResolvableRandomProp(prop: []const u8): bool {
         rwEqlIgnoreCase(prop, "font-palette");
 }
 
+fn rwIsRadialGradColorStopArg(full_val: []const u8, random_idx: usize): bool {
+    let d: i32 = 0;
+    let seen_comma = false;
+    let i = random_idx;
+    while (i > 0) {
+        i -= 1;
+        const ch = full_val[i];
+        if (ch == ')') {
+            d += 1;
+        } else if (ch == '(') {
+            if (d == 0) {
+                let ne = i;
+                while (ne > 0 && rwIsIdentChar(full_val[ne - 1])) : (ne -= 1) {}
+                const fn_name = full_val[ne..i];
+                if (rwEqlIgnoreCase(fn_name, "radial-gradient") ||
+                    rwEqlIgnoreCase(fn_name, "repeating-radial-gradient")) {
+                    return seen_comma;
+                }
+                seen_comma = false;
+            } else {
+                d -= 1;
+            }
+        } else if (ch == ',' && d == 0) {
+            seen_comma = true;
+        }
+    }
+    return false;
+}
+
 fn rwFormatRandomNumber(alloc: std.mem.Allocator, val: f64, unit: RwCssMathUnit): ([]const u8)? {
     if (std.math.isNan(val) || std.math.isInf(val)) return null;
     const clean_v = if (val == 0.0) 0.0 else val;
@@ -4537,7 +4566,8 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32, full_va
     }
 
     const has_unresolvable_pct = (min_mv.has_pct || max_mv.has_pct || min_mv.unit == .pct || max_mv.unit == .pct || step_has_pct) &&
-        !rwIsPctResolvableRandomProp(st.cur_prop_name);
+        !rwIsPctResolvableRandomProp(st.cur_prop_name) &&
+        !rwIsRadialGradColorStopArg(full_val, random_idx);
     if (has_unresolvable_pct) {
         let r_ser = r;
         if (r_ser < 0.0) r_ser = 0.0;
@@ -7484,10 +7514,29 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
 
         let rep: ([]const u8)? = null;
         if (!is_env && var_name_valid && rwStartsWith(var_name, "--") && var_name.len > 2) {
-            if (rwHasFuncLocal(st, var_name) || st.custom_raw.contains(var_name) || rwMapHas(st.ctx, st.computed_map, var_name)) {
-                rep = rwResolveCustomProp(st, var_name, depth + 1);
-            } else {
-                rep = rwResolveRegisteredInitialValue(st, var_name);
+            let var_raw_random = false;
+            if (!rwHasFuncLocal(st, var_name)) {
+                if (raw_c := st.custom_raw.get(var_name)) {
+                    if (rwHasDeferredRandomCall(raw_c)) {
+                        const reg_c = rwGetRegisteredProp(st.ctx, st.global_obj, var_name);
+                        defer JS_FreeValue(st.ctx, reg_c);
+                        if (!rwIsValidObj(reg_c)) {
+                            rep = raw_c;
+                            var_raw_random = true;
+                        }
+                    }
+                }
+            }
+            if (!var_raw_random) {
+                if (rwHasFuncLocal(st, var_name) || st.custom_raw.contains(var_name) || rwMapHas(st.ctx, st.computed_map, var_name)) {
+                    rep = rwResolveCustomProp(st, var_name, depth + 1);
+                } else {
+                    rep = rwResolveRegisteredInitialValue(st, var_name);
+                }
+            } else if (!st.defer_random && rep != null && rwHasDeferredRandomCall(rep.?)) {
+                let rr_tainted = false;
+                rep = rwSubstituteStrTainted(st, rep.?, depth + 1, &rr_tainted);
+                if (rr_tainted) out_tainted.* = true;
             }
             if (rep != null && st.attr_tainted_custom.contains(var_name)) {
                 out_tainted.* = true;
@@ -10836,6 +10885,23 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         if (!is_hl_pseudo && !has_details_anc && rwIsValidObj(p) && rwGetIntProp(ctx, p, "nodeType", 0) == 1) {
             const p_raw_map = collectRawComputedMapReadonlyImpl(ctx, global_obj, alloc, p, "");
             defer JS_FreeValue(ctx, p_raw_map);
+            let p_tpl = rwGetPropStr(ctx, p_raw_map, "_varTemplates");
+            if (!rwIsValidObj(p_tpl)) {
+                JS_FreeValue(ctx, p_tpl);
+                if (fp := rwGetFullCacheProp("")) {
+                    const p_fc = rwGetPropStr(ctx, p, fp);
+                    defer JS_FreeValue(ctx, p_fc);
+                    if (rwIsValidObj(p_fc)) {
+                        p_tpl = rwGetPropStr(ctx, p_fc, "varTemplates");
+                    } else {
+                        p_tpl = jsNull();
+                    }
+                } else {
+                    p_tpl = jsNull();
+                }
+            }
+            defer JS_FreeValue(ctx, p_tpl);
+            const has_p_tpl = rwIsValidObj(p_tpl);
             const p_entries = rwMapEntriesArray(ctx, global_obj, p_raw_map);
             defer JS_FreeValue(ctx, p_entries);
             const plen = rwGetArrayLen(ctx, p_entries);
@@ -10851,13 +10917,25 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 if (rwStartsWith(ks, "--")) {
                     const reg = rwGetRegisteredProp(ctx, global_obj, ks);
                     defer JS_FreeValue(ctx, reg);
-                    if (rwIsValidObj(reg)) {
+                    const is_reg = rwIsValidObj(reg);
+                    if (is_reg) {
                         const inh_v = rwGetPropStr(ctx, reg, "inherits");
                         const is_false = inh_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, inh_v) == 0;
                         JS_FreeValue(ctx, inh_v);
                         if (is_false) continue;
                     }
-                    rwMapSetVal(ctx, computed_map, ks, vv);
+                    let used_tpl = false;
+                    if (!is_reg && has_p_tpl && rwMapHas(ctx, p_tpl, ks)) {
+                        if (tv := rwMapGetStr(ctx, alloc, p_tpl, ks)) {
+                            if (rwHasDeferredRandomCall(tv)) {
+                                rwMapSetStr(ctx, computed_map, ks, tv);
+                                used_tpl = true;
+                            }
+                        }
+                    }
+                    if (!used_tpl) {
+                        rwMapSetVal(ctx, computed_map, ks, vv);
+                    }
                 } else if (rwIsInheritedCssProp(ks)) {
                     rwMapSetVal(ctx, computed_map, ks, vv);
                 }

@@ -4245,7 +4245,7 @@ fn tp_nearestListItemAncestor(box_tree: *const BoxTree, box_id: u32): u32 {
     let guard: u32 = 0;
     while (cur != NULL_BOX_ID && box_tree.isValid(cur) && guard < TP_MAX_LAYOUT_DEPTH) : (guard += 1) {
         const node = &box_tree.nodes.items[@as(usize, cur)];
-        if (node.style.display == .ListItem || node.is_list_item) {
+        if (node.style.display.isListItem() || node.is_list_item) {
             return cur;
         }
         cur = node.parent;
@@ -4288,11 +4288,11 @@ pub fn finishOutsideListMarkers(
         }
 
         let marker = *layout_tree.boxes.items[@as(usize, marker_lbox_id)];
-        const gap: f32 = tp_maxF32(node.style.font_size * 0.35, 4.0);
+        const gap: f32 = node.style.font_size * 0.5;
         if (is_rtl) {
-            marker.border_box.x = li_box.border_box.x + li_box.border_box.width + gap;
+            marker.border_box.x = li_box.content_box.x + li_box.content_box.width + gap;
         } else {
-            marker.border_box.x = li_box.border_box.x - marker.border_box.width - gap;
+            marker.border_box.x = li_box.content_box.x - marker.border_box.width - gap;
         }
         marker.border_box.y = li_box.content_box.y;
         marker.syncBoxesFromBorderBox();

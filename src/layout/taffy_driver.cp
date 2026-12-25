@@ -14057,6 +14057,14 @@ struct GridAxisRange {
     size: f32,
 }
 
+fn td_axisHasIntrinsicOrRepeat(tracks: []const taffy.TrackSizingFunction): bool {
+    for (tf of tracks) {
+        if (tf.kind == .RepeatCount || tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) return true;
+        if (tf.kind == .Auto || tf.kind == .MinContent || tf.kind == .MaxContent || tf.kind == .FitContentPx || tf.kind == .FitContentPercent) return true;
+    }
+    return false;
+}
+
 fn td_resolveGridAxisForDescendant(
     tracks: []const taffy.TrackSizingFunction,
     gap_lp: taffy.LengthPercentage,
@@ -15612,8 +15620,11 @@ fn td_projectSubtree(
                 }
             } else if (c_gp_abs.writing_mode != 0 && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
                 // Horizontal-tb grid container with an orthogonal (vertical) abspos child:
-                // re-resolve against the grid area with writing-mode-aware inset & alignment.
+                // re-resolve against the grid area only when tracks are definite/fr (preserve
+                // Taffy's already-computed abspos layout for intrinsic/repeat tracks like fit-content()).
                 const g_style = ctx.taffy_tree.style(parent_tid) catch taffy.Style{};
+                const has_unresolved = td_axisHasIntrinsicOrRepeat(g_style.grid_template_rows) || td_axisHasIntrinsicOrRepeat(g_style.grid_template_columns);
+                if (!has_unresolved) {
                 const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
                 const p_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)];
                 const col_r = td_resolveGridAxisForDescendant(
@@ -15703,6 +15714,12 @@ fn td_projectSubtree(
                         false,
                         true,
                     );
+                }
+                } else {
+                    abs_x = parent_x + t_layout.location.x;
+                    abs_y = parent_y + t_layout.location.y;
+                    box_w = t_layout.size.width;
+                    box_h = t_layout.size.height;
                 }
             } else {
                 // Taffy's `layoutGridAbsoluteChildren` already resolved this abspos item against

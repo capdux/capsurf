@@ -52,6 +52,7 @@ pub enum LayoutDisplay: u8 {
     TableCaption = 18,
     ListItem = 19,
     FlowRoot = 20,
+    InlineListItem = 21,
 
     fn debugName(): string {
         switch (_) {
@@ -76,6 +77,7 @@ pub enum LayoutDisplay: u8 {
             .TableCaption => return "table-caption",
             .ListItem => return "list-item",
             .FlowRoot => return "flow-root",
+            .InlineListItem => return "inline list-item",
         }
     }
 
@@ -84,7 +86,8 @@ pub enum LayoutDisplay: u8 {
             || _ == .InlineBlock
             || _ == .InlineFlex
             || _ == .InlineGrid
-            || _ == .InlineTable;
+            || _ == .InlineTable
+            || _ == .InlineListItem;
     }
 
     fn isInlineFlow(): bool {
@@ -100,7 +103,7 @@ pub enum LayoutDisplay: u8 {
     }
 
     fn isListItem(): bool {
-        return _ == .ListItem;
+        return _ == .ListItem || _ == .InlineListItem;
     }
 
     fn isTable(): bool {
@@ -150,7 +153,7 @@ pub fn toTaffyDisplay(d: LayoutDisplay): taffy.Display {
     switch (d) {
         .None => return .None,
         .Contents => return .Block,
-        .Block, .Inline, .InlineBlock, .ListItem, .FlowRoot => return .Block,
+        .Block, .Inline, .InlineBlock, .ListItem, .InlineListItem, .FlowRoot => return .Block,
         .Flex, .InlineFlex => return .Flex,
         .Grid, .InlineGrid => return .Grid,
         .Table, .InlineTable => return .Table,

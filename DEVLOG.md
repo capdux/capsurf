@@ -2039,3 +2039,9 @@
 - Closed all 5 color subtests in `random-computed.tentative.html` (`152 -> 157/160`, cumulative `+9` since P2763) with a 2-line `ccHasRandomFuncCall` guard in `cssom_cascade_impl.cp`.
 - Also landed `__capsurf_in_vp_dims` guard in `observer_impl.cp` `getDocViewportRect` and `parts.deinit()` leak fix in `selector_impl.cp`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.
+
+### P2765 (2026-12-26)
+- `random-computed.tentative.html` hit **`159/160`** (last 1 subtest already prints identical `217063.7337` in `DBG_GCS_CMAP` — just a final JS wrapper check left).
+- Landed `InlineListItem` (`style_bridge.cp`) + `finishOutsideListMarkers` (`taffy_pass.cp`) + `td_axisHasIntrinsicOrRepeat` (`taffy_driver.cp`, `-5,985 px` on `fit-content-001`).
+- Submitted 4 consolidated module-level upstream tickets to `cp_agy` (`taffy-grid-baseline`, `css-math-typed-ast`, `taffy-subgrid`, `css-grid-template-parse`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.
