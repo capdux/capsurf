@@ -2072,3 +2072,7 @@
 ### P2771 — Clear `/css/css-inline/text-box-trim/` 100.00% + `styles_dirty` Cache + `taffy_driver.cp` Slimming
 - `text-box-trim`: both `not-at-page-edges-001-print.html` (`19,600px -> 0px`) and `002-print.html` (`4,800px -> 0px`) flipped cleanly on the first build (`52/52` subtests, `797ms`), pushing `PASS = 11,637 / 11,801 (98.61%), FAIL = 75`.
 - Decoupling `styles_dirty` from `layout_dirty` and reusing `cached_sheet` via FNV-1a hash broke open the `interpolation-testcommon.js` wall (`interpolate-size-interpolation.html` `84/84 PASS` in `21.1s`).
+
+### P2772 — In-place `cached_styles` Reuse
+- Eliminates per-call `ComputedStyle` array `mmap`/`munmap` on `sheet_hit` inside `ensureComputedStylesCached`.
+- Next high-leverage step: build a fresh Release binary (`-O ReleaseFast` LLVM) to run the 12 Debug-timeout tests (`9` `calc-size/animation/` + `property-interpolations.html` + `2` `canvas/element/text/`).

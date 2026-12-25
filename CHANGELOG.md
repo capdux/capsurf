@@ -3374,3 +3374,6 @@
 - `src/css/cascade.cp`: parse `rotate(180deg)` / `rotateZ(180deg)` into `transform_sx *= -1; transform_sy *= -1`.
 - `src/js/dom_binding.cp`: decouple `styles_dirty` from `layout_dirty`, add FNV-1a `cached_sheet` reuse, add `isLayoutBoxComputedProp` guard, replace `std.fmt.bufPrint` in `createJsElement` with stack decimal formatter (`interpolate-size-interpolation.html` now `84/84 PASS` in `21.1s`).
 - `src/layout/taffy_driver.cp`: integrate `@cap/taffy` native subgrid + baseline + `cap:css/gridTemplate.cp` (net `-2,500+` LOC), switch `TaffyTree` to `std.heap.c_allocator`, preserve `.Baseline`/`.LastBaseline` & `vertical-lr` `direction: rtl` (`subgrid/grid-gap-012.html` `1/1 PASS`, `56ms`).
+
+## P2772 (2026-12-26) — Reuse `cached_styles` in place on `sheet_hit`
+- `src/js/dom_binding.cp`: reuse `dom_ctx.cached_styles` in place when `sheet_hit && old_cs.len == count`, avoiding repeated `page_allocator.alloc/free` (`mmap`/`munmap`) inside `ensureComputedStylesCached`.

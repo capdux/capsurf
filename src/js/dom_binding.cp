@@ -3054,7 +3054,19 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         new_sheet_ptr = sp;
     }
     const sheet_ptr = if (sheet_hit) dom_ctx.cached_sheet.? else new_sheet_ptr.?;
-    const styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return null;
+    let styles_reused = false;
+    let styles: []ComputedStyle = undefined;
+    if (sheet_hit) {
+        if (old_cs := dom_ctx.cached_styles) {
+            if (old_cs.len == count) {
+                styles = old_cs;
+                styles_reused = true;
+            }
+        }
+    }
+    if (!styles_reused) {
+        styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return null;
+    }
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     applyShadowRootStyles(doc, styles, vw, vh);
     if (lt := dom_ctx.layout) {
@@ -3082,10 +3094,12 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         }
     }
     if (sheet_hit) {
-        if (old_cs := dom_ctx.cached_styles) {
-            unsafe { std.heap.page_allocator.free(old_cs); }
+        if (!styles_reused) {
+            if (old_cs := dom_ctx.cached_styles) {
+                unsafe { std.heap.page_allocator.free(old_cs); }
+            }
+            dom_ctx.cached_styles = styles;
         }
-        dom_ctx.cached_styles = styles;
     } else {
         dom_ctx.invalidateCachedStyles();
         dom_ctx.cached_styles = styles;
