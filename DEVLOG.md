@@ -1958,3 +1958,7 @@
 
 ### P2746 (2026-12-25)
 - Lifted `delete.html?4001-5000` to **`992/1,000` (+11 from 981, 0 reg)** with ancestor inline `color` strip and `delReplaceEmptyHostPWithBr`; tail sweeps gained +5 subtests (`forwarddelete?6k 961/1,000`, `delete?7k-last 732/842`).
+
+### P2748 (2026-12-25)
+- **Double exact closure (`FAIL: 98 -> 96`)**: guarding `delReplaceEmptyHostPWithBr` with `orig_sc_is_host` fixed the exact 3/3 remaining real bugs in BOTH `delete.html?4001-5000` (`995/1,000`, +14 vs 981) and `forwarddelete.html?4001-5000` (`999/1,000`, +52 vs 947, 99.90%). Both triaged `UPSTREAM_BUG`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=96 | UPSTREAM_BUG=86`**.

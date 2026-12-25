@@ -3194,3 +3194,10 @@
   - `delReplaceEmptyHostPWithBr` (`L16277-L16311`, `L16719-L16739`): replace empty `<p>` direct child of `host` with `<br>` when surrounded by sibling blocks.
 - Verified: **`editing/run/delete.html?4001-5000` `991 -> 992/1,000 (+11 vs 981, 0 reg)`**, `delete.html?1001-2000` `989/1,000` (0 reg).
 - `test/stats.db` sweep (`Batch2745b`): `forwarddelete?6001-7000` `959 -> 961/1,000 (+2)`, `delete?7001-last` `729 -> 732/842 (+3)`.
+
+### P2748 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`L16717-L16738`): guard `delReplaceEmptyHostPWithBr` with `orig_sc_is_host` (`jsStrictEq(sc, host)`) so selections starting inside `<p>` (`<p>[bar]</p>`, `<p>{bar}</p>`, `<p>{bar</p>}`) preserve `<p><br></p>`.
+- Verified:
+  - **`editing/run/delete.html?4001-5000`: `992 -> 995/1,000 (+14 vs 981)`** (remaining 5/5 all WPT `subsetTest` shard-boundary quirks -> `UPSTREAM_BUG`).
+  - **`editing/run/forwarddelete.html?4001-5000`: `996 -> 999/1,000 (+52 vs 947, 99.90%)`** (last 1 fail is WPT `subsetTest` `stylewithcss` shard-boundary quirk -> `UPSTREAM_BUG`).
+- `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=96 | UPSTREAM_BUG=86`**.

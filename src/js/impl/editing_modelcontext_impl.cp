@@ -16714,25 +16714,26 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             }
             JS_FreeValue(ctx, right_tn);
         }
+        const orig_sc_is_host = jsIsObj(host) && jsStrictEq(sc, host);
         if (jsIsObj(after_sc) && getPropInt(ctx, after_sc, "nodeType", 0) == 1 && delGetChildCount(ctx, after_sc) == 0) {
             if (delIsTableCellElem(ctx, after_sc, alloc)) {
                 delEnsureTableCellPlaceholderBr(ctx, doc, range, after_sc, alloc);
             } else if (jsIsObj(host) && jsStrictEq(after_sc, host)) {
                 delEnsureEditingHostPlaceholderBr(ctx, doc, range, host, alloc);
-            } else if (delReplaceEmptyHostPWithBr(ctx, doc, range, after_sc, host, alloc)) {
+            } else if (orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, after_sc, host, alloc)) {
                 // Replaced empty host-direct <p> between siblings with <br>.
             } else if (isBlockNodeForEditing(ctx, after_sc)) {
                 delEnsureBlockPlaceholderBr(ctx, doc, range, after_sc, alloc);
             }
         } else if (jsIsObj(start_block) && delGetChildCount(ctx, start_block) == 0) {
-            if (!delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc)) {
+            if (!(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
                 const sbp = getPropCStr(ctx, start_block, "parentNode");
                 if (jsIsObj(sbp)) {
                     delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
                 }
                 JS_FreeValue(ctx, sbp);
             }
-        } else if (jsIsObj(end_block) && delGetChildCount(ctx, end_block) == 0) {
+        } else if (orig_sc_is_host && jsIsObj(end_block) && delGetChildCount(ctx, end_block) == 0) {
             * = delReplaceEmptyHostPWithBr(ctx, doc, range, end_block, host, alloc);
         }
 
