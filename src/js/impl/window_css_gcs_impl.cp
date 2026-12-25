@@ -1783,7 +1783,10 @@ fn gcsTryNativeComputedProp(
             gcsContainsAsciiCI(anim_style_attr, "if(") ||
             gcsContainsAsciiCI(anim_style_attr, "sibling-index(") || gcsContainsAsciiCI(anim_style_attr, "sibling-count(") ||
             gcsHasWordCI(anim_style_attr, "inherit") || gcsHasWordCI(anim_style_attr, "unset") ||
-            gcsContainsAsciiCI(anim_style_attr, "revert")) {
+            gcsContainsAsciiCI(anim_style_attr, "revert") ||
+            gcsContainsAsciiCI(anim_style_attr, "calc-size(") ||
+            ((std.mem.eql(u8, prop_name, "height") || std.mem.eql(u8, prop_name, "width")) &&
+             (gcsHasWordCI(anim_style_attr, "auto") || gcsContainsAsciiCI(anim_style_attr, "-content") || gcsContainsAsciiCI(anim_style_attr, "stretch")))) {
             return null;
         }
     }

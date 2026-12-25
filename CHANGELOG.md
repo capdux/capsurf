@@ -3346,3 +3346,8 @@
   - `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_typed_om_impl.cp`: added `_preUsedCalcSize` / `__capsurf_getPreUsedCalcSize` hook for `computedStyleMap()`.
 - All 6 committed files pass `cpc fix` + `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).
 - (`src/layout/taffy_driver.cp` `@cap/taffy` baseline integration kept unstaged pending double-baseline removal & `vertical-rl` `first_baseline_x` fix.)
+
+## P2767 (2026-12-26) — `calc-size-interpolation-expansion.html` 11/11 PASS (`FAIL 82 -> 81`)
+- `src/js/impl/animations_css_impl.cp`: add `restorePreUsedCalcSizeInSnapshotWithRawMap` and allow before-change snapshot when inline style has transition/animation (`!eng.snapshots_initialized && !elInlineStyleHasAnimOrTrans(ctx, el)`).
+- `src/js/impl/window_css_gcs_impl.cp`: guard `gcsTryNativeComputedProp` against bypassing live computed map for `calc-size(` or intrinsic sizing keywords on `width`/`height`.
+- Verified & acked `cap:css` upstream tickets `task-capsurf-20261226-css-math-nested-calc-size` and `task-capsurf-20261226-css-math-nested-nodistrib` (`calc-size-interpolation-expansion.html` 11/11 PASS in 1,676ms).

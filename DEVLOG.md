@@ -2051,3 +2051,8 @@
 - **Integrated & acked `task-capsurf-20261226-css-math-typed-ast`** (`-445` net lines deleted across 3 CSS modules). Isolated why `calc-size-interpolation-expansion.html` still fails `0/11`: `window_css_gcs_impl.cp` runs `applyUsedValuesToComputedMap` before `gcsSyncAnimStateAfterUsed`, so `TransitionRecord` receives `"0px"`/`"40px"` instead of pre-used `calc-size(...)`.
 - **`cp_agy` resolved all 4/4 module-level tickets in ~35 min**: `taffy-grid-baseline`, `css-math-typed-ast` (acked), `css-grid-template-parse`, `taffy-subgrid`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,630 (98.55%) | FAIL=82 | UPSTREAM_BUG=89`**.
+
+### P2767 — `calc-size-interpolation-expansion.html` 11/11 PASS
+- Upstream `cap:css` `mathAst.cp` / `mathAstCore.cp` now preserve nested `calc-size` basis chains and avoid distributing outer interpolation factors (`distribute_sums=false`).
+- Combined with `restorePreUsedCalcSizeInSnapshotWithRawMap` and inline transition/animation before-change snapshot capture, `calc-size-interpolation-expansion.html` jumped `0/11 -> 6/11 -> 7/11 -> 8/11 -> 11/11 PASS` (`PASS = 11,631 / 11,801 = 98.56%, FAIL = 81`).
+- Acked `task-capsurf-20261226-taffy-grid-baseline`, `taffy-grid-col-bl-avail-h`, and `taffy-flexbox-baselines` after `/css/css-grid/alignment/self-baseline/` jumped `13/42 -> 22/42` (9 remaining temporary regressions under diagnosis).

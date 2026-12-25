@@ -2740,6 +2740,32 @@ fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el:
     restoreAutoMinSizingInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, snapshot, jsNull());
 }
 
+fn restorePreUsedCalcSizeInSnapshotWithRawMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue, provided_raw_map: JSValue) {
+    let owned_raw_map = false;
+    let raw_map = provided_raw_map;
+    if (raw_map.tag != JS_TAG_OBJECT) {
+        raw_map = getRawComputedMapReadonly(ctx, el, pseudo_s);
+        if (raw_map.tag != JS_TAG_OBJECT) return;
+        owned_raw_map = true;
+    }
+    defer if (owned_raw_map) JS_FreeValue(ctx, raw_map);
+
+    const sizing_props: [13][]const u8 = [
+        "width", "height", "min-width", "min-height", "max-width", "max-height",
+        "inline-size", "block-size", "min-inline-size", "min-block-size",
+        "max-inline-size", "max-block-size", "flex-basis",
+    ];
+    for (sp of sizing_props) {
+        if (rv := mapGetStr(ctx, alloc, raw_map, sp)) {
+            defer freeSlice(alloc, rv);
+            const rt = trimAscii(rv);
+            if (startsWithIgnoreCase(rt, "calc-size(") || isAnimIntrinsicKw(rt)) {
+                mapSetStr(ctx, snapshot, sp, rt);
+            }
+        }
+    }
+}
+
 fn isAnimIntrinsicKw(s: []const u8): bool {
     return eqlIgnoreCase(s, "auto") || eqlIgnoreCase(s, "min-content") ||
         eqlIgnoreCase(s, "max-content") || eqlIgnoreCase(s, "fit-content") ||
@@ -8723,6 +8749,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     const static_snapshot = cloneJsMap(ctx, computed_map);
     if (jsIsNull(static_snapshot)) return jsUndefined();
     restoreAutoMinSizingInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, static_snapshot, raw_map_arg);
+    restorePreUsedCalcSizeInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, static_snapshot, raw_map_arg);
 
     // 1. Handle CSS Transitions
     let tr_specs = parseTransitionSpecs(ctx, alloc, static_snapshot);
@@ -9442,7 +9469,7 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     const el = unsafe { argv[0] };
     if (el.tag != JS_TAG_OBJECT) return jsUndefined();
     const eng = getEngineState(ctx) ?? return jsUndefined();
-    if (!eng.snapshots_initialized) return jsUndefined();
+    if (!eng.snapshots_initialized && !elInlineStyleHasAnimOrTrans(ctx, el)) return jsUndefined();
     const nt = unsafe { JS_GetPropertyStr(ctx, el, "nodeType") };
     let nt_f: f64 = 0.0;
     const is_elem = !jsIsException(nt) && jsValToDouble(ctx, nt, &nt_f) && nt_f == 1.0;
