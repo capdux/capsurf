@@ -2108,3 +2108,7 @@
 
 ### P2779 — Clear `/dom/events/scrolling/` (`100%`, `FAIL 64 -> 63`)
 - `WPT_DEBUG_SCROLL=1` pinpointed `scrollend-event-fires-to-iframe-window.html` in a single line: at `(220, 20)` outside the `200x200` `#scroller`, `wtgTdSubdocHitTest` returned `#inner-spacer` because it lacked ancestor `overflow` clipping. Adding `wtgTdIsClippedByAncestorOverflow` immediately flipped it to `6/6 PASS` (12th full directory cleared!).
+
+### P2780 — `repeat-auto-fill-{002,003,004}` All `22,209 -> 0 px` (`FAIL 63 -> 62`)
+- Skipping the obsolete `td_fixGridAutoPlacementOrder` workaround for subgrids at `taffy_driver.cp:10724` paired with `cp_agy`'s native CSS Grid §8.5 Step 2 & Step 4 auto-placement (`task-capsurf-20261226-taffy-subgrid-missing-line-22k`) eliminated the exact `22,209 px` diff across `repeat-auto-fill-{001,002,003,004}.html`, flipping `002`, `003`, and `004` straight to `PASS` on the first build.
+- `self-baseline/` (42 tests) dropped further to `3,863ms` (`3.9×` faster than `14,960ms`).

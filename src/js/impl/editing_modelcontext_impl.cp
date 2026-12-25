@@ -13055,6 +13055,7 @@ fn tryLiftSingleChildBareBold(ctx: *JSContext, node: JSValue, cmd: []const u8, a
     const is_neg_span = ok_wrap && isNegatingStyleSpanForCmd(ctx, node, tag, cmd);
     if (tag.len > 0) unsafe { alloc.free(tag); }
     if (!ok_wrap || is_neg_span) return jsNull();
+    let verify_after_lift = false;
     if (elemHasIdOrClass(ctx, node, alloc)) {
         if (cw := getComputedStyleProp(ctx, node, "fontWeight", alloc)) {
             defer unsafe { alloc.free(cw); }
@@ -13070,6 +13071,7 @@ fn tryLiftSingleChildBareBold(ctx: *JSContext, node: JSValue, cmd: []const u8, a
                     }
                 }
                 if (cur_b != par_b) return jsNull();
+                verify_after_lift = true;
             }
         }
     }
@@ -13125,6 +13127,36 @@ fn tryLiftSingleChildBareBold(ctx: *JSContext, node: JSValue, cmd: []const u8, a
     const afr = unsafe { JS_Call(ctx, app_fc, fc, 1, @ptrCast(&af[0])) };
     if (jsIsException(afr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, afr);
 
+    if (verify_after_lift) {
+        let stays_bold = true;
+        if (aw := getComputedStyleProp(ctx, node, "fontWeight", alloc)) {
+            stays_bold = isCssFontWeightBoldStr(aw);
+            unsafe { alloc.free(aw); }
+        }
+        if (!stays_bold) {
+            let undo_ia: [2]JSValue = [node, fc];
+            const undo_ir = unsafe { JS_Call(ctx, ins_p, parent, 2, @ptrCast(&undo_ia[0])) };
+            if (jsIsException(undo_ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, undo_ir);
+
+            while (true) {
+                const ch_u = getPropCStr(ctx, node, "firstChild");
+                if (!jsIsObj(ch_u)) {
+                    JS_FreeValue(ctx, ch_u);
+                    break;
+                }
+                let undo_aa: [1]JSValue = [ch_u];
+                const undo_ar = unsafe { JS_Call(ctx, app_fc, fc, 1, @ptrCast(&undo_aa[0])) };
+                if (jsIsException(undo_ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, undo_ar);
+                JS_FreeValue(ctx, ch_u);
+            }
+
+            let undo_af: [1]JSValue = [fc];
+            const undo_afr = unsafe { JS_Call(ctx, app_n, node, 1, @ptrCast(&undo_af[0])) };
+            if (jsIsException(undo_afr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, undo_afr);
+            return jsNull();
+        }
+    }
+
     return JS_DupValue(ctx, fc);
 }
 
@@ -13156,10 +13188,13 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
         }
     }
     let merged_prev = false;
-    if (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc) ||
-        (isSamePureStyleElem(ctx, target, target, cmd, false, alloc) && isPureTagOrStyleSpanForMerge(ctx, prev, cmd, style_with_css, alloc)))
+    const skip_prev_bare_bold = !did_lift_prev && style_with_css && std.mem.eql(u8, cmd, "bold") &&
+        !isSpanElementForMerge(ctx, prev, alloc) && isSpanElementForMerge(ctx, target, alloc);
+    if (!skip_prev_bare_bold &&
+        (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc) ||
+            (isSamePureStyleElem(ctx, target, target, cmd, false, alloc) && isPureTagOrStyleSpanForMerge(ctx, prev, cmd, style_with_css, alloc))))
     {
-        if (!did_lift_prev && style_with_css && (std.mem.eql(u8, cmd, "bold") || std.mem.eql(u8, cmd, "underline")) &&
+        if (!did_lift_prev && style_with_css && std.mem.eql(u8, cmd, "underline") &&
             !isSpanElementForMerge(ctx, prev, alloc) && isSpanElementForMerge(ctx, target, alloc))
         {
             const ins_t = getPropCStr(ctx, target, "insertBefore");
@@ -13286,6 +13321,48 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
             JS_FreeValue(ctx, prev2);
         }
     }
+    if (!merged_prev && jsIsObj(prev) && getPropInt(ctx, prev, "nodeType", 0) == 1 && std.mem.eql(u8, cmd, "bold")) {
+        const ptag_b = getNodeTagLower(ctx, prev, alloc);
+        const is_span_b = std.mem.eql(u8, ptag_b, "span");
+        if (ptag_b.len > 0) unsafe { alloc.free(ptag_b); }
+        if (is_span_b) {
+            const p_fc = getPropCStr(ctx, prev, "firstChild");
+            const p_lc = getPropCStr(ctx, prev, "lastChild");
+            const sole_bold_child = jsIsObj(p_fc) && jsIsObj(p_lc) && jsStrictEq(p_fc, p_lc) &&
+                isSamePureStyleElem(ctx, p_fc, target, cmd, style_with_css, alloc);
+            JS_FreeValue(ctx, p_fc);
+            JS_FreeValue(ctx, p_lc);
+            if (sole_bold_child) {
+                const prev2_b = getPropCStr(ctx, prev, "previousSibling");
+                if (isSamePureStyleElem(ctx, prev2_b, target, cmd, style_with_css, alloc)) {
+                    const app_prev2_b = getPropCStr(ctx, prev2_b, "appendChild");
+                    if (JS_IsFunction(ctx, app_prev2_b)) {
+                        let pa_b: [1]JSValue = [prev];
+                        const pr_b = unsafe { JS_Call(ctx, app_prev2_b, prev2_b, 1, @ptrCast(&pa_b[0])) };
+                        if (jsIsException(pr_b)) * = JS_GetException(ctx) else JS_FreeValue(ctx, pr_b);
+                        let ch_b = getPropCStr(ctx, target, "firstChild");
+                        while (jsIsObj(ch_b)) {
+                            const nch_b = getPropCStr(ctx, ch_b, "nextSibling");
+                            let aa_b: [1]JSValue = [ch_b];
+                            const ar_b = unsafe { JS_Call(ctx, app_prev2_b, prev2_b, 1, @ptrCast(&aa_b[0])) };
+                            if (jsIsException(ar_b)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar_b);
+                            JS_FreeValue(ctx, ch_b);
+                            ch_b = nch_b;
+                        }
+                        JS_FreeValue(ctx, ch_b);
+                        let ra_b: [1]JSValue = [target];
+                        const rr_b = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra_b[0])) };
+                        if (jsIsException(rr_b)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr_b);
+                        JS_FreeValue(ctx, target);
+                        target = JS_DupValue(ctx, prev2_b);
+                        merged_prev = true;
+                    }
+                    JS_FreeValue(ctx, app_prev2_b);
+                }
+                JS_FreeValue(ctx, prev2_b);
+            }
+        }
+    }
     JS_FreeValue(ctx, prev);
 
     let next = getPropCStr(ctx, target, "nextSibling");
@@ -13303,7 +13380,9 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
             JS_FreeValue(ctx, lifted_n);
         }
     }
-    if (isSamePureStyleElem(ctx, target, next, cmd, style_with_css, alloc)) {
+    const skip_next_bare_bold = !did_lift_next && style_with_css && std.mem.eql(u8, cmd, "bold") &&
+        isSpanElementForMerge(ctx, target, alloc) && !isSpanElementForMerge(ctx, next, alloc);
+    if (!skip_next_bare_bold && isSamePureStyleElem(ctx, target, next, cmd, style_with_css, alloc)) {
         if (did_lift_next || (style_with_css && (std.mem.eql(u8, cmd, "bold") || std.mem.eql(u8, cmd, "underline")) &&
             !isSpanElementForMerge(ctx, target, alloc) && isSpanElementForMerge(ctx, next, alloc)))
         {
@@ -13325,6 +13404,30 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
                 let ra2: [1]JSValue = [target];
                 const rr2 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra2[0])) };
                 if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
+                if (did_lift_next && skip_prev_bare_bold) {
+                    const prev_after = getPropCStr(ctx, next, "previousSibling");
+                    if (isSamePureStyleElem(ctx, prev_after, next, cmd, style_with_css, alloc) &&
+                        !isSpanElementForMerge(ctx, prev_after, alloc))
+                    {
+                        const first_nch2 = getPropCStr(ctx, next, "firstChild");
+                        while (true) {
+                            const ch3 = getPropCStr(ctx, prev_after, "firstChild");
+                            if (!jsIsObj(ch3)) {
+                                JS_FreeValue(ctx, ch3);
+                                break;
+                            }
+                            let ia3: [2]JSValue = [ch3, first_nch2];
+                            const ir3 = unsafe { JS_Call(ctx, ins_n, next, 2, @ptrCast(&ia3[0])) };
+                            if (jsIsException(ir3)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir3);
+                            JS_FreeValue(ctx, ch3);
+                        }
+                        JS_FreeValue(ctx, first_nch2);
+                        let ra3: [1]JSValue = [prev_after];
+                        const rr3 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra3[0])) };
+                        if (jsIsException(rr3)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr3);
+                    }
+                    JS_FreeValue(ctx, prev_after);
+                }
             }
             JS_FreeValue(ctx, ins_n);
         } else {
@@ -24797,6 +24900,54 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 }
                 JS_FreeValue(ctx, gp_m);
                 JS_FreeValue(ctx, p_m);
+            }
+        }
+        if (std.mem.eql(u8, cmd, "bold")) {
+            let ti_b: usize = 0;
+            while (ti_b < sel_texts.items.len) : (ti_b += 1) {
+                const t_b = sel_texts.items[ti_b];
+                const p_b = getPropCStr(ctx, t_b, "parentNode");
+                if (!jsIsObj(p_b) || !isSamePureStyleElem(ctx, p_b, p_b, cmd, style_with_css_s, alloc)) {
+                    JS_FreeValue(ctx, p_b);
+                    continue;
+                }
+                const gp_b = getPropCStr(ctx, p_b, "parentNode");
+                if (!jsIsObj(gp_b) || (jsIsObj(host_m) && jsStrictEq(gp_b, host_m)) || getPropInt(ctx, gp_b, "nodeType", 0) != 1) {
+                    JS_FreeValue(ctx, gp_b);
+                    JS_FreeValue(ctx, p_b);
+                    continue;
+                }
+                const ggp_b = getPropCStr(ctx, gp_b, "parentNode");
+                if (!jsIsObj(ggp_b) || (jsIsObj(host_m) && jsStrictEq(ggp_b, host_m)) || getPropInt(ctx, ggp_b, "nodeType", 0) != 1) {
+                    JS_FreeValue(ctx, ggp_b);
+                    JS_FreeValue(ctx, gp_b);
+                    JS_FreeValue(ctx, p_b);
+                    continue;
+                }
+                const ggp_fc = getPropCStr(ctx, ggp_b, "firstChild");
+                const ggp_lc = getPropCStr(ctx, ggp_b, "lastChild");
+                const ggp_sole = jsIsObj(ggp_fc) && jsIsObj(ggp_lc) && jsStrictEq(ggp_fc, gp_b) && jsStrictEq(ggp_lc, gp_b);
+                JS_FreeValue(ctx, ggp_fc);
+                JS_FreeValue(ctx, ggp_lc);
+                if (ggp_sole && !subtreeHasUnselectedEditableText(ctx, ggp_b, &sel_texts)) {
+                    const ggp_tag = getNodeTagLower(ctx, ggp_b, alloc);
+                    const is_ggp_bold = isPureBareTagForCmd(ctx, ggp_b, ggp_tag, cmd) ||
+                        isSamePureStyleElem(ctx, ggp_b, ggp_b, cmd, style_with_css_s, alloc);
+                    if (ggp_tag.len > 0) unsafe { alloc.free(ggp_tag); }
+                    if (is_ggp_bold) {
+                        let gp_is_bold = true;
+                        if (gpw := getComputedStyleProp(ctx, gp_b, "fontWeight", alloc)) {
+                            gp_is_bold = isCssFontWeightBoldStr(gpw);
+                            unsafe { alloc.free(gpw); }
+                        }
+                        if (!gp_is_bold) {
+                            unwrapPreservingChildren(ctx, ggp_b);
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, ggp_b);
+                JS_FreeValue(ctx, gp_b);
+                JS_FreeValue(ctx, p_b);
             }
         }
         if (jsIsObj(first_sel_t) && jsIsObj(last_sel_t)) {

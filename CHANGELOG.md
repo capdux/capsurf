@@ -3429,3 +3429,8 @@
 - `src/js/impl/window_tail_globals_impl.cp` (`L14630-L14765`): add zero-alloc ancestor `overflow` clip check (`wtgTdIsClippedByAncestorOverflow`) in `wtgTdSubdocHitTest` so wheel scrolls outside `#scroller` (`200x200`) at `(220, 20)` no longer hit `#inner-spacer`, plus `WPT_DEBUG_SCROLL=1` logging -> **`dom/events/scrolling/scrollend-event-fires-to-iframe-window.html`: `6/6 PASS` (`18.2s`)**, clearing **`/dom/events/scrolling/` 100.00%** (12th full directory cleared!).
 - `src/js/impl/html_image_iframe_impl.cp` (`L5631-L5700`): add `vh`/`vw`, `getComputedStyle`, and `scrollHeight`/`clientHeight` fallbacks to `getFrameScrollBounds()`.
 - Result: **`PASS = 11,649 / 11,801 (98.71%) | FAIL = 63 | UPSTREAM_BUG = 89`**.
+
+## P2780 (2026-12-26) — `repeat-auto-fill-{002,003,004}` All `22,209 -> 0 px` PASS (`FAIL 63 -> 62`)
+- `src/layout/taffy_driver.cp:10724`: skip legacy `td_fixGridAutoPlacementOrder` workaround for subgrid containers in conjunction with upstream `cp_agy` `task-capsurf-20261226-taffy-subgrid-missing-line-22k` (CSS Grid §8.5 Step 2 & Step 4 native cursor auto-placement in `packages/taffy/src/grid.cp`) -> **`repeat-auto-fill-{002,003,004}.html` all `0 px` PASS (`2/8 -> 5/8`)**, and `repeat-auto-fill-001.html` dropped `-22,209 px` (`52,274 -> 30,065 px`).
+- `src/js/impl/editing_modelcontext_impl.cp`: C1a/C1b/C2 `.notbold` guard + `skip_prev_bare_bold` / `skip_next_bare_bold` (`bold.html?1-1000` `997 -> 999/1000`, `bold.html?2001-3000` `989 -> 993/1000`).
+- Result: **`PASS = 11,650 / 11,801 (98.72%) | FAIL = 62 | UPSTREAM_BUG = 89`**.

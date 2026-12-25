@@ -10721,7 +10721,9 @@ fn td_buildTaffySubtree(
                 }
             }
         }
-        td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items, eff_exp_cols, eff_exp_rows)?;
+        if (!style.grid_subgrid_columns && !style.grid_subgrid_rows) {
+            td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items, eff_exp_cols, eff_exp_rows)?;
+        }
     }
 
     if (child_taffy_ids.items.len == 0
