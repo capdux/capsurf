@@ -57,6 +57,7 @@ pub @c {
     fn JS_SetMaxStackSize(rt: *JSRuntime, stack_size: usize);
     fn JS_UpdateStackTop(rt: *JSRuntime);
     fn JS_SetInterruptHandler(rt: *JSRuntime, cb: (@c fn(rt: *JSRuntime, opaque_ptr: *!?): i32)?, opaque_ptr: *!?);
+    fn JS_SetCanBlock(rt: *JSRuntime, can_block: bool);
     fn JS_SetRuntimeOpaque(rt: *JSRuntime, opaque_ptr: *!?);
     fn JS_GetRuntimeOpaque(rt: *JSRuntime): *!?;
     fn JS_SetHostPromiseRejectionTracker(
@@ -732,6 +733,10 @@ pub struct JsRuntime {
 
     fn isInterrupted(): bool {
         return _.state.interrupted;
+    }
+
+    fn setCanBlock(*_, can_block: bool) {
+        JS_SetCanBlock(_.raw_rt, can_block);
     }
 
     fn resetReductions(*_) {

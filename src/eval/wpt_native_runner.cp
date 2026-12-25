@@ -12701,6 +12701,7 @@ pub struct WptNativeRunner {
         g_wpt_is_serviceworker = true;
     }
     if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker\"") != null) {
+        rt.setCanBlock(true);
         const worker_shim_js =
             "(function(g) {\n" ++
             "  if (typeof g.Window === 'function') {\n" ++

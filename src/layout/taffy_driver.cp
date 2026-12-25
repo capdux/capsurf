@@ -11349,8 +11349,12 @@ fn td_buildTaffySubtree(
         {
             const item_wm_g = td_getNodeWritingMode(ctx, if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node);
             if (item_wm_g == .VerticalLr || item_wm_g == .VerticalRl) {
-                const eff_a_stretch_v = (style.align_self == .Stretch)
-                    || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
+                const eff_a_stretch_v = if (parent_is_vert_wm)
+                    ((style.justify_self == .Stretch)
+                        || (style.justify_self == .Auto && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch)))
+                else
+                    ((style.align_self == .Stretch)
+                        || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)));
                 if (eff_a_stretch_v) {
                     if (ph := parent_avail_h) {
                         if (std.math.isFinite(ph) && ph >= 0.0) {

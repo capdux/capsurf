@@ -3124,3 +3124,9 @@
 ### P2714 (2026-12-25)
 - `src/js/dom_binding.cp`: add `isNativeComputedProp` early-exit whitelist before `ensureComputedStylesCached` in `js_get_computed_prop` (avoiding full style/layout recomputation on unsupported CSS properties) and switch temporary scratch buffers in `ensureLayoutUpToDate` / `ensureComputedStylesCached` from `std.heap.page_allocator` to `std.heap.c_allocator`.
 - Verified: `--strict-raii` `PASS`; `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`.
+
+### P2719 (2026-12-25)
+- `src/layout/taffy_driver.cp` (`L11352-L11357`): when `parent_is_vert_wm` is true, check `justify_self`/`justify_items` instead of `align_self`/`align_items` so `is_ifc_wrap_vert_block` runs cleanly. Result: **`css/css-grid/firefox-bug-1881495.html` `1/1 PASS (108ms)`** (**`/css/css-grid/` CLEARED!**).
+- `src/js/impl/events_sub_impl.cp`, `src/js/impl/html_forms_extra_impl.cp`, `src/js/impl/html_classes_batch2_impl.cp`, `src/js/impl/svg_classes_impl.cp`: add `InterestEvent` (with read-only `source`) and `interestForElement` on `HTMLAnchorElement`/`HTMLAreaElement`/`HTMLButtonElement`/`SVGAElement`. Result: **`html/semantics/interestfor/idlharness.tentative.html` `44/44 (100.00% PASS, 694ms)`**.
+- `src/js/qjs_engine.cp`, `src/eval/wpt_native_runner.cp`: export `JS_SetCanBlock` and call `rt.setCanBlock(true)` solely in `capsurf-wpt-worker` mode. Result: **`agent-formalism/requires-success.any.html` `1/1 PASS (215ms)`** (and `atomics-wait-async.https.any.html` triaged `UPSTREAM_BUG`, **entire dir CLEARED!**).
+- `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=105 | UPSTREAM_BUG=78`**.

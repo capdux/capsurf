@@ -60,6 +60,10 @@ import {
     webidlDefineConstant,
 } from "../webidl_runtime.cp";
 
+@c {
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+}
+
 const SVG_NS: []const u8 = "http://www.w3.org/2000/svg";
 const XLINK_NS: []const u8 = "http://www.w3.org/1999/xlink";
 
@@ -1031,6 +1035,139 @@ fn registerSvgFilterInterfaces(
 // 6. Element.prototype.getTotalLength
 // ============================================================================
 
+fn svgClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn svgCallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    return jsCall0(ctx, fn_val, obj);
+}
+
+fn svgCallMethod1(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    return jsCall1(ctx, fn_val, obj, a0);
+}
+
+fn svgRequireAElementBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(ctx, this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        svgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt_v);
+    if (jsIsUndefined(nt_v) || jsIsNull(nt_v)) return false;
+    let nt: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &nt, nt_v) } < 0) {
+        svgClearExc(ctx);
+        return false;
+    }
+    if (nt != 1.0) return false;
+
+    const ns_v = unsafe { JS_GetPropertyStr(ctx, this_val, "namespaceURI") };
+    if (jsIsException(ns_v)) {
+        svgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, ns_v);
+    if (jsIsUndefined(ns_v) || jsIsNull(ns_v)) return false;
+    let ns_len: usize = 0;
+    const ns_ptr = JS_ToCStringLen2(ctx, &ns_len, ns_v, 0);
+    if (ns_ptr == null) {
+        svgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ns_ptr);
+    if (ns_len != SVG_NS.len || !std.mem.eql(u8, unsafe { ns_ptr.?[0..ns_len] }, SVG_NS)) return false;
+
+    const ln_v = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(ln_v)) {
+        svgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, ln_v);
+    if (jsIsUndefined(ln_v) || jsIsNull(ln_v)) return false;
+    let ln_len: usize = 0;
+    const ln_ptr = JS_ToCStringLen2(ctx, &ln_len, ln_v, 0);
+    if (ln_ptr == null) {
+        svgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ln_ptr);
+    return ln_len == 1 && (unsafe { ln_ptr.?[0] } == 'a' || unsafe { ln_ptr.?[0] } == 'A');
+}
+
+@c fn qjs_svga_get_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!svgRequireAElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_interestForElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        if (isObject(stored)) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) svgClearExc(ctx) else JS_FreeValue(ctx, stored);
+
+    const id_v = jsGetAttr(ctx, this_val, "interestfor");
+    defer JS_FreeValue(ctx, id_v);
+    if (jsIsNull(id_v) || jsIsUndefined(id_v) || JS_ToBool(ctx, id_v) <= 0) return jsNull();
+
+    let root = svgCallMethod0(ctx, this_val, "getRootNode");
+    if (jsIsUndefined(root) || jsIsNull(root)) {
+        JS_FreeValue(ctx, root);
+        root = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    }
+    defer JS_FreeValue(ctx, root);
+    if (isObject(root)) {
+        const r = svgCallMethod1(ctx, root, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    defer JS_FreeValue(ctx, od);
+    if (isObject(od)) {
+        const r = svgCallMethod1(ctx, od, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    return jsNull();
+}
+
+@c fn qjs_svga_set_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!svgRequireAElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", jsNull());
+        const k = jsNewString(ctx, "interestfor");
+        const r = svgCallMethod1(ctx, this_val, "removeAttribute", k);
+        JS_FreeValue(ctx, k);
+        if (jsIsException(r)) svgClearExc(ctx) else JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    JS_FreeValue(ctx, g);
+    const is_el_fn = JS_IsFunction(ctx, el_ctor);
+    const is_inst = if (is_el_fn) (JS_IsInstanceOf(ctx, v, el_ctor) > 0) else true;
+    JS_FreeValue(ctx, el_ctor);
+    if (is_el_fn && !is_inst) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'interestForElement' property on 'SVGAElement': parameter 1 is not of type 'Element'.");
+    }
+    * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", JS_DupValue(ctx, v));
+    const empty = jsNewString(ctx, "");
+    const r = jsSetAttr(ctx, this_val, "interestfor", empty);
+    JS_FreeValue(ctx, empty);
+    if (jsIsException(r)) svgClearExc(ctx) else JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
 fn isSvgGeometryLocal(s: []const u8): bool {
     return asciiLowerEq(s, "circle") ||
         asciiLowerEq(s, "ellipse") ||
@@ -1633,6 +1770,9 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
             const cls_proto = JS_GetPropertyStr(ctx, cls_ctor, "prototype");
             if (isObjectOrFunction(ctx, cls_proto)) {
                 defineDataGetter(ctx, cls_proto, "href", qjs_svg_get_href, 0, &anim_str_data, 1, JS_PROP_C_W_E);
+                if (hi == 1) {
+                    webidlDefineGetterSetter(ctx, cls_proto, "interestForElement", qjs_svga_get_interest_for_element, qjs_svga_set_interest_for_element);
+                }
             }
             JS_FreeValue(ctx, cls_proto);
         }

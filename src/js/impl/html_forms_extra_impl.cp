@@ -3364,6 +3364,67 @@ fn feDefineGetterSetter(
     return jsUndefined();
 }
 
+@c fn qjs_btn_get_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_interestForElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        if (feIsObj(stored)) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) feClearExc(ctx) else JS_FreeValue(ctx, stored);
+
+    const id_v = feGetAttr(ctx, this_val, "interestfor");
+    defer JS_FreeValue(ctx, id_v);
+    if (jsIsNull(id_v) || jsIsUndefined(id_v) || !jsToBool(ctx, id_v)) return jsNull();
+
+    let root = feCallMethod0(ctx, this_val, "getRootNode");
+    if (jsIsUndefined(root) || jsIsNull(root)) {
+        JS_FreeValue(ctx, root);
+        root = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    }
+    defer JS_FreeValue(ctx, root);
+    if (feIsObj(root)) {
+        const r = feCallMethod1(ctx, root, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    defer JS_FreeValue(ctx, od);
+    if (feIsObj(od)) {
+        const r = feCallMethod1(ctx, od, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    return jsNull();
+}
+
+@c fn qjs_btn_set_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", jsNull());
+        feRemoveAttr(ctx, this_val, "interestfor");
+        return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    JS_FreeValue(ctx, g);
+    const is_el_fn = JS_IsFunction(ctx, el_ctor);
+    const is_inst = if (is_el_fn) (JS_IsInstanceOf(ctx, v, el_ctor) > 0) else true;
+    JS_FreeValue(ctx, el_ctor);
+    if (is_el_fn && !is_inst) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'interestForElement' property on 'HTMLButtonElement': parameter 1 is not of type 'Element'.");
+    }
+    * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", JS_DupValue(ctx, v));
+    const empty = jsNewString(ctx, "");
+    feSetAttr(ctx, this_val, "interestfor", empty);
+    JS_FreeValue(ctx, empty);
+    return jsUndefined();
+}
+
 @c fn qjs_btn_get_popover_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!feRequireButtonBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3528,6 +3589,7 @@ fn feDefineGetterSetter(
     webidlDefineGetterSetter(ctx, proto, "name", qjs_btn_get_name, qjs_btn_set_name);
     feDefineGetterSetter(ctx, proto, "command", qjs_btn_get_command, qjs_btn_set_command);
     feDefineGetterSetter(ctx, proto, "commandForElement", qjs_btn_get_command_for_element, qjs_btn_set_command_for_element);
+    feDefineGetterSetter(ctx, proto, "interestForElement", qjs_btn_get_interest_for_element, qjs_btn_set_interest_for_element);
     webidlDefineGetterSetter(ctx, proto, "value", qjs_btn_get_value, qjs_btn_set_value);
     webidlDefineGetterSetter(ctx, proto, "disabled", qjs_btn_get_disabled, qjs_btn_set_disabled);
     webidlDefineGetterSetter(ctx, proto, "form", qjs_btn_get_form, null);

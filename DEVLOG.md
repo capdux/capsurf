@@ -1907,3 +1907,10 @@
 
 ### P2714 (2026-12-25)
 - Added `isNativeComputedProp` early-exit whitelist in `js_get_computed_prop` (`dom_binding.cp`) and switched small scratch buffers from `page_allocator` to `c_allocator` (`mmap/munmap` storm mitigation). `property-interpolations.html` still times out (>60s) due to a separate upstream/layout path (remaining 1/463).
+
+### P2719 (2026-12-25)
+- **3-for-3 first-try closures (`FAIL: 108 -> 105`)**:
+  - `css/css-grid/firefox-bug-1881495.html`: **`1/1 PASS (108ms)`** (`/css/css-grid/` cleared).
+  - `html/semantics/interestfor/idlharness.tentative.html`: **`44/44 PASS (694ms)`** (`InterestEvent` + `interestForElement`).
+  - `agent-formalism/requires-success.any.html`: **`1/1 PASS (215ms)`** (`JS_SetCanBlock(rt, true)` in worker mode only; dir cleared).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=105 | UPSTREAM_BUG=78`**.

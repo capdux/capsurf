@@ -85,6 +85,7 @@ pub let g_devicemotionevent_class_id: u32 = 0;
 pub let g_deviceorientationevent_class_id: u32 = 0;
 pub let g_toggleevent_class_id: u32 = 0;
 pub let g_commandevent_class_id: u32 = 0;
+pub let g_interestevent_class_id: u32 = 0;
 
 // ---------------------------------------------------------------------------
 // Shared Helpers
@@ -2731,6 +2732,73 @@ struct CommandEventData {
 }
 
 // ---------------------------------------------------------------------------
+// 22. InterestEvent
+// ---------------------------------------------------------------------------
+
+struct InterestEventData {
+    source: JSValue,
+}
+
+@c fn qjs_interestevent_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_interestevent_class_id)) {
+        const data = unsafe { @as(*InterestEventData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        JS_FreeValueRT(rt, data.source);
+        // QuickJS GC finalizer releases opaque EventData.
+        unsafe { alloc.destroy(data); }
+    }
+}
+
+@c fn qjs_interestevent_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_interestevent_class_id)) {
+        const data = unsafe { @as(*InterestEventData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.source, mark_func);
+    }
+}
+
+@c fn qjs_interestevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'InterestEvent': Please use the 'new' operator.");
+    }
+    const obj = createSubclassInstance(ctx, g_interestevent_class_id, new_target);
+    if (jsIsException(obj)) return jsException();
+    if (!callBaseEventCtor(ctx, obj, argc, argv)) {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    const opts = if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) unsafe { argv[1] } else jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let ok = true;
+    const source = readPropOrNull(ctx, opts, "source", &ok);
+    if (!ok) {
+        JS_FreeValue(ctx, source);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    // QuickJS opaque EventData; released in GC finalizer.
+    let data = unsafe { alloc.create(InterestEventData) } catch {
+        JS_FreeValue(ctx, source);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = InterestEventData{
+        source: source,
+    };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    return obj;
+}
+
+@c fn qjs_interestevent_get_source(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_interestevent_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*InterestEventData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.source);
+}
+
+// ---------------------------------------------------------------------------
 // Registration Entry Point
 // ---------------------------------------------------------------------------
 
@@ -2895,4 +2963,9 @@ pub fn registerStandaloneEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global
     webidlDefineGetterSetter(ctx, cmd_proto, "source", qjs_commandevent_get_source, null);
     webidlDefineGetterSetter(ctx, cmd_proto, "command", qjs_commandevent_get_command, null);
     JS_FreeValue(ctx, cmd_proto);
+
+    // 22. InterestEvent
+    const interest_proto = registerEventSubclass(ctx, rt, global_obj, event_ctor, event_proto, &g_interestevent_class_id, "InterestEvent", "InterestEvent", qjs_interestevent_finalizer, qjs_interestevent_gc_mark, qjs_interestevent_ctor, 1);
+    webidlDefineGetterSetter(ctx, interest_proto, "source", qjs_interestevent_get_source, null);
+    JS_FreeValue(ctx, interest_proto);
 }

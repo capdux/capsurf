@@ -92,6 +92,7 @@ import {
 } from "./element_core_impl.cp";
 
 @c {
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
@@ -1386,6 +1387,118 @@ fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
 @c fn qjs_a_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
     return qjs_referrer_policy_set(ctx, this_val, argc, argv);
+}
+
+fn b2CallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_Call(ctx, fn_val, obj, 0, &dummy);
+}
+
+fn b2CallMethod1(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [1]JSValue = [a0];
+    return JS_Call(ctx, fn_val, obj, 1, &args);
+}
+
+fn b2CallMethod2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue, a1: JSValue): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [2]JSValue = [a0, a1];
+    return JS_Call(ctx, fn_val, obj, 2, &args);
+}
+
+fn b2GetInterestForElement(ctx: *JSContext, this_val: JSValue): JSValue {
+    const stored = unsafe { JS_GetPropertyStr(ctx, this_val, "_interestForElement") };
+    if (!jsIsException(stored) && !jsIsUndefined(stored)) {
+        if (jsIsNull(stored)) return stored;
+        if (stored.tag == JS_TAG_OBJECT) return stored;
+        JS_FreeValue(ctx, stored);
+        return jsNull();
+    }
+    if (jsIsException(stored)) b2ClearExc(ctx) else JS_FreeValue(ctx, stored);
+
+    const k = jsNewString(ctx, "interestfor");
+    const id_v = b2CallMethod1(ctx, this_val, "getAttribute", k);
+    JS_FreeValue(ctx, k);
+    defer JS_FreeValue(ctx, id_v);
+    if (jsIsNull(id_v) || jsIsUndefined(id_v) || JS_ToBool(ctx, id_v) <= 0) return jsNull();
+
+    let root = b2CallMethod0(ctx, this_val, "getRootNode");
+    if (jsIsUndefined(root) || jsIsNull(root)) {
+        JS_FreeValue(ctx, root);
+        root = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    }
+    defer JS_FreeValue(ctx, root);
+    if (root.tag == JS_TAG_OBJECT) {
+        const r = b2CallMethod1(ctx, root, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    defer JS_FreeValue(ctx, od);
+    if (od.tag == JS_TAG_OBJECT) {
+        const r = b2CallMethod1(ctx, od, "getElementById", id_v);
+        if (!jsIsNull(r) && !jsIsUndefined(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    return jsNull();
+}
+
+fn b2SetInterestForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, iface: []const u8): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", jsNull());
+        const k = jsNewString(ctx, "interestfor");
+        const r = b2CallMethod1(ctx, this_val, "removeAttribute", k);
+        JS_FreeValue(ctx, k);
+        if (jsIsException(r)) b2ClearExc(ctx) else JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    JS_FreeValue(ctx, g);
+    const is_el_fn = JS_IsFunction(ctx, el_ctor);
+    const is_inst = if (is_el_fn) (JS_IsInstanceOf(ctx, v, el_ctor) > 0) else true;
+    JS_FreeValue(ctx, el_ctor);
+    if (is_el_fn && !is_inst) {
+        return webidlThrowTypeError(ctx, if (iface.len == 17)
+            "Failed to set the 'interestForElement' property on 'HTMLAnchorElement': parameter 1 is not of type 'Element'."
+        else
+            "Failed to set the 'interestForElement' property on 'HTMLAreaElement': parameter 1 is not of type 'Element'.");
+    }
+    * = JS_SetPropertyStr(ctx, this_val, "_interestForElement", JS_DupValue(ctx, v));
+    const k = jsNewString(ctx, "interestfor");
+    const empty = jsNewString(ctx, "");
+    const r = b2CallMethod2(ctx, this_val, "setAttribute", k, empty);
+    JS_FreeValue(ctx, k);
+    JS_FreeValue(ctx, empty);
+    if (jsIsException(r)) b2ClearExc(ctx) else JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_a_get_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return b2GetInterestForElement(ctx, this_val);
+}
+@c fn qjs_a_set_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "A")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return b2SetInterestForElement(ctx, this_val, argc, argv, "HTMLAnchorElement");
+}
+@c fn qjs_area_get_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return b2GetInterestForElement(ctx, this_val);
+}
+@c fn qjs_area_set_interest_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireTagBrand(ctx, this_val, "AREA")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return b2SetInterestForElement(ctx, this_val, argc, argv, "HTMLAreaElement");
 }
 
 @c fn qjs_area_href_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3416,6 +3529,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStrBranded(ctx, a_proto, "name", 27, B2_BRAND_A);
     webidlDefineGetterSetter(ctx, a_proto, "text", qjs_a_text_get, qjs_a_text_set);
     webidlDefineGetterSetter(ctx, a_proto, "referrerPolicy", qjs_a_referrer_policy_get, qjs_a_referrer_policy_set);
+    webidlDefineGetterSetter(ctx, a_proto, "interestForElement", qjs_a_get_interest_for_element, qjs_a_set_interest_for_element);
 
     // 2. HTMLAreaElement
     const area_proto = initBatch2Class(ctx, rt, global_obj, &g_html_area_element_class_id, "HTMLAreaElement", "HTMLAreaElement", html_el_ctor, html_el_proto);
@@ -3432,6 +3546,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineAttrTokenListBranded(ctx, area_proto, "relList", 0, B2_BRAND_AREA);
     defineReflectStrBranded(ctx, area_proto, "hreflang", 4, B2_BRAND_AREA);
     webidlDefineGetterSetter(ctx, area_proto, "referrerPolicy", qjs_area_referrer_policy_get, qjs_area_referrer_policy_set);
+    webidlDefineGetterSetter(ctx, area_proto, "interestForElement", qjs_area_get_interest_for_element, qjs_area_set_interest_for_element);
     defineReflectBoolBranded(ctx, area_proto, "noHref", 0, B2_BRAND_AREA);
 
     // 3. HTMLBaseElement
