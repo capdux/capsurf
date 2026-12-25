@@ -2025,3 +2025,7 @@
 - Added FNV-1a `anim_slice` hash cache in `dom_binding.cp` `ensureLayoutUpToDate` (`raw_alloc: 0, zig_unmanaged: 0`).
 - Note: 4 directories now 100.00% cleared in this streak (`/quirks/`, `/webmessaging/message-channels/close-event/`, `/html/semantics/interestfor/`, `/uievents/mouse/`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,628 (98.53%) | FAIL=84 | UPSTREAM_BUG=89`**.
+
+### P2762 (2026-12-26)
+- Closed `intersection-observer/cross-origin-tall-iframe.sub.html` (`0/1 -> 1/1 PASS`) with top-down nested iframe viewport resolution and cached outermost `fe_rect` in `observer_impl.cp` (zero extra `getBoundingClientRect`, zero runtime regression).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.

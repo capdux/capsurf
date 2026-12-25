@@ -1698,6 +1698,145 @@ fn hasActiveBrowsingContext(ctx: *JSContext, doc_obj: JSValue, main_doc: JSValue
     return has_dv;
 }
 
+fn ioGetParentDocForIframe(ctx: *JSContext, fe: JSValue, cur_doc: JSValue): JSValue {
+    let parent_doc = JS_GetPropertyStr(ctx, fe, "_parentDoc");
+    if (!jsIsException(parent_doc) && isJsObject(parent_doc)) return parent_doc;
+    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+
+    parent_doc = JS_GetPropertyStr(ctx, fe, "_ownerDocument");
+    if (!jsIsException(parent_doc) && isJsObject(parent_doc)) return parent_doc;
+    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+
+    parent_doc = JS_GetPropertyStr(ctx, cur_doc, "_parentDocument");
+    if (!jsIsException(parent_doc) && isJsObject(parent_doc)) return parent_doc;
+    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+
+    parent_doc = JS_GetPropertyStr(ctx, fe, "ownerDocument");
+    if (!jsIsException(parent_doc) && isJsObject(parent_doc)) return parent_doc;
+    if (jsIsException(parent_doc)) clearPendingException(ctx) else JS_FreeValue(ctx, parent_doc);
+    return jsNull();
+}
+
+fn ioGetElemInlineOrAttrLen(ctx: *JSContext, el: JSValue, prop: [*c]const u8, attr: []const u8, ref_pct: f64, vw: f64, vh: f64): f64? {
+    const st = JS_GetPropertyStr(ctx, el, "style");
+    if (!jsIsException(st) && isJsObject(st)) {
+        let buf: [64]u8 = undefined;
+        let parsed: f64? = null;
+        let has_val = false;
+        {
+            const sv = getCssPropTrimmedLower(ctx, st, prop, buf[0..]);
+            if (sv.len > 0 && !std.mem.eql(u8, sv, "auto")) {
+                parsed = ioParseCssLenStr(sv, ref_pct, vw, vh);
+                has_val = true;
+            }
+        }
+        JS_FreeValue(ctx, st);
+        if (has_val) return parsed;
+    } else if (jsIsException(st)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, st);
+    }
+    return ioParseSvgLenAttr(ctx, el, attr, ref_pct, vw, vh);
+}
+
+fn ioResolveFrameVpWithParent(ctx: *JSContext, fe: JSValue, cur_doc: JSValue, parent_vp: IoRect, fallback_w: f64, fallback_h: f64): IoRect {
+    const pw = if (parent_vp.width > 0.0) parent_vp.width else fallback_w;
+    const ph = if (parent_vp.height > 0.0) parent_vp.height else fallback_h;
+    let w_opt = ioGetElemInlineOrAttrLen(ctx, fe, "width", "width", pw, pw, ph);
+    let h_opt = ioGetElemInlineOrAttrLen(ctx, fe, "height", "height", ph, pw, ph);
+    if (w_opt == null || h_opt == null) {
+        const cs = callGetComputedStyle(ctx, fe);
+        if (isJsObject(cs)) {
+            let is_abs = false;
+            {
+                let pbuf: [64]u8 = undefined;
+                const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
+                is_abs = std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed");
+            }
+            if (w_opt == null) {
+                let has_l = false;
+                let has_r = false;
+                let lv: f64 = 0.0;
+                let rv: f64 = 0.0;
+                if (is_abs) {
+                    {
+                        let lbuf: [64]u8 = undefined;
+                        const ls = getCssPropTrimmedLower(ctx, cs, "left", lbuf[0..]);
+                        if (ls.len > 0 && !std.mem.eql(u8, ls, "auto")) {
+                            has_l = true;
+                            lv = ioParseCssLenStr(ls, pw, pw, ph) ?? 0.0;
+                        }
+                    }
+                    {
+                        let rbuf: [64]u8 = undefined;
+                        const rs = getCssPropTrimmedLower(ctx, cs, "right", rbuf[0..]);
+                        if (rs.len > 0 && !std.mem.eql(u8, rs, "auto")) {
+                            has_r = true;
+                            rv = ioParseCssLenStr(rs, pw, pw, ph) ?? 0.0;
+                        }
+                    }
+                }
+                if (is_abs && has_l && has_r) {
+                    const iw = pw - lv - rv;
+                    if (iw > 0.0) w_opt = iw;
+                } else {
+                    let wbuf: [64]u8 = undefined;
+                    const ws = getCssPropTrimmedLower(ctx, cs, "width", wbuf[0..]);
+                    if (ws.len > 0 && !std.mem.eql(u8, ws, "auto")) {
+                        w_opt = ioParseCssLenStr(ws, pw, pw, ph);
+                    }
+                }
+            }
+            if (h_opt == null) {
+                let has_t = false;
+                let has_b = false;
+                let tv: f64 = 0.0;
+                let bv: f64 = 0.0;
+                if (is_abs) {
+                    {
+                        let tbuf: [64]u8 = undefined;
+                        const ts = getCssPropTrimmedLower(ctx, cs, "top", tbuf[0..]);
+                        if (ts.len > 0 && !std.mem.eql(u8, ts, "auto")) {
+                            has_t = true;
+                            tv = ioParseCssLenStr(ts, ph, pw, ph) ?? 0.0;
+                        }
+                    }
+                    {
+                        let bbuf: [64]u8 = undefined;
+                        const bs = getCssPropTrimmedLower(ctx, cs, "bottom", bbuf[0..]);
+                        if (bs.len > 0 && !std.mem.eql(u8, bs, "auto")) {
+                            has_b = true;
+                            bv = ioParseCssLenStr(bs, ph, pw, ph) ?? 0.0;
+                        }
+                    }
+                }
+                if (is_abs && has_t && has_b) {
+                    const ih = ph - tv - bv;
+                    if (ih > 0.0) h_opt = ih;
+                } else {
+                    let hbuf: [64]u8 = undefined;
+                    const hs = getCssPropTrimmedLower(ctx, cs, "height", hbuf[0..]);
+                    if (hs.len > 0 && !std.mem.eql(u8, hs, "auto")) {
+                        h_opt = ioParseCssLenStr(hs, ph, pw, ph);
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, cs);
+    }
+    const base_vp = getDocViewportRect(ctx, cur_doc, fallback_w, fallback_h);
+    let w = base_vp.width;
+    if (wv := w_opt) {
+        if (wv > 0.0) w = wv;
+    }
+    let h = base_vp.height;
+    if (hv := h_opt) {
+        if (hv > 0.0) h = hv;
+    }
+    return IoRect{ left: 0.0, top: 0.0, right: w, bottom: h, width: w, height: h };
+}
+
 fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallback_h: f64): IoRect {
     let w: f64 = 0.0;
     let h: f64 = 0.0;
@@ -4412,6 +4551,73 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
             }
         }
         if (clipped != null && !root_is_element && !sameJsObject(target_doc, root_doc)) {
+            // Pre-collect iframe chain so we can propagate outermost frame dimensions down
+            // to nested width:100%/height:100%/inset:0 iframes without extra getBoundingClientRect calls.
+            let chain_docs: [16]JSValue = undefined;
+            let chain_fes: [16]JSValue = undefined;
+            let chain_vps: [16]IoRect = undefined;
+            let chain_has_vp: [16]bool = undefined;
+            let chain_fe_rects: [16]IoRect = undefined;
+            let chain_has_fe_rect: [16]bool = undefined;
+            let chain_len: usize = 0;
+            {
+                let scan_doc = JS_DupValue(ctx, target_doc);
+                while (chain_len < 16 && isJsObject(scan_doc) && !sameJsObject(scan_doc, root_doc)) {
+                    const sfe = getIframeElementForDoc(ctx, scan_doc);
+                    if (!isJsObject(sfe)) {
+                        JS_FreeValue(ctx, sfe);
+                        break;
+                    }
+                    chain_docs[chain_len] = scan_doc;
+                    chain_fes[chain_len] = sfe;
+                    chain_has_vp[chain_len] = false;
+                    chain_has_fe_rect[chain_len] = false;
+                    chain_len += 1;
+                    const pdoc = ioGetParentDocForIframe(ctx, sfe, scan_doc);
+                    if (!isJsObject(pdoc)) {
+                        JS_FreeValue(ctx, pdoc);
+                        break;
+                    }
+                    scan_doc = pdoc;
+                }
+                if (chain_len == 0 || !sameJsObject(scan_doc, chain_docs[chain_len - 1])) {
+                    JS_FreeValue(ctx, scan_doc);
+                }
+            }
+            if (chain_len > 1) {
+                let top_i = chain_len;
+                let has_parent_vp = false;
+                let cur_parent_vp = IoRect{ left: 0.0, top: 0.0, right: vw, bottom: vh, width: vw, height: vh };
+                while (top_i > 0) {
+                    top_i -= 1;
+                    if (!has_parent_vp) {
+                        const r = callGetBoundingClientRect(ctx, chain_fes[top_i]);
+                        chain_fe_rects[top_i] = r;
+                        chain_has_fe_rect[top_i] = true;
+                        if (r.width > 0.0 && r.height > 0.0) {
+                            cur_parent_vp = IoRect{ left: 0.0, top: 0.0, right: r.width, bottom: r.height, width: r.width, height: r.height };
+                        } else {
+                            cur_parent_vp = getDocViewportRect(ctx, chain_docs[top_i], vw, vh);
+                        }
+                        chain_vps[top_i] = cur_parent_vp;
+                        chain_has_vp[top_i] = true;
+                        has_parent_vp = true;
+                    } else {
+                        const rvp = ioResolveFrameVpWithParent(ctx, chain_fes[top_i], chain_docs[top_i], cur_parent_vp, vw, vh);
+                        chain_vps[top_i] = rvp;
+                        chain_has_vp[top_i] = true;
+                        cur_parent_vp = rvp;
+                    }
+                }
+            }
+            defer {
+                let ci: usize = 0;
+                while (ci < chain_len) : (ci += 1) {
+                    JS_FreeValue(ctx, chain_docs[ci]);
+                    JS_FreeValue(ctx, chain_fes[ci]);
+                }
+            }
+
             let cur_doc = JS_DupValue(ctx, target_doc);
             let fdepth: usize = 0;
             let tf_buf: [256]u8 = undefined;
@@ -4438,7 +4644,7 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                 }
 
                 // Clip against this iframe's viewport (expanded by scrollMargin while same-origin)
-                const frame_vp = getDocViewportRect(ctx, cur_doc, vw, vh);
+                const frame_vp = if (fdepth < chain_len && chain_has_vp[fdepth]) chain_vps[fdepth] else getDocViewportRect(ctx, cur_doc, vw, vh);
                 const fsmT = if (allow_scroll_margin) evalIoMarginPx(data.scroll_margin.tokens[0], frame_vp.height) else 0.0;
                 const fsmR = if (allow_scroll_margin) evalIoMarginPx(data.scroll_margin.tokens[1], frame_vp.width) else 0.0;
                 const fsmB = if (allow_scroll_margin) evalIoMarginPx(data.scroll_margin.tokens[2], frame_vp.height) else 0.0;
@@ -4462,7 +4668,7 @@ fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data:
                 if (fdepth == 0) saved_local_clipped = clipped;
 
                 // Map from iframe coordinate space to parent document coordinate space
-                const fe_rect = callGetBoundingClientRect(ctx, fe);
+                const fe_rect = if (fdepth < chain_len && chain_has_fe_rect[fdepth]) chain_fe_rects[fdepth] else callGetBoundingClientRect(ctx, fe);
                 const fe_cs = callGetComputedStyle(ctx, fe);
                 let tf_mat = ioMat4Identity();
                 let has_tf = false;

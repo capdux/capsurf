@@ -3305,3 +3305,8 @@
   - `src/js/impl/window_tail_globals_impl.cp`: scheduled `wtgTdActionSequence` via macrotask (`setTimeout(..., 0)`) instead of microtask so `postMessage` state updates arrive before `test_driver.Actions()` pointer events.
   - Verified: `uievents/mouse/cancel-mousedown-in-subframe.html` **`0/2 -> 2/2 PASS` (`2,774ms`)**.
 - `src/js/dom_binding.cp` (`L410-413, 2756-2770`): cached FNV-1a 64-bit hash + length of `anim_slice` in `JsDomContext` so `ensureLayoutUpToDate` skips full CSS parse + Cascade + Moli layout when active animation output is unchanged.
+
+### P2762 (2026-12-26)
+- **Closed `intersection-observer/cross-origin-tall-iframe.sub.html` (`0/1 -> 1/1 PASS`, `17.1s–19.4s`, `FAIL: 84 -> 83`, `PASS: 11,628 -> 11,629` = 98.54%)**:
+  - `src/js/impl/observer_impl.cp`: added `ioGetParentDocForIframe`, `ioGetElemInlineOrAttrLen`, and `ioResolveFrameVpWithParent`; pre-collected iframe chain in `evaluateIntersectionObserverWithTime` and resolved nested iframe viewports **top-down**, caching outermost `fe_rect` once (zero extra `getBoundingClientRect` calls) so `5100px` tall nested iframe chains aren't clipped to `300x150` at `fdepth=0`.
+  - Verified: `cpc brief --strict-raii -n 8` PASS (`raw_alloc: 0, zig_unmanaged: 0`); `transformed-iframe-001..004` (`8/8, 18/18`), `cross-origin-iframe.sub.html` (`5/5`), `nested-cross-origin-iframe.sub.html` (`1/1`), `scroll-margin-iframe.html` (`2/2`), `iframe-no-root*.html` (`10/10`) all PASS.
