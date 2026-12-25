@@ -1951,3 +1951,7 @@
 ### P2743 (2026-12-25)
 - **Broke `FAIL < 100`!** Confirmed `multitest.html?5001-6000` (973/1,000, 27/27 upstream) and `multitest.html?6001-7000` (971/1,000, 29/29 upstream) have **0 real engine bugs** after `P2737`. `multitest.html?9001-last` also jumped `934 -> 986/1,092 (+52)`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=99 | UPSTREAM_BUG=83`**.
+
+### P2744 (2026-12-25)
+- Swept `multitest?8k` (`971 -> 975/1,000`, +33 total from 942; remaining 25/25 upstream `styleWithCSS=true` -> `UPSTREAM_BUG`) and `delete?4k` (`981 -> 991/1,000`, +10, 0 reg).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=98 | UPSTREAM_BUG=84`**.

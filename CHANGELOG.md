@@ -3181,3 +3181,9 @@
   - Confirmed `P2737`'s `indentWrapChildrenInBlockquote` range restoration already fixed the `indent` caret escape bug in `multitest.html?5001-6000` (27/27 remaining are upstream `multitest.html` contradictions) and `multitest.html?6001-7000` (29/29 remaining are upstream `multitest.html` contradictions) -> triaged both `UPSTREAM_BUG`.
   - Updated `editing/run/multitest.html?9001-last`: **`934 -> 986/1,092 (+52)`**.
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=99 | UPSTREAM_BUG=83`**.
+
+### P2744 (2026-12-25)
+- `test/stats.db` sweeps & triage:
+  - **`editing/run/multitest.html?8001-9000`**: **`971 -> 975/1,000 (+33 vs 942)`** (remaining 25/25 all hit upstream `multitest.html:45` `styleWithCSS=true` init, 0 functional bugs -> `UPSTREAM_BUG`).
+  - **`editing/run/delete.html?4001-5000`**: **`981 -> 991/1,000 (+10, 99.1%, 0 reg)`**.
+- `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=98 | UPSTREAM_BUG=84`**.
