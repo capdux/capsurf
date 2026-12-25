@@ -3669,7 +3669,7 @@ fn gcsSerializeBorderRadius(ctx_raw: *JSContext!, alloc: std.mem.Allocator, cmap
     }
     defer JS_FreeCString(ctx, ptr);
     const lh = unsafe { ptr.?[0..len] };
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const s = gcsMapGetDef(ctx, arena.allocator(), cmap, lh, "");
     return jsNewString(ctx, s);
@@ -3694,7 +3694,7 @@ fn gcsSerializeBorderRadius(ctx_raw: *JSContext!, alloc: std.mem.Allocator, cmap
     }
     defer JS_FreeCString(ctx, ptr);
     const lh = unsafe { ptr.?[0..len] };
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const v_opt = gcsMapGetOpt(ctx, alloc, cmap, lh);
@@ -4857,7 +4857,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 ): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const state_obj = unsafe { func_data[0] };
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4884,7 +4884,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         }
     }
     if (std.math.isNan(idx)) idx = 0.0 else idx = @floor(idx);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4905,7 +4905,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 ): JSValue {
     * = this_val; * = magic;
     const state_obj = unsafe { func_data[0] };
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const prop_raw = if (argc >= 1) gcsToStr(ctx, alloc, unsafe { argv[0] }) else "undefined";
@@ -4963,7 +4963,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 
     if (prop.tag != JS_TAG_STRING) return jsUndefined();
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const p = gcsToStr(ctx, alloc, prop);
@@ -5130,7 +5130,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 
     if (prop.tag != JS_TAG_STRING) return jsFalse();
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const p = gcsToStr(ctx, alloc, prop);
@@ -5188,7 +5188,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 
     if (prop.tag != JS_TAG_STRING) return jsUndefined();
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const p = gcsToStr(ctx, alloc, prop);
@@ -5274,7 +5274,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         }
     }
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
@@ -5375,7 +5375,7 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
         return gcsThrowTypeError(ctx, "Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
     }
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 

@@ -1923,3 +1923,7 @@
 ### P2725 (2026-12-25)
 - **Closed `css/css-lists/list-marker-symbol-bidi.html` (`877px -> 215px -> 0px PASS`)**: the remaining 215px came from `-ref.html`'s `<li class="inside"><span style="float:right">text</span></li>` collapsing to `0px` height because `inflow_child_count == 0`. Retaining single-line `min_size.height` for visible `inside` markers fixed it with **zero regressions** across all 182 `/css/css-lists/` tests (`172/182 -> 173/182`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=103 | UPSTREAM_BUG=79`**.
+
+### P2730 (2026-12-25)
+- Marked `g_port_slots` as `@tls` in `messaging_impl.cp` for thread safety under `WPT_THREADS > 1`.
+- Replaced all 45 `ArenaAllocator.init(std.heap.page_allocator)` across `window_css_*.cp` with `c_allocator` and added a scoped `@tls` viewport cache in `collectRawComputedMapImpl`.

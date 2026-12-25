@@ -5712,7 +5712,7 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     const cmap = unsafe { argv[1] };
     if (!p2IsValidObj(cmap)) return jsUndefined();
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
@@ -6070,7 +6070,7 @@ fn p2ApplyLoadedAhemChRewrite(
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
 
-    let rw_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let rw_arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer rw_arena.deinit();
     const rw_alloc = rw_arena.allocator();
     const norm_pseudo_s = if (!p2IsNullOrUndef(norm_pseudo)) p2JsToStr(ctx, rw_alloc, norm_pseudo) else "";

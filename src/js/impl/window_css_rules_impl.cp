@@ -5523,7 +5523,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
     * = this_val;
     const arr = JS_NewArray(ctx);
     if (argc < 1) return arr;
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5542,7 +5542,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_parseDeclarationsBlockInto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 3) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5563,7 +5563,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_matchesSelector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsBool(false);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5582,7 +5582,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_calcMatchedSelectorSpecificity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsInt(0);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5599,7 +5599,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_parseCssRulesInto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 3) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5619,7 +5619,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_getDefaultDisplayForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "inline");
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const g_obj = JS_GetGlobalObject(ctx);
@@ -5633,7 +5633,7 @@ fn wcrJsArgToStr(wctx: WcrCtx, v: JSValue): []const u8 {
 @c fn qjs_win_isInheritedCssProp(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsBool(false);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const prop = wcrJsToStr(ctx, alloc, unsafe { argv[0] });

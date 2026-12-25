@@ -1004,7 +1004,7 @@ fn rwEvaluateMediaQueryOnWin(ctx: *JSContext, target_win: JSValue, query: []cons
 }
 
 fn rwEvaluateMediaQuery(ctx: *JSContext, global_obj: JSValue, query: []const u8): bool {
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const norm_q = rwNormalizeColorMediaFeatures(arena.allocator(), query);
     return rwEvaluateMediaQueryOnWin(ctx, global_obj, norm_q);
@@ -1180,6 +1180,10 @@ struct RwVpDims {
 @tls let g_in_rw_view_dims: bool = false;
 @tls let g_rw_cached_vw: f64 = 0.0;
 @tls let g_rw_cached_vh: f64 = 0.0;
+@tls let g_rw_vp_depth: u32 = 0;
+@tls let g_rw_vp_has: bool = false;
+@tls let g_rw_vp_doc_ptr: u64 = 0;
+@tls let g_rw_vp_val: RwVpDims = RwVpDims{ vw: 0.0, vh: 0.0 };
 
 fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue): RwVpDims {
     if (g_in_rw_view_dims) {
@@ -1187,6 +1191,14 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
             vw: if (g_rw_cached_vw > 0.0) g_rw_cached_vw else 800.0,
             vh: if (g_rw_cached_vh > 0.0) g_rw_cached_vh else 600.0,
         };
+    }
+    if (g_rw_vp_depth > 0 && g_rw_vp_has && rwIsValidObj(element)) {
+        const chk_doc = rwGetPropStr(ctx, element, "ownerDocument");
+        defer JS_FreeValue(ctx, chk_doc);
+        if (rwIsValidObj(chk_doc)) {
+            const chk_ptr = unsafe { chk_doc.u.uint64 };
+            if (chk_ptr == g_rw_vp_doc_ptr) return g_rw_vp_val;
+        }
     }
     g_in_rw_view_dims = true;
     defer { g_in_rw_view_dims = false; }
@@ -1222,7 +1234,7 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
         const fe = rwGetIframeElementForWin(ctx, owned_win, owned_doc);
         defer JS_FreeValue(ctx, fe);
         if (rwIsValidObj(fe)) {
-            let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
             defer arena_inst.deinit();
             const tmp_alloc = arena_inst.allocator();
             vw = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
@@ -1231,7 +1243,13 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
     }
     if (vw > 0.0) g_rw_cached_vw = vw;
     if (vh > 0.0) g_rw_cached_vh = vh;
-    return RwVpDims{ vw: vw, vh: vh };
+    const res = RwVpDims{ vw: vw, vh: vh };
+    if (g_rw_vp_depth > 0 && rwIsValidObj(owned_doc)) {
+        g_rw_vp_has = true;
+        g_rw_vp_doc_ptr = unsafe { owned_doc.u.uint64 };
+        g_rw_vp_val = res;
+    }
+    return res;
 }
 
 fn rwEvaluateSupportsCondition(ctx: *JSContext, global_obj: JSValue, cond: []const u8): bool {
@@ -10353,6 +10371,15 @@ fn rwApplyHtml5UaMapDefaults(
 }
 
 fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8): JSValue {
+    const prev_vp_depth = g_rw_vp_depth;
+    g_rw_vp_depth += 1;
+    defer {
+        g_rw_vp_depth = prev_vp_depth;
+        if (prev_vp_depth == 0) {
+            g_rw_vp_has = false;
+            g_rw_vp_doc_ptr = 0;
+        }
+    }
     if (std.mem.eql(u8, normalized_pseudo, "::first-letter") && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
         const h_map = collectRawComputedMapReadonlyImpl(ctx, global_obj, alloc, element, "");
         defer JS_FreeValue(ctx, h_map);
@@ -11407,7 +11434,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 // =========================================================================
 
 @c fn qjs_win_getStyleNodesForElement(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
@@ -11417,7 +11444,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 }
 
 @c fn qjs_win_resolveVarsInMap(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
@@ -11430,7 +11457,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 }
 
 @c fn qjs_win_collectElementOwnDeclarations(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
@@ -11444,7 +11471,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 }
 
 @c fn qjs_win_collectRawComputedMapReadonly(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
@@ -11455,7 +11482,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 }
 
 @c fn qjs_win_collectRawComputedMap(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
@@ -11466,7 +11493,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 }
 
 @c fn qjs_win_canonicalizeRegisteredPropVal(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_inst.deinit();
     const alloc = arena_inst.allocator();
     const global_obj = JS_GetGlobalObject(ctx);

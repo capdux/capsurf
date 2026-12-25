@@ -3142,3 +3142,8 @@
 - `src/js/impl/element_core_impl.cp` (`L322-L383`): optimize `isHtmlElementJs` by checking `el._namespaceURI` before `_ownerDocument`/`contentType`/ancestor fallback.
 - Verified: **`css/css-lists/list-marker-symbol-bidi.html` `0px PASS (207ms)`**; full directory **`/css/css-lists/` `173/182 passed | 413/422 (23.4s, 0 regressions!)`**.
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=103 | UPSTREAM_BUG=79`**.
+
+### P2730 (2026-12-25)
+- `src/js/impl/messaging_impl.cp` (`L390`): mark `g_port_slots` as `@tls` (matching `g_mp_registry`) to eliminate multi-threaded `WPT_THREADS > 1` resize races.
+- `src/js/impl/window_css_{rawmap,used_geom,gcs,rules,used_p1,used_p2,used_mid}_impl.cp`: replace all 45 `ArenaAllocator.init(std.heap.page_allocator)` with `std.heap.c_allocator` and add scoped `@tls` recursive viewport cache in `collectRawComputedMapImpl`.
+- Verified: all 8 files pass `cpc brief --strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`); `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS` (47.2s -> 45.9s).

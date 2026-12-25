@@ -387,7 +387,7 @@ struct PortSlot {
     data_ptr: (*MessagePortData)?,
 }
 
-let g_port_slots: ManagedVec<PortSlot> = ManagedVec<PortSlot>.init(std.heap.c_allocator);
+@tls let g_port_slots: ManagedVec<PortSlot> = ManagedVec<PortSlot>.init(std.heap.c_allocator);
 @tls let g_mp_registry: MessagePortRegistry = MessagePortRegistry.init(std.heap.c_allocator);
 const ZERO_PORT_ID: MessagePortId = @as(MessagePortId, 0);
 const ZERO_OWNER_ID: MessagePortOwnerId = @as(MessagePortOwnerId, 0);

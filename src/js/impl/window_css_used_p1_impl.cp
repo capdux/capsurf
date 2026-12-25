@@ -5883,7 +5883,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
 ): JSValue {
     * = this_val;
     if (argc < 2) return jsBool(true);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
@@ -5932,7 +5932,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
 ): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
@@ -5988,7 +5988,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
 ): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 

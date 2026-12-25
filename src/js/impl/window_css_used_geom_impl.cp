@@ -616,7 +616,7 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
     const u_val = unsafe { argv[0] };
     const base_val = unsafe { func_data[0] };
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
@@ -3927,7 +3927,7 @@ fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text
     * = this_val;
     * = magic;
     if (argc < 1) return jsNewString(ctx, "");
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4732,7 +4732,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 @c fn qjs_win_formatCssPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "0px");
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const n_opt = ugJsToF64Opt(ctx, unsafe { argv[0] });
     if (n_opt == null) return jsNewString(ctx, "0px");
@@ -4741,7 +4741,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 
 @c fn qjs_win_getViewportMetricsForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4761,7 +4761,7 @@ fn ugEvalBasicShapeComputedWithCtx(
     if (argc < 1) return jsUndefined();
     const raw_val = unsafe { argv[0] };
     if (raw_val.tag != JS_TAG_STRING) return JS_DupValue(ctx, raw_val);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4777,7 +4777,7 @@ fn ugEvalBasicShapeComputedWithCtx(
     if (argc < 1) return jsNull();
     const expr_val = unsafe { argv[0] };
     if (expr_val.tag != JS_TAG_STRING) return jsNull();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4797,7 +4797,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 @c fn qjs_win_hasLayoutBox(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsBool(false);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4808,7 +4808,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 @c fn qjs_win_syncAnimMapForUsedSize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4819,7 +4819,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 
 @c fn qjs_win_computeElementUsedWidthPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4835,7 +4835,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 
 @c fn qjs_win_computeElementUsedHeightPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4852,7 +4852,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 @c fn qjs_win_findStickyScrollportSize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsFloat(600.0);
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4866,7 +4866,7 @@ fn ugEvalBasicShapeComputedWithCtx(
     if (argc < 1) return jsNull();
     const expr_val = unsafe { argv[0] };
     if (expr_val.tag != JS_TAG_STRING) return jsNull();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4881,7 +4881,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 @c fn qjs_win_resolveTextShadowValue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNewString(ctx, "none");
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -4903,7 +4903,7 @@ fn ugEvalBasicShapeComputedWithCtx(
 
 @c fn qjs_win_evalBasicShapeComputedWithCtx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);

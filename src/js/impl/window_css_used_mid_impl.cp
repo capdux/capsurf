@@ -3407,7 +3407,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
 ): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
