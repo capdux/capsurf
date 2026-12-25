@@ -2112,3 +2112,6 @@
 ### P2780 — `repeat-auto-fill-{002,003,004}` All `22,209 -> 0 px` (`FAIL 63 -> 62`)
 - Skipping the obsolete `td_fixGridAutoPlacementOrder` workaround for subgrids at `taffy_driver.cp:10724` paired with `cp_agy`'s native CSS Grid §8.5 Step 2 & Step 4 auto-placement (`task-capsurf-20261226-taffy-subgrid-missing-line-22k`) eliminated the exact `22,209 px` diff across `repeat-auto-fill-{001,002,003,004}.html`, flipping `002`, `003`, and `004` straight to `PASS` on the first build.
 - `self-baseline/` (42 tests) dropped further to `3,863ms` (`3.9×` faster than `14,960ms`).
+
+### P2781 — Fix `splitGridSlashParts` UAF (`repeat-auto-fill-` `8/8 PASS`)
+- `gdb` caught `0xaa` freed-memory poison decoded as `U+FFFD` (`0xef 0xbf 0xbd`) in `grid-column: 3 / span 4` inside `cssom_norm_impl.cp:3170-3183` (`splitGridSlashParts`). Switching `cur.items` borrows to `cur.toOwnedSlice()` flipped `repeat-auto-fill-001`, `006`, and `008` straight to `PASS` (`8/8 = 100.00%`).

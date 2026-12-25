@@ -3434,3 +3434,7 @@
 - `src/layout/taffy_driver.cp:10724`: skip legacy `td_fixGridAutoPlacementOrder` workaround for subgrid containers in conjunction with upstream `cp_agy` `task-capsurf-20261226-taffy-subgrid-missing-line-22k` (CSS Grid §8.5 Step 2 & Step 4 native cursor auto-placement in `packages/taffy/src/grid.cp`) -> **`repeat-auto-fill-{002,003,004}.html` all `0 px` PASS (`2/8 -> 5/8`)**, and `repeat-auto-fill-001.html` dropped `-22,209 px` (`52,274 -> 30,065 px`).
 - `src/js/impl/editing_modelcontext_impl.cp`: C1a/C1b/C2 `.notbold` guard + `skip_prev_bare_bold` / `skip_next_bare_bold` (`bold.html?1-1000` `997 -> 999/1000`, `bold.html?2001-3000` `989 -> 993/1000`).
 - Result: **`PASS = 11,650 / 11,801 (98.72%) | FAIL = 62 | UPSTREAM_BUG = 89`**.
+
+## P2781 (2026-12-26) — Fix `splitGridSlashParts` UAF: `repeat-auto-fill-{001..008}` **`8/8 PASS (100%)`**!
+- `src/js/impl/cssom_norm_impl.cp` (`L3170-L3183`, `splitGridSlashParts`): replace borrowed `trimCss(cur.items)` slices (invalidated by `cur.clear()` / `cur.~init()` and poisoned with `0xaa` -> `U+FFFD`) with `cur.toOwnedSlice()`.
+- Result: **`/css/css-grid/subgrid/repeat-auto-fill-` jumped `5/8 -> 8/8 PASS (100.00%, 11.6s)`** — `001` (`30,065 -> 0 px`), `006` (`45,260 -> 0 px`), and `008` (`69,480 -> 0 px`) all flipped straight to `PASS`!

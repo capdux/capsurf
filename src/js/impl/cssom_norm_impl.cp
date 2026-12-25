@@ -3168,15 +3168,16 @@ fn splitGridSlashParts(alloc: std.mem.Allocator, str: []const u8, parts: *Manage
         if (ch == '(') { paren += 1; cur.appendByte(ch) catch {}; continue; }
         if (ch == ')') { if (paren > 0) paren -= 1; cur.appendByte(ch) catch {}; continue; }
         if (ch == '/' && paren == 0) {
-            const t = trimCss(cur.items);
+            const owned = cur.toOwnedSlice() catch return false;
+            const t = trimCss(owned);
             if (t.len == 0) return false;
             parts.push(t) catch {};
-            cur.clear();
             continue;
         }
         cur.appendByte(ch) catch {};
     }
-    const tail = trimCss(cur.items);
+    const owned_tail = cur.toOwnedSlice() catch return false;
+    const tail = trimCss(owned_tail);
     if (tail.len == 0) return false;
     parts.push(tail) catch {};
     return true;
