@@ -1015,15 +1015,18 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     }
     JS_FreeValue(ctx, cur_fetch);
 
-    // 3. Wrap global.eval
-    const orig_eval = unsafe { JS_GetPropertyStr(ctx, g, "eval") };
-    if (JS_IsFunction(ctx, orig_eval) && !poGetPropBool(ctx, orig_eval, "__capsurf_wrapped")) {
-        let fd: [1]JSValue = [orig_eval];
-        const wrap_eval = unsafe { JS_NewCFunctionData2(ctx, qjs_it_wrapped_eval, "_capsurfEval", 1, 0, 1, @ptrCast(&fd[0])) };
-        * = unsafe { JS_SetPropertyStr(ctx, wrap_eval, "__capsurf_wrapped", jsBool(true)) };
-        * = unsafe { JS_SetPropertyStr(ctx, g, "eval", wrap_eval) };
+    // 3. Wrap global.eval only when an eval hook is explicitly active so
+    // intrinsic %eval% preserves ECMAScript direct-eval scoping (e.g. `with (window)` popups).
+    if (poGetPropBool(ctx, g, "__capsurf_has_eval_hook")) {
+        const orig_eval = unsafe { JS_GetPropertyStr(ctx, g, "eval") };
+        if (JS_IsFunction(ctx, orig_eval) && !poGetPropBool(ctx, orig_eval, "__capsurf_wrapped")) {
+            let fd: [1]JSValue = [orig_eval];
+            const wrap_eval = unsafe { JS_NewCFunctionData2(ctx, qjs_it_wrapped_eval, "_capsurfEval", 1, 0, 1, @ptrCast(&fd[0])) };
+            * = unsafe { JS_SetPropertyStr(ctx, wrap_eval, "__capsurf_wrapped", jsBool(true)) };
+            * = unsafe { JS_SetPropertyStr(ctx, g, "eval", wrap_eval) };
+        }
+        JS_FreeValue(ctx, orig_eval);
     }
-    JS_FreeValue(ctx, orig_eval);
 
     // 4. Make PascalCase constructors non-enumerable
     const alloc = std.heap.c_allocator;

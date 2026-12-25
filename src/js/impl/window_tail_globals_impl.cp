@@ -2732,14 +2732,14 @@ fn wtgHasNoopenerFeature(s: []const u8): bool {
 @c fn wtgPopupFetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
+    * = func_data;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const popup_win = unsafe { func_data[0] };
     const fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
     defer JS_FreeValue(ctx, fetch_fn);
     if (!JS_IsFunction(ctx, fetch_fn)) return jsUndefined();
     const args: [2]JSValue = [ wtgGetArg(argc, argv, 0), wtgGetArg(argc, argv, 1) ];
-    return unsafe { JS_Call(ctx, fetch_fn, popup_win, 2, @ptrCast(&args[0])) };
+    return unsafe { JS_Call(ctx, fetch_fn, global, 2, @ptrCast(&args[0])) };
 }
 
 @c fn wtgPopupPostMessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -2944,13 +2944,90 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
 
     const load_fix = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_load_fixture") };
     defer JS_FreeValue(ctx, load_fix);
-    if (!JS_IsFunction(ctx, load_fix)) return jsUndefined();
-
-    const lf_args: [1]JSValue = [ full_url ];
-    const html = unsafe { JS_Call(ctx, load_fix, global, 1, @ptrCast(&lf_args[0])) };
-    if (jsIsException(html)) {
-        wtgClearExc(ctx);
-        return jsUndefined();
+    let html = jsUndefined();
+    if (JS_IsFunction(ctx, load_fix)) {
+        const lf_args: [1]JSValue = [ full_url ];
+        const lf_res = unsafe { JS_Call(ctx, load_fix, global, 1, @ptrCast(&lf_args[0])) };
+        if (jsIsException(lf_res)) {
+            wtgClearExc(ctx);
+        } else {
+            html = lf_res;
+        }
+    }
+    if (jsIsNull(html) || jsIsUndefined(html)) {
+        JS_FreeValue(ctx, html);
+        html = jsUndefined();
+        // Fallback to __capsurf_http_request for dynamic WPT handlers (e.g. executor-window.py).
+        const http_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_request") };
+        defer JS_FreeValue(ctx, http_fn);
+        if (JS_IsFunction(ctx, http_fn)) {
+            const m_get = jsNewString(ctx, "GET");
+            defer JS_FreeValue(ctx, m_get);
+            const empty_s = jsNewString(ctx, "");
+            defer JS_FreeValue(ctx, empty_s);
+            const hdr_s = jsNewString(ctx, "{}");
+            defer JS_FreeValue(ctx, hdr_s);
+            const h_args: [5]JSValue = [ full_url, m_get, empty_s, empty_s, hdr_s ];
+            const resp_json = unsafe { JS_Call(ctx, http_fn, global, 5, @ptrCast(&h_args[0])) };
+            if (jsIsException(resp_json)) {
+                wtgClearExc(ctx);
+            } else {
+                defer JS_FreeValue(ctx, resp_json);
+                if (resp_json.tag == JS_TAG_STRING) {
+                    let rlen: usize = 0;
+                    const rptr = unsafe { JS_ToCStringLen2(ctx, &rlen, resp_json, 0) };
+                    if (rptr != null) {
+                        const rstr = unsafe { rptr.?[0..rlen] };
+                        const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(rstr.ptr), rstr.len, "<popup-http>") };
+                        unsafe { JS_FreeCString(ctx, rptr); }
+                        if (jsIsException(parsed)) {
+                            wtgClearExc(ctx);
+                        } else {
+                            defer JS_FreeValue(ctx, parsed);
+                            if (parsed.tag == JS_TAG_OBJECT) {
+                                const b64_v = unsafe { JS_GetPropertyStr(ctx, parsed, "bodyBase64") };
+                                if (b64_v.tag == JS_TAG_STRING) {
+                                    let blen: usize = 0;
+                                    const bptr = unsafe { JS_ToCStringLen2(ctx, &blen, b64_v, 0) };
+                                    if (bptr != null) {
+                                        const b64_s = unsafe { bptr.?[0..blen] };
+                                        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                                        if (dec_len > 0) {
+                                            let dec_buf = OwnedBytes.init(std.heap.c_allocator);
+                                            defer dec_buf.deinit();
+                                            dec_buf.reserve(dec_len) catch {};
+                                            if (dec_buf.capacity() >= dec_len) {
+                                                dec_buf.len = dec_len;
+                                                dec_buf.items = dec_buf.buf[0..dec_len];
+                                                let dec_ok = true;
+                                                std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {
+                                                    dec_ok = false;
+                                                };
+                                                if (dec_ok) {
+                                                    html = jsNewString(ctx, dec_buf.asSlice());
+                                                }
+                                            }
+                                        } else if (blen == 0) {
+                                            html = jsNewString(ctx, "");
+                                        }
+                                        unsafe { JS_FreeCString(ctx, bptr); }
+                                    }
+                                    JS_FreeValue(ctx, b64_v);
+                                } else {
+                                    JS_FreeValue(ctx, b64_v);
+                                    const body_v = unsafe { JS_GetPropertyStr(ctx, parsed, "body") };
+                                    if (body_v.tag == JS_TAG_STRING) {
+                                        html = body_v;
+                                    } else {
+                                        JS_FreeValue(ctx, body_v);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     defer JS_FreeValue(ctx, html);
     if (jsIsNull(html) || jsIsUndefined(html)) return jsUndefined();
@@ -3062,7 +3139,23 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                                 if (JS_IsFunction(ctx, fn_ctor)) {
                                     let wrapped = OwnedBytes.init(alloc);
                                     defer wrapped.deinit();
-                                    wrapped.appendSlice("with (window) {\n") catch {};
+                                    wrapped.appendSlice(
+                                        \\with (window) {
+                                        \\if (!window._capsurf_mc_wrapped && typeof MessageChannel === "function") {
+                                        \\  (function(w, g) {
+                                        \\    var OrigMC = g.MessageChannel;
+                                        \\    function PopupMC() {
+                                        \\      var prev = g.__capsurf_bc_ctor_win;
+                                        \\      g.__capsurf_bc_ctor_win = w;
+                                        \\      try { return new OrigMC(); } finally { g.__capsurf_bc_ctor_win = prev; }
+                                        \\    }
+                                        \\    PopupMC.prototype = OrigMC.prototype;
+                                        \\    w.MessageChannel = PopupMC;
+                                        \\    w._capsurf_mc_wrapped = true;
+                                        \\  })(window, globalThis);
+                                        \\}
+                                        \\
+                                    ) catch {};
                                     wrapped.appendSlice(code_buf.items) catch {};
                                     wrapped.appendSlice("\n}") catch {};
                                     const body_v = jsNewString(ctx, wrapped.items);

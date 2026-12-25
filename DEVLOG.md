@@ -1980,3 +1980,13 @@
 ### P2753 (2026-12-25)
 - Fixed real `ManagedVec.len` desync bug in `src/layout/taffy_driver.cp` (3 `.items.len` truncations -> `.pop()` loops) + narrowed `is_inline_li` to `outside == .Inline && inside == .Flow` in `painter.cp`: `inline-block-list{,-marker}.html` dropped `-4,802 / -4,282 px` with `y=0..121` 100% pixel-perfect, `/css/css-lists/` `173/182` (0 reg).
 - Fixed missing `__capsurf_on_iframe_disconnected(child)` call in `src/js/impl/node_core_impl.cp` `detachChildInternal` (zero-alloc tag check). `document-destroyed.tentative.window.html` subtest 3 still times out — next check `was_connected` / `owner_win` / `schedulePortFlush`.
+
+### P2754 (2026-12-25)
+- **Root-caused & unblocked `RemoteContextHelper().addWindow()` across WPT** (previously hung 6s on every popup test):
+  1. `wtgLoadPopupHtml` dropped `.py` URLs via `__capsurf_native_load_fixture`; added `__capsurf_http_request` fallback decoding `bodyBase64`.
+  2. `wtgPopupFetch` called `fetch` with `this = popup_win` (`Illegal invocation`); switched to `global`.
+  3. `window_page_ops_impl.cp` unconditionally replaced `global.eval` with a C wrapper, turning direct `eval` into indirect `eval` (breaking `with (window)` / `window.opener`); gated behind `__capsurf_has_eval_hook`.
+  4. Added `PopupMC` wrapper so async `new MessageChannel()` inside `dispatcher.js` records `owner_win = popup_win` for teardown close events.
+- **CLEARED `/webmessaging/message-channels/close-event/`**: `document-destroyed` `3/3 PASS (648ms)` + `explicitly-closed` `4/4 PASS (1,176ms)`.
+- Reverted `is_ortho_stretched_cb` restore attempt in `taffy_driver.cp` after regression check caught `grid-item-content-baseline-` dropping `4/4 -> 0/4`; re-verified `4/4 PASS`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,624 (98.50%) | FAIL=88 | UPSTREAM_BUG=89`**.

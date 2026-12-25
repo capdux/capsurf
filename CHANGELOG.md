@@ -3239,3 +3239,15 @@
 - Verified (0 regressions on full `/css/css-lists/` `173/182`, `413/422` subtests):
   - `css/css-lists/inline-block-list.html`: **`14,178 -> 9,675 -> 9,376` (`-4,802 px`, `y=0..121` 100% match)**
   - `css/css-lists/inline-block-list-marker.html`: **`13,848 -> 9,932 -> 9,566` (`-4,282 px`, `y=0..121` 100% match)**
+
+### P2754 (2026-12-25)
+- **CLEARED `/webmessaging/message-channels/close-event/` (`FAIL: 90 -> 88`, `PASS: 11,622 -> 11,624` = 98.50%)**:
+  - `src/js/impl/window_tail_globals_impl.cp`:
+    - `wtgLoadPopupHtml` (`L2947-3032`): fall back to `__capsurf_http_request` for dynamic `.py` popup handlers (`executor-window.py`) and decode `bodyBase64` via `std.base64.standard.Decoder` into `OwnedBytes`.
+    - `wtgPopupFetch` (`L2732-2743`): invoke `fetch` with `this = global` instead of `popup_win` (fixes `TypeError: Illegal invocation`).
+    - `wtgLoadPopupHtml` (`L3142-3158`): install per-popup `PopupMC` wrapper on `window.MessageChannel` setting `globalThis.__capsurf_bc_ctor_win = window` so async `new MessageChannel()` inside `dispatcher.js` binds ownership to `popup_win`.
+  - `src/js/impl/window_page_ops_impl.cp` (`L1018-1029`): only wrap `global.eval` when `__capsurf_has_eval_hook` is true, restoring ECMAScript direct `eval` inside `with (window)`.
+- Verified (`6/6 files, 11/11 subtests, 3.47s`):
+  - `webmessaging/message-channels/close-event/document-destroyed.tentative.window.html`: **`0/3 (6.3s hang) -> 3/3 PASS (648ms)`**
+  - `webmessaging/message-channels/close-event/explicitly-closed.tentative.window.html`: **`2/4 (6.3s hang) -> 4/4 PASS (1,176ms)`**
+  - `css/css-grid/alignment/grid-item-content-baseline-*`: **`4/4 PASS (1,642ms)`**
