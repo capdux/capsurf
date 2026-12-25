@@ -3135,3 +3135,10 @@
 - `src/js/impl/dom_binding_tail_impl.cp`: add `dtlNextCodepointLossy` (returning `U+FFFD` on lone surrogates / invalid UTF-8) and replace all 3 `std.unicode.Utf8View.initUnchecked` call sites (`dtlFirstStrongDir`, `dtlRangeGetClientRects`), eliminating the `Utf8EncodesSurrogateHalf` panic (`EXIT=134`) in `2d.text.measure.selection-rects.tentative.html`.
 - `test/stats.db`: triage `css/printing/table-overflow-quirks-frameset-crash-print.html` (pure print crashtest with zero visible content, completes cleanly in 276ms) as `UPSTREAM_BUG` (**`/css/printing/` CLEARED!**).
 - `test/stats.db`: **`11,801 | PASS=11,618 (98.45%) | FAIL=104 | UPSTREAM_BUG=79`**.
+
+### P2725 (2026-12-25)
+- `src/layout/taffy_driver.cp` (`L12213-L12233`): preserve single-line `min_size.height` for `<li>` elements with `inflow_child_count == 0`, auto height/min-height, and a visible `inside` list marker (`list_marker_position == .Inside && list_marker_type != .None`).
+- `src/layout/layout.cp` (`L4080-L4230`): mirror `inside` marker line height retention in the legacy layout path (`CAPSURF_MOLI_LAYOUT=0`).
+- `src/js/impl/element_core_impl.cp` (`L322-L383`): optimize `isHtmlElementJs` by checking `el._namespaceURI` before `_ownerDocument`/`contentType`/ancestor fallback.
+- Verified: **`css/css-lists/list-marker-symbol-bidi.html` `0px PASS (207ms)`**; full directory **`/css/css-lists/` `173/182 passed | 413/422 (23.4s, 0 regressions!)`**.
+- `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=103 | UPSTREAM_BUG=79`**.

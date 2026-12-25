@@ -4077,6 +4077,7 @@ pub struct LayoutTree {
             // Break items into lines and flush each line
             let line_start: usize = 0;
             let line_x: f32 = 0.0;
+            let has_inside_marker_box = false;
             if ((doc.nodes.items[@as(usize, parent_id)].hasTag("li") || pstyle_blk.display.isListItem()) && pstyle_blk.list_style_position == ListStylePosition.Inside && run_start_y == content_y) {
                 let mbuf: [128]u8 = undefined;
                 const mstr = formatListMarker(doc, styles, parent_id, &mbuf);
@@ -4090,6 +4091,7 @@ pub struct LayoutTree {
                         mbuf_sp[mstr.len] = ' ';
                         line_x = LayoutTree.measureTextSegmentWithTabs(mbuf_sp[0 .. mstr.len + 1], pstyle_blk, 0.0);
                     }
+                    has_inside_marker_box = true;
                 }
             }
             let line_has_inflow = false;
@@ -4123,6 +4125,7 @@ pub struct LayoutTree {
                     line_start = idx + 1;
                     line_x = 0.0;
                     line_has_inflow = false;
+                    has_inside_marker_box = false;
                     has_break_opp = false;
                     idx += 1;
                 } else if (it.kind == InlineItemKind.AbsPos || it.kind == InlineItemKind.FloatItem) {
@@ -4168,6 +4171,7 @@ pub struct LayoutTree {
                         }
                         line_x = 0.0;
                         line_has_inflow = false;
+                        has_inside_marker_box = false;
                         has_break_opp = false;
                         idx = line_start;
                         continue;
@@ -4211,8 +4215,9 @@ pub struct LayoutTree {
                 }
                 let bl: f32 = 0.0;
                 let used_l: u32 = 0;
-                const lh = _.flushInlineLine(doc, styles, pstyle_blk, items.items[line_start..items.items.len], content_x, content_w, content_h, cursor_y, child_h_definite, line_has_inflow, &float_left_bottom, &float_right_bottom, &max_child_right, &bl, &used_l);
-                if (line_has_inflow) {
+                const flush_has_inflow = line_has_inflow || has_inside_marker_box;
+                const lh = _.flushInlineLine(doc, styles, pstyle_blk, items.items[line_start..items.items.len], content_x, content_w, content_h, cursor_y, child_h_definite, flush_has_inflow, &float_left_bottom, &float_right_bottom, &max_child_right, &bl, &used_l);
+                if (flush_has_inflow) {
                     if (clamp_limit == 0 || emitted_lines < clamp_limit) {
                         let eff_lh = lh;
                         if (clamp_limit > 0 && emitted_lines + used_l > clamp_limit && used_l > 0) {

@@ -319,65 +319,68 @@ fn bumpGlobalEpoch(ctx: *JSContext, name: [*:0]const u8) {
     * = JS_SetPropertyStr(ctx, global, name, jsInt(n + 1));
 }
 
-fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
-    if (el.tag != JS_TAG_OBJECT) return true;
-    let is_html_doc_known = false;
+fn checkOwnerDocHtmlJs(ctx: *JSContext, el: JSValue): i32 {
     let od = JS_GetPropertyStr(ctx, el, "_ownerDocument");
     if (od.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, od);
         od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     }
-    if (od.tag == JS_TAG_OBJECT) {
-        const ct = JS_GetPropertyStr(ctx, od, "_contentType");
-        if (ct.tag == JS_TAG_STRING) {
-            let ct_len: usize = 0;
-            const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
-            if (ct_ptr != null) {
-                const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
-                JS_FreeCString(ctx, ct_ptr.?);
-                if (!is_html_doc) {
-                    JS_FreeValue(ctx, ct);
-                    JS_FreeValue(ctx, od);
-                    return false;
-                }
-                is_html_doc_known = true;
-            }
-            JS_FreeValue(ctx, ct);
-        } else {
-            JS_FreeValue(ctx, ct);
-            const ct_get = JS_GetPropertyStr(ctx, od, "contentType");
-            if (ct_get.tag == JS_TAG_STRING) {
-                let ct_len: usize = 0;
-                const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct_get, 0);
-                if (ct_ptr != null) {
-                    const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
-                    JS_FreeCString(ctx, ct_ptr.?);
-                    if (!is_html_doc) {
-                        JS_FreeValue(ctx, ct_get);
-                        JS_FreeValue(ctx, od);
-                        return false;
-                    }
-                    is_html_doc_known = true;
-                }
-            }
-            JS_FreeValue(ctx, ct_get);
+    if (od.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, od);
+        return -1;
+    }
+    defer JS_FreeValue(ctx, od);
+
+    const ct = JS_GetPropertyStr(ctx, od, "_contentType");
+    if (ct.tag == JS_TAG_STRING) {
+        defer JS_FreeValue(ctx, ct);
+        let ct_len: usize = 0;
+        const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
+        if (ct_ptr != null) {
+            const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
+            JS_FreeCString(ctx, ct_ptr.?);
+            return if (is_html_doc) 1 else 0;
+        }
+        return -1;
+    }
+    JS_FreeValue(ctx, ct);
+
+    const ct_get = JS_GetPropertyStr(ctx, od, "contentType");
+    defer JS_FreeValue(ctx, ct_get);
+    if (ct_get.tag == JS_TAG_STRING) {
+        let ct_len: usize = 0;
+        const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct_get, 0);
+        if (ct_ptr != null) {
+            const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
+            JS_FreeCString(ctx, ct_ptr.?);
+            return if (is_html_doc) 1 else 0;
         }
     }
-    JS_FreeValue(ctx, od);
+    return -1;
+}
 
+fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
+    if (el.tag != JS_TAG_OBJECT) return true;
+
+    // Fast path: check _namespaceURI first to avoid _ownerDocument/contentType
+    // and localName/tagName/parentElement lookups on elements with known NS.
     const ns_prop = JS_GetPropertyStr(ctx, el, "_namespaceURI");
     if (!jsIsUndefined(ns_prop)) {
         defer JS_FreeValue(ctx, ns_prop);
         if (jsIsNull(ns_prop)) return false;
         let ns_len: usize = 0;
         const ns_ptr = JS_ToCStringLen2(ctx, &ns_len, ns_prop, 0);
-        if (ns_ptr != null) {
-            defer JS_FreeCString(ctx, ns_ptr.?);
-            return std.mem.eql(u8, unsafe { ns_ptr.?[0..ns_len] }, "http://www.w3.org/1999/xhtml");
-        }
-        return false;
+        if (ns_ptr == null) return false;
+        const is_xhtml = std.mem.eql(u8, unsafe { ns_ptr.?[0..ns_len] }, "http://www.w3.org/1999/xhtml");
+        JS_FreeCString(ctx, ns_ptr.?);
+        if (!is_xhtml) return false;
+        return checkOwnerDocHtmlJs(ctx, el) != 0;
     }
     JS_FreeValue(ctx, ns_prop);
+
+    const doc_state = checkOwnerDocHtmlJs(ctx, el);
+    if (doc_state == 0) return false;
+    const is_html_doc_known = doc_state == 1;
 
     if (is_html_doc_known) {
         let raw_tag = JS_GetPropertyStr(ctx, el, "_tagName");

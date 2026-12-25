@@ -12210,6 +12210,27 @@ fn td_buildTaffySubtree(
     const non_pseudo_inflow_count: usize = inflow_child_count
         - (if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0))
         - (if (has_after_pseudo && (after_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0));
+    // CSS Lists 3 §3.1: An `inside` list-item marker is an in-flow inline box, so an `<li>`
+    // whose only DOM children are out-of-flow/floated still generates one strut line box height.
+    if (inflow_child_count == 0
+        && style.display == .Block
+        && style.size.height.isAuto()
+        && style.min_size.height.isAuto()
+        && (node.is_list_item || td_eqlIgnoreCaseAscii(node.tag_name, "li"))
+        && node.style.list_marker_position == .Inside
+        && node.style.list_marker_type != .None)
+    {
+        const li_fs = if (node.style.font_size > 0.0) node.style.font_size else 16.0;
+        const li_nat_lh = if (node.style.parley_style.is_monospace)
+            (@round(li_fs * 0.80) + @round(li_fs * 0.20))
+        else
+            (@round(li_fs * (17.0 / 16.0)) + @round(li_fs * (5.0 / 16.0)));
+        const li_lh = if (!node.style.parley_style.line_height_is_normal && node.style.line_height > 0.0)
+            node.style.line_height
+        else
+            li_nat_lh;
+        style.min_size.height = taffy.Dimension.length(li_lh);
+    }
     if ((style.display == .Block
             && ((node.establishes_ifc && (non_pseudo_inflow_count > 1 || has_inline_el_child || before_inline_len > 0 || after_inline_len > 0 || has_br_child))
                 || ((parent_in_grid || parent_is_flex) && node.kind == .Block && !has_block_el_child && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child))
