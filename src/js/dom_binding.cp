@@ -408,6 +408,13 @@ pub struct JsDomContext {
     cached_styles: ([]ComputedStyle)? = null,
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
+    styles_dirty: bool = true,
+    cached_sheet: (*StyleSheet)? = null,
+    cached_sheet_css_hash: u64 = 0,
+    cached_sheet_css_len: usize = 0,
+    cached_sheet_vw: f32 = 0.0,
+    cached_sheet_print: bool = false,
+    cached_sheet_dpr: f32 = 1.0,
     last_cssom_epoch: f64 = -1.0,
     last_anim_hash: u64 = 0,
     last_anim_len: usize = 0,
@@ -532,6 +539,16 @@ pub struct JsDomContext {
             unsafe { std.heap.page_allocator.free(cb); }
             _.cached_css_buf = null;
         }
+        if (sh := _.cached_sheet) {
+            unsafe { std.heap.c_allocator.destroy(sh); }
+            _.cached_sheet = null;
+        }
+        _.cached_sheet_css_hash = 0;
+        _.cached_sheet_css_len = 0;
+        _.cached_sheet_vw = 0.0;
+        _.cached_sheet_print = false;
+        _.cached_sheet_dpr = 1.0;
+        _.styles_dirty = true;
     }
 
     fn deinitDomMutations(*_) {
@@ -777,13 +794,48 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
         return jsNull();
     }
     // 包装器身份缓存：同一 (文档, 节点) 始终返回同一 JS 对象，保证 === 语义
-    let key_buf: [64]u8 = undefined;
-    const key = std.fmt.bufPrint(&key_buf, "w{d}:{d}", .{ unsafe { @intFromPtr(dom_ctx) }, node_id }) catch "";
     let key_z: [65]u8 = undefined;
-    if (key.len > 0) {
-        @memcpy(key_z[0..key.len], key);
-        key_z[key.len] = 0;
+    let key_len: usize = 0;
+    key_z[key_len] = 'w';
+    key_len += 1;
+    let ptr_v: usize = unsafe { @intFromPtr(dom_ctx) };
+    let tmp_p: [24]u8 = undefined;
+    let pn: usize = 0;
+    if (ptr_v == 0) {
+        tmp_p[pn] = '0';
+        pn += 1;
+    } else {
+        while (ptr_v > 0) : (ptr_v /= 10) {
+            tmp_p[pn] = '0' + @as(u8, @intCast(ptr_v % 10));
+            pn += 1;
+        }
     }
+    while (pn > 0) {
+        pn -= 1;
+        key_z[key_len] = tmp_p[pn];
+        key_len += 1;
+    }
+    key_z[key_len] = ':';
+    key_len += 1;
+    let nid_v: usize = @as(usize, node_id);
+    let tmp_n: [12]u8 = undefined;
+    let nn: usize = 0;
+    if (nid_v == 0) {
+        tmp_n[nn] = '0';
+        nn += 1;
+    } else {
+        while (nid_v > 0) : (nid_v /= 10) {
+            tmp_n[nn] = '0' + @as(u8, @intCast(nid_v % 10));
+            nn += 1;
+        }
+    }
+    while (nn > 0) {
+        nn -= 1;
+        key_z[key_len] = tmp_n[nn];
+        key_len += 1;
+    }
+    key_z[key_len] = 0;
+    const key = key_z[0..key_len];
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
     let cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
@@ -1053,6 +1105,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     el.dom_ctx.doc.setAttribute(el.node_id, attr_name_dup, attr_val_dup);
     el.dom_ctx.recordAttrModified(el.node_id, attr_name_dup, attr_val_dup);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     if (std.ascii.eqlIgnoreCase(attr_name, "style")) {
         if (lt := el.dom_ctx.layout) {
             if (@as(usize, el.node_id) < lt.boxes.items.len) {
@@ -1076,6 +1129,7 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
         el.dom_ctx.recordAttrRemoved(el.node_id, attr_name);
     }
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -1238,6 +1292,7 @@ fn adoptCrossDocChild(ctx: *JSContext, dst_dom_ctx: *JsDomContext, child_val: JS
         src_dom_ctx.recordChildRemoved(old_parent, src_nid);
     }
     src_dom_ctx.layout_dirty = true;
+    src_dom_ctx.styles_dirty = true;
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
     const cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
@@ -1415,6 +1470,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         }
     }
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsInt(@intCast(shadow_nid));
 }
 
@@ -1447,6 +1503,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     }
     dom_ctx.doc.setManualSlotAssigned(slot_nid, list.items);
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsTrue();
 }
 
@@ -1481,6 +1538,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const prev_id = dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
     dom_ctx.recordChildInserted(parent_nid, prev_id, child_nid);
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsTrue();
 }
 
@@ -1510,6 +1568,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const prev_id = dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
     dom_ctx.recordChildInserted(parent_nid, prev_id, child_nid);
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsTrue();
 }
 
@@ -1530,6 +1589,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         dom_ctx.recordChildRemoved(eff_parent, child_nid);
     }
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsTrue();
 }
 
@@ -1563,6 +1623,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
         }
     }
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
 }
 
 @c fn js_element_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1598,6 +1659,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     }
     el.dom_ctx.recordChildInserted(el.node_id, prev_id, child_nid);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[0] });
 }
 
@@ -1653,6 +1715,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     }
     el.dom_ctx.recordChildInserted(el.node_id, prev_id, child_nid);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[0] });
 }
 
@@ -1685,6 +1748,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
             dom_ctx.recordChildRemoved(parent_id, child_nid);
         }
         dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
         return JS_DupValue(ctx, unsafe { argv[0] });
     }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
@@ -1706,6 +1770,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     el.dom_ctx.doc.removeChild(child_nid);
     el.dom_ctx.recordChildRemoved(parent_id, child_nid);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[0] });
 }
 
@@ -1773,6 +1838,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     }
     el.dom_ctx.recordChildInserted(el.node_id, prev_id, new_nid);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[1] });
 }
 
@@ -2623,6 +2689,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
         }
     }
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -2648,6 +2715,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
 
     dom_ctx.doc.nodes.items[nid_u].popover_open = jsToBool(ctx, unsafe { argv[1] });
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -2674,6 +2742,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     dom_ctx.doc.nodes.items[nid_u].overlay_transition_in = jsToBool(ctx, unsafe { argv[1] });
     dom_ctx.doc.nodes.items[nid_u].overlay_transition_out = jsToBool(ctx, unsafe { argv[2] });
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -2699,6 +2768,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
 
     dom_ctx.doc.nodes.items[nid_u].checked_state = jsToBool(ctx, unsafe { argv[1] });
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -2733,6 +2803,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     dom_ctx.doc.focused_node = target_nid;
     dom_ctx.invalidateCachedStyles();
     dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -2761,6 +2832,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
             if (JS_ToFloat64(dom_ctx.raw_ctx.?, &ep_f, ep_v) == 0 && ep_f != dom_ctx.last_cssom_epoch) {
                 dom_ctx.last_cssom_epoch = ep_f;
                 dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
             }
         }
         JS_FreeValue(dom_ctx.raw_ctx.?, ep_v);
@@ -2917,13 +2989,14 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         dom_ctx.cached_styles = styles;
         dom_ctx.cached_css_buf = css_buf;
         css_buf_transferred = true;
+        dom_ctx.styles_dirty = false;
         dom_ctx.paint_prepares += 1;
     }
 }
 
 fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     const need_len = dom_ctx.doc.nodes.items.len;
-    if (!dom_ctx.layout_dirty) {
+    if (!dom_ctx.styles_dirty) {
         if (cs := dom_ctx.cached_styles) {
             if (cs.len >= need_len && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) {
                 return cs;
@@ -2931,7 +3004,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         }
     }
     if (lt := dom_ctx.layout) {
-        if (dom_ctx.layout_dirty || lt.boxes.items.len < need_len || (dom_ctx.paint_prepares == 0 && docHasContainerQuery(dom_ctx.doc))) {
+        if (docHasContainerQuery(dom_ctx.doc) && (dom_ctx.layout_dirty || lt.boxes.items.len < need_len || dom_ctx.paint_prepares == 0)) {
             ensureLayoutUpToDate(dom_ctx);
             if (cs := dom_ctx.cached_styles) {
                 if (cs.len >= need_len) return cs;
@@ -2957,10 +3030,30 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     css_len += collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf[css_len..], @as(f64, vw), @as(f64, vh));
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
-    let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return null;
-    defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
-    sheet_ptr.dpr = dom_ctx.device_scale_factor;
-    StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, vw, false, dom_ctx.emulated_media_print);
+    let css_hash: u64 = 0xcbf29ce484222325;
+    for (b of full_css) {
+        css_hash ^= @as(u64, b);
+        css_hash = css_hash *% 0x100000001b3;
+    }
+    const is_print = dom_ctx.emulated_media_print;
+    const dpr = dom_ctx.device_scale_factor;
+    const sheet_hit = (dom_ctx.cached_sheet != null)
+        && (dom_ctx.cached_css_buf != null)
+        && (css_len == dom_ctx.cached_sheet_css_len)
+        && (css_hash == dom_ctx.cached_sheet_css_hash)
+        && (vw == dom_ctx.cached_sheet_vw)
+        && (is_print == dom_ctx.cached_sheet_print)
+        && (dpr == dom_ctx.cached_sheet_dpr);
+    let new_sheet_ptr: (*StyleSheet)? = null;
+    let new_sheet_transferred = false;
+    defer if (!new_sheet_transferred && new_sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(new_sheet_ptr.?); }
+    if (!sheet_hit) {
+        let sp = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return null;
+        sp.dpr = dpr;
+        StyleSheet.parseIntoWithMedia(sp, full_css, vw, false, is_print);
+        new_sheet_ptr = sp;
+    }
+    const sheet_ptr = if (sheet_hit) dom_ctx.cached_sheet.? else new_sheet_ptr.?;
     const styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     applyShadowRootStyles(doc, styles, vw, vh);
@@ -2988,10 +3081,25 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
             }
         }
     }
-    dom_ctx.invalidateCachedStyles();
-    dom_ctx.cached_styles = styles;
-    dom_ctx.cached_css_buf = css_buf;
-    css_buf_transferred = true;
+    if (sheet_hit) {
+        if (old_cs := dom_ctx.cached_styles) {
+            unsafe { std.heap.page_allocator.free(old_cs); }
+        }
+        dom_ctx.cached_styles = styles;
+    } else {
+        dom_ctx.invalidateCachedStyles();
+        dom_ctx.cached_styles = styles;
+        dom_ctx.cached_css_buf = css_buf;
+        css_buf_transferred = true;
+        dom_ctx.cached_sheet = new_sheet_ptr;
+        new_sheet_transferred = true;
+        dom_ctx.cached_sheet_css_hash = css_hash;
+        dom_ctx.cached_sheet_css_len = css_len;
+        dom_ctx.cached_sheet_vw = vw;
+        dom_ctx.cached_sheet_print = is_print;
+        dom_ctx.cached_sheet_dpr = dpr;
+    }
+    dom_ctx.styles_dirty = false;
     return styles;
 }
 
@@ -3351,6 +3459,25 @@ fn isNativeComputedProp(prop: []const u8): bool {
         std.mem.eql(u8, prop, "grid-template-rows");
 }
 
+fn isLayoutBoxComputedProp(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "width") ||
+        std.mem.eql(u8, prop, "height") ||
+        std.mem.eql(u8, prop, "margin-top") ||
+        std.mem.eql(u8, prop, "margin-right") ||
+        std.mem.eql(u8, prop, "margin-bottom") ||
+        std.mem.eql(u8, prop, "margin-left") ||
+        std.mem.eql(u8, prop, "padding-top") ||
+        std.mem.eql(u8, prop, "padding-right") ||
+        std.mem.eql(u8, prop, "padding-bottom") ||
+        std.mem.eql(u8, prop, "padding-left") ||
+        std.mem.eql(u8, prop, "border-top-width") ||
+        std.mem.eql(u8, prop, "border-right-width") ||
+        std.mem.eql(u8, prop, "border-bottom-width") ||
+        std.mem.eql(u8, prop, "border-left-width") ||
+        std.mem.eql(u8, prop, "grid-template-columns") ||
+        std.mem.eql(u8, prop, "grid-template-rows");
+}
+
 @c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -3373,6 +3500,10 @@ fn isNativeComputedProp(prop: []const u8): bool {
     const prop = normalizePropToKebab(prop_slice, &prop_buf);
     if (prop.len == 0) return jsNull();
     if (!isNativeComputedProp(prop)) return jsNull();
+
+    if (isLayoutBoxComputedProp(prop)) {
+        ensureLayoutUpToDate(dom_ctx);
+    }
 
     const styles_opt = ensureComputedStylesCached(dom_ctx);
     if (styles_opt == null) return jsNull();
@@ -5503,6 +5634,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     el.dom_ctx.doc.setAttribute(el.node_id, "id", new_id_dup);
     el.dom_ctx.recordAttrModified(el.node_id, "id", new_id_dup);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -5528,6 +5660,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     el.dom_ctx.doc.setAttribute(el.node_id, "class", new_cls_dup);
     el.dom_ctx.recordAttrModified(el.node_id, "class", new_cls_dup);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -5774,12 +5907,14 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
             el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].text_content = new_text_dup;
             el.dom_ctx.recordCharDataModified(el.node_id, new_text_dup);
             el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
             return jsUndefined();
         }
     }
     setNodeText(el.dom_ctx.doc, el.node_id, new_text_dup);
     el.dom_ctx.recordInnerHtmlRebuilt(el.node_id);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -5827,6 +5962,7 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
     }
     el.dom_ctx.recordInnerHtmlRebuilt(el.node_id);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     return jsUndefined();
 }
 
@@ -6009,6 +6145,7 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
     el.dom_ctx.doc.setAttributeNS(el.node_id, ns_dup, qname_dup, val_dup);
     el.dom_ctx.recordAttrModified(el.node_id, qname_dup, val_dup);
     el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
     bumpDomMutationEpoch(ctx);
     return jsUndefined();
 }
@@ -6043,6 +6180,7 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
     if (removed) {
         el.dom_ctx.recordAttrRemoved(el.node_id, local_name);
         el.dom_ctx.layout_dirty = true;
+    el.dom_ctx.styles_dirty = true;
         bumpDomMutationEpoch(ctx);
     }
     return jsUndefined();

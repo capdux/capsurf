@@ -3111,10 +3111,36 @@ pub enum ColumnFill {
     }
 }
 
+pub enum TextBoxTrim {
+    None,
+    TrimStart,
+    TrimEnd,
+    TrimBoth;
+
+    static fn parse(raw: []const u8): TextBoxTrim? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (s.len == 0) return null;
+        if (std.ascii.eqlIgnoreCase(s, "none")) return TextBoxTrim.None;
+        if (std.ascii.eqlIgnoreCase(s, "trim-start")) return TextBoxTrim.TrimStart;
+        if (std.ascii.eqlIgnoreCase(s, "trim-end")) return TextBoxTrim.TrimEnd;
+        if (std.ascii.eqlIgnoreCase(s, "trim-both")) return TextBoxTrim.TrimBoth;
+        return null;
+    }
+
+    fn trimsStart(): bool {
+        return _ == TextBoxTrim.TrimStart || _ == TextBoxTrim.TrimBoth;
+    }
+
+    fn trimsEnd(): bool {
+        return _ == TextBoxTrim.TrimEnd || _ == TextBoxTrim.TrimBoth;
+    }
+}
+
 pub const PROP_WORD_BREAK: usize = 185;
 pub const PROP_BOX_DECORATION_BREAK: usize = 186;
 pub const PROP_COLUMN_FILL: usize = 187;
-pub const TOTAL_PROP_SLOTS: usize = 188;
+pub const PROP_TEXT_BOX_TRIM: usize = 188;
+pub const TOTAL_PROP_SLOTS: usize = 189;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5665,6 +5691,7 @@ pub struct ComputedStyle {
     has_line_height: bool = false;
     line_height_is_number: bool = false;
     line_height_number: f32 = 0.0;
+    text_box_trim: TextBoxTrim = TextBoxTrim.None;
     vertical_align_kind: VerticalAlignKind = VerticalAlignKind.Baseline;
     vertical_align_length: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     white_space: WhiteSpace = WhiteSpace.Normal;
@@ -11937,6 +11964,12 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "text-box-trim")) {
+            if (tbt := TextBoxTrim.parse(val)) {
+                if (_.tryClaimSlot(PROP_TEXT_BOX_TRIM, weight)) _.text_box_trim = tbt;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "vertical-align")) {
             const trimmed_va = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(trimmed_va, "baseline")) {
@@ -14995,6 +15028,21 @@ pub struct ComputedStyle {
                     const sy_trim = std.mem.trim(u8, sy_str, " \t\r\n");
                     if (sy_val := std.fmt.parseFloat(f32, sy_trim) catch null) {
                         _.transform_sy *= sy_val;
+                    }
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "rotate") || std.ascii.eqlIgnoreCase(fn_name, "rotateZ")) {
+                if (ang_str := it.next()) {
+                    const ang_trim = std.mem.trim(u8, ang_str, " \t\r\n");
+                    if (ang_trim.len >= 3 && std.ascii.eqlIgnoreCase(ang_trim[ang_trim.len - 3 ..], "deg")) {
+                        const num_str = std.mem.trim(u8, ang_trim[0 .. ang_trim.len - 3], " \t\r\n");
+                        if (deg := std.fmt.parseFloat(f32, num_str) catch null) {
+                            let norm = @mod(deg, @as(f32, 360.0));
+                            if (norm < 0.0) norm += 360.0;
+                            if (@abs(norm - 180.0) < 0.01) {
+                                _.transform_sx *= -1.0;
+                                _.transform_sy *= -1.0;
+                            }
+                        }
                     }
                 }
             }

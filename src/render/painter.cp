@@ -11392,6 +11392,47 @@ fn paintNodeCore(
                     }
                 }
                 let draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
+                if (ps := p_style_opt) {
+                    if (ps.text_box_trim != .None) {
+                        let is_first_txt = true;
+                        let prev_id = node.prev_sibling;
+                        let pguard: usize = 0;
+                        while (prev_id != NULL_NODE && @as(usize, prev_id) < doc.nodes.items.len && pguard < 256) : (pguard += 1) {
+                            const pn = &doc.nodes.items[@as(usize, prev_id)];
+                            if (pn.node_type == .Text) {
+                                if (std.mem.trim(u8, pn.text_content, " \t\r\n").len > 0) {
+                                    is_first_txt = false;
+                                    break;
+                                }
+                            } else if (pn.node_type == .Element) {
+                                is_first_txt = false;
+                                break;
+                            }
+                            prev_id = pn.prev_sibling;
+                        }
+                        let is_last_txt = true;
+                        let next_id = node.next_sibling;
+                        let nguard: usize = 0;
+                        while (next_id != NULL_NODE && @as(usize, next_id) < doc.nodes.items.len && nguard < 256) : (nguard += 1) {
+                            const nn = &doc.nodes.items[@as(usize, next_id)];
+                            if (nn.node_type == .Text) {
+                                if (std.mem.trim(u8, nn.text_content, " \t\r\n").len > 0) {
+                                    is_last_txt = false;
+                                    break;
+                                }
+                            } else if (nn.node_type == .Element) {
+                                is_last_txt = false;
+                                break;
+                            }
+                            next_id = nn.next_sibling;
+                        }
+                        if (is_first_txt && ps.text_box_trim.trimsStart()) {
+                            draw_y = r.y;
+                        } else if (is_last_txt && ps.text_box_trim.trimsEnd()) {
+                            draw_y = r.y + @max(0.0, line_box_h - scaled_h);
+                        }
+                    }
+                }
                 if (is_ahem) {
                     if (txt_color.a > 0) {
                         const is_vert_txt = if (ps := p_style_opt) ps.writing_mode.isVertical() else false;

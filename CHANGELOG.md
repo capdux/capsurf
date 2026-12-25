@@ -3368,3 +3368,9 @@
 - `src/css/cascade.cp`: add `BoxDecorationBreak` (`slice | clone`) and `ColumnFill` (`balance | auto`) enums, property slots (`186/187`), `ComputedStyle` fields, and parsing.
 - `src/eval/wpt_native_runner.cp`: add `wptHasTableBoxDecorationClone` and `wptApplyPrintTableFragmentation` (repeating `thead`/`tfoot` per page, exact `slice`/`clone` per-page height budgets, zero inter-page black borders for `clone`).
 - Cleared `/css/css-break/table/` `31/35 -> 35/35 (100.00%)` in `4,733ms` (`PASS = 11,635 / 11,801 = 98.59%, FAIL = 77`).
+
+## P2771 (2026-12-26) — Clear `/css/css-inline/text-box-trim/` 6/6 (100.00%, `FAIL 77 -> 75`), `styles_dirty` + `cached_sheet` FNV-1a, `taffy_driver.cp` -2,697 LOC
+- `src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`: add `TextBoxTrim` (`none | trim-start | trim-end | trim-both`) end-to-end with `td_applyTextBoxTrim` and edge-aligned `draw_y` -> cleared `/css/css-inline/text-box-trim/` `6/6` (`52/52` subtests in `797ms`, `FAIL 77 -> 75`).
+- `src/css/cascade.cp`: parse `rotate(180deg)` / `rotateZ(180deg)` into `transform_sx *= -1; transform_sy *= -1`.
+- `src/js/dom_binding.cp`: decouple `styles_dirty` from `layout_dirty`, add FNV-1a `cached_sheet` reuse, add `isLayoutBoxComputedProp` guard, replace `std.fmt.bufPrint` in `createJsElement` with stack decimal formatter (`interpolate-size-interpolation.html` now `84/84 PASS` in `21.1s`).
+- `src/layout/taffy_driver.cp`: integrate `@cap/taffy` native subgrid + baseline + `cap:css/gridTemplate.cp` (net `-2,500+` LOC), switch `TaffyTree` to `std.heap.c_allocator`, preserve `.Baseline`/`.LastBaseline` & `vertical-lr` `direction: rtl` (`subgrid/grid-gap-012.html` `1/1 PASS`, `56ms`).

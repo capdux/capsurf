@@ -2068,3 +2068,7 @@
 ### P2770 — Clear `/css/css-break/table/` 100.00% (`table-fragmentation-003{a,b,c,d}-print.html`)
 - `WPT_DEBUG_DIFF_ROWS=1` pinpointed both exact 1-line budget deltas (`slice` Page 2 `top_off=0` without extra `sv`; `clone` advances continuously from `cur_y` without drawing inter-page borders).
 - All 4 tests flipped straight to `0 px` match (`35/35` in `4.7s`), pushing `FAIL` down from `81 -> 77`.
+
+### P2771 — Clear `/css/css-inline/text-box-trim/` 100.00% + `styles_dirty` Cache + `taffy_driver.cp` Slimming
+- `text-box-trim`: both `not-at-page-edges-001-print.html` (`19,600px -> 0px`) and `002-print.html` (`4,800px -> 0px`) flipped cleanly on the first build (`52/52` subtests, `797ms`), pushing `PASS = 11,637 / 11,801 (98.61%), FAIL = 75`.
+- Decoupling `styles_dirty` from `layout_dirty` and reusing `cached_sheet` via FNV-1a hash broke open the `interpolation-testcommon.js` wall (`interpolate-size-interpolation.html` `84/84 PASS` in `21.1s`).
