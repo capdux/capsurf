@@ -3424,3 +3424,8 @@
 ## P2778 (2026-12-26) — Clear `/intersection-observer/` (`100%`, Directory #11!) (`FAIL 65 -> 64`)
 - `src/js/impl/observer_impl.cp` (`L2629-L3004`): implement CSS 2.1 vertical margin collapsing (`ioCollapseMargins`), default block margins (`p`/`blockquote`/`figure`/`ul`/`ol`/`dl`/`pre` `16px`), and `<p>` default `line-height` (`1.2 * fontSize`) in `ioSubdocMeasureElemHeight` & `ioComputeSubdocElementRect` (plus ancestor scroll-container `_scrollLeft`/`_scrollTop` subtraction) -> **`intersection-observer/scroll-margin-propagation.html`: `3/3 PASS` (`37.0s`)**, clearing **`/intersection-observer/` 100.00%** (11th full directory cleared!).
 - Result: **`PASS = 11,648 / 11,801 (98.70%) | FAIL = 64 | UPSTREAM_BUG = 89`**.
+
+## P2779 (2026-12-26) — Clear `/dom/events/scrolling/` & All `/dom/events/` (`100%`, Directory #12!) (`FAIL 64 -> 63`)
+- `src/js/impl/window_tail_globals_impl.cp` (`L14630-L14765`): add zero-alloc ancestor `overflow` clip check (`wtgTdIsClippedByAncestorOverflow`) in `wtgTdSubdocHitTest` so wheel scrolls outside `#scroller` (`200x200`) at `(220, 20)` no longer hit `#inner-spacer`, plus `WPT_DEBUG_SCROLL=1` logging -> **`dom/events/scrolling/scrollend-event-fires-to-iframe-window.html`: `6/6 PASS` (`18.2s`)**, clearing **`/dom/events/scrolling/` 100.00%** (12th full directory cleared!).
+- `src/js/impl/html_image_iframe_impl.cp` (`L5631-L5700`): add `vh`/`vw`, `getComputedStyle`, and `scrollHeight`/`clientHeight` fallbacks to `getFrameScrollBounds()`.
+- Result: **`PASS = 11,649 / 11,801 (98.71%) | FAIL = 63 | UPSTREAM_BUG = 89`**.

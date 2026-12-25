@@ -5635,6 +5635,23 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    var sh = vh;
             \\    var doc = contentWindow.document;
             \\    var body = doc && doc.body;
+            \\    var gcs = (typeof contentWindow.getComputedStyle === "function" ? contentWindow.getComputedStyle : null) ||
+            \\      g.getComputedStyle ||
+            \\      (typeof getComputedStyle === "function" ? getComputedStyle : null);
+            \\    function parseFrameLen(raw) {
+            \\      if (raw === null || raw === undefined) return NaN;
+            \\      var s = String(raw).trim().toLowerCase();
+            \\      if (!s || s === "auto" || s === "none") return NaN;
+            \\      var m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(px|vw|vh|%)?$/.exec(s);
+            \\      if (!m) return NaN;
+            \\      var n = parseFloat(m[1]);
+            \\      if (!Number.isFinite(n)) return NaN;
+            \\      var unit = m[2] || "px";
+            \\      if (unit === "vw") return n * vw / 100;
+            \\      if (unit === "vh") return n * vh / 100;
+            \\      if (unit === "%") return NaN;
+            \\      return n;
+            \\    }
             \\    if (body && body.children && body.children.length > 0) {
             \\      var sumH = 0;
             \\      var maxRight = 0;
@@ -5651,16 +5668,34 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            if (Number.isFinite(absB) && absB > maxBottom) maxBottom = absB;
             \\          } catch (_) {}
             \\        }
-            \\        if (c.style) {
-            \\          var cw = parseFloat(c.style.width);
-            \\          var chh = parseFloat(c.style.height);
-            \\          if (Number.isFinite(cw) && cw > sw) sw = cw;
-            \\          if (Number.isFinite(chh) && chh > 0) sumH += chh;
+            \\        var cw = c.style ? parseFrameLen(c.style.width) : NaN;
+            \\        var chh = c.style ? parseFrameLen(c.style.height) : NaN;
+            \\        if ((!Number.isFinite(cw) || !Number.isFinite(chh)) && typeof gcs === "function") {
+            \\          try {
+            \\            var ccs = gcs(c);
+            \\            if (ccs) {
+            \\              if (!Number.isFinite(cw)) cw = parseFrameLen(ccs.width);
+            \\              if (!Number.isFinite(chh)) chh = parseFrameLen(ccs.height);
+            \\            }
+            \\          } catch (_) {}
             \\        }
+            \\        if (Number.isFinite(cw) && cw > sw) sw = cw;
+            \\        if (Number.isFinite(chh) && chh > 0) sumH += chh;
             \\      }
             \\      if (maxRight > sw) sw = maxRight;
             \\      if (maxBottom > sh) sh = maxBottom;
             \\      if (sumH > sh) sh = sumH;
+            \\    }
+            \\    var de = doc && doc.documentElement;
+            \\    if (de) {
+            \\      var dsw = Number(de.scrollWidth);
+            \\      var dsh = Number(de.scrollHeight);
+            \\      var dcw = Number(de.clientWidth);
+            \\      var dch = Number(de.clientHeight);
+            \\      if (Number.isFinite(dsw) && dsw > sw) sw = dsw;
+            \\      if (Number.isFinite(dsh) && dsh > sh) sh = dsh;
+            \\      if (Number.isFinite(dsw) && Number.isFinite(dcw) && dcw > 0 && dsw > dcw && (vw + (dsw - dcw)) > sw) sw = vw + (dsw - dcw);
+            \\      if (Number.isFinite(dsh) && Number.isFinite(dch) && dch > 0 && dsh > dch && (vh + (dsh - dch)) > sh) sh = vh + (dsh - dch);
             \\    }
             \\    return [Math.max(0, sw - vw), Math.max(0, sh - vh)];
             \\  }

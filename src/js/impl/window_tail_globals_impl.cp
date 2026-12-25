@@ -14627,8 +14627,89 @@ fn wtgTdElDepth(ctx: *JSContext, el: JSValue): u32 {
     return d;
 }
 
+fn wtgTdIsOverflowClip(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "hidden") ||
+        std.ascii.eqlIgnoreCase(s, "scroll") ||
+        std.ascii.eqlIgnoreCase(s, "auto") ||
+        std.ascii.eqlIgnoreCase(s, "clip");
+}
+
+fn wtgTdCsAxisClipsOverflow(ctx: *JSContext, cs: JSValue, axis_prop: [*:0]const u8): bool {
+    if (!wtgIsObj(cs)) return false;
+    let v = unsafe { JS_GetPropertyStr(ctx, cs, axis_prop) };
+    let len: usize = 0;
+    let ptr = if (v.tag == JS_TAG_STRING) JS_ToCStringLen2(ctx, &len, v, 0) else null;
+    if (ptr == null || len == 0) {
+        if (ptr != null) JS_FreeCString(ctx, ptr);
+        JS_FreeValue(ctx, v);
+        v = unsafe { JS_GetPropertyStr(ctx, cs, "overflow") };
+        if (v.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, v);
+            return false;
+        }
+        len = 0;
+        ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+        if (ptr == null) {
+            JS_FreeValue(ctx, v);
+            return false;
+        }
+    }
+    defer JS_FreeCString(ctx, ptr);
+    defer JS_FreeValue(ctx, v);
+    return wtgTdIsOverflowClip(unsafe { ptr.?[0..len] });
+}
+
+fn wtgTdIsClippedByAncestorOverflow(ctx: *JSContext, doc: JSValue, win: JSValue, el: JSValue, x: f64, y: f64): bool {
+    const doc_el = if (wtgIsObj(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") } else jsNull();
+    defer JS_FreeValue(ctx, doc_el);
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+    let depth: u32 = 0;
+    while (wtgIsObj(cur) && depth < 64) : (depth += 1) {
+        if (wtgIsObj(doc_el) && wtgSameObj(cur, doc_el)) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const cs = wtgTdGetComputedStyle(ctx, win, win, cur);
+        const clips_x = wtgTdCsAxisClipsOverflow(ctx, cs, "overflowX");
+        const clips_y = wtgTdCsAxisClipsOverflow(ctx, cs, "overflowY");
+        JS_FreeValue(ctx, cs);
+        if (clips_x || clips_y) {
+            const gbcr = unsafe { JS_GetPropertyStr(ctx, cur, "getBoundingClientRect") };
+            let out_of_bounds = false;
+            if (JS_IsFunction(ctx, gbcr)) {
+                let no_args: [1]JSValue = [jsUndefined()];
+                const rect = unsafe { JS_Call(ctx, gbcr, cur, 0, @ptrCast(&no_args[0])) };
+                if (!jsIsException(rect) && wtgIsObj(rect)) {
+                    const l = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+                    const t = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+                    const r = wtgTdGetNumProp(ctx, rect, "right", 0.0);
+                    const b = wtgTdGetNumProp(ctx, rect, "bottom", 0.0);
+                    if ((clips_x && (x < l || x >= r)) || (clips_y && (y < t || y >= b))) {
+                        out_of_bounds = true;
+                    }
+                } else {
+                    wtgClearExc(ctx);
+                }
+                JS_FreeValue(ctx, rect);
+            }
+            JS_FreeValue(ctx, gbcr);
+            if (out_of_bounds) {
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        const p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn wtgTdSubdocHitTest(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSValue {
     if (!wtgIsObj(doc)) return jsNull();
+    const win = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+    defer JS_FreeValue(ctx, win);
     const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
     defer JS_FreeValue(ctx, qsa);
     if (!JS_IsFunction(ctx, qsa)) return jsNull();
@@ -14672,6 +14753,9 @@ fn wtgTdSubdocHitTest(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSValue {
             JS_FreeValue(ctx, rect);
         }
         JS_FreeValue(ctx, gbcr);
+        if (inside && wtgTdIsClippedByAncestorOverflow(ctx, doc, win, el, x, y)) {
+            inside = false;
+        }
         if (inside) {
             const d = wtgTdElDepth(ctx, el);
             if (!wtgIsObj(best) || d >= best_depth) {
@@ -15526,6 +15610,15 @@ fn wtgTdPerformWheelScrollEx(
                         }
                         unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsFloat(next_y)); }
                         const after_y = wtgTdGetNumProp(ctx, cur, "scrollTop", cur_y);
+                        if (std.c.getenv("WPT_DEBUG_SCROLL") != null) {
+                            const id_v = unsafe { JS_GetPropertyStr(ctx, cur, "id") };
+                            let id_len: usize = 0;
+                            const id_p = JS_ToCStringLen2(ctx, &id_len, id_v, 0);
+                            const id_s = if (id_p != null) unsafe { id_p.?[0..id_len] } else "";
+                            std.debug.print("[WPT_SCROLL] elem consume Y id={s} ch={d} sh={d} {d}->{d} rem_y={d}\n", .{ id_s, ch, sh, cur_y, after_y, rem_y - (after_y - cur_y) });
+                            if (id_p != null) JS_FreeCString(ctx, id_p);
+                            JS_FreeValue(ctx, id_v);
+                        }
                         rem_y -= (after_y - cur_y);
                     }
                 }
@@ -15565,21 +15658,47 @@ fn wtgTdPerformWheelScrollEx(
 
     if (rem_x != 0.0 || rem_y != 0.0) {
         let scrolled_root = false;
+        const dbg_scroll = std.c.getenv("WPT_DEBUG_SCROLL") != null;
         if (wtgIsObj(win)) {
             const sb_fn = unsafe { JS_GetPropertyStr(ctx, win, "scrollBy") };
             defer JS_FreeValue(ctx, sb_fn);
-            if (JS_IsFunction(ctx, sb_fn)) {
+            const is_sb_fn = JS_IsFunction(ctx, sb_fn);
+            if (is_sb_fn) {
                 const bx = wtgTdGetNumProp(ctx, win, "scrollX", 0.0);
                 const by = wtgTdGetNumProp(ctx, win, "scrollY", 0.0);
                 const s_args: [2]JSValue = [jsFloat(rem_x), jsFloat(rem_y)];
                 const sr = unsafe { JS_Call(ctx, sb_fn, win, 2, @ptrCast(&s_args[0])) };
-                if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+                let sb_exc = false;
+                if (jsIsException(sr)) {
+                    sb_exc = true;
+                    if (dbg_scroll) {
+                        const exc = JS_GetException(ctx);
+                        let elen: usize = 0;
+                        const ep = JS_ToCStringLen2(ctx, &elen, exc, 0);
+                        const es = if (ep != null) unsafe { ep.?[0..elen] } else "<exc>";
+                        std.debug.print("[WPT_SCROLL] win.scrollBy EXC: {s}\n", .{ es });
+                        if (ep != null) JS_FreeCString(ctx, ep);
+                        JS_FreeValue(ctx, exc);
+                    } else {
+                        wtgClearExc(ctx);
+                    }
+                } else {
+                    JS_FreeValue(ctx, sr);
+                }
                 const ax = wtgTdGetNumProp(ctx, win, "scrollX", bx);
                 const ay = wtgTdGetNumProp(ctx, win, "scrollY", by);
+                if (dbg_scroll) {
+                    const is_top = wtgSameObj(win, global);
+                    std.debug.print("[WPT_SCROLL] win.scrollBy({d},{d}) is_top={} exc={} depth={d} ({d},{d})->({d},{d})\n", .{ rem_x, rem_y, is_top, sb_exc, frame_els.len, bx, by, ax, ay });
+                }
                 rem_x -= (ax - bx);
                 rem_y -= (ay - by);
                 scrolled_root = true;
+            } else if (dbg_scroll) {
+                std.debug.print("[WPT_SCROLL] win.scrollBy NOT function depth={d} rem=({d},{d})\n", .{ frame_els.len, rem_x, rem_y });
             }
+        } else if (dbg_scroll) {
+            std.debug.print("[WPT_SCROLL] win NOT obj depth={d} rem=({d},{d})\n", .{ frame_els.len, rem_x, rem_y });
         }
         if (!scrolled_root && wtgIsObj(doc)) {
             let se = unsafe { JS_GetPropertyStr(ctx, doc, "scrollingElement") };
@@ -18625,6 +18744,21 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         delta_y,
                         td_state,
                     );
+                    if (std.c.getenv("WPT_DEBUG_SCROLL") != null) {
+                        const tg_v = unsafe { JS_GetPropertyStr(ctx, wheel_tx_target, "tagName") };
+                        const id_v = unsafe { JS_GetPropertyStr(ctx, wheel_tx_target, "id") };
+                        let tg_len: usize = 0;
+                        let id_len: usize = 0;
+                        const tg_p = JS_ToCStringLen2(ctx, &tg_len, tg_v, 0);
+                        const id_p = JS_ToCStringLen2(ctx, &id_len, id_v, 0);
+                        const tg_s = if (tg_p != null) unsafe { tg_p.?[0..tg_len] } else "";
+                        const id_s = if (id_p != null) unsafe { id_p.?[0..id_len] } else "";
+                        std.debug.print("[WPT_SCROLL] action target=({d},{d}) local=({d},{d}) delta=({d},{d}) depth={d} origin_obj={} hit=<{s}#{s}> not_canceled={}\n", .{ target_x, target_y, cur_client_x, cur_client_y, delta_x, delta_y, wheel_tx_frame_depth, origin_is_obj, tg_s, id_s, not_canceled });
+                        if (tg_p != null) JS_FreeCString(ctx, tg_p);
+                        if (id_p != null) JS_FreeCString(ctx, id_p);
+                        JS_FreeValue(ctx, tg_v);
+                        JS_FreeValue(ctx, id_v);
+                    }
                     if (not_canceled) {
                         wtgTdPerformWheelScroll(
                             ctx,

@@ -2105,3 +2105,6 @@
 
 ### P2778 — Clear `/intersection-observer/` (`100%`, `FAIL 65 -> 64`)
 - Fixing ancestor scroll-container `_scrollLeft`/`_scrollTop` subtraction plus CSS 2.1 vertical margin collapsing and default `16px` `<p>` margins / `1.2 * fontSize` line-height in `observer_impl.cp` flipped `scroll-margin-propagation.html` straight from `0/3 -> 3/3 PASS`, clearing the 11th full WPT directory in this session.
+
+### P2779 — Clear `/dom/events/scrolling/` (`100%`, `FAIL 64 -> 63`)
+- `WPT_DEBUG_SCROLL=1` pinpointed `scrollend-event-fires-to-iframe-window.html` in a single line: at `(220, 20)` outside the `200x200` `#scroller`, `wtgTdSubdocHitTest` returned `#inner-spacer` because it lacked ancestor `overflow` clipping. Adding `wtgTdIsClippedByAncestorOverflow` immediately flipped it to `6/6 PASS` (12th full directory cleared!).
