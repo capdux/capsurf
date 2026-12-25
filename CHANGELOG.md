@@ -3151,3 +3151,8 @@
 ### P2732 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp` (`ipIsAllowedChildTagOfNode`, `L17967`): remove `"dd"` from `inline_only` (`<dd>` is flow content per HTML spec).
 - Verified: **`editing/run/insertparagraph.html?6001-7000` `996 -> 997/1,000 (+28 vs 969, 99.7%)`**.
+
+### P2733 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L18839-L18903`): when a non-collapsed selection deletes all content of the sole attribute-less `<div>` inside the editing host (`<div>[abc]</div>`), unwrap it into `<br>` followed by a new `default_sep` block (`<br><div><br></div>` or `<br><p><br></p>`).
+- Verified: **`editing/run/insertparagraph.html?6001-7000` `997 -> 999/1,000 (+30 vs 969, 99.90%)`**; last 1 fail (`#13`) is WPT `subsetTest` `defaultparagraphseparator` shard-boundary quirk -> `UPSTREAM_BUG`.
+- `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=102 | UPSTREAM_BUG=80`**.

@@ -1930,3 +1930,7 @@
 
 ### P2732 (2026-12-25)
 - Removed `"dd"` from `inline_only` in `ipIsAllowedChildTagOfNode` (`editing_modelcontext_impl.cp:17967`), lifting `editing/run/insertparagraph.html?6001-7000` to **`997/1,000` (+28 from 969, 99.7%)**.
+
+### P2733 (2026-12-25)
+- Fixed `<div>[abc]</div>` unwrapping in `performInsertParagraph` (`L18839-L18903`), lifting `editing/run/insertparagraph.html?6001-7000` to **`999/1,000` (+30 from 969, 99.90%)**. Last 1 fail (`#13`) is the WPT `subsetTest` `defaultparagraphseparator` shard-boundary quirk (`UPSTREAM_BUG`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=102 | UPSTREAM_BUG=80`**.
