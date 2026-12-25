@@ -594,6 +594,7 @@ fn wcrGetDefaultDisplayForElement(wctx: WcrCtx, el: JSValue): []const u8 {
 // =========================================================================
 
 fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): ManagedVec<[]const u8> {
+    const clean_block = wcrStripCssComments(alloc, block);
     let parts = ManagedVec<[]const u8>.init(alloc);
     let paren_depth: i32 = 0;
     let brace_depth: i32 = 0;
@@ -601,15 +602,15 @@ fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): Managed
     let in_quote: u8 = 0;
     let start: usize = 0;
     let i: usize = 0;
-    while (i < block.len) : (i += 1) {
-        const c = block[i];
+    while (i < clean_block.len) : (i += 1) {
+        const c = clean_block[i];
         if (in_quote != 0) {
-            if (c == '\\' && i + 1 < block.len) {
+            if (c == '\\' && i + 1 < clean_block.len) {
                 i += 1;
                 continue;
             }
             if (c == in_quote) in_quote = 0;
-        } else if (c == '\\' && i + 1 < block.len) {
+        } else if (c == '\\' && i + 1 < clean_block.len) {
             i += 1;
         } else if (c == '"' || c == '\'') {
             in_quote = c;
@@ -626,12 +627,12 @@ fn wcrSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): Managed
         } else if (c == ']') {
             if (bracket_depth > 0) bracket_depth -= 1;
         } else if (c == ';' && paren_depth == 0 && brace_depth == 0 && bracket_depth == 0) {
-            parts.push(block[start..i]) catch {};
+            parts.push(clean_block[start..i]) catch {};
             start = i + 1;
         }
     }
-    if (start < block.len) {
-        parts.push(block[start..]) catch {};
+    if (start < clean_block.len) {
+        parts.push(clean_block[start..]) catch {};
     }
     return parts;
 }
@@ -1645,12 +1646,12 @@ fn wcrIsMathFuncToken(tl: []const u8): bool {
     return wcrStartsWith(tl, "calc(") || wcrStartsWith(tl, "min(") || wcrStartsWith(tl, "max(") ||
         wcrStartsWith(tl, "clamp(") || wcrStartsWith(tl, "abs(") || wcrStartsWith(tl, "sign(") ||
         wcrStartsWith(tl, "round(") || wcrStartsWith(tl, "mod(") || wcrStartsWith(tl, "rem(") ||
-        wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor-size(") ||
+        wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor(") || wcrStartsWith(tl, "anchor-size(") ||
         wcrStartsWith(tl, "fit-content(") || wcrStartsWith(tl, "attr(");
 }
 
 fn wcrHasLengthUnitInExpr(tl: []const u8): bool {
-    if (wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor-size(") ||
+    if (wcrStartsWith(tl, "calc-size(") || wcrStartsWith(tl, "anchor(") || wcrStartsWith(tl, "anchor-size(") ||
         wcrStartsWith(tl, "fit-content(") || wcrStartsWith(tl, "attr("))
     {
         return true;

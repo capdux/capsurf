@@ -731,7 +731,8 @@ fn cmIsValidLengthUnitLower(unit: []const u8): bool {
 }
 
 fn cmHasLengthUnitInExpr(tl: []const u8): bool {
-    if (std.mem.startsWith(u8, tl, "calc-size(") || std.mem.startsWith(u8, tl, "anchor-size(") ||
+    if (std.mem.startsWith(u8, tl, "calc-size(") || std.mem.startsWith(u8, tl, "anchor(") ||
+        std.mem.startsWith(u8, tl, "anchor-size(") ||
         std.mem.startsWith(u8, tl, "fit-content(") || std.mem.startsWith(u8, tl, "attr("))
     {
         return true;
@@ -4327,7 +4328,10 @@ fn cmHasDashedFuncCall(s: []const u8): bool {
         const pseudo_s = cmJsToStr(cctx, pseudo_val);
         if (cq_val := cmResolveContainerPseudoProp(cctx, element, pseudo_s, k)) {
             if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) {
-                const rc = if (std.mem.eql(u8, k, "color")) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver);
+                const rc = if (cmNeedsCurColorNorm(cq_val))
+                    (if (std.mem.eql(u8, k, "color")) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver))
+                else
+                    "";
                 return jsNewString(ctx, normalizePropColors(cctx, alloc, k, cq_val, rc));
             }
             return jsNewString(ctx, cq_val);
@@ -4339,12 +4343,17 @@ fn cmHasDashedFuncCall(s: []const u8): bool {
         if (ov_raw := om.get(k)) {
             if (!cmHasDashedFuncCall(ov_raw)) {
                 let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
-                const cur_col = if (std.mem.eql(u8, k, "color"))
-                    cmGetParentColor(cctx, element)
-                else
-                    cmGetReceiverColor(cctx, receiver);
                 if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
-                    ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
+                    ov = normalizePropColors(
+                        cctx,
+                        alloc,
+                        k,
+                        ov,
+                        if (cmNeedsCurColorNorm(ov))
+                            (if (std.mem.eql(u8, k, "color")) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver))
+                        else
+                            "",
+                    );
                 }
                 ov = cmNormalizeAlignKeywords(alloc, k, ov);
                 ov = cmPostProcessComputedProp(alloc, k, ov);
@@ -4434,7 +4443,7 @@ fn cmHasDashedFuncCall(s: []const u8): bool {
             !std.mem.eql(u8, k, "clip-path") &&
             !std.mem.eql(u8, k, "offset-path"))
         {
-            const needs_cc = is_color_prop || std.mem.endsWith(u8, k, "-color") || cmNeedsCurColorNorm(vs);
+            const needs_cc = cmNeedsCurColorNorm(vs);
             const cc = if (needs_cc) (if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver)) else "";
             const norm = normalizePropColors(cctx, alloc, k, vs, cc);
             return jsNewString(ctx, cmPostProcessComputedProp(alloc, k, norm));
@@ -4563,14 +4572,19 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         if (ov_raw := om.get(kebab)) {
             if (!cmHasDashedFuncCall(ov_raw)) {
                 const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
-                const cur_col = if (std.mem.eql(u8, kebab, "color"))
-                    cmGetParentColor(cctx, element)
-                else
-                    cmGetReceiverColor(cctx, receiver);
-                const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow"))
-                    normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
-                else
-                    ov0;
+                let ov1 = ov0;
+                if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow")) {
+                    ov1 = normalizePropColors(
+                        cctx,
+                        alloc,
+                        kebab,
+                        ov0,
+                        if (cmNeedsCurColorNorm(ov0))
+                            (if (std.mem.eql(u8, kebab, "color")) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver))
+                        else
+                            "",
+                    );
+                }
             if (std.mem.eql(u8, kebab, "background-image") || std.mem.eql(u8, kebab, "mask-image") || std.mem.eql(u8, kebab, "list-style-image") || std.mem.eql(u8, kebab, "border-image-source")) {
                 if (std.mem.indexOf(u8, ov1, "url(") != null && std.mem.indexOf(u8, ov1, "http://") == null && std.mem.indexOf(u8, ov1, "https://") == null) {
                     if (t_abs := cmGetPropertyValueStr(cctx, target, kebab)) {
@@ -4635,7 +4649,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         const val2 = if (has_pseudo) val1 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "background-color", val1);
         if (val2.len > 0) {
             const val3 = if (has_pseudo) val2 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val2);
-            const rc = cmGetReceiverColor(cctx, receiver);
+            const rc = if (cmNeedsCurColorNorm(val3)) cmGetReceiverColor(cctx, receiver) else "";
             const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             const val4 = if (cmContainsFromKeyword(val3))
                 (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", cmDesugarClampNoneInColor(alloc, val3), eff) ?? val3)
@@ -4651,10 +4665,11 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         const val1 = if (has_pseudo) val0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
         if (val1.len > 0) {
             const val2 = if (has_pseudo) val1 else cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1);
-            const rc = cmGetReceiverColor(cctx, receiver);
+            const is_outline_auto = std.mem.eql(u8, kebab, "outline-color") && cmEqlIgnoreCase(cmTrim(val2), "auto");
+            const rc = if (is_outline_auto || cmNeedsCurColorNorm(val2)) cmGetReceiverColor(cctx, receiver) else "";
             const eff_rc = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             let val3 = val2;
-            if (std.mem.eql(u8, kebab, "outline-color") && cmEqlIgnoreCase(cmTrim(val2), "auto")) {
+            if (is_outline_auto) {
                 const os = cmGetPropertyValueStr(cctx, target, "outline-style") ?? "";
                 if (!cmEqlIgnoreCase(cmTrim(os), "auto")) val3 = eff_rc;
             }
@@ -4848,7 +4863,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         const pseudo_s = cmJsToStr(cctx, pseudo_val);
         if (cq_val := cmResolveContainerPseudoProp(cctx, element, pseudo_s, kebab)) {
             if (!cmIsColorSkipProp(kebab)) {
-                const rc = cmGetReceiverColor(cctx, receiver);
+                const rc = if (cmNeedsCurColorNorm(cq_val)) cmGetReceiverColor(cctx, receiver) else "";
                 return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, cq_val, rc));
             }
             return jsNewString(ctx, cq_val);
@@ -4870,7 +4885,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         else
             vs1;
         if (!std.mem.startsWith(u8, prop_s, "--") && !cmIsColorSkipProp(kebab)) {
-            const rc = cmGetReceiverColor(cctx, receiver);
+            const rc = if (cmNeedsCurColorNorm(vs2)) cmGetReceiverColor(cctx, receiver) else "";
             const norm = normalizePropColors(cctx, alloc, kebab, vs2, rc);
             return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, norm));
         }

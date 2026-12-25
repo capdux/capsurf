@@ -1017,6 +1017,46 @@ fn ccSplitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): ManagedVec<[]c
     return out;
 }
 
+fn ccStripCssCommentsOutsideQuotes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (std.mem.indexOf(u8, s, "/*") == null) return s;
+    let out = OwnedBytes.init(alloc);
+    let quote: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (quote != 0) {
+            out.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                out.appendByte(s[i]) catch {};
+            } else if (ch == quote) {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch;
+            out.appendByte(ch) catch {};
+            i += 1;
+            continue;
+        }
+        if (ch == '/' && i + 1 < s.len && s[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < s.len && !(s[i] == '*' && s[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < s.len) {
+                i += 2;
+            } else {
+                i = s.len;
+            }
+            continue;
+        }
+        out.appendByte(ch) catch {};
+        i += 1;
+    }
+    return out.toOwnedSlice() catch "";
+}
+
 fn ccSplitCssDeclarations(alloc: std.mem.Allocator, block: []const u8): ManagedVec<[]const u8> {
     let out = ManagedVec<[]const u8>.init(alloc);
     let depth: i32 = 0;
@@ -1290,7 +1330,8 @@ fn stripImportantSuffix(val: []const u8, out_pri: *[]const u8): []const u8 {
 fn parseDeclsIntoMap(alloc: std.mem.Allocator, decl_text: []const u8): ManagedStringMap<DeclEntry> {
     let map = ManagedStringMap<DeclEntry>.init(alloc);
     if (decl_text.len == 0) return map;
-    const parts = ccSplitCssDeclarations(alloc, decl_text);
+    const cleaned = ccStripCssCommentsOutsideQuotes(alloc, decl_text);
+    const parts = ccSplitCssDeclarations(alloc, cleaned);
     let i: i32 = 0;
     for (part of parts.items) {
         const colon_opt = std.mem.indexOfScalar(u8, part, ':');
@@ -2605,7 +2646,7 @@ fn hasCalcCall(s: []const u8): bool {
 }
 
 fn hasVarOrEnvCall(s: []const u8): bool {
-    if (s.len < 4) return false;
+    if (s.len < 4 || std.mem.indexOfScalar(u8, s, '(') == null) return false;
     let i: usize = 0;
     let in_q: u8 = 0;
     while (i < s.len) : (i += 1) {

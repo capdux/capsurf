@@ -3395,3 +3395,22 @@
   - `L6209-6215`: narrow `mt - descent; mb + descent` margin shim to `if (is_inline_table)` only, restoring `self-baseline/` `001`/`005`/`horiz-001`/`vertical-lr-006`/`vertical-rl-006` and cutting `inline-block-list{,-marker}` by `~5,200 px`.
   - `L19737`: fix `synth_x = 0.0` in `td_applyVerticalIfcBaselineAlignment` per `cp_agy` receipt `task-capsurf-20261226-taffy-ortho-col-bl` (CSS Writing Modes 3 §4.2: `sideways` `line-under` is physical left edge `0.0` in both `vertical-lr` and `vertical-rl`).
 - Result: `self-baseline/` jumped `25/42 -> 33/42` (`vertical-rl-003.html` `11,034 -> 0 px` restored + net new **`grid-self-baseline-004.html`** `32,318 -> 0 px` & **`grid-self-baseline-vertical-rl-002.html`** `44,788 -> 0 px`!), `grid-self-baseline-003.html` `81,426 -> 69,212 px`. **`PASS = 11,643 / 11,801 (98.66%) | FAIL = 69 | UPSTREAM_BUG = 89`.**
+
+## P2776 (2026-12-26) — Clear `/css/css-values/animations/` (`100%`) + ReleaseFast Sweep (`FAIL 69 -> 66`) + CapFlow `PageSnapshot` SIGSEGV Fixed + `3.5×` Cascade Speedup
+- **ReleaseFast (`bin_wpt_rel/wpt_native_cli`, `23 MB` `-O ReleaseFast`)**:
+  - **`css/css-anchor-position/property-interpolations.html`: `546/546 PASS` (`121.4s`)**.
+  - **`css/css-values/calc-size/animation/interpolate-size-logical-properties-interpolation.html`: `144/144 PASS` (`42.3s`)**.
+- **`css/css-values/animations/calc-interpolation.html`: `140/140 PASS` (`81.5s` Debug)** — clears **`/css/css-values/animations/` 100.00%**:
+  - `src/js/impl/window_css_used_p2_impl.cp`: add `p2FmtNumFull` for `cubic-bezier(...)` parameters (fixes `1/6 -> 0.166667` rounding error × `1e7` = `2.5px`).
+  - `src/js/impl/window_css_gcs_impl.cp`: recompute used values after `gcsSyncAnimStateAfterUsed` when CSS Animations modify `%`/`calc(` inset properties.
+- **CapFlow `task-capflow-20261226-capsurf-snapshot-segv` fixed & resolved**:
+  - `src/ax/semantic_tree.cp:10-17`: fix infinite self-recursion in `axAllocEmpty` / `axDupeBytes`.
+  - `src/actor/daemon.cp:470-481`: copy `handlePageGoto` `html_slice` into `TabSlot.arena` via `OwnedBytes` to eliminate cross-request UAF on `PageSnapshot`.
+  - Verified all 4 snapshot formats (`semantic_tree_text`, `semantic_tree_json`, `markdown`, `html`) with `daemon_alive: True`.
+- **Engine-wide perf (`self-baseline/` `14,960ms -> 4,337ms`, `3.5×` faster)**:
+  - `src/css/cascade.cp`: precompute 12 pseudo-element boolean guards outside the element loop in `computeStylesInternal`.
+  - `src/js/impl/index_doc_ext_impl.cp`: switch 31 `std.heap.page_allocator` sites to `std.heap.c_allocator` (zero `mmap64`/`munmap` on `querySelector`/`querySelectorAll`).
+  - `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`: guard `cmGetReceiverColor` behind `cmNeedsCurColorNorm` and add fast path in `hasVarOrEnvCall`.
+  - `src/js/impl/window_css_used_p1_impl.cp`: replace `doc.querySelectorAll("meta[name]")` in `wpGetDocumentMetaColorScheme` with zero-alloc tree walk.
+- **`anchor-invalid-fallback.html`: `0/39 -> 35/39`** (`+35` subtests via `window_css_used_p1_impl.cp`, `window_css_used_geom_impl.cp`, `window_css_rules_impl.cp`, `window_css_rawmap_impl.cp`, `cssom_computed_impl.cp`, `cssom_cascade_impl.cp`, `css_style_decl_impl.cp`, `moli_adapter.cp`, `taffy_driver.cp`, `cascade.cp`).
+- Result: **`PASS = 11,646 / 11,801 (98.69%) | FAIL = 66 | UPSTREAM_BUG = 89`**.

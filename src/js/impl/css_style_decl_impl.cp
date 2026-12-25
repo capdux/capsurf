@@ -1544,21 +1544,69 @@ fn stripLeadingTrailingComments(alloc: std.mem.Allocator, raw: []const u8): []co
     return s;
 }
 
+fn csdIsCommentSepChar(c: u8): bool {
+    return c == '+' || c == '-' || c == '.' || c == '%' || c == '#' || c == '\\' ||
+        c == '_' || std.ascii.isAlphanumeric(c);
+}
+
+fn csdStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
+    if (std.mem.indexOf(u8, txt, "/*") == null) return txt;
+    let out = OwnedBytes.init(alloc);
+    let i: usize = 0;
+    let in_quote: u8 = 0;
+    while (i < txt.len) {
+        const ch = txt[i];
+        if (in_quote != 0) {
+            out.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < txt.len) {
+                i += 1;
+                out.appendByte(txt[i]) catch {};
+            } else if (ch == in_quote) {
+                in_quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_quote = ch;
+            out.appendByte(ch) catch {};
+            i += 1;
+            continue;
+        }
+        if (i + 1 < txt.len && ch == '/' && txt[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < txt.len && !(txt[i] == '*' && txt[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < txt.len) i += 2 else i = txt.len;
+            if (out.items.len > 0 && i < txt.len &&
+                csdIsCommentSepChar(out.items[out.items.len - 1]) && csdIsCommentSepChar(txt[i]))
+            {
+                out.appendByte(' ') catch {};
+            }
+        } else {
+            out.appendByte(ch) catch {};
+            i += 1;
+        }
+    }
+    return out.toOwnedSlice() catch "";
+}
+
 fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, raw: []const u8): StyleMap {
     let map = StyleMap.init(alloc);
     if (raw.len == 0) return map;
+    const src = csdStripCssComments(alloc, raw);
+    if (src.len == 0) return map;
     let start: usize = 0;
     let idx: usize = 0;
     let p_depth: i32 = 0;
     let b_depth: i32 = 0;
     let c_depth: i32 = 0;
     let in_q: u8 = 0;
-    while (idx <= raw.len) : (idx += 1) {
-        let is_split = (idx == raw.len);
+    while (idx <= src.len) : (idx += 1) {
+        let is_split = (idx == src.len);
         if (!is_split) {
-            const ch = raw[idx];
+            const ch = src[idx];
             if (in_q != 0) {
-                if (ch == '\\' && idx + 1 < raw.len) {
+                if (ch == '\\' && idx + 1 < src.len) {
                     idx += 1;
                 } else if (ch == in_q) {
                     in_q = 0;
@@ -1584,10 +1632,10 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
             }
         }
         if (!is_split) continue;
-        const part = raw[start..idx];
+        const part = src[start..idx];
         start = idx + 1;
         let p = std.mem.trim(u8, part, " \t\n\r\x0c");
-        if (idx == raw.len && in_q == 0 && p.len > 0 && p[p.len - 1] == ';') {
+        if (idx == src.len && in_q == 0 && p.len > 0 && p[p.len - 1] == ';') {
             p = std.mem.trim(u8, p[0 .. p.len - 1], " \t\n\r\x0c");
         }
         if (p.len == 0) continue;

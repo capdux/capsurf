@@ -1808,109 +1808,122 @@ fn wpGetDocumentMetaColorScheme(wctx: WpCtx): []const u8 {
     }
     defer JS_FreeValue(wctx.ctx, doc);
     if (!wpIsObj(doc)) return "light";
-    const qsa = wpGetPropStr(wctx.ctx, doc, "querySelectorAll");
-    defer JS_FreeValue(wctx.ctx, qsa);
-    if (!JS_IsFunction(wctx.ctx, qsa)) return "light";
-    const j_sel = jsNewString(wctx.ctx, "meta[name]");
-    defer JS_FreeValue(wctx.ctx, j_sel);
-    let args: [1]JSValue = [j_sel];
-    const metas = JS_Call(wctx.ctx, qsa, doc, 1, unsafe { @ptrCast(&args[0]) });
-    if (jsIsException(metas)) {
-        wpClearEx(wctx.ctx);
-        return "light";
-    }
-    defer JS_FreeValue(wctx.ctx, metas);
-    if (!wpIsObj(metas)) return "light";
-    const len_i = wpGetIntProp(wctx.ctx, metas, "length", 0);
-    let i: i32 = 0;
-    while (i < len_i) : (i += 1) {
-        const m = JS_GetPropertyUint32(wctx.ctx, metas, @as(u32, @intCast(i)));
-        defer JS_FreeValue(wctx.ctx, m);
-        if (!wpIsObj(m)) continue;
-        const get_attr = wpGetPropStr(wctx.ctx, m, "getAttribute");
-        defer JS_FreeValue(wctx.ctx, get_attr);
-        if (!JS_IsFunction(wctx.ctx, get_attr)) continue;
-        const get_root = wpGetPropStr(wctx.ctx, m, "getRootNode");
-        defer JS_FreeValue(wctx.ctx, get_root);
-        if (JS_IsFunction(wctx.ctx, get_root)) {
-            const rn = JS_Call(wctx.ctx, get_root, m, 0, unsafe { @ptrCast(&args[0]) });
-            if (jsIsException(rn)) {
-                wpClearEx(wctx.ctx);
-            } else {
-                const same = wpSameJs(rn, doc);
-                JS_FreeValue(wctx.ctx, rn);
-                if (!same) continue;
+    // Walk documentElement via firstElementChild/nextElementSibling instead of
+    // doc.querySelectorAll("meta[name]"), which parses a CSS selector and triggers
+    // page_allocator mmap64() on every getComputedStyle() call.
+    const root_el = wpGetPropStr(wctx.ctx, doc, "documentElement");
+    defer JS_FreeValue(wctx.ctx, root_el);
+    if (!wpIsObj(root_el)) return "light";
+    let cur = JS_DupValue(wctx.ctx, root_el);
+    defer JS_FreeValue(wctx.ctx, cur);
+    let steps: usize = 0;
+    while (wpIsObj(cur) && steps < 4096) : (steps += 1) {
+        const tag_v = wpGetPropStr(wctx.ctx, cur, "tagName");
+        const is_meta = if (wpIsObj(tag_v) || wpIsNullOrUndef(tag_v)) false else wpEqlIgnoreCase(wpJsToStr(wctx, tag_v), "meta");
+        JS_FreeValue(wctx.ctx, tag_v);
+        if (is_meta) {
+            const get_attr = wpGetPropStr(wctx.ctx, cur, "getAttribute");
+            defer JS_FreeValue(wctx.ctx, get_attr);
+            if (JS_IsFunction(wctx.ctx, get_attr)) {
+                const j_name = jsNewString(wctx.ctx, "name");
+                defer JS_FreeValue(wctx.ctx, j_name);
+                let na_args: [1]JSValue = [j_name];
+                const na_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&na_args[0]) });
+                if (jsIsException(na_v)) {
+                    wpClearEx(wctx.ctx);
+                } else {
+                    const name_attr = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, na_v)));
+                    JS_FreeValue(wctx.ctx, na_v);
+                    if (std.mem.eql(u8, name_attr, "color-scheme")) {
+                        let has_c = true;
+                        const has_attr = wpGetPropStr(wctx.ctx, cur, "hasAttribute");
+                        defer JS_FreeValue(wctx.ctx, has_attr);
+                        if (JS_IsFunction(wctx.ctx, has_attr)) {
+                            const j_cnt = jsNewString(wctx.ctx, "content");
+                            defer JS_FreeValue(wctx.ctx, j_cnt);
+                            let ha_args: [1]JSValue = [j_cnt];
+                            const ha_v = JS_Call(wctx.ctx, has_attr, cur, 1, unsafe { @ptrCast(&ha_args[0]) });
+                            if (jsIsException(ha_v)) {
+                                wpClearEx(wctx.ctx);
+                                has_c = false;
+                            } else {
+                                has_c = JS_ToBool(wctx.ctx, ha_v) > 0;
+                                JS_FreeValue(wctx.ctx, ha_v);
+                            }
+                        }
+                        if (has_c) {
+                            const j_cnt2 = jsNewString(wctx.ctx, "content");
+                            defer JS_FreeValue(wctx.ctx, j_cnt2);
+                            let ca_args: [1]JSValue = [j_cnt2];
+                            const ca_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&ca_args[0]) });
+                            if (jsIsException(ca_v)) {
+                                wpClearEx(wctx.ctx);
+                            } else {
+                                defer JS_FreeValue(wctx.ctx, ca_v);
+                                if (!wpIsNullOrUndef(ca_v)) {
+                                    const content = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, ca_v)));
+                                    if (content.len > 0) {
+                                        const toks = wpSplitWs(wctx.alloc, content);
+                                        if (toks.len > 0) {
+                                            let valid = true;
+                                            let has_only = false;
+                                            let has_normal = false;
+                                            let has_light = false;
+                                            let has_dark = false;
+                                            let scheme_count: usize = 0;
+                                            let j: usize = 0;
+                                            while (j < toks.len) : (j += 1) {
+                                                const t = toks[j];
+                                                if (!wpIsValidIdent(t)) {
+                                                    valid = false;
+                                                    break;
+                                                }
+                                                if (std.mem.eql(u8, t, "normal")) has_normal = true
+                                                else if (std.mem.eql(u8, t, "only")) has_only = true
+                                                else {
+                                                    scheme_count += 1;
+                                                    if (std.mem.eql(u8, t, "light")) has_light = true;
+                                                    if (std.mem.eql(u8, t, "dark")) has_dark = true;
+                                                }
+                                            }
+                                            if (valid && !(has_normal && toks.len > 1) && !(has_only && scheme_count == 0)) {
+                                                if (has_normal) return "light";
+                                                if (has_light) return "light";
+                                                if (has_dark) return "dark";
+                                                return "light";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        const j_name = jsNewString(wctx.ctx, "name");
-        defer JS_FreeValue(wctx.ctx, j_name);
-        let na_args: [1]JSValue = [j_name];
-        const na_v = JS_Call(wctx.ctx, get_attr, m, 1, unsafe { @ptrCast(&na_args[0]) });
-        if (jsIsException(na_v)) {
-            wpClearEx(wctx.ctx);
+        const first_child = wpGetPropStr(wctx.ctx, cur, "firstElementChild");
+        if (wpIsObj(first_child) && wpGetIntProp(wctx.ctx, first_child, "nodeType", 0) == 1) {
+            JS_FreeValue(wctx.ctx, cur);
+            cur = first_child;
             continue;
         }
-        const name_attr = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, na_v)));
-        JS_FreeValue(wctx.ctx, na_v);
-        if (!std.mem.eql(u8, name_attr, "color-scheme")) continue;
-
-        const has_attr = wpGetPropStr(wctx.ctx, m, "hasAttribute");
-        defer JS_FreeValue(wctx.ctx, has_attr);
-        if (JS_IsFunction(wctx.ctx, has_attr)) {
-            const j_cnt = jsNewString(wctx.ctx, "content");
-            defer JS_FreeValue(wctx.ctx, j_cnt);
-            let ha_args: [1]JSValue = [j_cnt];
-            const ha_v = JS_Call(wctx.ctx, has_attr, m, 1, unsafe { @ptrCast(&ha_args[0]) });
-            if (jsIsException(ha_v)) {
-                wpClearEx(wctx.ctx);
-                continue;
-            }
-            const has_c = JS_ToBool(wctx.ctx, ha_v) > 0;
-            JS_FreeValue(wctx.ctx, ha_v);
-            if (!has_c) continue;
-        }
-        const j_cnt2 = jsNewString(wctx.ctx, "content");
-        defer JS_FreeValue(wctx.ctx, j_cnt2);
-        let ca_args: [1]JSValue = [j_cnt2];
-        const ca_v = JS_Call(wctx.ctx, get_attr, m, 1, unsafe { @ptrCast(&ca_args[0]) });
-        if (jsIsException(ca_v)) {
-            wpClearEx(wctx.ctx);
-            continue;
-        }
-        defer JS_FreeValue(wctx.ctx, ca_v);
-        if (wpIsNullOrUndef(ca_v)) continue;
-        const content = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, ca_v)));
-        if (content.len == 0) continue;
-        const toks = wpSplitWs(wctx.alloc, content);
-        if (toks.len == 0) continue;
-        let valid = true;
-        let has_only = false;
-        let has_normal = false;
-        let has_light = false;
-        let has_dark = false;
-        let scheme_count: usize = 0;
-        let j: usize = 0;
-        while (j < toks.len) : (j += 1) {
-            const t = toks[j];
-            if (!wpIsValidIdent(t)) {
-                valid = false;
+        JS_FreeValue(wctx.ctx, first_child);
+        let moved = false;
+        while (!wpSameJs(cur, root_el)) {
+            const sib = wpGetPropStr(wctx.ctx, cur, "nextElementSibling");
+            if (wpIsObj(sib) && wpGetIntProp(wctx.ctx, sib, "nodeType", 0) == 1) {
+                JS_FreeValue(wctx.ctx, cur);
+                cur = sib;
+                moved = true;
                 break;
             }
-            if (std.mem.eql(u8, t, "normal")) has_normal = true
-            else if (std.mem.eql(u8, t, "only")) has_only = true
-            else {
-                scheme_count += 1;
-                if (std.mem.eql(u8, t, "light")) has_light = true;
-                if (std.mem.eql(u8, t, "dark")) has_dark = true;
-            }
+            JS_FreeValue(wctx.ctx, sib);
+            const par = wpGetPropStr(wctx.ctx, cur, "parentElement");
+            JS_FreeValue(wctx.ctx, cur);
+            cur = par;
+            if (!wpIsObj(cur)) break;
         }
-        if (!valid) continue;
-        if (has_normal && toks.len > 1) continue;
-        if (has_only && scheme_count == 0) continue;
-        if (has_normal) return "light";
-        if (has_light) return "light";
-        if (has_dark) return "dark";
-        return "light";
+        if (!moved) break;
     }
     return "light";
 }
@@ -3960,6 +3973,453 @@ fn wpEvalCalcSizeUsedPx(wctx: WpCtx, st: *WpState, parent_el: JSValue, raw: []co
     return res;
 }
 
+struct WpAnchorBox {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    w: f64,
+    h: f64,
+}
+
+fn wpIsAnchorIdentChar(c: u8): bool {
+    return wpIsAlpha(c) || wpIsDigit(c) || c == '-' || c == '_';
+}
+
+fn wpIsDashedIdent(s: []const u8): bool {
+    return s.len > 2 && s[0] == '-' && s[1] == '-';
+}
+
+fn wpHasAnchorFnCall(s: []const u8): bool {
+    return wpContainsIgnoreCase(s, "anchor(") || wpContainsIgnoreCase(s, "anchor-size(");
+}
+
+fn wpIsInsetPropName(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "top") ||
+        std.mem.eql(u8, prop, "right") ||
+        std.mem.eql(u8, prop, "bottom") ||
+        std.mem.eql(u8, prop, "left") ||
+        std.mem.eql(u8, prop, "inset-block-start") ||
+        std.mem.eql(u8, prop, "inset-block-end") ||
+        std.mem.eql(u8, prop, "inset-inline-start") ||
+        std.mem.eql(u8, prop, "inset-inline-end");
+}
+
+fn wpIsMinMaxSizePropName(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "min-width") ||
+        std.mem.eql(u8, prop, "min-height") ||
+        std.mem.eql(u8, prop, "max-width") ||
+        std.mem.eql(u8, prop, "max-height") ||
+        std.mem.eql(u8, prop, "min-block-size") ||
+        std.mem.eql(u8, prop, "min-inline-size") ||
+        std.mem.eql(u8, prop, "max-block-size") ||
+        std.mem.eql(u8, prop, "max-inline-size");
+}
+
+fn wpIsMarginPropName(prop: []const u8): bool {
+    return std.mem.startsWith(u8, prop, "margin-");
+}
+
+fn wpHasAnchorNameToken(anchor_name_val: []const u8, target: []const u8): bool {
+    if (anchor_name_val.len == 0 || target.len == 0) return false;
+    let i: usize = 0;
+    while (i < anchor_name_val.len) {
+        while (i < anchor_name_val.len && (anchor_name_val[i] == ' ' || anchor_name_val[i] == '\t' || anchor_name_val[i] == '\n' || anchor_name_val[i] == '\r' || anchor_name_val[i] == ',')) : (i += 1) {}
+        const start = i;
+        while (i < anchor_name_val.len && anchor_name_val[i] != ' ' && anchor_name_val[i] != '\t' && anchor_name_val[i] != '\n' && anchor_name_val[i] != '\r' && anchor_name_val[i] != ',') : (i += 1) {}
+        if (i > start && std.mem.eql(u8, anchor_name_val[start..i], target)) return true;
+    }
+    return false;
+}
+
+fn wpFindAnchorElementRec(wctx: WpCtx, root: JSValue, my_nid: i32, anchor_name: []const u8, depth: i32, visited: *i32): JSValue {
+    if (depth > 32 || visited.* >= 256 || !wpIsObj(root)) return jsNull();
+    const children = wpGetPropStr(wctx.ctx, root, "children");
+    defer JS_FreeValue(wctx.ctx, children);
+    if (!wpIsObj(children)) return jsNull();
+    const len = wpGetIntProp(wctx.ctx, children, "length", 0);
+    let i: i32 = 0;
+    while (i < len && visited.* < 256) : (i += 1) {
+        visited.* += 1;
+        const child = JS_GetPropertyUint32(wctx.ctx, children, i as u32);
+        if (jsIsException(child)) {
+            wpClearEx(wctx.ctx);
+            continue;
+        }
+        if (!wpIsObj(child) || wpGetIntProp(wctx.ctx, child, "nodeType", 0) != 1) {
+            JS_FreeValue(wctx.ctx, child);
+            continue;
+        }
+        const c_nid = wpGetIntProp(wctx.ctx, child, "_nid", 0);
+        if (!(my_nid > 0 && c_nid > 0 && c_nid == my_nid)) {
+            const c_map = wpCollectRawComputedMapReadonly(wctx, child, "");
+            const an_val = wpTrim(wpMapGet(wctx, c_map, "anchor-name"));
+            JS_FreeValue(wctx.ctx, c_map);
+            if (wpHasAnchorNameToken(an_val, anchor_name)) {
+                return child;
+            }
+        }
+        const found = wpFindAnchorElementRec(wctx, child, my_nid, anchor_name, depth + 1, visited);
+        JS_FreeValue(wctx.ctx, child);
+        if (wpIsObj(found)) return found;
+    }
+    return jsNull();
+}
+
+fn wpResolveAnchorBox(wctx: WpCtx, st: *WpState, anchor_name: []const u8, cb_w: f64, cb_h: f64, font_size: f64): WpAnchorBox? {
+    if (!wpIsDashedIdent(anchor_name)) return null;
+    const my_nid = wpGetIntProp(wctx.ctx, wctx.element, "_nid", 0);
+    let search_root = jsNull();
+    if (wpIsObj(st.cb_el) && wpGetIntProp(wctx.ctx, st.cb_el, "nodeType", 0) == 1) {
+        search_root = JS_DupValue(wctx.ctx, st.cb_el);
+    } else {
+        const doc = wpGetPropStr(wctx.ctx, wctx.global_obj, "document");
+        if (wpIsObj(doc)) {
+            const de = wpGetPropStr(wctx.ctx, doc, "documentElement");
+            if (wpIsObj(de)) search_root = de else JS_FreeValue(wctx.ctx, de);
+        }
+        JS_FreeValue(wctx.ctx, doc);
+    }
+    defer JS_FreeValue(wctx.ctx, search_root);
+    if (!wpIsObj(search_root)) return null;
+
+    let visited: i32 = 0;
+    const anc_el = wpFindAnchorElementRec(wctx, search_root, my_nid, anchor_name, 0, &visited);
+    if (!wpIsObj(anc_el)) {
+        JS_FreeValue(wctx.ctx, anc_el);
+        return null;
+    }
+    defer JS_FreeValue(wctx.ctx, anc_el);
+
+    const anc_map = wpCollectRawComputedMapReadonly(wctx, anc_el, "");
+    defer JS_FreeValue(wctx.ctx, anc_map);
+
+    const anc_w = wpComputeElementUsedWidthPx(wctx, anc_el, 0);
+    const anc_h = wpComputeElementUsedHeightPx(wctx, anc_el, 0);
+    const anc_fs_raw = wpTrim(wpMapGet(wctx, anc_map, "font-size"));
+    const anc_fs = if (anc_fs_raw.len > 0) (wpEvalCssLengthExpr(wctx, anc_fs_raw, null, font_size, null) ?? font_size) else font_size;
+
+    let anc_left: f64 = 0.0;
+    let anc_top: f64 = 0.0;
+    const l_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, anc_map, "left")));
+    const r_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, anc_map, "right")));
+    if (l_raw.len > 0 && !std.mem.eql(u8, l_raw, "auto")) {
+        anc_left = wpEvalCssLengthExpr(wctx, l_raw, cb_w, anc_fs, null) ?? 0.0;
+    } else if (r_raw.len > 0 && !std.mem.eql(u8, r_raw, "auto")) {
+        const rv = wpEvalCssLengthExpr(wctx, r_raw, cb_w, anc_fs, null) ?? 0.0;
+        anc_left = cb_w - rv - anc_w;
+    }
+    const t_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, anc_map, "top")));
+    const b_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, anc_map, "bottom")));
+    if (t_raw.len > 0 && !std.mem.eql(u8, t_raw, "auto")) {
+        anc_top = wpEvalCssLengthExpr(wctx, t_raw, cb_h, anc_fs, null) ?? 0.0;
+    } else if (b_raw.len > 0 && !std.mem.eql(u8, b_raw, "auto")) {
+        const bv = wpEvalCssLengthExpr(wctx, b_raw, cb_h, anc_fs, null) ?? 0.0;
+        anc_top = cb_h - bv - anc_h;
+    }
+
+    return WpAnchorBox{
+        left: anc_left,
+        top: anc_top,
+        right: anc_left + anc_w,
+        bottom: anc_top + anc_h,
+        w: anc_w,
+        h: anc_h,
+    };
+}
+
+fn wpResolveAnchorSidePx(box: WpAnchorBox, prop: []const u8, side_raw: []const u8, cb_w: f64, cb_h: f64): f64? {
+    const side = side_raw;
+    const is_left = std.mem.eql(u8, prop, "left") || std.mem.eql(u8, prop, "inset-inline-start");
+    const is_right = std.mem.eql(u8, prop, "right") || std.mem.eql(u8, prop, "inset-inline-end");
+    const is_top = std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "inset-block-start");
+    const is_bottom = std.mem.eql(u8, prop, "bottom") || std.mem.eql(u8, prop, "inset-block-end");
+
+    if (is_left || is_right) {
+        if (std.mem.eql(u8, side, "left") || std.mem.eql(u8, side, "start") || std.mem.eql(u8, side, "self-start") || std.mem.eql(u8, side, "inline-start") || std.mem.eql(u8, side, "self-inline-start")) {
+            return if (is_right) (cb_w - box.left) else box.left;
+        }
+        if (std.mem.eql(u8, side, "right") || std.mem.eql(u8, side, "end") || std.mem.eql(u8, side, "self-end") || std.mem.eql(u8, side, "inline-end") || std.mem.eql(u8, side, "self-inline-end")) {
+            return if (is_right) (cb_w - box.right) else box.right;
+        }
+        if (std.mem.eql(u8, side, "center")) {
+            const mid = (box.left + box.right) * 0.5;
+            return if (is_right) (cb_w - mid) else mid;
+        }
+        if (std.mem.eql(u8, side, "inside")) {
+            return if (is_right) (cb_w - box.right) else box.left;
+        }
+        if (std.mem.eql(u8, side, "outside")) {
+            return if (is_right) (cb_w - box.left) else box.right;
+        }
+        if (side.len > 1 && side[side.len - 1] == '%') {
+            if (pct := std.fmt.parseFloat(f64, side[0 .. side.len - 1]) catch null) {
+                const pos_x = box.left + box.w * (pct / 100.0);
+                return if (is_right) (cb_w - pos_x) else pos_x;
+            }
+        }
+        return null;
+    }
+    if (is_top || is_bottom) {
+        if (std.mem.eql(u8, side, "top") || std.mem.eql(u8, side, "start") || std.mem.eql(u8, side, "self-start") || std.mem.eql(u8, side, "block-start") || std.mem.eql(u8, side, "self-block-start")) {
+            return if (is_bottom) (cb_h - box.top) else box.top;
+        }
+        if (std.mem.eql(u8, side, "bottom") || std.mem.eql(u8, side, "end") || std.mem.eql(u8, side, "self-end") || std.mem.eql(u8, side, "block-end") || std.mem.eql(u8, side, "self-block-end")) {
+            return if (is_bottom) (cb_h - box.bottom) else box.bottom;
+        }
+        if (std.mem.eql(u8, side, "center")) {
+            const mid = (box.top + box.bottom) * 0.5;
+            return if (is_bottom) (cb_h - mid) else mid;
+        }
+        if (std.mem.eql(u8, side, "inside")) {
+            return if (is_bottom) (cb_h - box.bottom) else box.top;
+        }
+        if (std.mem.eql(u8, side, "outside")) {
+            return if (is_bottom) (cb_h - box.top) else box.bottom;
+        }
+        if (side.len > 1 && side[side.len - 1] == '%') {
+            if (pct := std.fmt.parseFloat(f64, side[0 .. side.len - 1]) catch null) {
+                const pos_y = box.top + box.h * (pct / 100.0);
+                return if (is_bottom) (cb_h - pos_y) else pos_y;
+            }
+        }
+        return null;
+    }
+    return null;
+}
+
+fn wpResolveAnchorSizePx(box: WpAnchorBox, prop: []const u8, size_kw: []const u8): f64? {
+    if (size_kw.len == 0) {
+        const is_vert = std.mem.eql(u8, prop, "height") || std.mem.eql(u8, prop, "min-height") || std.mem.eql(u8, prop, "max-height") ||
+            std.mem.eql(u8, prop, "block-size") || std.mem.eql(u8, prop, "min-block-size") || std.mem.eql(u8, prop, "max-block-size") ||
+            std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "bottom") || std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") ||
+            std.mem.eql(u8, prop, "margin-top") || std.mem.eql(u8, prop, "margin-bottom") || std.mem.eql(u8, prop, "margin-block-start") || std.mem.eql(u8, prop, "margin-block-end");
+        return if (is_vert) box.h else box.w;
+    }
+    if (std.mem.eql(u8, size_kw, "width") || std.mem.eql(u8, size_kw, "inline") || std.mem.eql(u8, size_kw, "self-inline")) return box.w;
+    if (std.mem.eql(u8, size_kw, "height") || std.mem.eql(u8, size_kw, "block") || std.mem.eql(u8, size_kw, "self-block")) return box.h;
+    return null;
+}
+
+fn wpSubstituteAnchorCalls(
+    wctx: WpCtx,
+    st: *WpState,
+    prop: []const u8,
+    expr: []const u8,
+    default_anchor: []const u8,
+    cb_w: f64,
+    cb_h: f64,
+    font_size: f64,
+    depth: i32,
+): ([]const u8)? {
+    if (depth > 8) return null;
+    if (!wpHasAnchorFnCall(expr)) return expr;
+    const is_inset = wpIsInsetPropName(prop);
+    let out = OwnedBytes.init(wctx.alloc);
+    let i: usize = 0;
+    while (i < expr.len) {
+        const at_boundary = (i == 0 || !wpIsAnchorIdentChar(expr[i - 1]));
+        if (at_boundary) {
+            let fn_len: usize = 0;
+            let is_size = false;
+            if (i + 12 <= expr.len && wpStartsWithIgnoreCase(expr[i..], "anchor-size(")) {
+                fn_len = 12;
+                is_size = true;
+            } else if (i + 7 <= expr.len && wpStartsWithIgnoreCase(expr[i..], "anchor(")) {
+                fn_len = 7;
+                is_size = false;
+            }
+            if (fn_len > 0) {
+                let pd: i32 = 1;
+                let j: usize = i + fn_len;
+                while (j < expr.len && pd > 0) : (j += 1) {
+                    if (expr[j] == '(') pd += 1
+                    else if (expr[j] == ')') pd -= 1;
+                }
+                if (pd != 0) return null;
+                const inner = expr[i + fn_len .. j - 1];
+                let pd2: i32 = 0;
+                let comma_idx: usize? = null;
+                let comma_count: usize = 0;
+                let k: usize = 0;
+                while (k < inner.len) : (k += 1) {
+                    const ch = inner[k];
+                    if (ch == '(') pd2 += 1
+                    else if (ch == ')') pd2 -= 1
+                    else if (ch == ',' && pd2 == 0) {
+                        if (comma_count == 0) comma_idx = k;
+                        comma_count += 1;
+                    }
+                }
+                if (pd2 != 0 || comma_count > 1) return null;
+                const head = wpTrim(if (ci := comma_idx) inner[0..ci] else inner);
+                let resolved_px: f64? = null;
+                if (is_size || is_inset) {
+                    const htoks = wpSplitWs(wctx.alloc, head);
+                    let anc_name: []const u8 = default_anchor;
+                    let kw: []const u8 = "";
+                    let args_ok = true;
+                    if (is_size) {
+                        if (htoks.len == 0) {
+                            kw = "";
+                        } else if (htoks.len == 1) {
+                            if (wpIsDashedIdent(htoks[0])) anc_name = htoks[0]
+                            else kw = wpToLowerAlloc(wctx.alloc, htoks[0]);
+                        } else if (htoks.len == 2) {
+                            if (wpIsDashedIdent(htoks[0])) {
+                                anc_name = htoks[0];
+                                kw = wpToLowerAlloc(wctx.alloc, htoks[1]);
+                            } else if (wpIsDashedIdent(htoks[1])) {
+                                kw = wpToLowerAlloc(wctx.alloc, htoks[0]);
+                                anc_name = htoks[1];
+                            } else {
+                                args_ok = false;
+                            }
+                        } else {
+                            args_ok = false;
+                        }
+                    } else {
+                        if (htoks.len == 1) {
+                            kw = wpToLowerAlloc(wctx.alloc, htoks[0]);
+                        } else if (htoks.len == 2) {
+                            if (wpIsDashedIdent(htoks[0])) {
+                                anc_name = htoks[0];
+                                kw = wpToLowerAlloc(wctx.alloc, htoks[1]);
+                            } else if (wpIsDashedIdent(htoks[1])) {
+                                kw = wpToLowerAlloc(wctx.alloc, htoks[0]);
+                                anc_name = htoks[1];
+                            } else {
+                                args_ok = false;
+                            }
+                        } else {
+                            args_ok = false;
+                        }
+                    }
+                    if (args_ok && wpIsDashedIdent(anc_name)) {
+                        if (box := wpResolveAnchorBox(wctx, st, anc_name, cb_w, cb_h, font_size)) {
+                            if (is_size) {
+                                resolved_px = wpResolveAnchorSizePx(box, prop, kw);
+                            } else {
+                                resolved_px = wpResolveAnchorSidePx(box, prop, kw, cb_w, cb_h);
+                            }
+                        }
+                    }
+                }
+                if (px := resolved_px) {
+                    out.appendSlice(wpFormatCssPx(wctx, px)) catch return null;
+                } else if (ci := comma_idx) {
+                    const fb_raw = wpTrim(inner[ci + 1 ..]);
+                    if (fb_raw.len == 0) return null;
+                    if (fb_res := wpSubstituteAnchorCalls(wctx, st, prop, fb_raw, default_anchor, cb_w, cb_h, font_size, depth + 1)) {
+                        if (fb_res.len == 0 || wpHasAnchorFnCall(fb_res)) return null;
+                        out.appendSlice(fb_res) catch return null;
+                    } else {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.appendByte(expr[i]) catch return null;
+        i += 1;
+    }
+    return out.toOwnedSlice() catch null;
+}
+
+fn wpAnchorPropInitialValue(prop: []const u8): []const u8 {
+    if (std.mem.eql(u8, prop, "max-width") ||
+        std.mem.eql(u8, prop, "max-height") ||
+        std.mem.eql(u8, prop, "max-block-size") ||
+        std.mem.eql(u8, prop, "max-inline-size"))
+    {
+        return "none";
+    }
+    if (wpIsMarginPropName(prop)) return "0px";
+    return "auto";
+}
+
+fn wpResolveAnchorFunctions(wctx: WpCtx, st: *WpState, font_size: f64) {
+    const anchor_props: [24][]const u8 = [
+        "top", "right", "bottom", "left",
+        "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+        "width", "height", "min-width", "max-width", "min-height", "max-height",
+        "block-size", "inline-size", "min-block-size", "max-block-size", "min-inline-size", "max-inline-size",
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+    ];
+    let default_anchor: []const u8 = "";
+    const pa_raw = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-anchor") ?? "auto");
+    if (wpIsDashedIdent(pa_raw)) default_anchor = pa_raw;
+
+    let has_cb = false;
+    let cb_w: f64 = 0.0;
+    let cb_h: f64 = 0.0;
+
+    let pi: usize = 0;
+    while (pi < anchor_props.len) : (pi += 1) {
+        const prop = anchor_props[pi];
+        if (raw := wpMapGetOpt(wctx, wctx.computed_map, prop)) {
+            if (raw.len == 0 || !wpHasAnchorFnCall(raw)) continue;
+            if (!has_cb) {
+                cb_w = wpGetCbW(wctx, st);
+                const vh = wpGetViewportMetrics(wctx, wctx.element).vh;
+                cb_h = if (wpIsObj(st.cb_el) && wpGetIntProp(wctx.ctx, st.cb_el, "nodeType", 0) == 1)
+                    wpComputeElementUsedHeightPx(wctx, st.cb_el, 0)
+                else
+                    vh;
+                has_cb = true;
+            }
+            if (sub := wpSubstituteAnchorCalls(wctx, st, prop, raw, default_anchor, cb_w, cb_h, font_size, 0)) {
+                const sub_t = wpTrim(sub);
+                if (sub_t.len == 0 || wpHasAnchorFnCall(sub_t)) {
+                    wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
+                    continue;
+                }
+                const is_min_max = wpIsMinMaxSizePropName(prop);
+                const is_margin = wpIsMarginPropName(prop);
+                const has_pct = std.mem.indexOfScalar(u8, sub_t, '%') != null;
+                if (is_min_max && has_pct) {
+                    wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                } else {
+                    const is_vert = std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "bottom") ||
+                        std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") ||
+                        std.mem.eql(u8, prop, "height") || std.mem.eql(u8, prop, "block-size") ||
+                        std.mem.eql(u8, prop, "min-height") || std.mem.eql(u8, prop, "max-height") ||
+                        std.mem.eql(u8, prop, "min-block-size") || std.mem.eql(u8, prop, "max-block-size");
+                    const basis = if (is_margin) cb_w else if (is_vert) cb_h else cb_w;
+                    if (px := wpEvalCssLengthExpr(wctx, sub_t, basis, font_size, null)) {
+                        if (!std.math.isNan(px) && !std.math.isInf(px)) {
+                            const is_sizing = std.mem.eql(u8, prop, "width") || std.mem.eql(u8, prop, "height") ||
+                                std.mem.eql(u8, prop, "block-size") || std.mem.eql(u8, prop, "inline-size") || is_min_max;
+                            const final_px = if (is_sizing && px < 0.0) 0.0 else px;
+                            wpMapSet(wctx.ctx, wctx.computed_map, prop, wpFormatCssPx(wctx, final_px));
+                            if (std.mem.eql(u8, prop, "width")) {
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedWidth", jsBool(true));
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
+                            } else if (std.mem.eql(u8, prop, "height")) {
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedHeight", jsBool(true));
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(false));
+                            } else if (std.mem.eql(u8, prop, "block-size")) {
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
+                            } else if (std.mem.eql(u8, prop, "inline-size")) {
+                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
+                            }
+                        } else {
+                            wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                        }
+                    } else {
+                        wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                    }
+                }
+            } else {
+                wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
+            }
+        }
+    }
+}
+
 fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     if (!wpIsObj(wctx.element) || wpGetIntProp(wctx.ctx, wctx.element, "nodeType", 0) != 1) return true;
 
@@ -4788,6 +5248,22 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         cb_h: 0.0,
     };
 
+    wpResolveAnchorFunctions(wctx, &st, font_size);
+    if (!is_flex_or_grid_item) {
+        if (wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "min-width")), "auto")) {
+            wpMapSet(wctx.ctx, wctx.computed_map, "min-width", "0px");
+        }
+        if (wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "min-height")), "auto")) {
+            wpMapSet(wctx.ctx, wctx.computed_map, "min-height", "0px");
+        }
+        if (wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "min-block-size")), "auto")) {
+            wpMapSet(wctx.ctx, wctx.computed_map, "min-block-size", "0px");
+        }
+        if (wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "min-inline-size")), "auto")) {
+            wpMapSet(wctx.ctx, wctx.computed_map, "min-inline-size", "0px");
+        }
+    }
+
     if (is_non_replaced_inline && !is_inside_replaced_content) {
         const inline_box_props: [4][]const u8 = [ "width", "height", "block-size", "inline-size" ];
         let ibi: usize = 0;
@@ -4889,7 +5365,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             const cmw_v = wpGetPropStr(wctx.ctx, wctx.computed_map, "_calcMixWidth");
             const is_cmw = JS_ToBool(wctx.ctx, cmw_v) > 0;
             JS_FreeValue(wctx.ctx, cmw_v);
-            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(!is_cmw));
+            const arw_anchor_v = wpGetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedWidth");
+            const is_anchor_w = JS_ToBool(wctx.ctx, arw_anchor_v) > 0;
+            JS_FreeValue(wctx.ctx, arw_anchor_v);
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(!is_cmw && !is_anchor_w));
         }
         const h_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "height")));
         if (h_raw.len >= 12 && wpStartsWithIgnoreCase(h_raw, "calc-size(")) {
@@ -4914,7 +5393,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
             }
         } else if ((h_raw.len == 0 && (std.mem.eql(u8, disp, "block") || std.mem.eql(u8, disp, "table-cell") || is_replaced_img)) || h_raw.len > 0) {
-            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(true));
+            const arh_anchor_v = wpGetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedHeight");
+            const is_anchor_h = JS_ToBool(wctx.ctx, arh_anchor_v) > 0;
+            JS_FreeValue(wctx.ctx, arh_anchor_v);
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(!is_anchor_h));
         }
 
         const wm_sz = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "writing-mode") ?? "horizontal-tb"));

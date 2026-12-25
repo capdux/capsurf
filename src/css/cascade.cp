@@ -2226,7 +2226,10 @@ pub struct LengthPercentageOrAuto {
             if (fb := LengthPercentageOrAuto.extractAnchorFallback(s)) {
                 return LengthPercentageOrAuto.parse(fb);
             }
-            return LengthPercentageOrAuto.zeroPx();
+            return LengthPercentageOrAuto {
+                is_calc: true,
+                calc_expr: s,
+            };
         }
         if (s.len > 1 && s[0] == '-') {
             if (p := LengthPercentageOrAuto.parse(s[1..])) {
@@ -19008,6 +19011,70 @@ pub struct Cascade {
         out_styles[0] = ComputedStyle{};
 
         const quirks_body_id = Cascade.findQuirksBodyElement(doc);
+        // Pre-scan stylesheet selectors once for pseudo-element tokens so the
+        // per-node × per-rule × per-selector loop skips repeated mem.find scans.
+        let sheet_has_range_thumb = false;
+        let sheet_has_placeholder = false;
+        let sheet_has_backdrop = false;
+        let sheet_has_before_marker = false;
+        let sheet_has_after_marker = false;
+        let sheet_has_before = false;
+        let sheet_has_after = false;
+        let sheet_has_webkit_scrollbar = false;
+        let sheet_has_marker = false;
+        let sheet_has_first_letter = false;
+        let sheet_has_first_line = false;
+        let sheet_has_double_colon = false;
+        let pr_i: usize = 0;
+        while (pr_i < sheet.rule_count) : (pr_i += 1) {
+            const pr_rule = &sheet.rules[pr_i];
+            let ps_i: usize = 0;
+            while (ps_i < pr_rule.selectors.count) : (ps_i += 1) {
+                const ps_raw = pr_rule.selectors.selectors[ps_i].raw;
+                if (std.mem.indexOfScalar(u8, ps_raw, ':') == null) continue;
+                if (!sheet_has_double_colon && std.mem.indexOf(u8, ps_raw, "::") != null) {
+                    sheet_has_double_colon = true;
+                }
+                if (!sheet_has_range_thumb && (std.mem.indexOf(u8, ps_raw, "::-webkit-slider-thumb") != null || std.mem.indexOf(u8, ps_raw, "::-moz-range-thumb") != null)) {
+                    sheet_has_range_thumb = true;
+                }
+                if (!sheet_has_placeholder && Cascade.findPlaceholderPseudo(ps_raw) != null) {
+                    sheet_has_placeholder = true;
+                }
+                if (!sheet_has_backdrop && Cascade.findBackdropPseudo(ps_raw) != null) {
+                    sheet_has_backdrop = true;
+                }
+                if (!sheet_has_before_marker && Cascade.findBeforeMarkerPseudo(ps_raw) != null) {
+                    sheet_has_before_marker = true;
+                }
+                if (!sheet_has_after_marker && Cascade.findAfterMarkerPseudo(ps_raw) != null) {
+                    sheet_has_after_marker = true;
+                }
+                if (!sheet_has_before && Cascade.findBeforePseudo(ps_raw) != null) {
+                    sheet_has_before = true;
+                }
+                if (!sheet_has_after && Cascade.findAfterPseudo(ps_raw) != null) {
+                    sheet_has_after = true;
+                }
+                if (!sheet_has_webkit_scrollbar && Cascade.findWebkitScrollbarPseudo(ps_raw) != null) {
+                    sheet_has_webkit_scrollbar = true;
+                }
+                if (!sheet_has_marker && Cascade.findMarkerPseudo(ps_raw) != null) {
+                    sheet_has_marker = true;
+                }
+                if (!sheet_has_first_letter && Cascade.findFirstLetterPseudo(ps_raw) != null) {
+                    sheet_has_first_letter = true;
+                }
+                if (!sheet_has_first_line && Cascade.findFirstLinePseudo(ps_raw) != null) {
+                    sheet_has_first_line = true;
+                }
+            }
+        }
+        const sheet_has_any_pseudo = sheet_has_range_thumb || sheet_has_placeholder ||
+            sheet_has_backdrop || sheet_has_before_marker || sheet_has_after_marker ||
+            sheet_has_before || sheet_has_after || sheet_has_webkit_scrollbar ||
+            sheet_has_marker || sheet_has_first_letter || sheet_has_first_line ||
+            sheet_has_double_colon;
         let effective_root_font_px: f32 = root_font_px;
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
@@ -19310,128 +19377,180 @@ pub struct Cascade {
                 let placeholder_spec: u32 = 0;
                 let matched_backdrop_pseudo = false;
                 let backdrop_spec: u32 = 0;
-                let si_p: usize = 0;
-                while (si_p < rule.selectors.count) : (si_p += 1) {
-                    const raw_sel = rule.selectors.selectors[si_p].raw;
-                    let thumb_pos: usize? = std.mem.indexOf(u8, raw_sel, "::-webkit-slider-thumb");
-                    if (thumb_pos == null) {
-                        thumb_pos = std.mem.indexOf(u8, raw_sel, "::-moz-range-thumb");
-                    }
-                    if (tp := thumb_pos) {
-                        has_range_thumb_pseudo = true;
-                        if (is_range_input && !matched_range_thumb) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..tp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_range_thumb = true;
+                if (!sheet_has_any_pseudo) {
+                    has_non_pseudo_sel = (rule.selectors.count > 0);
+                } else {
+                    let si_p: usize = 0;
+                    while (si_p < rule.selectors.count) : (si_p += 1) {
+                        const raw_sel = rule.selectors.selectors[si_p].raw;
+                        if (std.mem.indexOfScalar(u8, raw_sel, ':') == null) {
+                            has_non_pseudo_sel = true;
+                            continue;
+                        }
+                        if (sheet_has_range_thumb) {
+                            let thumb_pos: usize? = std.mem.indexOf(u8, raw_sel, "::-webkit-slider-thumb");
+                            if (thumb_pos == null) {
+                                thumb_pos = std.mem.indexOf(u8, raw_sel, "::-moz-range-thumb");
+                            }
+                            if (tp := thumb_pos) {
+                                has_range_thumb_pseudo = true;
+                                if (is_range_input && !matched_range_thumb) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..tp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_range_thumb = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (pp := Cascade.findPlaceholderPseudo(raw_sel)) {
-                        const base_raw = std.mem.trim(u8, raw_sel[0..pp], " \t\r\n");
-                        let base_buf: [256]u8 = undefined;
-                        const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                        const base_list = SelectorList.parse(base_sel_str);
-                        if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
-                            if (!matched_placeholder_pseudo || sp > placeholder_spec) {
-                                placeholder_spec = sp;
-                            }
-                            matched_placeholder_pseudo = true;
-                        }
-                    } else if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
-                        const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
-                        let base_buf: [256]u8 = undefined;
-                        const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                        const base_list = SelectorList.parse(base_sel_str);
-                        if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
-                            if (!matched_backdrop_pseudo || sp > backdrop_spec) {
-                                backdrop_spec = sp;
-                            }
-                            matched_backdrop_pseudo = true;
-                        }
-                    } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
-                        if (!matched_before_marker_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_before_marker_pseudo = true;
+                        if (sheet_has_placeholder) {
+                            if (pp := Cascade.findPlaceholderPseudo(raw_sel)) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..pp], " \t\r\n");
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
+                                    if (!matched_placeholder_pseudo || sp > placeholder_spec) {
+                                        placeholder_spec = sp;
+                                    }
+                                    matched_placeholder_pseudo = true;
+                                }
+                                continue;
                             }
                         }
-                    } else if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
-                        if (!matched_after_marker_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_after_marker_pseudo = true;
+                        if (sheet_has_backdrop) {
+                            if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
+                                    if (!matched_backdrop_pseudo || sp > backdrop_spec) {
+                                        backdrop_spec = sp;
+                                    }
+                                    matched_backdrop_pseudo = true;
+                                }
+                                continue;
                             }
                         }
-                    } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
-                        if (!matched_before_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..bp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_before_pseudo = true;
+                        if (sheet_has_before_marker) {
+                            if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
+                                if (!matched_before_marker_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_before_marker_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (ap := Cascade.findAfterPseudo(raw_sel)) {
-                        if (!matched_after_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..ap], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_after_pseudo = true;
+                        if (sheet_has_after_marker) {
+                            if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
+                                if (!matched_after_marker_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_after_marker_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
-                        if (!matched_webkit_scrollbar_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_webkit_scrollbar_pseudo = true;
+                        if (sheet_has_before) {
+                            if (bp := Cascade.findBeforePseudo(raw_sel)) {
+                                if (!matched_before_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..bp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_before_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
-                        if (!matched_marker_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_marker_pseudo = true;
+                        if (sheet_has_after) {
+                            if (ap := Cascade.findAfterPseudo(raw_sel)) {
+                                if (!matched_after_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..ap], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_after_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (flp := Cascade.findFirstLetterPseudo(raw_sel)) {
-                        if (!matched_first_letter_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..flp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_first_letter_pseudo = true;
+                        if (sheet_has_webkit_scrollbar) {
+                            if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
+                                if (!matched_webkit_scrollbar_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_webkit_scrollbar_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (flnp := Cascade.findFirstLinePseudo(raw_sel)) {
-                        if (!matched_first_line_pseudo) {
-                            const base_raw = std.mem.trim(u8, raw_sel[0..flnp], " \t\r\n");
-                            let base_buf: [256]u8 = undefined;
-                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
-                            const base_list = SelectorList.parse(base_sel_str);
-                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
-                                matched_first_line_pseudo = true;
+                        if (sheet_has_marker) {
+                            if (mp := Cascade.findMarkerPseudo(raw_sel)) {
+                                if (!matched_marker_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_marker_pseudo = true;
+                                    }
+                                }
+                                continue;
                             }
                         }
-                    } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null && Cascade.findFirstLetterPseudo(raw_sel) == null && Cascade.findFirstLinePseudo(raw_sel) == null) {
-                        has_non_pseudo_sel = true;
+                        if (sheet_has_first_letter) {
+                            if (flp := Cascade.findFirstLetterPseudo(raw_sel)) {
+                                if (!matched_first_letter_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..flp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_first_letter_pseudo = true;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        if (sheet_has_first_line) {
+                            if (flnp := Cascade.findFirstLinePseudo(raw_sel)) {
+                                if (!matched_first_line_pseudo) {
+                                    const base_raw = std.mem.trim(u8, raw_sel[0..flnp], " \t\r\n");
+                                    let base_buf: [256]u8 = undefined;
+                                    const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
+                                    const base_list = SelectorList.parse(base_sel_str);
+                                    if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                        matched_first_line_pseudo = true;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        if (!sheet_has_double_colon || std.mem.indexOf(u8, raw_sel, "::") == null) {
+                            has_non_pseudo_sel = true;
+                        }
                     }
                 }
                 if (matched_webkit_scrollbar_pseudo) {
@@ -23008,6 +23127,10 @@ pub struct Cascade {
                     let si_p: usize = 0;
                     while (si_p < rule.selectors.count) : (si_p += 1) {
                         const raw_sel = rule.selectors.selectors[si_p].raw;
+                        if (std.mem.indexOfScalar(u8, raw_sel, ':') == null) {
+                            has_non_pseudo_sel = true;
+                            continue;
+                        }
                         let thumb_pos: usize? = std.mem.indexOf(u8, raw_sel, "::-webkit-slider-thumb");
                         if (thumb_pos == null) {
                             thumb_pos = std.mem.indexOf(u8, raw_sel, "::-moz-range-thumb");
@@ -23129,7 +23252,7 @@ pub struct Cascade {
                                     matched_first_line_pseudo = true;
                                 }
                             }
-                        } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null && Cascade.findFirstLetterPseudo(raw_sel) == null && Cascade.findFirstLinePseudo(raw_sel) == null) {
+                        } else if (std.mem.indexOf(u8, raw_sel, "::") == null) {
                             has_non_pseudo_sel = true;
                         }
                     }

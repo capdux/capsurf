@@ -1782,6 +1782,7 @@ fn gcsTryNativeComputedProp(
             gcsContainsAsciiCI(anim_style_attr, "attr(") || gcsContainsAsciiCI(anim_style_attr, "calc-mix(") ||
             gcsContainsAsciiCI(anim_style_attr, "if(") ||
             gcsContainsAsciiCI(anim_style_attr, "sibling-index(") || gcsContainsAsciiCI(anim_style_attr, "sibling-count(") ||
+            gcsContainsAsciiCI(anim_style_attr, "anchor(") || gcsContainsAsciiCI(anim_style_attr, "anchor-size(") ||
             gcsHasWordCI(anim_style_attr, "inherit") || gcsHasWordCI(anim_style_attr, "unset") ||
             gcsContainsAsciiCI(anim_style_attr, "revert") ||
             gcsContainsAsciiCI(anim_style_attr, "calc-size(") ||
@@ -1878,6 +1879,8 @@ fn gcsTryNativeComputedProp(
                     gcsContainsFuncAsciiCI(txt, "if(") ||
                     gcsContainsAsciiCI(txt, "sibling-index(") ||
                     gcsContainsAsciiCI(txt, "sibling-count(") ||
+                    gcsContainsAsciiCI(txt, "anchor(") ||
+                    gcsContainsAsciiCI(txt, "anchor-size(") ||
                     (std.mem.indexOf(u8, txt, "@container") != null && gcsContainsFuncAsciiCI(txt, "style(")) ||
                     gcsContainsAsciiCI(txt, "@property") ||
                     gcsContainsAsciiCI(txt, "revert") ||
@@ -2051,6 +2054,7 @@ fn gcsTryNativeComputedProp(
         gcsContainsAsciiCI(res, "rem(") || gcsContainsAsciiCI(res, "abs(") ||
         gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-") ||
         gcsContainsAsciiCI(res, "calc-size(") ||
+        gcsContainsAsciiCI(res, "anchor(") || gcsContainsAsciiCI(res, "anchor-size(") ||
         gcsContainsAsciiCI(res, "if(") || gcsContainsAsciiCI(res, "ident(") ||
         gcsContainsAsciiCI(res, "inherit(") || gcsContainsAsciiCI(res, "random-item(") || gcsContainsAsciiCI(res, "random(") ||
         gcsHasDashedFuncCall(res)) {
@@ -3260,6 +3264,49 @@ fn gcsBuildLiveComputedMap(
                         if (std.mem.eql(u8, bs, "none") || std.mem.eql(u8, bs, "hidden")) {
                             gcsMapSetStr(ctx, map, bk, "0px");
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        const pos_after = gcsToLowerAlloc(alloc, gcsTrim(gcsMapGetDef(ctx, alloc, map, "position", "static")));
+        if (std.mem.eql(u8, pos_after, "absolute") || std.mem.eql(u8, pos_after, "fixed")) {
+            const anim_inset_props: [8][]const u8 = [
+                "top", "right", "bottom", "left",
+                "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+            ];
+            let inset_re_map = jsNull();
+            let has_inset_re = false;
+            for (ik of anim_inset_props) {
+                if (iv := gcsMapGetOpt(ctx, alloc, map, ik)) {
+                    if (iv.len > 0 && !std.mem.eql(u8, iv, "auto") &&
+                        (std.mem.indexOfScalar(u8, iv, '%') != null || gcsContainsAsciiCI(iv, "calc(")))
+                    {
+                        const prev_iv = gcsMapGetOpt(ctx, alloc, pre_snapshot, ik) ?? "";
+                        if (!std.mem.eql(u8, iv, prev_iv)) {
+                            if (!has_inset_re) {
+                                inset_re_map = gcsNewMap(ctx, global_obj, jsNull());
+                                gcsMapSetStr(ctx, inset_re_map, "position", pos_after);
+                                if (dv := gcsMapGetOpt(ctx, alloc, map, "display")) gcsMapSetStr(ctx, inset_re_map, "display", dv);
+                                if (fsv := gcsMapGetOpt(ctx, alloc, map, "font-size")) gcsMapSetStr(ctx, inset_re_map, "font-size", fsv);
+                                if (lhv := gcsMapGetOpt(ctx, alloc, map, "line-height")) gcsMapSetStr(ctx, inset_re_map, "line-height", lhv);
+                                has_inset_re = true;
+                            }
+                            gcsMapSetStr(ctx, inset_re_map, ik, iv);
+                        }
+                    }
+                }
+            }
+            if (has_inset_re) {
+                defer JS_FreeValue(ctx, inset_re_map);
+                let ap_inset_args: [3]JSValue = [element, inset_re_map, jp];
+                const ap_inset_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_inset_args[0]) });
+                JS_FreeValue(ctx, ap_inset_r);
+                for (ik of anim_inset_props) {
+                    if (rv := gcsMapGetOpt(ctx, alloc, inset_re_map, ik)) {
+                        if (rv.len > 0) gcsMapSetStr(ctx, map, ik, rv);
                     }
                 }
             }

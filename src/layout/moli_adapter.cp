@@ -450,6 +450,21 @@ fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
     }
 }
 
+fn ma_containsAsciiCI(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0 || haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn ma_hasAnchorExpr(l: LengthPercentageOrAuto): bool {
+    return l.is_calc && (ma_containsAsciiCI(l.calc_expr, "anchor(") || ma_containsAsciiCI(l.calc_expr, "anchor-size("));
+}
+
 fn ma_extractCalcDim(
     l: LengthPercentageOrAuto,
     font_px: f32,
@@ -458,7 +473,7 @@ fn ma_extractCalcDim(
     viewport_h: f32,
     is_vertical: bool,
 ): MoliCalcDim {
-    if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc || ma_isCalcSizeExpr(l)) {
+    if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc || ma_isCalcSizeExpr(l) || ma_hasAnchorExpr(l)) {
         return MoliCalcDim{};
     }
     const px0 = l.resolvePxWithWritingMode(0.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
@@ -640,7 +655,7 @@ fn ma_mapDimValue(
     viewport_h: f32,
     is_vertical: bool,
 ): stylo.DimValue {
-    if (l.is_auto || l.is_none || l.isIntrinsic() || ma_isCalcSizeExpr(l)) {
+    if (l.is_auto || l.is_none || l.isIntrinsic() || ma_isCalcSizeExpr(l) || ma_hasAnchorExpr(l)) {
         return stylo.DimValue.autoVal();
     }
     if (!l.is_calc && l.vp_unit == .None && l.length.unit == CssUnit.Percent) {

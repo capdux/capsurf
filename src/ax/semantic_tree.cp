@@ -9,11 +9,11 @@ import { ManagedVec, OwnedBytes, ManagedAutoMap } from "cap:col";
 
 fn axAllocEmpty(allocator: std.mem.Allocator): ([]u8)! {
     // Public API returns owned []u8 slices released by caller or SemanticTree.deinit.
-    return unsafe { axAllocEmpty(allocator) };
+    return unsafe { allocator.alloc(u8, 0) };
 }
 
 fn axDupeBytes(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
-    return unsafe { axDupeBytes(allocator, s) };
+    return unsafe { allocator.dupe(u8, s) };
 }
 
 fn axFreeBytes(allocator: std.mem.Allocator, s: []u8) {

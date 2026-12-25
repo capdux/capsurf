@@ -388,6 +388,10 @@ fn ugGetParentElOrNode(ctx: *JSContext, el: JSValue): JSValue {
     return ugGetPropStr(ctx, el, "parentNode");
 }
 
+fn ugHasAnchorFn(s_low: []const u8): bool {
+    return std.mem.indexOf(u8, s_low, "anchor(") != null || std.mem.indexOf(u8, s_low, "anchor-size(") != null;
+}
+
 fn ugGetElTagLower(uctx: UgCtx, el: JSValue): []const u8 {
     if (!ugIsValidObj(el)) return "";
     const tn = ugGetStrProp(uctx, el, "tagName");
@@ -2436,6 +2440,7 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     const w_log = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "inline-size")));
     let w_raw = if (w_phys.len > 0) w_phys else w_log;
     if (w_raw.len == 0 ||
+        ugHasAnchorFn(w_raw) ||
         std.mem.eql(u8, w_raw, "initial") ||
         std.mem.eql(u8, w_raw, "unset") ||
         std.mem.eql(u8, w_raw, "revert") ||
@@ -2533,19 +2538,45 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
             ch = nxt;
         }
         JS_FreeValue(uctx.ctx, ch);
+        if (max_child_w == 0.0 && is_abs_auto && std.mem.eql(u8, w_raw, "auto")) {
+            const nid = ugGetIntProp(uctx.ctx, element, "_nid", 0);
+            if (nid > 0) {
+                const glb_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_get_layout_box");
+                defer JS_FreeValue(uctx.ctx, glb_fn);
+                if (JS_IsFunction(uctx.ctx, glb_fn)) {
+                    let glb_args: [1]JSValue = [jsInt(nid)];
+                    const lbox = JS_Call(uctx.ctx, glb_fn, uctx.global_obj, 1, unsafe { @ptrCast(&glb_args[0]) });
+                    if (!jsIsException(lbox)) {
+                        defer JS_FreeValue(uctx.ctx, lbox);
+                        if (ugIsValidObj(lbox)) {
+                            const nb_v = ugGetPropStr(uctx.ctx, lbox, "noBox");
+                            const is_no_box = nb_v.tag == JS_TAG_BOOL && JS_ToBool(uctx.ctx, nb_v) > 0;
+                            JS_FreeValue(uctx.ctx, nb_v);
+                            if (!is_no_box) {
+                                if (lw := ugGetF64Prop(uctx.ctx, lbox, "width")) {
+                                    if (!std.math.isNan(lw) && lw > 0.0) max_child_w = lw;
+                                }
+                            }
+                        }
+                    } else {
+                        ugClearEx(uctx.ctx);
+                    }
+                }
+            }
+        }
         w = max_child_w;
     } else {
         w = ugEvalCssLengthExpr(uctx, w_raw, cb_w, font_size, lh_px) ?? cb_w;
     }
 
     const max_w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "max-width")));
-    if (max_w_raw.len > 0 && !std.mem.eql(u8, max_w_raw, "none")) {
+    if (max_w_raw.len > 0 && !std.mem.eql(u8, max_w_raw, "none") && !ugHasAnchorFn(max_w_raw)) {
         if (max_w := ugEvalCssLengthExpr(uctx, max_w_raw, cb_w, font_size, null)) {
             if (w > max_w) w = max_w;
         }
     }
     const min_w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "min-width")));
-    if (min_w_raw.len > 0 && !std.mem.eql(u8, min_w_raw, "auto")) {
+    if (min_w_raw.len > 0 && !std.mem.eql(u8, min_w_raw, "auto") && !ugHasAnchorFn(min_w_raw)) {
         if (min_w := ugEvalCssLengthExpr(uctx, min_w_raw, cb_w, font_size, null)) {
             if (w < min_w) w = min_w;
         }
@@ -3098,13 +3129,13 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
             }
 
             const max_h_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "max-height")));
-            if (max_h_raw.len > 0 && !std.mem.eql(u8, max_h_raw, "none")) {
+            if (max_h_raw.len > 0 && !std.mem.eql(u8, max_h_raw, "none") && !ugHasAnchorFn(max_h_raw)) {
                 if (max_h := ugEvalCssLengthExpr(uctx, max_h_raw, cb_h, font_size, null)) {
                     if (h > max_h) h = max_h;
                 }
             }
             const min_h_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "min-height")));
-            if (min_h_raw.len > 0 && !std.mem.eql(u8, min_h_raw, "auto")) {
+            if (min_h_raw.len > 0 && !std.mem.eql(u8, min_h_raw, "auto") && !ugHasAnchorFn(min_h_raw)) {
                 if (min_h := ugEvalCssLengthExpr(uctx, min_h_raw, cb_h, font_size, null)) {
                     if (h < min_h) h = min_h;
                 }

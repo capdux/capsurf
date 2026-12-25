@@ -470,7 +470,15 @@ fn handlePageGoto(
     let sl = state.slots.asMutSlice();
     const tab_alloc = sl[slot_idx].arena.allocator();
     if (*act := sl[slot_idx].actor) {
-        const reply = act.handleCommand(tab_alloc, PageCommand{ set_content: html_slice });
+        let html_owned = OwnedBytes.fromSlice(tab_alloc, html_slice) catch {
+            writeErrorJson(resp, "TAB_OOM", "Failed to copy HTML into tab arena");
+            return false;
+        };
+        const persistent_html = html_owned.toOwnedSlice() catch {
+            writeErrorJson(resp, "TAB_OOM", "Failed to finalize HTML buffer");
+            return false;
+        };
+        const reply = act.handleCommand(tab_alloc, PageCommand{ set_content: persistent_html });
         switch (reply) {
             .failure => {
                 writeErrorJson(resp, "PARSE_FAILED", "Failed to parse HTML content");

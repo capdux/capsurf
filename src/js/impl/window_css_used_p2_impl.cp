@@ -211,6 +211,19 @@ fn p2FmtNum6(alloc: std.mem.Allocator, val: f64): []const u8 {
     return raw;
 }
 
+fn p2FmtNumFull(alloc: std.mem.Allocator, val: f64): []const u8 {
+    if (!std.math.isFinite(val)) return "0";
+    const v = if (val == 0.0) 0.0 else val;
+    const rounded = @round(v);
+    if (@abs(v - rounded) < 1.0e-12 && @abs(rounded) < 9.0e15) {
+        const iv = @as(i64, @intFromFloat(rounded));
+        return unsafe { std.fmt.allocPrint(alloc, "{d}", .{ iv }) } catch "0";
+    }
+    const raw = unsafe { std.fmt.allocPrint(alloc, "{d}", .{ v }) } catch return "0";
+    if (std.mem.eql(u8, raw, "-0")) return "0";
+    return raw;
+}
+
 fn p2FmtInt(alloc: std.mem.Allocator, val: i64): []const u8 {
     return unsafe { std.fmt.allocPrint(alloc, "{d}", .{ val }) } catch "0";
 }
@@ -2028,7 +2041,7 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                                     if (fv < 0.0) fv = 0.0;
                                     if (fv > 1.0) fv = 1.0;
                                 }
-                                out_args.push(p2FmtNum6(p.alloc, fv)) catch {};
+                                out_args.push(p2FmtNumFull(p.alloc, fv)) catch {};
                             } else {
                                 out_args.push(c_args[idx]) catch {};
                             }

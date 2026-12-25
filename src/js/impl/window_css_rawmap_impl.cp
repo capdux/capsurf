@@ -823,20 +823,58 @@ fn rwGetAttribute(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue, a
 
 fn rwGetInlineStyleText(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
+    let raw: []const u8 = "";
     if (rwIsValidObj(el)) {
         const cascade_v = JS_GetPropertyStr(ctx, el, "_styleCascadeText");
         if (!jsIsException(cascade_v)) {
             defer JS_FreeValue(ctx, cascade_v);
             if (cascade_v.tag == JS_TAG_STRING) {
                 if (s := rwToAllocStr(ctx, alloc, cascade_v)) {
-                    if (s.len > 0) return s;
+                    if (s.len > 0) raw = s;
                 }
             }
         } else {
             rwClearEx(ctx);
         }
     }
-    return rwGetAttribute(ctx_raw, alloc, el, "style") ?? "";
+    if (raw.len == 0) {
+        raw = rwGetAttribute(ctx_raw, alloc, el, "style") ?? "";
+    }
+    if (rwIndexOf(raw, "/*") == null) return raw;
+    let out = OwnedBytes.init(alloc);
+    let in_quote: u8 = 0;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const ch = raw[i];
+        if (in_quote != 0) {
+            out.appendByte(ch) catch return raw;
+            if (ch == '\\' && i + 1 < raw.len) {
+                i += 1;
+                out.appendByte(raw[i]) catch return raw;
+            } else if (ch == in_quote) {
+                in_quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_quote = ch;
+            out.appendByte(ch) catch return raw;
+            i += 1;
+            continue;
+        }
+        if (i + 1 < raw.len && ch == '/' && raw[i + 1] == '*') {
+            if (end_idx := rwIndexOfFrom(raw, "*/", i + 2)) {
+                i = end_idx + 2;
+            } else {
+                break;
+            }
+        } else {
+            out.appendByte(ch) catch return raw;
+            i += 1;
+        }
+    }
+    return out.toOwnedSlice() catch "";
 }
 
 fn rwHasAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): bool {

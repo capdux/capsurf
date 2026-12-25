@@ -20409,27 +20409,23 @@ fn td_applyAnchorPositioning(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayou
 
         if (info.has_width_size) {
             const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.width_size.name);
-            let new_w: f32 = 0.0;
             if (target != NULL_NODE) {
                 const t_box_id = layout_tree.boxForDomNode(target);
                 if (t_box_id != NULL_BOX) {
-                    new_w = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.width_size.axis, false);
+                    layout_tree.boxes.items[@as(usize, box_id)].border_box.width = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.width_size.axis, false);
+                    modified = true;
                 }
             }
-            layout_tree.boxes.items[@as(usize, box_id)].border_box.width = new_w;
-            modified = true;
         }
         if (info.has_height_size) {
             const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.height_size.name);
-            let new_h: f32 = 0.0;
             if (target != NULL_NODE) {
                 const t_box_id = layout_tree.boxForDomNode(target);
                 if (t_box_id != NULL_BOX) {
-                    new_h = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.height_size.axis, true);
+                    layout_tree.boxes.items[@as(usize, box_id)].border_box.height = td_ap_evalAnchorSize(layout_tree.boxes.items[@as(usize, t_box_id)].border_box, info.height_size.axis, true);
+                    modified = true;
                 }
             }
-            layout_tree.boxes.items[@as(usize, box_id)].border_box.height = new_h;
-            modified = true;
         }
         if (info.has_top_anchor) {
             const target = td_ap_findTargetAnchor(doc, layout_tree, infos, tree_order, is_oof, cb_of, q_nid, info.top_anchor.name);
