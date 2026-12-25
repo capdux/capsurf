@@ -3205,3 +3205,13 @@
 ### P2750 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp` (`L16717-L16779`): remove mutual exclusion in empty `start_block`/`end_block`/`th`/`td` placeholder `<br>` fallback while keeping `P2748` `orig_sc_is_host` guard.
 - Verified zero regressions: `delete?4001-5000` `995/1,000`, `forwarddelete?4001-5000` `999/1,000`, `delete?5001-6000` `972/1,000`, `forwarddelete?5001-6000` `972/1,000`.
+
+### P2751 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Add `delBlockHasOnlyComments` and strip `nodeType == 8` comment nodes during `delMergeBlocks`, `delMergeInlineRunIntoBlock`, `delUnwrapBlockBefore`, and `delPruneEmptyBlocksUpTo`.
+  - Add trailing inline run merge (`delFindNextSiblingClimbing` + `delMergeInlineRunIntoBlock`) in `else if (jsIsObj(start_block) && !jsIsObj(end_block))` (`L16653-L16669`).
+- Verified (**+35 subtests, 0 regressions**):
+  - `editing/run/delete.html?2001-3000`: **`972 -> 977/1,000 (+5)`**
+  - `editing/run/forwarddelete.html?2001-3000`: **`966 -> 978/1,000 (+12)`**
+  - `editing/run/delete.html?5001-6000`: **`972 -> 981/1,000 (+9)`**
+  - `editing/run/forwarddelete.html?5001-6000`: **`972 -> 981/1,000 (+9)`**

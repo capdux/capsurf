@@ -15113,6 +15113,24 @@ fn delIsAncestorOrSelf(ctx: *JSContext, anc: JSValue, node: JSValue): bool {
     return false;
 }
 
+fn delBlockHasOnlyComments(ctx: *JSContext, node: JSValue): bool {
+    const cnt = delGetChildCount(ctx, node);
+    if (cnt == 0) return true;
+    let i: i32 = 0;
+    const limit: i32 = if (cnt > 256) @as(i32, 256) else cnt;
+    while (i < limit) : (i += 1) {
+        const ch = delGetChildAt(ctx, node, i);
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            return false;
+        }
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        JS_FreeValue(ctx, ch);
+        if (nt != 8) return false;
+    }
+    return cnt <= 256;
+}
+
 fn delPruneEmptyBlocksUpTo(ctx: *JSContext, start_node: JSValue, keep_node: JSValue, host: JSValue, alloc: std.mem.Allocator) {
     let cur = unsafe { JS_DupValue(ctx, start_node) };
     let guard: usize = 0;
@@ -15120,7 +15138,7 @@ fn delPruneEmptyBlocksUpTo(ctx: *JSContext, start_node: JSValue, keep_node: JSVa
         if (jsIsObj(host) && jsStrictEq(cur, host)) break;
         if (jsIsObj(keep_node) && delIsAncestorOrSelf(ctx, cur, keep_node)) break;
         if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
-        if (delGetChildCount(ctx, cur) > 0) break;
+        if (!delBlockHasOnlyComments(ctx, cur)) break;
         if (!isNodeEditable(ctx, cur)) break;
         const p = getPropCStr(ctx, cur, "parentNode");
         if (!jsIsObj(p)) {
@@ -15982,6 +16000,11 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
                 JS_FreeValue(ctx, ch);
                 break;
             }
+            if (getPropInt(ctx, ch, "nodeType", 0) == 8) {
+                delRemoveChild(ctx, src_block, ch);
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
             delAppendChild(ctx, dst_block, ch);
             JS_FreeValue(ctx, ch);
         }
@@ -16076,7 +16099,12 @@ fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst
 
     let i: usize = 0;
     while (i < to_move.items.len) : (i += 1) {
-        delAppendChild(ctx, dst_block, to_move.items[i]);
+        const ch = to_move.items[i];
+        if (getPropInt(ctx, ch, "nodeType", 0) == 8) {
+            delRemoveChild(ctx, parent_of_inline, ch);
+            continue;
+        }
+        delAppendChild(ctx, dst_block, ch);
     }
 
     if (caret_in_text) {
@@ -16112,6 +16140,11 @@ fn delUnwrapBlockBefore(ctx: *JSContext, doc: JSValue, range: JSValue, insert_pa
             if (!jsIsObj(ch)) {
                 JS_FreeValue(ctx, ch);
                 break;
+            }
+            if (getPropInt(ctx, ch, "nodeType", 0) == 8) {
+                delRemoveChild(ctx, inner_src_block, ch);
+                JS_FreeValue(ctx, ch);
+                continue;
             }
             delInsertBefore(ctx, insert_parent, ch, ref_block);
             JS_FreeValue(ctx, ch);
@@ -16618,6 +16651,22 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             }
             JS_FreeValue(ctx, lc);
         } else if (jsIsObj(start_block) && !jsIsObj(end_block)) {
+            const can_merge_inline = !delIsTableBoundaryElem(ctx, start_block, alloc) &&
+                isNodeEditable(ctx, start_block) &&
+                (!jsIsObj(host) || delIsAncestorOrSelf(ctx, host, start_block));
+            if (can_merge_inline) {
+                let up_p = jsNull();
+                const next_sib = delFindNextSiblingClimbing(ctx, start_block, host, alloc, &up_p);
+                if (jsIsObj(next_sib) &&
+                    !delIsTableBoundaryElem(ctx, next_sib, alloc) &&
+                    !delIsBrNode(ctx, next_sib, alloc) &&
+                    !(getPropInt(ctx, next_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, next_sib)) &&
+                    (!jsIsObj(host) || delIsAncestorOrSelf(ctx, host, next_sib))) {
+                    delMergeInlineRunIntoBlock(ctx, doc, range, start_block, next_sib, up_p, host, style_with_css, alloc);
+                }
+                JS_FreeValue(ctx, next_sib);
+                JS_FreeValue(ctx, up_p);
+            }
             let lc = unsafe { JS_DupValue(ctx, start_block) };
             let lguard: usize = 0;
             while (jsIsObj(lc) && lguard < 32) : (lguard += 1) {

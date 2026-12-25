@@ -1965,3 +1965,7 @@
 
 ### P2750 (2026-12-25)
 - Added non-exclusive empty `start_block`/`end_block`/`th`/`td` placeholder `<br>` fallback in `performDeleteOrForwardDelete` with zero regressions (`delete?4k 995/1,000`, `forwarddelete?4k 999/1,000`).
+
+### P2751 (2026-12-25)
+- Stripped `nodeType == 8` comment nodes on block merges and merged trailing inline runs in `start_block && !end_block`: gained **+35 subtests, 0 regressions** across `delete?{2k,5k}` and `forwarddelete?{2k,5k}`.
+- Cross-checked all 96 remaining FAILs against `_ref/moli/moli-benchmark/wpt-cross-current/`: **`moli PASS = 10 | moli FAIL = 39 | not in moli-cross = 47`**. Pivoting away from per-shard `editing` micro-patches back to `_ref/moli/` category alignment.
