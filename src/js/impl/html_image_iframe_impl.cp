@@ -5319,6 +5319,9 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        try {
             \\          var targetWin = getRealm(cb);
             \\          var msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
+            \\          if (typeof g.__capsurf_debug_iframe_log === "function") {
+            \\            try { g.__capsurf_debug_iframe_log("reportFrameErr(" + evType + "): " + msg); } catch (_dl) {}
+            \\          }
             \\          if (targetWin && typeof targetWin.dispatchEvent === "function" && typeof ErrorEvent === "function") {
             \\            var errEvt = new ErrorEvent("error", {
             \\              message: msg,
@@ -5460,7 +5463,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (typeof prop === "string" && (prop === "0" || /^[1-9]\d*$/.test(prop))) {
             \\        var idx = parseInt(prop, 10);
             \\        if (idx >= 0 && idx < 4294967295) {
-            \\          var d = target.document;
+            \\          var d = Reflect.get(target, "document", contentWindow);
             \\          if (d && d.documentElement && typeof d.querySelectorAll === "function") {
             \\            var nl = d.querySelectorAll("iframe, frame");
             \\            if (nl && idx < nl.length) {

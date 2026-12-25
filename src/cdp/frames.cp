@@ -354,7 +354,10 @@ pub fn frameOriginOf(frame: *const FrameState): FrameOrigin {
         localhost: is_lh,
         site: serialized,
     };
-    const site_dupe = site_owned.toOwnedSlice() catch serialized;
+    let site_dupe: []const u8 = serialized;
+    if (duped := site_owned.toOwnedSlice() catch null) {
+        site_dupe = duped;
+    }
 
     return FrameOrigin{
         serialized: serialized,

@@ -123,7 +123,7 @@ fn axNormalizeWhitespace(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
         }
     }
     if (out.items.len > 0 && out.items[out.items.len - 1] == ' ') {
-        * = out.pop();
+        out.truncate(out.len - 1);
     }
     return out.toOwnedSlice();
 }
@@ -1962,7 +1962,7 @@ pub struct SemanticTree {
 
         // Trim trailing whitespace/newlines
         while (out.items.len > 0 && axIsAsciiSpace(out.items[out.items.len - 1])) {
-            * = out.pop();
+            out.truncate(out.len - 1);
         }
         return out.toOwnedSlice();
     }

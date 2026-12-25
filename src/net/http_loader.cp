@@ -28,7 +28,7 @@ import {
     socketReadAll
 } from "../cdp/server.cp";
 
-fn hl_dupe(allocator: std.mem.Allocator, s: []const u8): ([]u8)! {
+fn hl_dupe(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
     let ob = OwnedBytes.fromSlice(allocator, s)?;
     defer ob.deinit();
     return ob.toOwnedSlice()?;
@@ -1206,7 +1206,10 @@ pub struct HttpLoader {
                 if (no_redirect) {
                     let raw_hdr_buf: [2048]u8 = undefined;
                     const raw_hdrs = std.fmt.bufPrint(&raw_hdr_buf, "Location: {s}\r\n", .{next_slice}) catch "Location: /\r\n";
-                    const dup_hdrs = hl_dupe(session.allocator, raw_hdrs) catch raw_hdrs;
+                    let dup_hdrs: []const u8 = raw_hdrs;
+                    if (duped := hl_dupe(session.allocator, raw_hdrs) catch null) {
+                        dup_hdrs = duped;
+                    }
                     return HttpLoaderResult{
                         status_code: 302,
                         status_text: "Found",
@@ -1229,8 +1232,14 @@ pub struct HttpLoader {
                     next_post_data = "";
                 }
                 const method_changed_to_get = !std.ascii.eqlIgnoreCase(cur_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                const hop_url = hl_dupe(session.allocator, url) catch url;
-                const hop_method = hl_dupe(session.allocator, cur_method) catch cur_method;
+                let hop_url: []const u8 = url;
+                if (duped_hu := hl_dupe(session.allocator, url) catch null) {
+                    hop_url = duped_hu;
+                }
+                let hop_method: []const u8 = cur_method;
+                if (duped_hm := hl_dupe(session.allocator, cur_method) catch null) {
+                    hop_method = duped_hm;
+                }
                 const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, inherited_headers, if (redirect_depth == 0) session.extra_headers else "");
                 const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, inherited_intercepted_headers);
                 let res = HttpLoader.fetchDocumentFullWithHeadersEx(session, next_url, next_method, next_post_data, out_buf, redirect_depth + 1, url, next_strip, next_ref, effective_type, next_headers, inherited_intercepted_headers)?;
@@ -1397,8 +1406,14 @@ pub struct HttpLoader {
                                         next_post_data = "";
                                     }
                                     const method_changed_to_get = !std.ascii.eqlIgnoreCase(fetch_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                                    const hop_url = hl_dupe(session.allocator, url) catch url;
-                                    const hop_method = hl_dupe(session.allocator, fetch_method) catch fetch_method;
+                                    let hop_url: []const u8 = url;
+                                    if (duped_hu := hl_dupe(session.allocator, url) catch null) {
+                                        hop_url = duped_hu;
+                                    }
+                                    let hop_method: []const u8 = fetch_method;
+                                    if (duped_hm := hl_dupe(session.allocator, fetch_method) catch null) {
+                                        hop_method = duped_hm;
+                                    }
                                     const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, fetch_headers, if (redirect_depth == 0) session.extra_headers else "");
                                     const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, has_intercepted_headers);
                                     * = parked.reset();
@@ -1811,8 +1826,14 @@ pub struct HttpLoader {
                         next_post_data = "";
                     }
                     const method_changed_to_get = !std.ascii.eqlIgnoreCase(fetch_method, "GET") && std.ascii.eqlIgnoreCase(next_method, "GET");
-                    const hop_url = hl_dupe(session.allocator, url) catch url;
-                    const hop_method = hl_dupe(session.allocator, fetch_method) catch fetch_method;
+                    let hop_url: []const u8 = url;
+                    if (duped_hu := hl_dupe(session.allocator, url) catch null) {
+                        hop_url = duped_hu;
+                    }
+                    let hop_method: []const u8 = fetch_method;
+                    if (duped_hm := hl_dupe(session.allocator, fetch_method) catch null) {
+                        hop_method = duped_hm;
+                    }
                     const merged_headers = HttpLoader.mergeRedirectExtraHeaders(session.allocator, fetch_headers, if (redirect_depth == 0) session.extra_headers else "");
                     const next_headers = HttpLoader.filterRedirectHeadersWithAuth(session.allocator, merged_headers, method_changed_to_get, cross_origin, has_intercepted_headers);
                     emitRedirectLiveHook(session, url, status, status_text_val, duped_headers, resp_content_type, next_url, next_method, next_headers, effective_type);

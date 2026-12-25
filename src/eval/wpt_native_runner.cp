@@ -6337,7 +6337,7 @@ fn wptRenderHtmlToRgbaDepth(
     if (is_print && print_page_h > 1.0 && node_count > 0) {
         wptApplyPrintTableFragmentation(allocator, &doc, styles[0..node_count], &layout, rects[0..node_count], css_buf.items, out_rgba, vw_u32, vh_u32, print_page_h);
     }
-    if (wpt_root.len > 0 && depth < 4 && node_count > 0) {
+    if (depth < 4 && node_count > 0) {
         wptCompositeOfflineIframes(allocator, wpt_root, rel_path, &doc, styles[0..node_count], rects[0..node_count], out_rgba, vw_u32, vh_u32, depth);
     }
     return out_rgba;
@@ -6387,6 +6387,75 @@ fn wptStripAnyWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
     return rest[slash_i..];
 }
 
+fn wptHexNibble(c: u8): u8? {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return null;
+}
+
+fn wptDecodeDataHtmlAlloc(allocator: std.mem.Allocator, data_url: []const u8): ([]u8)? {
+    if (!std.ascii.startsWithIgnoreCase(data_url, "data:")) return null;
+    const comma_pos = std.mem.indexOfScalar(u8, data_url, ',') ?? return null;
+    if (comma_pos < 5) return null;
+    const header = std.mem.trim(u8, data_url[5..comma_pos], " \t\r\n");
+    const semi_pos = std.mem.indexOfScalar(u8, header, ';') ?? header.len;
+    const mime = std.mem.trim(u8, header[0..semi_pos], " \t\r\n");
+    if (!std.ascii.eqlIgnoreCase(mime, "text/html") && !std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml")) {
+        return null;
+    }
+    let is_base64 = false;
+    if (semi_pos < header.len) {
+        let rest = header[semi_pos + 1 ..];
+        while (rest.len > 0) {
+            const next_semi = std.mem.indexOfScalar(u8, rest, ';') ?? rest.len;
+            const param = std.mem.trim(u8, rest[0..next_semi], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(param, "base64")) {
+                is_base64 = true;
+                break;
+            }
+            if (next_semi >= rest.len) break;
+            rest = rest[next_semi + 1 ..];
+        }
+    }
+    const payload = data_url[comma_pos + 1 ..];
+    if (is_base64) {
+        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(payload) catch return null;
+        let out = unsafe { allocator.alloc(u8, dec_len) } catch return null;
+        * = std.base64.standard.Decoder.decode(out, payload) catch {
+            unsafe { allocator.free(out); }
+            return null;
+        };
+        return out;
+    }
+    let buf = OwnedBytes.init(allocator);
+    let i: usize = 0;
+    while (i < payload.len) {
+        if (payload[i] == '%' && i + 2 < payload.len) {
+            if (h1 := wptHexNibble(payload[i + 1])) {
+                if (h2 := wptHexNibble(payload[i + 2])) {
+                    buf.appendByte((h1 << 4) | h2) catch {
+                        buf.deinit();
+                        return null;
+                    };
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        buf.appendByte(payload[i]) catch {
+            buf.deinit();
+            return null;
+        };
+        i += 1;
+    }
+    const owned = buf.toOwnedSlice() catch {
+        buf.deinit();
+        return null;
+    };
+    return owned;
+}
+
 fn wptCompositeOfflineIframes(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -6410,7 +6479,9 @@ fn wptCompositeOfflineIframes(
         const src_trimmed = std.mem.trim(u8, src_raw, " \t\r\n");
         if (src_trimmed.len == 0) continue;
         if (std.ascii.eqlIgnoreCase(src_trimmed, "about:blank")) continue;
-        if (std.mem.startsWith(u8, src_trimmed, "data:") || std.mem.startsWith(u8, src_trimmed, "javascript:") || src_trimmed[0] == '#') continue;
+        if (std.mem.startsWith(u8, src_trimmed, "javascript:") || src_trimmed[0] == '#') continue;
+        const is_data_url = std.ascii.startsWithIgnoreCase(src_trimmed, "data:");
+        if (!is_data_url && wpt_root.len == 0) continue;
 
         const r = rects[nid];
         const bl = if (st.border_left_style == 0) @as(f32, 0.0) else st.border_left_width;
@@ -6430,32 +6501,43 @@ fn wptCompositeOfflineIframes(
         if (dst_x0_i >= @as(i32, @intCast(vw_u32)) || dst_y0_i >= @as(i32, @intCast(vh_u32))) continue;
         if (dst_x0_i + @as(i32, @intCast(child_w)) <= 0 || dst_y0_i + @as(i32, @intCast(child_h)) <= 0) continue;
 
-        const path_part = wptStripAnyWptOriginPrefix(src_trimmed) ?? continue;
-        const child_rel = wptResolveRelPath(allocator, rel_path, path_part) catch continue;
-        defer unsafe { allocator.free(child_rel); }
-        if (child_rel.len == 0 || wptEndsWithIgnoreCase(child_rel, ".py")) continue;
-        const is_pdf = wptEndsWithIgnoreCase(child_rel, ".pdf");
-        const is_sandboxed = doc.getAttribute(@as(NodeId, @intCast(nid)), "sandbox") != null;
+        let child_rel_buf: []u8 = [];
+        let owns_child_rel = false;
+        defer if (owns_child_rel) unsafe { allocator.free(child_rel_buf); }
+        let child_rel: []const u8 = "";
         let child_html_raw: []u8 = [];
         let owns_child_html_raw = false;
         defer if (owns_child_html_raw) unsafe { allocator.free(child_html_raw); }
         let child_sub_opt: ([]u8)? = null;
         defer if (cs := child_sub_opt) unsafe { allocator.free(cs); }
         let child_html: []const u8 = "";
-        if (is_pdf) {
-            if (is_sandboxed) {
-                continue;
-            }
-            child_html = "<!doctype html><html><head></head><body style=\"margin:0;background:#525659;\"><embed type=\"application/pdf\" style=\"width:100%;height:100%;display:block;\"></embed></body></html>";
-        } else {
-            const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
-            defer unsafe { allocator.free(full_path); }
-            child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
+        if (is_data_url) {
+            child_html_raw = wptDecodeDataHtmlAlloc(allocator, src_trimmed) ?? continue;
             owns_child_html_raw = true;
-            child_sub_opt = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
             child_html = child_html_raw;
-            if (cs := child_sub_opt) {
-                child_html = cs;
+        } else {
+            const path_part = wptStripAnyWptOriginPrefix(src_trimmed) ?? continue;
+            child_rel_buf = wptResolveRelPath(allocator, rel_path, path_part) catch continue;
+            owns_child_rel = true;
+            child_rel = child_rel_buf;
+            if (child_rel.len == 0 || wptEndsWithIgnoreCase(child_rel, ".py")) continue;
+            const is_pdf = wptEndsWithIgnoreCase(child_rel, ".pdf");
+            const is_sandboxed = doc.getAttribute(@as(NodeId, @intCast(nid)), "sandbox") != null;
+            if (is_pdf) {
+                if (is_sandboxed) {
+                    continue;
+                }
+                child_html = "<!doctype html><html><head></head><body style=\"margin:0;background:#525659;\"><embed type=\"application/pdf\" style=\"width:100%;height:100%;display:block;\"></embed></body></html>";
+            } else {
+                const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
+                defer unsafe { allocator.free(full_path); }
+                child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
+                owns_child_html_raw = true;
+                child_sub_opt = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
+                child_html = child_html_raw;
+                if (cs := child_sub_opt) {
+                    child_html = cs;
+                }
             }
         }
 

@@ -4404,21 +4404,58 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     const dt = wkfGetStrProp(ctx, global, "__capsurf_dispatchTrustedEvent");
     const tw_de = wkfGetStrProp(ctx, target_win, "dispatchEvent");
     const tw_om = if (is_error) wkfGetStrProp(ctx, target_win, "onmessageerror") else wkfGetStrProp(ctx, target_win, "onmessage");
+    const dbg_pm = std.c.getenv("WPT_DEBUG_IFRAME") != null;
+    if (dbg_pm) {
+        std.debug.print("[postMessage:deliver] type='{s}' has_dt={} has_de={} has_om={}\n", .{ evt_type, JS_IsFunction(ctx, dt), JS_IsFunction(ctx, tw_de), JS_IsFunction(ctx, tw_om) });
+    }
     if (JS_IsFunction(ctx, dt) && JS_IsFunction(ctx, tw_de)) {
         let args: [2]JSValue = [target_win, evt];
         const r = unsafe { JS_Call(ctx, dt, global, 2, &args) };
-        if (jsIsException(r)) wkfClearExc(ctx);
-        else JS_FreeValue(ctx, r);
+        if (jsIsException(r)) {
+            if (dbg_pm) {
+                const exc = JS_GetException(ctx);
+                const es = wkfToSlice(ctx, alloc, exc);
+                std.debug.print("[postMessage:deliver] dt exc: {s}\n", .{es});
+                wkfFreeSlice(alloc, es);
+                JS_FreeValue(ctx, exc);
+            } else {
+                wkfClearExc(ctx);
+            }
+        } else {
+            JS_FreeValue(ctx, r);
+        }
     } else if (JS_IsFunction(ctx, tw_de)) {
         let args: [1]JSValue = [evt];
         const r = unsafe { JS_Call(ctx, tw_de, target_win, 1, &args) };
-        if (jsIsException(r)) wkfClearExc(ctx);
-        else JS_FreeValue(ctx, r);
+        if (jsIsException(r)) {
+            if (dbg_pm) {
+                const exc = JS_GetException(ctx);
+                const es = wkfToSlice(ctx, alloc, exc);
+                std.debug.print("[postMessage:deliver] tw_de exc: {s}\n", .{es});
+                wkfFreeSlice(alloc, es);
+                JS_FreeValue(ctx, exc);
+            } else {
+                wkfClearExc(ctx);
+            }
+        } else {
+            JS_FreeValue(ctx, r);
+        }
     } else if (JS_IsFunction(ctx, tw_om)) {
         let args: [1]JSValue = [evt];
         const r = unsafe { JS_Call(ctx, tw_om, target_win, 1, &args) };
-        if (jsIsException(r)) wkfClearExc(ctx);
-        else JS_FreeValue(ctx, r);
+        if (jsIsException(r)) {
+            if (dbg_pm) {
+                const exc = JS_GetException(ctx);
+                const es = wkfToSlice(ctx, alloc, exc);
+                std.debug.print("[postMessage:deliver] tw_om exc: {s}\n", .{es});
+                wkfFreeSlice(alloc, es);
+                JS_FreeValue(ctx, exc);
+            } else {
+                wkfClearExc(ctx);
+            }
+        } else {
+            JS_FreeValue(ctx, r);
+        }
     }
     JS_FreeValue(ctx, dt);
     JS_FreeValue(ctx, tw_de);

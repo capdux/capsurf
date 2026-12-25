@@ -1579,10 +1579,13 @@ pub struct TreeBuilder {
                 }
             },
             .Eof => {
-                // Do not synthesize a phantom <body> at EOF when the document has
-                // no body tag or body content (e.g. head-only script documents that
-                // replace documentElement before a body would exist).
-                return NextTokenizerState.Data;
+                // In quirks mode without a body tag/content, skip synthesizing a
+                // phantom <body> at EOF so head-only scripts that replace
+                // documentElement before a body would exist do not inherit body
+                // styles (quirks/tables-inherit-color-from-body-quirk-{006,007}).
+                if (_.doc.in_quirks_mode) {
+                    return NextTokenizerState.Data;
+                }
             },
             * => {},
         }

@@ -2080,3 +2080,10 @@
 ### P2773 — `break-inside-avoid-min-block-size-2.html` PASS + CapFlow Multi-Tab Daemon
 - Removing the early skip for `avoid_inside` blocks taller than `col_block` at column top aligned `break-inside-avoid-min-block-size-2.html` straight to `0 px` (`249ms`), pushing `PASS = 11,638 / 11,801 (98.62%), FAIL = 74`.
 - Landed Safe CP `--strict-raii` multi-tab daemon (`src/actor/daemon.cp`) for `capflow_agy` (`task-capflow-20261226-capsurf-multitab-ipc`).
+
+### P2774 — 3 More FAILs Closed (`74 -> 71`), CapFlow Daemon Benchmarked, `GEMINI.md` Consolidated
+- `shadow-dom/shadow-style-invalidation-vw-units.html` failed solely because `wptCompositeOfflineIframes` skipped all `data:` URL iframes; adding `wptDecodeDataHtmlAlloc` cleared `/shadow-dom/` to `100.00%`.
+- `EventListener-incumbent-global-1.sub.html` uncovered two real spec bugs via `WPT_DEBUG_IFRAME` logging: `target.document` bypassing the `contentWindow` Proxy (`Illegal invocation`) and `TreeBuilder.processAfterHead` skipping `<body>` synthesis in standards mode (`cannot read property 'addEventListener' of null`).
+- `cp_agy` resolved `task-capsurf-20261226-taffy-row-subgrid-standalone-cols` in ~2 minutes, instantly flipping `auto-track-sizing-001.html` (`70,133 -> 0 px`).
+- Fixed 6 pre-existing errors blocking `cap build -s`, produced `26 MB` stripped ReleaseSmall `capsurf_daemon` (`-lqjs -liwasm`), measured `54.8 MB` idle / `56.1 MB` at 8 tabs (`~16 KB/tab` marginal), and resolved `task-capflow-20261226-capsurf-multitab-ipc`.
+- Consolidated `GEMINI.md` (843 lines / 143.5 KB -> 173 lines / 16.9 KB) to eliminate system-prompt truncation and save tokens on every turn.

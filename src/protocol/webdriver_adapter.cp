@@ -151,7 +151,7 @@ fn wdDecodeDataHtml(allocator: std.mem.Allocator, url: []const u8): (([]u8)?)! {
         out.appendByte(raw[i])?;
         i += 1;
     }
-    const owned = out.toOwnedSlice();
+    const owned = out.toOwnedSlice() catch return null;
     return owned;
 }
 

@@ -2272,7 +2272,7 @@ pub struct AccessibilityHandler {
                         if (*td_init := td_opt) {
                             // Temporary iframe Document heap-allocated to avoid stack overflow
                             if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
-                                td_alloc.* = td_init.*;
+                                td_alloc.* = td_init;
                                 full_tmp_doc_ptr = td_alloc;
                                 td_alloc.parseHtml(fhtml) catch {};
                                 builder.* = AXTree{};
@@ -2421,7 +2421,7 @@ pub struct AccessibilityHandler {
                                 if (*td_init := td_opt) {
                                     // Temporary partial-tree Document heap-allocated to avoid stack overflow
                                     if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
-                                        td_alloc.* = td_init.*;
+                                        td_alloc.* = td_init;
                                         tmp_doc_ptr = td_alloc;
                                         const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
                                         if (want_nid != NULL_NODE) {
@@ -2481,7 +2481,7 @@ pub struct AccessibilityHandler {
                                 if (*td_init := td_opt) {
                                     // Temporary partial-tree Document heap-allocated to avoid stack overflow
                                     if (td_alloc := unsafe { std.heap.c_allocator.create(Document) } catch null) {
-                                        td_alloc.* = td_init.*;
+                                        td_alloc.* = td_init;
                                         tmp_doc_ptr = td_alloc;
                                         const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
                                         if (want_nid != NULL_NODE) {

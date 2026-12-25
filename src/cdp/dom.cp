@@ -1094,7 +1094,11 @@ pub struct DomHandler {
                 defer session.ctx.freeValue(sr_val);
                 const sr_slice = session.ctx.toCString(sr_val);
                 if (sr_slice.len > 0) {
-                    if (sr_raw_owned.appendSlice(sr_slice) catch null != null) {
+                    let sr_appended = true;
+                    sr_raw_owned.appendSlice(sr_slice) catch {
+                        sr_appended = false;
+                    };
+                    if (sr_appended) {
                         let rec_it = std.mem.splitScalar(u8, sr_raw_owned.asSlice(), 0x1f);
                         while (rec := rec_it.next()) {
                             if (rec.len == 0 || sr_count >= sr_entries.len) continue;
