@@ -3454,6 +3454,132 @@ fn wcrStripCssComments(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
     return out.toOwnedSlice() catch "";
 }
 
+fn wcrMatchKeyframesAt(txt: []const u8, i: usize): usize {
+    const rest = txt[i..];
+    if (wcrStartsWithIgnoreCase(rest, "@keyframes")) {
+        const after = i + 10;
+        if (after >= txt.len || !wcrIsIdentChar(txt[after])) return 10;
+    } else if (wcrStartsWithIgnoreCase(rest, "@-webkit-keyframes")) {
+        const after = i + 18;
+        if (after >= txt.len || !wcrIsIdentChar(txt[after])) return 18;
+    }
+    return 0;
+}
+
+fn wcrSkipCssBlockBody(txt: []const u8, start: usize): usize {
+    let j: usize = start;
+    let in_quote: u8 = 0;
+    while (j < txt.len) : (j += 1) {
+        const c = txt[j];
+        if (in_quote != 0) {
+            if (c == '\\' && j + 1 < txt.len) {
+                j += 1;
+            } else if (c == in_quote) {
+                in_quote = 0;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+            continue;
+        }
+        if (c == '/' && j + 1 < txt.len && txt[j + 1] == '*') {
+            j += 2;
+            while (j + 1 < txt.len && !(txt[j] == '*' && txt[j + 1] == '/')) : (j += 1) {}
+            if (j + 1 < txt.len) j += 1 else return txt.len;
+            continue;
+        }
+        if (c == ';') return j + 1;
+        if (c == '{') {
+            j += 1;
+            break;
+        }
+    }
+    if (j >= txt.len) return txt.len;
+    let depth: i32 = 1;
+    while (j < txt.len && depth > 0) : (j += 1) {
+        const c = txt[j];
+        if (in_quote != 0) {
+            if (c == '\\' && j + 1 < txt.len) {
+                j += 1;
+            } else if (c == in_quote) {
+                in_quote = 0;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+            continue;
+        }
+        if (c == '/' && j + 1 < txt.len && txt[j + 1] == '*') {
+            j += 2;
+            while (j + 1 < txt.len && !(txt[j] == '*' && txt[j + 1] == '/')) : (j += 1) {}
+            if (j + 1 < txt.len) j += 1 else return txt.len;
+            continue;
+        }
+        if (c == '{') {
+            depth += 1;
+        } else if (c == '}') {
+            depth -= 1;
+        }
+    }
+    return j;
+}
+
+fn wcrStripKeyframesBlocks(alloc: std.mem.Allocator, txt: []const u8): []const u8 {
+    if (wcrIndexOfIgnoreCase(txt, "@keyframes") == null && wcrIndexOfIgnoreCase(txt, "@-webkit-keyframes") == null) {
+        return txt;
+    }
+    let out = OwnedBytes.init(alloc);
+    let stripped = false;
+    let i: usize = 0;
+    let in_quote: u8 = 0;
+    while (i < txt.len) {
+        const ch = txt[i];
+        if (in_quote != 0) {
+            out.appendByte(ch) catch {};
+            if (ch == '\\' && i + 1 < txt.len) {
+                i += 1;
+                out.appendByte(txt[i]) catch {};
+            } else if (ch == in_quote) {
+                in_quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_quote = ch;
+            out.appendByte(ch) catch {};
+            i += 1;
+            continue;
+        }
+        if (i + 1 < txt.len && ch == '/' && txt[i + 1] == '*') {
+            const c_start = i;
+            i += 2;
+            while (i + 1 < txt.len && !(txt[i] == '*' && txt[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < txt.len) i += 2 else i = txt.len;
+            out.appendSlice(txt[c_start..i]) catch {};
+            continue;
+        }
+        if (ch == '@') {
+            const kw_len = wcrMatchKeyframesAt(txt, i);
+            if (kw_len > 0) {
+                stripped = true;
+                let j = wcrSkipCssBlockBody(txt, i + kw_len);
+                if (out.items.len == 0 || wcrIsWs(out.items[out.items.len - 1])) {
+                    while (j < txt.len && wcrIsWs(txt[j])) : (j += 1) {}
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.appendByte(ch) catch {};
+        i += 1;
+    }
+    if (!stripped) return txt;
+    return out.toOwnedSlice() catch "";
+}
+
 fn wcrResolveVpUnitPx(num: f64, unit_raw: []const u8, vw: f64, vh: f64): f64? {
     let u = unit_raw;
     if (u.len >= 3 && (u[0] == 's' || u[0] == 'S' || u[0] == 'l' || u[0] == 'L' || u[0] == 'd' || u[0] == 'D')) {
@@ -5035,8 +5161,9 @@ fn wcrCollectFromText(
     ns_map: JSValue,
 ) {
     if (depth >= 32) return;
+    const rules_text = wcrTrim(wcrStripKeyframesBlocks(wctx.alloc, text));
     if (JS_IsFunction(wctx.ctx, parse_fn)) {
-        const rules = wcrGetParsedRulesJs(wctx, parse_fn, text);
+        const rules = wcrGetParsedRulesJs(wctx, parse_fn, rules_text);
         defer JS_FreeValue(wctx.ctx, rules);
         const rlen = wcrGetArrayLen(wctx.ctx, rules);
         let i: u32 = 0;

@@ -2838,6 +2838,14 @@ fn wtgPopupDispatchSimpleEvent(ctx: *JSContext, global: JSValue, popup_win: JSVa
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "pagehide");
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "unload");
+    const cmp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_close_message_ports_for_window") };
+    if (JS_IsFunction(ctx, cmp_fn)) {
+        const cmp_args: [1]JSValue = [ popup_win ];
+        const cmp_r = unsafe { JS_Call(ctx, cmp_fn, global, 1, @ptrCast(&cmp_args[0])) };
+        if (jsIsException(cmp_r)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, cmp_r);
+    }
+    JS_FreeValue(ctx, cmp_fn);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "closed", jsBool(true)); }
     return jsUndefined();
 }
@@ -3630,6 +3638,14 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     defer JS_FreeValue(ctx, resolved);
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "beforeunload");
+    const cmp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_close_message_ports_for_window") };
+    if (JS_IsFunction(ctx, cmp_fn)) {
+        const cmp_args: [1]JSValue = [ popup_win ];
+        const cmp_r = unsafe { JS_Call(ctx, cmp_fn, global, 1, @ptrCast(&cmp_args[0])) };
+        if (jsIsException(cmp_r)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, cmp_r);
+    }
+    JS_FreeValue(ctx, cmp_fn);
     wtgUpdatePopupLoc(ctx, global, popup_loc, resolved);
 
     const osb_v = unsafe { JS_GetPropertyStr(ctx, popup_win, "_opaqueSandbox") };
@@ -14458,9 +14474,103 @@ fn wtgTdResolveImageMapArea(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
     return jsNull();
 }
 
+fn wtgTdElDepth(ctx: *JSContext, el: JSValue): u32 {
+    let d: u32 = 0;
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+    while (wtgIsObj(cur) && d < 64) : (d += 1) {
+        const p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return d;
+}
+
+fn wtgTdSubdocHitTest(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSValue {
+    if (!wtgIsObj(doc)) return jsNull();
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return jsNull();
+    const sel = jsNewString(ctx, "*");
+    defer JS_FreeValue(ctx, sel);
+    const args: [1]JSValue = [sel];
+    const list = unsafe { JS_Call(ctx, qsa, doc, 1, @ptrCast(&args[0])) };
+    if (jsIsException(list)) {
+        wtgClearExc(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, list);
+    const len = wtgTdArrLen(ctx, list);
+    let best = jsNull();
+    let best_depth: u32 = 0;
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const el = JS_GetPropertyUint32(ctx, list, i);
+        if (!wtgIsObj(el)) {
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+        const gbcr = unsafe { JS_GetPropertyStr(ctx, el, "getBoundingClientRect") };
+        let inside = false;
+        if (JS_IsFunction(ctx, gbcr)) {
+            let no_args: [1]JSValue = [jsUndefined()];
+            const rect = unsafe { JS_Call(ctx, gbcr, el, 0, @ptrCast(&no_args[0])) };
+            if (!jsIsException(rect) && wtgIsObj(rect)) {
+                const l = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+                const t = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+                const r = wtgTdGetNumProp(ctx, rect, "right", 0.0);
+                const b = wtgTdGetNumProp(ctx, rect, "bottom", 0.0);
+                const w = wtgTdGetNumProp(ctx, rect, "width", r - l);
+                const h = wtgTdGetNumProp(ctx, rect, "height", b - t);
+                if (w > 0.0 && h > 0.0 && x >= l && x < r && y >= t && y < b) {
+                    inside = true;
+                }
+            } else {
+                wtgClearExc(ctx);
+            }
+            JS_FreeValue(ctx, rect);
+        }
+        JS_FreeValue(ctx, gbcr);
+        if (inside) {
+            const d = wtgTdElDepth(ctx, el);
+            if (!wtgIsObj(best) || d >= best_depth) {
+                JS_FreeValue(ctx, best);
+                best = el;
+                best_depth = d;
+                continue;
+            }
+        }
+        JS_FreeValue(ctx, el);
+    }
+    return best;
+}
+
 fn wtgTdHitTestDeep(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, x: f64, y: f64): JSValue {
     let hit = wtgTdHitTest(ctx, doc, x, y);
     if (!wtgIsObj(hit)) return hit;
+
+    // Guard against iframe elementFromPoint leaking hits from the parent document
+    if (wtgIsObj(doc)) {
+        const h_od = unsafe { JS_GetPropertyStr(ctx, hit, "ownerDocument") };
+        const wrong_doc = wtgIsObj(h_od) && !wtgSameObj(h_od, doc);
+        JS_FreeValue(ctx, h_od);
+        if (wrong_doc) {
+            const sub_hit = wtgTdSubdocHitTest(ctx, doc, x, y);
+            JS_FreeValue(ctx, hit);
+            if (wtgIsObj(sub_hit)) {
+                hit = sub_hit;
+            } else {
+                JS_FreeValue(ctx, sub_hit);
+                let fb = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
+                if (!wtgIsObj(fb)) {
+                    JS_FreeValue(ctx, fb);
+                    fb = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+                }
+                hit = fb;
+            }
+            if (!wtgIsObj(hit)) return hit;
+        }
+    }
 
     // Pierce open and closed shadow roots (events retarget at shadow boundaries during dispatch)
     let depth: usize = 0;
@@ -15545,13 +15655,13 @@ fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSVa
     let cy = y;
     let hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
     let depth: u32 = 0;
-    while (wtgIsObj(hit) && depth < 8) : (depth += 1) {
+    while (wtgIsObj(hit) && depth < 8) {
         let cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
         if (!wtgIsObj(cdoc)) {
             JS_FreeValue(ctx, cdoc);
             cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "_contentDocument") };
         }
-        if (!wtgIsObj(cdoc)) {
+        if (!wtgIsObj(cdoc) || wtgSameObj(cdoc, cur_doc)) {
             JS_FreeValue(ctx, cdoc);
             break;
         }
@@ -15574,6 +15684,7 @@ fn wtgTdFindScrollbarTarget(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSVa
         cy -= ft;
         JS_FreeValue(ctx, cur_doc);
         cur_doc = cdoc;
+        depth += 1;
         JS_FreeValue(ctx, hit);
         hit = wtgTdHitTest(ctx, cur_doc, cx, cy);
         // Guard against iframe elementFromPoint leaking hits from the parent document
@@ -15856,7 +15967,28 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 }
             }
             if (has_scroll_key) {
-                const ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+                let ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+                let fdepth: u32 = 0;
+                while (wtgIsObj(ae) && fdepth < 8) : (fdepth += 1) {
+                    if (!wtgTdTagIs(ctx, ae, "IFRAME")) break;
+                    let cdoc = unsafe { JS_GetPropertyStr(ctx, ae, "_contentDocument") };
+                    if (!wtgIsObj(cdoc)) {
+                        JS_FreeValue(ctx, cdoc);
+                        cdoc = unsafe { JS_GetPropertyStr(ctx, ae, "contentDocument") };
+                    }
+                    if (!wtgIsObj(cdoc) || wtgSameObj(cdoc, doc)) {
+                        JS_FreeValue(ctx, cdoc);
+                        break;
+                    }
+                    const inner_ae = unsafe { JS_GetPropertyStr(ctx, cdoc, "activeElement") };
+                    JS_FreeValue(ctx, cdoc);
+                    if (!wtgIsObj(inner_ae)) {
+                        JS_FreeValue(ctx, inner_ae);
+                        break;
+                    }
+                    JS_FreeValue(ctx, ae);
+                    ae = inner_ae;
+                }
                 defer JS_FreeValue(ctx, ae);
                 if (wtgIsObj(ae) && !wtgTdIsTextEditable(ctx, alloc, ae) && wtgTdIsScrollableEl(ctx, ae)) {
                     return true;
@@ -18012,14 +18144,59 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x97")) {
                     key_name = "Delete";
                 }
-                let ktarget = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
-                if (!wtgIsObj(ktarget)) {
+                let k_win = JS_DupValue(ctx, win);
+                let k_doc = JS_DupValue(ctx, doc);
+                defer JS_FreeValue(ctx, k_win);
+                defer JS_FreeValue(ctx, k_doc);
+                let ktarget = unsafe { JS_GetPropertyStr(ctx, k_doc, "activeElement") };
+                let kf_depth: u32 = 0;
+                while (wtgIsObj(ktarget) && kf_depth < 8) : (kf_depth += 1) {
+                    if (!wtgTdTagIs(ctx, ktarget, "IFRAME")) break;
+                    let cdoc = unsafe { JS_GetPropertyStr(ctx, ktarget, "_contentDocument") };
+                    if (!wtgIsObj(cdoc)) {
+                        JS_FreeValue(ctx, cdoc);
+                        cdoc = unsafe { JS_GetPropertyStr(ctx, ktarget, "contentDocument") };
+                    }
+                    if (!wtgIsObj(cdoc) || wtgSameObj(cdoc, k_doc)) {
+                        JS_FreeValue(ctx, cdoc);
+                        break;
+                    }
+                    let cwin = unsafe { JS_GetPropertyStr(ctx, ktarget, "_contentWindow") };
+                    if (!wtgIsObj(cwin)) {
+                        JS_FreeValue(ctx, cwin);
+                        cwin = unsafe { JS_GetPropertyStr(ctx, ktarget, "contentWindow") };
+                    }
+                    if (!wtgIsObj(cwin)) {
+                        JS_FreeValue(ctx, cwin);
+                        cwin = unsafe { JS_GetPropertyStr(ctx, cdoc, "defaultView") };
+                    }
+                    if (!wtgIsObj(cwin)) {
+                        JS_FreeValue(ctx, cwin);
+                        cwin = JS_DupValue(ctx, k_win);
+                    }
+                    let inner_ae = unsafe { JS_GetPropertyStr(ctx, cdoc, "activeElement") };
+                    if (!wtgIsObj(inner_ae)) {
+                        JS_FreeValue(ctx, inner_ae);
+                        inner_ae = unsafe { JS_GetPropertyStr(ctx, cdoc, "body") };
+                    }
+                    if (!wtgIsObj(inner_ae)) {
+                        JS_FreeValue(ctx, inner_ae);
+                        inner_ae = JS_DupValue(ctx, cwin);
+                    }
+                    JS_FreeValue(ctx, k_doc);
+                    k_doc = cdoc;
+                    JS_FreeValue(ctx, k_win);
+                    k_win = cwin;
                     JS_FreeValue(ctx, ktarget);
-                    ktarget = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
+                    ktarget = inner_ae;
                 }
                 if (!wtgIsObj(ktarget)) {
                     JS_FreeValue(ctx, ktarget);
-                    ktarget = JS_DupValue(ctx, win);
+                    ktarget = unsafe { JS_GetPropertyStr(ctx, k_doc, "body") };
+                }
+                if (!wtgIsObj(ktarget)) {
+                    JS_FreeValue(ctx, ktarget);
+                    ktarget = JS_DupValue(ctx, k_win);
                 }
                 defer JS_FreeValue(ctx, ktarget);
                 const disp_key_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatch_key_event") };
@@ -18051,12 +18228,12 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                     }
                     const not_prev = !wtgTdGetBoolProp(ctx, global, "__capsurf_last_key_prevented");
                     if (is_down && not_prev) {
-                        wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
+                        wtgTdScrollForKey(ctx, alloc, k_win, k_doc, global, ktarget, key_name);
                     }
                 } else {
                     const kdisp = unsafe { JS_GetPropertyStr(ctx, ktarget, "dispatchEvent") };
                     defer JS_FreeValue(ctx, kdisp);
-                    const kctor = unsafe { JS_GetPropertyStr(ctx, win, "KeyboardEvent") };
+                    const kctor = unsafe { JS_GetPropertyStr(ctx, k_win, "KeyboardEvent") };
                     defer JS_FreeValue(ctx, kctor);
                     let not_canceled = true;
                     if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
@@ -18086,7 +18263,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                         }
                     }
                     if (is_down && not_canceled) {
-                        wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
+                        wtgTdScrollForKey(ctx, alloc, k_win, k_doc, global, ktarget, key_name);
                     }
                 }
             } else if (std.mem.eql(u8, type_s, "scroll")) {
@@ -18180,19 +18357,19 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                     }
                     // Route into nested iframes if hit target is an iframe element
                     while (wtgIsObj(hit) && wheel_tx_frame_depth < 8) {
-                        let cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+                        let cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "_contentDocument") };
                         if (!wtgIsObj(cdoc)) {
                             JS_FreeValue(ctx, cdoc);
-                            cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "_contentDocument") };
+                            cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
                         }
-                        if (!wtgIsObj(cdoc)) {
+                        if (!wtgIsObj(cdoc) || wtgSameObj(cdoc, wheel_tx_doc)) {
                             JS_FreeValue(ctx, cdoc);
                             break;
                         }
-                        let cwin = unsafe { JS_GetPropertyStr(ctx, hit, "contentWindow") };
+                        let cwin = unsafe { JS_GetPropertyStr(ctx, hit, "_contentWindow") };
                         if (!wtgIsObj(cwin)) {
                             JS_FreeValue(ctx, cwin);
-                            cwin = unsafe { JS_GetPropertyStr(ctx, hit, "_contentWindow") };
+                            cwin = unsafe { JS_GetPropertyStr(ctx, hit, "contentWindow") };
                         }
                         if (!wtgIsObj(cwin)) {
                             JS_FreeValue(ctx, cwin);

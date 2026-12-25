@@ -1333,8 +1333,8 @@ fn wldCreateDoctypeInstance(ctx: *JSContext, g: JSValue, name_v: JSValue, pub_v:
     unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtName", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtPublicId", JS_DupValue(ctx, pub_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_dtSystemId", JS_DupValue(ctx, sys_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeName", JS_DupValue(ctx, name_v)); }
-    unsafe { * = JS_SetPropertyStr(ctx, inst, "nodeType", jsInt(nt_val)); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "nodeName", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "nodeType", jsInt(nt_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     return inst;
 }
@@ -3382,6 +3382,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     if (wldIsObj(node_proto)) * = JS_SetPrototype(ctx, dt_proto, node_proto);
 
     webidlDefineToStringTag(ctx, dt_proto, "DocumentType");
+    unsafe { * = JS_DefinePropertyValueStr(ctx, dt_proto, "nodeType", jsInt(10), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     wldDefineReadonlyGetterNamed(ctx, dt_proto, "name", "get name", qjs_wld_doctype_name_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     wldDefineReadonlyGetterNamed(ctx, dt_proto, "publicId", "get publicId", qjs_wld_doctype_publicid_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     wldDefineReadonlyGetterNamed(ctx, dt_proto, "systemId", "get systemId", qjs_wld_doctype_systemid_get, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);

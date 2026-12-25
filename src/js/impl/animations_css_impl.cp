@@ -2755,9 +2755,18 @@ fn animCsParseAdd(s_raw: []const u8): AnimCsVal {
         }
     }
     if (oi := last_op_idx) {
-        const lhs = animCsParseAdd(s[0..oi]);
-        const rhs = animCsParseMul(s[(oi + 1)..]);
-        if (!lhs.ok || !rhs.ok || lhs.is_num != rhs.is_num) return animCsFail();
+        let lhs = animCsParseAdd(s[0..oi]);
+        let rhs = animCsParseMul(s[(oi + 1)..]);
+        if (!lhs.ok || !rhs.ok) return animCsFail();
+        if (lhs.is_num != rhs.is_num) {
+            if (lhs.is_num && lhs.num == 0.0) {
+                lhs = AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: true, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+            } else if (rhs.is_num && rhs.num == 0.0) {
+                rhs = AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: true, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+            } else {
+                return animCsFail();
+            }
+        }
         const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
         if (lhs.is_num) {
             return AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
@@ -2915,8 +2924,12 @@ fn animParseCalcSizeVal(raw: []const u8, allow_kw: bool): AnimCsVal {
         const ci = comma_idx orelse return animCsFail();
         const basis = trimAscii(inner[0..ci]);
         const expr = trimAscii(inner[(ci + 1)..]);
-        const ev = animCsParseAdd(expr);
-        if (!ev.ok || ev.is_num) return animCsFail();
+        let ev = animCsParseAdd(expr);
+        if (!ev.ok) return animCsFail();
+        if (ev.is_num) {
+            if (ev.num != 0.0) return animCsFail();
+            ev = AnimCsVal{ ok: true, basis: "", has_pct: false, pct: 0.0, has_px: true, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+        }
         if (startsWithIgnoreCase(basis, "calc-size(")) {
             const bv = animParseCalcSizeVal(basis, true);
             if (!bv.ok) return animCsFail();
@@ -5289,6 +5302,26 @@ fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
         if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) return false;
     }
     if (el.tag != JS_TAG_OBJECT) return false;
+    const self_raw = getRawComputedMapReadonly(ctx, el, "");
+    if (self_raw.tag == JS_TAG_OBJECT) {
+        if (s_isz := mapGetStr(ctx, alloc, self_raw, "interpolate-size")) {
+            const t = trimAscii(s_isz);
+            if (eqlIgnoreCase(t, "allow-keywords")) {
+                freeSlice(alloc, s_isz);
+                JS_FreeValue(ctx, self_raw);
+                return true;
+            }
+            if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) {
+                freeSlice(alloc, s_isz);
+                JS_FreeValue(ctx, self_raw);
+                return false;
+            }
+            freeSlice(alloc, s_isz);
+        }
+        JS_FreeValue(ctx, self_raw);
+    } else {
+        JS_FreeValue(ctx, self_raw);
+    }
     // Walk parentElement via lightweight raw computed map lookup instead of
     // getParentComputedProp (which triggers full nested getComputedStyle + layout).
     let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
@@ -7506,6 +7539,80 @@ fn getShadowRootIfShadow(ctx: *JSContext, el: JSValue): JSValue {
     return jsNull();
 }
 
+const KF_CACHE_CAP: usize = 16;
+
+struct KfCacheSlot {
+    ctx_ptr: usize,
+    style_count: u32,
+    total_len: usize,
+    combined_hash: u64,
+    last_use: u64,
+    map: ManagedVec<KfEntry>,
+}
+
+@tls let g_kf_cache: ManagedVec<KfCacheSlot> = ManagedVec<KfCacheSlot>.init(std.heap.c_allocator);
+@tls let g_kf_cache_tick: u64 = 0;
+
+fn cloneKfMap(alloc: std.mem.Allocator, src: *const ManagedVec<KfEntry>): ManagedVec<KfEntry> {
+    let dst = ManagedVec<KfEntry>.init(alloc);
+    for (entry of src.items) {
+        let frames = ManagedVec<KfFrame>.init(alloc);
+        for (fr of entry.frames.items) {
+            let decls = ManagedVec<KfDecl>.init(alloc);
+            for (d of fr.decls.items) {
+                const pk = dupeStr(alloc, d.prop) ?? emptyMutU8();
+                const pv = dupeStr(alloc, d.val) ?? emptyMutU8();
+                * = decls.push(KfDecl{ prop: pk, val: pv }) catch {};
+            }
+            * = frames.push(KfFrame{ offset: fr.offset, decls: decls }) catch {};
+        }
+        const name_copy = dupeStr(alloc, entry.name) ?? emptyMutU8();
+        * = dst.push(KfEntry{
+            name: name_copy,
+            layer_order: entry.layer_order,
+            frames: frames,
+        }) catch {};
+    }
+    return dst;
+}
+
+fn computeStyleNodesHash(ctx: *JSContext, style_nodes: JSValue, count: u32, out_total_len: *usize, out_hash: *u64) {
+    let total_len: usize = 0;
+    let h: u64 = 0x9e3779b97f4a7c15;
+    let i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const sn = JS_GetPropertyUint32(ctx, style_nodes, i);
+        if (jsIsException(sn) || sn.tag != JS_TAG_OBJECT) {
+            if (jsIsException(sn)) clearPendingException(ctx) else JS_FreeValue(ctx, sn);
+            continue;
+        }
+        defer JS_FreeValue(ctx, sn);
+        const txt_v = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
+        if (!jsIsException(txt_v) && !jsIsNull(txt_v) && !jsIsUndefined(txt_v)) {
+            let len: usize = 0;
+            const ptr = JS_ToCStringLen2(ctx, &len, txt_v, 0);
+            if (ptr != null) {
+                defer JS_FreeCString(ctx, ptr);
+                const seed: u64 = h ^ (@as(u64, i) << 32) ^ @as(u64, len);
+                if (len > 0) {
+                    const css = unsafe { ptr.?[0..len] };
+                    h = std.hash.Wyhash.hash(seed, css);
+                } else {
+                    h = std.hash.Wyhash.hash(seed, "");
+                }
+                total_len += len;
+            } else {
+                clearPendingException(ctx);
+            }
+        } else if (jsIsException(txt_v)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, txt_v);
+    }
+    out_total_len.* = total_len;
+    out_hash.* = h;
+}
+
 fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: JSValue): ManagedVec<KfEntry> {
     let map = ManagedVec<KfEntry>.init(alloc);
     if (style_nodes.tag != JS_TAG_OBJECT) return map;
@@ -7515,8 +7622,23 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
     if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
     if (!ok_len || len_f <= 0.0) return map;
 
-    let ls = KfLayerState{ layer_map: ManagedStringMap<f64>.init(alloc) };
     const count: u32 = @intFromFloat(len_f);
+    const ctx_ptr: usize = unsafe { @intFromPtr(ctx) };
+    let total_len: usize = 0;
+    let combined_hash: u64 = 0;
+    computeStyleNodesHash(ctx, style_nodes, count, &total_len, &combined_hash);
+
+    g_kf_cache_tick += 1;
+    for (*slot of g_kf_cache.items) {
+        if (slot.ctx_ptr == ctx_ptr && slot.style_count == count && slot.total_len == total_len && slot.combined_hash == combined_hash) {
+            slot.last_use = g_kf_cache_tick;
+            map.deinit();
+            return cloneKfMap(alloc, &slot.map);
+        }
+    }
+
+    let ls = KfLayerState{ layer_map: ManagedStringMap<f64>.init(alloc) };
+    defer ls.layer_map.deinit();
     let i: u32 = 0;
     while (i < count) : (i += 1) {
         const sn = JS_GetPropertyUint32(ctx, style_nodes, i);
@@ -7537,6 +7659,35 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
             clearPendingException(ctx);
         }
         JS_FreeValue(ctx, txt_v);
+    }
+
+    const cache_alloc = std.heap.c_allocator;
+    const cached_map = cloneKfMap(cache_alloc, &map);
+    const new_slot = KfCacheSlot{
+        ctx_ptr: ctx_ptr,
+        style_count: count,
+        total_len: total_len,
+        combined_hash: combined_hash,
+        last_use: g_kf_cache_tick,
+        map: cached_map,
+    };
+    if (g_kf_cache.items.len < KF_CACHE_CAP) {
+        * = g_kf_cache.push(new_slot) catch {
+            let tmp = new_slot.map;
+            freeKfMap(cache_alloc, &tmp);
+        };
+    } else {
+        let evict_idx: usize = 0;
+        let min_use: u64 = g_kf_cache.items[0].last_use;
+        let si: usize = 1;
+        while (si < g_kf_cache.items.len) : (si += 1) {
+            if (g_kf_cache.items[si].last_use < min_use) {
+                min_use = g_kf_cache.items[si].last_use;
+                evict_idx = si;
+            }
+        }
+        freeKfMap(cache_alloc, &g_kf_cache.items[evict_idx].map);
+        g_kf_cache.items[evict_idx] = new_slot;
     }
     return map;
 }
@@ -8837,6 +8988,15 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                                         val_to_set = ru;
                                     } else {
                                         val_to_set = "auto";
+                                    }
+                                } else if ((eqlIgnoreCase(trimAscii(d.val), "initial") || eqlIgnoreCase(trimAscii(d.val), "unset")) && isAnimSizingProp(d.prop)) {
+                                    val_to_set = if (std.mem.startsWith(u8, d.prop, "max-")) "none" else "auto";
+                                } else if (eqlIgnoreCase(trimAscii(d.val), "inherit") && isAnimSizingProp(d.prop)) {
+                                    resolved_ua = getParentComputedProp(ctx, alloc, el, d.prop);
+                                    if (ru := resolved_ua) {
+                                        val_to_set = ru;
+                                    } else {
+                                        val_to_set = if (std.mem.startsWith(u8, d.prop, "max-")) "none" else "auto";
                                     }
                                 } else if (eqlIgnoreCase(trimAscii(d.val), "revert")) {
                                     resolved_ua = resolveUaPropValue(ctx, alloc, el, d.prop, computed_map);

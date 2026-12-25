@@ -10209,29 +10209,13 @@ fn paintNodeCore(
                 }
                 if (is_vert_m) {
                     if (is_inside) {
-                        if (is_ahem_m) {
-                            const li_asc = @round(fsz * (17.0 / 16.0));
-                            const m_asc = @round(marker_fsz * (17.0 / 16.0));
-                            const m_desc = @round(marker_fsz * (5.0 / 16.0));
-                            const m_nat = m_asc + m_desc;
-                            const baseline_y = @max(li_asc, m_asc);
-                            line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
-                            marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
-                        } else {
-                            marker_y = r.y + effective_paint_style.border_top_width + pad_t;
-                            if (!has_before_li_marker) {
-                                if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
-                                    marker_y = tr.y - eff_scroll_dy;
-                                    line_h = tr.height;
-                                } else {
-                                    const m_nat = @round(marker_fsz * (17.0 / 16.0)) + @round(marker_fsz * (5.0 / 16.0));
-                                    line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
-                                }
-                            } else {
-                                const m_nat = @round(marker_fsz * (17.0 / 16.0)) + @round(marker_fsz * (5.0 / 16.0));
-                                line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
-                            }
-                        }
+                        const li_asc = @round(fsz * (17.0 / 16.0));
+                        const m_asc = @round(marker_fsz * (17.0 / 16.0));
+                        const m_desc = @round(marker_fsz * (5.0 / 16.0));
+                        const m_nat = m_asc + m_desc;
+                        const baseline_y = @max(li_asc, m_asc);
+                        line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
+                        marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
                     } else {
                         const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
                         line_h = @max(li_line_h, marker_fsz * 1.2);

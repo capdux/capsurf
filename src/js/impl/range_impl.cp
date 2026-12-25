@@ -1990,6 +1990,148 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     return frag;
 }
 
+struct DocSeqState {
+    saw_element: bool,
+    saw_doctype: bool,
+}
+
+fn rangeIsTextLikeType(nt: i32): bool {
+    return nt == 3 || nt == 4;
+}
+
+fn rangeNodeCanContainChildren(nt: i32): bool {
+    return nt == 1 || nt == 9 || nt == 11;
+}
+
+fn rangeNodeTypeIsInsertable(nt: i32): bool {
+    return nt == 1 || nt == 3 || nt == 4 || nt == 7 || nt == 8 || nt == 10 || nt == 11;
+}
+
+fn checkDocSeqNode(ctx: *JSContext, n: JSValue, state: *DocSeqState): bool {
+    const nt = getNodeType(ctx, n);
+    if (rangeIsTextLikeType(nt)) return false;
+    if (nt == 1) {
+        if (state.saw_element) return false;
+        state.saw_element = true;
+    } else if (nt == 10) {
+        if (state.saw_doctype || state.saw_element) return false;
+        state.saw_doctype = true;
+    }
+    return true;
+}
+
+fn emitInsertedIntoDocSeq(ctx: *JSContext, node: JSValue, node_type: i32, state: *DocSeqState): bool {
+    if (node_type == 11) {
+        const fcn = getChildNodesProp(ctx, node);
+        defer JS_FreeValue(ctx, fcn);
+        const flen = getArrayLen(ctx, fcn);
+        let j: u32 = 0;
+        while (j < flen) : (j += 1) {
+            const fch = jsClearException(ctx, JS_GetPropertyUint32(ctx, fcn, j));
+            const ok = if (jsIsObj(fch)) checkDocSeqNode(ctx, fch, state) else false;
+            JS_FreeValue(ctx, fch);
+            if (!ok) return false;
+        }
+        return true;
+    }
+    return checkDocSeqNode(ctx, node, state);
+}
+
+fn validateDocumentSequence(ctx: *JSContext, parent: JSValue, reference_node: JSValue, node: JSValue, node_type: i32): bool {
+    let state = DocSeqState{ saw_element: false, saw_doctype: false };
+    let inserted_emitted = false;
+    const cn = getChildNodesProp(ctx, parent);
+    defer JS_FreeValue(ctx, cn);
+    const clen = getArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        if (!inserted_emitted && jsIsObj(reference_node) && jsSameObj(ch, reference_node)) {
+            if (!emitInsertedIntoDocSeq(ctx, node, node_type, *state)) {
+                JS_FreeValue(ctx, ch);
+                return false;
+            }
+            inserted_emitted = true;
+        }
+        if (jsSameObj(ch, node)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        const ok = checkDocSeqNode(ctx, ch, *state);
+        JS_FreeValue(ctx, ch);
+        if (!ok) return false;
+    }
+    if (!inserted_emitted) {
+        if (!emitInsertedIntoDocSeq(ctx, node, node_type, *state)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Returns 0 = valid, 1 = HierarchyRequestError, 2 = NotFoundError
+fn validatePreInsert(ctx: *JSContext, parent: JSValue, node: JSValue, reference_node: JSValue): i32 {
+    const parent_type = getNodeType(ctx, parent);
+    if (!rangeNodeCanContainChildren(parent_type) || isInclusiveAncestorNode(ctx, node, parent)) {
+        return 1;
+    }
+    if (jsIsObj(reference_node)) {
+        const ref_parent = getParentNode(ctx, reference_node);
+        const same = jsIsObj(ref_parent) && jsSameObj(ref_parent, parent);
+        JS_FreeValue(ctx, ref_parent);
+        if (!same) return 2;
+    }
+    const node_type = getNodeType(ctx, node);
+    if (!rangeNodeTypeIsInsertable(node_type) ||
+        (rangeIsTextLikeType(node_type) && parent_type == 9) ||
+        (node_type == 10 && parent_type != 9)) {
+        return 1;
+    }
+    if (parent_type == 9) {
+        if (!validateDocumentSequence(ctx, parent, reference_node, node, node_type)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn prospectiveChildIndexAfterRemoval(ctx: *JSContext, parent: JSValue, reference_node: JSValue, removed_node: JSValue): u32 {
+    const cn = getChildNodesProp(ctx, parent);
+    defer JS_FreeValue(ctx, cn);
+    const clen = getArrayLen(ctx, cn);
+    let idx: u32 = 0;
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        if (jsSameObj(ch, removed_node)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        if (jsIsObj(reference_node) && jsSameObj(ch, reference_node)) {
+            JS_FreeValue(ctx, ch);
+            return idx;
+        }
+        JS_FreeValue(ctx, ch);
+        idx += 1;
+    }
+    return idx;
+}
+
+fn rangeSurroundComparisonNode(ctx: *JSContext, container: JSValue): JSValue {
+    if (rangeIsTextLikeType(getNodeType(ctx, container))) {
+        return getParentNode(ctx, container);
+    }
+    return JS_DupValue(ctx, container);
+}
+
 @c fn qjs_range_insert_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
@@ -2004,9 +2146,10 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     const sc_type = getNodeType(ctx, sc);
     const sc_parent = getParentNode(ctx, sc);
     defer JS_FreeValue(ctx, sc_parent);
+    const start_is_text_like = rangeIsTextLikeType(sc_type);
 
     // Step 1: HierarchyRequestError checks
-    if (sc_type == 7 || sc_type == 8 || (sc_type == 3 && !jsIsObj(sc_parent)) || jsSameObj(sc, node)) {
+    if (sc_type == 7 || sc_type == 8 || (start_is_text_like && !jsIsObj(sc_parent)) || jsSameObj(sc, node)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
     }
 
@@ -2016,7 +2159,7 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     let parent = jsNull();
     defer JS_FreeValue(ctx, parent);
 
-    if (sc_type == 3) {
+    if (start_is_text_like) {
         reference_node = JS_DupValue(ctx, sc);
         parent = JS_DupValue(ctx, sc_parent);
     } else {
@@ -2028,19 +2171,21 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
         }
         parent = JS_DupValue(ctx, sc);
     }
-
-    // Step 6: Ensure pre-insert validity before splitting Text node
-    const parent_type = getNodeType(ctx, parent);
-    const node_type = getNodeType(ctx, node);
-    if ((parent_type != 1 && parent_type != 9 && parent_type != 11) ||
-        isInclusiveAncestorNode(ctx, node, parent) ||
-        node_type == 9 ||
-        (parent_type != 9 && node_type == 10)) {
+    if (!jsIsObj(parent)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
     }
 
-    // Step 7: If startContainer is a Text node, split it at startOffset
-    if (sc_type == 3) {
+    // Step 6: Ensure pre-insert validity before splitting Text/CDATASection node
+    const vpi = validatePreInsert(ctx, parent, node, reference_node);
+    if (vpi == 2) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+    }
+    if (vpi != 0) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
+    }
+
+    // Step 7: If startContainer is a Text/CDATASection node, split it at startOffset
+    if (start_is_text_like) {
         const split_fn = jsGetProp(ctx, sc, "splitText");
         defer JS_FreeValue(ctx, split_fn);
         if (!JS_IsFunction(ctx, split_fn)) {
@@ -2053,16 +2198,17 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
         reference_node = split_res;
     }
 
-    // Steps 8-9: Compute newOffset before insertBefore (DocumentFragment is emptied by insertBefore)
-    let new_offset: u32 = 0;
-    if (!jsIsObj(reference_node)) {
-        new_offset = getNodeLength(ctx, parent);
-    } else {
-        const idx = getChildIndexInParent(ctx, reference_node);
-        new_offset = if (idx >= 0) @as(u32, @intCast(idx)) else getNodeLength(ctx, parent);
+    // Step 8: If referenceNode is node, set referenceNode to node's next sibling
+    if (jsIsObj(reference_node) && jsSameObj(reference_node, node)) {
+        const next = getNextSibling(ctx, node);
+        JS_FreeValue(ctx, reference_node);
+        reference_node = next;
     }
+
+    // Step 9: Compute newOffset after prospective removal of node (and before DocumentFragment is emptied)
+    const node_type = getNodeType(ctx, node);
     const count: u32 = if (node_type == 11) getNodeLength(ctx, node) else 1;
-    new_offset += count;
+    const new_offset: u32 = prospectiveChildIndexAfterRemoval(ctx, parent, reference_node, node) + count;
 
     // Step 10: Pre-insert node into parent before referenceNode
     const ins_fn = jsGetProp(ctx, parent, "insertBefore");
@@ -2076,7 +2222,8 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     JS_FreeValue(ctx, ins_res);
 
     // Step 11: If range is collapsed, set range's end to (parent, newOffset)
-    if (data.collapsed) {
+    const is_collapsed_now = jsSameObj(data.start_container, data.end_container) && data.start_offset == data.end_offset;
+    if (is_collapsed_now) {
         JS_FreeValue(ctx, data.end_container);
         data.end_container = JS_DupValue(ctx, parent);
         data.end_offset = new_offset;
@@ -2102,36 +2249,18 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
 
     // Step 1: If a non-Text node is partially contained in the context object, throw InvalidStateError.
     if (!jsSameObj(data.start_container, data.end_container)) {
-        let cur = JS_DupValue(ctx, data.start_container);
-        let g1: usize = 0;
-        while (jsIsObj(cur) && g1 < 4096) : (g1 += 1) {
-            if (getNodeType(ctx, cur) != 3 && !isInclusiveAncestorNode(ctx, cur, data.end_container)) {
-                JS_FreeValue(ctx, cur);
-                return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.", "InvalidStateError");
-            }
-            const next = getParentNode(ctx, cur);
-            JS_FreeValue(ctx, cur);
-            cur = next;
+        const cmp_s = rangeSurroundComparisonNode(ctx, data.start_container);
+        defer JS_FreeValue(ctx, cmp_s);
+        const cmp_e = rangeSurroundComparisonNode(ctx, data.end_container);
+        defer JS_FreeValue(ctx, cmp_e);
+        if (!jsIsObj(cmp_s) || !jsIsObj(cmp_e) || !jsSameObj(cmp_s, cmp_e)) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.", "InvalidStateError");
         }
-        JS_FreeValue(ctx, cur);
-
-        cur = JS_DupValue(ctx, data.end_container);
-        let g2: usize = 0;
-        while (jsIsObj(cur) && g2 < 4096) : (g2 += 1) {
-            if (getNodeType(ctx, cur) != 3 && !isInclusiveAncestorNode(ctx, cur, data.start_container)) {
-                JS_FreeValue(ctx, cur);
-                return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.", "InvalidStateError");
-            }
-            const next = getParentNode(ctx, cur);
-            JS_FreeValue(ctx, cur);
-            cur = next;
-        }
-        JS_FreeValue(ctx, cur);
     }
 
-    // Step 2: If newParent is a Document, DocumentType, or DocumentFragment node, throw InvalidNodeTypeError.
+    // Step 2: If newParent is an Attr, Document, DocumentType, or DocumentFragment node, throw InvalidNodeTypeError.
     const np_type = getNodeType(ctx, new_parent);
-    if (np_type == 9 || np_type == 10 || np_type == 11) {
+    if (np_type == 2 || np_type == 9 || np_type == 10 || np_type == 11) {
         return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The node provided is of an invalid type.", "InvalidNodeTypeError");
     }
 
@@ -2176,7 +2305,11 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     if (jsIsException(ins_res)) return ins_res;
     JS_FreeValue(ctx, ins_res);
 
-    // Step 6: Append fragment to newParent.
+    // Step 6: Validate and append fragment to newParent.
+    const vpi_frag = validatePreInsert(ctx, new_parent, frag, jsNull());
+    if (vpi_frag != 0) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'surroundContents' on 'Range': The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
+    }
     const app_fn = jsGetProp(ctx, new_parent, "appendChild");
     defer JS_FreeValue(ctx, app_fn);
     if (JS_IsFunction(ctx, app_fn)) {

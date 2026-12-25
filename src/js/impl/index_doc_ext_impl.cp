@@ -3543,6 +3543,27 @@ fn deSyncWinNamedPropsForReplace(ctx: *JSContext, doc: JSValue, old_child: JSVal
     deSyncWinNamedPropsSubtree(ctx, win, new_child, false, 0);
 }
 
+fn deDocChildrenReplace(ctx: *JSContext, kids: JSValue, new_child: JSValue, old_child: JSValue) {
+    if (deGetNodeType(ctx, old_child) == 1 && deGetNodeType(ctx, new_child) == 1 && deDocChildrenIndexOf(ctx, kids, old_child) < 0) {
+        deDocChildrenRemove(ctx, kids, new_child);
+        const len = deGetArrayLen(ctx, kids);
+        let i: i32 = 0;
+        while (i < len) : (i += 1) {
+            const item = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+            const is_el = deGetNodeType(ctx, item) == 1;
+            JS_FreeValue(ctx, item);
+            if (is_el) {
+                * = JS_SetPropertyUint32(ctx, kids, @as(u32, @intCast(i)), JS_DupValue(ctx, new_child));
+                return;
+            }
+        }
+        * = JS_SetPropertyUint32(ctx, kids, @as(u32, @intCast(len)), JS_DupValue(ctx, new_child));
+        return;
+    }
+    deDocChildrenInsertBefore(ctx, kids, new_child, old_child);
+    deDocChildrenRemove(ctx, kids, old_child);
+}
+
 fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, old_child: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3556,8 +3577,7 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
     const wm_kids = deClearException(ctx, JS_Call(ctx, wm_get, ncm, 1, &gargs));
     defer JS_FreeValue(ctx, wm_kids);
     if (JS_IsArray(wm_kids)) {
-        deDocChildrenInsertBefore(ctx, wm_kids, new_child, old_child);
-        deDocChildrenRemove(ctx, wm_kids, old_child);
+        deDocChildrenReplace(ctx, wm_kids, new_child, old_child);
     }
 }
 
@@ -3586,17 +3606,18 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
                 deDocRemoveFromParentCache(ctx, old_parent, new_child);
             }
             const kids = deDocChildrenEnsure(ctx, this_val);
-            deDocChildrenInsertBefore(ctx, kids, new_child, old_child);
-            deDocChildrenRemove(ctx, kids, old_child);
+            deDocChildrenReplace(ctx, kids, new_child, old_child);
             JS_FreeValue(ctx, kids);
             deDocReplaceInChildrenMap(ctx, this_val, new_child, old_child);
             deDocSyncChildMeta(ctx, this_val, new_child);
             * = JS_SetPropertyStr(ctx, this_val, "_capsurfIdDirty", jsBool(true));
             const de_atom = JS_NewAtom(ctx, "documentElement");
+            const is_el_replace = deGetNodeType(ctx, old_child) == 1 && deGetNodeType(ctx, new_child) == 1;
             let de_desc: JSPropertyDescriptor = undefined;
-            if (JS_GetOwnProperty(ctx, &de_desc, this_val, de_atom) > 0) {
+            const has_own_de = JS_GetOwnProperty(ctx, &de_desc, this_val, de_atom);
+            if (has_own_de > 0) {
                 const is_getter = (de_desc.flags & @as(i32, 1 << 4)) != 0;
-                if (!is_getter && deSameObj(de_desc.value, old_child)) {
+                if ((!is_getter && deSameObj(de_desc.value, old_child)) || (is_getter && is_el_replace)) {
                     * = JS_DefinePropertyValue(ctx, this_val, de_atom, JS_DupValue(ctx, new_child), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
                 }
                 JS_FreeValue(ctx, de_desc.value);
@@ -5618,8 +5639,8 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     const dt = if (deIsObj(proto)) deObjectCreate(ctx, global, proto) else JS_NewObject(ctx);
     JS_FreeValue(ctx, proto);
 
-    * = JS_SetPropertyStr(ctx, dt, "nodeType", jsInt(10));
-    * = JS_SetPropertyStr(ctx, dt, "nodeName", jsNewString(ctx, qn_s));
+    * = JS_DefinePropertyValueStr(ctx, dt, "nodeType", jsInt(10), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, dt, "nodeName", jsNewString(ctx, qn_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "_dtName", jsNewString(ctx, qn_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "_dtPublicId", jsNewString(ctx, pid_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "_dtSystemId", jsNewString(ctx, sid_s), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);

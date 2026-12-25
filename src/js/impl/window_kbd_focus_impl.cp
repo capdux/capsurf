@@ -4525,8 +4525,8 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     let cloned_data = JS_DupValue(ctx, message);
     let cloned_ports = JS_NewArray(ctx);
     if (JS_IsFunction(ctx, sc_fn)) {
-        let sargs: [3]JSValue = [message, transfer_list, jsNull()];
-        const cloned = unsafe { JS_Call(ctx, sc_fn, global, 3, &sargs) };
+        let sargs: [4]JSValue = [message, transfer_list, jsNull(), target_win];
+        const cloned = unsafe { JS_Call(ctx, sc_fn, global, 4, &sargs) };
         if (jsIsException(cloned)) return cloned;
         if (wkfIsObj(cloned)) {
             JS_FreeValue(ctx, cloned_data);
@@ -6833,8 +6833,16 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
 
         let cur_tag = wkfGetPropSlice(ctx, alloc, cur, "tagName");
         if (std.ascii.eqlIgnoreCase(cur_tag, "iframe")) {
-            const c_doc = wkfGetStrProp(ctx, cur, "contentDocument");
-            const c_win = wkfGetStrProp(ctx, cur, "contentWindow");
+            let c_doc = wkfGetStrProp(ctx, cur, "_contentDocument");
+            if (!wkfIsObj(c_doc)) {
+                JS_FreeValue(ctx, c_doc);
+                c_doc = wkfGetStrProp(ctx, cur, "contentDocument");
+            }
+            let c_win = wkfGetStrProp(ctx, cur, "_contentWindow");
+            if (!wkfIsObj(c_win)) {
+                JS_FreeValue(ctx, c_win);
+                c_win = wkfGetStrProp(ctx, cur, "contentWindow");
+            }
             if (wkfIsObj(c_win) || wkfIsObj(c_doc)) {
                 let lx = x;
                 let ly = y;
@@ -6869,6 +6877,26 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
             }
             JS_FreeValue(ctx, c_doc);
             JS_FreeValue(ctx, c_win);
+        } else {
+            const t_doc = wkfGetStrProp(ctx, cur, "ownerDocument");
+            if (wkfIsObj(t_doc) && !wkfSameObj(t_doc, doc)) {
+                let t_win = wkfGetStrProp(ctx, t_doc, "defaultView");
+                if (!wkfIsObj(t_win)) {
+                    JS_FreeValue(ctx, t_win);
+                    const t_frame = wkfGetStrProp(ctx, t_doc, "_iframeElement");
+                    t_win = wkfGetStrProp(ctx, t_frame, "_contentWindow");
+                    JS_FreeValue(ctx, t_frame);
+                }
+                if (wkfIsObj(t_win)) {
+                    JS_FreeValue(ctx, scroll_win);
+                    scroll_win = JS_DupValue(ctx, t_win);
+                }
+                JS_FreeValue(ctx, t_win);
+                JS_FreeValue(ctx, scroll_doc);
+                scroll_doc = t_doc;
+            } else {
+                JS_FreeValue(ctx, t_doc);
+            }
         }
         wkfFreeSlice(alloc, cur_tag);
 

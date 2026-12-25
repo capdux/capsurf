@@ -2494,6 +2494,36 @@ pub fn computePrintPagination(
     break_avoid_rects: []const LayoutRect,
     cfg: PrintPageConfig,
 ): PrintPaginationPlan! {
+    let tmp_breaks = PrintBreaks.init(allocator);
+    defer tmp_breaks.deinit();
+
+    let ri: usize = 0;
+    while (ri < break_avoid_rects.len) : (ri += 1) {
+        const r = break_avoid_rects[ri];
+        if (r.isEmpty() || !std.math.isFinite(r.y) || !std.math.isFinite(r.height)) {
+            continue;
+        }
+        const start_f64: f64 = @floatCast(r.y);
+        const end_f64: f64 = @floatCast(r.bottom());
+        if (end_f64 > start_f64) {
+            tmp_breaks.avoid.push(PrintAvoidRange{
+                start: start_f64,
+                end: end_f64,
+            })?;
+        }
+    }
+
+    return computePrintPaginationFromBreaks(allocator, doc_height, &tmp_breaks, cfg);
+}
+
+/// Computes a multi-page print pagination plan using pre-collected `PrintBreaks`
+/// (`_ref/moli/moli-paint/src/pdf/pages.rs`: `PdfPages::paginated`).
+pub fn computePrintPaginationFromBreaks(
+    allocator: std.mem.Allocator,
+    doc_height: f32,
+    breaks: *const PrintBreaks,
+    cfg: PrintPageConfig,
+): PrintPaginationPlan! {
     const printable_w = cfg.printableWidth();
     const printable_h = cfg.printableHeight();
     const scale = cfg.effectiveScale();
@@ -2515,50 +2545,98 @@ pub fn computePrintPagination(
         return plan;
     }
 
-    let cur_y: f32 = 0.0;
-    let page_idx: u32 = 0;
+    const safe_doc_h_f64: f64 = @floatCast(safe_doc_h);
+    const page_span_f64: f64 = @floatCast(page_span);
 
-    while (cur_y < safe_doc_h - LW_EPSILON && page_idx < MAX_PRINT_PAGES) {
-        let proposed_end = cur_y + page_span;
-        if (proposed_end >= safe_doc_h) {
-            proposed_end = safe_doc_h;
+    // Uniform fast path when no forced breaks, opportunities, or avoid ranges exist.
+    if (breaks.opportunities.items.len == 0 && breaks.forced.items.len == 0 && breaks.avoid.items.len == 0) {
+        let top_u: f64 = 0.0;
+        let page_idx_u: u32 = 0;
+        while (top_u < safe_doc_h_f64 - 0.0001 && page_idx_u < MAX_PRINT_PAGES) {
+            const limit_u = @min(top_u + page_span_f64, safe_doc_h_f64);
+            const cur_y_u: f32 = @floatCast(top_u);
+            const end_y_u: f32 = @floatCast(limit_u);
+            const slice_src_h = end_y_u - cur_y_u;
+            const scaled_h = @min(slice_src_h * scale, printable_h);
+            plan.pages.push(PrintPageSlice{
+                page_index: page_idx_u,
+                source_y_start: cur_y_u,
+                source_y_end: end_y_u,
+                content_rect: LayoutRect.new(content_x, content_y, printable_w, scaled_h),
+            })?;
+            top_u = limit_u;
+            page_idx_u += 1;
+        }
+        plan.total_pages = @intCast(plan.pages.items.len);
+        return plan;
+    }
+
+    let avoid = lw_fittingAvoidIntervals(allocator, breaks.avoid.items, page_span_f64)?;
+    defer avoid.deinit();
+
+    let forced_sorted = ManagedVec<f64>.init(allocator);
+    defer forced_sorted.deinit();
+    let fi: usize = 0;
+    while (fi < breaks.forced.items.len) : (fi += 1) {
+        const fy = breaks.forced.items[fi];
+        if (std.math.isFinite(fy) && fy > 0.0 && fy < safe_doc_h_f64) {
+            forced_sorted.push(fy)?;
+        }
+    }
+    lw_sortAndDedupF64(&forced_sorted);
+
+    let opportunities = ManagedVec<f64>.init(allocator);
+    defer opportunities.deinit();
+    let oi: usize = 0;
+    while (oi < breaks.opportunities.items.len) : (oi += 1) {
+        const oy = breaks.opportunities.items[oi];
+        if (!std.math.isFinite(oy)) {
+            continue;
+        }
+        if (lw_spanningInterval(avoid.items, oy) == null) {
+            opportunities.push(oy)?;
+        }
+    }
+    lw_sortAndDedupF64(&opportunities);
+
+    let top: f64 = 0.0;
+    let page_idx: u32 = 0;
+    while (top < safe_doc_h_f64 - 0.0001 && page_idx < MAX_PRINT_PAGES) {
+        const limit = @min(top + page_span_f64, safe_doc_h_f64);
+        const forced_idx = lw_partitionPointLeF64(forced_sorted.items, top);
+        let bottom: f64 = limit;
+
+        if (forced_idx < forced_sorted.items.len && forced_sorted.items[forced_idx] <= limit) {
+            bottom = forced_sorted.items[forced_idx];
+        } else if (limit >= safe_doc_h_f64) {
+            bottom = limit;
         } else {
-            // Pull the page break upward so no `break-inside: avoid` rect that
-            // fits on a single page is split across the page boundary.
-            let iter: usize = 0;
-            const max_iters = break_avoid_rects.len + 1;
-            while (iter < max_iters) : (iter += 1) {
-                let adjusted = false;
-                let ri: usize = 0;
-                while (ri < break_avoid_rects.len) : (ri += 1) {
-                    const r = break_avoid_rects[ri];
-                    if (r.isEmpty() || !std.math.isFinite(r.y) || !std.math.isFinite(r.height)) {
-                        continue;
-                    }
-                    const r_top = r.y;
-                    const r_bottom = r.bottom();
-                    // Only avoid breaking inside a block that fits on one page and
-                    // starts strictly below the current page origin.
-                    if (r.height <= page_span + LW_EPSILON
-                        && r_top > cur_y + LW_EPSILON
-                        && r_top < proposed_end - LW_EPSILON
-                        && r_bottom > proposed_end + LW_EPSILON)
-                    {
-                        proposed_end = r_top;
-                        adjusted = true;
-                    }
+            let has_avoid_start = false;
+            let avoid_start: f64 = 0.0;
+            if (av := lw_spanningInterval(avoid.items, limit)) {
+                if (av.start > top) {
+                    has_avoid_start = true;
+                    avoid_start = av.start;
                 }
-                if (!adjusted) {
-                    break;
-                }
+            }
+            const search_limit = if (has_avoid_start) avoid_start else limit;
+            const cand = lw_partitionPointLeF64(opportunities.items, search_limit);
+            if (cand > 0 && opportunities.items[cand - 1] > top) {
+                bottom = opportunities.items[cand - 1];
+            } else if (has_avoid_start) {
+                bottom = avoid_start;
+            } else {
+                bottom = limit;
             }
         }
 
-        // Guarantee strict forward progress even under degenerate avoid rects.
-        if (proposed_end <= cur_y + LW_EPSILON) {
-            proposed_end = @min(cur_y + page_span, safe_doc_h);
+        // Guarantee strict forward progress even under degenerate avoid/forced inputs.
+        if (bottom <= top + 0.0001) {
+            bottom = limit;
         }
 
+        const cur_y: f32 = @floatCast(top);
+        const proposed_end: f32 = @floatCast(bottom);
         const slice_src_h = proposed_end - cur_y;
         const scaled_h = @min(slice_src_h * scale, printable_h);
         const content_rect = LayoutRect.new(content_x, content_y, printable_w, scaled_h);
@@ -2570,12 +2648,115 @@ pub fn computePrintPagination(
             content_rect: content_rect,
         })?;
 
-        cur_y = proposed_end;
+        top = bottom;
         page_idx += 1;
     }
 
     plan.total_pages = @intCast(plan.pages.items.len);
     return plan;
+}
+
+/// Filters `avoid` ranges to those fitting within `page_span`, sorts ascending by
+/// `start`, and merges overlapping intervals (`pages.rs`: `fitting_avoid_intervals`).
+fn lw_fittingAvoidIntervals(
+    allocator: std.mem.Allocator,
+    ranges: []const PrintAvoidRange,
+    page_span: f64,
+): ManagedVec<PrintAvoidRange>! {
+    let filtered = ManagedVec<PrintAvoidRange>.init(allocator);
+    errdefer filtered.deinit();
+
+    let i: usize = 0;
+    while (i < ranges.len) : (i += 1) {
+        const rng = ranges[i];
+        if (!std.math.isFinite(rng.start) || !std.math.isFinite(rng.end)) {
+            continue;
+        }
+        if (rng.end > rng.start && (rng.end - rng.start) <= page_span + 0.0001) {
+            filtered.push(rng)?;
+        }
+    }
+
+    // Insertion-sort ascending by start (tie-break by end).
+    const n = filtered.items.len;
+    if (n > 1) {
+        let si: usize = 1;
+        while (si < n) : (si += 1) {
+            const key = filtered.items[si];
+            let sj = si;
+            while (sj > 0 && (filtered.items[sj - 1].start > key.start
+                || (filtered.items[sj - 1].start == key.start && filtered.items[sj - 1].end > key.end))) : (sj -= 1)
+            {
+                filtered.items[sj] = filtered.items[sj - 1];
+            }
+            filtered.items[sj] = key;
+        }
+    }
+
+    let merged = ManagedVec<PrintAvoidRange>.init(allocator);
+    errdefer merged.deinit();
+    let mi: usize = 0;
+    while (mi < filtered.items.len) : (mi += 1) {
+        const rng = filtered.items[mi];
+        if (merged.items.len > 0 && rng.start < merged.items[merged.items.len - 1].end) {
+            const prev_end = merged.items[merged.items.len - 1].end;
+            if (rng.end > prev_end) {
+                merged.items[merged.items.len - 1].end = rng.end;
+            }
+        } else {
+            merged.push(rng)?;
+        }
+    }
+    filtered.deinit();
+    return merged;
+}
+
+/// Returns the avoid interval strictly spanning cut coordinate `y` (`start < y < end`),
+/// matching `pages.rs`: `spanning_interval`.
+fn lw_spanningInterval(ranges: []const PrintAvoidRange, y: f64): PrintAvoidRange? {
+    // Partition point for `range.start < y`: first index where `range.start >= y`.
+    let lo: usize = 0;
+    let hi: usize = ranges.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (ranges[mid].start < y) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0) {
+        return null;
+    }
+    const rng = ranges[lo - 1];
+    if (y < rng.end) {
+        return rng;
+    }
+    return null;
+}
+
+/// Returns the first index `i` such that `values[i] > target` (partition point of `v <= target`).
+fn lw_partitionPointLeF64(values: []const f64, target: f64): usize {
+    let lo: usize = 0;
+    let hi: usize = values.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (values[mid] <= target) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/// Fragmentation hints (`break-before` / `break-after` / `break-inside`) indexed
+/// by DOM node id, bridging `src/css/paged_media.cp` with `PrintBreaks::collect`
+/// until `cap:css/stylo.ComputedValues` exposes fragmentation fields directly.
+pub struct PrintFragmentationStyle {
+    break_before_page: bool = false;
+    break_after_page: bool = false;
+    avoid_inside: bool = false;
 }
 
 /// Half-open vertical range `[start, end)` that should not be split across print pages (`print.rs`).
@@ -2705,9 +2886,61 @@ pub fn participatesInPrintFlow(lbox: *const LayoutBoxNode, cv: *const stylo.Comp
     return true;
 }
 
+/// Checks print flow participation including `LayoutDisplay.TableColumn` /
+/// `LayoutDisplay.TableColumnGroup` from `world.box_tree` (`print.rs`).
+fn lw_participatesInPrintFlowWithBoxTree(
+    lbox: *const LayoutBoxNode,
+    cv: *const stylo.ComputedValues,
+    box_tree: *const BoxTree,
+): bool {
+    if (!participatesInPrintFlow(lbox, cv)) {
+        return false;
+    }
+    const bt_id = box_tree.boxForDom(lbox.dom_node);
+    if (bt_id != NULL_BOX_ID && @as(usize, bt_id) < box_tree.nodes.items.len) {
+        const disp = box_tree.nodes.items[@as(usize, bt_id)].style.display;
+        if (disp == LayoutDisplay.TableColumn || disp == LayoutDisplay.TableColumnGroup) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Looks up optional per-DOM fragmentation hints (`break-before` / `break-after` / `break-inside`).
+fn lw_fragForDom(frag_styles: []const PrintFragmentationStyle, dom_node: u32): PrintFragmentationStyle {
+    const idx = @as(usize, dom_node);
+    if (dom_node != NULL_NODE && idx < frag_styles.len) {
+        return frag_styles[idx];
+    }
+    return PrintFragmentationStyle{};
+}
+
+/// Returns whether `box_id` is the document root or HTML `<body>` box (`print.rs`).
+fn lw_isPrintDocBox(
+    tree: *const MoliLayoutTree,
+    box_tree: *const BoxTree,
+    scroll_policy: *const ViewportScrollPolicy,
+    box_id: u32,
+    lbox: *const LayoutBoxNode,
+): bool {
+    if (box_id == tree.root_box) {
+        return true;
+    }
+    const bt_id = box_tree.boxForDom(lbox.dom_node);
+    if (bt_id != NULL_BOX_ID && @as(usize, bt_id) < box_tree.nodes.items.len) {
+        if (lw_eqIgnoreCase(box_tree.nodes.items[@as(usize, bt_id)].tag_name, "body")) {
+            return true;
+        }
+    } else if (scroll_policy.defining_box == .Body && lbox.dom_node != NULL_NODE && lbox.dom_node == scroll_policy.defining_box_id) {
+        return true;
+    }
+    return false;
+}
+
 /// Computes the collapsed positive leading top margin along adjoining block descendants (`print.rs`).
 fn lw_collapsedLeadingMargin(
     tree: *const MoliLayoutTree,
+    box_tree: *const BoxTree,
     styles: []const stylo.ComputedValues,
     start_box: u32,
 ): f32 {
@@ -2736,7 +2969,7 @@ fn lw_collapsedLeadingMargin(
         while (child != NULL_BOX && tree.isValidBox(child)) {
             const cnode = tree.boxes.items[@as(usize, child)];
             const c_cv = lw_styleForDom(styles, cnode.dom_node);
-            if (participatesInPrintFlow(&cnode, &c_cv)) {
+            if (lw_participatesInPrintFlowWithBoxTree(&cnode, &c_cv, box_tree)) {
                 next_box = child;
                 break;
             }
@@ -2757,6 +2990,18 @@ pub fn collectPrintBreaks(
     world: *const LayoutWorld,
     styles: []const stylo.ComputedValues,
 ): PrintBreaks! {
+    const empty_frag: [0]PrintFragmentationStyle = [];
+    return collectPrintBreaksWithFrag(allocator, world, styles, empty_frag[0..0]);
+}
+
+/// Collects break opportunities, forced breaks, avoid ranges, and negative margin trims
+/// with optional per-DOM `PrintFragmentationStyle` hints (`break-before` / `break-after` / `break-inside`).
+pub fn collectPrintBreaksWithFrag(
+    allocator: std.mem.Allocator,
+    world: *const LayoutWorld,
+    styles: []const stylo.ComputedValues,
+    frag_styles: []const PrintFragmentationStyle,
+): PrintBreaks! {
     let breaks = PrintBreaks.init(allocator);
     errdefer breaks.deinit();
 
@@ -2765,7 +3010,17 @@ pub fn collectPrintBreaks(
     }
 
     let flow = PrintFlowState{};
-    lw_collectPrintBreaksRec(&world.layout_tree, styles, world.layout_tree.root_box, &flow, &breaks, 0)?;
+    lw_collectPrintBreaksRec(
+        &world.layout_tree,
+        &world.box_tree,
+        &world.scroll_policy,
+        styles,
+        frag_styles,
+        world.layout_tree.root_box,
+        &flow,
+        &breaks,
+        0,
+    )?;
 
     // Drop leading margin opportunities before the first completed content end.
     if (flow.has_first_end) {
@@ -2789,7 +3044,10 @@ pub fn collectPrintBreaks(
 
 fn lw_collectPrintBreaksRec(
     tree: *const MoliLayoutTree,
+    box_tree: *const BoxTree,
+    scroll_policy: *const ViewportScrollPolicy,
     styles: []const stylo.ComputedValues,
+    frag_styles: []const PrintFragmentationStyle,
     box_id: u32,
     flow: *PrintFlowState,
     breaks: *PrintBreaks,
@@ -2800,17 +3058,22 @@ fn lw_collectPrintBreaksRec(
     }
     const lbox = tree.boxes.items[@as(usize, box_id)];
     const cv = lw_styleForDom(styles, lbox.dom_node);
-    if (!participatesInPrintFlow(&lbox, &cv)) {
+    if (!lw_participatesInPrintFlowWithBoxTree(&lbox, &cv, box_tree)) {
         return;
     }
 
-    const is_doc_box = box_id == tree.root_box;
+    const is_doc_box = lw_isPrintDocBox(tree, box_tree, scroll_policy, box_id, &lbox);
+    const frag = if (is_doc_box) PrintFragmentationStyle{} else lw_fragForDom(frag_styles, lbox.dom_node);
+    if (frag.break_before_page) {
+        flow.break_pending = true;
+    }
+
     const top = lbox.border_box.y;
     const height = lbox.border_box.height;
     const bottom = top + height;
 
     if (!is_doc_box && height > 0.0) {
-        const leading_m = lw_collapsedLeadingMargin(tree, styles, box_id);
+        const leading_m = lw_collapsedLeadingMargin(tree, box_tree, styles, box_id);
         const overlaps_prev = flow.beginContent(breaks, top, leading_m)?;
         if (overlaps_prev && lbox.margin.top < 0.0) {
             breaks.margin_trims.push(PrintMarginTrim{
@@ -2829,8 +3092,9 @@ fn lw_collectPrintBreaksRec(
         const top_f64: f64 = @floatCast(top);
         breaks.opportunities.push(top_f64)?;
 
-        // Atomic replaced boxes and overflow-clipping boxes act as natural avoid blocks.
-        if (lbox.kind == .Replaced || lbox.clipsAnyOverflow()) {
+        // `break-inside: avoid` / `avoid-page`, atomic replaced boxes, and
+        // overflow-clipping boxes act as avoid blocks.
+        if (frag.avoid_inside || lbox.kind == .Replaced || lbox.clipsAnyOverflow()) {
             const bot_f64: f64 = @floatCast(bottom);
             breaks.avoid.push(PrintAvoidRange{
                 start: top_f64,
@@ -2843,13 +3107,20 @@ fn lw_collectPrintBreaksRec(
     if (traverses_contents) {
         let child = lbox.first_child;
         while (child != NULL_BOX && tree.isValidBox(child)) {
-            lw_collectPrintBreaksRec(tree, styles, child, flow, breaks, depth + 1)?;
+            lw_collectPrintBreaksRec(tree, box_tree, scroll_policy, styles, frag_styles, child, flow, breaks, depth + 1)?;
             child = tree.boxes.items[@as(usize, child)].next_sibling;
         }
     }
 
-    if (!is_doc_box && height > 0.0) {
-        flow.finishContent(box_id, bottom);
+    // Match `FlowVisit::Leave` in `print.rs`: finish content and defer `break_after`
+    // so a box's own overflowing descendants cannot consume its `break-after`.
+    if (!is_doc_box && (height > 0.0 || frag.break_after_page)) {
+        if (height > 0.0) {
+            flow.finishContent(box_id, bottom);
+        }
+        if (frag.break_after_page) {
+            flow.break_pending = true;
+        }
     }
 }
 

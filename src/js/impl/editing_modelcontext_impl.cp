@@ -5928,6 +5928,7 @@ fn valueOverridePropName(cmd: []const u8): ([*:0]const u8)? {
     if (std.mem.eql(u8, cmd, "fontsize")) return "override_fontsize";
     if (std.mem.eql(u8, cmd, "forecolor")) return "override_forecolor";
     if (std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor")) return "override_backcolor";
+    if (std.mem.eql(u8, cmd, "createlink")) return "override_createlink";
     return null;
 }
 
@@ -5952,6 +5953,7 @@ fn clearAllValueOverrides(ctx: *JSContext, st: JSValue) {
         * = JS_SetPropertyStr(ctx, st, "override_fontsize", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_forecolor", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_backcolor", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_createlink", jsNull());
     }
 }
 
@@ -5989,7 +5991,8 @@ fn hasAnyValueOverride(ctx: *JSContext, st: JSValue): bool {
     return isOverridePropActive(ctx, st, "override_fontname") ||
         isOverridePropActive(ctx, st, "override_fontsize") ||
         isOverridePropActive(ctx, st, "override_forecolor") ||
-        isOverridePropActive(ctx, st, "override_backcolor");
+        isOverridePropActive(ctx, st, "override_backcolor") ||
+        isOverridePropActive(ctx, st, "override_createlink");
 }
 
 fn hasAnyActiveOverride(ctx: *JSContext, st: JSValue): bool {
@@ -14408,9 +14411,24 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                             const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
                             defer JS_FreeValue(ctx, next_sib);
                             splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, val, alloc);
-                            if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                            let kept_split_fc = false;
+                            if (std.mem.eql(u8, cmd, "forecolor") && c_so == 0 && c_eo == flen && ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                                const wp = getPropCStr(ctx, wrapper, "parentNode");
+                                if (jsIsObj(wp) && getPropInt(ctx, wp, "nodeType", 0) == 1) {
+                                    const wptag = getNodeTagLower(ctx, wp, alloc);
+                                    const wp_is_pure = isPureInlineValueElem(ctx, wp, wptag, cmd, alloc);
+                                    const wp_mismatch = wp_is_pure && !std.mem.eql(u8, wptag, wrap_tag);
+                                    if (wptag.len > 0) unsafe { alloc.free(wptag); }
+                                    if (wp_mismatch) {
+                                        splitOutOfPureInlineValueParentImpl(ctx, doc, wrapper, cmd, val, false, alloc);
+                                        kept_split_fc = true;
+                                    }
+                                }
+                                JS_FreeValue(ctx, wp);
+                            }
+                            if (!kept_split_fc && ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                                 unwrapPreservingChildren(ctx, wrapper);
-                            } else {
+                            } else if (!kept_split_fc) {
                                 mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
                                 if (jsIsObj(next_sib)) mergeWithPrevInlineValueWrapper(ctx, next_sib, cmd, alloc);
                             }
@@ -14652,9 +14670,24 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                         stripOrSplitSpanFontSize(ctx, doc, wrapper, alloc);
                     }
                     const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
-                    if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                    let kept_split_fc = false;
+                    if (std.mem.eql(u8, cmd, "forecolor") && ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                        const wp = getPropCStr(ctx, wrapper, "parentNode");
+                        if (jsIsObj(wp) && getPropInt(ctx, wp, "nodeType", 0) == 1) {
+                            const wptag = getNodeTagLower(ctx, wp, alloc);
+                            const wp_is_pure = isPureInlineValueElem(ctx, wp, wptag, cmd, alloc);
+                            const wp_mismatch = wp_is_pure && !std.mem.eql(u8, wptag, wrap_tag);
+                            if (wptag.len > 0) unsafe { alloc.free(wptag); }
+                            if (wp_mismatch) {
+                                splitOutOfPureInlineValueParentImpl(ctx, doc, wrapper, cmd, val, false, alloc);
+                                kept_split_fc = true;
+                            }
+                        }
+                        JS_FreeValue(ctx, wp);
+                    }
+                    if (!kept_split_fc && ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                         unwrapPreservingChildren(ctx, wrapper);
-                    } else {
+                    } else if (!kept_split_fc) {
                         mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
                         mergeInlineValueAcrossMonospace(ctx, wrapper, cmd, &sel_nodes, alloc);
                         if (jsIsObj(next_sib)) mergeWithPrevInlineValueWrapper(ctx, next_sib, cmd, alloc);
@@ -15908,6 +15941,9 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
             JS_FreeValue(ctx, ch);
         }
     }
+    if (delGetChildCount(ctx, dst_block) == 0) {
+        delEnsureBlockPlaceholderBr(ctx, doc, range, dst_block, alloc);
+    }
 
     const src_parent = getPropCStr(ctx, src_block, "parentNode");
     if (jsIsObj(src_parent)) {
@@ -16460,8 +16496,91 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                     return true;
                 }
 
+                if (jsIsObj(prev_item)) {
+                    const plc = getPropCStr(ctx, prev_item, "lastChild");
+                    const prev_has_child = jsIsObj(plc);
+                    const prev_ends_block = prev_has_child && getPropInt(ctx, plc, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, plc);
+                    const prev_ends_br = prev_has_child && delIsBrNode(ctx, plc, alloc);
+                    JS_FreeValue(ctx, plc);
+                    if (prev_has_child && !prev_ends_block && !prev_ends_br) {
+                        const ce_br = getPropCStr(ctx, doc, "createElement");
+                        if (JS_IsFunction(ctx, ce_br)) {
+                            const bj = jsNewString(ctx, "br");
+                            let bca: [1]JSValue = [bj];
+                            const br_el = unsafe { JS_Call(ctx, ce_br, doc, 1, @ptrCast(&bca[0])) };
+                            JS_FreeValue(ctx, bj);
+                            if (!jsIsException(br_el)) {
+                                delAppendChild(ctx, prev_item, br_el);
+                                JS_FreeValue(ctx, br_el);
+                            } else {
+                                * = JS_GetException(ctx);
+                            }
+                        }
+                        JS_FreeValue(ctx, ce_br);
+                    }
+                    const insert_offset = delGetChildCount(ctx, prev_item);
+                    let first_moved = jsNull();
+                    let mguard: usize = 0;
+                    while (delGetChildCount(ctx, list_item) > 0 && mguard < 4096) : (mguard += 1) {
+                        const ch = delGetChildAt(ctx, list_item, 0);
+                        if (!jsIsObj(ch)) {
+                            JS_FreeValue(ctx, ch);
+                            break;
+                        }
+                        if (!jsIsObj(first_moved)) {
+                            first_moved = unsafe { JS_DupValue(ctx, ch) };
+                        }
+                        delAppendChild(ctx, prev_item, ch);
+                        JS_FreeValue(ctx, ch);
+                    }
+                    delRemoveChild(ctx, list_elem, list_item);
+                    if (jsIsObj(first_moved) && getPropInt(ctx, first_moved, "nodeType", 0) == 3) {
+                        setRangeEndpoints(ctx, range, first_moved, 0, first_moved, 0);
+                    } else {
+                        setRangeEndpoints(ctx, range, prev_item, insert_offset, prev_item, insert_offset);
+                    }
+                    JS_FreeValue(ctx, first_moved);
+                    return true;
+                }
+
                 const list_parent = getPropCStr(ctx, list_elem, "parentNode");
                 defer JS_FreeValue(ctx, list_parent);
+                if (jsIsObj(list_parent) && getPropInt(ctx, list_parent, "nodeType", 0) == 1) {
+                    const lptag = getNodeTagLower(ctx, list_parent, alloc);
+                    const is_nested_list_parent = std.mem.eql(u8, lptag, "ol") || std.mem.eql(u8, lptag, "ul") || std.mem.eql(u8, lptag, "dl") || std.mem.eql(u8, lptag, "li");
+                    const lp_is_li = std.mem.eql(u8, lptag, "li");
+                    if (lptag.len > 0) unsafe { alloc.free(lptag); }
+                    if (is_nested_list_parent && (!jsIsObj(host) || !jsStrictEq(list_parent, host))) {
+                        if (lp_is_li) {
+                            const grand_parent = getPropCStr(ctx, list_parent, "parentNode");
+                            if (jsIsObj(grand_parent)) {
+                                const after_lp = getPropCStr(ctx, list_parent, "nextSibling");
+                                if (jsIsObj(after_lp)) {
+                                    delInsertBefore(ctx, grand_parent, list_item, after_lp);
+                                } else {
+                                    delAppendChild(ctx, grand_parent, list_item);
+                                }
+                                JS_FreeValue(ctx, after_lp);
+                            } else {
+                                delInsertBefore(ctx, list_parent, list_item, list_elem);
+                            }
+                            JS_FreeValue(ctx, grand_parent);
+                        } else {
+                            delInsertBefore(ctx, list_parent, list_item, list_elem);
+                        }
+                        if (delGetChildCount(ctx, list_elem) == 0) {
+                            delRemoveChild(ctx, list_parent, list_elem);
+                        }
+                        const lfc = getPropCStr(ctx, list_item, "firstChild");
+                        if (jsIsObj(lfc) && getPropInt(ctx, lfc, "nodeType", 0) == 3) {
+                            setRangeEndpoints(ctx, range, lfc, 0, lfc, 0);
+                        } else {
+                            setRangeEndpoints(ctx, range, list_item, 0, list_item, 0);
+                        }
+                        JS_FreeValue(ctx, lfc);
+                        return true;
+                    }
+                }
                 const ce_fn = getPropCStr(ctx, doc, "createElement");
                 defer JS_FreeValue(ctx, ce_fn);
                 if (jsIsObj(list_parent) && JS_IsFunction(ctx, ce_fn)) {
@@ -17139,6 +17258,31 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
         if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
         let aa: [1]JSValue = [node];
         const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+    }
+}
+
+fn wrapNodeWithLinkOverride(ctx: *JSContext, doc: JSValue, node: JSValue, href_val: []const u8) {
+    if (!jsIsObj(node) || href_val.len == 0) return;
+    const parent = getPropCStr(ctx, node, "parentNode");
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, parent);
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!jsIsObj(parent) || !JS_IsFunction(ctx, ce_fn)) return;
+
+    const a_el = fbCreateElem(ctx, doc, ce_fn, "a");
+    if (!jsIsObj(a_el)) {
+        JS_FreeValue(ctx, a_el);
+        return;
+    }
+    defer JS_FreeValue(ctx, a_el);
+    callSetAttribute(ctx, a_el, "href", href_val);
+    fbInsertBefore(ctx, parent, a_el, node);
+    const app_fn = getPropCStr(ctx, a_el, "appendChild");
+    defer JS_FreeValue(ctx, app_fn);
+    if (JS_IsFunction(ctx, app_fn)) {
+        let aa: [1]JSValue = [node];
+        const ar = unsafe { JS_Call(ctx, app_fn, a_el, 1, @ptrCast(&aa[0])) };
         if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
     }
 }
@@ -19499,13 +19643,15 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     const ov_fs = getValueOverrideSlice(ctx, st, "fontsize", alloc);
     const ov_fg = getValueOverrideSlice(ctx, st, "forecolor", alloc);
     const ov_bg = getValueOverrideSlice(ctx, st, "backcolor", alloc);
+    const ov_link = getValueOverrideSlice(ctx, st, "createlink", alloc);
     defer if (ov_fn != null) unsafe { alloc.free(ov_fn.?); }
     defer if (ov_fs != null) unsafe { alloc.free(ov_fs.?); }
     defer if (ov_fg != null) unsafe { alloc.free(ov_fg.?); }
     defer if (ov_bg != null) unsafe { alloc.free(ov_bg.?); }
+    defer if (ov_link != null) unsafe { alloc.free(ov_link.?); }
     const has_saved_wrappers = saved_wrappers.items.len > 0 && !stepped_into_wrappers;
     const has_bool_overrides = hasAnyBoolStyleOverride(ctx, st);
-    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || has_bool_overrides || saved_fg != null || has_saved_wrappers;
+    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || ov_link != null || has_bool_overrides || saved_fg != null || has_saved_wrappers;
 
     // If range is in an Element, remove trailing/placeholder <br> or step into adjacent Text node
     {
@@ -19657,6 +19803,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     const end_off = utf16LenOfUtf8(text_val);
                     setRangeEndpoints(ctx, range, tn, end_off, tn, end_off);
                     JS_FreeValue(ctx, tn);
@@ -19757,6 +19904,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     clearAllValueOverrides(ctx, st);
                     clearAllStyleOverrides(ctx, st);
                 }
@@ -19777,6 +19925,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
                 if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                 if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                 clearAllValueOverrides(ctx, st);
                 clearAllStyleOverrides(ctx, st);
                 const end_off_el = utf16LenOfUtf8(text_val);
@@ -22494,6 +22643,54 @@ fn pushInsertUndoEntry(ctx: *JSContext, st: JSValue, parent: JSValue, nodes: []c
     unsafe { * = JS_SetPropertyStr(ctx, st, "redoStack", empty_redo); }
 }
 
+fn jsStrEqualsCStr(ctx: *JSContext, v: JSValue, target: []const u8): bool {
+    if (v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    return std.mem.eql(u8, unsafe { ptr.?[0..len] }, target);
+}
+
+fn jsStrEquals(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) return false;
+    let len_a: usize = 0;
+    const ptr_a = JS_ToCStringLen2(ctx, &len_a, a, 0);
+    if (ptr_a == null) return false;
+    defer JS_FreeCString(ctx, ptr_a);
+    let len_b: usize = 0;
+    const ptr_b = JS_ToCStringLen2(ctx, &len_b, b, 0);
+    if (ptr_b == null) return false;
+    defer JS_FreeCString(ctx, ptr_b);
+    return std.mem.eql(u8, unsafe { ptr_a.?[0..len_a] }, unsafe { ptr_b.?[0..len_b] });
+}
+
+fn pushSnapshotUndoEntry(ctx: *JSContext, st: JSValue, host: JSValue, before_html: JSValue, after_html: JSValue) {
+    if (!jsIsObj(host)) return;
+    if (before_html.tag != JS_TAG_STRING || after_html.tag != JS_TAG_STRING) return;
+    if (jsStrEquals(ctx, before_html, after_html)) return;
+    const undo_stack = getOrInitStackProp(ctx, st, "undoStack");
+    defer JS_FreeValue(ctx, undo_stack);
+    const entry = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, entry, "kind", jsNewString(ctx, "snapshot"));
+        * = JS_SetPropertyStr(ctx, entry, "host", JS_DupValue(ctx, host));
+        * = JS_SetPropertyStr(ctx, entry, "beforeHTML", JS_DupValue(ctx, before_html));
+        * = JS_SetPropertyStr(ctx, entry, "afterHTML", JS_DupValue(ctx, after_html));
+    }
+    const push_fn = getPropCStr(ctx, undo_stack, "push");
+    if (JS_IsFunction(ctx, push_fn)) {
+        let pa: [1]JSValue = [entry];
+        const pr = unsafe { JS_Call(ctx, push_fn, undo_stack, 1, @ptrCast(&pa[0])) };
+        if (jsIsException(pr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, pr);
+    }
+    JS_FreeValue(ctx, push_fn);
+    JS_FreeValue(ctx, entry);
+    // Clear redoStack on new edit
+    const empty_redo = JS_NewArray(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "redoStack", empty_redo); }
+}
+
 fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool): bool {
     const src_stack = if (is_redo) getOrInitStackProp(ctx, st, "redoStack") else getOrInitStackProp(ctx, st, "undoStack");
     const dst_stack = if (is_redo) getOrInitStackProp(ctx, st, "undoStack") else getOrInitStackProp(ctx, st, "redoStack");
@@ -22514,6 +22711,30 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     }
     defer JS_FreeValue(ctx, entry);
     if (!jsIsObj(entry)) return false;
+
+    const kind = getPropCStr(ctx, entry, "kind");
+    defer JS_FreeValue(ctx, kind);
+    if (jsStrEqualsCStr(ctx, kind, "snapshot")) {
+        const host = getPropCStr(ctx, entry, "host");
+        defer JS_FreeValue(ctx, host);
+        if (!jsIsObj(host) || !isNodeConnectedToDoc(ctx, host, doc)) return false;
+        const target_html = if (is_redo) getPropCStr(ctx, entry, "afterHTML") else getPropCStr(ctx, entry, "beforeHTML");
+        defer JS_FreeValue(ctx, target_html);
+        if (target_html.tag != JS_TAG_STRING) return false;
+        const sr = unsafe { JS_SetPropertyStr(ctx, host, "innerHTML", JS_DupValue(ctx, target_html)) };
+        if (sr < 0) {
+            * = JS_GetException(ctx);
+            return false;
+        }
+        const push_fn_s = getPropCStr(ctx, dst_stack, "push");
+        if (JS_IsFunction(ctx, push_fn_s)) {
+            let pa_s: [1]JSValue = [entry];
+            const pr_s = unsafe { JS_Call(ctx, push_fn_s, dst_stack, 1, @ptrCast(&pa_s[0])) };
+            if (jsIsException(pr_s)) * = JS_GetException(ctx) else JS_FreeValue(ctx, pr_s);
+        }
+        JS_FreeValue(ctx, push_fn_s);
+        return true;
+    }
 
     const parent = getPropCStr(ctx, entry, "parent");
     const nodes = getPropCStr(ctx, entry, "nodes");
@@ -23815,6 +24036,22 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (vs := valueToSlice(ctx, value, alloc)) href_s = vs;
         }
         defer if (href_s.len > 0) unsafe { alloc.free(href_s); }
+        syncOverridesWithRange(ctx, st, range);
+        const sc_cl = getPropCStr(ctx, range, "startContainer");
+        const ec_cl = getPropCStr(ctx, range, "endContainer");
+        defer JS_FreeValue(ctx, sc_cl);
+        defer JS_FreeValue(ctx, ec_cl);
+        const so_cl = getPropInt(ctx, range, "startOffset", 0);
+        const eo_cl = getPropInt(ctx, range, "endOffset", 0);
+        if (jsStrictEq(sc_cl, ec_cl) && so_cl == eo_cl) {
+            if (href_s.len > 0) {
+                setValueOverride(ctx, st, "createlink", href_s);
+                recordOverrideRange(ctx, st, range);
+                return jsBool(true);
+            }
+            return jsBool(false);
+        }
+        clearValueOverride(ctx, st, "createlink");
         return jsBool(performCreateLink(ctx, doc, range, href_s));
     }
 
@@ -23945,12 +24182,19 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         JS_FreeValue(ctx, sc_del);
         defer JS_FreeValue(ctx, host_del);
         const host_had_children = jsIsObj(host_del) && delGetChildCount(ctx, host_del) > 0;
+        const before_html_del = if (jsIsObj(host_del)) getPropCStr(ctx, host_del, "innerHTML") else jsUndefined();
+        defer JS_FreeValue(ctx, before_html_del);
         const swc_del_v = getPropCStr(ctx, st, "styleWithCSS");
         const swc_del = jsToBool(ctx, swc_del_v);
         JS_FreeValue(ctx, swc_del_v);
         const ok_del = performDeleteOrForwardDelete(ctx, doc, range, std.mem.eql(u8, cmd, "forwarddelete"), dps_s, swc_del);
         if (ok_del && host_had_children) {
             delEnsureEditingHostPlaceholderBr(ctx, doc, range, host_del, alloc);
+        }
+        if (ok_del && jsIsObj(host_del)) {
+            const after_html_del = getPropCStr(ctx, host_del, "innerHTML");
+            pushSnapshotUndoEntry(ctx, st, host_del, before_html_del, after_html_del);
+            JS_FreeValue(ctx, after_html_del);
         }
         if (ok_del && had_ov_del) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(ok_del);
@@ -24072,7 +24316,18 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const sep_ip: []const u8 = if (std.mem.eql(u8, dps_ip, "p")) "p" else "div";
         syncOverridesWithRange(ctx, st, range);
         const had_ov_ip = hasAnyActiveOverride(ctx, st);
+        const sc_ip = getPropCStr(ctx, range, "startContainer");
+        const host_ip = getEditingHost(ctx, sc_ip);
+        JS_FreeValue(ctx, sc_ip);
+        defer JS_FreeValue(ctx, host_ip);
+        const before_html_ip = if (jsIsObj(host_ip)) getPropCStr(ctx, host_ip, "innerHTML") else jsUndefined();
+        defer JS_FreeValue(ctx, before_html_ip);
         const ok_ip = performInsertParagraph(ctx, doc, range, sep_ip, alloc);
+        if (ok_ip && jsIsObj(host_ip)) {
+            const after_html_ip = getPropCStr(ctx, host_ip, "innerHTML");
+            pushSnapshotUndoEntry(ctx, st, host_ip, before_html_ip, after_html_ip);
+            JS_FreeValue(ctx, after_html_ip);
+        }
         if (ok_ip && had_ov_ip) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(ok_ip);
     }

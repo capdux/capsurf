@@ -481,7 +481,8 @@ fn ugFmtPrecision6(alloc: std.mem.Allocator, n: f64): []const u8 {
 }
 
 fn ugFormatCssPx(alloc: std.mem.Allocator, n: f64): []const u8 {
-    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0px";
+    if (std.math.isInf(n)) return if (n < 0.0) "-10000000px" else "10000000px";
+    if (std.math.isNan(n) || @abs(n) < 1.0e-9) return "0px";
     const num_s = ugFmtPrecision6(alloc, n);
     return std.fmt.allocPrint(alloc, "{s}px", .{num_s}) catch "0px";
 }

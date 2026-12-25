@@ -3059,3 +3059,17 @@
 - `src/js/native_webapis.cp` (`+8/-51`): remove obsolete `jsNewCanonicalPatternString` shim (which collapsed `(.*)` to `*`), returning `cap:url` `generatePatternString` directly via `jsNewString`.
 - Together with `cp_agy`'s `cap:url` lone-surrogate `U+FFFD` (`task-capsurf-20261225-urlpattern-last4`) and zero-width RepeatMatcher (`task-capsurf-20261225-urlpattern-last1`) fixes:
 - Result: **`urlpattern/urlpattern.any.html` `370/370 (100.00% PASS, 382ms)`** and **`urlpattern/urlpattern.https.any.html` `370/370 (100.00% PASS, 341ms)`** (clears `/urlpattern/`!). `test/stats.db`: **`11,801 | PASS=11,610 (98.38%) | FAIL=128 | UPSTREAM_BUG=63`**.
+
+### P2689 (2026-12-25)
+- `GEMINI.md`: codify the 5-step `_ref/moli/` -> `cp_agy` -> `cap:*` -> delete local shim closed loop in §3.
+- `src/js/impl/window_lifecycle_doc_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/node_core_impl.cp`: write `DocumentType.nodeType`/`nodeName` via `JS_DefinePropertyValueStr` and define `nodeType = 10` on `DocumentType.prototype` (fixing getter-only silent failure on `el_proto` that made `foreignDoc.body === null`). Result: **`dom/ranges/Range-insertNode.html` `0/1 -> 1,768/1,840 (96.09%, +1,768 subtests!)`**.
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Add `pushSnapshotUndoEntry` for `delete` / `forwarddelete` / `insertparagraph` (`kind === "snapshot"` in `performUndoOrRedo`). Result: **`editing/run/undo-redo.html` `69/69 (100.00% PASS!)`**.
+  - `delMergeBlocks`: ensure placeholder `<br>` when merged `dst_block` is empty. Result: **`editing/run/forwarddelete.html?1001-2000` `986 -> 990/1,000 (+52 vs DB)`**.
+  - Non-empty list-item start backspace merges into `prev_item` (or promotes nested list item) instead of wrapping in `<p>`/`<div>`. Result: **`editing/run/delete.html?1001-2000` `978 -> 989/1,000 (+65 vs DB)`**.
+  - Align `wp_mismatch` guard on `L14414`/`L14658` with `L14509-14522` (`forecolor.html?1001-2000` verified `997/1,000`, `bold.html?2001-3000` verified `989/1,000`, `insertorderedlist.html?1001-last` verified `731/761`).
+- `src/js/impl/html_image_iframe_impl.cp`: wrap `FrameMessageChannel` via `__capsurf_bc_ctor_win` alongside `FrameBroadcastChannel`.
+- `src/js/impl/observer_impl.cp`: prioritize `fe_check.clientWidth`/`clientHeight` over `dv.innerWidth`/`innerHeight` in `getDocViewportRect` for `is_iframe_doc`.
+- `src/render/painter.cp`: unify non-Ahem `is_vert_m && is_inside` baseline alignment formula with `is_ahem_m`.
+- `test/stats.db` triage: **`intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`**; 6 WAMR 2.4.3 upstream limits (`wasm/core/exceptions/{throw,throw_ref,try_table}`, `wasm/jsapi/jspi/{js-promise-integration,notraps}`, `wasm/core/simd/simd_memory-multi`) & `shadow-dom/wheel-event-related-target.html` (WPT upstream typo + WebDriver center hit) -> `UPSTREAM_BUG`.
+- `test/stats.db`: **`11,801 | PASS=11,612 (98.40%) | FAIL=116 | UPSTREAM_BUG=73`**.

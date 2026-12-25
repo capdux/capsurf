@@ -3604,6 +3604,25 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameBroadcastChannel, "BroadcastChannel");
             \\    win.BroadcastChannel = FrameBroadcastChannel;
             \\  }
+            \\  if (typeof pageGlobal.MessageChannel === "function" && (!win.MessageChannel || win.MessageChannel === pageGlobal.MessageChannel)) {
+            \\    var BaseMC = pageGlobal.MessageChannel;
+            \\    var FrameMessageChannel = function MessageChannel() {
+            \\      if (!(this instanceof FrameMessageChannel)) {
+            \\        throw new TypeError("Failed to construct 'MessageChannel': Please use the 'new' operator.");
+            \\      }
+            \\      var prev = globalThis.__capsurf_bc_ctor_win;
+            \\      globalThis.__capsurf_bc_ctor_win = win;
+            \\      try {
+            \\        return Reflect.construct(BaseMC, arguments, new.target || FrameMessageChannel);
+            \\      } finally {
+            \\        globalThis.__capsurf_bc_ctor_win = prev;
+            \\      }
+            \\    };
+            \\    FrameMessageChannel.prototype = BaseMC.prototype;
+            \\    Object.setPrototypeOf(FrameMessageChannel, BaseMC);
+            \\    markNativeFn(FrameMessageChannel, "MessageChannel");
+            \\    win.MessageChannel = FrameMessageChannel;
+            \\  }
             \\  if (typeof pageGlobal.CSSStyleSheet === "function" && (!win.CSSStyleSheet || win.CSSStyleSheet === pageGlobal.CSSStyleSheet)) {
             \\    var BaseCSSStyleSheet = pageGlobal.CSSStyleSheet;
             \\    var FrameCSSStyleSheet = function CSSStyleSheet() {
@@ -4763,16 +4782,40 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    var SecErr = (effCw && effCw.DOMException) || g.DOMException || DOMException;
             \\    return new SecErr(msg, "SecurityError");
             \\  }
-            \\  function wrapCrossOriginWin(targetWin) {
+            \\  function hasDisallowedSandboxTopNav() {
+            \\    try {
+            \\      if (iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
+            \\        var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\        var toks = sb ? sb.split(/\s+/) : [];
+            \\        if (toks.indexOf("allow-top-navigation") === -1) return true;
+            \\      }
+            \\      var csb = (iframeEl && iframeEl._cspSandbox !== undefined && iframeEl._cspSandbox !== null)
+            \\        ? iframeEl._cspSandbox
+            \\        : ((contentWindow && contentWindow.document && contentWindow.document._cspSandbox !== undefined) ? contentWindow.document._cspSandbox : null);
+            \\      if (csb !== null) {
+            \\        var csbStr = String(csb || "").trim().toLowerCase();
+            \\        var csbToks = csbStr ? csbStr.split(/\s+/) : [];
+            \\        if (csbToks.indexOf("allow-top-navigation") === -1) return true;
+            \\      }
+            \\    } catch (e) {}
+            \\    return false;
+            \\  }
+            \\  function wrapCrossOriginWin(targetWin, ownerWin) {
             \\    if (!targetWin || typeof Proxy !== "function") return targetWin;
+            \\    var boundOwnerWin = ownerWin || contentWindow;
             \\    var rawTargetWin = (targetWin && targetWin.__capsurf_raw_win) || targetWin;
             \\    if (xoWinCache && xoWinCache.has(rawTargetWin)) return xoWinCache.get(rawTargetWin);
             \\    var allowed = { postMessage: 1, closed: 1, frames: 1, length: 1, opener: 1, parent: 1, self: 1, top: 1, window: 1, location: 1, blur: 1, focus: 1, close: 1 };
             \\    function checkSandboxTopNav(t) {
             \\      var rawT = (t && t.__capsurf_raw_win) || t;
             \\      var stack = g.__capsurf_active_window_stack;
-            \\      var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : contentWindow;
+            \\      var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : boundOwnerWin;
             \\      var rawCaller = (callerWin && callerWin.__capsurf_raw_win) || callerWin;
+            \\      var rawOwner = (boundOwnerWin && boundOwnerWin.__capsurf_raw_win) || boundOwnerWin;
+            \\      if (!rawCaller || (rawCaller === rawT && rawOwner && rawOwner !== rawT)) {
+            \\        callerWin = boundOwnerWin;
+            \\        rawCaller = rawOwner;
+            \\      }
             \\      if (!rawCaller || rawCaller === rawT) return;
             \\      var anc = rawT;
             \\      for (var ad = 0; anc && ad < 32; ad++) {
@@ -4842,6 +4885,29 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;
             \\        if (callerWin && isSameOriginDomainWin(callerWin, rawTargetWin)) {
             \\          var rv = t[prop];
+            \\          if (prop === "location" && rv && typeof rv === "object" && (isOpaqueSandboxedFrame() || hasDisallowedSandboxTopNav())) {
+            \\            return new Proxy(rv, {
+            \\              get: function (lt, lp) {
+            \\                if (lp === "replace") {
+            \\                  return function (url) { checkSandboxTopNav(t); return lt.replace(url); };
+            \\                }
+            \\                if (lp === "assign") {
+            \\                  return function (url) { checkSandboxTopNav(t); return lt.assign(url); };
+            \\                }
+            \\                var lrv = lt[lp];
+            \\                return typeof lrv === "function" ? lrv.bind(lt) : lrv;
+            \\              },
+            \\              set: function (lt, lp, lv) {
+            \\                if (lp === "href") {
+            \\                  checkSandboxTopNav(t);
+            \\                  lt.href = lv;
+            \\                  return true;
+            \\                }
+            \\                lt[lp] = lv;
+            \\                return true;
+            \\              }
+            \\            });
+            \\          }
             \\          return typeof rv === "function" ? rv.bind(t) : rv;
             \\        }
             \\        if (prop === "window" || prop === "self" || prop === "frames") return proxy;
@@ -4944,9 +5010,9 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    return proxy;
             \\  }
             \\  function shouldWrapParentForCaller(targetWin) {
+            \\    if (isOpaqueSandboxedFrame() || hasDisallowedSandboxTopNav()) return true;
             \\    var stack = g.__capsurf_active_window_stack;
             \\    if (Array.isArray(stack) && stack.length > 0 && stack[stack.length - 1] !== contentWindow) return false;
-            \\    if (isOpaqueSandboxedFrame()) return true;
             \\    var tw = targetWin || parentWin;
             \\    return Boolean(tw && !isSameOriginDomainWin(contentWindow, tw));
             \\  }
@@ -7422,6 +7488,14 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     // Synchronously discard nested child iframes/frames inside this browsing context
     unsafe {
         * = JS_SetPropertyStr(ctx, cw, "_detached", jsBool(true));
+    }
+    {
+        const cmp_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_close_message_ports_for_window") };
+        if (JS_IsFunction(ctx, cmp_fn)) {
+            const cmp_r = iiCall1(ctx, cmp_fn, g, cw);
+            JS_FreeValue(ctx, cmp_r);
+        }
+        JS_FreeValue(ctx, cmp_fn);
     }
     {
         const cw_doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };

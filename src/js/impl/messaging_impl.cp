@@ -3,6 +3,12 @@
 
 import { OwnedBytes, ManagedVec } from "cap:col";
 import {
+    MessagePortId,
+    MessagePortOwnerId,
+    MessagePortPollKind,
+    MessagePortRegistry,
+} from "cap:web/messaging";
+import {
     JSRuntime,
     JSContext,
     JSClassDef,
@@ -361,10 +367,13 @@ struct QueuedPortMessage {
 struct MessagePortData {
     slot_id: u32,
     entangled_slot: u32,
+    reg_port_id: MessagePortId,
+    owner_id: MessagePortOwnerId,
     started: bool,
     closed: bool,
     flush_scheduled: bool,
     pending_close: bool,
+    owner_win: JSValue,
     onmessage: JSValue,
     onmessageerror: JSValue,
     onclose: JSValue,
@@ -379,6 +388,28 @@ struct PortSlot {
 }
 
 let g_port_slots: ManagedVec<PortSlot> = ManagedVec<PortSlot>.init(std.heap.c_allocator);
+@tls let g_mp_registry: MessagePortRegistry = MessagePortRegistry.init(std.heap.c_allocator);
+const ZERO_PORT_ID: MessagePortId = @as(MessagePortId, 0);
+const ZERO_OWNER_ID: MessagePortOwnerId = @as(MessagePortOwnerId, 0);
+
+fn ctxOwnerId(ctx: *JSContext): MessagePortOwnerId {
+    const addr: usize = unsafe { @intFromPtr(ctx) };
+    return @as(u64, addr);
+}
+
+fn closeRegistryPort(port_id: MessagePortId) {
+    if (port_id == 0) return;
+    let res = g_mp_registry.closeMessagePort(port_id) catch return;
+    * = res;
+}
+
+fn syncPendingCloseFromRegistry(data: *MessagePortData) {
+    if (data.pending_close || data.reg_port_id == 0) return;
+    let poll = g_mp_registry.pollMessagePort(data.reg_port_id, data.started);
+    if (poll.kind == MessagePortPollKind.Close) {
+        data.pending_close = true;
+    }
+}
 
 fn allocPortSlot(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData): u32 {
     if (g_port_slots.items.len == 0) {
@@ -439,10 +470,13 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
     data.* = MessagePortData{
         slot_id: 0,
         entangled_slot: 0,
+        reg_port_id: ZERO_PORT_ID,
+        owner_id: ctxOwnerId(ctx),
         started: false,
         closed: false,
         flush_scheduled: false,
         pending_close: false,
+        owner_win: getBcOwnerWindow(ctx),
         onmessage: jsNull(),
         onmessageerror: jsNull(),
         onclose: jsNull(),
@@ -463,6 +497,10 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         const peer_slot_id = data.entangled_slot;
         data.entangled_slot = 0;
         freePortSlot(data.slot_id);
+        if (data.reg_port_id != 0) {
+            closeRegistryPort(data.reg_port_id);
+            data.reg_port_id = ZERO_PORT_ID;
+        }
         if (slot := getPortSlot(peer_slot_id)) {
             if (peer_data := slot.data_ptr) {
                 if (!peer_data.closed) {
@@ -471,6 +509,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
                 }
             }
         }
+        JS_FreeValueRT(rt, data.owner_win);
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onmessageerror);
         JS_FreeValueRT(rt, data.onclose);
@@ -487,6 +526,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
 @c fn qjs_messageport_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
     if (ptr := JS_GetOpaque(val, g_messageport_class_id)) {
         const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onmessageerror, mark_func);
         JS_MarkValue(rt, data.onclose, mark_func);
@@ -516,11 +556,14 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         dispatchEventOnTarget(ctx, port_obj, evt);
         JS_FreeValue(ctx, evt);
     }
-    if (data.started && !data.closed && data.queue.items.len == 0 && data.pending_close) {
-        data.pending_close = false;
-        const close_evt = createSimpleEventObj(ctx, "close");
-        dispatchEventOnTarget(ctx, port_obj, close_evt);
-        JS_FreeValue(ctx, close_evt);
+    if (data.started && !data.closed && data.queue.items.len == 0) {
+        syncPendingCloseFromRegistry(data);
+        if (data.pending_close) {
+            data.pending_close = false;
+            const close_evt = createSimpleEventObj(ctx, "close");
+            dispatchEventOnTarget(ctx, port_obj, close_evt);
+            JS_FreeValue(ctx, close_evt);
+        }
     }
     if (data.started && !data.closed && (data.queue.items.len > 0 || data.pending_close)) {
         schedulePortFlush(ctx, port_obj, data);
@@ -538,6 +581,34 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     JS_FreeValue(ctx, task_fn);
 }
 
+fn closeMessagePortData(ctx: *JSContext, data: *MessagePortData) {
+    if (data.closed && data.reg_port_id == 0 && data.entangled_slot == 0) return;
+    data.closed = true;
+    for (item of data.queue.items) {
+        JS_FreeValue(ctx, item.data);
+        JS_FreeValue(ctx, item.ports);
+    }
+    data.queue.clearRetainingCapacity();
+    if (data.reg_port_id != 0) {
+        closeRegistryPort(data.reg_port_id);
+        data.reg_port_id = ZERO_PORT_ID;
+    }
+    const peer_slot_id = data.entangled_slot;
+    data.entangled_slot = 0;
+    if (peer_slot := getPortSlot(peer_slot_id)) {
+        if (peer_data := peer_slot.data_ptr) {
+            if (!peer_data.closed) {
+                peer_data.entangled_slot = 0;
+                peer_data.pending_close = true;
+                if (peer_data.started) {
+                    const target_ctx = peer_slot.ctx ?? ctx;
+                    schedulePortFlush(target_ctx, peer_slot.port_obj, peer_data);
+                }
+            }
+        }
+    }
+}
+
 pub fn flushPendingMessagePortCloses(ctx: *JSContext) {
     if (g_port_slots.items.len <= 1) return;
     let i: usize = 1;
@@ -547,9 +618,62 @@ pub fn flushPendingMessagePortCloses(ctx: *JSContext) {
         if (sctx := slot.ctx) {
             if (sctx != ctx) continue;
             if (peer_data := slot.data_ptr) {
-                if (peer_data.started && !peer_data.closed && peer_data.pending_close) {
-                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                if (!peer_data.closed && peer_data.owner_win.tag == JS_TAG_OBJECT && !jsIsNull(peer_data.owner_win)) {
+                    if (isBcWindowDetached(ctx, peer_data.owner_win)) {
+                        closeMessagePortData(ctx, peer_data);
+                        continue;
+                    }
                 }
+                if (peer_data.started && !peer_data.closed) {
+                    syncPendingCloseFromRegistry(peer_data);
+                    if (peer_data.pending_close) {
+                        schedulePortFlush(ctx, slot.port_obj, peer_data);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn closeMessagePortsForWindow(ctx: *JSContext, win: JSValue) {
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return;
+    if (g_port_slots.items.len <= 1) return;
+    const win_key = win.u.uint64;
+    let i: usize = 1;
+    while (i < g_port_slots.items.len) : (i += 1) {
+        const slot = g_port_slots.items[i];
+        if (!slot.active) continue;
+        if (sctx := slot.ctx) {
+            if (sctx != ctx) continue;
+            if (data := slot.data_ptr) {
+                if (data.owner_win.tag == JS_TAG_OBJECT && !jsIsNull(data.owner_win) && data.owner_win.u.uint64 == win_key) {
+                    closeMessagePortData(ctx, data);
+                }
+            }
+        }
+    }
+}
+
+@c fn qjs_capsurf_close_message_ports_for_window(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc >= 1) {
+        closeMessagePortsForWindow(ctx, unsafe { argv[0] });
+    }
+    return jsUndefined();
+}
+
+pub fn closeMessagePortsForContext(ctx: *JSContext) {
+    if (g_port_slots.items.len <= 1) return;
+    const owner = ctxOwnerId(ctx);
+    let i: usize = 1;
+    while (i < g_port_slots.items.len) : (i += 1) {
+        const slot = g_port_slots.items[i];
+        if (!slot.active) continue;
+        if (sctx := slot.ctx) {
+            if (sctx != ctx) continue;
+            if (data := slot.data_ptr) {
+                if (data.owner_id != 0 && data.owner_id != owner) continue;
+                closeMessagePortData(ctx, data);
             }
         }
     }
@@ -598,6 +722,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     syncEventHandlerSlot(ctx, this_val, "message", data.onmessage);
     if (!data.started) {
         data.started = true;
+        syncPendingCloseFromRegistry(data);
         schedulePortFlush(ctx, this_val, data);
     }
     return jsUndefined();
@@ -657,6 +782,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
     if (data.started) return jsUndefined();
     data.started = true;
+    syncPendingCloseFromRegistry(data);
     schedulePortFlush(ctx, this_val, data);
     return jsUndefined();
 }
@@ -675,6 +801,11 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     }
     data.queue.clearRetainingCapacity();
 
+    if (data.reg_port_id != 0) {
+        closeRegistryPort(data.reg_port_id);
+        data.reg_port_id = ZERO_PORT_ID;
+    }
+
     const peer_slot_id = data.entangled_slot;
     data.entangled_slot = 0;
     if (slot := getPortSlot(peer_slot_id)) {
@@ -683,7 +814,8 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
                 peer_data.entangled_slot = 0;
                 peer_data.pending_close = true;
                 if (peer_data.started) {
-                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                    const target_ctx = slot.ctx ?? ctx;
+                    schedulePortFlush(target_ctx, slot.port_obj, peer_data);
                 }
             }
         }
@@ -745,7 +877,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     }
     defer JS_FreeValue(ctx, transfer_list);
 
-    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, transfer_list, this_val);
+    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, transfer_list, this_val, jsUndefined());
     if (!clone_res.ok) return jsException();
 
     if (data.closed) {
@@ -767,7 +899,8 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
                     return webidlThrowTypeError(ctx, "Out of memory");
                 };
                 if (peer_data.started) {
-                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                    const target_ctx = slot.ctx ?? ctx;
+                    schedulePortFlush(target_ctx, slot.port_obj, peer_data);
                 }
                 return jsUndefined();
             }
@@ -858,6 +991,14 @@ struct MessageChannelData {
         const d2 = unsafe { @as(*MessagePortData, @ptrCast(ptr2.?)) };
         d1.entangled_slot = d2.slot_id;
         d2.entangled_slot = d1.slot_id;
+        const owner = ctxOwnerId(ctx);
+        d1.owner_id = owner;
+        d2.owner_id = owner;
+        const pair_opt = g_mp_registry.createEntangledMessagePortPair(owner) catch null;
+        if (pair := pair_opt) {
+            d1.reg_port_id = pair.port1;
+            d2.reg_port_id = pair.port2;
+        }
     }
 
     // QuickJS opaque MessageChannelData owned by JS GC finalizer.
@@ -1697,7 +1838,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     return out;
 }
 
-fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSValue, source_port: JSValue): CloneResult {
+fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSValue, source_port: JSValue, target_win: JSValue): CloneResult {
     const alloc = std.heap.c_allocator;
     let state = CloneState{
         ctx: ctx,
@@ -1892,6 +2033,30 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 cdata.pending_close = true;
                 odata.pending_close = false;
             }
+            if (target_win.tag == JS_TAG_OBJECT && !jsIsNull(target_win)) {
+                JS_FreeValue(ctx, cdata.owner_win);
+                cdata.owner_win = JS_DupValue(ctx, target_win);
+            }
+            if (odata.reg_port_id != 0) {
+                g_mp_registry.detachMessagePortOwnerForTransfer(odata.reg_port_id);
+                cdata.reg_port_id = odata.reg_port_id;
+                odata.reg_port_id = ZERO_PORT_ID;
+                odata.owner_id = ZERO_OWNER_ID;
+                cdata.owner_id = ctxOwnerId(ctx);
+                if (peer_wake := g_mp_registry.attachMessagePortOwner(cdata.reg_port_id, cdata.owner_id)) {
+                    if (peer_wake.task_val.includes_close) {
+                        cdata.pending_close = true;
+                    }
+                    if (cdata.started) {
+                        if (cslot := getPortSlot(cdata.slot_id)) {
+                            const target_ctx = cslot.ctx ?? ctx;
+                            schedulePortFlush(target_ctx, cslot.port_obj, cdata);
+                        } else {
+                            schedulePortFlush(ctx, pt.cloned, cdata);
+                        }
+                    }
+                }
+            }
             const peer_slot_id = odata.entangled_slot;
             if (pslot := getPortSlot(peer_slot_id)) {
                 if (pdata := pslot.data_ptr) {
@@ -1929,7 +2094,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
     }
     defer JS_FreeValue(ctx, transfer);
 
-    const res = structuredCloneInternal(ctx, val, transfer, jsUndefined());
+    const res = structuredCloneInternal(ctx, val, transfer, jsUndefined(), jsUndefined());
     if (!res.ok) return jsException();
     JS_FreeValue(ctx, res.ports);
     return res.data;
@@ -1940,8 +2105,9 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const transfer = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const src_port = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    const target_win = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
 
-    const res = structuredCloneInternal(ctx, val, transfer, src_port);
+    const res = structuredCloneInternal(ctx, val, transfer, src_port, target_win);
     if (!res.ok) return jsException();
 
     const out = JS_NewObject(ctx);
@@ -2021,6 +2187,7 @@ fn freeBcSlot(slot_id: u32) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
         freeBcSlot(data.slot_id);
         JS_FreeValueRT(rt, data.owner_win);
+        JS_FreeValueRT(rt, data.owner_win);
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onmessageerror);
         const alloc = std.heap.c_allocator;
@@ -2035,6 +2202,7 @@ fn freeBcSlot(slot_id: u32) {
 @c fn qjs_broadcastchannel_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
     if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onmessageerror, mark_func);
@@ -2875,7 +3043,7 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
         return jsUndefined();
     }
 
-    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, jsUndefined(), jsUndefined());
+    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, jsUndefined(), jsUndefined(), jsUndefined());
     if (!clone_res.ok) return jsException();
     JS_FreeValue(ctx, clone_res.ports);
     const cloned_base = clone_res.data;
@@ -2946,7 +3114,7 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
             peer_data = JS_DupValue(ctx, cloned_base);
             first_peer = false;
         } else {
-            const c2 = structuredCloneInternal(ctx, cloned_base, jsUndefined(), jsUndefined());
+            const c2 = structuredCloneInternal(ctx, cloned_base, jsUndefined(), jsUndefined(), jsUndefined());
             if (!c2.ok) {
                 clearPendingException(ctx);
                 continue;
@@ -3071,7 +3239,8 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
 
     // 1. structuredClone & __capsurf_structured_clone
     webidlDefineMethod(ctx, global_obj, "structuredClone", qjs_structured_clone, 1);
-    webidlDefineMethod(ctx, global_obj, "__capsurf_structured_clone", qjs_capsurf_structured_clone, 3);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_structured_clone", qjs_capsurf_structured_clone, 4);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_close_message_ports_for_window", qjs_capsurf_close_message_ports_for_window, 1);
 
     // 2. MessagePort (inherits EventTarget.prototype)
     if (g_messageport_class_id == 0) * = JS_NewClassID(rt, &g_messageport_class_id);

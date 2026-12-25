@@ -1094,6 +1094,37 @@ fn wpGetParentEl(ctx: *JSContext, el: JSValue): JSValue {
     return JS_GetPropertyStr(ctx, el, "parentNode");
 }
 
+fn wpIsSvgElement(wctx: WpCtx, el: JSValue): bool {
+    if (!wpIsObj(el)) return false;
+    let tag = wpGetStrProp(wctx, el, "localName");
+    if (tag.len == 0) tag = wpGetStrProp(wctx, el, "tagName");
+    const tlen = tag.len;
+    if (tlen == 0 || tlen > 14) return false;
+    const c0 = wpToLowerAscii(tag[0]);
+    switch (c0) {
+        'c', 'd', 'e', 'f', 'g', 'i', 'l', 'm', 'p', 'r', 's', 't', 'u' => {},
+        * => return false,
+    }
+    if (tlen == 1) return c0 == 'g';
+    if (tlen == 2) return false;
+    const low = wpToLowerAlloc(wctx.alloc, tag);
+    return switch (c0) {
+        'c' => std.mem.eql(u8, low, "circle") || std.mem.eql(u8, low, "clippath"),
+        'd' => std.mem.eql(u8, low, "defs"),
+        'e' => std.mem.eql(u8, low, "ellipse"),
+        'f' => std.mem.eql(u8, low, "foreignobject"),
+        'i' => std.mem.eql(u8, low, "image"),
+        'l' => std.mem.eql(u8, low, "line") || std.mem.eql(u8, low, "lineargradient"),
+        'm' => std.mem.eql(u8, low, "marker") || std.mem.eql(u8, low, "mask"),
+        'p' => std.mem.eql(u8, low, "path") || std.mem.eql(u8, low, "polygon") || std.mem.eql(u8, low, "polyline") || std.mem.eql(u8, low, "pattern"),
+        'r' => std.mem.eql(u8, low, "rect") || std.mem.eql(u8, low, "radialgradient"),
+        's' => std.mem.eql(u8, low, "svg") || std.mem.eql(u8, low, "stop") || std.mem.eql(u8, low, "symbol") || std.mem.eql(u8, low, "switch"),
+        't' => std.mem.eql(u8, low, "text") || std.mem.eql(u8, low, "tspan"),
+        'u' => std.mem.eql(u8, low, "use"),
+        * => false,
+    };
+}
+
 fn wpIsReplacedInlineTag(tag: []const u8): bool {
     return std.mem.eql(u8, tag, "img") ||
         std.mem.eql(u8, tag, "input") ||
@@ -4484,7 +4515,9 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
 
     if (!wpMapHas(wctx.ctx, wctx.computed_map, "content-visibility")) wpMapSet(wctx.ctx, wctx.computed_map, "content-visibility", "visible");
     if (!wpMapHas(wctx.ctx, wctx.computed_map, "visibility")) wpMapSet(wctx.ctx, wctx.computed_map, "visibility", "visible");
-    if (!wpMapHas(wctx.ctx, wctx.computed_map, "pointer-events")) wpMapSet(wctx.ctx, wctx.computed_map, "pointer-events", "auto");
+    if (!wpMapHas(wctx.ctx, wctx.computed_map, "pointer-events") && !wpIsSvgElement(wctx, wctx.element)) {
+        wpMapSet(wctx.ctx, wctx.computed_map, "pointer-events", "auto");
+    }
 
     if (!wpMapHas(wctx.ctx, wctx.computed_map, "contain")) {
         wpMapSet(wctx.ctx, wctx.computed_map, "contain", "none");
@@ -5410,6 +5443,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
         }
     } else {
+        const is_abs_or_fixed = std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed");
+        let has_abs_cbw = false;
+        let has_abs_cbh = false;
+        let abs_cbw: f64 = 0.0;
+        let abs_cbh: f64 = 0.0;
         const inset_props: [8][]const u8 = [
             "top", "right", "bottom", "left",
             "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
@@ -5418,9 +5456,38 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         while (ii < inset_props.len) : (ii += 1) {
             const k = inset_props[ii];
             if (v := wpMapGetOpt(wctx, wctx.computed_map, k)) {
-                if (v.len > 0 && !std.mem.eql(u8, v, "auto") && std.mem.indexOfScalar(u8, v, '%') == null) {
-                    if (px := wpEvalCssLengthExpr(wctx, v, 0.0, font_size, null)) {
-                        wpMapSet(wctx.ctx, wctx.computed_map, k, wpFormatCssPx(wctx, px));
+                if (v.len > 0 && !std.mem.eql(u8, v, "auto")) {
+                    const has_pct = std.mem.indexOfScalar(u8, v, '%') != null;
+                    if (is_abs_or_fixed && has_pct) {
+                        const is_horiz = std.mem.eql(u8, k, "left") || std.mem.eql(u8, k, "right") ||
+                            std.mem.eql(u8, k, "inset-inline-start") || std.mem.eql(u8, k, "inset-inline-end");
+                        let basis: f64 = 0.0;
+                        if (is_horiz) {
+                            if (!has_abs_cbw) {
+                                abs_cbw = wpGetCbW(wctx, &st);
+                                has_abs_cbw = true;
+                            }
+                            basis = abs_cbw;
+                        } else {
+                            if (!has_abs_cbh) {
+                                const vh = wpGetViewportMetrics(wctx, wctx.element).vh;
+                                abs_cbh = if (wpIsObj(cb_el) && wpGetIntProp(wctx.ctx, cb_el, "nodeType", 0) == 1)
+                                    wpComputeElementUsedHeightPx(wctx, cb_el, 0)
+                                else
+                                    vh;
+                                has_abs_cbh = true;
+                            }
+                            basis = abs_cbh;
+                        }
+                        if (basis > 0.0) {
+                            if (px := wpEvalCssLengthExpr(wctx, v, basis, font_size, null)) {
+                                wpMapSet(wctx.ctx, wctx.computed_map, k, wpFormatCssPx(wctx, px));
+                            }
+                        }
+                    } else if (!has_pct) {
+                        if (px := wpEvalCssLengthExpr(wctx, v, 0.0, font_size, null)) {
+                            wpMapSet(wctx.ctx, wctx.computed_map, k, wpFormatCssPx(wctx, px));
+                        }
                     }
                 }
             }

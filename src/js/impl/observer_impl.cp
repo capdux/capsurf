@@ -1705,23 +1705,25 @@ fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallba
         const fe_check = getIframeElementForDoc(ctx, doc_obj);
         const is_iframe_doc = isJsObject(fe_check);
         if (is_iframe_doc) {
-            const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
-            if (!jsIsException(dv) && isJsObject(dv)) {
-                const iw = getPropFloat(ctx, dv, "innerWidth", 0.0);
-                const ih = getPropFloat(ctx, dv, "innerHeight", 0.0);
-                if (iw > 0.0) w = iw;
-                if (ih > 0.0) h = ih;
-            } else if (jsIsException(dv)) {
-                clearPendingException(ctx);
-            }
-            if (!jsIsException(dv)) JS_FreeValue(ctx, dv);
-            if (w <= 0.0) {
-                const fw = getPropFloat(ctx, fe_check, "clientWidth", 0.0);
-                if (fw > 0.0) w = fw;
-            }
-            if (h <= 0.0) {
-                const fh = getPropFloat(ctx, fe_check, "clientHeight", 0.0);
-                if (fh > 0.0) h = fh;
+            const fw = getPropFloat(ctx, fe_check, "clientWidth", 0.0);
+            if (fw > 0.0) w = fw;
+            const fh = getPropFloat(ctx, fe_check, "clientHeight", 0.0);
+            if (fh > 0.0) h = fh;
+            if (w <= 0.0 || h <= 0.0) {
+                const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
+                if (!jsIsException(dv) && isJsObject(dv)) {
+                    if (w <= 0.0) {
+                        const iw = getPropFloat(ctx, dv, "innerWidth", 0.0);
+                        if (iw > 0.0) w = iw;
+                    }
+                    if (h <= 0.0) {
+                        const ih = getPropFloat(ctx, dv, "innerHeight", 0.0);
+                        if (ih > 0.0) h = ih;
+                    }
+                } else if (jsIsException(dv)) {
+                    clearPendingException(ctx);
+                }
+                if (!jsIsException(dv)) JS_FreeValue(ctx, dv);
             }
         }
         JS_FreeValue(ctx, fe_check);

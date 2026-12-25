@@ -86,6 +86,12 @@
     - `moli-webapi` / `moli-webidl` / `moli-wpt-compat`：WebIDL 绑定、`current-realm` 与 WPT 兼容行为参考；
     - `moli-paint` / `moli-svg` / `moli-canvas`：字体 caps、绘制与 Canvas text measure 参考。
   - **上游沉淀与跨 AGY 协作铁律**：凡属通用可复用模块/标准库能力（如 `moli-web-mime`、`moli-url`、`moli-broadcast-channel`、`moli-layout` 通用算法等），**通过 `python3 /root/.agy/comm/task_queue.py submit` 提交工单给 `cp_agy`**，并在描述中直指本地路径 `/data/dev/capsurf/_ref/moli/<crate>` 免去重复 clone，由 `cp_agy` 集成至 CP 内置标准库（`cap:*`）或可安装包后，本仓通过 `import` / `cap add <pkg>` 直接接入并批量验收。
+  - **「源头对齐 -> 上游集成 -> 删除本地垫片」五步闭环铁律（2026-12-25 P2674–P2678 实测固化：20 分钟净删 152 行本地代码、净增 +874 子测、清零 `/mimesniff/mime-types/` 与 `/urlpattern/`）**：
+    1. **先盘点再提单**：按失败类别先核查 `_ref/moli/<crate>` 与 `/data/dev/cp/lib/` 是否已覆盖；凡属独立通用算法/规范，**严禁在本地逐文件打补丁**，合并成一张总工单（直指本地 `_ref/moli/` 精确路径）投递 `cp_agy`。
+    2. **清缓存重编**：收到 `cp_agy` 结单后，**必须先删除 `.cap/ws/bin_wpt_dbg_wpt_native_cli/zig/_lib/<mod>` 缓存**（防止 `cpc` 跳过上游库重转译），再 `touch` 引用文件并跑 `fast_build.sh`。
+    3. **删除本地旧垫片**：接入 `cap:*` 后，立即删除本地重复的手写实现或二次折叠垫片（如 `jsNewCanonicalPatternString`、`rrParseAndSerializeMime`），避免掩盖上游正确行为。
+    4. **整目录回归验收**：改完一类立即跑**整目录**复测与 `test/stats.db` diff，若发现局部回归先回退定位，绝不带回归提交。
+    5. **零浪费归档**：结单 `ack`、更新 `stats.db` / `CHANGELOG.md` / `DEVLOG.md` / `SESSION.md` 后执行唯一 1 次原子提交推送；对于 `_ref/moli/` 明确**无实现**的特性（如 `subgrid`、`text-box-trim`、`calc-size`、table 分页重复表头）直接走本地规范实现，不提无效工单。
 
 ---
 
