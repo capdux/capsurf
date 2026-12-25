@@ -10885,9 +10885,42 @@ fn indentWrapChildrenInBlockquote(
         if (!jsIsObj(new_bq)) return;
         bq = new_bq;
         fbInsertBefore(ctx, container, new_bq, kids.items[lo]);
+        let track_sc = false;
+        let track_ec = false;
+        const sc_cand = jsIsObj(sc) && !jsStrictEq(sc, container);
+        const ec_cand = jsIsObj(ec) && !jsStrictEq(ec, container);
+        if (sc_cand || ec_cand) {
+            let ck: usize = lo;
+            while (ck <= hi) : (ck += 1) {
+                if (sc_cand && !track_sc && outdentNodeEqualsOrContains(ctx, kids.items[ck], sc)) {
+                    track_sc = true;
+                }
+                if (ec_cand && !track_ec && outdentNodeEqualsOrContains(ctx, kids.items[ck], ec)) {
+                    track_ec = true;
+                }
+                if ((!sc_cand || track_sc) && (!ec_cand || track_ec)) break;
+            }
+        }
         let k: usize = lo;
         while (k <= hi) : (k += 1) {
             delAppendChild(ctx, new_bq, kids.items[k]);
+        }
+        if (track_sc || track_ec) {
+            const cur_sc = getPropCStr(ctx, range, "startContainer");
+            const cur_ec = getPropCStr(ctx, range, "endContainer");
+            const cur_so = getPropInt(ctx, range, "startOffset", 0);
+            const cur_eo = getPropInt(ctx, range, "endOffset", 0);
+            const sc_changed = track_sc && (!jsStrictEq(cur_sc, sc) || cur_so != so);
+            const ec_changed = track_ec && (!jsStrictEq(cur_ec, ec) || cur_eo != eo);
+            if (sc_changed || ec_changed) {
+                const use_sc = if (track_sc) sc else cur_sc;
+                const use_so = if (track_sc) so else cur_so;
+                const use_ec = if (track_ec) ec else cur_ec;
+                const use_eo = if (track_ec) eo else cur_eo;
+                setRangeEndpoints(ctx, range, use_sc, use_so, use_ec, use_eo);
+            }
+            JS_FreeValue(ctx, cur_sc);
+            JS_FreeValue(ctx, cur_ec);
         }
     }
     defer JS_FreeValue(ctx, bq);
@@ -16924,7 +16957,25 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
     }
 
     if (getPropInt(ctx, sc, "nodeType", 0) == 3) {
+        let pre_fg: ([]u8)? = null;
+        if (isOverridePropActive(ctx, st, "override_createlink") && !isOverridePropActive(ctx, st, "override_forecolor")) {
+            pre_fg = getNodeColorValue(ctx, sc, false, alloc);
+        }
+        defer {
+            if (fg := pre_fg) {
+                unsafe { alloc.free(fg); }
+            }
+        }
         if (delDeleteTextCodepoint(ctx, doc, range, sc, so, is_forward, host, alloc)) {
+            if (fg := pre_fg) {
+                if (!isOverridePropActive(ctx, st, "override_forecolor")) {
+                    const post_sc = getPropCStr(ctx, range, "startContainer");
+                    if (!jsIsObj(post_sc) || !ihHasAncestorTag(ctx, post_sc, true, host, "a", alloc)) {
+                        setValueOverride(ctx, st, "forecolor", fg);
+                    }
+                    JS_FreeValue(ctx, post_sc);
+                }
+            }
             return true;
         }
     }
@@ -20237,6 +20288,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     if (has_saved_wrappers) {
                         itWrapNodeWithSavedWrappers(ctx, tn, saved_wrappers.items, host_it, alloc);
                     }
+                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                     if (ov_fg != null) {
@@ -20246,7 +20298,6 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
-                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     const end_off = utf16LenOfUtf8(text_val);
                     setRangeEndpoints(ctx, range, tn, end_off, tn, end_off);
                     JS_FreeValue(ctx, tn);
@@ -20338,6 +20389,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     if (has_saved_wrappers) {
                         itWrapNodeWithSavedWrappers(ctx, tn, saved_wrappers.items, host_it, alloc);
                     }
+                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                     if (ov_fg != null) {
@@ -20347,7 +20399,6 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
-                    if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                     clearAllValueOverrides(ctx, st);
                     clearAllStyleOverrides(ctx, st);
                 }
@@ -20359,6 +20410,7 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 if (has_saved_wrappers) {
                     itWrapNodeWithSavedWrappers(ctx, tn, saved_wrappers.items, host_it, alloc);
                 }
+                if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                 if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                 if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                 if (ov_fg != null) {
@@ -20368,7 +20420,6 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
                 if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                 if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
-                if (ov_link != null) wrapNodeWithLinkOverride(ctx, doc, tn, ov_link.?);
                 clearAllValueOverrides(ctx, st);
                 clearAllStyleOverrides(ctx, st);
                 const end_off_el = utf16LenOfUtf8(text_val);

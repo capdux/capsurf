@@ -1934,3 +1934,6 @@
 ### P2733 (2026-12-25)
 - Fixed `<div>[abc]</div>` unwrapping in `performInsertParagraph` (`L18839-L18903`), lifting `editing/run/insertparagraph.html?6001-7000` to **`999/1,000` (+30 from 969, 99.90%)**. Last 1 fail (`#13`) is the WPT `subsetTest` `defaultparagraphseparator` shard-boundary quirk (`UPSTREAM_BUG`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=102 | UPSTREAM_BUG=80`**.
+
+### P2737 (2026-12-25)
+- Implemented zero-alloc, zero-Proxy cross-call iframe viewport cache in `rwGetElementViewDims` (`window_css_rawmap_impl.cp`): **`hit=7,799, miss=1` (99.987%)** on `hashless-hex-color/limited-quirks.html`. Next identical hotspot: `gcsGetViewportDims` in `window_css_gcs_impl.cp:1040-1085`.

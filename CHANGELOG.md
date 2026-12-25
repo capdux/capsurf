@@ -3156,3 +3156,7 @@
 - `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L18839-L18903`): when a non-collapsed selection deletes all content of the sole attribute-less `<div>` inside the editing host (`<div>[abc]</div>`), unwrap it into `<br>` followed by a new `default_sep` block (`<br><div><br></div>` or `<br><p><br></p>`).
 - Verified: **`editing/run/insertparagraph.html?6001-7000` `997 -> 999/1,000 (+30 vs 969, 99.90%)`**; last 1 fail (`#13`) is WPT `subsetTest` `defaultparagraphseparator` shard-boundary quirk -> `UPSTREAM_BUG`.
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=102 | UPSTREAM_BUG=80`**.
+
+### P2737 (2026-12-25)
+- `src/js/impl/window_css_rawmap_impl.cp` (`L1179-L1462`): add 8-slot direct-mapped `@tls` cross-call iframe viewport cache (`g_rw_iframe_vp_cache`) keyed by `(ctx_ptr, global_ptr, doc_ptr, fe_ptr, fe_nid, parent_css_sig)`, placed before `target.innerWidth`/`innerHeight` getters. Measured **99.987% hit rate (`hit=7799, miss=1`)** in `limited-quirks.html`.
+- `src/js/impl/editing_modelcontext_impl.cp`: restore live range after `indentWrapChildrenInBlockquote` (`L10885-L10927`), save `override_forecolor` on collapsed delete when `override_createlink` is active (`L16957-L16981`), and wrap `ov_link` before inline style wrappers in `performInsertText` (`L20291`, `L20392`, `L20413`). Verified: `forecolor?1001-2000` `997/1,000`, `multitest?4001-5000` `992/1,000` (0 reg).

@@ -1177,6 +1177,20 @@ struct RwVpDims {
     vh: f64,
 }
 
+struct RwIframeVpCacheEntry {
+    valid: bool = false,
+    ctx_ptr: usize = 0,
+    global_ptr: u64 = 0,
+    doc_ptr: u64 = 0,
+    fe_ptr: u64 = 0,
+    fe_nid: i32 = 0,
+    base_vw: f64 = 0.0,
+    base_vh: f64 = 0.0,
+    parent_css_sig: u64 = 0,
+    vw: f64 = 0.0,
+    vh: f64 = 0.0,
+}
+
 @tls let g_in_rw_view_dims: bool = false;
 @tls let g_rw_cached_vw: f64 = 0.0;
 @tls let g_rw_cached_vh: f64 = 0.0;
@@ -1184,6 +1198,146 @@ struct RwVpDims {
 @tls let g_rw_vp_has: bool = false;
 @tls let g_rw_vp_doc_ptr: u64 = 0;
 @tls let g_rw_vp_val: RwVpDims = RwVpDims{ vw: 0.0, vh: 0.0 };
+@tls let g_rw_iframe_vp_cache: [8]RwIframeVpCacheEntry = [
+    RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{},
+    RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{},
+];
+
+fn rwVpHashMixU64(h_in: u64, v: u64): u64 {
+    let h = h_in ^ v;
+    h *%= 0x100000001b3;
+    return h;
+}
+
+fn rwVpHashMixBytes(h_in: u64, s: []const u8): u64 {
+    let h = h_in;
+    for (b of s) {
+        h ^= @as(u64, b);
+        h *%= 0x100000001b3;
+    }
+    return rwVpHashMixU64(h, @as(u64, s.len));
+}
+
+fn rwVpHashJsVal(ctx: *JSContext, v: JSValue, h_in: u64): u64 {
+    if (v.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+        if (ptr != null) {
+            defer JS_FreeCString(ctx, ptr);
+            return rwVpHashMixBytes(h_in, unsafe { ptr.?[0..len] });
+        }
+        rwClearEx(ctx);
+    } else if (v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64) {
+        return rwVpHashMixU64(h_in, unsafe { v.u.uint64 });
+    } else if (v.tag == JS_TAG_NULL || v.tag == JS_TAG_UNDEFINED) {
+        return rwVpHashMixU64(h_in, 0x9e3779b97f4a7c15);
+    }
+    return rwVpHashMixU64(h_in, @as(u64, @bitCast(@as(i64, v.tag))));
+}
+
+fn rwVpHashJsProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, h_in: u64): u64 {
+    const v = rwGetPropStr(ctx, obj, prop);
+    defer JS_FreeValue(ctx, v);
+    return rwVpHashJsVal(ctx, v, h_in);
+}
+
+fn rwVpHashContainerStyleChildren(ctx: *JSContext, container: JSValue, h_in: u64): u64 {
+    if (!rwIsValidObj(container)) return rwVpHashMixU64(h_in, 0);
+    const ch = rwGetPropStr(ctx, container, "_children");
+    defer JS_FreeValue(ctx, ch);
+    if (!rwIsValidObj(ch)) return rwVpHashMixU64(h_in, 0);
+    const clen = rwGetArrayLen(ctx, ch);
+    let h = rwVpHashMixU64(h_in, @as(u64, clen));
+    if (clen > 128) return 0;
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const node = JS_GetPropertyUint32(ctx, ch, i);
+        defer JS_FreeValue(ctx, node);
+        if (!rwIsValidObj(node)) continue;
+        h = rwVpHashMixU64(h, unsafe { node.u.uint64 });
+        const tn_v = rwGetPropStr(ctx, node, "tagName");
+        defer JS_FreeValue(ctx, tn_v);
+        if (tn_v.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tn_v, 0);
+            if (tptr != null) {
+                defer JS_FreeCString(ctx, tptr);
+                const tslice = unsafe { tptr.?[0..tlen] };
+                if (rwEqlIgnoreCase(tslice, "STYLE")) {
+                    const sh = rwGetPropStr(ctx, node, "_sheet");
+                    defer JS_FreeValue(ctx, sh);
+                    if (rwIsValidObj(sh)) {
+                        h = rwVpHashJsProp(ctx, sh, "_hasCssomMutation", h);
+                        h = rwVpHashJsProp(ctx, sh, "_cascadeCssText", h);
+                    }
+                    h = rwVpHashJsProp(ctx, node, "textContent", h);
+                } else if (rwEqlIgnoreCase(tslice, "LINK")) {
+                    h = rwVpHashJsProp(ctx, node, "href", h);
+                    h = rwVpHashJsProp(ctx, node, "rel", h);
+                    h = rwVpHashJsProp(ctx, node, "media", h);
+                    h = rwVpHashJsProp(ctx, node, "disabled", h);
+                }
+            } else {
+                rwClearEx(ctx);
+            }
+        }
+    }
+    return h;
+}
+
+fn rwComputeIframeParentCssSig(ctx: *JSContext, fe: JSValue): u64 {
+    let h: u64 = 0xcbf29ce484222325;
+    h = rwVpHashJsProp(ctx, fe, "_styleCascadeText", h);
+    h = rwVpHashJsProp(ctx, fe, "width", h);
+    h = rwVpHashJsProp(ctx, fe, "height", h);
+    const attrs = rwGetPropStr(ctx, fe, "_attrs");
+    defer JS_FreeValue(ctx, attrs);
+    if (rwIsValidObj(attrs)) {
+        h = rwVpHashMixU64(h, 1);
+        h = rwVpHashJsProp(ctx, attrs, "style", h);
+        h = rwVpHashJsProp(ctx, attrs, "width", h);
+        h = rwVpHashJsProp(ctx, attrs, "height", h);
+        h = rwVpHashJsProp(ctx, attrs, "class", h);
+        h = rwVpHashJsProp(ctx, attrs, "id", h);
+    } else {
+        h = rwVpHashMixU64(h, 0);
+    }
+    const pdoc = rwGetPropStr(ctx, fe, "ownerDocument");
+    defer JS_FreeValue(ctx, pdoc);
+    if (!rwIsValidObj(pdoc)) return h;
+    h = rwVpHashMixU64(h, unsafe { pdoc.u.uint64 });
+    const head = rwGetPropStr(ctx, pdoc, "head");
+    defer JS_FreeValue(ctx, head);
+    const hh = rwVpHashContainerStyleChildren(ctx, head, h);
+    if (hh == 0) return 0;
+    h = hh;
+    const body = rwGetPropStr(ctx, pdoc, "body");
+    defer JS_FreeValue(ctx, body);
+    const bh = rwVpHashContainerStyleChildren(ctx, body, h);
+    if (bh == 0) return 0;
+    h = bh;
+    const sn_cache = rwGetPropStr(ctx, pdoc, "_cachedStyleNodes");
+    defer JS_FreeValue(ctx, sn_cache);
+    if (rwIsValidObj(sn_cache)) {
+        const nodes = rwGetPropStr(ctx, sn_cache, "nodes");
+        defer JS_FreeValue(ctx, nodes);
+        if (rwIsValidObj(nodes)) {
+            const nlen = rwGetArrayLen(ctx, nodes);
+            h = rwVpHashMixU64(h, @as(u64, nlen));
+            let ni: u32 = 0;
+            while (ni < nlen) : (ni += 1) {
+                const sn = JS_GetPropertyUint32(ctx, nodes, ni);
+                defer JS_FreeValue(ctx, sn);
+                if (rwIsValidObj(sn)) {
+                    h = rwVpHashMixU64(h, unsafe { sn.u.uint64 });
+                    h = rwVpHashJsProp(ctx, sn, "_cachedHashVal", h);
+                    h = rwVpHashJsProp(ctx, sn, "_cachedHashText", h);
+                }
+            }
+        }
+    }
+    return h;
+}
 
 fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue): RwVpDims {
     if (g_in_rw_view_dims) {
@@ -1202,9 +1356,6 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
     }
     g_in_rw_view_dims = true;
     defer { g_in_rw_view_dims = false; }
-    const prev_vp = rwGetBoolProp(ctx, global_obj, "__capsurf_in_vp_dims", false);
-    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
-    defer { * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(prev_vp)); }
 
     let target = global_obj;
     let owned_win: JSValue = jsNull();
@@ -1226,19 +1377,79 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
     }
     defer JS_FreeValue(ctx, owned_win);
     defer JS_FreeValue(ctx, owned_doc);
+
+    let fe: JSValue = jsNull();
+    let has_fe = false;
+    let ctx_ptr: usize = 0;
+    let global_ptr: u64 = 0;
+    let doc_ptr: u64 = 0;
+    let fe_ptr: u64 = 0;
+    let fe_nid: i32 = 0;
+    let parent_css_sig: u64 = 0;
+    let slot: usize = 0;
+    if (rwIsValidObj(owned_win) || rwIsValidObj(owned_doc)) {
+        fe = rwGetIframeElementForWin(ctx, owned_win, owned_doc);
+        if (rwIsValidObj(fe)) {
+            has_fe = true;
+            ctx_ptr = unsafe { @intFromPtr(ctx) };
+            global_ptr = unsafe { global_obj.u.uint64 };
+            doc_ptr = if (rwIsValidObj(owned_doc)) unsafe { owned_doc.u.uint64 } else 0;
+            fe_ptr = unsafe { fe.u.uint64 };
+            fe_nid = rwGetIntProp(ctx, fe, "_nid", 0);
+            parent_css_sig = rwComputeIframeParentCssSig(ctx, fe);
+            slot = @as(usize, @intCast((doc_ptr ^ fe_ptr) & 7));
+            if (parent_css_sig != 0) {
+                const ent = g_rw_iframe_vp_cache[slot];
+                if (ent.valid &&
+                    ent.ctx_ptr == ctx_ptr &&
+                    ent.global_ptr == global_ptr &&
+                    ent.doc_ptr == doc_ptr &&
+                    ent.fe_ptr == fe_ptr &&
+                    ent.fe_nid == fe_nid &&
+                    ent.parent_css_sig == parent_css_sig) {
+                    const cached_res = RwVpDims{ vw: ent.vw, vh: ent.vh };
+                    if (cached_res.vw > 0.0) g_rw_cached_vw = cached_res.vw;
+                    if (cached_res.vh > 0.0) g_rw_cached_vh = cached_res.vh;
+                    if (g_rw_vp_depth > 0 && rwIsValidObj(owned_doc)) {
+                        g_rw_vp_has = true;
+                        g_rw_vp_doc_ptr = doc_ptr;
+                        g_rw_vp_val = cached_res;
+                    }
+                    return cached_res;
+                }
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, fe);
+
+    const prev_vp = rwGetBoolProp(ctx, global_obj, "__capsurf_in_vp_dims", false);
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
+    defer { * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(prev_vp)); }
+
     let vw = rwGetFloatProp(ctx, target, "innerWidth", 0.0);
     let vh = rwGetFloatProp(ctx, target, "innerHeight", 0.0);
     if (vw > 0.0) g_rw_cached_vw = vw;
     if (vh > 0.0) g_rw_cached_vh = vh;
-    if (rwIsValidObj(owned_win) || rwIsValidObj(owned_doc)) {
-        const fe = rwGetIframeElementForWin(ctx, owned_win, owned_doc);
-        defer JS_FreeValue(ctx, fe);
-        if (rwIsValidObj(fe)) {
-            let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-            defer arena_inst.deinit();
-            const tmp_alloc = arena_inst.allocator();
-            vw = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
-            vh = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
+    if (has_fe) {
+        let arena_inst = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        defer arena_inst.deinit();
+        const tmp_alloc = arena_inst.allocator();
+        vw = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
+        vh = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
+        if (parent_css_sig != 0) {
+            g_rw_iframe_vp_cache[slot] = RwIframeVpCacheEntry{
+                valid: true,
+                ctx_ptr: ctx_ptr,
+                global_ptr: global_ptr,
+                doc_ptr: doc_ptr,
+                fe_ptr: fe_ptr,
+                fe_nid: fe_nid,
+                base_vw: 0.0,
+                base_vh: 0.0,
+                parent_css_sig: parent_css_sig,
+                vw: vw,
+                vh: vh,
+            };
         }
     }
     if (vw > 0.0) g_rw_cached_vw = vw;
