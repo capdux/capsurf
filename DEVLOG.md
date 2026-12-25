@@ -2087,3 +2087,8 @@
 - `cp_agy` resolved `task-capsurf-20261226-taffy-row-subgrid-standalone-cols` in ~2 minutes, instantly flipping `auto-track-sizing-001.html` (`70,133 -> 0 px`).
 - Fixed 6 pre-existing errors blocking `cap build -s`, produced `26 MB` stripped ReleaseSmall `capsurf_daemon` (`-lqjs -liwasm`), measured `54.8 MB` idle / `56.1 MB` at 8 tabs (`~16 KB/tab` marginal), and resolved `task-capflow-20261226-capsurf-multitab-ipc`.
 - Consolidated `GEMINI.md` (843 lines / 143.5 KB -> 173 lines / 16.9 KB) to eliminate system-prompt truncation and save tokens on every turn.
+
+### P2775 — Break `FAIL < 70` (`71 -> 69`): Remove Double-Subtracted `descent` Shims & Align `synth_x = 0.0`
+- Removing the obsolete pre-`P2771` `mt - descent; mb + descent` shims in `taffy_driver.cp` (`L6114-6121` & `L6209-6215`) eliminated double descent subtraction on `inline-block` and `.Text`/`.GeneratedContent` leaves, immediately restoring 5 `self-baseline/` tests and cutting `inline-block-list{,-marker}` by `~5,200 px`.
+- `cp_agy` ticket `task-capsurf-20261226-taffy-ortho-col-bl` pinpointed `taffy_driver.cp:19737` (`synth_x = if (p_is_vrl) c_lay.size.width else 0.0` -> `0.0`), flipping `vertical-rl-003.html`, `004.html`, and `vertical-rl-002.html` straight to `PASS` (`self-baseline/` `33/42` all-time high!).
+- Built fresh `23 MB` `-O ReleaseFast` `bin_wpt_rel/wpt_native_cli` for sweeping the 25 `>= 30s` Debug-timeout tests.

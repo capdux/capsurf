@@ -6112,39 +6112,11 @@ fn td_applyIfcChildVerticalAlign(
         const c_node = &ctx.box_tree.nodes.items[@as(usize, cb_id)];
         if (c_node.style.out_of_flow) continue;
         if (c_node.kind == .Text || c_node.kind == .GeneratedContent) {
-            const c_tid = child_taffy_ids[ci];
-            if (mc_opt := ctx.taffy_tree.nodeContext(c_tid)) {
-                const entry_idx: usize = @as(usize, mc_opt.tag);
-                if (mc_opt.flags == 0 && entry_idx < ctx.text_entries.items.len) {
-                    const entry = ctx.text_entries.items[entry_idx];
-                    const owner_dom = if (c_node.dom_node != NULL_NODE) c_node.dom_node else c_node.owner_dom_node;
-                    const max_w_opt: f32? = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0) parent_avail_w else null;
-                    let measured = TextMeasureResult{};
-                    if (entry.has_trailing_collapsible_space) {
-                        let pre_node = c_node.*;
-                        pre_node.style.parley_style.white_space = if (c_node.style.parley_style.white_space == .NoWrap) .Pre else .PreWrap;
-                        measured = td_measureLeafText(ctx, owner_dom, &pre_node, entry.text, max_w_opt);
-                    } else {
-                        measured = td_measureLeafText(ctx, owner_dom, c_node, entry.text, max_w_opt);
-                    }
-                    if (measured.line_count > 0 && measured.height > measured.first_baseline && measured.first_baseline >= 0.0) {
-                        const descent = measured.height - measured.first_baseline;
-                        if (descent > 0.0 && std.math.isFinite(descent)) {
-                            if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                                let c_style = c_style_val;
-                                const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
-                                const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
-                                c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
-                                c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                                td_setStylePreservingTracks(ctx, c_tid, c_style)?;
-                                if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
-                                    ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // `td_measureTaffyNodeWithBaselines` already returns `first_baseline_y = measured.first_baseline`
+            // (and `last_baseline_y`), which `cap:taffy` `store.cp:1029` forwards as `y_origin + by` and
+            // `block.cp:1220` / `flexbox.cp` consume natively for baseline alignment.
+            // Applying the legacy `mt - descent; mb + descent` margin shift and `box_va_shift = -descent`
+            // here double-applies the descent offset.
             continue;
         }
         if (c_node.kind == .Replaced && td_eqlIgnoreCaseAscii(c_node.tag_name, "br")) continue;
@@ -6234,20 +6206,13 @@ fn td_applyIfcChildVerticalAlign(
                                     0.0;
                                 const descent = (p_strut.height - p_strut.first_baseline) + pb_bottom;
                                 if (descent > 0.0 && std.math.isFinite(descent)) {
-                                    // `display: .Block` inline containers that ran IFC layout on multiple children
-                                    // already have their font descent shifted on their own text leaves; however,
-                                    // a single-text-child inline container stays a plain `.Block` whose text leaf
-                                    // reports `first_baseline_y = null` (falling back to border-box height).
-                                    let inline_single_text = false;
-                                    if (is_inline_container && c_node.first_child != NULL_BOX_ID) {
-                                        const fc_in = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
-                                        if (fc_in.kind == .Text && fc_in.next_sibling == NULL_BOX_ID) {
-                                            inline_single_text = true;
-                                        }
-                                    } else if (is_inline_container && c_node.first_child == NULL_BOX_ID && (td_nodeHasBeforeContent(ctx, c_node) || td_nodeHasAfterContent(ctx, c_node))) {
-                                        inline_single_text = true;
-                                    }
-                                    if (!is_inline_container || inline_single_text) {
+                                    // `computeLayoutWithBaselines` now natively propagates `first_baseline_y`
+                                    // through `.Block` containers (`store.cp` -> `block.cp`), so applying the
+                                    // legacy `mt - descent; mb + descent` margin shift to `inline-block` or
+                                    // single-text `inline` `.Block` nodes double-shifts the baseline by `descent`
+                                    // (turning `0.8 * em` into `0.6 * em`). Only `inline-table` still lacks
+                                    // native `first_baseline_y` propagation in `table.cp`.
+                                    if (is_inline_table) {
                                         let c_style = c_style_val;
                                         const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
                                         const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
@@ -19769,7 +19734,7 @@ fn td_applyVerticalIfcBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                             const c_wm = td_getNodeWritingMode(ctx, c_dom);
                             const c_is_vert = (c_wm == .VerticalLr || c_wm == .VerticalRl);
                             const ov_sup = c_node.style.overflow_x != .Visible || c_node.style.overflow_y != .Visible;
-                            const synth_x: f32 = if (p_is_vrl) c_lay.size.width else 0.0;
+                            const synth_x: f32 = 0.0;
                             let bl_x: f32 = synth_x;
                             if (!ov_sup && c_node.kind != .Replaced && c_is_vert) {
                                 bl_x = td_findVerticalBaselineOffset(ctx, cid, c_wm == .VerticalRl, false, 0) ?? synth_x;
