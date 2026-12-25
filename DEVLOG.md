@@ -1892,3 +1892,6 @@
 
 ### P2707 (2026-12-25)
 - Canonicalized boundary spaces at split points inside `performInsertParagraph` via existing `delCanonicalizeSpacesAfterDelete`, lifting `editing/run/insertparagraph.html?6001-7000` to **`987/1,000` (+18 from 969)**.
+
+### P2709 (2026-12-25)
+- Fixed nested inline-wrapped `<br>` preservation (`ipIsInlineWrappedSingleBr`) and pure-ASCII-whitespace container clearing (`ipClearOnlyAsciiWhitespace`) in `performInsertParagraph`: `insertparagraph.html?6001-7000` rose **`987 -> 992/1,000` (+23 from 969)**.

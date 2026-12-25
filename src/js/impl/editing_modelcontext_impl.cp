@@ -18711,6 +18711,95 @@ fn ipIsAnchorBrOnlyChain(ctx: *JSContext, root: JSValue, alloc: std.mem.Allocato
     return false;
 }
 
+fn ipIsInlineWrappedSingleBr(ctx: *JSContext, root: JSValue, alloc: std.mem.Allocator): bool {
+    let cur = JS_DupValue(ctx, root);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 32) : (g += 1) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        const is_br = std.mem.eql(u8, tag, "br");
+        const is_fmt = ipIsInlineFormatWrapTag(tag);
+        if (tag.len > 0) unsafe { alloc.free(tag); }
+        if (is_br) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        if (!is_fmt) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const cnt = delGetChildCount(ctx, cur);
+        if (cnt == 1) {
+            const ch = delGetChildAt(ctx, cur, 0);
+            JS_FreeValue(ctx, cur);
+            cur = ch;
+        } else {
+            let vis_idx: i32 = -1;
+            let vis_cnt: i32 = 0;
+            let ci: i32 = 0;
+            while (ci < cnt) : (ci += 1) {
+                const ch = delGetChildAt(ctx, cur, ci);
+                const is_vis = ipIsNodeVisibleDepth(ctx, ch, alloc, 0);
+                JS_FreeValue(ctx, ch);
+                if (is_vis) {
+                    vis_idx = ci;
+                    vis_cnt += 1;
+                    if (vis_cnt > 1) break;
+                }
+            }
+            if (vis_cnt != 1) {
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+            const ch = delGetChildAt(ctx, cur, vis_idx);
+            JS_FreeValue(ctx, cur);
+            cur = ch;
+        }
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn ipClearOnlyAsciiWhitespace(ctx: *JSContext, container: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(container)) return;
+    if (ipContainerHasVisibleChild(ctx, container, alloc)) return;
+    let kids = ManagedVec<JSValue>.init(alloc);
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, container, &kids);
+    if (kids.items.len == 0) return;
+    let has_ws_text = false;
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ch = kids.items[i];
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 1) return;
+        if (nt == 3) {
+            const dv = getPropCStr(ctx, ch, "data");
+            let is_ws = true;
+            if (!jsIsUndefined(dv) && !jsIsNull(dv)) {
+                if (sv := valueToSlice(ctx, dv, alloc)) {
+                    is_ws = isAllAsciiWhitespace(sv);
+                    unsafe { alloc.free(sv); }
+                }
+            }
+            JS_FreeValue(ctx, dv);
+            if (!is_ws) return;
+            has_ws_text = true;
+        }
+    }
+    if (!has_ws_text) return;
+    i = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ch = kids.items[i];
+        if (getPropInt(ctx, ch, "nodeType", 0) == 3) {
+            delRemoveChild(ctx, container, ch);
+        }
+    }
+}
+
 fn ipBuildEmptyLineWithInlineChain(
     ctx: *JSContext,
     doc: JSValue,
@@ -19251,6 +19340,10 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         }
     }
 
+    // Clear containers that contain only ASCII whitespace text nodes before space canonicalization
+    ipClearOnlyAsciiWhitespace(ctx, container, alloc);
+    ipClearOnlyAsciiWhitespace(ctx, new_container, alloc);
+
     // Canonicalize trailing whitespace in container and leading whitespace in new_container
     {
         const c_cnt = delGetChildCount(ctx, container);
@@ -19303,7 +19396,7 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     let nc_only_single_br = false;
     if (nc_has_vis && ip_inline_chain.items.len > 0 && delGetChildCount(ctx, new_container) == 1) {
         const nc_fc = delGetChildAt(ctx, new_container, 0);
-        if (delIsBrNode(ctx, nc_fc, alloc)) {
+        if (ipIsInlineWrappedSingleBr(ctx, nc_fc, alloc)) {
             nc_only_single_br = true;
             delRemoveChild(ctx, new_container, nc_fc);
         }

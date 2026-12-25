@@ -3104,3 +3104,7 @@
 ### P2707 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L19254-L19286`): canonicalize trailing/leading boundary spaces using `delCanonicalizeSpacesAfterDelete` before `ipContainerHasVisibleChild`.
 - Verified: **`editing/run/insertparagraph.html?6001-7000` `980 -> 987/1,000 (+18 vs 969, 98.7%)`**.
+
+### P2709 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L18714-L18805`, `L19347-L19403`): add `ipIsInlineWrappedSingleBr` (preserving nested inline style chains wrapping a single `<br>`) and `ipClearOnlyAsciiWhitespace` (clearing pure ASCII whitespace containers before inserting `<br>`).
+- Verified: **`editing/run/insertparagraph.html?6001-7000` `987 -> 992/1,000 (+23 vs 969, 99.2%)`**.
