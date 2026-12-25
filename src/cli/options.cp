@@ -13,6 +13,7 @@ pub enum CliMode {
     serve,
     fetch,
     demo,
+    daemon,
 }
 
 pub struct CliOptions {
@@ -37,6 +38,10 @@ pub struct CliOptions {
     output_file: []const u8 = "";
     layout_policy: LayoutPolicy = LayoutPolicy.mock;
     resource_policy: ResourcePolicy = ResourcePolicy{};
+    socket_path: []const u8 = "";
+    max_tabs: u32 = 16;
+    tab_mem_mb: u32 = 25;
+    tab_timeout_ms: u32 = 30000;
 
     static fn parseFromArgs(args: []const []const u8): CliOptions {
         let opts = CliOptions{};
@@ -57,6 +62,61 @@ pub struct CliOptions {
             if (std.mem.eql(u8, arg, "--demo")) {
                 opts.is_demo = true;
                 opts.mode = CliMode.demo;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--daemon")) {
+                opts.mode = CliMode.daemon;
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--socket=")) {
+                opts.socket_path = arg["--socket=".len..];
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--socket") && i + 1 < args.len) {
+                i += 1;
+                opts.socket_path = args[i];
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--max-tabs=")) {
+                const val_str = arg["--max-tabs=".len..];
+                if (n := std.fmt.parseInt(u32, val_str, 10) catch null) {
+                    if (n > 0) opts.max_tabs = n;
+                }
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--max-tabs") && i + 1 < args.len) {
+                i += 1;
+                if (n := std.fmt.parseInt(u32, args[i], 10) catch null) {
+                    if (n > 0) opts.max_tabs = n;
+                }
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--tab-mem-mb=")) {
+                const val_str = arg["--tab-mem-mb=".len..];
+                if (n := std.fmt.parseInt(u32, val_str, 10) catch null) {
+                    if (n > 0) opts.tab_mem_mb = n;
+                }
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--tab-mem-mb") && i + 1 < args.len) {
+                i += 1;
+                if (n := std.fmt.parseInt(u32, args[i], 10) catch null) {
+                    if (n > 0) opts.tab_mem_mb = n;
+                }
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--tab-timeout-ms=")) {
+                const val_str = arg["--tab-timeout-ms=".len..];
+                if (n := std.fmt.parseInt(u32, val_str, 10) catch null) {
+                    if (n > 0) opts.tab_timeout_ms = n;
+                }
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--tab-timeout-ms") && i + 1 < args.len) {
+                i += 1;
+                if (n := std.fmt.parseInt(u32, args[i], 10) catch null) {
+                    if (n > 0) opts.tab_timeout_ms = n;
+                }
                 continue;
             }
 

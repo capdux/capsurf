@@ -3377,3 +3377,7 @@
 
 ## P2772 (2026-12-26) — Reuse `cached_styles` in place on `sheet_hit`
 - `src/js/dom_binding.cp`: reuse `dom_ctx.cached_styles` in place when `sheet_hit && old_cs.len == count`, avoiding repeated `page_allocator.alloc/free` (`mmap`/`munmap`) inside `ensureComputedStylesCached`.
+
+## P2773 (2026-12-26) — `break-inside-avoid-min-block-size-2.html` PASS (`FAIL 75 -> 74`) + CapFlow Multi-Tab Daemon (`src/actor/daemon.cp`)
+- `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: wire `column_fill_auto` and remove early column skip on oversized `break-inside: avoid` blocks at column top (CSS Break 3 §3.1) -> `break-inside-avoid-min-block-size-2.html` `1/1 PASS` (`249ms`, `FAIL 75 -> 74`).
+- `src/actor/daemon.cp` (797 LOC), `src/cli/options.cp`, `src/main.cp`: implement `--daemon --socket <path> --max-tabs --tab-mem-mb --tab-timeout-ms` supporting CSIP v1 (14B) + v2 (22B `tab_id`), stdio fallback, per-tab `ArenaAllocator` quota & timeout eviction, and `WorkerPing` `rss_kb` telemetry (`task-capflow-20261226-capsurf-multitab-ipc`, all 3 files `--strict-raii` 0 violations).

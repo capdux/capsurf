@@ -347,6 +347,7 @@ pub struct MoliGridItemPlacement {
     multicol_count: u32 = 0,
     multicol_gap_px: f32 = 0.0,
     break_inside_avoid: bool = false,
+    column_fill_auto: bool = false,
     text_box_trim: u8 = 0,
     wf_ascent_ratio: f32 = 0.0,
     wf_descent_ratio: f32 = 0.0,
@@ -16187,9 +16188,12 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
 
         const is_vert = gp.is_vertical_wm;
         let is_vrl = false;
+        let is_auto_block = false;
         if (cv := td_getComputedValues(ctx.styles, dom_id)) {
             is_vrl = (cv.inherited_box.writing_mode == .VerticalRl);
+            is_auto_block = if (is_vert) (cv.box.width.kind == .Auto) else (cv.box.height.kind == .Auto);
         }
+        const col_fill_auto = gp.column_fill_auto;
 
         const n_cols_f = @as(f32, @floatFromInt(gp.multicol_count));
         const col_gap = @max(0.0, gp.multicol_gap_px);
@@ -16197,7 +16201,46 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
             @max(0.0, (ch - (n_cols_f - 1.0) * col_gap) / n_cols_f)
         else
             @max(0.0, (cw - (n_cols_f - 1.0) * col_gap) / n_cols_f);
-        const col_block = if (is_vert) cw else ch;
+        let col_block = if (is_vert) cw else ch;
+        if (is_auto_block) {
+            let max_avoid_block: f32 = 0.0;
+            let total_block: f32 = 0.0;
+            let scid = m_box.first_child;
+            let sguard: u32 = 0;
+            while (scid != NULL_BOX && layout_tree.isValidBox(scid) && sguard < 4096) : (sguard += 1) {
+                const sbox = layout_tree.boxes.items[@as(usize, scid)];
+                if (!sbox.is_out_of_flow && sbox.kind != .Inline && sbox.kind != .TextRun) {
+                    const sb = if (is_vert) sbox.border_box.width else sbox.border_box.height;
+                    const sm_s = if (is_vert) (if (is_vrl) sbox.margin.right else sbox.margin.left) else sbox.margin.top;
+                    const sm_e = if (is_vert) (if (is_vrl) sbox.margin.left else sbox.margin.right) else sbox.margin.bottom;
+                    total_block += sm_s + sb + sm_e;
+                    const s_avoid = (sbox.dom_node != NULL_NODE
+                        && @as(usize, sbox.dom_node) < ctx.grid_placements.len
+                        && ctx.grid_placements[@as(usize, sbox.dom_node)].break_inside_avoid);
+                    if (s_avoid && sb > max_avoid_block) {
+                        max_avoid_block = sb;
+                    }
+                }
+                const s_next = sbox.next_sibling;
+                if (s_next == scid) break;
+                scid = s_next;
+            }
+            const auto_block = if (col_fill_auto)
+                @max(col_block, max_avoid_block)
+            else
+                @max(total_block / n_cols_f, max_avoid_block);
+            if (auto_block > col_block + 0.001) {
+                const delta = auto_block - col_block;
+                col_block = auto_block;
+                if (is_vert) {
+                    layout_tree.boxes.items[bi].content_box.width = col_block;
+                    layout_tree.boxes.items[bi].border_box.width += delta;
+                } else {
+                    layout_tree.boxes.items[bi].content_box.height = col_block;
+                    layout_tree.boxes.items[bi].border_box.height += delta;
+                }
+            }
+        }
         if (col_block <= 0.0) continue;
         const col_stride = col_inline + col_gap;
 
@@ -16251,7 +16294,7 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
 
                 const col_off = @as(f32, @floatFromInt(col_idx)) * col_stride;
                 const target_x = if (is_vert) (
-                    if (is_vrl) (cx + cw - cur_pos - c_block) else (cx + cur_pos)
+                    if (is_vrl) (cx + col_block - cur_pos - c_block) else (cx + cur_pos)
                 ) else (cx + col_off + c_m_inline_start);
                 const target_y = if (is_vert) (cy + col_off + c_m_inline_start) else (cy + cur_pos);
 
@@ -16269,12 +16312,9 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                             col_idx += 1;
                             cur_pos = 0.0;
                         }
-                    } else if (avoid_inside) {
-                        // Monolithic break-inside:avoid box overflowing a column stays
-                        // in this column; the next sibling begins at the next column.
-                        col_idx += 1;
-                        cur_pos = 0.0;
                     } else {
+                        // Even break-inside:avoid boxes fragment when taller than a
+                        // fragmentainer at the top of a column (CSS Break 3 §3.1).
                         let rem = c_block - first_cap;
                         col_idx += 1;
                         let s_guard: u32 = 0;

@@ -2076,3 +2076,7 @@
 ### P2772 — In-place `cached_styles` Reuse
 - Eliminates per-call `ComputedStyle` array `mmap`/`munmap` on `sheet_hit` inside `ensureComputedStylesCached`.
 - Next high-leverage step: build a fresh Release binary (`-O ReleaseFast` LLVM) to run the 12 Debug-timeout tests (`9` `calc-size/animation/` + `property-interpolations.html` + `2` `canvas/element/text/`).
+
+### P2773 — `break-inside-avoid-min-block-size-2.html` PASS + CapFlow Multi-Tab Daemon
+- Removing the early skip for `avoid_inside` blocks taller than `col_block` at column top aligned `break-inside-avoid-min-block-size-2.html` straight to `0 px` (`249ms`), pushing `PASS = 11,638 / 11,801 (98.62%), FAIL = 74`.
+- Landed Safe CP `--strict-raii` multi-tab daemon (`src/actor/daemon.cp`) for `capflow_agy` (`task-capflow-20261226-capsurf-multitab-ipc`).

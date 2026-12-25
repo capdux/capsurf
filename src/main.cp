@@ -14,6 +14,7 @@ import { AccessibilityHandler } from "./cdp/accessibility.cp";
 import { WebMcpHandler } from "./cdp/webmcp.cp";
 import { CliOptions, CliMode } from "./cli/options.cp";
 import { PageActor } from "./actor/page_actor.cp";
+import { runDaemon } from "./actor/daemon.cp";
 import { DumpFormat, PageCommand, DumpPayload } from "./actor/protocol.cp";
 import { renderDocumentToPng, ScreenshotOptions } from "./render/painter.cp";
 import { renderPdfWithDocAlloc } from "./render/pdf.cp";
@@ -390,6 +391,11 @@ pub fn main()! {
 
     if (opts.mode == CliMode.fetch) {
         runFetch(opts)?;
+        return;
+    }
+
+    if (opts.mode == CliMode.daemon) {
+        runDaemon(opts)?;
         return;
     }
 
