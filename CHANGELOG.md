@@ -3438,3 +3438,7 @@
 ## P2781 (2026-12-26) — Fix `splitGridSlashParts` UAF: `repeat-auto-fill-{001..008}` **`8/8 PASS (100%)`**!
 - `src/js/impl/cssom_norm_impl.cp` (`L3170-L3183`, `splitGridSlashParts`): replace borrowed `trimCss(cur.items)` slices (invalidated by `cur.clear()` / `cur.~init()` and poisoned with `0xaa` -> `U+FFFD`) with `cur.toOwnedSlice()`.
 - Result: **`/css/css-grid/subgrid/repeat-auto-fill-` jumped `5/8 -> 8/8 PASS (100.00%, 11.6s)`** — `001` (`30,065 -> 0 px`), `006` (`45,260 -> 0 px`), and `008` (`69,480 -> 0 px`) all flipped straight to `PASS`!
+
+## P2782 (2026-12-26) — Delegate Vertical Subgrid Axis Transpose to `cap:taffy`: `orthogonal-writing-mode-{001,003}` PASS (`FAIL 62 -> 61`)
+- `src/layout/taffy_driver.cp` (`L8222-L9450`): add `cur_grid_is_vert_subgrid` & `cur_grid_pre_transposed`, set `style.grid_subgrid_logical_axes = cur_grid_is_vert_subgrid`, keep raw logical `cols_raw`/`rows_raw` and `style.direction`, and skip setting `child_grid_flags = 128` for vertical subgrids to prevent double transposition.
+- Result: **`orthogonal-writing-mode-001.html` (`1,400 -> 0 px`)** and **`orthogonal-writing-mode-003.html` (`120 -> 0 px`)** both flipped straight to `PASS`! Full `/css/css-grid/subgrid/` (99 tests) now completes in **`28.4s`** (down from `58.6s`). **`PASS = 11,651 / 11,801 (98.73%) | FAIL = 61 | UPSTREAM_BUG = 89`**.

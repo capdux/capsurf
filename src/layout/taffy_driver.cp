@@ -8220,7 +8220,21 @@ fn td_buildTaffySubtree(
     // columns/X, logical columns -> Taffy rows/Y; `vertical-rl` reverses Taffy X via `.Rtl`).
     const orig_css_align_items = style.align_items;
     const cur_grid_is_vert = node.style.display.isGridContainer() && has_gp && gp_val.is_vertical_wm;
-    if (cur_grid_is_vert) {
+    let cur_grid_is_vert_subgrid = false;
+    if (cur_grid_is_vert
+        && parent_in_grid
+        && !node.style.position.isOutOfFlow()
+        && node.dom_node != NULL_NODE
+        && !(has_gp && gp_val.prohibits_subgrid))
+    {
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            const raw_c = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
+            const raw_r = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
+            cur_grid_is_vert_subgrid = taffy.isSubgridTemplate(raw_c) || taffy.isSubgridTemplate(raw_r);
+        }
+    }
+    const cur_grid_pre_transposed = cur_grid_is_vert && !cur_grid_is_vert_subgrid;
+    if (cur_grid_pre_transposed) {
         const tmp_tracks = style.grid_template_columns;
         style.grid_template_columns = style.grid_template_rows;
         style.grid_template_rows = tmp_tracks;
@@ -8275,6 +8289,8 @@ fn td_buildTaffySubtree(
             style.align_content = .Stretch;
         }
         style.direction = if (gp_val.writing_mode == 1 || gp_val.is_rtl) .Rtl else .Ltr;
+    } else if (cur_grid_is_vert) {
+        style.direction = if (gp_val.is_rtl) .Rtl else .Ltr;
     }
 
     if (parent_in_grid && node.style.position.isOutOfFlow()) {
@@ -8359,8 +8375,8 @@ fn td_buildTaffySubtree(
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             const raw_c = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
             const raw_r = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
-            const cols_raw = if (cur_grid_is_vert) raw_r else raw_c;
-            const rows_raw = if (cur_grid_is_vert) raw_c else raw_r;
+            const cols_raw = if (cur_grid_pre_transposed) raw_r else raw_c;
+            const rows_raw = if (cur_grid_pre_transposed) raw_c else raw_r;
             is_subgrid_cols = taffy.isSubgridTemplate(cols_raw);
             is_subgrid_rows = taffy.isSubgridTemplate(rows_raw);
             if (is_subgrid_cols || is_subgrid_rows) {
@@ -8368,9 +8384,9 @@ fn td_buildTaffySubtree(
                 const row_sp = td_resolveSubgridSpanInParent(style.grid_row.start, style.grid_row.end, parent_grid_rows, parent_row_names);
                 style.grid_subgrid_columns = is_subgrid_cols;
                 style.grid_subgrid_rows = is_subgrid_rows;
-                style.grid_subgrid_logical_axes = false;
+                style.grid_subgrid_logical_axes = cur_grid_is_vert_subgrid;
                 if (is_subgrid_cols) {
-                    style.grid_subgrid_column_gap_inherit = if (has_gp) (if (cur_grid_is_vert) gp_val.row_gap_is_normal else gp_val.column_gap_is_normal) else true;
+                    style.grid_subgrid_column_gap_inherit = if (has_gp) (if (cur_grid_pre_transposed) gp_val.row_gap_is_normal else gp_val.column_gap_is_normal) else true;
                     style.grid_subgrid_column_line_names_raw = taffy.subgridLineNamesAfterKeyword(cols_raw);
                     style.size.width = taffy.Dimension.auto();
                     style.min_size.width = taffy.Dimension.auto();
@@ -8386,7 +8402,7 @@ fn td_buildTaffySubtree(
                     child_grid_cols = col_sp.span;
                 }
                 if (is_subgrid_rows) {
-                    style.grid_subgrid_row_gap_inherit = if (has_gp) (if (cur_grid_is_vert) gp_val.column_gap_is_normal else gp_val.row_gap_is_normal) else true;
+                    style.grid_subgrid_row_gap_inherit = if (has_gp) (if (cur_grid_pre_transposed) gp_val.column_gap_is_normal else gp_val.row_gap_is_normal) else true;
                     style.grid_subgrid_row_line_names_raw = taffy.subgridLineNamesAfterKeyword(rows_raw);
                     style.size.height = taffy.Dimension.auto();
                     style.min_size.height = taffy.Dimension.auto();
@@ -9293,7 +9309,7 @@ fn td_buildTaffySubtree(
             let child_cb_w: f32 = cur_cb_w;
             let child_avail_h: f32? = cur_avail_h;
             let child_quirk_avail_h: f32? = if (c_node.style.position.isOutOfFlow() || is_flex_or_grid) null else cur_quirk_avail_h;
-            let child_grid_flags: u8 = if (cur_grid_is_vert) 128 else 0;
+            let child_grid_flags: u8 = if (cur_grid_pre_transposed) 128 else 0;
             let multi_flex_fr_col_w: f32? = null;
             if (is_multicol_container && !c_node.style.position.isOutOfFlow()) {
                 if (mcol_is_vert) {
@@ -9431,7 +9447,7 @@ fn td_buildTaffySubtree(
                 is_subgrid_cols,
                 is_subgrid_rows,
                 cur_flex_is_row,
-                if (cur_grid_is_vert) orig_css_align_items else style.align_items,
+                if (cur_grid_pre_transposed) orig_css_align_items else style.align_items,
                 if (has_gp) gp_val.align_items_kind else .Normal,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
                 if (has_gp) gp_val.justify_items_kind else .Normal,

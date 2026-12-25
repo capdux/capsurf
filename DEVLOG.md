@@ -2115,3 +2115,6 @@
 
 ### P2781 — Fix `splitGridSlashParts` UAF (`repeat-auto-fill-` `8/8 PASS`)
 - `gdb` caught `0xaa` freed-memory poison decoded as `U+FFFD` (`0xef 0xbf 0xbd`) in `grid-column: 3 / span 4` inside `cssom_norm_impl.cp:3170-3183` (`splitGridSlashParts`). Switching `cur.items` borrows to `cur.toOwnedSlice()` flipped `repeat-auto-fill-001`, `006`, and `008` straight to `PASS` (`8/8 = 100.00%`).
+
+### P2782 — Cleanly Delegate Vertical Subgrids to `cap:taffy` (`FAIL 62 -> 61`)
+- The earlier attempt to set `grid_subgrid_logical_axes = true` regressed `94/99 -> 63/99` because `taffy_driver.cp:9312` still passed `child_grid_flags = 128`, double-transposing children. Adding `cur_grid_pre_transposed` to skip both local pre-transpose and flag `128` flipped both `orthogonal-writing-mode-001.html` (`1,400 -> 0 px`) and `003.html` (`120 -> 0 px`) straight to `PASS`.
