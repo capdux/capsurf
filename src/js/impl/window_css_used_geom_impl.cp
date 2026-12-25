@@ -860,8 +860,8 @@ fn ugSyncRootAnimMap(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
     defer JS_FreeValue(uctx.ctx, sn);
     const j_empty = jsNewString(uctx.ctx, "");
     defer JS_FreeValue(uctx.ctx, j_empty);
-    let s_args: [4]JSValue = [root_el, r_map, sn, j_empty];
-    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 4, unsafe { @ptrCast(&s_args[0]) });
+    let s_args: [5]JSValue = [root_el, r_map, sn, j_empty, r_map];
+    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 5, unsafe { @ptrCast(&s_args[0]) });
     if (jsIsException(s_res)) {
         ugClearEx(uctx.ctx);
     } else {
@@ -1847,8 +1847,8 @@ fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
     defer JS_FreeValue(uctx.ctx, sn);
     const j_empty = jsNewString(uctx.ctx, "");
     defer JS_FreeValue(uctx.ctx, j_empty);
-    let s_args: [4]JSValue = [el, r_map, sn, j_empty];
-    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 4, unsafe { @ptrCast(&s_args[0]) });
+    let s_args: [5]JSValue = [el, r_map, sn, j_empty, r_map];
+    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 5, unsafe { @ptrCast(&s_args[0]) });
     if (jsIsException(s_res)) {
         ugClearEx(uctx.ctx);
     } else {

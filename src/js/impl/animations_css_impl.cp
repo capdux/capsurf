@@ -2694,7 +2694,7 @@ fn isRawMinSizingAuto(ctx: *JSContext, alloc: std.mem.Allocator, raw_map: JSValu
     return true;
 }
 
-fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue) {
+fn restoreAutoMinSizingInSnapshotWithRawMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue, provided_raw_map: JSValue) {
     const min_props: [4][]const u8 = ["min-width", "min-height", "min-block-size", "min-inline-size"];
     let any_zero = false;
     for (mp of min_props) {
@@ -2709,9 +2709,14 @@ fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el:
     }
     if (!any_zero) return;
 
-    const raw_map = getRawComputedMapReadonly(ctx, el, pseudo_s);
-    if (raw_map.tag != JS_TAG_OBJECT) return;
-    defer JS_FreeValue(ctx, raw_map);
+    let owned_raw_map = false;
+    let raw_map = provided_raw_map;
+    if (raw_map.tag != JS_TAG_OBJECT) {
+        raw_map = getRawComputedMapReadonly(ctx, el, pseudo_s);
+        if (raw_map.tag != JS_TAG_OBJECT) return;
+        owned_raw_map = true;
+    }
+    defer if (owned_raw_map) JS_FreeValue(ctx, raw_map);
 
     for (mp of min_props) {
         if (v := mapGetStr(ctx, alloc, snapshot, mp)) {
@@ -2722,6 +2727,10 @@ fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el:
             }
         }
     }
+}
+
+fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue) {
+    restoreAutoMinSizingInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, snapshot, jsNull());
 }
 
 fn isAnimIntrinsicKw(s: []const u8): bool {
@@ -8683,6 +8692,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     const computed_map = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const style_nodes = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
     const pseudo_arg = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
+    const raw_map_arg = if (argc >= 5) unsafe { argv[4] } else jsNull();
 
     if (el.tag != JS_TAG_OBJECT || computed_map.tag != JS_TAG_OBJECT) return jsUndefined();
     let eng = getEngineState(ctx) ?? return jsUndefined();
@@ -8700,7 +8710,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     const now = getCssAnimNow(ctx, eng);
     const static_snapshot = cloneJsMap(ctx, computed_map);
     if (jsIsNull(static_snapshot)) return jsUndefined();
-    restoreAutoMinSizingInSnapshot(ctx, alloc, el, pseudo_s, static_snapshot);
+    restoreAutoMinSizingInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, static_snapshot, raw_map_arg);
 
     // 1. Handle CSS Transitions
     let tr_specs = parseTransitionSpecs(ctx, alloc, static_snapshot);

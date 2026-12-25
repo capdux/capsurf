@@ -2004,3 +2004,9 @@
 - Replaced WebIDL `tagName` getter in `gcsVpHashContainerStyleChildren` with raw `_tagName` / `_localName` lookup (`-31%` on `cancel-mousedown-in-subframe.html`).
 - Recorded W/X findings: `Cascade.computeStylesInternal` has a 50.2 MB stack frame (blocks default 8 MB stack); `animations_css_impl.cp:2697-2713` (`restoreAutoMinSizingInSnapshot`) triggers a full second `getRawComputedMapReadonly` pass when any `min-*` is `"0px"`; `grid-floats-no-intrude-002.html` (`280px`) is blocked on unified non-Ahem bitmap font metrics (`60px` vs `50px`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.
+
+### P2758 (2026-12-26)
+- Eliminated two major engine-wide `getComputedStyle` hotspots: (1) redundant `getRawComputedMapReadonly` in `restoreAutoMinSizingInSnapshot`, (2) `win._frameElement` falling through to `WindowProperties` Proxy `querySelectorAll` on top-level `globalThis` (`interestfor-css-properties` `22.2s -> 13.5s`, `-39%`).
+- Confirmed `css/css-values/calc-size/animation/interpolate-size-which-value.html` already `8/8 PASS (989ms)` in Debug.
+- Reverted `taffy_driver.cp:8081` (`auto-track-sizing-001` still `44,691px`) and `cascade.cp:737` (no-op on `inline-list-marker`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.

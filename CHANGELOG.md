@@ -3275,3 +3275,13 @@
 - Verified (`cpc fix` + `cpc brief --strict-raii`, `raw_alloc: 0, zig_unmanaged: 0`):
   - `intersection-observer/cross-origin-tall-iframe.sub.html`: `21,099ms -> 19,027ms` (still `0/1`)
   - `uievents/mouse/cancel-mousedown-in-subframe.html`: `2,932ms -> 2,015ms` (`-31%`, still `0/2`)
+
+### P2758 (2026-12-26)
+- `src/js/impl/animations_css_impl.cp` + `src/js/impl/window_css_gcs_impl.cp` + `src/js/impl/window_css_used_geom_impl.cp`:
+  - Added `restoreAutoMinSizingInSnapshotWithRawMap` and forwarded the already-computed `raw_map` as the 5th arg of `__capsurf_syncCssTransitionsAndAnimations`, eliminating the redundant full `getRawComputedMapReadonly` pass when `min-*` is `"0px"`.
+- `src/js/impl/window_tail_globals_impl.cp` (`L12750`) & `src/js/impl/window_css_gcs_impl.cp` (`L1265`):
+  - Fast-skipped `_frameElement` in `WindowProperties` Proxy `resolveNamedProp` so top-level `win._frameElement` lookups no longer trigger `doc.querySelectorAll('[id="_frameElement"],...')`.
+  - Skipped `gcsGetIframeElementForWin` in `gcsGetViewportDims` when `view === global_obj`.
+- Verified (`cpc fix` + `cpc brief --strict-raii`, `raw_alloc: 0, zig_unmanaged: 0`):
+  - `html/semantics/interestfor/interestfor-css-properties.tentative.html`: **`22,184ms -> 13,541ms` (-39%)**, `10/82` (missing `interest-delay-start`/`end` computed-style support).
+  - `intersection-observer/cross-origin-tall-iframe.sub.html`: **`18,877ms`**, `0/1`.

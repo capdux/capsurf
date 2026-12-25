@@ -1262,7 +1262,9 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
     let fe_nid: i32 = 0;
     let parent_css_sig: u64 = 0;
     let slot: usize = 0;
-    if (gcsIsObj(view) || gcsIsObj(live_doc)) {
+    const is_top_win = gcsIsObj(view) && gcsIsObj(global_obj) &&
+        unsafe { view.u.uint64 } == unsafe { global_obj.u.uint64 };
+    if (!is_top_win && (gcsIsObj(view) || gcsIsObj(live_doc))) {
         const fe = gcsGetIframeElementForWin(ctx, view, live_doc);
         defer JS_FreeValue(ctx, fe);
         if (gcsIsObj(fe)) {
@@ -2398,6 +2400,7 @@ fn gcsSyncAnimStateAfterUsed(
     el: JSValue,
     cmap: JSValue,
     n_pseudo: []const u8,
+    raw_map: JSValue,
 ) {
     const sync_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncCssTransitionsAndAnimations");
     defer JS_FreeValue(ctx, sync_fn);
@@ -2419,8 +2422,8 @@ fn gcsSyncAnimStateAfterUsed(
         defer JS_FreeValue(ctx, sns);
         const jp = jsNewString(ctx, n_pseudo);
         defer JS_FreeValue(ctx, jp);
-        let args: [4]JSValue = [el, cmap, sns, jp];
-        const r = JS_Call(ctx, sync_fn, global_obj, 4, unsafe { @ptrCast(&args[0]) });
+        let args: [5]JSValue = [el, cmap, sns, jp, raw_map];
+        const r = JS_Call(ctx, sync_fn, global_obj, 5, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(r)) gcsClearEx(ctx) else JS_FreeValue(ctx, r);
     }
 }
@@ -3225,7 +3228,7 @@ fn gcsBuildLiveComputedMap(
         }
     }
 
-    gcsSyncAnimStateAfterUsed(ctx, global_obj, element, map, normalized_pseudo);
+    gcsSyncAnimStateAfterUsed(ctx, global_obj, element, map, normalized_pseudo, raw_map);
 
     const anim_keys = JS_GetPropertyStr(ctx, raw_map, "_animatedKeys");
     defer JS_FreeValue(ctx, anim_keys);

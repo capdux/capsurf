@@ -12747,7 +12747,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\    function resolveNamedProp(prop) {
         \\      if (typeof prop !== "string" || prop === "") return { found: false };
-        \\      if (prop.charCodeAt(0) === 95 && prop.indexOf("__capsurf_") === 0) return { found: false };
+        \\      if (prop.charCodeAt(0) === 95 && (prop === "_frameElement" || prop.indexOf("__capsurf_") === 0)) return { found: false };
         \\      if (isShadowedOnProto(prop)) return { found: false };
         \\      var doc = win.document;
         \\      if (!doc || typeof doc.querySelectorAll !== "function") return { found: false };
