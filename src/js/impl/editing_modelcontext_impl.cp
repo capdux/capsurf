@@ -17963,7 +17963,8 @@ fn ipIsAllowedChildTagOfNode(ctx: *JSContext, child_tag: []const u8, parent: JSV
                     std.mem.eql(u8, ct, "a") || std.mem.eql(u8, ct, "b") ||
                     std.mem.eql(u8, ct, "i") || std.mem.eql(u8, ct, "u") ||
                     std.mem.eql(u8, ct, "em") || std.mem.eql(u8, ct, "strong") ||
-                    std.mem.eql(u8, ct, "font") || std.mem.eql(u8, ct, "code");
+                    std.mem.eql(u8, ct, "font") || std.mem.eql(u8, ct, "code") ||
+                    std.mem.eql(u8, ct, "dt") || std.mem.eql(u8, ct, "dd");
                 if (ct.len > 0) unsafe { alloc.free(ct); }
                 if (inline_only) {
                     JS_FreeValue(ctx, cur);
@@ -18926,6 +18927,28 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
             run_hi += 1;
         }
 
+        if (!ipIsAllowedChildTagOfNode(ctx, default_sep, blk_parent, alloc)) {
+            const br1 = lbCreateBr(ctx, doc, ce_fn);
+            if (jsIsObj(br1)) {
+                const ref1 = delGetChildAt(ctx, node, offset);
+                fbInsertBefore(ctx, node, br1, ref1);
+                JS_FreeValue(ctx, ref1);
+                setRangeEndpoints(ctx, range, node, offset + 1, node, offset + 1);
+                if (!ipHasDescendantAfterInSubtree(ctx, br1, blk_parent)) {
+                    const br2 = lbCreateBr(ctx, doc, ce_fn);
+                    if (jsIsObj(br2)) {
+                        const ref2 = delGetChildAt(ctx, node, offset + 1);
+                        fbInsertBefore(ctx, node, br2, ref2);
+                        JS_FreeValue(ctx, ref2);
+                        JS_FreeValue(ctx, br2);
+                    }
+                    setRangeEndpoints(ctx, range, node, offset + 1, node, offset + 1);
+                }
+                JS_FreeValue(ctx, br1);
+            }
+            return true;
+        }
+
         const wrap_el = fbCreateElem(ctx, doc, ce_fn, default_sep);
         if (!jsIsObj(wrap_el)) return true;
         fbInsertBefore(ctx, blk_parent, wrap_el, bkids.items[run_lo]);
@@ -19242,7 +19265,17 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     }
     let caret_container = JS_DupValue(ctx, new_container);
     defer JS_FreeValue(ctx, caret_container);
-    if (!ipContainerHasVisibleChild(ctx, new_container, alloc)) {
+    const nc_has_vis = ipContainerHasVisibleChild(ctx, new_container, alloc);
+    let nc_only_single_br = false;
+    if (nc_has_vis && ip_inline_chain.items.len > 0 && delGetChildCount(ctx, new_container) == 1) {
+        const nc_fc = delGetChildAt(ctx, new_container, 0);
+        if (delIsBrNode(ctx, nc_fc, alloc)) {
+            nc_only_single_br = true;
+            delRemoveChild(ctx, new_container, nc_fc);
+        }
+        JS_FreeValue(ctx, nc_fc);
+    }
+    if (!nc_has_vis || nc_only_single_br) {
         if (ip_inline_chain.items.len > 0) {
             const inner_nc = ipBuildEmptyLineWithInlineChain(ctx, doc, ce_fn, new_container, ip_inline_chain.items, alloc);
             JS_FreeValue(ctx, caret_container);

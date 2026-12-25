@@ -1885,3 +1885,7 @@
 
 ### P2701 (2026-12-25)
 - Fixed inline style preservation across separate `delete` + `inserttext` commands by capturing start-of-selection inline styles before `deleteContents` and applying pending overrides only when the post-delete caret exits that style: `multitest?8001-9000` rose **`964 -> 971/1,000` (+29 total from 942)** with zero regressions on `multitest?4k`, `delete?1k`, `forwarddelete?1k`.
+
+### P2706 (2026-12-25)
+- **Unblocked `Range-surroundContents.html` (+1,334 subtests in 81.5s!)**: `deSetParentNode` in `index_doc_ext_impl.cp` shadowed `Node.prototype.parentNode` with a stale own property `parentNode = xmlDoc` and skipped `jsNull()`, causing `mySurroundContents`'s `indexOf(xmlElement)` to spin forever. Switching to `_parentNode` and removing the shadowing property eliminated the timeout completely (`69 TIMEOUT -> 1,403/1,840`), with zero regression on `Range-insertNode.html` (`1,840/1,840 PASS`).
+- **`insertparagraph.html?6001-7000`**: jumped `969 -> 980/1,000 (+11)` via `ipIsAllowedChildTagOfNode` guard and `ip_inline_chain` rebuild on single-`<br>` `new_container`.

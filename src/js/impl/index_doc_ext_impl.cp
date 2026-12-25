@@ -4896,8 +4896,14 @@ fn deSetOwnerDoc(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSValue) 
 }
 
 fn deSetParentNode(ctx: *JSContext, global: JSValue, node: JSValue, parent: JSValue) {
-    if (!deIsObj(node) || !deIsObj(parent)) return;
-    deDefineValuePropSafe(ctx, global, node, "parentNode", parent, true, true, false);
+    if (!deIsObj(node)) return;
+    const val = if (deIsObj(parent)) parent else jsNull();
+    * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    if (deHasOwnProp(ctx, global, node, "parentNode")) {
+        const pn_atom = JS_NewAtom(ctx, "parentNode");
+        * = JS_DeleteProperty(ctx, node, pn_atom, 0);
+        JS_FreeAtom(ctx, pn_atom);
+    }
 }
 
 fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSValue) {

@@ -3095,3 +3095,8 @@
 ### P2701 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp`: add `DelSavedInlineValues` & `delCollectInlineValueStyles`, pass `st` into `performDeleteOrForwardDelete` (`L16419`, `L24429`), save start-of-selection inline styles (6 bool + 5 value) before non-collapsed delete and restore them into pending override only when the collapsed post-delete caret is no longer inside that style.
 - Verified: **`editing/run/multitest.html?8001-9000` `964 -> 971/1,000 (+29 vs 942)`**, `multitest.html?4001-5000` `992/1,000` (0 reg), `delete.html?1001-2000` `989/1,000` (0 reg), `forwarddelete.html?1001-2000` `990/1,000` (0 reg).
+
+### P2706 (2026-12-25)
+- `src/js/impl/index_doc_ext_impl.cp` (`deSetParentNode`, `L4898-L4908`): write `_parentNode` (including `jsNull()`) instead of shadowing `Node.prototype.parentNode` with an own `parentNode` data property; delete any existing own `parentNode` property. Fixes `mySurroundContents -> indexOf(xmlElement)` infinite loop (`i = 488,700+`).
+- `src/js/impl/editing_modelcontext_impl.cp` (`ipIsAllowedChildTagOfNode` & `performInsertParagraph`): allow fallback `<br>` insertion when `default_sep` is disallowed inside `dt`/`dd`/`span`/`h1` editing hosts (`+6`), and rebuild single-`<br>` `new_container` with `ip_inline_chain` (`+8`).
+- Verified: **`dom/ranges/Range-surroundContents.html` `69/1,840 (TIMEOUT) -> 1,403/1,840 (81.5s, +1,334 subtests!)`**, **`editing/run/insertparagraph.html?6001-7000` `969 -> 980/1,000 (+11)`**, **`dom/ranges/Range-insertNode.html` `1,840/1,840 PASS` (0 reg)**.
