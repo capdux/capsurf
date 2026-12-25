@@ -1947,3 +1947,7 @@
 ### P2742 (2026-12-25)
 - **Zero real bugs left in `multitest.html?7001-8000` (`991/1,000`, +16 from 975)**: recognized `<a href>` default underline (`+4`) and skipped redundant default-blue `forecolor` wrappers inside `<a href>` (`+4`), with zero regressions on `multitest?4k` (`992/1,000`) and `forecolor?1k` (`997/1,000`). Remaining 9/9 are upstream `multitest.html` contradictions (`UPSTREAM_BUG`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=101 | UPSTREAM_BUG=81`**.
+
+### P2743 (2026-12-25)
+- **Broke `FAIL < 100`!** Confirmed `multitest.html?5001-6000` (973/1,000, 27/27 upstream) and `multitest.html?6001-7000` (971/1,000, 29/29 upstream) have **0 real engine bugs** after `P2737`. `multitest.html?9001-last` also jumped `934 -> 986/1,092 (+52)`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=99 | UPSTREAM_BUG=83`**.

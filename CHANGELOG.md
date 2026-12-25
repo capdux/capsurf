@@ -3175,3 +3175,9 @@
   - `isInsideDefaultBlueLink` + `wrapNodeWithStyleOverride` (`L17482-L17552`): skip redundant `rgb(0,0,255)`/`#0000ff`/`blue` wrapper inside default blue `<a href="...">` (`[6]`–`[9]`, `+4`).
 - Verified: **`editing/run/multitest.html?7001-8000` `983 -> 991/1,000 (+16 vs 975, 99.1%)`** (remaining 9/9 all upstream `multitest.html` contradictions -> `UPSTREAM_BUG`!); `multitest?4001-5000` `992/1,000` (0 reg), `forecolor?1001-2000` `997/1,000` (0 reg).
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=101 | UPSTREAM_BUG=81`**.
+
+### P2743 (2026-12-25)
+- **MILESTONE: SHATTERED `FAIL < 100` (`FAIL: 101 -> 99`!)**:
+  - Confirmed `P2737`'s `indentWrapChildrenInBlockquote` range restoration already fixed the `indent` caret escape bug in `multitest.html?5001-6000` (27/27 remaining are upstream `multitest.html` contradictions) and `multitest.html?6001-7000` (29/29 remaining are upstream `multitest.html` contradictions) -> triaged both `UPSTREAM_BUG`.
+  - Updated `editing/run/multitest.html?9001-last`: **`934 -> 986/1,092 (+52)`**.
+- `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=99 | UPSTREAM_BUG=83`**.
