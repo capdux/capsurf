@@ -5674,6 +5674,9 @@ pub struct ComputedStyle {
     before_padding_left: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx(),
     before_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
     before_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
+    before_background_color: CssColor? = null,
+    before_grid_area_buf: [64]u8 = [0; 64],
+    before_grid_area_len: usize = 0,
     before_content_expr_buf: [128]u8 = [0; 128],
     before_content_expr_len: usize = 0,
     before_list_style_position: ListStylePosition = ListStylePosition.Outside,
@@ -6644,6 +6647,32 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (is_before) _.before_background_color = null;
+            } else if (c := CssColor.parse(tv)) {
+                if (is_before) _.before_background_color = c;
+            } else if (std.ascii.eqlIgnoreCase(name, "background")) {
+                let it = std.mem.tokenizeAny(u8, tv, " \t\r\n");
+                while (tok := it.next()) {
+                    if (c := CssColor.parse(tok)) {
+                        if (is_before) _.before_background_color = c;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "grid-area")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (is_before) {
+                const gl = @min(tv.len, _.before_grid_area_buf.len);
+                if (gl > 0) @memcpy(_.before_grid_area_buf[0..gl], tv[0..gl]);
+                _.before_grid_area_len = gl;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "height")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
@@ -6655,6 +6684,11 @@ pub struct ComputedStyle {
             }
             return;
         }
+    }
+
+    /// Returns the raw `grid-area` string from `::before` pseudo-element rules.
+    fn beforeGridAreaRawStr(): []const u8 {
+        return _.before_grid_area_buf[0.._.before_grid_area_len];
     }
 
     /// Initializes UA default display, margins, paddings, and typography per W3C HTML5 spec.

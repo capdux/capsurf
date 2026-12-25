@@ -11007,6 +11007,24 @@ fn paintNodeCore(
         if (bv := style.before_visibility) {
             before_vis = before_vis && (bv == Visibility.Visible);
         }
+        if (before_vis && r.visible && style.has_before_content && @as(usize, node_id) < opts.layout_boxes.len) {
+            if (bbg := style.before_background_color) {
+                if (bbg.a > 0) {
+                    const blbox = &opts.layout_boxes[@as(usize, node_id)];
+                    if (blbox.has_before_pseudo_rect && blbox.before_pseudo_w > 0.0 && blbox.before_pseudo_h > 0.0) {
+                        const eff_bbg = if (group_opacity < 1.0) scaleColorAlpha(bbg, group_opacity) else bbg;
+                        canvas.fillRectClipped(
+                            r.x + blbox.before_pseudo_x,
+                            r.y + blbox.before_pseudo_y,
+                            blbox.before_pseudo_w,
+                            blbox.before_pseudo_h,
+                            eff_bbg,
+                            active_clip,
+                        );
+                    }
+                }
+            }
+        }
         const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
         let has_computed_before_x = false;
         let computed_before_x: f32 = 0.0;

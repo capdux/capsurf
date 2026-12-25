@@ -1990,3 +1990,7 @@
 - **CLEARED `/webmessaging/message-channels/close-event/`**: `document-destroyed` `3/3 PASS (648ms)` + `explicitly-closed` `4/4 PASS (1,176ms)`.
 - Reverted `is_ortho_stretched_cb` restore attempt in `taffy_driver.cp` after regression check caught `grid-item-content-baseline-` dropping `4/4 -> 0/4`; re-verified `4/4 PASS`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,624 (98.50%) | FAIL=88 | UPSTREAM_BUG=89`**.
+
+### P2755 (2026-12-25)
+- Closed `moli PASS` target `css/css-grid/placement/grid-placement-using-named-grid-lines-007.html` on first build (`90,000 px -> 0 px`, 532ms) by wiring `::before` `background-color` + `grid-area` through `cascade.cp -> moli_adapter.cp -> taffy_driver.cp -> layout.cp -> painter.cp`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.

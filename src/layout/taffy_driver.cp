@@ -299,6 +299,7 @@ pub struct MoliGridItemPlacement {
     has_after_content: bool = false,
     before_display: stylo.DisplayKind = .Inline,
     after_display: stylo.DisplayKind = .Inline,
+    before_grid_area_raw: []const u8 = "",
     content_url: []const u8 = "",
     is_ahem: bool = false,
     is_monospace: bool = false,
@@ -356,6 +357,11 @@ pub struct MoliGridUsedTracks {
     col_count: u8 = 0,
     rows: [16]f32 = [0.0; 16],
     row_count: u8 = 0,
+    has_before_pseudo_rect: bool = false,
+    before_pseudo_x: f32 = 0.0,
+    before_pseudo_y: f32 = 0.0,
+    before_pseudo_w: f32 = 0.0,
+    before_pseudo_h: f32 = 0.0,
 }
 
 struct SubgridProxyMeasure {
@@ -494,6 +500,7 @@ struct TaffyDriverCtx {
     box_to_taffy: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     lbox_to_box: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_row_wrapper: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
+    box_before_tid: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_baseline: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     box_va_shift: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     text_entries: ManagedVec<TextMeasureEntry> = ManagedVec<TextMeasureEntry>.init(std.heap.c_allocator),
@@ -516,6 +523,7 @@ struct TaffyDriverCtx {
         _.box_to_taffy.deinit();
         _.lbox_to_box.deinit();
         _.box_row_wrapper.deinit();
+        _.box_before_tid.deinit();
         _.box_baseline.deinit();
         _.box_va_shift.deinit();
         for (entry of _.text_entries.items) {
@@ -5935,6 +5943,20 @@ fn td_applyIntrinsicSizing(
     if (changed) {
         td_setStylePreservingTracks(ctx, tid, style.*)?;
     }
+}
+
+fn td_createPseudoGridItemLeaf(
+    ctx: *TaffyDriverCtx,
+    grid_area_raw: []const u8,
+): taffy.NodeId! {
+    let leaf_style = taffy.Style{};
+    leaf_style.display = .Block;
+    if (grid_area_raw.len > 0) {
+        leaf_style.grid_area = grid_area_raw;
+    }
+    const tid = ctx.taffy_tree.newLeaf(leaf_style)?;
+    ctx.stats.taffy_nodes += 1;
+    return tid;
 }
 
 fn td_createPseudoTextLeaf(
@@ -11790,7 +11812,13 @@ fn td_buildTaffySubtree(
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
         if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) {
-            const b_tid = td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
+            const b_tid = if (node.style.display.isGridContainer() && before_text.len == 0 && gp_val.before_grid_area_raw.len > 0)
+                td_createPseudoGridItemLeaf(ctx, gp_val.before_grid_area_raw)?
+            else
+                td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
+            if (@as(usize, box_id) < ctx.box_before_tid.items.len) {
+                ctx.box_before_tid.items[@as(usize, box_id)] = b_tid;
+            }
             child_taffy_ids.push(b_tid)?;
             child_box_ids.push(NULL_BOX_ID)?;
             child_orders.push(0)?;
@@ -19778,6 +19806,12 @@ fn td_probeAllGridTracks(
             used.rows = tmp_cols;
             used.row_count = tmp_cc;
         }
+        const prev_gt = ctx.grid_tracks_out[dom_idx];
+        used.has_before_pseudo_rect = prev_gt.has_before_pseudo_rect;
+        used.before_pseudo_x = prev_gt.before_pseudo_x;
+        used.before_pseudo_y = prev_gt.before_pseudo_y;
+        used.before_pseudo_w = prev_gt.before_pseudo_w;
+        used.before_pseudo_h = prev_gt.before_pseudo_h;
         ctx.grid_tracks_out[dom_idx] = used;
     }
 }
@@ -22971,12 +23005,14 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     const box_count = box_tree.nodes.items.len;
     ctx.box_to_taffy.reserve(box_count)?;
     ctx.box_row_wrapper.reserve(box_count)?;
+    ctx.box_before_tid.reserve(box_count)?;
     ctx.box_baseline.reserve(box_count)?;
     ctx.box_va_shift.reserve(box_count)?;
     let k: usize = 0;
     while (k < box_count) : (k += 1) {
         ctx.box_to_taffy.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_row_wrapper.appendAssumeCapacity(NULL_TAFFY_NODE);
+        ctx.box_before_tid.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_baseline.appendAssumeCapacity(-1.0);
         ctx.box_va_shift.appendAssumeCapacity(0.0);
     }
@@ -23150,6 +23186,27 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
 
     // Step 4a3: Resolve CSS Anchor Positioning (anchor-name, anchor(), anchor-size(), @position-try).
     td_applyAnchorPositioning(&ctx, &layout_tree) catch {};
+
+    // Step 4b0: Record computed `::before` pseudo-element rects before track probes mutate children.
+    if (ctx.grid_tracks_out.len > 0) {
+        let pbi: usize = 0;
+        while (pbi < ctx.box_before_tid.items.len) : (pbi += 1) {
+            const b_tid = ctx.box_before_tid.items[pbi];
+            if (b_tid == NULL_TAFFY_NODE) continue;
+            const bnode = &ctx.box_tree.nodes.items[pbi];
+            if (bnode.dom_node == NULL_NODE) continue;
+            const pdom_idx: usize = @as(usize, bnode.dom_node);
+            if (pdom_idx >= ctx.grid_tracks_out.len) continue;
+            if (bl := ctx.taffy_tree.layout(b_tid) catch null) {
+                let gt_ref = &ctx.grid_tracks_out[pdom_idx];
+                gt_ref.has_before_pseudo_rect = true;
+                gt_ref.before_pseudo_x = bl.location.x;
+                gt_ref.before_pseudo_y = bl.location.y;
+                gt_ref.before_pseudo_w = if (bl.size.width > 0.0) bl.size.width else 0.0;
+                gt_ref.before_pseudo_h = if (bl.size.height > 0.0) bl.size.height else 0.0;
+            }
+        }
+    }
 
     // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
     td_probeAllGridTracks(&ctx, &layout_tree)?;

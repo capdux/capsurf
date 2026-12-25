@@ -119,6 +119,11 @@ pub struct LayoutBox {
     grid_used_col_count: u8 = 0;
     grid_used_rows: [16]f32 = [0.0; 16];
     grid_used_row_count: u8 = 0;
+    has_before_pseudo_rect: bool = false;
+    before_pseudo_x: f32 = 0.0;
+    before_pseudo_y: f32 = 0.0;
+    before_pseudo_w: f32 = 0.0;
+    before_pseudo_h: f32 = 0.0;
 
     fn paddingHorizontal(): f32 {
         return _.padding_left + _.padding_right;
@@ -5285,6 +5290,11 @@ pub struct LayoutTree {
                 lbox.grid_used_col_count = p.grid_used_col_count;
                 lbox.grid_used_rows = p.grid_used_rows;
                 lbox.grid_used_row_count = p.grid_used_row_count;
+                lbox.has_before_pseudo_rect = p.has_before_pseudo_rect;
+                lbox.before_pseudo_x = p.before_pseudo_x;
+                lbox.before_pseudo_y = p.before_pseudo_y;
+                lbox.before_pseudo_w = p.before_pseudo_w;
+                lbox.before_pseudo_h = p.before_pseudo_h;
                 lbox.no_box = !p.has_box;
             }
             if (i < styles.len) {

@@ -94,6 +94,11 @@ pub struct MoliProjectedBox {
     grid_used_col_count: u8 = 0;
     grid_used_rows: [16]f32 = [0.0; 16];
     grid_used_row_count: u8 = 0;
+    has_before_pseudo_rect: bool = false;
+    before_pseudo_x: f32 = 0.0;
+    before_pseudo_y: f32 = 0.0;
+    before_pseudo_w: f32 = 0.0;
+    before_pseudo_h: f32 = 0.0;
 }
 
 // ============================================================================
@@ -1192,6 +1197,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             has_after_content: styles[si].has_after_content,
             before_display: if (bd := styles[si].before_display) ma_mapDisplay(bd) else stylo.DisplayKind.Inline,
             after_display: if (ad := styles[si].after_display) ma_mapDisplay(ad) else stylo.DisplayKind.Inline,
+            before_grid_area_raw: cs.beforeGridAreaRawStr(),
             content_url: cs.content_url,
             is_ahem: (cs.hasFontFamily("ahem") || cs.webfont.is_ahem),
             is_monospace: cs.hasFontFamily("monospace"),
@@ -1452,6 +1458,11 @@ pub fn computeMoliProjectedBoxesWithSticky(
             grid_used_col_count: gt.col_count,
             grid_used_rows: gt.rows,
             grid_used_row_count: gt.row_count,
+            has_before_pseudo_rect: gt.has_before_pseudo_rect,
+            before_pseudo_x: gt.before_pseudo_x,
+            before_pseudo_y: gt.before_pseudo_y,
+            before_pseudo_w: gt.before_pseudo_w,
+            before_pseudo_h: gt.before_pseudo_h,
         };
     }
 

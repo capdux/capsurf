@@ -3251,3 +3251,11 @@
   - `webmessaging/message-channels/close-event/document-destroyed.tentative.window.html`: **`0/3 (6.3s hang) -> 3/3 PASS (648ms)`**
   - `webmessaging/message-channels/close-event/explicitly-closed.tentative.window.html`: **`2/4 (6.3s hang) -> 4/4 PASS (1,176ms)`**
   - `css/css-grid/alignment/grid-item-content-baseline-*`: **`4/4 PASS (1,642ms)`**
+
+### P2755 (2026-12-25)
+- **Closed `css/css-grid/placement/grid-placement-using-named-grid-lines-007.html` (`90,000 px -> 0 px PASS, 532ms`, `FAIL: 88 -> 87`)**:
+  - `src/css/cascade.cp` (`+34`): stored `before_background_color`, `before_grid_area_buf`/`len`, `beforeGridAreaRawStr()`, parsed in `applyPseudoStyleDecl`.
+  - `src/layout/moli_adapter.cp` (`+11`): forwarded `before_grid_area_raw` and copied `has_before_pseudo_rect` + `before_pseudo_{x,y,w,h}`.
+  - `src/layout/taffy_driver.cp` (`+58/-1`): added `box_before_tid` sidecar + `td_createPseudoGridItemLeaf` (leaves `size` auto & sets `grid_area`) + Step 4b0 recording & preservation across `td_probeAllGridTracks`.
+  - `src/layout/layout.cp` (`+10`) & `src/render/painter.cp` (`+18`): carried and painted `style.before_background_color` clipped at the computed pseudo rect.
+- Verified: `/css/css-grid/placement/` **`13/18 -> 14/18`** (`2,533ms`, **0 regressions**).
