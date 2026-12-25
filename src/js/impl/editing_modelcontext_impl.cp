@@ -16013,7 +16013,7 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
     JS_FreeValue(ctx, dst_last_before);
 }
 
-fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSValue, start_inline: JSValue, parent_of_inline: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
+fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSValue, start_inline: JSValue, parent_of_inline: JSValue, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(dst_block) || !jsIsObj(start_inline) || !jsIsObj(parent_of_inline)) return;
     delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
 
@@ -16028,7 +16028,31 @@ fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst
     if (jsIsObj(doc)) {
         const ce_fn = getPropCStr(ctx, doc, "createElement");
         defer JS_FreeValue(ctx, ce_fn);
+        const dst_init_color = outdentExtractStyleColor(ctx, dst_block, alloc);
+        let preserved_color = (dst_init_color.len > 0);
+        if (dst_init_color.len > 0) unsafe { alloc.free(dst_init_color); }
         delPreserveInlineStyleOnMerge(ctx, doc, ce_fn, dst_block, jsNull(), style_with_css, alloc);
+
+        let anc = getPropCStr(ctx, dst_block, "parentNode");
+        let aguards: usize = 0;
+        while (jsIsObj(anc) && aguards < 32) : (aguards += 1) {
+            if (jsStrictEq(anc, parent_of_inline)) break;
+            if (jsIsObj(host) && jsStrictEq(anc, host)) break;
+            if (delGetChildCount(ctx, anc) != 1) break;
+            const anc_color = outdentExtractStyleColor(ctx, anc, alloc);
+            if (anc_color.len > 0) {
+                delRewriteStyleColor(ctx, anc, "", alloc);
+                if (!preserved_color) {
+                    outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, dst_block, anc_color, style_with_css, alloc);
+                    preserved_color = true;
+                }
+                unsafe { alloc.free(anc_color); }
+            }
+            const next_anc = getPropCStr(ctx, anc, "parentNode");
+            JS_FreeValue(ctx, anc);
+            anc = next_anc;
+        }
+        JS_FreeValue(ctx, anc);
     }
 
     const merge_idx = delGetChildCount(ctx, dst_block);
@@ -16204,7 +16228,7 @@ fn delMergeNextIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, start_bl
         }
         return true;
     }
-    delMergeInlineRunIntoBlock(ctx, doc, range, start_block, next_sib, up_parent, style_with_css, alloc);
+    delMergeInlineRunIntoBlock(ctx, doc, range, start_block, next_sib, up_parent, host, style_with_css, alloc);
     return true;
 }
 
@@ -16248,6 +16272,42 @@ fn delEnsureBlockPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, co
     delAppendChild(ctx, container, br_el);
     JS_FreeValue(ctx, br_el);
     setRangeEndpoints(ctx, range, container, 0, container, 0);
+}
+
+fn delReplaceEmptyHostPWithBr(ctx: *JSContext, doc: JSValue, range: JSValue, blk: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(doc) || !jsIsObj(blk) || !jsIsObj(host)) return false;
+    if (getPropInt(ctx, blk, "nodeType", 0) != 1) return false;
+    if (delGetChildCount(ctx, blk) != 0) return false;
+    const tag = getNodeTagLower(ctx, blk, alloc);
+    const is_p = std.mem.eql(u8, tag, "p");
+    if (tag.len > 0) unsafe { alloc.free(tag); }
+    if (!is_p) return false;
+    const parent = getPropCStr(ctx, blk, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent) || !jsStrictEq(parent, host)) return false;
+    const prev_s = getPropCStr(ctx, blk, "previousSibling");
+    const next_s = getPropCStr(ctx, blk, "nextSibling");
+    const has_both = jsIsObj(prev_s) && jsIsObj(next_s);
+    JS_FreeValue(ctx, prev_s);
+    JS_FreeValue(ctx, next_s);
+    if (!has_both) return false;
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return false;
+    const bj = jsNewString(ctx, "br");
+    let bca: [1]JSValue = [bj];
+    const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
+    JS_FreeValue(ctx, bj);
+    if (jsIsException(br_el)) {
+        * = JS_GetException(ctx);
+        return false;
+    }
+    const idx = delGetIndexInParent(ctx, blk, host);
+    delInsertBefore(ctx, host, br_el, blk);
+    delRemoveChild(ctx, host, blk);
+    JS_FreeValue(ctx, br_el);
+    setRangeEndpoints(ctx, range, host, idx, host, idx);
+    return true;
 }
 
 fn delIsListItemTag(tag: []const u8): bool {
@@ -16659,15 +16719,21 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                 delEnsureTableCellPlaceholderBr(ctx, doc, range, after_sc, alloc);
             } else if (jsIsObj(host) && jsStrictEq(after_sc, host)) {
                 delEnsureEditingHostPlaceholderBr(ctx, doc, range, host, alloc);
+            } else if (delReplaceEmptyHostPWithBr(ctx, doc, range, after_sc, host, alloc)) {
+                // Replaced empty host-direct <p> between siblings with <br>.
             } else if (isBlockNodeForEditing(ctx, after_sc)) {
                 delEnsureBlockPlaceholderBr(ctx, doc, range, after_sc, alloc);
             }
         } else if (jsIsObj(start_block) && delGetChildCount(ctx, start_block) == 0) {
-            const sbp = getPropCStr(ctx, start_block, "parentNode");
-            if (jsIsObj(sbp)) {
-                delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+            if (!delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc)) {
+                const sbp = getPropCStr(ctx, start_block, "parentNode");
+                if (jsIsObj(sbp)) {
+                    delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+                }
+                JS_FreeValue(ctx, sbp);
             }
-            JS_FreeValue(ctx, sbp);
+        } else if (jsIsObj(end_block) && delGetChildCount(ctx, end_block) == 0) {
+            * = delReplaceEmptyHostPWithBr(ctx, doc, range, end_block, host, alloc);
         }
 
         // Batch2699b: restore saved inline styles as pending overrides only when
@@ -17098,7 +17164,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                         }
                         if (jsIsObj(at_cur) && !(getPropInt(ctx, at_cur, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, at_cur))) {
                             const dst_blk = delDeepestLastBlock(ctx, prev, alloc);
-                            delMergeInlineRunIntoBlock(ctx, doc, range, dst_blk, at_cur, cur_parent, style_with_css, alloc);
+                            delMergeInlineRunIntoBlock(ctx, doc, range, dst_blk, at_cur, cur_parent, host, style_with_css, alloc);
                             JS_FreeValue(ctx, dst_blk);
                             JS_FreeValue(ctx, at_cur);
                             JS_FreeValue(ctx, prev);

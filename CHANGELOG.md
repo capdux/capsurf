@@ -3187,3 +3187,10 @@
   - **`editing/run/multitest.html?8001-9000`**: **`971 -> 975/1,000 (+33 vs 942)`** (remaining 25/25 all hit upstream `multitest.html:45` `styleWithCSS=true` init, 0 functional bugs -> `UPSTREAM_BUG`).
   - **`editing/run/delete.html?4001-5000`**: **`981 -> 991/1,000 (+10, 99.1%, 0 reg)`**.
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=98 | UPSTREAM_BUG=84`**.
+
+### P2746 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - `delMergeInlineRunIntoBlock` (`L16016-L16056`): strip/push down ancestor inline `color` on single-child ancestors between `dst_block` and `parent_of_inline`/`host`.
+  - `delReplaceEmptyHostPWithBr` (`L16277-L16311`, `L16719-L16739`): replace empty `<p>` direct child of `host` with `<br>` when surrounded by sibling blocks.
+- Verified: **`editing/run/delete.html?4001-5000` `991 -> 992/1,000 (+11 vs 981, 0 reg)`**, `delete.html?1001-2000` `989/1,000` (0 reg).
+- `test/stats.db` sweep (`Batch2745b`): `forwarddelete?6001-7000` `959 -> 961/1,000 (+2)`, `delete?7001-last` `729 -> 732/842 (+3)`.

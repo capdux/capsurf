@@ -1955,3 +1955,6 @@
 ### P2744 (2026-12-25)
 - Swept `multitest?8k` (`971 -> 975/1,000`, +33 total from 942; remaining 25/25 upstream `styleWithCSS=true` -> `UPSTREAM_BUG`) and `delete?4k` (`981 -> 991/1,000`, +10, 0 reg).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=98 | UPSTREAM_BUG=84`**.
+
+### P2746 (2026-12-25)
+- Lifted `delete.html?4001-5000` to **`992/1,000` (+11 from 981, 0 reg)** with ancestor inline `color` strip and `delReplaceEmptyHostPWithBr`; tail sweeps gained +5 subtests (`forwarddelete?6k 961/1,000`, `delete?7k-last 732/842`).
