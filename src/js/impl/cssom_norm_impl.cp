@@ -5712,7 +5712,7 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
         out.appendByte(raw[i]) catch {};
         i += 1;
     }
-    let res = trimCss(out.items);
+    const res = trimCss(out.items);
     // Unwrap calc(anchor(...)) / calc(anchor-size(...))
     if (startsWithIgnoreCase(res, "calc(") && res[res.len - 1] == ')') {
         const inner = trimCss(res[5 .. res.len - 1]);
@@ -5730,7 +5730,7 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
                     }
                 }
             }
-            if (single_call && pd == 0) return inner;
+            if (single_call && pd == 0) return unsafe { alloc.dupe(u8, inner) } catch raw;
         }
         // Canonical calc simplifications for anchor expressions:
         // calc((A + B) / 2) -> calc(0.5 * (A + B))
@@ -5760,7 +5760,7 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
             }
         }
     }
-    return res;
+    return unsafe { alloc.dupe(u8, res) } catch raw;
 }
 
 const CsLinVal = struct {

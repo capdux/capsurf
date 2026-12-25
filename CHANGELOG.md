@@ -3259,3 +3259,13 @@
   - `src/layout/taffy_driver.cp` (`+58/-1`): added `box_before_tid` sidecar + `td_createPseudoGridItemLeaf` (leaves `size` auto & sets `grid_area`) + Step 4b0 recording & preservation across `td_probeAllGridTracks`.
   - `src/layout/layout.cp` (`+10`) & `src/render/painter.cp` (`+18`): carried and painted `style.before_background_color` clipped at the computed pseudo rect.
 - Verified: `/css/css-grid/placement/` **`13/18 -> 14/18`** (`2,533ms`, **0 regressions**).
+
+### P2756 (2026-12-25)
+- `src/js/impl/cssom_norm_impl.cp` (`L5715, 5733, 5763`): fixed `ArenaAllocator` use-after-free dangling slice in `normalizeAnchorExpr` (local `OwnedBytes` destructor rewound arena before `std.fmt.allocPrint`, causing `panic: @memcpy arguments alias` on nested `anchor()`/`anchor-size()`). Now returns `alloc.dupe(u8, ...)`.
+- `src/js/impl/window_css_gcs_impl.cp`:
+  - Moved `g_in_gcs_vp_dims = true` re-entrancy guard and `defer` reset above `gcsGetIframeElementForWin` / `gcsComputeIframeParentCssSig` (`L1237-1275`).
+  - Replaced WebIDL `link.href`/`rel`/`media`/`disabled` getter calls in `gcsVpHashContainerStyleChildren` (`L1134-1144`) with raw `_attrs` + `_disabled` reads to avoid `ncFindFirstBaseHrefEl` DOM walks.
+- Reverted `painter.cp` global `text_step_x` experiment after regression check caught `/css/css-lists/` dropping `173/182 -> 126/182`.
+- Verified:
+  - `css/css-anchor-position/anchor-invalid-fallback.html`: **panic eliminated**, `10/39` (`3,736ms`).
+  - `/css/css-lists/`: **`173/182` (`413/422` subtests, `8,392ms`, 0 regressions)**.

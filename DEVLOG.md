@@ -1994,3 +1994,8 @@
 ### P2755 (2026-12-25)
 - Closed `moli PASS` target `css/css-grid/placement/grid-placement-using-named-grid-lines-007.html` on first build (`90,000 px -> 0 px`, 532ms) by wiring `::before` `background-color` + `grid-area` through `cascade.cp -> moli_adapter.cp -> taffy_driver.cp -> layout.cp -> painter.cp`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.
+
+### P2756 (2026-12-25)
+- Fixed real `ArenaAllocator` use-after-free (`@memcpy arguments alias` panic) in `cssom_norm_impl.cp` `normalizeAnchorExpr` and tightened `gcsGetViewportDims` re-entrancy guard + raw `_attrs` `<link>` hashing in `window_css_gcs_impl.cp`.
+- `/css/css-lists/` verified restored to `173/182` (`413/422`, 0 reg) after reverting global `painter.cp` `text_step_x` experiment.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.

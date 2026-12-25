@@ -1132,10 +1132,15 @@ fn gcsVpHashContainerStyleChildren(ctx: *JSContext, container: JSValue, h_in: u6
                     }
                     h = gcsVpHashJsProp(ctx, node, "textContent", h);
                 } else if (gcsEqlCI(tslice, "LINK")) {
-                    h = gcsVpHashJsProp(ctx, node, "href", h);
-                    h = gcsVpHashJsProp(ctx, node, "rel", h);
-                    h = gcsVpHashJsProp(ctx, node, "media", h);
-                    h = gcsVpHashJsProp(ctx, node, "disabled", h);
+                    const l_attrs = gcsGetPropStrSafe(ctx, node, "_attrs");
+                    defer JS_FreeValue(ctx, l_attrs);
+                    if (gcsIsObj(l_attrs)) {
+                        h = gcsVpHashJsProp(ctx, l_attrs, "href", h);
+                        h = gcsVpHashJsProp(ctx, l_attrs, "rel", h);
+                        h = gcsVpHashJsProp(ctx, l_attrs, "media", h);
+                        h = gcsVpHashJsProp(ctx, l_attrs, "disabled", h);
+                    }
+                    h = gcsVpHashJsProp(ctx, node, "_disabled", h);
                 }
             } else {
                 gcsClearEx(ctx);
@@ -1234,6 +1239,17 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
     }
     defer JS_FreeValue(ctx, view);
 
+    g_in_gcs_vp_dims = true;
+    if (gcsIsObj(global_obj)) {
+        * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
+    }
+    defer {
+        g_in_gcs_vp_dims = false;
+        if (gcsIsObj(global_obj)) {
+            * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(false));
+        }
+    }
+
     let has_fe = false;
     let ctx_ptr: usize = 0;
     let global_ptr: u64 = 0;
@@ -1268,17 +1284,6 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
                     return GcsVpDims{ vw: ent.vw, vh: ent.vh };
                 }
             }
-        }
-    }
-
-    g_in_gcs_vp_dims = true;
-    if (gcsIsObj(global_obj)) {
-        * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
-    }
-    defer {
-        g_in_gcs_vp_dims = false;
-        if (gcsIsObj(global_obj)) {
-            * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(false));
         }
     }
 
