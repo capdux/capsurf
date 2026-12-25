@@ -17964,7 +17964,7 @@ fn ipIsAllowedChildTagOfNode(ctx: *JSContext, child_tag: []const u8, parent: JSV
                     std.mem.eql(u8, ct, "i") || std.mem.eql(u8, ct, "u") ||
                     std.mem.eql(u8, ct, "em") || std.mem.eql(u8, ct, "strong") ||
                     std.mem.eql(u8, ct, "font") || std.mem.eql(u8, ct, "code") ||
-                    std.mem.eql(u8, ct, "dt") || std.mem.eql(u8, ct, "dd");
+                    std.mem.eql(u8, ct, "dt");
                 if (ct.len > 0) unsafe { alloc.free(ct); }
                 if (inline_only) {
                     JS_FreeValue(ctx, cur);

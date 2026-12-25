@@ -1927,3 +1927,6 @@
 ### P2730 (2026-12-25)
 - Marked `g_port_slots` as `@tls` in `messaging_impl.cp` for thread safety under `WPT_THREADS > 1`.
 - Replaced all 45 `ArenaAllocator.init(std.heap.page_allocator)` across `window_css_*.cp` with `c_allocator` and added a scoped `@tls` viewport cache in `collectRawComputedMapImpl`.
+
+### P2732 (2026-12-25)
+- Removed `"dd"` from `inline_only` in `ipIsAllowedChildTagOfNode` (`editing_modelcontext_impl.cp:17967`), lifting `editing/run/insertparagraph.html?6001-7000` to **`997/1,000` (+28 from 969, 99.7%)**.

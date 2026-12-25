@@ -3147,3 +3147,7 @@
 - `src/js/impl/messaging_impl.cp` (`L390`): mark `g_port_slots` as `@tls` (matching `g_mp_registry`) to eliminate multi-threaded `WPT_THREADS > 1` resize races.
 - `src/js/impl/window_css_{rawmap,used_geom,gcs,rules,used_p1,used_p2,used_mid}_impl.cp`: replace all 45 `ArenaAllocator.init(std.heap.page_allocator)` with `std.heap.c_allocator` and add scoped `@tls` recursive viewport cache in `collectRawComputedMapImpl`.
 - Verified: all 8 files pass `cpc brief --strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`); `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS` (47.2s -> 45.9s).
+
+### P2732 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`ipIsAllowedChildTagOfNode`, `L17967`): remove `"dd"` from `inline_only` (`<dd>` is flow content per HTML spec).
+- Verified: **`editing/run/insertparagraph.html?6001-7000` `996 -> 997/1,000 (+28 vs 969, 99.7%)`**.
