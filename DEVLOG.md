@@ -1904,3 +1904,6 @@
 ### P2712 (2026-12-25)
 - **Cleared `/dom/` and `/html/dom/`**: added `fullscreen: true` to `Document.prototype[Symbol.unscopables]` (`dom/idlharness.window.html` **`1,960/1,960 PASS` in 1.62s!**) and triaged `html/dom/reflection-original.html` (non-`testharness.js` manual harness) as `UPSTREAM_BUG`.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,615 (98.42%) | FAIL=109 | UPSTREAM_BUG=77`**.
+
+### P2714 (2026-12-25)
+- Added `isNativeComputedProp` early-exit whitelist in `js_get_computed_prop` (`dom_binding.cp`) and switched small scratch buffers from `page_allocator` to `c_allocator` (`mmap/munmap` storm mitigation). `property-interpolations.html` still times out (>60s) due to a separate upstream/layout path (remaining 1/463).

@@ -2793,7 +2793,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                     if (anid > 0 && @as(usize, anid) < doc.nodes.items.len && decls_s.len > 0) {
                         const orig = doc.nodes.items[@as(usize, anid)].inline_style;
                         const need_len = if (orig.len > 0) orig.len + 1 + decls_s.len else decls_s.len;
-                        if (maybe_buf := unsafe { std.heap.page_allocator.alloc(u8, need_len) } catch null) {
+                        if (maybe_buf := unsafe { std.heap.c_allocator.alloc(u8, need_len) } catch null) {
                             let buf = maybe_buf;
                             if (orig.len > 0) {
                                 @memcpy(buf[0..orig.len], orig);
@@ -2821,7 +2821,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                     doc.nodes.items[@as(usize, anid)].inline_style = anim_orig_styles[ai];
                 }
                 if (b := anim_alloc_bufs[ai]) {
-                    unsafe { std.heap.page_allocator.free(b); }
+                    unsafe { std.heap.c_allocator.free(b); }
                 }
             }
         }
@@ -2831,16 +2831,16 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         applyShadowRootStyles(doc, styles, lt.viewport_width, lt.viewport_height);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
-            let box_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            let box_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            let prev_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            let prev_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            let sticky_sb = unsafe { std.heap.page_allocator.alloc(u8, count) } catch null;
-            defer if (box_w != null) unsafe { std.heap.page_allocator.free(box_w.?); }
-            defer if (box_h != null) unsafe { std.heap.page_allocator.free(box_h.?); }
-            defer if (prev_w != null) unsafe { std.heap.page_allocator.free(prev_w.?); }
-            defer if (prev_h != null) unsafe { std.heap.page_allocator.free(prev_h.?); }
-            defer if (sticky_sb != null) unsafe { std.heap.page_allocator.free(sticky_sb.?); }
+            let box_w = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            let box_h = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            let prev_w = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            let prev_h = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            let sticky_sb = unsafe { std.heap.c_allocator.alloc(u8, count) } catch null;
+            defer if (box_w != null) unsafe { std.heap.c_allocator.free(box_w.?); }
+            defer if (box_h != null) unsafe { std.heap.c_allocator.free(box_h.?); }
+            defer if (prev_w != null) unsafe { std.heap.c_allocator.free(prev_w.?); }
+            defer if (prev_h != null) unsafe { std.heap.c_allocator.free(prev_h.?); }
+            defer if (sticky_sb != null) unsafe { std.heap.c_allocator.free(sticky_sb.?); }
             if (box_w != null && box_h != null && prev_w != null && prev_h != null && sticky_sb != null) {
                 @memset(sticky_sb.?, 0);
                 let pi: usize = 0;
@@ -2937,10 +2937,10 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     applyShadowRootStyles(doc, styles, vw, vh);
     if (lt := dom_ctx.layout) {
         if (sheet_ptr.container_rule_count > 0) {
-            let box_w = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            let box_h = unsafe { std.heap.page_allocator.alloc(f32, count) } catch null;
-            defer if (box_w != null) unsafe { std.heap.page_allocator.free(box_w.?); }
-            defer if (box_h != null) unsafe { std.heap.page_allocator.free(box_h.?); }
+            let box_w = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            let box_h = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
+            defer if (box_w != null) unsafe { std.heap.c_allocator.free(box_w.?); }
+            defer if (box_h != null) unsafe { std.heap.c_allocator.free(box_h.?); }
             if (box_w != null && box_h != null) {
                 let bi: usize = 0;
                 while (bi < count) : (bi += 1) {
@@ -3256,6 +3256,72 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     return jsBool(has_tx || has_ty);
 }
 
+fn isNativeComputedProp(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "display") ||
+        std.mem.eql(u8, prop, "position") ||
+        std.mem.eql(u8, prop, "box-sizing") ||
+        std.mem.eql(u8, prop, "visibility") ||
+        std.mem.eql(u8, prop, "overflow-x") ||
+        std.mem.eql(u8, prop, "overflow-y") ||
+        std.mem.eql(u8, prop, "overflow-inline") ||
+        std.mem.eql(u8, prop, "overflow-block") ||
+        std.mem.eql(u8, prop, "z-index") ||
+        std.mem.eql(u8, prop, "float") ||
+        std.mem.eql(u8, prop, "clear") ||
+        std.mem.eql(u8, prop, "width") ||
+        std.mem.eql(u8, prop, "height") ||
+        std.mem.eql(u8, prop, "min-width") ||
+        std.mem.eql(u8, prop, "max-width") ||
+        std.mem.eql(u8, prop, "min-height") ||
+        std.mem.eql(u8, prop, "max-height") ||
+        std.mem.eql(u8, prop, "margin-top") ||
+        std.mem.eql(u8, prop, "margin-right") ||
+        std.mem.eql(u8, prop, "margin-bottom") ||
+        std.mem.eql(u8, prop, "margin-left") ||
+        std.mem.eql(u8, prop, "padding-top") ||
+        std.mem.eql(u8, prop, "padding-right") ||
+        std.mem.eql(u8, prop, "padding-bottom") ||
+        std.mem.eql(u8, prop, "padding-left") ||
+        std.mem.eql(u8, prop, "border-top-width") ||
+        std.mem.eql(u8, prop, "border-right-width") ||
+        std.mem.eql(u8, prop, "border-bottom-width") ||
+        std.mem.eql(u8, prop, "border-left-width") ||
+        std.mem.eql(u8, prop, "flex-direction") ||
+        std.mem.eql(u8, prop, "flex-wrap") ||
+        std.mem.eql(u8, prop, "align-content") ||
+        std.mem.eql(u8, prop, "align-items") ||
+        std.mem.eql(u8, prop, "align-self") ||
+        std.mem.eql(u8, prop, "justify-content") ||
+        std.mem.eql(u8, prop, "justify-items") ||
+        std.mem.eql(u8, prop, "justify-self") ||
+        std.mem.eql(u8, prop, "flex-grow") ||
+        std.mem.eql(u8, prop, "flex-shrink") ||
+        std.mem.eql(u8, prop, "font-size") ||
+        std.mem.eql(u8, prop, "font-weight") ||
+        std.mem.eql(u8, prop, "line-height") ||
+        std.mem.eql(u8, prop, "white-space") ||
+        std.mem.eql(u8, prop, "direction") ||
+        std.mem.eql(u8, prop, "overflow-wrap") ||
+        std.mem.eql(u8, prop, "word-wrap") ||
+        std.mem.eql(u8, prop, "text-transform") ||
+        std.mem.eql(u8, prop, "writing-mode") ||
+        std.mem.eql(u8, prop, "opacity") ||
+        std.mem.eql(u8, prop, "pointer-events") ||
+        std.mem.eql(u8, prop, "table-layout") ||
+        std.mem.eql(u8, prop, "border-collapse") ||
+        std.mem.eql(u8, prop, "container-type") ||
+        std.mem.eql(u8, prop, "container-name") ||
+        std.mem.eql(u8, prop, "color") ||
+        std.mem.eql(u8, prop, "background-color") ||
+        std.mem.eql(u8, prop, "border-color") ||
+        std.mem.eql(u8, prop, "border-top-color") ||
+        std.mem.eql(u8, prop, "border-right-color") ||
+        std.mem.eql(u8, prop, "border-bottom-color") ||
+        std.mem.eql(u8, prop, "border-left-color") ||
+        std.mem.eql(u8, prop, "grid-template-columns") ||
+        std.mem.eql(u8, prop, "grid-template-rows");
+}
+
 @c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -3277,6 +3343,7 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     let prop_buf: [64]u8 = undefined;
     const prop = normalizePropToKebab(prop_slice, &prop_buf);
     if (prop.len == 0) return jsNull();
+    if (!isNativeComputedProp(prop)) return jsNull();
 
     const styles_opt = ensureComputedStylesCached(dom_ctx);
     if (styles_opt == null) return jsNull();

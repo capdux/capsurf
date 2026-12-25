@@ -3120,3 +3120,7 @@
 - Verified: **`dom/idlharness.window.html` `1,960/1,960 (100.00% PASS, 1.62s)`** (**`/dom/` CLEARED!**).
 - `test/stats.db`: triage `html/dom/reflection-original.html` (no `testharness.js`, non-automated harness) as `UPSTREAM_BUG` (**`/html/dom/` CLEARED!**).
 - `test/stats.db`: **`11,801 | PASS=11,615 (98.42%) | FAIL=109 | UPSTREAM_BUG=77`**.
+
+### P2714 (2026-12-25)
+- `src/js/dom_binding.cp`: add `isNativeComputedProp` early-exit whitelist before `ensureComputedStylesCached` in `js_get_computed_prop` (avoiding full style/layout recomputation on unsupported CSS properties) and switch temporary scratch buffers in `ensureLayoutUpToDate` / `ensureComputedStylesCached` from `std.heap.page_allocator` to `std.heap.c_allocator`.
+- Verified: `--strict-raii` `PASS`; `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`.
