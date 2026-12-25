@@ -343,96 +343,53 @@ fn shouldCollapseFullWildcard(raw: []const u8, pos: usize): bool {
     return true;
 }
 
-fn jsNewCanonicalPatternString(ctx: *JSContext, raw: []const u8): JSValue {
-    if (std.mem.indexOf(u8, raw, "(.*)") == null) {
-        return jsNewString(ctx, raw);
-    }
-    let stack_buf: [512]u8 = [0; 512];
-    let heap_buf: []u8 = [];
-    defer {
-        if (heap_buf.len > 0) unsafe { std.heap.page_allocator.free(heap_buf); }
-    }
-    let out: []u8 = stack_buf[0..stack_buf.len];
-    if (raw.len > stack_buf.len) {
-        // Function-scoped fallback scratch buffer when pattern exceeds 512 bytes.
-        heap_buf = unsafe { std.heap.page_allocator.alloc(u8, raw.len) } catch {
-            return jsNewString(ctx, raw);
-        };
-        out = heap_buf;
-    }
-    let i: usize = 0;
-    let w: usize = 0;
-    while (i < raw.len) {
-        if (raw[i] == '\\' && i + 1 < raw.len) {
-            out[w] = raw[i];
-            out[w + 1] = raw[i + 1];
-            w += 2;
-            i += 2;
-            continue;
-        }
-        if (i + 4 <= raw.len &&
-            raw[i] == '(' && raw[i + 1] == '.' && raw[i + 2] == '*' && raw[i + 3] == ')' &&
-            shouldCollapseFullWildcard(raw, i))
-        {
-            out[w] = '*';
-            w += 1;
-            i += 4;
-            continue;
-        }
-        out[w] = raw[i];
-        w += 1;
-        i += 1;
-    }
-    return jsNewString(ctx, out[0..w]);
-}
-
 @c fn qjs_urlpattern_get_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.protocol);
+    return jsNewString(ctx, d.pattern.protocol);
 }
 @c fn qjs_urlpattern_get_username(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.username);
+    return jsNewString(ctx, d.pattern.username);
 }
 @c fn qjs_urlpattern_get_password(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.password);
+    return jsNewString(ctx, d.pattern.password);
 }
 @c fn qjs_urlpattern_get_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.hostname);
+    return jsNewString(ctx, d.pattern.hostname);
 }
 @c fn qjs_urlpattern_get_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.port);
+    return jsNewString(ctx, d.pattern.port);
 }
 @c fn qjs_urlpattern_get_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.pathname);
+    return jsNewString(ctx, d.pattern.pathname);
 }
 @c fn qjs_urlpattern_get_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.search);
+    return jsNewString(ctx, d.pattern.search);
 }
 @c fn qjs_urlpattern_get_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const d = getUrlPatternData(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsNewCanonicalPatternString(ctx, d.pattern.hash);
+    return jsNewString(ctx, d.pattern.hash);
 }
 @c fn qjs_urlpattern_get_has_regexp_groups(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;

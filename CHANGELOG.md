@@ -3054,3 +3054,8 @@
 - `GEMINI.md`: document `_ref/moli/` (1.6M+ WPT reference repo) crate mappings and `cp_agy` upstream package integration rules.
 - `src/js/impl/request_response_impl.cp` (`+4/-131`) & `src/js/impl/blob_file_impl.cp` (`+5/-14`): replace hand-rolled MIME parsers with `cap:mime`'s `serializeWhatwgMime` (integrated by `cp_agy` from `_ref/moli/moli-content-type` & `moli-web-mime`).
 - Result: **`mimesniff/mime-types/parsing.any.html` `1,296 -> 1,898/1,898 (100.00% PASS, +602 vs DB, 536ms!)`** (clears `/mimesniff/mime-types/`!), **`urlpattern/urlpattern.{any,https.any}.html` `234 -> 366/370` (`+132` each, `98.92%`, only `4` left via `cp_agy` `moli`-aligned `cap:url`!)**. `test/stats.db`: **`11,801 | PASS=11,608 (98.36%) | FAIL=130 | UPSTREAM_BUG=63`**.
+
+### P2678 (2026-12-25)
+- `src/js/native_webapis.cp` (`+8/-51`): remove obsolete `jsNewCanonicalPatternString` shim (which collapsed `(.*)` to `*`), returning `cap:url` `generatePatternString` directly via `jsNewString`.
+- Together with `cp_agy`'s `cap:url` lone-surrogate `U+FFFD` (`task-capsurf-20261225-urlpattern-last4`) and zero-width RepeatMatcher (`task-capsurf-20261225-urlpattern-last1`) fixes:
+- Result: **`urlpattern/urlpattern.any.html` `370/370 (100.00% PASS, 382ms)`** and **`urlpattern/urlpattern.https.any.html` `370/370 (100.00% PASS, 341ms)`** (clears `/urlpattern/`!). `test/stats.db`: **`11,801 | PASS=11,610 (98.38%) | FAIL=128 | UPSTREAM_BUG=63`**.

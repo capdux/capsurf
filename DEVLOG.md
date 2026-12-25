@@ -1860,3 +1860,6 @@
 
 ### P2674 (2026-12-25)
 - Pivoted to **`_ref/moli/` -> `cp_agy` -> `cap:*`** upstream integration (documented in `GEMINI.md` §3): all 4 tickets (`mime-whatwg`, `urlpattern-moli-align`, `broadcast-channel`, `message-port`) delivered and acked. Replaced 140 lines of local MIME parsing in `request_response_impl.cp` & `blob_file_impl.cp` with `cap:mime`'s `serializeWhatwgMime`: **`mimesniff/mime-types/parsing.any.html` `1,898/1,898 (100.00% PASS, +602)`**, **`urlpattern.{any,https.any}.html` `366/370 (+132 each, only 4 left)`**. `test/stats.db`: **`PASS=11,608 (98.36%) | FAIL=130 | UPSTREAM_BUG=63`**.
+
+### P2678 (2026-12-25)
+- Removed legacy `jsNewCanonicalPatternString` shim in `src/js/native_webapis.cp` (`+8/-51`) and integrated `cp_agy`'s `urlpattern-last4` & `urlpattern-last1` fixes: **`urlpattern/urlpattern.{any,https.any}.html` both `370/370 (100.00% PASS)`**, clearing `/urlpattern/`! `test/stats.db`: **`PASS=11,610 (98.38%) | FAIL=128 | UPSTREAM_BUG=63`**.
