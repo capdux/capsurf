@@ -5384,6 +5384,59 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\      } finally { frameCurrentEvent = savedFrameEv; if (Array.isArray(stack)) stack.pop(); }
             \\      return !evt.defaultPrevented;
+            \\    },
+            \\    __capsurf_invokeFrameListeners: function (evt, phase) {
+            \\      if (!evt || !evt.type) return;
+            \\      var list = frameListeners.get(String(evt.type));
+            \\      if (!list || list.length === 0) return;
+            \\      var wantCap = (phase === 1);
+            \\      var snapshot = list.slice();
+            \\      var getWinEv = g.__capsurf_getWindowEvent || function (w) { return w ? w.event : undefined; };
+            \\      var setWinEv = g.__capsurf_setWindowEvent || function (w, ev) { if (w) { try { w.event = ev; } catch (_) {} } };
+            \\      var getRealm = function (cb) {
+            \\        if (cb && (typeof cb === "function" || typeof cb === "object")) {
+            \\          if (cb.__capsurf_realm) return cb.__capsurf_realm;
+            \\          if (typeof g.__capsurf_getCallbackRealm === "function") {
+            \\            try {
+            \\              var r = g.__capsurf_getCallbackRealm(cb);
+            \\              if (r) return r;
+            \\            } catch (_) {}
+            \\          }
+            \\        }
+            \\        return contentWindow;
+            \\      };
+            \\      var stack = g.__capsurf_active_window_stack;
+            \\      var savedFrameEv = frameCurrentEvent;
+            \\      if (Array.isArray(stack)) stack.push(contentWindow);
+            \\      frameCurrentEvent = evt;
+            \\      try {
+            \\        for (var i = 0; i < snapshot.length; i++) {
+            \\          if (evt._immediateStopped) break;
+            \\          var item = snapshot[i];
+            \\          if (Boolean(item.capture) !== wantCap) continue;
+            \\          if (item.once) {
+            \\            var idx = list.indexOf(item);
+            \\            if (idx >= 0) list.splice(idx, 1);
+            \\          }
+            \\          var cbRealm = getRealm(item.listener);
+            \\          var savedEv = getWinEv(cbRealm);
+            \\          setWinEv(cbRealm, evt);
+            \\          try {
+            \\            if (typeof item.listener === "function") item.listener.call(contentWindow, evt);
+            \\            else if (item.listener && typeof item.listener.handleEvent === "function") item.listener.handleEvent(evt);
+            \\          } catch (e) {
+            \\            if (frameErrDepth < 8) {
+            \\              frameErrDepth++;
+            \\              try {
+            \\                var msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
+            \\                if (cbRealm && typeof cbRealm.dispatchEvent === "function" && typeof ErrorEvent === "function") {
+            \\                  cbRealm.dispatchEvent(new ErrorEvent("error", { message: msg, error: e, cancelable: true, bubbles: false }));
+            \\                }
+            \\              } catch (_re) {} finally { frameErrDepth--; }
+            \\            }
+            \\          } finally { setWinEv(cbRealm, savedEv); }
+            \\        }
+            \\      } finally { frameCurrentEvent = savedFrameEv; if (Array.isArray(stack)) stack.pop(); }
             \\    }
             \\  };
             \\  var winProto = Object.create(

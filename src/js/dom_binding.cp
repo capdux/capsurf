@@ -409,6 +409,8 @@ pub struct JsDomContext {
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
     last_cssom_epoch: f64 = -1.0,
+    last_anim_hash: u64 = 0,
+    last_anim_len: usize = 0,
     css_transition_snapshots_inited: bool = false,
     emulated_media_print: bool = false,
     device_scale_factor: f32 = 1.0,
@@ -2754,9 +2756,17 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         JS_FreeValue(dom_ctx.raw_ctx.?, global_obj);
     }
     const anim_slice = anim_buf[0..anim_len];
+    let anim_hash: u64 = 0xcbf29ce484222325;
+    for (b of anim_slice) {
+        anim_hash ^= @as(u64, b);
+        anim_hash = anim_hash *% 0x100000001b3;
+    }
+    const anim_changed = (anim_slice.len != dom_ctx.last_anim_len) || (anim_hash != dom_ctx.last_anim_hash);
 
-    if (anim_slice.len == 0 && !dom_ctx.layout_dirty && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) return;
-    dom_ctx.layout_dirty = (anim_slice.len > 0);
+    if (!anim_changed && !dom_ctx.layout_dirty && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) return;
+    dom_ctx.last_anim_len = anim_slice.len;
+    dom_ctx.last_anim_hash = anim_hash;
+    dom_ctx.layout_dirty = false;
     if (lt := dom_ctx.layout) {
         const doc = dom_ctx.doc;
         const count = @max(@as(usize, 1), doc.nodeCount());

@@ -3571,6 +3571,20 @@ fn invokePhaseEntry(
                 }
             }
         }
+    } else if (phase == PHASE_CAPTURING || phase == PHASE_BUBBLING) {
+        const inv_fl = getPropStr(ctx, entry, "__capsurf_invokeFrameListeners");
+        if (JS_IsFunction(ctx, inv_fl)) {
+            let fargs: [2]JSValue = [event, jsInt(phase)];
+            const fr = unsafe { JS_Call(ctx, inv_fl, entry, 2, @ptrCast(&fargs[0])) };
+            if (jsIsException(fr)) {
+                const exc = JS_GetException(ctx);
+                reportListenerError(ctx, core, exc, jsUndefined());
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, fr);
+            }
+        }
+        JS_FreeValue(ctx, inv_fl);
     }
 
     // Inline event handler (e.g. element.onclick, element.onsubmit)

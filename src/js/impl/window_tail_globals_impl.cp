@@ -17457,11 +17457,30 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
 
-    // Run asynchronously via Promise.resolve().then(...) so callers like
-    // `actions_promise = actions.send()` have assigned `actions_promise` before events fire.
+    // Run asynchronously in a macrotask (setTimeout 0) so callers like
+    // `actions_promise = actions.send()` have assigned `actions_promise` and
+    // prior postMessage tasks to subframes are delivered before events fire.
     let fd: [3]JSValue = [win, doc, actions_arr];
     const run_fn = unsafe { JS_NewCFunctionData2(ctx, wtgTdActionSequenceRun, "td_action_run", 0, 0, 3, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, run_fn);
+    const st_fn = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+    const has_st = JS_IsFunction(ctx, st_fn);
+    JS_FreeValue(ctx, st_fn);
+    if (has_st) {
+        const sched_code: []const u8 =
+            \\(function(fn){return new Promise(function(res,rej){setTimeout(function(){try{res(fn());}catch(e){rej(e);}},0);});})
+        ;
+        const sched_fn = unsafe { JS_Eval(ctx, sched_code.ptr, sched_code.len, "<td_sched>", 0) };
+        if (!jsIsException(sched_fn) && JS_IsFunction(ctx, sched_fn)) {
+            const sargs: [1]JSValue = [run_fn];
+            const prom = unsafe { JS_Call(ctx, sched_fn, global, 1, @ptrCast(&sargs[0])) };
+            JS_FreeValue(ctx, sched_fn);
+            if (!jsIsException(prom)) return prom;
+            wtgClearExc(ctx);
+        } else {
+            if (jsIsException(sched_fn)) wtgClearExc(ctx) else JS_FreeValue(ctx, sched_fn);
+        }
+    }
     const resolved = wtgPromiseResolve(ctx, global, jsUndefined());
     const then_fn = unsafe { JS_GetPropertyStr(ctx, resolved, "then") };
     if (JS_IsFunction(ctx, then_fn)) {

@@ -3298,3 +3298,10 @@
   - `src/js/impl/html_shim_parser_impl.cp` (`+12` lines): added `qjs_node_get_parent_node` backed by `_parentNode` on `ParsedText`, `ParsedComment`, and `ParsedElement` prototypes so XML `DOMParser` nodes walk up `parentNode`/`parentElement`/`isConnected`.
   - Verified: `quirks/percentage-height-calculation.html` **`43/52 -> 52/52 PASS` (`21,421ms`)**.
 - Reverted `taffy_driver.cp:6325` (`subgrid-item-block-size-001` unchanged at `23,284px`) and `window_css_rawmap_impl.cp:7764` + `animations_css_impl.cp:10060` (`random-computed` `149 -> 142/160` regression caught).
+
+### P2761 (2026-12-26)
+- **CLEARED `/uievents/mouse/` (`FAIL: 85 -> 84`, `PASS: 11,627 -> 11,628` = 98.53%)**:
+  - `src/js/impl/html_image_iframe_impl.cp` & `src/js/impl/events_core_impl.cp`: added `__capsurf_invokeFrameListeners(evt, phase)` on iframe `contentWindow` and invoked it from `invokePhaseEntry` when `getListenersMap` is null during capture/bubble phases, fixing iframe `window.addEventListener("mousedown"|"mouseup", ...)`.
+  - `src/js/impl/window_tail_globals_impl.cp`: scheduled `wtgTdActionSequence` via macrotask (`setTimeout(..., 0)`) instead of microtask so `postMessage` state updates arrive before `test_driver.Actions()` pointer events.
+  - Verified: `uievents/mouse/cancel-mousedown-in-subframe.html` **`0/2 -> 2/2 PASS` (`2,774ms`)**.
+- `src/js/dom_binding.cp` (`L410-413, 2756-2770`): cached FNV-1a 64-bit hash + length of `anim_slice` in `JsDomContext` so `ensureLayoutUpToDate` skips full CSS parse + Cascade + Moli layout when active animation output is unchanged.

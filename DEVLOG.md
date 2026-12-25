@@ -2019,3 +2019,9 @@
 ### P2760 (2026-12-26)
 - **CLEARED `/quirks/` 100.00%**: `quirks/percentage-height-calculation.html` (`52/52 PASS`, `21.4s`) with just `+19` lines across `index_doc_ext_impl.cp` and `html_shim_parser_impl.cp` (`raw_alloc: 0, zig_unmanaged: 0`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,627 (98.53%) | FAIL=85 | UPSTREAM_BUG=89`**.
+
+### P2761 (2026-12-26)
+- **CLEARED `/uievents/mouse/`** (`cancel-mousedown-in-subframe.html` `0/2 -> 2/2 PASS`, `2.77s`) by bridging iframe `frameListeners` into native `events_core_impl.cp` dispatch and aligning `test_driver.Actions()` scheduling to macrotask ordering.
+- Added FNV-1a `anim_slice` hash cache in `dom_binding.cp` `ensureLayoutUpToDate` (`raw_alloc: 0, zig_unmanaged: 0`).
+- Note: 4 directories now 100.00% cleared in this streak (`/quirks/`, `/webmessaging/message-channels/close-event/`, `/html/semantics/interestfor/`, `/uievents/mouse/`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,628 (98.53%) | FAIL=84 | UPSTREAM_BUG=89`**.
