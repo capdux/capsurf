@@ -3012,7 +3012,12 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
     const st = getExtState(ctx) orelse return jsNewString(ctx, "");
     if (JS_IsFunction(ctx, st.orig_cls_get)) {
         let dummy: [1]JSValue = [jsUndefined()];
-        return unsafe { JS_Call(ctx, st.orig_cls_get, this_val, 0, @ptrCast(&dummy[0])) };
+        const res = unsafe { JS_Call(ctx, st.orig_cls_get, this_val, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) {
+            extClearExc(ctx);
+        } else {
+            return res;
+        }
     }
     const cls_k = jsNewString(ctx, "class");
     defer JS_FreeValue(ctx, cls_k);

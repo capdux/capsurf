@@ -881,6 +881,14 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
             JS_FreeValue(ctx, pi_proto);
         }
         JS_FreeValue(ctx, pi_ctor);
+    } else if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
+        (dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.Text ||
+            dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.Comment))
+    {
+        // Text/Comment wrappers currently share Element.prototype; hide Element-only attribute
+        // methods so callers like check-layout-th.js do not invoke Element-branded methods on them.
+        * = JS_DefinePropertyValueStr(ctx, el_val, "getAttributeNames", jsUndefined(), 1);
+        * = JS_DefinePropertyValueStr(ctx, el_val, "getAttribute", jsUndefined(), 1);
     }
     if (key.len > 0) {
         * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&key_z) }, JS_DupValue(ctx, el_val));

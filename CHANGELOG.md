@@ -3351,3 +3351,8 @@
 - `src/js/impl/animations_css_impl.cp`: add `restorePreUsedCalcSizeInSnapshotWithRawMap` and allow before-change snapshot when inline style has transition/animation (`!eng.snapshots_initialized && !elInlineStyleHasAnimOrTrans(ctx, el)`).
 - `src/js/impl/window_css_gcs_impl.cp`: guard `gcsTryNativeComputedProp` against bypassing live computed map for `calc-size(` or intrinsic sizing keywords on `width`/`height`.
 - Verified & acked `cap:css` upstream tickets `task-capsurf-20261226-css-math-nested-calc-size` and `task-capsurf-20261226-css-math-nested-nodistrib` (`calc-size-interpolation-expansion.html` 11/11 PASS in 1,676ms).
+
+## P2768 (2026-12-26) — Hide Element-only attribute methods on Text/Comment (`+309` grid subtests)
+- `src/js/dom_binding.cp`: hide `getAttributeNames` and `getAttribute` (`undefined`) on `NodeType.Text` / `NodeType.Comment` wrappers so `check-layout-th.js` does not call Element-branded methods on `#text` nodes (`TypeError: Illegal invocation`).
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/index_boot_impl.cp`: add safe fallback for `qjs_element_get_class_name` and `qjs_ib_el_outer_html_get` when `orig_get` rejects a `nodeType == 1` wrapper lacking `g_element_class_id`.
+- Restored `grid-align-content-distribution.html` `0/24 -> 24/24`, `/css/css-grid/placement/` `14/18 -> 16/18` (`+20` subtests), `/css/css-grid/grid-definition/` `27/41 -> 38/41` (`+265` subtests), total `41/60 -> 55/60` (`+309` subtests).

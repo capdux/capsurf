@@ -1346,7 +1346,41 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
     const raw_val = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
-    if (jsIsException(raw_val)) return raw_val;
+    if (jsIsException(raw_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        let is_html_fb = true;
+        let ns_fb = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        if (jsIsUndefined(ns_fb)) {
+            JS_FreeValue(ctx, ns_fb);
+            ns_fb = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
+        }
+        if (ibIsStr(ns_fb)) {
+            const alloc_fb = std.heap.c_allocator;
+            if (ns_s_fb := ibToOwnedSlice(ctx, alloc_fb, ns_fb) catch null) {
+                is_html_fb = ns_s_fb.len == 0 || std.mem.eql(u8, ns_s_fb, IB_HTML_NS);
+                unsafe { alloc_fb.free(ns_s_fb); }
+            }
+        }
+        JS_FreeValue(ctx, ns_fb);
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        let fb = jsUndefined();
+        if (is_html_fb) {
+            fb = ibCallGlobalFn1(ctx, g, "__capsurf_serializeHtmlNode", this_val);
+        } else {
+            const ser_fn = ibGetGlobalOrFallback(ctx, g, "__capsurf_serializeXmlNode");
+            defer JS_FreeValue(ctx, ser_fn);
+            if (JS_IsFunction(ctx, ser_fn)) {
+                let args: [3]JSValue = [this_val, jsNull(), jsBool(true)];
+                fb = JS_Call(ctx, ser_fn, jsUndefined(), 3, &args);
+            }
+        }
+        if (jsIsException(fb)) return fb;
+        if (ibIsStr(fb)) return fb;
+        JS_FreeValue(ctx, fb);
+        return jsNewString(ctx, "");
+    }
     if (!ibIsStr(raw_val)) return raw_val;
 
     const alloc = std.heap.c_allocator;

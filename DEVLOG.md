@@ -2056,3 +2056,7 @@
 - Upstream `cap:css` `mathAst.cp` / `mathAstCore.cp` now preserve nested `calc-size` basis chains and avoid distributing outer interpolation factors (`distribute_sums=false`).
 - Combined with `restorePreUsedCalcSizeInSnapshotWithRawMap` and inline transition/animation before-change snapshot capture, `calc-size-interpolation-expansion.html` jumped `0/11 -> 6/11 -> 7/11 -> 8/11 -> 11/11 PASS` (`PASS = 11,631 / 11,801 = 98.56%, FAIL = 81`).
 - Acked `task-capsurf-20261226-taffy-grid-baseline`, `taffy-grid-col-bl-avail-h`, and `taffy-flexbox-baselines` after `/css/css-grid/alignment/self-baseline/` jumped `13/42 -> 22/42` (9 remaining temporary regressions under diagnosis).
+
+### P2768 — Fix `check-layout-th.js` `Illegal invocation` across CSS Grid
+- `dom_binding.cp:835` wraps `Text`/`Comment` nodes using `Element.prototype`, so P2612's `extWrapMethodWithBrand` caused `check-layout-th.js:56` (`getAttributeNames`) and `:15` (`getAttribute`) to throw `Illegal invocation` on every `#text` child node.
+- Hiding `getAttributeNames` and `getAttribute` on `NodeType.Text`/`Comment` (`dom_binding.cp:888-891`) eliminates 100% of those throws without weakening `Element.prototype` brand checks for `idlharness.https.html`.
