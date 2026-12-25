@@ -3,6 +3,7 @@
 // Sunk from src/js/shim/window.js.
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { CssCalcSizeBasisKind, parseCalcSize, CssMathEvalContext } from "cap:css";
 import {
     JSContext,
     JSValue,
@@ -3795,189 +3796,6 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
     }
 }
 
-const WpCsLin = struct {
-    ok: bool,
-    has_pct: bool,
-    pct: f64,
-    has_px: bool,
-    px: f64,
-    has_size: bool,
-    size_coeff: f64,
-    is_num: bool,
-    num: f64,
-};
-
-fn wpCsFail(): WpCsLin {
-    return WpCsLin{ ok: false, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
-}
-
-fn wpCsParseAdd(s_raw: []const u8, font_size: f64): WpCsLin {
-    const s = wpTrim(s_raw);
-    if (s.len == 0) return wpCsFail();
-    let depth: i32 = 0;
-    let last_op_idx: usize? = null;
-    let last_op_ch: u8 = '+';
-    let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        const c = s[i];
-        if (c == '(') depth += 1
-        else if (c == ')' && depth > 0) depth -= 1
-        else if (depth == 0 && (c == '+' || c == '-') && i > 0) {
-            let p = i;
-            while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
-            if (p > 0) {
-                const prev = s[p - 1];
-                const is_sci_exp = (p == i) && (prev == 'e' || prev == 'E') && p >= 2 && ((s[p - 2] >= '0' && s[p - 2] <= '9') || s[p - 2] == '.');
-                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && !is_sci_exp) {
-                    last_op_idx = i;
-                    last_op_ch = c;
-                }
-            }
-        }
-    }
-    if (oi := last_op_idx) {
-        const lhs = wpCsParseAdd(s[0..oi], font_size);
-        const rhs = wpCsParseMul(s[(oi + 1)..], font_size);
-        if (!lhs.ok || !rhs.ok || lhs.is_num != rhs.is_num) return wpCsFail();
-        const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
-        if (lhs.is_num) {
-            return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
-        }
-        return WpCsLin{
-            ok: true,
-            has_pct: lhs.has_pct || rhs.has_pct, pct: lhs.pct + sign * rhs.pct,
-            has_px: lhs.has_px || rhs.has_px, px: lhs.px + sign * rhs.px,
-            has_size: lhs.has_size || rhs.has_size, size_coeff: lhs.size_coeff + sign * rhs.size_coeff,
-            is_num: false, num: 0.0,
-        };
-    }
-    return wpCsParseMul(s, font_size);
-}
-
-fn wpCsParseMul(s_raw: []const u8, font_size: f64): WpCsLin {
-    const s = wpTrim(s_raw);
-    if (s.len == 0) return wpCsFail();
-    let depth: i32 = 0;
-    let last_op_idx: usize? = null;
-    let last_op_ch: u8 = '*';
-    let i: usize = 0;
-    while (i < s.len) : (i += 1) {
-        const c = s[i];
-        if (c == '(') depth += 1
-        else if (c == ')' && depth > 0) depth -= 1
-        else if (depth == 0 && (c == '*' || c == '/')) {
-            last_op_idx = i;
-            last_op_ch = c;
-        }
-    }
-    if (oi := last_op_idx) {
-        const lhs = wpCsParseMul(s[0..oi], font_size);
-        const rhs = wpCsParseAtom(s[(oi + 1)..], font_size);
-        if (!lhs.ok || !rhs.ok) return wpCsFail();
-        if (last_op_ch == '/') {
-            if (!rhs.is_num || rhs.num == 0.0) return wpCsFail();
-            if (lhs.is_num) {
-                return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num / rhs.num };
-            }
-            return WpCsLin{
-                ok: true,
-                has_pct: lhs.has_pct, pct: lhs.pct / rhs.num,
-                has_px: lhs.has_px, px: lhs.px / rhs.num,
-                has_size: lhs.has_size, size_coeff: lhs.size_coeff / rhs.num,
-                is_num: false, num: 0.0,
-            };
-        } else {
-            if (lhs.is_num && rhs.is_num) {
-                return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num * rhs.num };
-            }
-            if (lhs.is_num && !rhs.is_num) {
-                return WpCsLin{
-                    ok: true,
-                    has_pct: rhs.has_pct, pct: rhs.pct * lhs.num,
-                    has_px: rhs.has_px, px: rhs.px * lhs.num,
-                    has_size: rhs.has_size, size_coeff: rhs.size_coeff * lhs.num,
-                    is_num: false, num: 0.0,
-                };
-            }
-            if (!lhs.is_num && rhs.is_num) {
-                return WpCsLin{
-                    ok: true,
-                    has_pct: lhs.has_pct, pct: lhs.pct * rhs.num,
-                    has_px: lhs.has_px, px: lhs.px * rhs.num,
-                    has_size: lhs.has_size, size_coeff: lhs.size_coeff * rhs.num,
-                    is_num: false, num: 0.0,
-                };
-            }
-            return wpCsFail();
-        }
-    }
-    return wpCsParseAtom(s, font_size);
-}
-
-fn wpCsParseAtom(s_raw: []const u8, font_size: f64): WpCsLin {
-    const s = wpTrim(s_raw);
-    if (s.len == 0) return wpCsFail();
-    if (s.len >= 6 && wpStartsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
-        return wpCsParseAdd(s[5 .. s.len - 1], font_size);
-    }
-    if (s[0] == '(' && s[s.len - 1] == ')') {
-        let d: i32 = 0;
-        let wraps = true;
-        let k: usize = 0;
-        while (k < s.len) : (k += 1) {
-            if (s[k] == '(') d += 1
-            else if (s[k] == ')') {
-                d -= 1;
-                if (d == 0 && k + 1 < s.len) { wraps = false; break; }
-            }
-        }
-        if (wraps && d == 0) return wpCsParseAdd(s[1 .. s.len - 1], font_size);
-    }
-    if (wpEqlIgnoreCase(s, "size")) {
-        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
-    }
-    if (s.len > 1 && s[0] == '-' && wpEqlIgnoreCase(s[1..], "size")) {
-        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: -1.0, is_num: false, num: 0.0 };
-    }
-    let end: usize = 0;
-    if (end < s.len && (s[end] == '+' || s[end] == '-')) end += 1;
-    let has_dig = false;
-    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
-    if (end < s.len && s[end] == '.') {
-        end += 1;
-        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
-    }
-    if (!has_dig) return wpCsFail();
-    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
-        let e_end = end + 1;
-        if (e_end < s.len && (s[e_end] == '+' || s[e_end] == '-')) e_end += 1;
-        let ed = false;
-        while (e_end < s.len && s[e_end] >= '0' && s[e_end] <= '9') : (e_end += 1) ed = true;
-        if (ed) end = e_end;
-    }
-    const num = std.fmt.parseFloat(f64, s[0..end]) catch return wpCsFail();
-    const unit = s[end..];
-    if (unit.len == 0) {
-        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: num };
-    }
-    if (std.mem.eql(u8, unit, "%")) {
-        return WpCsLin{ ok: true, has_pct: true, pct: num, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
-    }
-    let px_mult: f64? = null;
-    if (wpEqlIgnoreCase(unit, "px")) px_mult = 1.0
-    else if (wpEqlIgnoreCase(unit, "em") || wpEqlIgnoreCase(unit, "rem")) px_mult = font_size
-    else if (wpEqlIgnoreCase(unit, "in")) px_mult = 96.0
-    else if (wpEqlIgnoreCase(unit, "cm")) px_mult = 96.0 / 2.54
-    else if (wpEqlIgnoreCase(unit, "mm")) px_mult = 96.0 / 25.4
-    else if (wpEqlIgnoreCase(unit, "q")) px_mult = 96.0 / 101.6
-    else if (wpEqlIgnoreCase(unit, "pt")) px_mult = 96.0 / 72.0
-    else if (wpEqlIgnoreCase(unit, "pc")) px_mult = 16.0;
-    if (m := px_mult) {
-        return WpCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: true, px: num * m, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
-    }
-    return wpCsFail();
-}
-
 fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
     let total: f64 = 0.0;
     const pseudos: [2][]const u8 = [ "::before", "::after" ];
@@ -4091,54 +3909,53 @@ fn wpMeasureIntrinsicW(wctx: WpCtx, font_size: f64): WpIntrinsicW {
 fn wpEvalCalcSizeUsedPx(wctx: WpCtx, st: *WpState, parent_el: JSValue, raw: []const u8, is_horiz: bool, font_size: f64): f64? {
     const s = wpTrim(raw);
     if (!wpStartsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return null;
-    const inner = wpTrim(s[10 .. s.len - 1]);
-    let pd: i32 = 0;
-    let comma_idx: usize? = null;
-    let i: usize = 0;
-    while (i < inner.len) : (i += 1) {
-        if (inner[i] == '(') pd += 1
-        else if (inner[i] == ')' && pd > 0) pd -= 1
-        else if (inner[i] == ',' && pd == 0) {
-            comma_idx = i;
-            break;
-        }
-    }
-    const ci = comma_idx orelse return null;
-    const basis = wpTrim(inner[0..ci]);
-    const expr = wpTrim(inner[(ci + 1)..]);
-    const ev = wpCsParseAdd(expr, font_size);
-    if (!ev.ok || ev.is_num) return null;
-
+    const cs = parseCalcSize(wctx.alloc, s) catch return null;
     const cb_axis = if (is_horiz) wpGetCbW(wctx, st) else wpGetCbH(wctx, st, parent_el);
     let basis_px: f64 = 0.0;
-    if (ev.has_size && @abs(ev.size_coeff) >= 1e-9) {
-        if (wpEqlIgnoreCase(basis, "any")) {
-            basis_px = 0.0;
-        } else if (wpStartsWithIgnoreCase(basis, "calc-size(")) {
-            basis_px = wpEvalCalcSizeUsedPx(wctx, st, parent_el, basis, is_horiz, font_size) ?? 0.0;
-        } else if (wpEqlIgnoreCase(basis, "stretch")) {
-            basis_px = cb_axis;
-        } else if (wpEqlIgnoreCase(basis, "auto")) {
+    const bk: CssCalcSizeBasisKind = cs.base_kind;
+    switch (bk) {
+        .Any, .LengthExpr => { basis_px = 0.0; },
+        .Stretch, .Contain => { basis_px = cb_axis; },
+        .Auto => {
             basis_px = if (is_horiz) cb_axis else wpMeasureIntrinsicAxisPx(wctx, false, font_size);
-        } else if (wpEqlIgnoreCase(basis, "min-content") || wpEqlIgnoreCase(basis, "max-content") || wpEqlIgnoreCase(basis, "content") || wpEqlIgnoreCase(basis, "fit-content")) {
+        },
+        .MinContent => {
             if (is_horiz) {
                 const intr = wpMeasureIntrinsicW(wctx, font_size);
-                if (wpEqlIgnoreCase(basis, "min-content")) {
-                    basis_px = intr.min_w;
-                } else if (wpEqlIgnoreCase(basis, "max-content") || wpEqlIgnoreCase(basis, "content")) {
-                    basis_px = intr.max_w;
-                } else {
-                    basis_px = @min(intr.max_w, @max(intr.min_w, cb_axis));
-                }
+                basis_px = intr.min_w;
             } else {
                 basis_px = wpMeasureIntrinsicAxisPx(wctx, false, font_size);
             }
-        } else {
-            basis_px = wpEvalCssLengthExpr(wctx, basis, cb_axis, font_size, null) ?? 0.0;
-        }
+        },
+        .MaxContent, .Content => {
+            if (is_horiz) {
+                const intr = wpMeasureIntrinsicW(wctx, font_size);
+                basis_px = intr.max_w;
+            } else {
+                basis_px = wpMeasureIntrinsicAxisPx(wctx, false, font_size);
+            }
+        },
+        .FitContent => {
+            if (is_horiz) {
+                const intr = wpMeasureIntrinsicW(wctx, font_size);
+                basis_px = @min(intr.max_w, @max(intr.min_w, cb_axis));
+            } else {
+                basis_px = wpMeasureIntrinsicAxisPx(wctx, false, font_size);
+            }
+        },
     }
-    let res = ev.px + ev.size_coeff * basis_px;
-    if (ev.has_pct) res += (ev.pct / 100.0) * cb_axis;
+    const ev_ctx = CssMathEvalContext{
+        basis_px: basis_px,
+        percent_base_px: cb_axis,
+        font_size_px: font_size,
+        root_font_size_px: font_size,
+        viewport_width_px: cb_axis,
+        viewport_height_px: cb_axis,
+        container_width_px: cb_axis,
+        container_height_px: cb_axis,
+        has_percent_base: true,
+    };
+    let res = cs.evalPx(ev_ctx) catch return null;
     if (res < 0.0) res = 0.0;
     return res;
 }

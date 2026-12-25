@@ -3451,6 +3451,8 @@ fn gcsBuildLiveComputedMap(
 
     const anim_re_map = gcsNewMap(ctx, global_obj, jsNull());
     defer JS_FreeValue(ctx, anim_re_map);
+    let pre_used_cs_map = jsNull();
+    defer JS_FreeValue(ctx, pre_used_cs_map);
     let anim_re_keys = ManagedVec<[]const u8>.init(alloc);
     let anim_re_wrapped = ManagedVec<bool>.init(alloc);
     let mki_anim: usize = 0;
@@ -3502,6 +3504,12 @@ fn gcsBuildLiveComputedMap(
                 * = anim_re_keys.push(ks) catch {};
                 * = anim_re_wrapped.push(true) catch {};
             } else {
+                if (is_calc_size_used) {
+                    if (gcsIsNullOrUndef(pre_used_cs_map)) {
+                        pre_used_cs_map = gcsNewMap(ctx, global_obj, jsNull());
+                    }
+                    gcsMapSetStr(ctx, pre_used_cs_map, ks, mv);
+                }
                 gcsMapSetStr(ctx, anim_re_map, ks, mv);
                 * = anim_re_keys.push(ks) catch {};
                 * = anim_re_wrapped.push(false) catch {};
@@ -3519,6 +3527,9 @@ fn gcsBuildLiveComputedMap(
         let ap3_args: [3]JSValue = [element, anim_re_map, jp];
         const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
         JS_FreeValue(ctx, ap3_r);
+        if (!gcsIsNullOrUndef(pre_used_cs_map)) {
+            * = JS_SetPropertyStr(ctx, map, "_preUsedCalcSize", JS_DupValue(ctx, pre_used_cs_map));
+        }
         let ari: usize = 0;
         while (ari < anim_re_keys.items.len) : (ari += 1) {
             const ks = anim_re_keys.items[ari];
@@ -5157,6 +5168,36 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     return gcsGetPropertyValueCore(ctx, alloc, global_obj, state_obj, prop_raw);
 }
 
+@c fn qjs_gcs_getPreUsedCalcSize(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val; * = magic;
+    if (argc < 1) return jsNull();
+    const state_obj = unsafe { func_data[0] };
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const prop_raw = gcsToStr(ctx, alloc, unsafe { argv[0] });
+    const kebab = gcsToLowerAlloc(alloc, gcsToKebabAlloc(alloc, prop_raw));
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const cmap = gcsEnsureLiveComputed(ctx, alloc, global_obj, state_obj);
+    defer JS_FreeValue(ctx, cmap);
+    if (gcsIsNullOrUndef(cmap)) return jsNull();
+    const pucs = JS_GetPropertyStr(ctx, cmap, "_preUsedCalcSize");
+    defer JS_FreeValue(ctx, pucs);
+    if (!gcsIsObj(pucs)) return jsNull();
+    if (pv := gcsMapGetOpt(ctx, alloc, pucs, kebab)) {
+        if (pv.len > 0) return jsNewString(ctx, pv);
+    }
+    return jsNull();
+}
+
 @c fn qjs_gcs_getPropertyPriority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
     return jsNewString(ctx, "");
@@ -5731,6 +5772,9 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
     const gpv_fn = JS_NewCFunctionData2(ctx, qjs_gcs_getPropertyValue, "getPropertyValue", 1, 0, 1, unsafe { @ptrCast(&s_data[0]) });
     gcsMarkNative(ctx, global_obj, gpv_fn, "getPropertyValue");
     * = JS_SetPropertyStr(ctx, decl_target, "getPropertyValue", gpv_fn);
+
+    const pucs_fn = JS_NewCFunctionData2(ctx, qjs_gcs_getPreUsedCalcSize, "__capsurf_getPreUsedCalcSize", 1, 0, 1, unsafe { @ptrCast(&s_data[0]) });
+    * = JS_SetPropertyStr(ctx, decl_target, "__capsurf_getPreUsedCalcSize", pucs_fn);
 
     const gpp_fn = JS_NewCFunction2(ctx, qjs_gcs_getPropertyPriority, "getPropertyPriority", 0, JS_CFUNC_generic, 0);
     gcsMarkNative(ctx, global_obj, gpp_fn, "getPropertyPriority");

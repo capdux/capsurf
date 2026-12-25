@@ -2045,3 +2045,9 @@
 - Landed `InlineListItem` (`style_bridge.cp`) + `finishOutsideListMarkers` (`taffy_pass.cp`) + `td_axisHasIntrinsicOrRepeat` (`taffy_driver.cp`, `-5,985 px` on `fit-content-001`).
 - Submitted 4 consolidated module-level upstream tickets to `cp_agy` (`taffy-grid-baseline`, `css-math-typed-ast`, `taffy-subgrid`, `css-grid-template-parse`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.
+
+### P2766 (2026-12-26)
+- **CLEARED `random-computed.tentative.html` (`160/160 PASS`)** — full progression `148 -> 152 -> 157 -> 159 -> 160/160` (`+12` subtests, `-1 FAIL`).
+- **Integrated & acked `task-capsurf-20261226-css-math-typed-ast`** (`-445` net lines deleted across 3 CSS modules). Isolated why `calc-size-interpolation-expansion.html` still fails `0/11`: `window_css_gcs_impl.cp` runs `applyUsedValuesToComputedMap` before `gcsSyncAnimStateAfterUsed`, so `TransitionRecord` receives `"0px"`/`"40px"` instead of pre-used `calc-size(...)`.
+- **`cp_agy` resolved all 4/4 module-level tickets in ~35 min**: `taffy-grid-baseline`, `css-math-typed-ast` (acked), `css-grid-template-parse`, `taffy-subgrid`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,630 (98.55%) | FAIL=82 | UPSTREAM_BUG=89`**.

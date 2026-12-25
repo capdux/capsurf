@@ -3335,3 +3335,14 @@
   - `src/layout/taffy_pass.cp` (`L4248-4298`): aligned `finishOutsideListMarkers` (`gap = font_size * 0.5`, relative to `content_box.x`) and used `isListItem()`.
 - `src/layout/taffy_driver.cp` (`L14060, 15613-15725`): added `td_axisHasIntrinsicOrRepeat` so orthogonal abspos grid items preserve Taffy's computed layout for intrinsic/repeat tracks (`grid-template-rows-fit-content-001.html` **`56,866 -> 50,881 px`, `-5,985 px`**).
 - Verified: `/css/css-lists/` **`173/182` (`413/422`, 0 regressions)**; all 5 modified files pass `cpc fix` + `cpc brief --strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`).
+
+### P2766 (2026-12-26)
+- **CLEARED `css/css-values/random-computed.tentative.html` (`159/160 -> 160/160 PASS`, `31,354ms`, `FAIL: 83 -> 82`, `PASS: 11,629 -> 11,630` = 98.55%)**:
+  - `src/js/impl/cssom_cascade_impl.cp` (`L3941, 3952, 4515-4516`): guarded `ccResolveDeclValue` and custom-property `qjs_resolveWithCascadeIfNeeded` with `ccHasRandomFuncCall` so evaluated `random()` values on registered custom properties (e.g. `@property --x: <number>`) are not clobbered back to `initial-value: 3`.
+- **Integrated `cap:css` Typed Math / `calc-size` AST (`task-capsurf-20261226-css-math-typed-ast`, acked; net `-445` lines of duplicate local shim code)**:
+  - `src/js/impl/cssom_norm_impl.cp` (`+3/-265`): replaced `normalizeCalcSizeExpr` with `cap:css` `normalizeCalcSizeString`.
+  - `src/js/impl/window_css_used_p1_impl.cp` (`+45/-228`): replaced `wpEvalCalcSizeUsedPx` with `cap:css` `parseCalcSize` + `evalPx`.
+  - `src/js/impl/animations_css_impl.cp` (`+21/-21`): wired `canInterpolateCalcSize`, `interpolateCalcSize`, `interpolateCalcStringWithOptions`.
+  - `src/js/impl/window_css_gcs_impl.cp` & `src/js/impl/window_css_typed_om_impl.cp`: added `_preUsedCalcSize` / `__capsurf_getPreUsedCalcSize` hook for `computedStyleMap()`.
+- All 6 committed files pass `cpc fix` + `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).
+- (`src/layout/taffy_driver.cp` `@cap/taffy` baseline integration kept unstaged pending double-baseline removal & `vertical-rl` `first_baseline_x` fix.)

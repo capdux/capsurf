@@ -3938,7 +3938,7 @@ fn ccResolveDeclValue(
             const sub_r = if (ccHasInheritCall(sub_final)) ccResolveInheritCalls(cctx, el, sub_final, cascade, 0) else sub_final;
             const syn_t = ccTrim(reg_opt.?.syntax);
             const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub_r));
-            if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub_r, false)) {
+            if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !ccHasRandomFuncCall(sub_r) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub_r, false)) {
                 return "unset";
             }
             return sub_r;
@@ -3949,7 +3949,7 @@ fn ccResolveDeclValue(
         const step2 = if (ccHasInheritCall(step1)) ccResolveInheritCalls(cctx, el, step1, cascade, 0) else step1;
         const syn_t = ccTrim(reg_opt.?.syntax);
         const val_low = ccToLowerAlloc(cctx.alloc, ccTrim(step2));
-        if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(val_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, step2, false)) {
+        if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(val_low) && !ccHasRandomFuncCall(step2) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, step2, false)) {
             return "unset";
         }
         return step2;
@@ -4512,8 +4512,8 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
             let vset = ManagedStringMap<u8>.init(alloc);
             let cset = ManagedStringMap<u8>.init(alloc);
             if (r := resolvePropCascade(cctx, el, prop, &cascade, 2.0e9, 2000000000, &vset, false, &cset, &empty_skip)) {
-                if ((ccHasDashedFnCall(r) || ccHasIfCall(r) || ccHasAttrCall(r)) &&
-                    !(val_is_str && (ccHasDashedFnCall(val_s) || ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
+                if ((ccHasDashedFnCall(r) || ccHasIfCall(r) || ccHasAttrCall(r) || ccHasRandomFuncCall(r)) &&
+                    !(val_is_str && (ccHasDashedFnCall(val_s) || ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasRandomFuncCall(val_s)))) {
                     return JS_DupValue(ctx, val_js);
                 }
                 return jsNewString(ctx, r);

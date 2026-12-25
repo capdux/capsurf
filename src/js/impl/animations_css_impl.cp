@@ -4,6 +4,13 @@
 // keyframe/transition sampling, and DOM/CSS animation hooks.
 
 import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
+import {
+    CssMathInterpOptions,
+    canInterpolateCalcSize,
+    interpolateCalcSize,
+    interpolateCalcStringWithOptions,
+    evalCssMathExpr,
+} from "cap:css";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 
 let empty_u8_buf: [0]u8 = [];
@@ -3030,11 +3037,7 @@ fn animCanInterpolateSizing(a_raw: []const u8, b_raw: []const u8, allow_kw: bool
     const a_kw = isAnimIntrinsicKw(a);
     const b_kw = isAnimIntrinsicKw(b);
     if (!a_cs && !b_cs && !a_kw && !b_kw) return true;
-    const eff_kw = allow_kw || a_cs || b_cs;
-    const av = animParseCalcSizeVal(a, eff_kw);
-    const bv = animParseCalcSizeVal(b, eff_kw);
-    if (!av.ok || !bv.ok) return false;
-    return eqlIgnoreCase(av.basis, bv.basis) || eqlIgnoreCase(av.basis, "any") || eqlIgnoreCase(bv.basis, "any");
+    return canInterpolateCalcSize(std.heap.c_allocator, a, b, allow_kw);
 }
 
 fn interpolateAnimValue(
@@ -3124,22 +3127,12 @@ fn interpolateAnimValue(
         const f_kw = isAnimIntrinsicKw(ft);
         const t_kw = isAnimIntrinsicKw(tt);
         if (f_cs || t_cs || (g_anim_allow_size_kw && (f_kw || t_kw))) {
-            const eff_kw = g_anim_allow_size_kw || f_cs || t_cs;
-            const av = animParseCalcSizeVal(ft, eff_kw);
-            const bv = animParseCalcSizeVal(tt, eff_kw);
-            if (av.ok && bv.ok && (eqlIgnoreCase(av.basis, bv.basis) || eqlIgnoreCase(av.basis, "any") || eqlIgnoreCase(bv.basis, "any"))) {
-                const res_basis = if (eqlIgnoreCase(av.basis, "any")) bv.basis else av.basis;
-                const q = 1.0 - p;
-                return animFormatCalcSize(
-                    alloc,
-                    res_basis,
-                    av.has_pct || bv.has_pct,
-                    av.pct * q + bv.pct * p,
-                    av.has_px || bv.has_px,
-                    av.px * q + bv.px * p,
-                    av.has_size || bv.has_size,
-                    av.size_coeff * q + bv.size_coeff * p,
-                );
+            const res = interpolateCalcSize(alloc, ft, tt, p, CssMathInterpOptions{
+                allow_keywords: g_anim_allow_size_kw,
+                font_size_px: fs_px,
+            }) catch return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+            if (!res.discrete) {
+                return dupeStr(alloc, res.serialized.asSlice());
             }
             return dupeStr(alloc, if (p < 0.5) from_val else to_val);
         }
@@ -3436,6 +3429,13 @@ fn interpolateAnimValue(
     }
 
     // Linear length terms (calc / mixed units)
+    if (calc_res := interpolateCalcStringWithOptions(alloc, from_val, to_val, p, CssMathInterpOptions{
+        font_size_px: fs_px,
+    }) catch null) {
+        if (!calc_res.discrete) {
+            return dupeStr(alloc, calc_res.serialized.asSlice());
+        }
+    }
     let lt1 = linearTermsEmpty();
     let lt2 = linearTermsEmpty();
     if (parseLinearLengthTerms(from_val, k, &lt1) && parseLinearLengthTerms(to_val, k, &lt2)) {

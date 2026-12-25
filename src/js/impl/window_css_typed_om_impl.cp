@@ -1396,6 +1396,22 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
 
                 if (wctStartsWithCaseInsensitive(raw_trim, "calc-size(")) {
                     const fs_px = wctGetFontSizePx(ctx, alloc, cs);
+                    const pucs_fn = unsafe { JS_GetPropertyStr(ctx, cs, "__capsurf_getPreUsedCalcSize") };
+                    defer JS_FreeValue(ctx, pucs_fn);
+                    if (JS_IsFunction(ctx, pucs_fn)) {
+                        const pargs: [1]JSValue = [ p_js ];
+                        const pre_js = unsafe { JS_Call(ctx, pucs_fn, cs, 1, @ptrCast(&pargs[0])) };
+                        if (jsIsException(pre_js)) return pre_js;
+                        defer JS_FreeValue(ctx, pre_js);
+                        if (!jsIsUndefined(pre_js) && !jsIsNull(pre_js)) {
+                            const pre_ob = wctToSlice(ctx, alloc, pre_js);
+                            const pre_trim = wctTrim(pre_ob.asSlice());
+                            if (wctStartsWithCaseInsensitive(pre_trim, "calc-size(")) {
+                                const norm_pre = wctNormalizeCalcSizeForTypedOm(alloc, pre_trim, fs_px);
+                                return jsNewString(ctx, norm_pre.asSlice());
+                            }
+                        }
+                    }
                     const cs_gp0 = unsafe { JS_GetPropertyStr(ctx, cs, "getPropertyValue") };
                     defer JS_FreeValue(ctx, cs_gp0);
                     if (JS_IsFunction(ctx, cs_gp0)) {
