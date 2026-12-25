@@ -4396,6 +4396,8 @@ struct CssAnimEngineState {
     turn_now: f64,
     at_prop_sync_epoch: i64,
     at_prop_sync_doc: u64,
+    state_count: usize,
+    has_unflagged_state: bool,
 }
 
 fn subAnimStateInit(): SubAnimState {
@@ -4573,7 +4575,21 @@ fn addPendingElement(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue) {
 }
 
 fn getElAnimStateObj(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue): (*ElementCssAnimState)? {
-    if (el.tag != JS_TAG_OBJECT || eng.state_weak_map.tag != JS_TAG_OBJECT) return null;
+    if (el.tag != JS_TAG_OBJECT) return null;
+    if (eng.state_count == 0) return null;
+    const direct_val = unsafe { JS_GetPropertyStr(ctx, el, "__capsurf_elAnimState") };
+    if (!jsIsException(direct_val)) {
+        defer JS_FreeValue(ctx, direct_val);
+        if (direct_val.tag == JS_TAG_OBJECT) {
+            if (ptr := JS_GetOpaque(direct_val, g_el_css_anim_state_class_id)) {
+                return unsafe { @as(*ElementCssAnimState, @ptrCast(ptr)) };
+            }
+        }
+    } else {
+        clearPendingException(ctx);
+    }
+    if (!eng.has_unflagged_state) return null;
+    if (eng.state_weak_map.tag != JS_TAG_OBJECT) return null;
     const get_fn = unsafe { JS_GetPropertyStr(ctx, eng.state_weak_map, "get") };
     defer JS_FreeValue(ctx, get_fn);
     if (!JS_IsFunction(ctx, get_fn)) return null;
@@ -4612,6 +4628,12 @@ fn getOrCreateElAnimState(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue
     if (JS_IsFunction(ctx, set_fn)) {
         const res = callJsTwoArg(ctx, set_fn, eng.state_weak_map, el, st_obj);
         if (jsIsException(res)) clearPendingException(ctx) else JS_FreeValue(ctx, res);
+    }
+    eng.state_count += 1;
+    const def_res = unsafe { JS_DefinePropertyValueStr(ctx, el, "__capsurf_elAnimState", JS_DupValue(ctx, st_obj), JS_PROP_CONFIGURABLE) };
+    if (def_res < 0) {
+        clearPendingException(ctx);
+        eng.has_unflagged_state = true;
     }
     JS_FreeValue(ctx, st_obj);
     return data;
@@ -9341,6 +9363,72 @@ fn refreshPageHasAnimOrTransForEl(ctx: *JSContext, eng: *CssAnimEngineState, el:
     return docHasAnimOrTrans(ctx, od, eng, false);
 }
 
+fn containsAsciiIgnoreCase(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    const limit = hay.len - needle.len;
+    while (i <= limit) : (i += 1) {
+        let j: usize = 0;
+        let matched = true;
+        while (j < needle.len) : (j += 1) {
+            if (toLowerChar(hay[i + j]) != toLowerChar(needle[j])) {
+                matched = false;
+                break;
+            }
+        }
+        if (matched) return true;
+    }
+    return false;
+}
+
+fn styleNodesHaveAnimOrTransDecl(ctx: *JSContext, styles: JSValue, len_f: f64): bool {
+    const alloc = std.heap.c_allocator;
+    let i: u32 = 0;
+    const n_u32: u32 = @intFromFloat(len_f);
+    while (i < n_u32) : (i += 1) {
+        const sn = JS_GetPropertyUint32(ctx, styles, i);
+        let found = false;
+        if (!jsIsException(sn) && sn.tag == JS_TAG_OBJECT) {
+            const tv = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
+            if (!jsIsException(tv) && !jsIsNull(tv) && !jsIsUndefined(tv)) {
+                if (txt := jsValToDupeStr(ctx, tv, alloc)) {
+                    defer freeSlice(alloc, txt);
+                    if (containsAsciiIgnoreCase(txt, "transition") ||
+                        containsAsciiIgnoreCase(txt, "animation"))
+                    {
+                        found = true;
+                    }
+                }
+            } else if (jsIsException(tv)) {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, tv);
+        } else if (jsIsException(sn)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, sn);
+        if (found) return true;
+    }
+    return false;
+}
+
+fn docHasAnimOrTransDecl(ctx: *JSContext, doc: JSValue): bool {
+    const styles = collectAllStyleNodes(ctx, doc);
+    if (jsIsException(styles) || styles.tag != JS_TAG_OBJECT) {
+        if (jsIsException(styles)) clearPendingException(ctx) else JS_FreeValue(ctx, styles);
+        return false;
+    }
+    defer JS_FreeValue(ctx, styles);
+
+    const len_v = unsafe { JS_GetPropertyStr(ctx, styles, "length") };
+    let len_f: f64 = 0.0;
+    const ok_len = !jsIsException(len_v) && jsValToDouble(ctx, len_v, &len_f);
+    if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+    if (!ok_len) return false;
+    return styleNodesHaveAnimOrTransDecl(ctx, styles, len_f);
+}
+
 fn elInlineStyleHasAnimOrTrans(ctx: *JSContext, el: JSValue): bool {
     if (el.tag != JS_TAG_OBJECT) return false;
     const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
@@ -9358,9 +9446,7 @@ fn elInlineStyleHasAnimOrTrans(ctx: *JSContext, el: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const s = jsValToDupeStr(ctx, attr_v, alloc) ?? return false;
     defer freeSlice(alloc, s);
-    const low = asciiLowerAlloc(alloc, s) ?? return false;
-    defer freeSlice(alloc, low);
-    return std.mem.indexOf(u8, low, "transition") != null || std.mem.indexOf(u8, low, "animation") != null;
+    return containsAsciiIgnoreCase(s, "transition") || containsAsciiIgnoreCase(s, "animation");
 }
 
 fn elMayHaveAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState, el: JSValue): bool {
@@ -9510,6 +9596,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         return;
     }
     defer JS_FreeValue(ctx, doc);
+    const has_sheet_decl = docHasAnimOrTransDecl(ctx, doc);
     const all_els = collectAllElements(ctx, doc);
     if (jsIsException(all_els) || all_els.tag != JS_TAG_OBJECT) {
         if (jsIsException(all_els)) clearPendingException(ctx) else JS_FreeValue(ctx, all_els);
@@ -9549,6 +9636,9 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             clearPendingException(ctx);
         }
         JS_FreeValue(ctx, tag_v);
+        if (!has_sheet_decl && getElAnimStateObj(ctx, eng, el) == null && !elInlineStyleHasAnimOrTrans(ctx, el)) {
+            continue;
+        }
         touchGetComputedStyleLength(ctx, el);
     }
 }
@@ -9849,8 +9939,8 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             if (sub.transitions.items.len > 0 || sub.animations.items.len > 0) return jsBool(true);
         }
     }
-    const want_pseudo = asciiLowerAlloc(alloc, pseudo_s) ?? emptyMutU8();
-    defer freeSlice(alloc, want_pseudo);
+    const want_pseudo: []u8 = if (pseudo_s.len > 0) (asciiLowerAlloc(alloc, pseudo_s) ?? emptyMutU8()) else emptyMutU8();
+    defer if (pseudo_s.len > 0) freeSlice(alloc, want_pseudo);
 
     for (anim of eng.registered_animations.items) {
         if (anim.tag != JS_TAG_OBJECT) continue;
@@ -10279,6 +10369,8 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
             turn_now: 0.0,
             at_prop_sync_epoch: -1,
             at_prop_sync_doc: 0,
+            state_count: 0,
+            has_unflagged_state: false,
         };
         const holder = JS_NewObjectClass(ctx, g_css_anim_engine_state_class_id);
         * = JS_SetOpaque(holder, eng_ptr);

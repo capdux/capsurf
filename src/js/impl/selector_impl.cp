@@ -2274,8 +2274,33 @@ fn matchesNthChild(
         const el_tag = if (of_type) jsGetElTagLower(ctx, el, alloc) else "";
         defer if (el_tag.len > 0) selFreeBytes(alloc, el_tag);
 
-        let ch = jsGetProp(ctx, p, "firstChild");
-        if (ch.tag == JS_TAG_OBJECT) {
+        let kids = jsGetProp(ctx, p, "_children");
+        if (kids.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, kids);
+            kids = jsGetProp(ctx, p, "childNodes");
+        }
+        defer JS_FreeValue(ctx, kids);
+        if (kids.tag == JS_TAG_OBJECT) {
+            const klen = jsGetPropInt(ctx, kids, "length", 0);
+            let ki: i32 = 0;
+            while (ki < klen) : (ki += 1) {
+                const kch = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+                defer JS_FreeValue(ctx, kch);
+                if (kch.tag == JS_TAG_OBJECT && jsGetPropInt(ctx, kch, "nodeType", 0) == 1) {
+                    let match_type = true;
+                    if (of_type) {
+                        const ch_tag = jsGetElTagLower(ctx, kch, alloc);
+                        match_type = std.mem.eql(u8, ch_tag, el_tag);
+                        if (ch_tag.len > 0) selFreeBytes(alloc, ch_tag);
+                    }
+                    if (match_type && (of_sel.len == 0 || matchesElementSelectorInternal(ctx, alloc, kch, of_sel, scope_root, true, jsUndefined()))) {
+                        total += 1;
+                        if (jsSameNode(ctx, kch, el)) idx = total;
+                    }
+                }
+            }
+        } else {
+            let ch = jsGetProp(ctx, p, "firstChild");
             while (ch.tag == JS_TAG_OBJECT) {
                 if (jsGetPropInt(ctx, ch, "nodeType", 0) == 1) {
                     let match_type = true;
@@ -2294,34 +2319,6 @@ fn matchesNthChild(
                 ch = nx;
             }
             JS_FreeValue(ctx, ch);
-        } else {
-            JS_FreeValue(ctx, ch);
-            let kids = jsGetProp(ctx, p, "_children");
-            if (kids.tag != JS_TAG_OBJECT) {
-                JS_FreeValue(ctx, kids);
-                kids = jsGetProp(ctx, p, "childNodes");
-            }
-            defer JS_FreeValue(ctx, kids);
-            if (kids.tag == JS_TAG_OBJECT) {
-                const klen = jsGetPropInt(ctx, kids, "length", 0);
-                let ki: i32 = 0;
-                while (ki < klen) : (ki += 1) {
-                    const kch = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
-                    defer JS_FreeValue(ctx, kch);
-                    if (kch.tag == JS_TAG_OBJECT && jsGetPropInt(ctx, kch, "nodeType", 0) == 1) {
-                        let match_type = true;
-                        if (of_type) {
-                            const ch_tag = jsGetElTagLower(ctx, kch, alloc);
-                            match_type = std.mem.eql(u8, ch_tag, el_tag);
-                            if (ch_tag.len > 0) selFreeBytes(alloc, ch_tag);
-                        }
-                        if (match_type && (of_sel.len == 0 || matchesElementSelectorInternal(ctx, alloc, kch, of_sel, scope_root, true, jsUndefined()))) {
-                            total += 1;
-                            if (jsSameNode(ctx, kch, el)) idx = total;
-                        }
-                    }
-                }
-            }
         }
     }
 

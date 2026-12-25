@@ -2060,3 +2060,7 @@
 ### P2768 — Fix `check-layout-th.js` `Illegal invocation` across CSS Grid
 - `dom_binding.cp:835` wraps `Text`/`Comment` nodes using `Element.prototype`, so P2612's `extWrapMethodWithBrand` caused `check-layout-th.js:56` (`getAttributeNames`) and `:15` (`getAttribute`) to throw `Illegal invocation` on every `#text` child node.
 - Hiding `getAttributeNames` and `getAttribute` on `NodeType.Text`/`Comment` (`dom_binding.cp:888-891`) eliminates 100% of those throws without weakening `Element.prototype` brand checks for `idlharness.https.html`.
+
+### P2769 — Systematic GDB Profiling & O(N^2) Hot-Path Elimination
+- Live GDB stack sampling caught 3 real bottlenecks: (1) `matchesNthChild` O(N^2) `nextSibling` -> `ensureChildren` scan; (2) `qjs_has_css_anim_state` -> `WeakMap.get` (`js_map_get`) across 17 sites; (3) `isHtmlElementJs` 4-getter chain when `_namespaceURI` was unset on HTML elements.
+- Combined with `external_css` before `<style>` (`grid-gutters-as-percentage-001.html` `16/16 PASS`), 3 of 4 `repeat(100)` subgrid timeouts now complete in `6.7s–11.1s`.

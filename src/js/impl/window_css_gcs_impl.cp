@@ -1873,7 +1873,6 @@ fn gcsTryNativeComputedProp(
                 if (!has_layer && std.mem.indexOf(u8, txt, "@layer") != null) has_layer = true;
                 if (!has_anim_css && (std.mem.indexOf(u8, txt, "animation") != null ||
                     std.mem.indexOf(u8, txt, "transition") != null ||
-                    std.mem.indexOf(u8, txt, "keyframes") != null ||
                     gcsContainsAsciiCI(txt, "env(") ||
                     gcsContainsFuncAsciiCI(txt, "attr(") ||
                     gcsContainsFuncAsciiCI(txt, "if(") ||

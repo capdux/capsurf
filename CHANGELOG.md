@@ -3356,3 +3356,10 @@
 - `src/js/dom_binding.cp`: hide `getAttributeNames` and `getAttribute` (`undefined`) on `NodeType.Text` / `NodeType.Comment` wrappers so `check-layout-th.js` does not call Element-branded methods on `#text` nodes (`TypeError: Illegal invocation`).
 - `src/js/impl/element_ext_impl.cp` & `src/js/impl/index_boot_impl.cp`: add safe fallback for `qjs_element_get_class_name` and `qjs_ib_el_outer_html_get` when `orig_get` rejects a `nodeType == 1` wrapper lacking `g_element_class_id`.
 - Restored `grid-align-content-distribution.html` `0/24 -> 24/24`, `/css/css-grid/placement/` `14/18 -> 16/18` (`+20` subtests), `/css/css-grid/grid-definition/` `27/41 -> 38/41` (`+265` subtests), total `41/60 -> 55/60` (`+309` subtests).
+
+## P2769 (2026-12-26) — Eliminate O(N^2) selector/anim/DOM hot paths & fix `<link>` vs `<style>` order
+- `src/js/impl/selector_impl.cp`: switch `matchesNthChild` to O(N) index scan over `_children`/`childNodes` instead of O(N^2) `firstChild -> nextSibling`.
+- `src/js/impl/animations_css_impl.cp`: add O(1) `__capsurf_elAnimState` + `state_count`/`has_unflagged_state` fast path eliminating `WeakMap.get` (`js_map_get`) on all 6 external + 11 internal call sites; add zero-alloc `containsAsciiIgnoreCase` and skip non-animated elements in `initCssTransitionSnapshotsImpl`.
+- `src/js/impl/window_css_gcs_impl.cp`: stop bare `@keyframes` from disabling fast-path GCS for unrelated elements (`L1873`).
+- `src/js/dom_binding.cp`: load `external_css` (`<link>`) before `collectDocCssInto` (`<style>`) (fixes `grid-gutters-as-percentage-001.html` `16/16 PASS`) and preset `_namespaceURI` on `NodeType.Element` for O(1) `isHtmlElementJs` fast path.
+- Speedups verified: `parent-repeat-auto-fit-001` `TIMEOUT -> 7.0s`, `repeat-auto-fill-008` `TIMEOUT -> 6.7s`, `repeat-auto-fill-001` `TIMEOUT -> 11.1s`.

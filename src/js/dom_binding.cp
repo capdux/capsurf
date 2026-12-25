@@ -845,9 +845,12 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     * = JS_DefinePropertyValueStr(ctx, el_val, "_nid", jsInt(@intCast(node_id)), 3);
     * = JS_DefinePropertyValueStr(ctx, el_val, "_id", jsInt(@intCast(node_id)), 3);
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len) {
-        const node_ns = dom_ctx.doc.nodes.items[@as(usize, node_id)].namespace;
+        const node_ref = &dom_ctx.doc.nodes.items[@as(usize, node_id)];
+        const node_ns = node_ref.namespace;
         if (node_ns.len > 0) {
             * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, node_ns));
+        } else if (node_ref.node_type == NodeType.Element) {
+            * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, "http://www.w3.org/1999/xhtml"));
         }
     }
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
@@ -2783,8 +2786,12 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         defer if (!css_buf_transferred && css_buf != null) unsafe { std.heap.page_allocator.free(css_buf.?); }
         let css_len: usize = 0;
         if (css_buf != null) {
-            css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?, @as(f64, lt.viewport_width), @as(f64, lt.viewport_height));
-            css_len = appendExternalCss(css_buf.?, css_len, dom_ctx.external_css);
+            css_len = appendExternalCss(css_buf.?, 0, dom_ctx.external_css);
+            if (css_len > 0 && css_len < css_buf.?.len) {
+                css_buf.?[css_len] = '\n';
+                css_len += 1;
+            }
+            css_len += collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?[css_len..], @as(f64, lt.viewport_width), @as(f64, lt.viewport_height));
             css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
@@ -2933,7 +2940,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     }
     const doc = dom_ctx.doc;
     const count = @max(@as(usize, 1), doc.nodeCount());
-    const css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch return null;
+    let css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch return null;
     let css_buf_transferred = false;
     defer if (!css_buf_transferred) unsafe { std.heap.page_allocator.free(css_buf); }
     let vw: f32 = 1280.0;
@@ -2942,8 +2949,12 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         vw = lt.viewport_width;
         vh = lt.viewport_height;
     }
-    let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf, @as(f64, vw), @as(f64, vh));
-    css_len = appendExternalCss(css_buf, css_len, dom_ctx.external_css);
+    let css_len = appendExternalCss(css_buf, 0, dom_ctx.external_css);
+    if (css_len > 0 && css_len < css_buf.len) {
+        css_buf[css_len] = '\n';
+        css_len += 1;
+    }
+    css_len += collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf[css_len..], @as(f64, vw), @as(f64, vh));
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
     let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return null;
