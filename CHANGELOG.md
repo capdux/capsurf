@@ -3363,3 +3363,8 @@
 - `src/js/impl/window_css_gcs_impl.cp`: stop bare `@keyframes` from disabling fast-path GCS for unrelated elements (`L1873`).
 - `src/js/dom_binding.cp`: load `external_css` (`<link>`) before `collectDocCssInto` (`<style>`) (fixes `grid-gutters-as-percentage-001.html` `16/16 PASS`) and preset `_namespaceURI` on `NodeType.Element` for O(1) `isHtmlElementJs` fast path.
 - Speedups verified: `parent-repeat-auto-fit-001` `TIMEOUT -> 7.0s`, `repeat-auto-fill-008` `TIMEOUT -> 6.7s`, `repeat-auto-fill-001` `TIMEOUT -> 11.1s`.
+
+## P2770 (2026-12-26) — Clear `/css/css-break/table/` 35/35 (100.00%, `FAIL 81 -> 77`)
+- `src/css/cascade.cp`: add `BoxDecorationBreak` (`slice | clone`) and `ColumnFill` (`balance | auto`) enums, property slots (`186/187`), `ComputedStyle` fields, and parsing.
+- `src/eval/wpt_native_runner.cp`: add `wptHasTableBoxDecorationClone` and `wptApplyPrintTableFragmentation` (repeating `thead`/`tfoot` per page, exact `slice`/`clone` per-page height budgets, zero inter-page black borders for `clone`).
+- Cleared `/css/css-break/table/` `31/35 -> 35/35 (100.00%)` in `4,733ms` (`PASS = 11,635 / 11,801 = 98.59%, FAIL = 77`).

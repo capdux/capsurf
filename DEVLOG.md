@@ -2064,3 +2064,7 @@
 ### P2769 — Systematic GDB Profiling & O(N^2) Hot-Path Elimination
 - Live GDB stack sampling caught 3 real bottlenecks: (1) `matchesNthChild` O(N^2) `nextSibling` -> `ensureChildren` scan; (2) `qjs_has_css_anim_state` -> `WeakMap.get` (`js_map_get`) across 17 sites; (3) `isHtmlElementJs` 4-getter chain when `_namespaceURI` was unset on HTML elements.
 - Combined with `external_css` before `<style>` (`grid-gutters-as-percentage-001.html` `16/16 PASS`), 3 of 4 `repeat(100)` subgrid timeouts now complete in `6.7s–11.1s`.
+
+### P2770 — Clear `/css/css-break/table/` 100.00% (`table-fragmentation-003{a,b,c,d}-print.html`)
+- `WPT_DEBUG_DIFF_ROWS=1` pinpointed both exact 1-line budget deltas (`slice` Page 2 `top_off=0` without extra `sv`; `clone` advances continuously from `cur_y` without drawing inter-page borders).
+- All 4 tests flipped straight to `0 px` match (`35/35` in `4.7s`), pushing `FAIL` down from `81 -> 77`.

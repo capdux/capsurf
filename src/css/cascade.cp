@@ -3085,8 +3085,36 @@ pub const PROP_BORDER_IMAGE_REPEAT: usize = 181;
 pub const PROP_TRANSFORM_ORIGIN: usize = 182;
 pub const PROP_TEXT_EMPHASIS_STYLE: usize = 183;
 pub const PROP_TEXT_EMPHASIS_POSITION: usize = 184;
+pub enum BoxDecorationBreak {
+    Slice,
+    Clone;
+
+    static fn parse(raw: []const u8): BoxDecorationBreak? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (s.len == 0) return null;
+        if (std.ascii.eqlIgnoreCase(s, "slice")) return BoxDecorationBreak.Slice;
+        if (std.ascii.eqlIgnoreCase(s, "clone")) return BoxDecorationBreak.Clone;
+        return null;
+    }
+}
+
+pub enum ColumnFill {
+    Balance,
+    Auto;
+
+    static fn parse(raw: []const u8): ColumnFill? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (s.len == 0) return null;
+        if (std.ascii.eqlIgnoreCase(s, "balance")) return ColumnFill.Balance;
+        if (std.ascii.eqlIgnoreCase(s, "auto")) return ColumnFill.Auto;
+        return null;
+    }
+}
+
 pub const PROP_WORD_BREAK: usize = 185;
-pub const TOTAL_PROP_SLOTS: usize = 186;
+pub const PROP_BOX_DECORATION_BREAK: usize = 186;
+pub const PROP_COLUMN_FILL: usize = 187;
+pub const TOTAL_PROP_SLOTS: usize = 188;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5956,6 +5984,7 @@ pub struct ComputedStyle {
     text_orientation: u8 = 0; // 0=mixed, 1=upright, 2=sideways
     parent_text_orientation: u8 = 0;
     column_count: u32 = 0;
+    column_fill: ColumnFill = ColumnFill.Balance;
 
     // Table & float properties
     color_scheme: ColorScheme = ColorScheme.Normal;
@@ -5999,6 +6028,7 @@ pub struct ComputedStyle {
     break_before: BreakValue = BreakValue.Auto;
     break_after: BreakValue = BreakValue.Auto;
     break_inside: BreakInsideValue = BreakInsideValue.Auto;
+    box_decoration_break: BoxDecorationBreak = BoxDecorationBreak.Slice;
 
     // Parent values & native computed property serialization fields
     parent_display: Display = Display.inlineFlow();
@@ -10612,6 +10642,12 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "column-fill")) {
+            if (cf := ColumnFill.parse(val)) {
+                if (_.tryClaimSlot(PROP_COLUMN_FILL, weight)) _.column_fill = cf;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "columns")) {
             let it_cols = std.mem.tokenizeAny(u8, val, " \t\r\n");
             while (tok_c := it_cols.next()) {
@@ -12222,6 +12258,12 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "break-inside") || std.ascii.eqlIgnoreCase(name, "page-break-inside")) {
             if (bi := BreakInsideValue.parse(val)) {
                 if (_.tryClaimSlot(PROP_BREAK_INSIDE, weight)) _.break_inside = bi;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "box-decoration-break")) {
+            if (bdb := BoxDecorationBreak.parse(val)) {
+                if (_.tryClaimSlot(PROP_BOX_DECORATION_BREAK, weight)) _.box_decoration_break = bdb;
             }
             return;
         }
@@ -16204,7 +16246,7 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "break-after", "break-before", "break-inside", "caption-side",
         "caret-color", "clear", "clip", "clip-path", "color",
         "color-interpolation-filters", "color-scheme",
-        "column-count", "column-gap", "column-rule", "column-width", "columns",
+        "column-count", "column-fill", "column-gap", "column-rule", "column-width", "columns",
         "contain", "container", "container-name", "container-type", "content",
         "content-visibility", "corner-shape", "counter-increment",
         "counter-reset", "counter-set", "css-float", "cssfloat", "cursor",

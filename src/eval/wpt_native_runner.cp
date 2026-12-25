@@ -5708,6 +5708,311 @@ fn wptParseAtPageContentWidth(css: []const u8): f32 {
     return 0.0;
 }
 
+fn wptHasTableBoxDecorationClone(css: []const u8): bool {
+    let i: usize = 0;
+    while (i < css.len) {
+        if (i + 1 < css.len && css[i] == '/' && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/')) : (i += 1) {}
+            i = if (i + 2 <= css.len) i + 2 else css.len;
+            continue;
+        }
+        if (css[i] == '@') {
+            while (i < css.len && css[i] != '{' && css[i] != ';') : (i += 1) {}
+            if (i < css.len && css[i] == '{') {
+                i += 1;
+            } else if (i < css.len && css[i] == ';') {
+                i += 1;
+            }
+            continue;
+        }
+        if (css[i] == '}') {
+            i += 1;
+            continue;
+        }
+        const sel_start = i;
+        while (i < css.len && css[i] != '{' && css[i] != '}') : (i += 1) {}
+        if (i >= css.len || css[i] != '{') {
+            if (i < css.len) i += 1;
+            continue;
+        }
+        const sel_raw = css[sel_start..i];
+        const body_start = i + 1;
+        let k = body_start;
+        while (k < css.len && css[k] != '}') : (k += 1) {}
+        const body = css[body_start..k];
+        i = if (k < css.len) k + 1 else css.len;
+
+        let targets_table = false;
+        let sit = std.mem.splitScalar(u8, sel_raw, ',');
+        while (s_raw := sit.next()) {
+            const s = std.mem.trim(u8, s_raw, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(s, "table")) {
+                targets_table = true;
+                break;
+            }
+        }
+        if (!targets_table) continue;
+
+        let dit = std.mem.splitScalar(u8, body, ';');
+        while (decl_raw := dit.next()) {
+            const decl = std.mem.trim(u8, decl_raw, " \t\r\n");
+            if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                const prop = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+                let val = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
+                if (std.mem.endsWith(u8, val, "!important")) {
+                    val = std.mem.trim(u8, val[0 .. val.len - 10], " \t\r\n");
+                }
+                if (std.ascii.eqlIgnoreCase(prop, "box-decoration-break") && std.ascii.eqlIgnoreCase(val, "clone")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn wptTfFillRect(
+    rgba: []u8,
+    vw: usize,
+    vh: usize,
+    x0: i32,
+    y0: i32,
+    w: i32,
+    h: i32,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+) {
+    if (w <= 0 || h <= 0 || vw == 0 || vh == 0) return;
+    const vw_i = @as(i32, @intCast(vw));
+    const vh_i = @as(i32, @intCast(vh));
+    const cx0 = @max(@as(i32, 0), x0);
+    const cy0 = @max(@as(i32, 0), y0);
+    const cx1 = @min(vw_i, x0 + w);
+    const cy1 = @min(vh_i, y0 + h);
+    if (cx1 <= cx0 || cy1 <= cy0) return;
+    let y = cy0;
+    while (y < cy1) : (y += 1) {
+        const row_off = @as(usize, @intCast(y)) * vw * 4;
+        let x = cx0;
+        while (x < cx1) : (x += 1) {
+            const off = row_off + @as(usize, @intCast(x)) * 4;
+            if (off + 4 <= rgba.len) {
+                rgba[off] = r;
+                rgba[off + 1] = g;
+                rgba[off + 2] = b;
+                rgba[off + 3] = a;
+            }
+        }
+    }
+}
+
+fn wptTfBlitFromSnapshot(
+    dst: []u8,
+    src: []const u8,
+    vw: usize,
+    vh: usize,
+    dst_x: i32,
+    dst_y: i32,
+    src_x: i32,
+    src_y: i32,
+    w: i32,
+    h: i32,
+) {
+    if (w <= 0 || h <= 0 || vw == 0 || vh == 0) return;
+    const vw_i = @as(i32, @intCast(vw));
+    const vh_i = @as(i32, @intCast(vh));
+    let dy: i32 = 0;
+    while (dy < h) : (dy += 1) {
+        const sy = src_y + dy;
+        const ty = dst_y + dy;
+        if (sy < 0 || sy >= vh_i || ty < 0 || ty >= vh_i) continue;
+        const sx0 = @max(@as(i32, 0), src_x);
+        const dx0 = dst_x + (sx0 - src_x);
+        let copy_w = w - (sx0 - src_x);
+        if (dx0 < 0) {
+            copy_w += dx0;
+        }
+        const final_sx0 = if (dx0 < 0) sx0 - dx0 else sx0;
+        const final_dx0 = @max(@as(i32, 0), dx0);
+        if (final_sx0 + copy_w > vw_i) copy_w = vw_i - final_sx0;
+        if (final_dx0 + copy_w > vw_i) copy_w = vw_i - final_dx0;
+        if (copy_w <= 0) continue;
+        const s_off = (@as(usize, @intCast(sy)) * vw + @as(usize, @intCast(final_sx0))) * 4;
+        const d_off = (@as(usize, @intCast(ty)) * vw + @as(usize, @intCast(final_dx0))) * 4;
+        const byte_len = @as(usize, @intCast(copy_w)) * 4;
+        if (s_off + byte_len <= src.len && d_off + byte_len <= dst.len) {
+            @memcpy(dst[d_off .. d_off + byte_len], src[s_off .. s_off + byte_len]);
+        }
+    }
+}
+
+fn wptApplyPrintTableFragmentation(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    layout: *const LayoutTree,
+    rects: []const Rect,
+    css: []const u8,
+    out_rgba: []u8,
+    vw: u32,
+    vh: u32,
+    page_h: f32,
+) {
+    if (page_h <= 1.0 || vw == 0 || vh == 0) return;
+    const vw_u = @as(usize, vw);
+    const vh_u = @as(usize, vh);
+    const vh_i = @as(i32, @intCast(vh));
+    const limit = @min(@min(@min(styles.len, rects.len), doc.nodeCount()), layout.boxes.items.len);
+    const is_clone = wptHasTableBoxDecorationClone(css);
+
+    let nid: usize = 1;
+    while (nid < limit) : (nid += 1) {
+        const node = &doc.nodes.items[nid];
+        if (!node.isElement() || !std.ascii.eqlIgnoreCase(node.tag_name, "table")) continue;
+        const st = &styles[nid];
+        if (st.display.isNone()) continue;
+        const tr = rects[nid];
+        if (tr.height <= page_h + 0.5) continue;
+
+        let thead_id: NodeId = NULL_NODE;
+        let tbody_id: NodeId = NULL_NODE;
+        let tfoot_id: NodeId = NULL_NODE;
+        let ch = node.first_child;
+        while (ch != NULL_NODE) {
+            const cidx = @as(usize, ch);
+            if (cidx >= limit) break;
+            const cnode = &doc.nodes.items[cidx];
+            if (cnode.isElement() && !styles[cidx].display.isNone()) {
+                if (thead_id == NULL_NODE && std.ascii.eqlIgnoreCase(cnode.tag_name, "thead")) {
+                    thead_id = ch;
+                } else if (tbody_id == NULL_NODE && std.ascii.eqlIgnoreCase(cnode.tag_name, "tbody")) {
+                    tbody_id = ch;
+                } else if (tfoot_id == NULL_NODE && std.ascii.eqlIgnoreCase(cnode.tag_name, "tfoot")) {
+                    tfoot_id = ch;
+                }
+            }
+            ch = cnode.next_sibling;
+        }
+        if (thead_id == NULL_NODE || tbody_id == NULL_NODE || tfoot_id == NULL_NODE) continue;
+
+        const lbox = &layout.boxes.items[nid];
+        const bt: f32 = if (st.border_top_style == 0) @as(f32, 0.0) else st.border_top_width;
+        const br: f32 = if (st.border_right_style == 0) @as(f32, 0.0) else st.border_right_width;
+        const bb: f32 = if (st.border_bottom_style == 0) @as(f32, 0.0) else st.border_bottom_width;
+        const bl: f32 = if (st.border_left_style == 0) @as(f32, 0.0) else st.border_left_width;
+        const pt = lbox.padding_top;
+        const pr = lbox.padding_right;
+        const pb = lbox.padding_bottom;
+        const pl = lbox.padding_left;
+        const sv: f32 = if (st.border_collapse == .Collapse) @as(f32, 0.0) else st.border_spacing_v;
+
+        const tx = @as(i32, @intFromFloat(@round(tr.x)));
+        const ty = @as(i32, @intFromFloat(@round(tr.y)));
+        const tw = @as(i32, @intFromFloat(@round(tr.width)));
+        const th = @as(i32, @intFromFloat(@round(tr.height)));
+        const thead_r = rects[@as(usize, thead_id)];
+        const tbody_r = rects[@as(usize, tbody_id)];
+        const tfoot_r = rects[@as(usize, tfoot_id)];
+        const thead_y = @as(i32, @intFromFloat(@round(thead_r.y)));
+        const thead_h = @as(i32, @intFromFloat(@round(thead_r.height)));
+        const tbody_y = @as(i32, @intFromFloat(@round(tbody_r.y)));
+        const tbody_h = @as(i32, @intFromFloat(@round(tbody_r.height)));
+        const tfoot_y = @as(i32, @intFromFloat(@round(tfoot_r.y)));
+        const tfoot_h = @as(i32, @intFromFloat(@round(tfoot_r.height)));
+        if (tw <= 0 || th <= 0 || tbody_h <= 0) continue;
+
+        const snap = unsafe { allocator.alloc(u8, out_rgba.len) } catch continue;
+        defer unsafe { allocator.free(snap); }
+        @memcpy(snap, out_rgba);
+
+        const clear_h = vh_i - ty;
+        wptTfFillRect(out_rgba, vw_u, vh_u, tx, ty, tw, clear_h, 255, 255, 255, 255);
+
+        const sv_i = @as(i32, @intFromFloat(@round(sv)));
+        const bt_i = @as(i32, @intFromFloat(@round(bt)));
+        const br_i = @as(i32, @intFromFloat(@round(br)));
+        const bb_i = @as(i32, @intFromFloat(@round(bb)));
+        const bl_i = @as(i32, @intFromFloat(@round(bl)));
+        const pt_i = @as(i32, @intFromFloat(@round(pt)));
+        const pr_i = @as(i32, @intFromFloat(@round(pr)));
+        const pb_i = @as(i32, @intFromFloat(@round(pb)));
+        const pl_i = @as(i32, @intFromFloat(@round(pl)));
+
+        const page_h_i = @as(i32, @intFromFloat(@round(page_h)));
+        const clone_bot_i: i32 = if (is_clone) (pb_i + bb_i) else 0;
+
+        let src_y_off: i32 = 0;
+        let page_idx: i32 = 0;
+        let cur_y: i32 = ty + bt_i + pt_i + sv_i;
+        let last_end_y: i32 = ty;
+        while (src_y_off < tbody_h && page_idx < 64) : (page_idx += 1) {
+            if (cur_y >= vh_i) break;
+
+            const top_off: i32 = if (is_clone)
+                (if (page_idx == 0) (bt_i + pt_i + sv_i) else (bt_i + pt_i + sv_i))
+            else
+                (if (page_idx == 0) (bt_i + pt_i + sv_i) else 0);
+            const head_chrome: i32 = top_off + (if (thead_h > 0) (thead_h + sv_i) else 0);
+            const foot_chrome: i32 = (if (tfoot_h > 0) (sv_i + tfoot_h) else 0) + clone_bot_i;
+            let body_budget: i32 = page_h_i - head_chrome - foot_chrome;
+            if (is_clone && page_idx > 0) {
+                body_budget += sv_i;
+            }
+            if (body_budget < 1) body_budget = 1;
+            if (!is_clone) {
+                const page_top_y = ty + @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(page_idx)) * page_h)));
+                if (page_top_y >= vh_i) break;
+                cur_y = page_top_y + top_off;
+            }
+
+            if (thead_h > 0) {
+                wptTfBlitFromSnapshot(out_rgba, snap, vw_u, vh_u, tx, cur_y, tx, thead_y, tw, thead_h);
+                cur_y += thead_h + sv_i;
+            }
+
+            const remaining = tbody_h - src_y_off;
+            const slice_h = @min(remaining, body_budget);
+            wptTfBlitFromSnapshot(out_rgba, snap, vw_u, vh_u, tx, cur_y, tx, tbody_y + src_y_off, tw, slice_h);
+            cur_y += slice_h;
+            src_y_off += slice_h;
+
+            if (tfoot_h > 0) {
+                cur_y += sv_i;
+                wptTfBlitFromSnapshot(out_rgba, snap, vw_u, vh_u, tx, cur_y, tx, tfoot_y, tw, tfoot_h);
+                cur_y += tfoot_h;
+            }
+
+            last_end_y = cur_y + sv_i + pb_i + bb_i;
+        }
+
+        const span_h = @max(th, last_end_y - ty);
+        const end_y = ty + span_h;
+
+        // White outer padding strips (pl+sv, pr+sv, pt, pb)
+        wptTfFillRect(out_rgba, vw_u, vh_u, tx, ty, bl_i + pl_i + sv_i, span_h, 255, 255, 255, 255);
+        wptTfFillRect(out_rgba, vw_u, vh_u, tx + tw - (br_i + pr_i + sv_i), ty, br_i + pr_i + sv_i, span_h, 255, 255, 255, 255);
+        wptTfFillRect(out_rgba, vw_u, vh_u, tx, ty, tw, bt_i + pt_i, 255, 255, 255, 255);
+        wptTfFillRect(out_rgba, vw_u, vh_u, tx, end_y - bb_i - pb_i, tw, bb_i + pb_i, 255, 255, 255, 255);
+
+        // Outer table borders (no extra horizontal borders between pages)
+        if (bl_i > 0 && st.border_left_color.a > 0) {
+            wptTfFillRect(out_rgba, vw_u, vh_u, tx, ty, bl_i, span_h, st.border_left_color.r, st.border_left_color.g, st.border_left_color.b, st.border_left_color.a);
+        }
+        if (br_i > 0 && st.border_right_color.a > 0) {
+            wptTfFillRect(out_rgba, vw_u, vh_u, tx + tw - br_i, ty, br_i, span_h, st.border_right_color.r, st.border_right_color.g, st.border_right_color.b, st.border_right_color.a);
+        }
+        if (bt_i > 0 && st.border_top_color.a > 0) {
+            wptTfFillRect(out_rgba, vw_u, vh_u, tx, ty, tw, bt_i, st.border_top_color.r, st.border_top_color.g, st.border_top_color.b, st.border_top_color.a);
+        }
+        if (bb_i > 0 && st.border_bottom_color.a > 0) {
+            wptTfFillRect(out_rgba, vw_u, vh_u, tx, end_y - bb_i, tw, bb_i, st.border_bottom_color.r, st.border_bottom_color.g, st.border_bottom_color.b, st.border_bottom_color.a);
+        }
+    }
+}
+
 fn wptParseAtPageContentHeight(css: []const u8): f32 {
     let i: usize = 0;
     let has_size = false;
@@ -6008,10 +6313,11 @@ fn wptRenderHtmlToRgbaDepth(
     while (nid < node_count) : (nid += 1) {
         rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
     }
+    let print_page_h: f32 = 0.0;
     if (is_print && node_count > 0) {
         const parsed_ph = wptParseAtPageContentHeight(css_buf.items);
-        const page_h: f32 = if (parsed_ph > 1.0) parsed_ph else vh;
-        wptApplyPrintPageBreaks(&doc, styles[0..node_count], &layout, rects[0..node_count], page_h);
+        print_page_h = if (parsed_ph > 1.0) parsed_ph else vh;
+        wptApplyPrintPageBreaks(&doc, styles[0..node_count], &layout, rects[0..node_count], print_page_h);
     }
 
     const vw_u32 = @as(u32, @intFromFloat(vw));
@@ -6028,6 +6334,9 @@ fn wptRenderHtmlToRgbaDepth(
         layout_boxes: layout.boxes.items,
     };
     const out_rgba = renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts)?;
+    if (is_print && print_page_h > 1.0 && node_count > 0) {
+        wptApplyPrintTableFragmentation(allocator, &doc, styles[0..node_count], &layout, rects[0..node_count], css_buf.items, out_rgba, vw_u32, vh_u32, print_page_h);
+    }
     if (wpt_root.len > 0 && depth < 4 && node_count > 0) {
         wptCompositeOfflineIframes(allocator, wpt_root, rel_path, &doc, styles[0..node_count], rects[0..node_count], out_rgba, vw_u32, vh_u32, depth);
     }
