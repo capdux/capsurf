@@ -3049,3 +3049,8 @@
 - `src/js/impl/editing_modelcontext_impl.cp`: avoid stripping `dst_block`'s sole placeholder `<br>` in `delMergeBlocks` when `src_block` also contains only a placeholder `<br>` (`<ol><li><br></ol><p>{}<br>`).
 - Triaged `css/css-color/parsing/color-computed-relative-color.html` (`1,135/1,169`) as `UPSTREAM_BUG` (self-contradictory WPT snapshot under the same `// FIXME` comment: `rgb`/`hsl`/`hwb`/`lab`/`oklab` expect `none`, `lch`/`oklch`/`color(...)` expect `0`), clearing `/css/css-color/parsing/`.
 - Result: **`editing/run/delete.html?2001-3000` `968 -> 971/1,000` (`+106` vs DB)**, **`editing/run/insertparagraph.html?6001-7000` `798 -> 969/1,000` (`+171`)**, **`editing/run/multitest.html?7001-8000` `721 -> 973/1,000` (`+252`)**, **`editing/run/multitest.html?8001-9000` `798 -> 942/1,000` (`+144`)**. `test/stats.db`: **`11,801 | PASS=11,607 (98.36%) | FAIL=131 | UPSTREAM_BUG=63`**.
+
+### P2674 (2026-12-25)
+- `GEMINI.md`: document `_ref/moli/` (1.6M+ WPT reference repo) crate mappings and `cp_agy` upstream package integration rules.
+- `src/js/impl/request_response_impl.cp` (`+4/-131`) & `src/js/impl/blob_file_impl.cp` (`+5/-14`): replace hand-rolled MIME parsers with `cap:mime`'s `serializeWhatwgMime` (integrated by `cp_agy` from `_ref/moli/moli-content-type` & `moli-web-mime`).
+- Result: **`mimesniff/mime-types/parsing.any.html` `1,296 -> 1,898/1,898 (100.00% PASS, +602 vs DB, 536ms!)`** (clears `/mimesniff/mime-types/`!), **`urlpattern/urlpattern.{any,https.any}.html` `234 -> 366/370` (`+132` each, `98.92%`, only `4` left via `cp_agy` `moli`-aligned `cap:url`!)**. `test/stats.db`: **`11,801 | PASS=11,608 (98.36%) | FAIL=130 | UPSTREAM_BUG=63`**.

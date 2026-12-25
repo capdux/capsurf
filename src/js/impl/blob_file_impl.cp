@@ -2,6 +2,7 @@
 // Native CP implementation for WHATWG Blob, File, and FileList
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { serializeWhatwgMime } from "cap:mime";
 import {
     JSRuntime,
     JSContext,
@@ -239,20 +240,10 @@ fn bfAppendUSVPart(src: []const u8, native_endings: bool, out_list: *OwnedBytes)
 }
 
 fn bfNormalizeBlobTypeAlloc(raw: []const u8): ([]u8)? {
-    for (c of raw) {
-        if (c < 0x20 || c > 0x7e) {
-            return bfAllocDupe("");
-        }
-    }
     const alloc = std.heap.c_allocator;
-    // Backing mime buffer owned by QuickJS opaque BlobData/File (freed in GC finalizer)
-    let out = unsafe { alloc.alloc(u8, raw.len) } catch return null;
-    let i: usize = 0;
-    while (i < raw.len) : (i += 1) {
-        const ch = raw[i];
-        out[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
-    }
-    return out;
+    let out = serializeWhatwgMime(alloc, raw) ?? return bfAllocDupe("");
+    defer out.deinit();
+    return out.toOwnedSlice() catch return null;
 }
 
 fn bfNormalizeNativeEndings(src: []const u8, out_list: *OwnedBytes): bool {

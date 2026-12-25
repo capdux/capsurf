@@ -75,6 +75,17 @@
   - 通过 `@c` 绑定 `quickjs.h`，在 `src/js/qjs_engine.cp` 中封装 `JSRuntime` 与 `JSContext`，并通过 `JS_SetInterruptHandler` 接入 Reductions 抢占式中断控制，防止网页恶意死循环。
 - `vendor/kitesurf` (TS/Rust, Apache-2.0)：
   - 参考其 TypeScript 编写的 CDP 协议栈与 Web API (`window`, `document`, `EventTarget`, `MutationObserver`)，迁移至 `src/cdp/` 与 `src/dom/`。
+- **`_ref/moli/` (Rust，已通过 160 万+ WPT 测试，首选源头对齐参考仓，严禁直接修改或提交 `_ref/`)**：
+  - **核心原则**：严禁在最后长尾阶段盲目逐文件修补试错；遇到整类缺失能力或规范偏差时，**优先直接对照 `_ref/moli/` 对应 crate 的完整实现从源头对齐，批量一次性解决**：
+    - `moli-layout`：Grid、Subgrid、Baseline 对齐、Lists (`list-item` / marker / counter)、分页/碎片化布局参考；
+    - `moli-css-parse`：CSS 解析、相对颜色、动画/`calc-size` 插值参考；
+    - `moli-dom`：DOM Range (`insertNode` / `surroundContents`)、MutationObserver、事件分派与滚动参考；
+    - `moli-web-mime`：MIME Type 解析（对应 `mimesniff/mime-types/parsing.any.html`）；
+    - `moli-url`：URL / URLPattern 解析与匹配规范参考；
+    - `moli-broadcast-channel` / `moli-message-port`：BroadcastChannel / MessagePort / CloseEvent 语义参考；
+    - `moli-webapi` / `moli-webidl` / `moli-wpt-compat`：WebIDL 绑定、`current-realm` 与 WPT 兼容行为参考；
+    - `moli-paint` / `moli-svg` / `moli-canvas`：字体 caps、绘制与 Canvas text measure 参考。
+  - **上游沉淀与跨 AGY 协作铁律**：凡属通用可复用模块/标准库能力（如 `moli-web-mime`、`moli-url`、`moli-broadcast-channel`、`moli-layout` 通用算法等），**通过 `python3 /root/.agy/comm/task_queue.py submit` 提交工单给 `cp_agy`**，并在描述中直指本地路径 `/data/dev/capsurf/_ref/moli/<crate>` 免去重复 clone，由 `cp_agy` 集成至 CP 内置标准库（`cap:*`）或可安装包后，本仓通过 `import` / `cap add <pkg>` 直接接入并批量验收。
 
 ---
 

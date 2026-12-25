@@ -1857,3 +1857,6 @@
 
 ### P2655 (2026-12-23)
 - Preserved `dst_block`'s sole placeholder `<br>` in `delMergeBlocks` (`editing_modelcontext_impl.cp`) when `src_block` also only holds a placeholder `<br>`, and triaged self-contradictory `color-computed-relative-color.html` (`1,135/1,169`) as `UPSTREAM_BUG` (clearing `/css/css-color/parsing/`). Harvested **`+570` subtests** across `delete?2001-3000` (`971/1,000`), `insertparagraph?6001-7000` (`969/1,000`), `multitest?7001-8000` (`973/1,000`), `multitest?8001-9000` (`942/1,000`). `test/stats.db`: **`PASS=11,607 (98.36%) | FAIL=131 | UPSTREAM_BUG=63`**.
+
+### P2674 (2026-12-25)
+- Pivoted to **`_ref/moli/` -> `cp_agy` -> `cap:*`** upstream integration (documented in `GEMINI.md` §3): all 4 tickets (`mime-whatwg`, `urlpattern-moli-align`, `broadcast-channel`, `message-port`) delivered and acked. Replaced 140 lines of local MIME parsing in `request_response_impl.cp` & `blob_file_impl.cp` with `cap:mime`'s `serializeWhatwgMime`: **`mimesniff/mime-types/parsing.any.html` `1,898/1,898 (100.00% PASS, +602)`**, **`urlpattern.{any,https.any}.html` `366/370 (+132 each, only 4 left)`**. `test/stats.db`: **`PASS=11,608 (98.36%) | FAIL=130 | UPSTREAM_BUG=63`**.
