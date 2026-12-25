@@ -3094,6 +3094,11 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
             if (!matched && !explicit_false && !td_explicit_other) {
                 if (std.mem.eql(u8, tag_s, "u") || std.mem.eql(u8, tag_s, "ins")) {
                     matched = true;
+                } else if (std.mem.eql(u8, tag_s, "a")) {
+                    if (href := callGetAttributeExact(ctx, cur, "href", alloc)) {
+                        unsafe { alloc.free(href); }
+                        matched = true;
+                    }
                 } else if (elemHasIdOrClass(ctx, cur, alloc)) {
                     if (ctd := getComputedStyleProp(ctx, cur, "textDecoration", alloc)) {
                         defer unsafe { alloc.free(ctd); }
@@ -17474,9 +17479,73 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
     return true;
 }
 
+fn isInsideDefaultBlueLink(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    let cur = getPropCStr(ctx, node, "parentNode");
+    while (jsIsObj(cur)) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const style_obj = getPropCStr(ctx, cur, "style");
+        let has_explicit_color = false;
+        if (jsIsObj(style_obj)) {
+            const cv = getPropCStr(ctx, style_obj, "color");
+            if (jsToBool(ctx, cv)) {
+                if (s := valueToLowerSlice(ctx, cv, alloc)) {
+                    const trimmed = std.mem.trim(u8, s, " \t\r\n");
+                    if (trimmed.len > 0 && !std.mem.eql(u8, trimmed, "currentcolor") && !std.mem.eql(u8, trimmed, "inherit")) {
+                        has_explicit_color = true;
+                    }
+                    unsafe { alloc.free(s); }
+                }
+            }
+            JS_FreeValue(ctx, cv);
+        }
+        JS_FreeValue(ctx, style_obj);
+        if (has_explicit_color) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        if (std.mem.eql(u8, tag, "font")) {
+            if (fc := callGetAttributeLower(ctx, cur, "color", alloc)) {
+                const non_empty = fc.len > 0;
+                unsafe { alloc.free(fc); }
+                if (non_empty) {
+                    if (tag.len > 0) unsafe { alloc.free(tag); }
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+            }
+        } else if (std.mem.eql(u8, tag, "a")) {
+            if (href := callGetAttributeExact(ctx, cur, "href", alloc)) {
+                unsafe { alloc.free(href); }
+                if (tag.len > 0) unsafe { alloc.free(tag); }
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        if (tag.len > 0) unsafe { alloc.free(tag); }
+        const next_p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, val: []const u8, style_with_css: bool) {
     if (!jsIsObj(node) || val.len == 0) return;
     const alloc = std.heap.c_allocator;
+    if (std.mem.eql(u8, cmd, "forecolor")) {
+        if (parsed_fg := parseCssColorRgba(val)) {
+            if (parsed_fg.r == 0 && parsed_fg.g == 0 && parsed_fg.b == 255 && parsed_fg.a == 1.0 &&
+                isInsideDefaultBlueLink(ctx, node, alloc))
+            {
+                return;
+            }
+        }
+    }
     const parent = getPropCStr(ctx, node, "parentNode");
     const ce_fn = getPropCStr(ctx, doc, "createElement");
     defer JS_FreeValue(ctx, parent);

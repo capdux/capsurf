@@ -1943,3 +1943,7 @@
 
 ### P2740 (2026-12-25)
 - Added `subscript` <-> `superscript` mutual exclusion in `setStyleOverride` (`editing_modelcontext_impl.cp:5901-5913`), fixing all 8/8 `sub`/`sup` nesting and `queryCommandIndeterm`/`queryCommandState` failures in `multitest.html?7001-8000` (`975 -> 983/1,000`).
+
+### P2742 (2026-12-25)
+- **Zero real bugs left in `multitest.html?7001-8000` (`991/1,000`, +16 from 975)**: recognized `<a href>` default underline (`+4`) and skipped redundant default-blue `forecolor` wrappers inside `<a href>` (`+4`), with zero regressions on `multitest?4k` (`992/1,000`) and `forecolor?1k` (`997/1,000`). Remaining 9/9 are upstream `multitest.html` contradictions (`UPSTREAM_BUG`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=101 | UPSTREAM_BUG=81`**.
