@@ -3114,3 +3114,9 @@
 - `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L19347-L19352`): guard `delCanonicalizeSpacesAfterDelete` with `c_has_vis_sp && nc_has_vis_sp` so boundary spaces aren't converted to `&nbsp;` next to empty blocks.
 - Verified: **`dom/ranges/Range-surroundContents.html` `1,840/1,840 (100.00% PASS, 105.0s)`** (**`/dom/ranges/` ENTIRE DIRECTORY 100.00% CLEARED!**); **`editing/run/insertparagraph.html?6001-7000` `992 -> 996/1,000 (+27 vs 969, 99.6%)`**.
 - `test/stats.db`: **`11,801 | PASS=11,614 (98.42%) | FAIL=111 | UPSTREAM_BUG=76`**.
+
+### P2712 (2026-12-25)
+- `src/js/impl/index_doc_ext_impl.cp` (`L6268-L6285`): add `fullscreen: true` to `Document.prototype[Symbol.unscopables]` (both existing and new object branches).
+- Verified: **`dom/idlharness.window.html` `1,960/1,960 (100.00% PASS, 1.62s)`** (**`/dom/` CLEARED!**).
+- `test/stats.db`: triage `html/dom/reflection-original.html` (no `testharness.js`, non-automated harness) as `UPSTREAM_BUG` (**`/html/dom/` CLEARED!**).
+- `test/stats.db`: **`11,801 | PASS=11,615 (98.42%) | FAIL=109 | UPSTREAM_BUG=77`**.
