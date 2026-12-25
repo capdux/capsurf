@@ -2626,31 +2626,87 @@ fn ioSubdocGetScroll(ctx: *JSContext, doc_obj: JSValue): [2]f64 {
     return out_s;
 }
 
-fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent_h: f64, vw: f64, vh: f64, depth: u32): f64 {
-    if (depth > 8 || !isJsObject(el)) return 0.0;
+fn ioCollapseMargins(a: f64, b: f64): f64 {
+    if (a >= 0.0 && b >= 0.0) return @max(a, b);
+    if (a <= 0.0 && b <= 0.0) return @min(a, b);
+    return a + b;
+}
+
+fn ioSubdocIsOutOfFlow(ctx: *JSContext, el: JSValue): bool {
     const cs = callGetComputedStyle(ctx, el);
-    let skip_flow = false;
+    let skip = false;
     if (isJsObject(cs)) {
         let pbuf: [32]u8 = undefined;
         {
             const pos = getCssPropTrimmedLower(ctx, cs, "position", pbuf[0..]);
             if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
-                skip_flow = true;
+                skip = true;
             }
         }
-        if (!skip_flow) {
+        if (!skip) {
             const disp = getCssPropTrimmedLower(ctx, cs, "display", pbuf[0..]);
             if (std.mem.eql(u8, disp, "none")) {
-                skip_flow = true;
+                skip = true;
             }
         }
     }
     JS_FreeValue(ctx, cs);
-    if (skip_flow) return 0.0;
+    return skip;
+}
+
+fn ioSubdocGetVertMargins(ctx: *JSContext, el: JSValue, parent_h: f64, vw: f64, vh: f64): [2]f64 {
+    let mt: f64 = 0.0;
+    let mb: f64 = 0.0;
+    let tbuf: [32]u8 = undefined;
+    const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
+    const tag = tbuf[0..tlen];
+    if (std.mem.eql(u8, tag, "p") ||
+        std.mem.eql(u8, tag, "blockquote") ||
+        std.mem.eql(u8, tag, "figure") ||
+        std.mem.eql(u8, tag, "ul") ||
+        std.mem.eql(u8, tag, "ol") ||
+        std.mem.eql(u8, tag, "dl") ||
+        std.mem.eql(u8, tag, "pre")) {
+        mt = 16.0;
+        mb = 16.0;
+    }
+    const mt_opt = ioSubdocParseStyleLen(ctx, el, "marginTop", parent_h, vw, vh);
+    const mb_opt = ioSubdocParseStyleLen(ctx, el, "marginBottom", parent_h, vw, vh);
+    let m_sh: f64? = null;
+    if (mt_opt == null || mb_opt == null) {
+        m_sh = ioSubdocParseStyleLen(ctx, el, "margin", parent_h, vw, vh);
+    }
+    if (v := mt_opt) {
+        mt = v;
+    } else if (v2 := m_sh) {
+        mt = v2;
+    }
+    if (v := mb_opt) {
+        mb = v;
+    } else if (v2 := m_sh) {
+        mb = v2;
+    }
+    const out_m: [2]f64 = [mt, mb];
+    return out_m;
+}
+
+fn ioSubdocGetLineHeight(ctx: *JSContext, el: JSValue, vw: f64, vh: f64): f64 {
+    const fs = ioSubdocParseStyleLen(ctx, el, "fontSize", 16.0, vw, vh) ?? 16.0;
+    if (lh := ioSubdocParseStyleLen(ctx, el, "lineHeight", fs, vw, vh)) {
+        if (lh > 0.0) return lh;
+    }
+    return fs * 1.2;
+}
+
+fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent_h: f64, vw: f64, vh: f64, depth: u32): f64 {
+    if (depth > 8 || !isJsObject(el)) return 0.0;
+    if (ioSubdocIsOutOfFlow(ctx, el)) return 0.0;
     if (h := ioSubdocParseStyleLen(ctx, el, "height", parent_h, vw, vh)) {
         return h;
     }
     let sum: f64 = 0.0;
+    let prev_mb: f64 = 0.0;
+    let child_count: u32 = 0;
     const kids = JS_GetPropertyStr(ctx, el, "children");
     if (!jsIsException(kids) && isJsObject(kids)) {
         const len_f = getPropFloat(ctx, kids, "length", 0.0);
@@ -2659,12 +2715,32 @@ fn ioSubdocMeasureElemHeight(ctx: *JSContext, el: JSValue, parent_w: f64, parent
         while (i < len) : (i += 1) {
             const ch = JS_GetPropertyUint32(ctx, kids, i);
             if (!jsIsException(ch) && isJsObject(ch)) {
-                sum += ioSubdocMeasureElemHeight(ctx, ch, parent_w, parent_h, vw, vh, depth + 1);
+                if (!ioSubdocIsOutOfFlow(ctx, ch)) {
+                    const cm = ioSubdocGetVertMargins(ctx, ch, parent_h, vw, vh);
+                    const ch_h = ioSubdocMeasureElemHeight(ctx, ch, parent_w, parent_h, vw, vh, depth + 1);
+                    if (child_count == 0) {
+                        sum += ch_h;
+                    } else {
+                        sum += ioCollapseMargins(prev_mb, cm[0]) + ch_h;
+                    }
+                    prev_mb = cm[1];
+                    child_count += 1;
+                }
             }
             if (jsIsException(ch)) clearPendingException(ctx) else JS_FreeValue(ctx, ch);
         }
     }
     if (jsIsException(kids)) clearPendingException(ctx) else JS_FreeValue(ctx, kids);
+    if (child_count == 0) {
+        let tbuf: [32]u8 = undefined;
+        const tlen = ioGetLowerTagLen(ctx, el, tbuf[0..]);
+        if (std.mem.eql(u8, tbuf[0..tlen], "p")) {
+            let txt_buf: [64]u8 = undefined;
+            if (getCssPropTrimmedLower(ctx, el, "textContent", txt_buf[0..]).len > 0) {
+                return ioSubdocGetLineHeight(ctx, el, vw, vh);
+            }
+        }
+    }
     return sum;
 }
 
@@ -2864,23 +2940,28 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         return ioApplyAncestorCssTransform(ctx, el, de, IoRect{ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
     }
 
-    // Walk up from el to body accumulating preceding sibling heights & margins
+    // Walk up from el to body accumulating preceding sibling heights & collapsed margins
     let acc_x: f64 = bm[0];
-    let acc_y: f64 = bm[1];
+    let acc_y: f64 = 0.0;
     let cur = JS_DupValue(ctx, el);
     let depth: u32 = 0;
     while (isJsObject(cur) && depth < 32) : (depth += 1) {
         if (isJsObject(body) && sameJsObject(cur, body)) break;
         if (isJsObject(de) && sameJsObject(cur, de)) break;
         const ml = ioSubdocParseStyleLen(ctx, cur, "marginLeft", body_w, fw, fh) ?? 0.0;
-        const mt = ioSubdocParseStyleLen(ctx, cur, "marginTop", body_h, fw, fh) ?? 0.0;
+        const cur_vm = ioSubdocGetVertMargins(ctx, cur, body_h, fw, fh);
         acc_x += ml;
-        acc_y += mt;
+        let pending_mt: f64 = cur_vm[0];
 
         let prev = JS_GetPropertyStr(ctx, cur, "previousElementSibling");
         let sib_guard: u32 = 0;
         while (!jsIsException(prev) && isJsObject(prev) && sib_guard < 256) : (sib_guard += 1) {
-            acc_y += ioSubdocMeasureElemHeight(ctx, prev, body_w, body_h, fw, fh, 0);
+            if (!ioSubdocIsOutOfFlow(ctx, prev)) {
+                const pm = ioSubdocGetVertMargins(ctx, prev, body_h, fw, fh);
+                const ph = ioSubdocMeasureElemHeight(ctx, prev, body_w, body_h, fw, fh, 0);
+                acc_y += ioCollapseMargins(pm[1], pending_mt) + ph;
+                pending_mt = pm[0];
+            }
             const np = JS_GetPropertyStr(ctx, prev, "previousElementSibling");
             JS_FreeValue(ctx, prev);
             prev = np;
@@ -2891,8 +2972,20 @@ fn ioComputeSubdocElementRect(ctx: *JSContext, el: JSValue, owner_doc: JSValue):
         JS_FreeValue(ctx, cur);
         if (jsIsException(par)) {
             clearPendingException(ctx);
+            acc_y += pending_mt;
             cur = jsNull();
         } else {
+            const par_is_body = isJsObject(par) && isJsObject(body) && sameJsObject(par, body);
+            const par_is_de = isJsObject(par) && isJsObject(de) && sameJsObject(par, de);
+            if (par_is_body) {
+                acc_y += ioCollapseMargins(bm[1], pending_mt);
+            } else {
+                acc_y += pending_mt;
+                if (isJsObject(par) && !par_is_de) {
+                    acc_x -= getPropFloat(ctx, par, "_scrollLeft", 0.0);
+                    acc_y -= getPropFloat(ctx, par, "_scrollTop", 0.0);
+                }
+            }
             cur = par;
         }
     }

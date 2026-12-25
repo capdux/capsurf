@@ -2102,3 +2102,6 @@
 ### P2777 — Clear `/css/css-anchor-position/` (`100%`, `FAIL 66 -> 65`) + `bold.html?2001-3000` `991/1000`
 - Completed the final 4 assertions of `anchor-invalid-fallback.html` (`0/39 -> 39/39` in 2.1s!): `cmHasAnchorFnCall` prevented outer `cssom_computed_impl.cp` from re-expanding invalidated `"auto"` back to `"anchor(top)"`, and two-pass `@position-try` + `flip-block`/`flip-inline`/`flip-start` in `window_css_used_p1_impl.cp` closed `Flip to invalid anchor()`.
 - Guarding `tryLiftSingleChildBareBold` against `.notbold` and handling inline `font-weight: 600` on `toggle-ON` pushed `bold.html?2001-3000` to `991/1000` with zero regression.
+
+### P2778 — Clear `/intersection-observer/` (`100%`, `FAIL 65 -> 64`)
+- Fixing ancestor scroll-container `_scrollLeft`/`_scrollTop` subtraction plus CSS 2.1 vertical margin collapsing and default `16px` `<p>` margins / `1.2 * fontSize` line-height in `observer_impl.cp` flipped `scroll-margin-propagation.html` straight from `0/3 -> 3/3 PASS`, clearing the 11th full WPT directory in this session.

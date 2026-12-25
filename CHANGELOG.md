@@ -3420,3 +3420,7 @@
 - `src/js/impl/window_css_used_p1_impl.cp` (`L4344-L4730`): add `@position-try` + `flip-block`/`flip-inline`/`flip-start` two-pass fallback resolution (`wpFindPositionTryDeclBlock`, `wpApplyTryTacticToProp`, `wpFlipAnchorSideKeywords`, `wpApplyPositionTryFallback`) -> **`css/css-anchor-position/anchor-invalid-fallback.html`: `39/39 PASS` (`2,137ms`)**, clearing **`/css/css-anchor-position/` 100.00%** (10th full directory cleared!).
 - `src/js/impl/editing_modelcontext_impl.cp`: add `.notbold` guard in `tryLiftSingleChildBareBold` (`L13055-13075`) and `isNodeInlineFontWeight600` (`L2897-2960`, `L24635-24636`) -> `editing/run/bold.html?2001-3000` `989 -> 991/1000`.
 - Result: **`PASS = 11,647 / 11,801 (98.70%) | FAIL = 65 | UPSTREAM_BUG = 89`**.
+
+## P2778 (2026-12-26) — Clear `/intersection-observer/` (`100%`, Directory #11!) (`FAIL 65 -> 64`)
+- `src/js/impl/observer_impl.cp` (`L2629-L3004`): implement CSS 2.1 vertical margin collapsing (`ioCollapseMargins`), default block margins (`p`/`blockquote`/`figure`/`ul`/`ol`/`dl`/`pre` `16px`), and `<p>` default `line-height` (`1.2 * fontSize`) in `ioSubdocMeasureElemHeight` & `ioComputeSubdocElementRect` (plus ancestor scroll-container `_scrollLeft`/`_scrollTop` subtraction) -> **`intersection-observer/scroll-margin-propagation.html`: `3/3 PASS` (`37.0s`)**, clearing **`/intersection-observer/` 100.00%** (11th full directory cleared!).
+- Result: **`PASS = 11,648 / 11,801 (98.70%) | FAIL = 64 | UPSTREAM_BUG = 89`**.
