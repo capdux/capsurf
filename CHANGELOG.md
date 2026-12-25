@@ -3285,3 +3285,9 @@
 - Verified (`cpc fix` + `cpc brief --strict-raii`, `raw_alloc: 0, zig_unmanaged: 0`):
   - `html/semantics/interestfor/interestfor-css-properties.tentative.html`: **`22,184ms -> 13,541ms` (-39%)**, `10/82` (missing `interest-delay-start`/`end` computed-style support).
   - `intersection-observer/cross-origin-tall-iframe.sub.html`: **`18,877ms`**, `0/1`.
+
+### P2759 (2026-12-26)
+- **CLEARED `/html/semantics/interestfor/` (`2/2 files, 126/126 subtests`, `FAIL: 87 -> 86`, `PASS: 11,625 -> 11,626` = 98.52%)**:
+  - Wired `interest-delay-start` and `interest-delay-end` (`normal | <time [0,∞]> | math/var/env`, clamping negative time to `0s`) across 9 files (`cssom_props_impl.cp`, `cssom_shorthand_tok_impl.cp`, `css_values_valid_impl.cp`, `cssom_norm_impl.cp`, `cssom_cascade_impl.cp`, `window_css_gcs_impl.cp`, `window_css_rawmap_impl.cp`, `window_css_used_p2_impl.cp`, `animations_css_impl.cp`).
+  - Verified: `html/semantics/interestfor/interestfor-css-properties.tentative.html` **`10/82 -> 82/82 PASS (+72 subtests)`**; full `/html/semantics/interestfor/` **`2/2, 126/126` (`15,738ms`, 0 regressions)**.
+- Reverted `observer_impl.cp` `getDocViewportRect` `callGetBoundingClientRect` fallback after it regressed `cross-origin-tall-iframe.sub.html` runtime (`18.8s -> >30s`).

@@ -6080,7 +6080,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (hasWordPrefixCI(s, "random(") && !hasWordPrefixCI(s, "var(") && !hasWordPrefixCI(s, "inherit(") && !hasWordPrefixCI(s, "random-item(")) {
         return normalizeRandomCallsInValue(nctx.alloc, key, s);
     }
-    if (std.mem.eql(u8, key, "animation-duration") || std.mem.eql(u8, key, "transition-duration") || std.mem.eql(u8, key, "animation-delay") || std.mem.eql(u8, key, "transition-delay")) {
+    if (std.mem.eql(u8, key, "animation-duration") || std.mem.eql(u8, key, "transition-duration") || std.mem.eql(u8, key, "animation-delay") || std.mem.eql(u8, key, "transition-delay") || std.mem.eql(u8, key, "interest-delay-start") || std.mem.eql(u8, key, "interest-delay-end")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
         let out = ManagedVec<[]const u8>.init(nctx.alloc);
         let li: usize = 0;
@@ -8236,7 +8236,7 @@ fn getShorthandLonghands(key: []const u8): ([]const []const u8)? {
     return null;
 }
 
-const ALL_EXPAND_LONGHANDS: [445][]const u8 = [
+const ALL_EXPAND_LONGHANDS: [447][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "anchor-scope",
     "animation-composition", "animation-delay", "animation-direction", "anchor-name", "animation-duration",
     "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state",
@@ -8275,7 +8275,7 @@ const ALL_EXPAND_LONGHANDS: [445][]const u8 = [
     "grid-row-end", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template-areas",
     "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height", "hyphenate-character",
     "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution", "initial-letter",
-    "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start", "interactivity", "interpolate-size",
+    "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start", "interactivity", "interest-delay-end", "interest-delay-start", "interpolate-size",
     "isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "lighting-color",
     "line-break", "line-clamp", "line-height", "list-style-image", "list-style-position", "list-style-type",
     "margin-block-end", "margin-block-start", "margin-bottom", "margin-inline-end", "margin-inline-start",

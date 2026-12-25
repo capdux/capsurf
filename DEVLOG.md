@@ -2010,3 +2010,8 @@
 - Confirmed `css/css-values/calc-size/animation/interpolate-size-which-value.html` already `8/8 PASS (989ms)` in Debug.
 - Reverted `taffy_driver.cp:8081` (`auto-track-sizing-001` still `44,691px`) and `cascade.cp:737` (no-op on `inline-list-marker`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.
+
+### P2759 (2026-12-26)
+- **CLEARED `/html/semantics/interestfor/`** (`interestfor-css-properties.tentative.html` `10/82 -> 82/82`, `+72 subtests`, `-1 FAIL`) with full `--strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`) across all 9 touched CSS files.
+- Reverted `observer_impl.cp` `callGetBoundingClientRect` fallback (perf regression on 5-level nested iframe).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,626 (98.52%) | FAIL=86 | UPSTREAM_BUG=89`**.

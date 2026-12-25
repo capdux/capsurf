@@ -92,7 +92,7 @@ fn rwIsInheritedCssProp(prop: []const u8): bool {
     return false;
 }
 
-const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [435][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -125,7 +125,7 @@ const STANDARD_COMPUTED_LONGHANDS: [433][]const u8 = [
     "font-width", "font-style", "font-variant", "font-variant-caps", "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variation-settings", "font-weight", "grid-auto-columns",
     "grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start",
     "grid-row-end", "grid-row-start", "grid-template-areas", "grid-template-columns",
-    "grid-template-rows", "hanging-punctuation", "height", "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution", "interactivity",
+    "grid-template-rows", "hanging-punctuation", "height", "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution", "interactivity", "interest-delay-end", "interest-delay-start",
     "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
     "isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
     "line-height", "list-style-image", "list-style-position", "list-style-type",
@@ -2222,7 +2222,9 @@ fn rwFormatCssMathResult(alloc: std.mem.Allocator, prop: []const u8, res: RwCssM
     const is_time_prop = rwEqlIgnoreCase(prop, "animation-duration") ||
         rwEqlIgnoreCase(prop, "animation-delay") ||
         rwEqlIgnoreCase(prop, "transition-duration") ||
-        rwEqlIgnoreCase(prop, "transition-delay");
+        rwEqlIgnoreCase(prop, "transition-delay") ||
+        rwEqlIgnoreCase(prop, "interest-delay-start") ||
+        rwEqlIgnoreCase(prop, "interest-delay-end");
 
     if (std.math.isNan(res.val)) {
         if (is_time_prop || res.unit == .sec) return "0s";

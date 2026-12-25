@@ -368,7 +368,7 @@ struct StdInitialPair {
     val: []const u8;
 }
 
-const STD_INITIAL_VALUES: [48]StdInitialPair = [
+const STD_INITIAL_VALUES: [50]StdInitialPair = [
     StdInitialPair{ prop: "display", val: "inline" },
     StdInitialPair{ prop: "font-weight", val: "400" },
     StdInitialPair{ prop: "text-size-adjust", val: "auto" },
@@ -400,6 +400,8 @@ const STD_INITIAL_VALUES: [48]StdInitialPair = [
     StdInitialPair{ prop: "white-space", val: "normal" },
     StdInitialPair{ prop: "transition-duration", val: "0s" },
     StdInitialPair{ prop: "transition-delay", val: "0s" },
+    StdInitialPair{ prop: "interest-delay-start", val: "normal" },
+    StdInitialPair{ prop: "interest-delay-end", val: "normal" },
     StdInitialPair{ prop: "animation-composition", val: "replace" },
     StdInitialPair{ prop: "animation-timeline", val: "auto" },
     StdInitialPair{ prop: "transition-property", val: "all" },

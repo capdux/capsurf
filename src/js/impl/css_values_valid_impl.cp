@@ -6298,6 +6298,18 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         }
         return true;
     }
+    if (std.mem.eql(u8, prop, "interest-delay-start") || std.mem.eql(u8, prop, "interest-delay-end")) {
+        const toks = splitCssTokens(vctx.alloc, v_lower);
+        if (toks.len != 1) return false;
+        const t = toks[0];
+        if (std.mem.eql(u8, t, "normal")) return true;
+        if (startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
+        if (startsWithAnyFuncIgnoreCase(t, SL_105[0..])) return isValidCalcSyntax(vctx, t);
+        const nend = scanNumberPrefix(t) orelse return false;
+        if (nend >= t.len || !inStringListIgnoreCase(t[nend..], VALID_TIME_UNITS[0..])) return false;
+        const nv = parseFloatSlice(t[0..nend]) orelse return false;
+        return nv >= 0.0 && !startsWith(t, "-");
+    }
     if (std.mem.eql(u8, prop, "animation-duration") || std.mem.eql(u8, prop, "transition-duration") ||
         std.mem.eql(u8, prop, "animation-delay") || std.mem.eql(u8, prop, "transition-delay")) {
         const allow_neg = endsWith(prop, "-delay");

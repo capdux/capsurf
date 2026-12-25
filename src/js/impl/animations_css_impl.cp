@@ -3390,6 +3390,20 @@ fn interpolateAnimValue(
         }
     }
 
+    const f_tr = trimAscii(from_val);
+    const t_tr = trimAscii(to_val);
+    if (std.mem.eql(u8, k, "interest-delay-start") || std.mem.eql(u8, k, "interest-delay-end")) {
+        if (t1 := timeToSec(f_tr)) {
+            if (t2 := timeToSec(t_tr)) {
+                const v = @max(0.0, t1 + (t2 - t1) * p);
+                const ns = formatAnimNum(alloc, v) ?? return null;
+                defer freeSlice(alloc, ns);
+                return appendSuffix(alloc, ns, "s");
+            }
+        }
+        return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+    }
+
     // Single numeric + unit
     let n1_v: f64 = 0.0;
     let n1_u: []const u8 = "";
@@ -3397,8 +3411,6 @@ fn interpolateAnimValue(
     let n2_v: f64 = 0.0;
     let n2_u: []const u8 = "";
     let n2_c: usize = 0;
-    const f_tr = trimAscii(from_val);
-    const t_tr = trimAscii(to_val);
     if (parseNumberUnitPrefix(f_tr, &n1_v, &n1_u, &n1_c) && n1_c == f_tr.len && parseNumberUnitPrefix(t_tr, &n2_v, &n2_u, &n2_c) && n2_c == t_tr.len) {
         if (std.mem.eql(u8, n1_u, n2_u) || (n1_v == 0.0 && n1_u.len == 0) || (n2_v == 0.0 && n2_u.len == 0)) {
             const unit = if (n1_u.len > 0) n1_u else n2_u;

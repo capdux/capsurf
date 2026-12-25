@@ -1907,17 +1907,22 @@ fn p2EvalLinPct(s_raw: []const u8): f64? {
 }
 
 fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
-    const time_props: [4][]const u8 = [ "transition-delay", "transition-duration", "animation-delay", "animation-duration" ];
+    const time_props: [6][]const u8 = [ "transition-delay", "transition-duration", "animation-delay", "animation-duration", "interest-delay-start", "interest-delay-end" ];
     for (tk of time_props) {
         const tv = p2MapGet(p, p.cmap, tk);
         if (tv.len == 0) continue;
         const is_dur = p2EndsWith(tk, "-duration");
+        const is_interest_delay = std.mem.eql(u8, tk, "interest-delay-start") || std.mem.eql(u8, tk, "interest-delay-end");
         let has_invalid = false;
         const parts = p2SplitTopLevelComma(p.alloc, tv, true);
         let items = ManagedVec<[]const u8>.init(p.alloc);
         for (part of parts) {
             const pt = p2Trim(part);
             const pl = p2ToLowerAlloc(p.alloc, pt);
+            if (is_interest_delay && std.mem.eql(u8, pl, "normal")) {
+                items.push("normal") catch {};
+                continue;
+            }
             if (std.mem.eql(u8, pl, "auto")) {
                 if (std.mem.eql(u8, tk, "animation-duration")) {
                     const tl_raw = p2ToLowerAlloc(p.alloc, p2Trim(p2MapGet(p, p.cmap, "animation-timeline")));
@@ -1955,7 +1960,7 @@ fn p2ProcessTimeAndTimingProps(p: P2Ctx) {
                 sec = p2EvalCssMathGlobal(p, expr);
             }
             if (sv := sec) {
-                const final_s = if (is_dur && sv < 0.0) 0.0 else sv;
+                const final_s = if ((is_dur || is_interest_delay) && sv < 0.0) 0.0 else sv;
                 items.push(p2Concat2(p.alloc, p2FmtNum6(p.alloc, final_s), "s")) catch {};
             } else {
                 if (!p2IsCalcMinMaxClamp(pl) && !p2StartsWithIC(pl, "var(") && !p2StartsWithIC(pl, "env(")) {
@@ -2632,7 +2637,7 @@ const P2DefaultEntry = struct {
     v: []const u8,
 };
 
-const P2_TEXT_DECOR_DEFS: [265]P2DefaultEntry = [
+const P2_TEXT_DECOR_DEFS: [267]P2DefaultEntry = [
     P2DefaultEntry{ k: "text-decoration-line", v: "none" },
     P2DefaultEntry{ k: "text-decoration-style", v: "solid" },
     P2DefaultEntry{ k: "text-emphasis-position", v: "auto" },
@@ -2804,6 +2809,8 @@ const P2_TEXT_DECOR_DEFS: [265]P2DefaultEntry = [
     P2DefaultEntry{ k: "animation-timing-function", v: "ease" },
     P2DefaultEntry{ k: "transition-delay", v: "0s" },
     P2DefaultEntry{ k: "transition-duration", v: "0s" },
+    P2DefaultEntry{ k: "interest-delay-start", v: "normal" },
+    P2DefaultEntry{ k: "interest-delay-end", v: "normal" },
     P2DefaultEntry{ k: "transition-property", v: "all" },
     P2DefaultEntry{ k: "transition-timing-function", v: "ease" },
     P2DefaultEntry{ k: "appearance", v: "none" },

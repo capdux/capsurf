@@ -172,7 +172,7 @@ fn callGlobalCanonicalizeSelector(ctx: *JSContext, global_obj: JSValue, sel: []c
 // 2. Standard CSS Properties & Property Name Support
 // =========================================================================
 
-const STANDARD_CSS_PROPERTIES: [571][]const u8 = [
+const STANDARD_CSS_PROPERTIES: [573][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -229,7 +229,7 @@ const STANDARD_CSS_PROPERTIES: [571][]const u8 = [
     "grid-template-areas", "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height",
     "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution",
     "initial-letter", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
-    "inset-inline", "inset-inline-end", "inset-inline-start", "interactivity", "interpolate-size", "isolation", "justify-content",
+    "inset-inline", "inset-inline-end", "inset-inline-start", "interactivity", "interest-delay-end", "interest-delay-start", "interpolate-size", "isolation", "justify-content",
     "justify-items", "justify-self", "left", "letter-spacing", "lighting-color", "line-break", "line-clamp", "line-height",
     "list-style", "list-style-image", "list-style-position", "list-style-type", "margin",
     "margin-block", "margin-block-end", "margin-block-start", "margin-bottom",
