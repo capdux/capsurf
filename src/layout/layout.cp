@@ -2266,7 +2266,8 @@ pub struct LayoutTree {
             let cur_w: f32 = 0.0;
             let prev_ws = true;
             let trailing_ws_w: f32 = 0.0;
-            if (st.display.isListItem() && st.list_style_position == ListStylePosition.Inside) {
+            const st_inline_li = !st.display.is_keyword && st.display.pair.outside == .Inline;
+            if (st.display.isListItem() && (st.list_style_position == ListStylePosition.Inside || st_inline_li)) {
                 let mbuf: [128]u8 = undefined;
                 const mstr = formatListMarker(doc, styles, node_id, &mbuf);
                 if (mstr.len > 0) {
@@ -4078,7 +4079,8 @@ pub struct LayoutTree {
             let line_start: usize = 0;
             let line_x: f32 = 0.0;
             let has_inside_marker_box = false;
-            if ((doc.nodes.items[@as(usize, parent_id)].hasTag("li") || pstyle_blk.display.isListItem()) && pstyle_blk.list_style_position == ListStylePosition.Inside && run_start_y == content_y) {
+            const pblk_inline_li = !pstyle_blk.display.is_keyword && pstyle_blk.display.pair.outside == .Inline;
+            if ((doc.nodes.items[@as(usize, parent_id)].hasTag("li") || pstyle_blk.display.isListItem()) && (pstyle_blk.list_style_position == ListStylePosition.Inside || pblk_inline_li) && run_start_y == content_y) {
                 let mbuf: [128]u8 = undefined;
                 const mstr = formatListMarker(doc, styles, parent_id, &mbuf);
                 if (mstr.len > 0) {

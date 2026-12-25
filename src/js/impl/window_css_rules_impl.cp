@@ -905,6 +905,24 @@ fn wcrSplitCssTopLevelWhitespace(alloc: std.mem.Allocator, str: []const u8): Man
         } else if (c == ')') {
             if (depth > 0) depth -= 1;
             cur.appendByte(c) catch {};
+        } else if (c == '\\') {
+            // CSS Syntax §4.3.7: keep escaped char (or up to 6 hex digits + optional single whitespace) in the same token.
+            cur.appendByte(c) catch {};
+            if (i + 1 < str.len) {
+                i += 1;
+                cur.appendByte(str[i]) catch {};
+                if (wcrIsAsciiHex(str[i])) {
+                    let hcount: usize = 1;
+                    while (hcount < 6 && i + 1 < str.len && wcrIsAsciiHex(str[i + 1])) : (hcount += 1) {
+                        i += 1;
+                        cur.appendByte(str[i]) catch {};
+                    }
+                    if (i + 1 < str.len && wcrIsWs(str[i + 1])) {
+                        i += 1;
+                        cur.appendByte(str[i]) catch {};
+                    }
+                }
+            }
         } else if (depth == 0 && wcrIsWs(c)) {
             if (cur.items.len > 0) {
                 tokens.push(cur.toOwnedSlice() catch "") catch {};
@@ -1888,7 +1906,18 @@ fn wcrParseDeclarationsBlockInto(
         const val_low = wcrToLowerAlloc(wctx.alloc, wcrTrim(val));
 
         if (wcrIsExcludedQuirkShorthand(key)) {
-            if (!wcrHasVarOrEnvCall(val_low) && wcrHasNonZeroBareNumberToken(wctx.alloc, val)) continue;
+            if (!wcrHasVarOrEnvCall(val_low)) {
+                if (wcrHasNonZeroBareNumberToken(wctx.alloc, val)) continue;
+                if (has_is_valid) {
+                    const jk_v = jsNewString(wctx.ctx, key);
+                    defer JS_FreeValue(wctx.ctx, jk_v);
+                    const jv_v = jsNewString(wctx.ctx, val);
+                    defer JS_FreeValue(wctx.ctx, jv_v);
+                    const ok_v = wcrCallGlobal2(wctx, "__capsurf_isValidCssValue", jk_v, jv_v);
+                    defer JS_FreeValue(wctx.ctx, ok_v);
+                    if (JS_ToBool(wctx.ctx, ok_v) == 0) continue;
+                }
+            }
         } else if (wcrEql(key, "outline-width")) {
             if (wcrValidateAndNormQuirkLengthValue(wctx.alloc, key, val, val_low, false) == null) continue;
         } else if (wcrIsUnitlessQuirkProp(key)) {
@@ -3943,7 +3972,8 @@ fn wcrGetParsedRulesJs(wctx: WcrCtx, parse_fn: JSValue, txt: []const u8): JSValu
     if (JS_ToBool(wctx.ctx, has_v) != 0) {
         return wcrCallMethod1(wctx.ctx, cache, "get", j_txt);
     }
-    const clean_txt = wcrStripCssComments(wctx.alloc, txt);
+    const stripped_txt = wcrTrim(wcrStripKeyframesBlocks(wctx.alloc, txt));
+    const clean_txt = wcrStripCssComments(wctx.alloc, stripped_txt);
     const j_clean = jsNewString(wctx.ctx, clean_txt);
     defer JS_FreeValue(wctx.ctx, j_clean);
     let args: [1]JSValue = [j_clean];
@@ -5161,9 +5191,8 @@ fn wcrCollectFromText(
     ns_map: JSValue,
 ) {
     if (depth >= 32) return;
-    const rules_text = wcrTrim(wcrStripKeyframesBlocks(wctx.alloc, text));
     if (JS_IsFunction(wctx.ctx, parse_fn)) {
-        const rules = wcrGetParsedRulesJs(wctx, parse_fn, rules_text);
+        const rules = wcrGetParsedRulesJs(wctx, parse_fn, wcrTrim(text));
         defer JS_FreeValue(wctx.ctx, rules);
         const rlen = wcrGetArrayLen(wctx.ctx, rules);
         let i: u32 = 0;

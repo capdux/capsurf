@@ -6296,7 +6296,27 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            var mEl = medias[mi];
             \\            if (!mEl || mEl._capsurf_autoplay_fired) continue;
             \\            mEl._capsurf_autoplay_fired = true;
-            \\            if (typeof mEl.onplay === "function" && !mEl._capsurf_onplay_bound) {
+            \\            var opv = (typeof mEl.getAttribute === "function") ? mEl.getAttribute("onplay") : null;
+            \\            if (!mEl._capsurf_onplay_bound && typeof opv === "string" && opv) {
+            \\              try {
+            \\                var opFn = new Function("window", "document", "event", "with(window){\n" + opv + "\n}");
+            \\                (function (bfn) {
+            \\                  var onplayHandler = function (ev) {
+            \\                    if (ev && ev._capsurf_onplay_ran) return;
+            \\                    if (ev) { try { ev._capsurf_onplay_ran = true; } catch (_opF) {} }
+            \\                    var stk = globalThis.__capsurf_active_window_stack;
+            \\                    if (Array.isArray(stk) && iWin2) stk.push(iWin2);
+            \\                    try { return bfn.call(this, iWin2 || globalThis, newDoc, ev); }
+            \\                    finally { if (Array.isArray(stk) && iWin2) stk.pop(); }
+            \\                  };
+            \\                  mEl._capsurf_onplay_bound = true;
+            \\                  mEl.onplay = onplayHandler;
+            \\                  if (typeof mEl.addEventListener === "function") {
+            \\                    try { mEl.addEventListener("play", onplayHandler); } catch (_opL) {}
+            \\                  }
+            \\                })(opFn);
+            \\              } catch (_eOp) {}
+            \\            } else if (!mEl._capsurf_onplay_bound && typeof mEl.onplay === "function") {
             \\              var origOnplay = mEl.onplay;
             \\              mEl._capsurf_onplay_bound = true;
             \\              (function (ofn) {
@@ -6310,28 +6330,6 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                  try { mEl.addEventListener("play", wrappedOnplay); } catch (_opL0) {}
             \\                }
             \\              })(origOnplay);
-            \\            } else if (mEl.onplay == null && typeof mEl.getAttribute === "function") {
-            \\              var opv = mEl.getAttribute("onplay");
-            \\              if (typeof opv === "string" && opv) {
-            \\                try {
-            \\                  var opFn = new Function("window", "document", "event", "with(window){\n" + opv + "\n}");
-            \\                  (function (bfn) {
-            \\                    var onplayHandler = function (ev) {
-            \\                      if (ev && ev._capsurf_onplay_ran) return;
-            \\                      if (ev) { try { ev._capsurf_onplay_ran = true; } catch (_opF) {} }
-            \\                      var stk = globalThis.__capsurf_active_window_stack;
-            \\                      if (Array.isArray(stk) && iWin2) stk.push(iWin2);
-            \\                      try { return bfn.call(this, iWin2 || globalThis, newDoc, ev); }
-            \\                      finally { if (Array.isArray(stk) && iWin2) stk.pop(); }
-            \\                    };
-            \\                    mEl._capsurf_onplay_bound = true;
-            \\                    mEl.onplay = onplayHandler;
-            \\                    if (typeof mEl.addEventListener === "function") {
-            \\                      try { mEl.addEventListener("play", onplayHandler); } catch (_opL) {}
-            \\                    }
-            \\                  })(opFn);
-            \\                } catch (_eOp) {}
-            \\              }
             \\            }
             \\            (function (targetMedia) {
             \\              var firePlay = function () {

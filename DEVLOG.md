@@ -1969,3 +1969,10 @@
 ### P2751 (2026-12-25)
 - Stripped `nodeType == 8` comment nodes on block merges and merged trailing inline runs in `start_block && !end_block`: gained **+35 subtests, 0 regressions** across `delete?{2k,5k}` and `forwarddelete?{2k,5k}`.
 - Cross-checked all 96 remaining FAILs against `_ref/moli/moli-benchmark/wpt-cross-current/`: **`moli PASS = 10 | moli FAIL = 39 | not in moli-cross = 47`**. Pivoting away from per-shard `editing` micro-patches back to `_ref/moli/` category alignment.
+
+### P2752 (2026-12-25)
+- **Category-level  pivot delivered  () and  subtests in a single pass**:
+  - **CLEARED ** ( 684/684,  692/692,  684/684).
+  - **Closed ** (1/1 PASS, 260ms) by checking  before triggering the lazy parent-scope handler getter.
+  - Audited remaining non- categories against  & : no new  stdlib tickets needed (, , table fragmentation, canvas / lack upstream  impls); triaged 3 ironclad upstream limits (WAMR 2.4.3  missing in , ServiceWorker, BFCache+SW).
+  - Baseline: : ****.

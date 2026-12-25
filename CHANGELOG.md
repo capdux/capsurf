@@ -3215,3 +3215,19 @@
   - `editing/run/forwarddelete.html?2001-3000`: **`966 -> 978/1,000 (+12)`**
   - `editing/run/delete.html?5001-6000`: **`972 -> 981/1,000 (+9)`**
   - `editing/run/forwarddelete.html?5001-6000`: **`972 -> 981/1,000 (+9)`**
+
+### P2752 (2026-12-25)
+- **CLEARED  (2,060/2,060 subtests)**:
+  - :
+    - Preserved CSS Syntax §4.3.7 hex escapes + trailing whitespace in  ().
+    - Validated excluded quirk shorthands (, ) via  ().
+    - Moved  into  cache-miss branch (, ).
+- :
+  -  (): check  before lazy getter so inline handler compiles in  scope -> ** PASS 1/1** ( PASS).
+-  & :
+  - Added  () to inside-marker checks (legacy/painter aligned; Moli  width reservation pending).
+- Triaged 3 confirmed upstream limits to  (, , ).
+- Verified (, , ):
+  - : ****
+  - : ****
+  - : ****
