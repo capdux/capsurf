@@ -1873,3 +1873,9 @@
 - Closed **`dom/ranges/Range-insertNode.html` (`1,840/1,840, 100.00% PASS`)** by fixing `fsRequireDocumentFragmentBrand` for native `_nid`/`_id` `DocumentFragment` wrappers (`68/72`) and removing the erroneous `ch == node` skip in `validateDocumentSequence` (`4/72`).
 - Swept `delete`/`forwarddelete` shards: net **+100 subtests, 0 regressions** (`delete?3001-4000` hit `999/1,000`, last 1 fail is the shared `queryCommandState("stylewithcss") before` leak seen across `delete`, `forecolor`, `bold`, `insertorderedlist`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=115 | UPSTREAM_BUG=73`**.
+
+### P2698 (2026-12-25)
+- Wired `<body>`/`<frameset>` inline `onload` binding in `wtgLoadPopupHtml` and `test_driver_internal` automation hook forwarding in `__capsurf_decorate_iframe_window` (both pass `--strict-raii`).
+- Proved `queryCommandState("stylewithcss") before` leak is WPT's upstream `editing/run/*.html` init (`styleWithCSS=true`) + `common/subset-tests.js` skipping out-of-slice `execCommand` calls; triaged `delete?3001-4000` (`999/1,000`) and `multitest?{1-1000,3001-4000}` (0 real engine bugs) as `UPSTREAM_BUG`.
+- Rebuilt fresh `-O ReleaseFast` `bin_wpt_rel/wpt_native_cli` and confirmed `Range-surroundContents.html`, `property-interpolations.html`, and `scroll-margin-propagation.html` still hit `timeout 120` under ReleaseFast (real hang/loop).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=112 | UPSTREAM_BUG=76`**.

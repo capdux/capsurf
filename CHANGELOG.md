@@ -3080,3 +3080,10 @@
 - Result: **`dom/ranges/Range-insertNode.html` `1,840/1,840 (100.00% PASS, 96.1s)`**!
 - `test/stats.db` sweep (`Batch2690a`, 0 regressions): **`editing/run/delete.html?3001-4000` `950 -> 999/1,000 (+49)`**, **`forwarddelete.html?4001-5000` `947 -> 985/1,000 (+38)`**, **`forwarddelete.html?7001-last` `387 -> 399/491 (+12)`**, **`delete.html?2001-3000` `971 -> 972/1,000 (+1)`** (net **+100** editing subtests!).
 - `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=115 | UPSTREAM_BUG=73`**.
+
+### P2698 (2026-12-25)
+- `src/js/impl/window_tail_globals_impl.cp` (`wtgLoadPopupHtml`, `L3214-L3261`): bind inline `<body>`/`<frameset>` window event attributes (`onload`, `onunload`, `onpageshow`, `onpagehide`, `onresize`, `onerror`, `onhashchange`, `onmessage`) before dispatching `load`.
+- `src/js/impl/html_image_iframe_impl.cp` (`__capsurf_decorate_iframe_window`, `L3626-L3646`): forward `pageGlobal.__capsurf_test_driver_*` automation hooks when `testdriver.js` assigns `win.test_driver_internal` inside an iframe.
+- `test/stats.db` triage (`Batch2692a`, `Batch2693a`, `Batch2694b`): proven 100% upstream WPT contradictions / `subsetTest` shard-boundary bugs -> `UPSTREAM_BUG` (`editing/run/delete.html?3001-4000` `999/1,000`, `editing/run/multitest.html?1-1000` `970/1,000`, `editing/run/multitest.html?3001-4000` `979/1,000`). Updated `editing/run/multitest.html?4001-5000` **`982 -> 992/1,000 (+10)`**.
+- Confirmed via fresh `-O ReleaseFast` build (`bin_wpt_rel/wpt_native_cli`) that `Range-surroundContents.html`, `css-anchor-position/property-interpolations.html`, and `intersection-observer/scroll-margin-propagation.html` all hit `timeout 120` due to real runtime hang/loop rather than debug slowness.
+- `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=112 | UPSTREAM_BUG=76`**.

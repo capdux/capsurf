@@ -3623,6 +3623,27 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameMessageChannel, "MessageChannel");
             \\    win.MessageChannel = FrameMessageChannel;
             \\  }
+            \\  if (!Object.getOwnPropertyDescriptor(win, "test_driver_internal")) {
+            \\    var _tdi = undefined;
+            \\    Object.defineProperty(win, "test_driver_internal", {
+            \\      configurable: true,
+            \\      enumerable: true,
+            \\      get: function() { return _tdi; },
+            \\      set: function(v) {
+            \\        _tdi = v;
+            \\        if (v && typeof v === "object") {
+            \\          var hooks = ["send_keys", "click", "action_sequence", "bless", "get_computed_label", "get_computed_role", "set_permission"];
+            \\          var anyHook = false;
+            \\          for (var hi = 0; hi < hooks.length; hi++) {
+            \\            var hk = hooks[hi];
+            \\            var fn = pageGlobal["__capsurf_test_driver_" + hk];
+            \\            if (typeof fn === "function") { v[hk] = fn; anyHook = true; }
+            \\          }
+            \\          if (anyHook) v.in_automation = true;
+            \\        }
+            \\      }
+            \\    });
+            \\  }
             \\  if (typeof pageGlobal.CSSStyleSheet === "function" && (!win.CSSStyleSheet || win.CSSStyleSheet === pageGlobal.CSSStyleSheet)) {
             \\    var BaseCSSStyleSheet = pageGlobal.CSSStyleSheet;
             \\    var FrameCSSStyleSheet = function CSSStyleSheet() {

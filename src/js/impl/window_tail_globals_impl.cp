@@ -3211,6 +3211,54 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
         }
         JS_FreeValue(ctx, qsa_if_fn);
         JS_FreeValue(ctx, conn_fn);
+
+        const bind_js =
+            \\(function (iWin, newDoc) {
+            \\  try {
+            \\    var allEls = newDoc.querySelectorAll ? newDoc.querySelectorAll("body, frameset") : [];
+            \\    for (var ei = 0; ei < allEls.length; ei++) {
+            \\      var el = allEls[ei];
+            \\      if (!el || typeof el.getAttributeNames !== "function") continue;
+            \\      var attrs = el.getAttributeNames();
+            \\      for (var ai = 0; ai < attrs.length; ai++) {
+            \\        var an = String(attrs[ai] || "").toLowerCase();
+            \\        if (an === "onload" || an === "onunload" || an === "onpageshow" || an === "onpagehide" || an === "onresize" || an === "onerror" || an === "onhashchange" || an === "onmessage") {
+            \\          var av = el.getAttribute(an);
+            \\          if (typeof av === "string" && av && el[an] == null) {
+            \\            try {
+            \\              var hFn = new Function("window", "document", "event", "with(window){\n" + av + "\n}");
+            \\              (function (boundFn, evAttr) {
+            \\                var handler = function (ev) {
+            \\                  var stk = globalThis.__capsurf_active_window_stack;
+            \\                  if (Array.isArray(stk)) stk.push(iWin);
+            \\                  try {
+            \\                    return boundFn.call(this, iWin, newDoc, ev);
+            \\                  } finally {
+            \\                    if (Array.isArray(stk)) stk.pop();
+            \\                  }
+            \\                };
+            \\                try { Object.defineProperty(handler, "__capsurf_realm", { value: iWin, configurable: true, writable: true }); } catch (_re) {}
+            \\                el[evAttr] = handler;
+            \\                if (iWin[evAttr] == null) iWin[evAttr] = handler;
+            \\              })(hFn, an);
+            \\            } catch (e) {}
+            \\          }
+            \\        }
+            \\      }
+            \\    }
+            \\  } catch (e) {}
+            \\})
+        ;
+        const bind_fn = unsafe { JS_Eval(ctx, bind_js.ptr, bind_js.len, "<wtg-popup-inline-handlers>", 0) };
+        if (!jsIsException(bind_fn) && JS_IsFunction(ctx, bind_fn)) {
+            const b_args: [2]JSValue = [ popup_win, cur_popup_doc ];
+            const br = unsafe { JS_Call(ctx, bind_fn, jsUndefined(), 2, @ptrCast(&b_args[0])) };
+            if (jsIsException(br)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, br);
+        } else if (jsIsException(bind_fn)) {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, bind_fn);
     }
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "load");
