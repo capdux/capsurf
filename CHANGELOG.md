@@ -3160,3 +3160,7 @@
 ### P2737 (2026-12-25)
 - `src/js/impl/window_css_rawmap_impl.cp` (`L1179-L1462`): add 8-slot direct-mapped `@tls` cross-call iframe viewport cache (`g_rw_iframe_vp_cache`) keyed by `(ctx_ptr, global_ptr, doc_ptr, fe_ptr, fe_nid, parent_css_sig)`, placed before `target.innerWidth`/`innerHeight` getters. Measured **99.987% hit rate (`hit=7799, miss=1`)** in `limited-quirks.html`.
 - `src/js/impl/editing_modelcontext_impl.cp`: restore live range after `indentWrapChildrenInBlockquote` (`L10885-L10927`), save `override_forecolor` on collapsed delete when `override_createlink` is active (`L16957-L16981`), and wrap `ov_link` before inline style wrappers in `performInsertText` (`L20291`, `L20392`, `L20413`). Verified: `forecolor?1001-2000` `997/1,000`, `multitest?4001-5000` `992/1,000` (0 reg).
+
+### P2738 (2026-12-25)
+- `src/js/impl/window_css_gcs_impl.cp` (`L1031-L1311`): mirror `P2737`'s 8-slot direct-mapped `@tls` cross-call iframe viewport cache (`g_gcs_iframe_vp_cache`) inside `gcsGetViewportDims`, keyed by `(ctx_ptr, global_ptr, doc_ptr, fe_ptr, fe_nid, parent_css_sig)`.
+- Verified: `cpc brief --strict-raii` `PASS` (`raw_alloc: 0, zig_unmanaged: 0`); `intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`.

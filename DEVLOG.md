@@ -1937,3 +1937,6 @@
 
 ### P2737 (2026-12-25)
 - Implemented zero-alloc, zero-Proxy cross-call iframe viewport cache in `rwGetElementViewDims` (`window_css_rawmap_impl.cp`): **`hit=7,799, miss=1` (99.987%)** on `hashless-hex-color/limited-quirks.html`. Next identical hotspot: `gcsGetViewportDims` in `window_css_gcs_impl.cp:1040-1085`.
+
+### P2738 (2026-12-25)
+- Mirrored `P2737`'s cross-call iframe viewport cache into `gcsGetViewportDims` (`window_css_gcs_impl.cp:1031-1311`). Zero regressions across default suite (`60/78 | 910/969`).

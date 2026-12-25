@@ -1033,9 +1033,188 @@ struct GcsVpDims {
     vh: f64,
 }
 
+struct GcsIframeVpCacheEntry {
+    valid: bool = false,
+    ctx_ptr: usize = 0,
+    global_ptr: u64 = 0,
+    doc_ptr: u64 = 0,
+    fe_ptr: u64 = 0,
+    fe_nid: i32 = 0,
+    parent_css_sig: u64 = 0,
+    vw: f64 = 0.0,
+    vh: f64 = 0.0,
+}
+
 @tls let g_in_gcs_vp_dims: bool = false;
 @tls let g_gcs_cached_vw: f64 = 0.0;
 @tls let g_gcs_cached_vh: f64 = 0.0;
+@tls let g_gcs_iframe_vp_cache: [8]GcsIframeVpCacheEntry = [
+    GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{},
+    GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{},
+];
+
+fn gcsGetPropStrSafe(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): JSValue {
+    if (!gcsIsObj(obj)) return jsUndefined();
+    const v = JS_GetPropertyStr(ctx, obj, prop);
+    if (jsIsException(v)) {
+        gcsClearEx(ctx);
+        return jsUndefined();
+    }
+    return v;
+}
+
+fn gcsVpHashMixU64(h_in: u64, v: u64): u64 {
+    let h = h_in ^ v;
+    h *%= 0x100000001b3;
+    return h;
+}
+
+fn gcsVpHashMixBytes(h_in: u64, s: []const u8): u64 {
+    let h = h_in;
+    for (b of s) {
+        h ^= @as(u64, b);
+        h *%= 0x100000001b3;
+    }
+    return gcsVpHashMixU64(h, @as(u64, s.len));
+}
+
+fn gcsVpHashJsVal(ctx: *JSContext, v: JSValue, h_in: u64): u64 {
+    if (v.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+        if (ptr != null) {
+            defer JS_FreeCString(ctx, ptr);
+            return gcsVpHashMixBytes(h_in, unsafe { ptr.?[0..len] });
+        }
+        gcsClearEx(ctx);
+    } else if (v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64) {
+        return gcsVpHashMixU64(h_in, unsafe { v.u.uint64 });
+    } else if (v.tag == JS_TAG_NULL || v.tag == JS_TAG_UNDEFINED) {
+        return gcsVpHashMixU64(h_in, 0x9e3779b97f4a7c15);
+    }
+    return gcsVpHashMixU64(h_in, @as(u64, @bitCast(@as(i64, v.tag))));
+}
+
+fn gcsVpHashJsProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, h_in: u64): u64 {
+    const v = gcsGetPropStrSafe(ctx, obj, prop);
+    defer JS_FreeValue(ctx, v);
+    return gcsVpHashJsVal(ctx, v, h_in);
+}
+
+fn gcsVpHashContainerStyleChildren(ctx: *JSContext, container: JSValue, h_in: u64): u64 {
+    if (!gcsIsObj(container)) return gcsVpHashMixU64(h_in, 0);
+    const ch = gcsGetPropStrSafe(ctx, container, "_children");
+    defer JS_FreeValue(ctx, ch);
+    if (!gcsIsObj(ch)) return gcsVpHashMixU64(h_in, 0);
+    const clen = gcsGetArrayLen(ctx, ch);
+    let h = gcsVpHashMixU64(h_in, @as(u64, clen));
+    if (clen > 128) return 0;
+    let i: u32 = 0;
+    while (@as(usize, i) < clen) : (i += 1) {
+        const node = JS_GetPropertyUint32(ctx, ch, i);
+        defer JS_FreeValue(ctx, node);
+        if (!gcsIsObj(node)) continue;
+        h = gcsVpHashMixU64(h, unsafe { node.u.uint64 });
+        const tn_v = gcsGetPropStrSafe(ctx, node, "tagName");
+        defer JS_FreeValue(ctx, tn_v);
+        if (tn_v.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tn_v, 0);
+            if (tptr != null) {
+                defer JS_FreeCString(ctx, tptr);
+                const tslice = unsafe { tptr.?[0..tlen] };
+                if (gcsEqlCI(tslice, "STYLE")) {
+                    const sh = gcsGetPropStrSafe(ctx, node, "_sheet");
+                    defer JS_FreeValue(ctx, sh);
+                    if (gcsIsObj(sh)) {
+                        h = gcsVpHashJsProp(ctx, sh, "_hasCssomMutation", h);
+                        h = gcsVpHashJsProp(ctx, sh, "_cascadeCssText", h);
+                    }
+                    h = gcsVpHashJsProp(ctx, node, "textContent", h);
+                } else if (gcsEqlCI(tslice, "LINK")) {
+                    h = gcsVpHashJsProp(ctx, node, "href", h);
+                    h = gcsVpHashJsProp(ctx, node, "rel", h);
+                    h = gcsVpHashJsProp(ctx, node, "media", h);
+                    h = gcsVpHashJsProp(ctx, node, "disabled", h);
+                }
+            } else {
+                gcsClearEx(ctx);
+            }
+        }
+    }
+    return h;
+}
+
+fn gcsComputeIframeParentCssSig(ctx: *JSContext, fe: JSValue): u64 {
+    let h: u64 = 0xcbf29ce484222325;
+    h = gcsVpHashJsProp(ctx, fe, "_styleCascadeText", h);
+    h = gcsVpHashJsProp(ctx, fe, "width", h);
+    h = gcsVpHashJsProp(ctx, fe, "height", h);
+    const attrs = gcsGetPropStrSafe(ctx, fe, "_attrs");
+    defer JS_FreeValue(ctx, attrs);
+    if (gcsIsObj(attrs)) {
+        h = gcsVpHashMixU64(h, 1);
+        h = gcsVpHashJsProp(ctx, attrs, "style", h);
+        h = gcsVpHashJsProp(ctx, attrs, "width", h);
+        h = gcsVpHashJsProp(ctx, attrs, "height", h);
+        h = gcsVpHashJsProp(ctx, attrs, "class", h);
+        h = gcsVpHashJsProp(ctx, attrs, "id", h);
+    } else {
+        h = gcsVpHashMixU64(h, 0);
+    }
+    const pdoc = gcsGetPropStrSafe(ctx, fe, "ownerDocument");
+    defer JS_FreeValue(ctx, pdoc);
+    if (!gcsIsObj(pdoc)) return h;
+    h = gcsVpHashMixU64(h, unsafe { pdoc.u.uint64 });
+    const head = gcsGetPropStrSafe(ctx, pdoc, "head");
+    defer JS_FreeValue(ctx, head);
+    const hh = gcsVpHashContainerStyleChildren(ctx, head, h);
+    if (hh == 0) return 0;
+    h = hh;
+    const body = gcsGetPropStrSafe(ctx, pdoc, "body");
+    defer JS_FreeValue(ctx, body);
+    const bh = gcsVpHashContainerStyleChildren(ctx, body, h);
+    if (bh == 0) return 0;
+    h = bh;
+    const sn_cache = gcsGetPropStrSafe(ctx, pdoc, "_cachedStyleNodes");
+    defer JS_FreeValue(ctx, sn_cache);
+    if (gcsIsObj(sn_cache)) {
+        const nodes = gcsGetPropStrSafe(ctx, sn_cache, "nodes");
+        defer JS_FreeValue(ctx, nodes);
+        if (gcsIsObj(nodes)) {
+            const nlen = gcsGetArrayLen(ctx, nodes);
+            h = gcsVpHashMixU64(h, @as(u64, nlen));
+            let ni: u32 = 0;
+            while (@as(usize, ni) < nlen) : (ni += 1) {
+                const sn = JS_GetPropertyUint32(ctx, nodes, ni);
+                defer JS_FreeValue(ctx, sn);
+                if (gcsIsObj(sn)) {
+                    h = gcsVpHashMixU64(h, unsafe { sn.u.uint64 });
+                    h = gcsVpHashJsProp(ctx, sn, "_cachedHashVal", h);
+                    h = gcsVpHashJsProp(ctx, sn, "_cachedHashText", h);
+                }
+            }
+        }
+    }
+    return h;
+}
+
+fn gcsGetIframeElementForWin(ctx: *JSContext, win: JSValue, doc: JSValue): JSValue {
+    if (gcsIsObj(win)) {
+        const fe1 = gcsGetPropStrSafe(ctx, win, "_frameElement");
+        if (gcsIsObj(fe1)) return fe1;
+        JS_FreeValue(ctx, fe1);
+        const fe2 = gcsGetPropStrSafe(ctx, win, "frameElement");
+        if (gcsIsObj(fe2)) return fe2;
+        JS_FreeValue(ctx, fe2);
+    }
+    if (gcsIsObj(doc)) {
+        const fe3 = gcsGetPropStrSafe(ctx, doc, "_iframeElement");
+        if (gcsIsObj(fe3)) return fe3;
+        JS_FreeValue(ctx, fe3);
+    }
+    return jsNull();
+}
 
 fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): GcsVpDims {
     if (g_in_gcs_vp_dims) {
@@ -1044,6 +1223,54 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
             vh: if (g_gcs_cached_vh > 0.0) g_gcs_cached_vh else 600.0,
         };
     }
+
+    let view = jsNull();
+    if (gcsIsObj(live_doc)) {
+        view = JS_GetPropertyStr(ctx, live_doc, "defaultView");
+        if (jsIsException(view)) {
+            gcsClearEx(ctx);
+            view = jsNull();
+        }
+    }
+    defer JS_FreeValue(ctx, view);
+
+    let has_fe = false;
+    let ctx_ptr: usize = 0;
+    let global_ptr: u64 = 0;
+    let doc_ptr: u64 = 0;
+    let fe_ptr: u64 = 0;
+    let fe_nid: i32 = 0;
+    let parent_css_sig: u64 = 0;
+    let slot: usize = 0;
+    if (gcsIsObj(view) || gcsIsObj(live_doc)) {
+        const fe = gcsGetIframeElementForWin(ctx, view, live_doc);
+        defer JS_FreeValue(ctx, fe);
+        if (gcsIsObj(fe)) {
+            has_fe = true;
+            ctx_ptr = unsafe { @intFromPtr(ctx) };
+            global_ptr = unsafe { global_obj.u.uint64 };
+            doc_ptr = if (gcsIsObj(live_doc)) unsafe { live_doc.u.uint64 } else 0;
+            fe_ptr = unsafe { fe.u.uint64 };
+            fe_nid = gcsGetNid(ctx, fe);
+            parent_css_sig = gcsComputeIframeParentCssSig(ctx, fe);
+            slot = @as(usize, @intCast((doc_ptr ^ fe_ptr) & 7));
+            if (parent_css_sig != 0) {
+                const ent = g_gcs_iframe_vp_cache[slot];
+                if (ent.valid &&
+                    ent.ctx_ptr == ctx_ptr &&
+                    ent.global_ptr == global_ptr &&
+                    ent.doc_ptr == doc_ptr &&
+                    ent.fe_ptr == fe_ptr &&
+                    ent.fe_nid == fe_nid &&
+                    ent.parent_css_sig == parent_css_sig) {
+                    if (ent.vw > 0.0) g_gcs_cached_vw = ent.vw;
+                    if (ent.vh > 0.0) g_gcs_cached_vh = ent.vh;
+                    return GcsVpDims{ vw: ent.vw, vh: ent.vh };
+                }
+            }
+        }
+    }
+
     g_in_gcs_vp_dims = true;
     if (gcsIsObj(global_obj)) {
         * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
@@ -1057,15 +1284,6 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
 
     let vw: f64 = 0.0;
     let vh: f64 = 0.0;
-    let view = jsNull();
-    if (gcsIsObj(live_doc)) {
-        view = JS_GetPropertyStr(ctx, live_doc, "defaultView");
-        if (jsIsException(view)) {
-            gcsClearEx(ctx);
-            view = jsNull();
-        }
-    }
-    defer JS_FreeValue(ctx, view);
     const target = if (gcsIsObj(view)) view else global_obj;
     if (gcsIsObj(target)) {
         vw = gcsGetNumProp(ctx, target, "innerWidth");
@@ -1074,6 +1292,19 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
         if (std.math.isNan(vh)) vh = 0.0;
         if (vw > 0.0) g_gcs_cached_vw = vw;
         if (vh > 0.0) g_gcs_cached_vh = vh;
+        if (has_fe && parent_css_sig != 0) {
+            g_gcs_iframe_vp_cache[slot] = GcsIframeVpCacheEntry{
+                valid: true,
+                ctx_ptr: ctx_ptr,
+                global_ptr: global_ptr,
+                doc_ptr: doc_ptr,
+                fe_ptr: fe_ptr,
+                fe_nid: fe_nid,
+                parent_css_sig: parent_css_sig,
+                vw: vw,
+                vh: vh,
+            };
+        }
     }
     return GcsVpDims{ vw: vw, vh: vh };
 }
