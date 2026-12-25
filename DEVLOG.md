@@ -1889,3 +1889,6 @@
 ### P2706 (2026-12-25)
 - **Unblocked `Range-surroundContents.html` (+1,334 subtests in 81.5s!)**: `deSetParentNode` in `index_doc_ext_impl.cp` shadowed `Node.prototype.parentNode` with a stale own property `parentNode = xmlDoc` and skipped `jsNull()`, causing `mySurroundContents`'s `indexOf(xmlElement)` to spin forever. Switching to `_parentNode` and removing the shadowing property eliminated the timeout completely (`69 TIMEOUT -> 1,403/1,840`), with zero regression on `Range-insertNode.html` (`1,840/1,840 PASS`).
 - **`insertparagraph.html?6001-7000`**: jumped `969 -> 980/1,000 (+11)` via `ipIsAllowedChildTagOfNode` guard and `ip_inline_chain` rebuild on single-`<br>` `new_container`.
+
+### P2707 (2026-12-25)
+- Canonicalized boundary spaces at split points inside `performInsertParagraph` via existing `delCanonicalizeSpacesAfterDelete`, lifting `editing/run/insertparagraph.html?6001-7000` to **`987/1,000` (+18 from 969)**.

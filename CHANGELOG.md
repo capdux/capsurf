@@ -3100,3 +3100,7 @@
 - `src/js/impl/index_doc_ext_impl.cp` (`deSetParentNode`, `L4898-L4908`): write `_parentNode` (including `jsNull()`) instead of shadowing `Node.prototype.parentNode` with an own `parentNode` data property; delete any existing own `parentNode` property. Fixes `mySurroundContents -> indexOf(xmlElement)` infinite loop (`i = 488,700+`).
 - `src/js/impl/editing_modelcontext_impl.cp` (`ipIsAllowedChildTagOfNode` & `performInsertParagraph`): allow fallback `<br>` insertion when `default_sep` is disallowed inside `dt`/`dd`/`span`/`h1` editing hosts (`+6`), and rebuild single-`<br>` `new_container` with `ip_inline_chain` (`+8`).
 - Verified: **`dom/ranges/Range-surroundContents.html` `69/1,840 (TIMEOUT) -> 1,403/1,840 (81.5s, +1,334 subtests!)`**, **`editing/run/insertparagraph.html?6001-7000` `969 -> 980/1,000 (+11)`**, **`dom/ranges/Range-insertNode.html` `1,840/1,840 PASS` (0 reg)**.
+
+### P2707 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L19254-L19286`): canonicalize trailing/leading boundary spaces using `delCanonicalizeSpacesAfterDelete` before `ipContainerHasVisibleChild`.
+- Verified: **`editing/run/insertparagraph.html?6001-7000` `980 -> 987/1,000 (+18 vs 969, 98.7%)`**.

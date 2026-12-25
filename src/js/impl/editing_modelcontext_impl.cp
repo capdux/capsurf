@@ -19251,6 +19251,40 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
         }
     }
 
+    // Canonicalize trailing whitespace in container and leading whitespace in new_container
+    {
+        const c_cnt = delGetChildCount(ctx, container);
+        const left_tn = delFindAdjacentTextInBlock(ctx, container, c_cnt, container, true, alloc);
+        if (jsIsObj(left_tn) && lbGetWhiteSpaceMode(ctx, left_tn, alloc) != 1) {
+            const lv = getPropCStr(ctx, left_tn, "data");
+            if (!jsIsUndefined(lv)) {
+                if (ls := valueToSlice(ctx, lv, alloc)) {
+                    if (ls.len > 0 && ls[ls.len - 1] == ' ') {
+                        * = delCanonicalizeSpacesAfterDelete(ctx, left_tn, container, ls, ls.len, alloc);
+                    }
+                    unsafe { alloc.free(ls); }
+                }
+            }
+            JS_FreeValue(ctx, lv);
+        }
+        JS_FreeValue(ctx, left_tn);
+
+        const right_tn = delFindAdjacentTextInBlock(ctx, new_container, 0, new_container, false, alloc);
+        if (jsIsObj(right_tn) && lbGetWhiteSpaceMode(ctx, right_tn, alloc) != 1) {
+            const rv = getPropCStr(ctx, right_tn, "data");
+            if (!jsIsUndefined(rv)) {
+                if (rs := valueToSlice(ctx, rv, alloc)) {
+                    if (rs.len > 0 && rs[0] == ' ') {
+                        * = delCanonicalizeSpacesAfterDelete(ctx, right_tn, new_container, rs, 0, alloc);
+                    }
+                    unsafe { alloc.free(rs); }
+                }
+            }
+            JS_FreeValue(ctx, rv);
+        }
+        JS_FreeValue(ctx, right_tn);
+    }
+
     if (!ipContainerHasVisibleChild(ctx, container, alloc)) {
         if (ip_inline_chain.items.len > 0) {
             const inner_c = ipBuildEmptyLineWithInlineChain(ctx, doc, ce_fn, container, ip_inline_chain.items, alloc);
