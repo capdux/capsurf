@@ -3108,3 +3108,9 @@
 ### P2709 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L18714-L18805`, `L19347-L19403`): add `ipIsInlineWrappedSingleBr` (preserving nested inline style chains wrapping a single `<br>`) and `ipClearOnlyAsciiWhitespace` (clearing pure ASCII whitespace containers before inserting `<br>`).
 - Verified: **`editing/run/insertparagraph.html?6001-7000` `987 -> 992/1,000 (+23 vs 969, 99.2%)`**.
+
+### P2710 (2026-12-25)
+- `src/js/dom_binding.cp` (`+9/-6`): validate `doc.nodes[child_nid].parent == el.node_id` (and `NULL_NODE` for Document branches) in `js_capsurf_node_remove_child`, `js_element_remove_child`, and `js_element_replace_child`, preventing cross-document `_nid` collisions from detaching `document.body`.
+- `src/js/impl/editing_modelcontext_impl.cp` (`performInsertParagraph`, `L19347-L19352`): guard `delCanonicalizeSpacesAfterDelete` with `c_has_vis_sp && nc_has_vis_sp` so boundary spaces aren't converted to `&nbsp;` next to empty blocks.
+- Verified: **`dom/ranges/Range-surroundContents.html` `1,840/1,840 (100.00% PASS, 105.0s)`** (**`/dom/ranges/` ENTIRE DIRECTORY 100.00% CLEARED!**); **`editing/run/insertparagraph.html?6001-7000` `992 -> 996/1,000 (+27 vs 969, 99.6%)`**.
+- `test/stats.db`: **`11,801 | PASS=11,614 (98.42%) | FAIL=111 | UPSTREAM_BUG=76`**.

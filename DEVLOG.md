@@ -1895,3 +1895,8 @@
 
 ### P2709 (2026-12-25)
 - Fixed nested inline-wrapped `<br>` preservation (`ipIsInlineWrappedSingleBr`) and pure-ASCII-whitespace container clearing (`ipClearOnlyAsciiWhitespace`) in `performInsertParagraph`: `insertparagraph.html?6001-7000` rose **`987 -> 992/1,000` (+23 from 969)**.
+
+### P2710 (2026-12-25)
+- **Cleared `/dom/ranges/` 100.00%**: `dom/ranges/Range-surroundContents.html` hit **`1,840/1,840 PASS`**. The root cause of the `30,11` cascade was a cross-document `_nid` collision in `dom_binding.cp`'s `removeChild`/`replaceChild`: `foreignDoc.body.removeChild(foreignPara2)` lacked a `doc.nodes[child_nid].parent == el.node_id` check and detached the main document's `document.body` from `<html>`!
+- **`insertparagraph.html?6001-7000`**: lifted **`992 -> 996/1,000` (+27 total from 969)** by guarding boundary `&nbsp;` conversion with `c_has_vis_sp && nc_has_vis_sp`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,614 (98.42%) | FAIL=111 | UPSTREAM_BUG=76`**.

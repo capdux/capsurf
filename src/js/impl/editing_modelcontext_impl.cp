@@ -19345,7 +19345,10 @@ fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default
     ipClearOnlyAsciiWhitespace(ctx, new_container, alloc);
 
     // Canonicalize trailing whitespace in container and leading whitespace in new_container
-    {
+    // only when both sides have visible content (avoid turning spaces into &nbsp; next to an empty block).
+    const c_has_vis_sp = ipContainerHasVisibleChild(ctx, container, alloc);
+    const nc_has_vis_sp = ipContainerHasVisibleChild(ctx, new_container, alloc);
+    if (c_has_vis_sp && nc_has_vis_sp) {
         const c_cnt = delGetChildCount(ctx, container);
         const left_tn = delFindAdjacentTextInBlock(ctx, container, c_cnt, container, true, alloc);
         if (jsIsObj(left_tn) && lbGetWhiteSpaceMode(ctx, left_tn, alloc) != 1) {

@@ -1509,9 +1509,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const parent_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
     const child_nid = resolveNodeIdArg(ctx, unsafe { argv[1] });
     if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
-    let eff_parent = parent_nid;
     const cur_parent = dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
-    if (cur_parent != NULL_NODE) eff_parent = cur_parent;
+    if (parent_nid != NULL_NODE && cur_parent != parent_nid) return jsFalse();
+    const eff_parent = if (cur_parent != NULL_NODE) cur_parent else parent_nid;
     dom_ctx.doc.removeChild(child_nid);
     if (eff_parent != NULL_NODE) {
         dom_ctx.recordChildRemoved(eff_parent, child_nid);
@@ -1661,6 +1661,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
         } else {
             child_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
             if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return jsUndefined();
+            if (dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent != NULL_NODE) return JS_DupValue(ctx, unsafe { argv[0] });
         }
         let parent_id: NodeId = NULL_NODE;
         if (@as(usize, child_nid) < dom_ctx.doc.nodes.items.len) {
@@ -1683,12 +1684,12 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     } else {
         child_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
         if (child_nid == NULL_NODE || @as(usize, child_nid) >= el.dom_ctx.doc.nodes.items.len) return jsUndefined();
+        if (el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent != el.node_id) return JS_DupValue(ctx, unsafe { argv[0] });
     }
-    let parent_id: NodeId = el.node_id;
-    if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
-        const p = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
-        if (p != NULL_NODE) parent_id = p;
+    if (@as(usize, child_nid) >= el.dom_ctx.doc.nodes.items.len || el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent != el.node_id) {
+        return JS_DupValue(ctx, unsafe { argv[0] });
     }
+    const parent_id: NodeId = el.node_id;
     el.dom_ctx.doc.removeChild(child_nid);
     el.dom_ctx.recordChildRemoved(parent_id, child_nid);
     el.dom_ctx.layout_dirty = true;
@@ -1718,6 +1719,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
         } else {
             old_nid = resolveNodeIdArg(ctx, unsafe { argv[1] });
             if (old_nid == NULL_NODE || @as(usize, old_nid) >= dom_ctx.doc.nodes.items.len) return jsUndefined();
+            if (dom_ctx.doc.nodes.items[@as(usize, old_nid)].parent != NULL_NODE) return JS_DupValue(ctx, unsafe { argv[1] });
         }
         let old_parent: NodeId = NULL_NODE;
         if (@as(usize, old_nid) < dom_ctx.doc.nodes.items.len) {
@@ -1742,6 +1744,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     } else {
         old_nid = resolveNodeIdArg(ctx, unsafe { argv[1] });
         if (old_nid == NULL_NODE || @as(usize, old_nid) >= el.dom_ctx.doc.nodes.items.len) return jsUndefined();
+        if (el.dom_ctx.doc.nodes.items[@as(usize, old_nid)].parent != el.node_id) return JS_DupValue(ctx, unsafe { argv[1] });
     }
     if (@as(usize, new_nid) < el.dom_ctx.doc.nodes.items.len) {
         const old_parent = el.dom_ctx.doc.nodes.items[@as(usize, new_nid)].parent;
