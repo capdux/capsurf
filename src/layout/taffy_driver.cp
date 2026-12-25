@@ -12193,12 +12193,12 @@ fn td_buildTaffySubtree(
                     child_is_text.items[sh] = child_is_text.items[sh + 1];
                     child_is_box_only.items[sh] = child_is_box_only.items[sh + 1];
                 }
-                child_taffy_ids.items.len -= 1;
-                child_box_ids.items.len -= 1;
-                child_orders.items.len -= 1;
-                child_is_br.items.len -= 1;
-                child_is_text.items.len -= 1;
-                child_is_box_only.items.len -= 1;
+                * = child_taffy_ids.pop();
+                * = child_box_ids.pop();
+                * = child_orders.pop();
+                * = child_is_br.pop();
+                * = child_is_text.pop();
+                * = child_is_box_only.pop();
             }
         }
     }
@@ -12256,12 +12256,14 @@ fn td_buildTaffySubtree(
                 w_idx += 1;
             }
         }
-        child_taffy_ids.items.len = w_idx;
-        child_box_ids.items.len = w_idx;
-        child_orders.items.len = w_idx;
-        child_is_br.items.len = w_idx;
-        child_is_text.items.len = w_idx;
-        child_is_box_only.items.len = w_idx;
+        while (child_taffy_ids.len > w_idx) {
+            * = child_taffy_ids.pop();
+            * = child_box_ids.pop();
+            * = child_orders.pop();
+            * = child_is_br.pop();
+            * = child_is_text.pop();
+            * = child_is_box_only.pop();
+        }
 
         td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
         if (!before_is_block && before_text.len > 0 && child_taffy_ids.items.len > 0 && child_box_ids.items[0] == NULL_BOX_ID) {
@@ -12609,12 +12611,14 @@ fn td_buildTaffySubtree(
                             w_ws += 1;
                         }
                     }
-                    child_taffy_ids.items.len = w_ws;
-                    child_box_ids.items.len = w_ws;
-                    child_orders.items.len = w_ws;
-                    child_is_br.items.len = w_ws;
-                    child_is_text.items.len = w_ws;
-                    child_is_box_only.items.len = w_ws;
+                    while (child_taffy_ids.len > w_ws) {
+                        * = child_taffy_ids.pop();
+                        * = child_box_ids.pop();
+                        * = child_orders.pop();
+                        * = child_is_br.pop();
+                        * = child_is_text.pop();
+                        * = child_is_box_only.pop();
+                    }
                 }
                 // CSS Text 3 §5 / UAX #14: Prevent soft line breaks before closing punctuation (CL)
                 // across inline element boundaries (e.g. `あ<span>す</span>）か`).

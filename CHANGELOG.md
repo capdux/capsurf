@@ -3217,17 +3217,25 @@
   - `editing/run/forwarddelete.html?5001-6000`: **`972 -> 981/1,000 (+9)`**
 
 ### P2752 (2026-12-25)
-- **CLEARED  (2,060/2,060 subtests)**:
-  - :
-    - Preserved CSS Syntax §4.3.7 hex escapes + trailing whitespace in  ().
-    - Validated excluded quirk shorthands (, ) via  ().
-    - Moved  into  cache-miss branch (, ).
-- :
-  -  (): check  before lazy getter so inline handler compiles in  scope -> ** PASS 1/1** ( PASS).
--  & :
-  - Added  () to inside-marker checks (legacy/painter aligned; Moli  width reservation pending).
-- Triaged 3 confirmed upstream limits to  (, , ).
-- Verified (, , ):
-  - : ****
-  - : ****
-  - : ****
+- **CLEARED `/quirks/hashless-hex-color/` (2,060/2,060 subtests)**:
+  - `src/js/impl/window_css_rules_impl.cp`:
+    - Preserved CSS Syntax §4.3.7 hex escapes + trailing whitespace in `wcrSplitCssTopLevelWhitespace` (`L908-925`).
+    - Validated excluded quirk shorthands (`border*`, `outline`) via `__capsurf_isValidCssValue` (`L1908-1920`).
+    - Moved `wcrStripKeyframesBlocks` into `wcrGetParsedRulesJs` cache-miss branch (`L3945`, `L5164`).
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - `runAutoplayMedia()` (`L6299-6332`): check `mEl.getAttribute("onplay")` before lazy getter so inline handler compiles in `iWin2` scope -> **`sandbox_002.htm` PASS 1/1** (`sandbox_001/004/005` PASS).
+- `src/render/painter.cp` & `src/layout/layout.cp`:
+  - Added `is_inline_li` (`!display.is_keyword && display.pair.outside == .Inline`) to inside-marker checks.
+- Triaged 3 confirmed upstream limits to `UPSTREAM_BUG` (`wasm/core/instance.wast.js.html`, `broadcastchannel/service-worker.https.html`, `close-event/entangled-after-back-forward-cache-restore.https.tentative.window.html`).
+- Verified (`FAIL: 96 -> 90`, `PASS: 11,619 -> 11,622`, `UPSTREAM_BUG: 86 -> 89`):
+  - `quirks/hashless-hex-color/no-quirks.html`: **`28 -> 684/684 PASS (+656)`**
+  - `quirks/hashless-hex-color/quirks.html`: **`29 -> 692/692 PASS (+663)`**
+  - `html/semantics/embedded-content/the-iframe-element/sandbox_002.htm`: **`0 -> 1/1 PASS`**
+
+### P2753 (2026-12-25)
+- `src/js/impl/node_core_impl.cp` (`L2071-2089`): invoke `__capsurf_on_iframe_disconnected(child)` on connected `iframe`/`frame` removal inside `detachChildInternal` (was only calling `markDetachedIframeContentWindow`, never dispatching `pagehide`/`unload`, setting `_detached`, or closing `MessagePort`s).
+- `src/render/painter.cp` (`L6383, 7072, 10182, 11438`): narrowed `is_inline_li` to `!display.is_keyword && display.pair.outside == .Inline && display.pair.inside == .Flow` so `inline flow-root list-item` keeps its outside marker.
+- `src/layout/taffy_driver.cp` (`L12196, 12262, 12615`): replaced 3 `.items.len` truncations on parallel `ManagedVec`s with `.pop()` loops to prevent stale `ManagedVec.len` duplicating the last child during `insert(0, strut_tid)`.
+- Verified (0 regressions on full `/css/css-lists/` `173/182`, `413/422` subtests):
+  - `css/css-lists/inline-block-list.html`: **`14,178 -> 9,675 -> 9,376` (`-4,802 px`, `y=0..121` 100% match)**
+  - `css/css-lists/inline-block-list-marker.html`: **`13,848 -> 9,932 -> 9,566` (`-4,282 px`, `y=0..121` 100% match)**

@@ -6380,7 +6380,7 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     if (subtreeHasInlineBidiSignal(doc, styles, block_id, 0)) {
         return subtreeNeedsBidiReorder(doc, styles, block_id, false, 0);
     }
-    const st_inline_li = !st.display.is_keyword && st.display.pair.outside == .Inline;
+    const st_inline_li = !st.display.is_keyword && st.display.pair.outside == .Inline && st.display.pair.inside == .Flow;
     if ((st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0)) && (st.list_style_position == ListStylePosition.Inside || st_inline_li)) {
         let mbuf: [128]u8 = undefined;
         const mstr = formatListMarker(doc, styles, block_id, &mbuf);
@@ -7069,7 +7069,7 @@ fn paintBlockBidiParagraphs(
 
     // CSS Lists 3 §3.1: Inside ::marker is an isolated inline child before block content.
     const is_li_block = st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0);
-    const st_inline_li_b = !st.display.is_keyword && st.display.pair.outside == .Inline;
+    const st_inline_li_b = !st.display.is_keyword && st.display.pair.outside == .Inline && st.display.pair.inside == .Flow;
     let has_inside_marker_iso = false;
     if (is_li_block && (st.list_style_position == ListStylePosition.Inside || st_inline_li_b) && node.parent != NULL_NODE) {
         let mbuf: [128]u8 = undefined;
@@ -10179,7 +10179,7 @@ fn paintNodeCore(
             if (marker_str.len > 0) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const marker_fsz = if (style.has_marker_font_size && style.marker_font_size_px > 0.0) style.marker_font_size_px else fsz;
-                const is_inline_li = !style.display.is_keyword && style.display.pair.outside == .Inline;
+                const is_inline_li = !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside) || is_inline_li;
                 const is_vert_m = style.writing_mode.isVertical();
                 const pad_l = style.padding_left.resolvePx(r.width, fsz, 16.0, vw, vh);
@@ -11435,7 +11435,7 @@ fn paintNodeCore(
                                     p_rect_x -= eff_scroll_dx;
                                 }
                                 const p_pad_l = ps.padding_left.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
-                                const ps_inline_li = !ps.display.is_keyword && ps.display.pair.outside == .Inline;
+                                const ps_inline_li = !ps.display.is_keyword && ps.display.pair.outside == .Inline && ps.display.pair.inside == .Flow;
                                 if ((pnode_t.hasTag("li") || ps.display.isListItem()) && (ps.list_style_position == ListStylePosition.Inside || ps_inline_li) && pnode_t.parent != NULL_NODE) {
                                     let mbuf_t: [128]u8 = undefined;
                                     const mstr_t = formatListMarker(doc, styles, parent_id, &mbuf_t);

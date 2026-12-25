@@ -2069,6 +2069,22 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     }
 
     if (!suppress_lifecycle) {
+        if (was_connected && getNodeType(ctx, child) == ELEMENT_NODE) {
+            const c_tag_v = JS_GetPropertyStr(ctx, child, "tagName");
+            if (!jsIsUndefined(c_tag_v) && !jsIsNull(c_tag_v)) {
+                let c_len: usize = 0;
+                const c_ptr = unsafe { JS_ToCStringLen2(ctx, &c_len, c_tag_v, 0) };
+                if (c_ptr != null) {
+                    const c_tag = unsafe { c_ptr.?[0..c_len] };
+                    const is_frame = (c_len == 6 && std.ascii.eqlIgnoreCase(c_tag, "iframe")) || (c_len == 5 && std.ascii.eqlIgnoreCase(c_tag, "frame"));
+                    JS_FreeCString(ctx, c_ptr);
+                    if (is_frame) {
+                        callGlobal1(ctx, "__capsurf_on_iframe_disconnected", child);
+                    }
+                }
+            }
+            JS_FreeValue(ctx, c_tag_v);
+        }
         callGlobal1(ctx, "markDetachedIframeContentWindow", child);
     }
 

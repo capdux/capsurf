@@ -1971,8 +1971,12 @@
 - Cross-checked all 96 remaining FAILs against `_ref/moli/moli-benchmark/wpt-cross-current/`: **`moli PASS = 10 | moli FAIL = 39 | not in moli-cross = 47`**. Pivoting away from per-shard `editing` micro-patches back to `_ref/moli/` category alignment.
 
 ### P2752 (2026-12-25)
-- **Category-level  pivot delivered  () and  subtests in a single pass**:
-  - **CLEARED ** ( 684/684,  692/692,  684/684).
-  - **Closed ** (1/1 PASS, 260ms) by checking  before triggering the lazy parent-scope handler getter.
-  - Audited remaining non- categories against  & : no new  stdlib tickets needed (, , table fragmentation, canvas / lack upstream  impls); triaged 3 ironclad upstream limits (WAMR 2.4.3  missing in , ServiceWorker, BFCache+SW).
-  - Baseline: : ****.
+- **Category-level `_ref/moli/` pivot delivered `-6 FAILs` (`96 -> 90`) and `+1,319` subtests in a single pass**:
+  - **CLEARED `/quirks/hashless-hex-color/`** (`no-quirks.html` 684/684, `quirks.html` 692/692, `limited-quirks.html` 684/684).
+  - **Closed `sandbox_002.htm`** (1/1 PASS, 260ms) by checking `getAttribute("onplay")` before triggering the lazy parent-scope handler getter.
+  - Audited remaining non-`editing` categories against `_ref/moli/` & `/data/dev/cp/lib/`: no new `cp_agy` stdlib tickets needed; triaged 3 ironclad upstream limits (WAMR 2.4.3 `EXPORT_KIND_TAG=4` missing in `wasm_c_api.c:4824`, ServiceWorker, BFCache+SW).
+  - Baseline: `test/stats.db`: **`11,801 | PASS=11,622 (98.48%) | FAIL=90 | UPSTREAM_BUG=89`**.
+
+### P2753 (2026-12-25)
+- Fixed real `ManagedVec.len` desync bug in `src/layout/taffy_driver.cp` (3 `.items.len` truncations -> `.pop()` loops) + narrowed `is_inline_li` to `outside == .Inline && inside == .Flow` in `painter.cp`: `inline-block-list{,-marker}.html` dropped `-4,802 / -4,282 px` with `y=0..121` 100% pixel-perfect, `/css/css-lists/` `173/182` (0 reg).
+- Fixed missing `__capsurf_on_iframe_disconnected(child)` call in `src/js/impl/node_core_impl.cp` `detachChildInternal` (zero-alloc tag check). `document-destroyed.tentative.window.html` subtest 3 still times out — next check `was_connected` / `owner_win` / `schedulePortFlush`.
