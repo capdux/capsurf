@@ -4280,6 +4280,10 @@ fn cmResolveContainerPseudoProp(
     return null;
 }
 
+fn cmHasAnchorFnCall(s: []const u8): bool {
+    return cmIndexOfIgnoreCase(s, "anchor(") != null || cmIndexOfIgnoreCase(s, "anchor-size(") != null;
+}
+
 fn cmHasDashedFuncCall(s: []const u8): bool {
     let i: usize = 0;
     while (i + 3 < s.len) : (i += 1) {
@@ -4341,7 +4345,7 @@ fn cmHasDashedFuncCall(s: []const u8): bool {
     const ov_map = cmOverridesObjToMap(cctx, ov_obj);
     if (om := ov_map) {
         if (ov_raw := om.get(k)) {
-            if (!cmHasDashedFuncCall(ov_raw)) {
+            if (!cmHasDashedFuncCall(ov_raw) && !cmHasAnchorFnCall(ov_raw)) {
                 let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
                 if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
                     ov = normalizePropColors(
@@ -4412,6 +4416,9 @@ fn cmHasDashedFuncCall(s: []const u8): bool {
             cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs0)
         else
             vs0;
+        if (!std.mem.startsWith(u8, k, "--") && (cmHasAnchorFnCall(vs0) || cmHasAnchorFnCall(vs))) {
+            vs = vs_raw;
+        }
         if (std.mem.eql(u8, k, "outline-color") && cmEqlIgnoreCase(cmTrim(vs), "auto")) {
             const os = cmGetPropertyValueStr(cctx, target, "outline-style") ?? "";
             if (!cmEqlIgnoreCase(cmTrim(os), "auto")) {
@@ -4570,7 +4577,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
     const ov_map = cmOverridesObjToMap(cctx, ov_obj);
     if (om := ov_map) {
         if (ov_raw := om.get(kebab)) {
-            if (!cmHasDashedFuncCall(ov_raw)) {
+            if (!cmHasDashedFuncCall(ov_raw) && !cmHasAnchorFnCall(ov_raw)) {
                 const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
                 let ov1 = ov0;
                 if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow")) {
@@ -4880,10 +4887,13 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
         const vs0 = cmJsToStr(cctx, tval);
         JS_FreeValue(ctx, tval);
         const vs1 = if (has_pseudo) vs0 else cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, vs0);
-        const vs2 = if (!has_pseudo && !std.mem.startsWith(u8, prop_s, "--"))
+        let vs2 = if (!has_pseudo && !std.mem.startsWith(u8, prop_s, "--"))
             cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs1)
         else
             vs1;
+        if (!std.mem.startsWith(u8, prop_s, "--") && (cmHasAnchorFnCall(vs1) || cmHasAnchorFnCall(vs2))) {
+            vs2 = vs0;
+        }
         if (!std.mem.startsWith(u8, prop_s, "--") && !cmIsColorSkipProp(kebab)) {
             const rc = if (cmNeedsCurColorNorm(vs2)) cmGetReceiverColor(cctx, receiver) else "";
             const norm = normalizePropColors(cctx, alloc, kebab, vs2, rc);

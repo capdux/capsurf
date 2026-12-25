@@ -2894,6 +2894,70 @@ fn getVerticalAlignState(ctx: *JSContext, node: JSValue): u8 {
     return 0;
 }
 
+fn isNodeInlineFontWeight600(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+    const host = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host);
+    let cur = JS_DupValue(ctx, node);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 64) : (g += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            const style_obj = getPropCStr(ctx, cur, "style");
+            if (jsIsObj(style_obj)) {
+                const fw = getPropCStr(ctx, style_obj, "fontWeight");
+                if (jsToBool(ctx, fw)) {
+                    if (s := valueToLowerSlice(ctx, fw, alloc)) {
+                        const ts = std.mem.trim(u8, s, " \t\r\n");
+                        const is_600 = std.mem.eql(u8, ts, "600");
+                        const is_strong = std.mem.eql(u8, ts, "bold") ||
+                            std.mem.eql(u8, ts, "bolder") ||
+                            std.mem.eql(u8, ts, "700") ||
+                            std.mem.eql(u8, ts, "800") ||
+                            std.mem.eql(u8, ts, "900");
+                        const is_norm = std.mem.eql(u8, ts, "normal") ||
+                            std.mem.eql(u8, ts, "lighter");
+                        let fval: f64 = 0.0;
+                        const has_f = JS_ToFloat64(ctx, &fval, fw) == 0 && fval > 0.0;
+                        unsafe { alloc.free(s); }
+                        if (is_600 || (has_f && fval == 600.0)) {
+                            JS_FreeValue(ctx, fw);
+                            JS_FreeValue(ctx, style_obj);
+                            JS_FreeValue(ctx, cur);
+                            return true;
+                        }
+                        if (is_strong || is_norm || (has_f && fval != 600.0)) {
+                            JS_FreeValue(ctx, fw);
+                            JS_FreeValue(ctx, style_obj);
+                            JS_FreeValue(ctx, cur);
+                            return false;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, fw);
+            }
+            JS_FreeValue(ctx, style_obj);
+            const tag_s = getNodeTagLower(ctx, cur, alloc);
+            const is_b_tag = std.mem.eql(u8, tag_s, "b") || std.mem.eql(u8, tag_s, "strong") ||
+                std.mem.eql(u8, tag_s, "h1") || std.mem.eql(u8, tag_s, "h2") ||
+                std.mem.eql(u8, tag_s, "h3") || std.mem.eql(u8, tag_s, "h4") ||
+                std.mem.eql(u8, tag_s, "h5") || std.mem.eql(u8, tag_s, "h6") ||
+                std.mem.eql(u8, tag_s, "th");
+            if (tag_s.len > 0) unsafe { alloc.free(tag_s); }
+            if (is_b_tag) {
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn isNodeObliqueFontStyle(ctx: *JSContext, node: JSValue): bool {
     if (!jsIsObj(node)) return false;
     const alloc = std.heap.c_allocator;
@@ -12988,8 +13052,27 @@ fn tryLiftSingleChildBareBold(ctx: *JSContext, node: JSValue, cmd: []const u8, a
     if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return jsNull();
     const tag = getNodeTagLower(ctx, node, alloc);
     const ok_wrap = isInlineWrapperForBoldLift(tag);
+    const is_neg_span = ok_wrap && isNegatingStyleSpanForCmd(ctx, node, tag, cmd);
     if (tag.len > 0) unsafe { alloc.free(tag); }
-    if (!ok_wrap) return jsNull();
+    if (!ok_wrap || is_neg_span) return jsNull();
+    if (elemHasIdOrClass(ctx, node, alloc)) {
+        if (cw := getComputedStyleProp(ctx, node, "fontWeight", alloc)) {
+            defer unsafe { alloc.free(cw); }
+            const cur_b = isCssFontWeightBoldStr(cw);
+            if (!cur_b) {
+                const par_n = getPropCStr(ctx, node, "parentNode");
+                defer JS_FreeValue(ctx, par_n);
+                let par_b = false;
+                if (jsIsObj(par_n) && getPropInt(ctx, par_n, "nodeType", 0) == 1) {
+                    if (pw := getComputedStyleProp(ctx, par_n, "fontWeight", alloc)) {
+                        par_b = isCssFontWeightBoldStr(pw);
+                        unsafe { alloc.free(pw); }
+                    }
+                }
+                if (cur_b != par_b) return jsNull();
+            }
+        }
+    }
 
     const fc = getPropCStr(ctx, node, "firstChild");
     defer JS_FreeValue(ctx, fc);
@@ -24549,7 +24632,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             }
 
             const needs_style_wrap = !isNodeStyledForCommand(ctx, sel_t, cmd) ||
-                (std.mem.eql(u8, cmd, "italic") && isNodeObliqueFontStyle(ctx, sel_t));
+                (std.mem.eql(u8, cmd, "italic") && isNodeObliqueFontStyle(ctx, sel_t)) ||
+                (std.mem.eql(u8, cmd, "bold") && isNodeInlineFontWeight600(ctx, sel_t));
             if (needs_style_wrap) {
                 if (is_sub_sup_cmd) {
                     unwrapStyleAncestorForNode(ctx, doc, sel_t, cmd, null, style_with_css_s);

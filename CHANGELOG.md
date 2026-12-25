@@ -3414,3 +3414,9 @@
   - `src/js/impl/window_css_used_p1_impl.cp`: replace `doc.querySelectorAll("meta[name]")` in `wpGetDocumentMetaColorScheme` with zero-alloc tree walk.
 - **`anchor-invalid-fallback.html`: `0/39 -> 35/39`** (`+35` subtests via `window_css_used_p1_impl.cp`, `window_css_used_geom_impl.cp`, `window_css_rules_impl.cp`, `window_css_rawmap_impl.cp`, `cssom_computed_impl.cp`, `cssom_cascade_impl.cp`, `css_style_decl_impl.cp`, `moli_adapter.cp`, `taffy_driver.cp`, `cascade.cp`).
 - Result: **`PASS = 11,646 / 11,801 (98.69%) | FAIL = 66 | UPSTREAM_BUG = 89`**.
+
+## P2777 (2026-12-26) — Clear `/css/css-anchor-position/` (`100%`, Directory #10!) + `bold.html?2001-3000` `989 -> 991/1000` (`FAIL 66 -> 65`)
+- `src/js/impl/cssom_computed_impl.cp` (`L4283-L4893`): add `cmHasAnchorFnCall` guard so `ov_map` / `resolveWithCascadeIfNeeded` / `resolveCssVars` do not re-expand already-invalidated `"auto"` back into `"anchor(top)"` (`anchor-invalid-fallback.html` `35/39 -> 38/39`).
+- `src/js/impl/window_css_used_p1_impl.cp` (`L4344-L4730`): add `@position-try` + `flip-block`/`flip-inline`/`flip-start` two-pass fallback resolution (`wpFindPositionTryDeclBlock`, `wpApplyTryTacticToProp`, `wpFlipAnchorSideKeywords`, `wpApplyPositionTryFallback`) -> **`css/css-anchor-position/anchor-invalid-fallback.html`: `39/39 PASS` (`2,137ms`)**, clearing **`/css/css-anchor-position/` 100.00%** (10th full directory cleared!).
+- `src/js/impl/editing_modelcontext_impl.cp`: add `.notbold` guard in `tryLiftSingleChildBareBold` (`L13055-13075`) and `isNodeInlineFontWeight600` (`L2897-2960`, `L24635-24636`) -> `editing/run/bold.html?2001-3000` `989 -> 991/1000`.
+- Result: **`PASS = 11,647 / 11,801 (98.70%) | FAIL = 65 | UPSTREAM_BUG = 89`**.

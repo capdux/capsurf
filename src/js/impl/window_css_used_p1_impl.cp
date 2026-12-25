@@ -4341,6 +4341,305 @@ fn wpAnchorPropInitialValue(prop: []const u8): []const u8 {
     return "auto";
 }
 
+fn wpStripCssComments(alloc: std.mem.Allocator, css: []const u8): []const u8 {
+    if (std.mem.indexOf(u8, css, "/*") == null) return css;
+    let out = OwnedBytes.init(alloc);
+    let i: usize = 0;
+    while (i < css.len) {
+        if (i + 1 < css.len && css[i] == '/' && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < css.len) i += 2 else i = css.len;
+            continue;
+        }
+        out.appendByte(css[i]) catch return css;
+        i += 1;
+    }
+    let res_css: []const u8 = css;
+    if (o := out.toOwnedSlice() catch null) {
+        res_css = o;
+    }
+    return res_css;
+}
+
+fn wpFindPositionTryDeclBlock(wctx: WpCtx, want_name: []const u8): []const u8 {
+    if (!wpIsDashedIdent(want_name)) return "";
+    let doc = jsUndefined();
+    if (wpIsObj(wctx.element)) {
+        doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
+    }
+    if (!wpIsObj(doc)) {
+        JS_FreeValue(wctx.ctx, doc);
+        doc = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "document");
+    }
+    defer JS_FreeValue(wctx.ctx, doc);
+    if (!wpIsObj(doc)) return "";
+    const root_el = wpGetPropStr(wctx.ctx, doc, "documentElement");
+    defer JS_FreeValue(wctx.ctx, root_el);
+    if (!wpIsObj(root_el)) return "";
+
+    let found_body: []const u8 = "";
+    let cur = JS_DupValue(wctx.ctx, root_el);
+    defer JS_FreeValue(wctx.ctx, cur);
+    let steps: usize = 0;
+    while (wpIsObj(cur) && steps < 4096) : (steps += 1) {
+        const tag_v = wpGetPropStr(wctx.ctx, cur, "tagName");
+        const is_style = if (wpIsObj(tag_v) || wpIsNullOrUndef(tag_v)) false else wpEqlIgnoreCase(wpJsToStr(wctx, tag_v), "style");
+        JS_FreeValue(wctx.ctx, tag_v);
+        if (is_style) {
+            const tc_v = wpGetPropStr(wctx.ctx, cur, "textContent");
+            if (!wpIsObj(tc_v) && !wpIsNullOrUndef(tc_v)) {
+                const raw_css = wpJsToStr(wctx, tc_v);
+                if (wpContainsIgnoreCase(raw_css, "@position-try")) {
+                    const clean = wpStripCssComments(wctx.alloc, raw_css);
+                    let pos: usize = 0;
+                    while (pos < clean.len) {
+                        const open_opt = std.mem.indexOfScalarPos(u8, clean, pos, '{');
+                        if (open_opt == null) break;
+                        const open = open_opt.?;
+                        const header = wpTrim(clean[pos..open]);
+                        let depth: i32 = 1;
+                        let close = open + 1;
+                        while (close < clean.len && depth > 0) : (close += 1) {
+                            if (clean[close] == '{') depth += 1 else if (clean[close] == '}') depth -= 1;
+                        }
+                        const body = if (close > open + 1) wpTrim(clean[(open + 1)..(close - 1)]) else "";
+                        pos = close;
+                        if (header.len > 13 && wpStartsWithIgnoreCase(header, "@position-try")) {
+                            const rname = wpTrim(header[13..]);
+                            if (std.mem.eql(u8, rname, want_name)) {
+                                found_body = body;
+                            }
+                        }
+                    }
+                }
+            }
+            JS_FreeValue(wctx.ctx, tc_v);
+        }
+        const first = wpGetPropStr(wctx.ctx, cur, "firstElementChild");
+        if (wpIsObj(first)) {
+            JS_FreeValue(wctx.ctx, cur);
+            cur = first;
+            continue;
+        }
+        JS_FreeValue(wctx.ctx, first);
+        let moved = false;
+        while (wpIsObj(cur)) {
+            const sib = wpGetPropStr(wctx.ctx, cur, "nextElementSibling");
+            if (wpIsObj(sib)) {
+                JS_FreeValue(wctx.ctx, cur);
+                cur = sib;
+                moved = true;
+                break;
+            }
+            JS_FreeValue(wctx.ctx, sib);
+            const par = wpGetPropStr(wctx.ctx, cur, "parentElement");
+            JS_FreeValue(wctx.ctx, cur);
+            cur = par;
+            if (!wpIsObj(cur)) break;
+        }
+        if (!moved) break;
+    }
+    return found_body;
+}
+
+fn wpApplyTryTacticToProp(prop: []const u8, flip_block: bool, flip_inline: bool, flip_start: bool): []const u8 {
+    let p = prop;
+    if (flip_block) {
+        if (std.mem.eql(u8, p, "top")) p = "bottom"
+        else if (std.mem.eql(u8, p, "bottom")) p = "top"
+        else if (std.mem.eql(u8, p, "margin-top")) p = "margin-bottom"
+        else if (std.mem.eql(u8, p, "margin-bottom")) p = "margin-top"
+        else if (std.mem.eql(u8, p, "inset-block-start")) p = "inset-block-end"
+        else if (std.mem.eql(u8, p, "inset-block-end")) p = "inset-block-start";
+    }
+    if (flip_inline) {
+        if (std.mem.eql(u8, p, "left")) p = "right"
+        else if (std.mem.eql(u8, p, "right")) p = "left"
+        else if (std.mem.eql(u8, p, "margin-left")) p = "margin-right"
+        else if (std.mem.eql(u8, p, "margin-right")) p = "margin-left"
+        else if (std.mem.eql(u8, p, "inset-inline-start")) p = "inset-inline-end"
+        else if (std.mem.eql(u8, p, "inset-inline-end")) p = "inset-inline-start";
+    }
+    if (flip_start) {
+        if (std.mem.eql(u8, p, "top")) p = "left"
+        else if (std.mem.eql(u8, p, "left")) p = "top"
+        else if (std.mem.eql(u8, p, "bottom")) p = "right"
+        else if (std.mem.eql(u8, p, "right")) p = "bottom"
+        else if (std.mem.eql(u8, p, "margin-top")) p = "margin-left"
+        else if (std.mem.eql(u8, p, "margin-left")) p = "margin-top"
+        else if (std.mem.eql(u8, p, "margin-bottom")) p = "margin-right"
+        else if (std.mem.eql(u8, p, "margin-right")) p = "margin-bottom"
+        else if (std.mem.eql(u8, p, "width")) p = "height"
+        else if (std.mem.eql(u8, p, "height")) p = "width"
+        else if (std.mem.eql(u8, p, "min-width")) p = "min-height"
+        else if (std.mem.eql(u8, p, "min-height")) p = "min-width"
+        else if (std.mem.eql(u8, p, "max-width")) p = "max-height"
+        else if (std.mem.eql(u8, p, "max-height")) p = "max-width";
+    }
+    return p;
+}
+
+fn wpFlipAnchorSideKeywords(alloc: std.mem.Allocator, val: []const u8, flip_block: bool, flip_inline: bool): []const u8 {
+    if ((!flip_block && !flip_inline) || !wpHasAnchorFnCall(val)) return val;
+    let out = OwnedBytes.init(alloc);
+    let i: usize = 0;
+    let anchor_depth: i32 = 0;
+    while (i < val.len) {
+        if (i + 7 <= val.len && wpStartsWithIgnoreCase(val[i..], "anchor(")) {
+            out.appendSlice(val[i..(i + 7)]) catch return val;
+            i += 7;
+            anchor_depth += 1;
+            continue;
+        }
+        if (anchor_depth > 0) {
+            if (val[i] == '(') {
+                anchor_depth += 1;
+                out.appendByte('(') catch return val;
+                i += 1;
+                continue;
+            }
+            if (val[i] == ')') {
+                anchor_depth -= 1;
+                out.appendByte(')') catch return val;
+                i += 1;
+                continue;
+            }
+            const ch = val[i];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-') {
+                const start = i;
+                while (i < val.len && ((val[i] >= 'a' && val[i] <= 'z') || (val[i] >= 'A' && val[i] <= 'Z') || val[i] == '-' || (val[i] >= '0' && val[i] <= '9'))) : (i += 1) {}
+                const tok = val[start..i];
+                if (flip_block && wpEqlIgnoreCase(tok, "top")) {
+                    out.appendSlice("bottom") catch return val;
+                } else if (flip_block && wpEqlIgnoreCase(tok, "bottom")) {
+                    out.appendSlice("top") catch return val;
+                } else if (flip_inline && wpEqlIgnoreCase(tok, "left")) {
+                    out.appendSlice("right") catch return val;
+                } else if (flip_inline && wpEqlIgnoreCase(tok, "right")) {
+                    out.appendSlice("left") catch return val;
+                } else {
+                    out.appendSlice(tok) catch return val;
+                }
+                continue;
+            }
+        }
+        out.appendByte(val[i]) catch return val;
+        i += 1;
+    }
+    let res_val: []const u8 = val;
+    if (o := out.toOwnedSlice() catch null) {
+        res_val = o;
+    }
+    return res_val;
+}
+
+fn wpApplyPositionTryFallback(wctx: WpCtx, st: *WpState, font_size: f64, cb_w: f64, cb_h: f64): bool {
+    if (!std.mem.eql(u8, st.pos, "absolute") && !std.mem.eql(u8, st.pos, "fixed")) return false;
+    const ptf_raw = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-try-fallbacks") ?? "none");
+    if (ptf_raw.len == 0 || wpEqlIgnoreCase(ptf_raw, "none")) return false;
+
+    const w_raw = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "width") ?? "auto");
+    const h_raw = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "height") ?? "auto");
+    const el_w = if (!wpEqlIgnoreCase(w_raw, "auto")) (wpEvalCssLengthExpr(wctx, w_raw, cb_w, font_size, null) ?? 0.0) else 0.0;
+    const el_h = if (!wpEqlIgnoreCase(h_raw, "auto")) (wpEvalCssLengthExpr(wctx, h_raw, cb_h, font_size, null) ?? 0.0) else 0.0;
+
+    let overflows = false;
+    if (lv := wpMapGetOpt(wctx, wctx.computed_map, "left")) {
+        const lt = wpTrim(lv);
+        if (lt.len > 0 && !wpEqlIgnoreCase(lt, "auto")) {
+            if (lpx := wpEvalCssLengthExpr(wctx, lt, cb_w, font_size, null)) {
+                if (lpx < 0.0 || lpx + el_w > cb_w) overflows = true;
+            }
+        }
+    }
+    if (!overflows) {
+        if (rv := wpMapGetOpt(wctx, wctx.computed_map, "right")) {
+            const rt = wpTrim(rv);
+            if (rt.len > 0 && !wpEqlIgnoreCase(rt, "auto")) {
+                if (rpx := wpEvalCssLengthExpr(wctx, rt, cb_w, font_size, null)) {
+                    if (rpx < 0.0 || rpx + el_w > cb_w) overflows = true;
+                }
+            }
+        }
+    }
+    if (!overflows) {
+        if (tv := wpMapGetOpt(wctx, wctx.computed_map, "top")) {
+            const tt = wpTrim(tv);
+            if (tt.len > 0 && !wpEqlIgnoreCase(tt, "auto")) {
+                if (tpx := wpEvalCssLengthExpr(wctx, tt, cb_h, font_size, null)) {
+                    if (tpx < 0.0 || tpx + el_h > cb_h) overflows = true;
+                }
+            }
+        }
+    }
+    if (!overflows) {
+        if (bv := wpMapGetOpt(wctx, wctx.computed_map, "bottom")) {
+            const bt = wpTrim(bv);
+            if (bt.len > 0 && !wpEqlIgnoreCase(bt, "auto")) {
+                if (bpx := wpEvalCssLengthExpr(wctx, bt, cb_h, font_size, null)) {
+                    if (bpx < 0.0 || bpx + el_h > cb_h) overflows = true;
+                }
+            }
+        }
+    }
+    if (!overflows) return false;
+
+    let entry_start: usize = 0;
+    let ei: usize = 0;
+    while (ei <= ptf_raw.len) : (ei += 1) {
+        if (ei != ptf_raw.len && ptf_raw[ei] != ',') continue;
+        const entry = wpTrim(ptf_raw[entry_start..ei]);
+        entry_start = ei + 1;
+        if (entry.len == 0) continue;
+
+        let try_name: []const u8 = "";
+        let flip_block = false;
+        let flip_inline = false;
+        let flip_start = false;
+        const toks = wpSplitWs(wctx.alloc, entry);
+        let ti: usize = 0;
+        while (ti < toks.len) : (ti += 1) {
+            const tok = toks[ti];
+            if (wpIsDashedIdent(tok)) {
+                try_name = tok;
+            } else if (wpEqlIgnoreCase(tok, "flip-block")) {
+                flip_block = true;
+            } else if (wpEqlIgnoreCase(tok, "flip-inline")) {
+                flip_inline = true;
+            } else if (wpEqlIgnoreCase(tok, "flip-start")) {
+                flip_start = true;
+            }
+        }
+        if (try_name.len == 0) continue;
+        const decls = wpFindPositionTryDeclBlock(wctx, try_name);
+        if (decls.len == 0) continue;
+
+        let ds: usize = 0;
+        let di: usize = 0;
+        let depth: i32 = 0;
+        while (di <= decls.len) : (di += 1) {
+            const at_end = di == decls.len;
+            const c: u8 = if (at_end) ';' else decls[di];
+            if (c == '(') depth += 1 else if (c == ')') depth -= 1 else if (c == ';' && depth == 0) {
+                const stmt = wpTrim(decls[ds..di]);
+                ds = di + 1;
+                if (stmt.len == 0) continue;
+                if (colon := std.mem.indexOfScalar(u8, stmt, ':')) {
+                    const raw_prop = wpToLowerAlloc(wctx.alloc, wpTrim(stmt[0..colon]));
+                    const raw_val = wpTrim(stmt[(colon + 1)..]);
+                    if (raw_prop.len == 0 || raw_val.len == 0) continue;
+                    const mapped_prop = wpApplyTryTacticToProp(raw_prop, flip_block, flip_inline, flip_start);
+                    const mapped_val = wpFlipAnchorSideKeywords(wctx.alloc, raw_val, flip_block, flip_inline);
+                    wpMapSet(wctx.ctx, wctx.computed_map, mapped_prop, mapped_val);
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 fn wpResolveAnchorFunctions(wctx: WpCtx, st: *WpState, font_size: f64) {
     const anchor_props: [24][]const u8 = [
         "top", "right", "bottom", "left",
@@ -4357,11 +4656,72 @@ fn wpResolveAnchorFunctions(wctx: WpCtx, st: *WpState, font_size: f64) {
     let cb_w: f64 = 0.0;
     let cb_h: f64 = 0.0;
 
-    let pi: usize = 0;
-    while (pi < anchor_props.len) : (pi += 1) {
-        const prop = anchor_props[pi];
-        if (raw := wpMapGetOpt(wctx, wctx.computed_map, prop)) {
-            if (raw.len == 0 || !wpHasAnchorFnCall(raw)) continue;
+    let pass: i32 = 0;
+    while (pass < 2) : (pass += 1) {
+        let pi: usize = 0;
+        while (pi < anchor_props.len) : (pi += 1) {
+            const prop = anchor_props[pi];
+            if (raw := wpMapGetOpt(wctx, wctx.computed_map, prop)) {
+                if (raw.len == 0 || !wpHasAnchorFnCall(raw)) continue;
+                if (!has_cb) {
+                    cb_w = wpGetCbW(wctx, st);
+                    const vh = wpGetViewportMetrics(wctx, wctx.element).vh;
+                    cb_h = if (wpIsObj(st.cb_el) && wpGetIntProp(wctx.ctx, st.cb_el, "nodeType", 0) == 1)
+                        wpComputeElementUsedHeightPx(wctx, st.cb_el, 0)
+                    else
+                        vh;
+                    has_cb = true;
+                }
+                if (sub := wpSubstituteAnchorCalls(wctx, st, prop, raw, default_anchor, cb_w, cb_h, font_size, 0)) {
+                    const sub_t = wpTrim(sub);
+                    if (sub_t.len == 0 || wpHasAnchorFnCall(sub_t)) {
+                        wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
+                        continue;
+                    }
+                    const is_min_max = wpIsMinMaxSizePropName(prop);
+                    const is_margin = wpIsMarginPropName(prop);
+                    const has_pct = std.mem.indexOfScalar(u8, sub_t, '%') != null;
+                    if (is_min_max && has_pct) {
+                        wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                    } else {
+                        const is_vert = std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "bottom") ||
+                            std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") ||
+                            std.mem.eql(u8, prop, "height") || std.mem.eql(u8, prop, "block-size") ||
+                            std.mem.eql(u8, prop, "min-height") || std.mem.eql(u8, prop, "max-height") ||
+                            std.mem.eql(u8, prop, "min-block-size") || std.mem.eql(u8, prop, "max-block-size");
+                        const basis = if (is_margin) cb_w else if (is_vert) cb_h else cb_w;
+                        if (px := wpEvalCssLengthExpr(wctx, sub_t, basis, font_size, null)) {
+                            if (!std.math.isNan(px) && !std.math.isInf(px)) {
+                                const is_sizing = std.mem.eql(u8, prop, "width") || std.mem.eql(u8, prop, "height") ||
+                                    std.mem.eql(u8, prop, "block-size") || std.mem.eql(u8, prop, "inline-size") || is_min_max;
+                                const final_px = if (is_sizing && px < 0.0) 0.0 else px;
+                                wpMapSet(wctx.ctx, wctx.computed_map, prop, wpFormatCssPx(wctx, final_px));
+                                if (std.mem.eql(u8, prop, "width")) {
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedWidth", jsBool(true));
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
+                                } else if (std.mem.eql(u8, prop, "height")) {
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedHeight", jsBool(true));
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(false));
+                                } else if (std.mem.eql(u8, prop, "block-size")) {
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
+                                } else if (std.mem.eql(u8, prop, "inline-size")) {
+                                    wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
+                                }
+                            } else {
+                                wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                            }
+                        } else {
+                            wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
+                        }
+                    }
+                } else {
+                    wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
+                }
+            }
+        }
+        if (pass == 0) {
+            const ptf_raw = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "position-try-fallbacks") ?? "none");
+            if (ptf_raw.len == 0 || wpEqlIgnoreCase(ptf_raw, "none")) break;
             if (!has_cb) {
                 cb_w = wpGetCbW(wctx, st);
                 const vh = wpGetViewportMetrics(wctx, wctx.element).vh;
@@ -4371,51 +4731,7 @@ fn wpResolveAnchorFunctions(wctx: WpCtx, st: *WpState, font_size: f64) {
                     vh;
                 has_cb = true;
             }
-            if (sub := wpSubstituteAnchorCalls(wctx, st, prop, raw, default_anchor, cb_w, cb_h, font_size, 0)) {
-                const sub_t = wpTrim(sub);
-                if (sub_t.len == 0 || wpHasAnchorFnCall(sub_t)) {
-                    wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
-                    continue;
-                }
-                const is_min_max = wpIsMinMaxSizePropName(prop);
-                const is_margin = wpIsMarginPropName(prop);
-                const has_pct = std.mem.indexOfScalar(u8, sub_t, '%') != null;
-                if (is_min_max && has_pct) {
-                    wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
-                } else {
-                    const is_vert = std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "bottom") ||
-                        std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") ||
-                        std.mem.eql(u8, prop, "height") || std.mem.eql(u8, prop, "block-size") ||
-                        std.mem.eql(u8, prop, "min-height") || std.mem.eql(u8, prop, "max-height") ||
-                        std.mem.eql(u8, prop, "min-block-size") || std.mem.eql(u8, prop, "max-block-size");
-                    const basis = if (is_margin) cb_w else if (is_vert) cb_h else cb_w;
-                    if (px := wpEvalCssLengthExpr(wctx, sub_t, basis, font_size, null)) {
-                        if (!std.math.isNan(px) && !std.math.isInf(px)) {
-                            const is_sizing = std.mem.eql(u8, prop, "width") || std.mem.eql(u8, prop, "height") ||
-                                std.mem.eql(u8, prop, "block-size") || std.mem.eql(u8, prop, "inline-size") || is_min_max;
-                            const final_px = if (is_sizing && px < 0.0) 0.0 else px;
-                            wpMapSet(wctx.ctx, wctx.computed_map, prop, wpFormatCssPx(wctx, final_px));
-                            if (std.mem.eql(u8, prop, "width")) {
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedWidth", jsBool(true));
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
-                            } else if (std.mem.eql(u8, prop, "height")) {
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_anchorResolvedHeight", jsBool(true));
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyHeight", jsBool(false));
-                            } else if (std.mem.eql(u8, prop, "block-size")) {
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyBlockSize", jsBool(false));
-                            } else if (std.mem.eql(u8, prop, "inline-size")) {
-                                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyInlineSize", jsBool(false));
-                            }
-                        } else {
-                            wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
-                        }
-                    } else {
-                        wpMapSet(wctx.ctx, wctx.computed_map, prop, sub_t);
-                    }
-                }
-            } else {
-                wpMapSet(wctx.ctx, wctx.computed_map, prop, wpAnchorPropInitialValue(prop));
-            }
+            if (!wpApplyPositionTryFallback(wctx, st, font_size, cb_w, cb_h)) break;
         }
     }
 }
