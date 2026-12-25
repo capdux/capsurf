@@ -2015,3 +2015,7 @@
 - **CLEARED `/html/semantics/interestfor/`** (`interestfor-css-properties.tentative.html` `10/82 -> 82/82`, `+72 subtests`, `-1 FAIL`) with full `--strict-raii` (`raw_alloc: 0, zig_unmanaged: 0`) across all 9 touched CSS files.
 - Reverted `observer_impl.cp` `callGetBoundingClientRect` fallback (perf regression on 5-level nested iframe).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,626 (98.52%) | FAIL=86 | UPSTREAM_BUG=89`**.
+
+### P2760 (2026-12-26)
+- **CLEARED `/quirks/` 100.00%**: `quirks/percentage-height-calculation.html` (`52/52 PASS`, `21.4s`) with just `+19` lines across `index_doc_ext_impl.cp` and `html_shim_parser_impl.cp` (`raw_alloc: 0, zig_unmanaged: 0`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,627 (98.53%) | FAIL=85 | UPSTREAM_BUG=89`**.

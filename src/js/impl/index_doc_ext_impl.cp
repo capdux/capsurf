@@ -3623,6 +3623,13 @@ fn deDocReplaceInChildrenMap(ctx: *JSContext, doc: JSValue, new_child: JSValue, 
                 JS_FreeValue(ctx, de_desc.value);
                 JS_FreeValue(ctx, de_desc.getter);
                 JS_FreeValue(ctx, de_desc.setter);
+            } else if (is_el_replace) {
+                const cur_de = JS_GetProperty(ctx, this_val, de_atom);
+                const same_de = deSameObj(cur_de, old_child);
+                JS_FreeValue(ctx, cur_de);
+                if (same_de) {
+                    * = JS_DefinePropertyValue(ctx, this_val, de_atom, JS_DupValue(ctx, new_child), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
+                }
             }
             JS_FreeAtom(ctx, de_atom);
             const pn = JS_GetPropertyStr(ctx, old_child, "parentNode");

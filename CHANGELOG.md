@@ -3291,3 +3291,10 @@
   - Wired `interest-delay-start` and `interest-delay-end` (`normal | <time [0,∞]> | math/var/env`, clamping negative time to `0s`) across 9 files (`cssom_props_impl.cp`, `cssom_shorthand_tok_impl.cp`, `css_values_valid_impl.cp`, `cssom_norm_impl.cp`, `cssom_cascade_impl.cp`, `window_css_gcs_impl.cp`, `window_css_rawmap_impl.cp`, `window_css_used_p2_impl.cp`, `animations_css_impl.cp`).
   - Verified: `html/semantics/interestfor/interestfor-css-properties.tentative.html` **`10/82 -> 82/82 PASS (+72 subtests)`**; full `/html/semantics/interestfor/` **`2/2, 126/126` (`15,738ms`, 0 regressions)**.
 - Reverted `observer_impl.cp` `getDocViewportRect` `callGetBoundingClientRect` fallback after it regressed `cross-origin-tall-iframe.sub.html` runtime (`18.8s -> >30s`).
+
+### P2760 (2026-12-26)
+- **CLEARED `/quirks/` 100.00% (`FAIL: 86 -> 85`, `PASS: 11,626 -> 11,627` = 98.53%)**:
+  - `src/js/impl/index_doc_ext_impl.cp` (`+7` lines): in `qjs_de_doc_replace_child`, update `documentElement` when `has_own_de == 0` and prototype `documentElement` matches `old_child` (fixes iframe docs created via `open()/write()/close()`).
+  - `src/js/impl/html_shim_parser_impl.cp` (`+12` lines): added `qjs_node_get_parent_node` backed by `_parentNode` on `ParsedText`, `ParsedComment`, and `ParsedElement` prototypes so XML `DOMParser` nodes walk up `parentNode`/`parentElement`/`isConnected`.
+  - Verified: `quirks/percentage-height-calculation.html` **`43/52 -> 52/52 PASS` (`21,421ms`)**.
+- Reverted `taffy_driver.cp:6325` (`subgrid-item-block-size-001` unchanged at `23,284px`) and `window_css_rawmap_impl.cp:7764` + `animations_css_impl.cp:10060` (`random-computed` `149 -> 142/160` regression caught).

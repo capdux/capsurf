@@ -1285,6 +1285,15 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     return len_v;
 }
 
+@c fn qjs_node_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const p = JS_GetPropertyStr(ctx, this_val, "_parentNode");
+    if (!jsIsUndefined(p)) return p;
+    JS_FreeValue(ctx, p);
+    return jsNull();
+}
+
 @c fn qjs_node_get_parent_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -5705,6 +5714,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pt_proto, "textContent", qjs_char_data_get_data, qjs_char_data_set_data);
     webidlDefineGetterSetter(ctx, pt_proto, "nodeValue", qjs_char_data_get_data, qjs_char_data_set_data);
     webidlDefineGetterSetter(ctx, pt_proto, "length", qjs_char_data_get_length, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "parentNode", qjs_node_get_parent_node, null);
     webidlDefineGetterSetter(ctx, pt_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pt_proto, "tagName", qjs_get_undefined, null);
     webidlDefineGetterSetter(ctx, pt_proto, "childNodes", qjs_get_empty_nodelist, null);
@@ -5721,6 +5731,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pc_proto, "textContent", qjs_char_data_get_data, qjs_char_data_set_data);
     webidlDefineGetterSetter(ctx, pc_proto, "nodeValue", qjs_char_data_get_data, qjs_char_data_set_data);
     webidlDefineGetterSetter(ctx, pc_proto, "length", qjs_char_data_get_length, null);
+    webidlDefineGetterSetter(ctx, pc_proto, "parentNode", qjs_node_get_parent_node, null);
     webidlDefineGetterSetter(ctx, pc_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pc_proto, "childNodes", qjs_get_empty_nodelist, null);
     webidlDefineMethod(ctx, pc_proto, "hasChildNodes", qjs_get_false, 0);
@@ -5773,6 +5784,7 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     webidlDefineGetterSetter(ctx, pe_proto, "lastChild", qjs_container_get_last_child, null);
     webidlDefineGetterSetter(ctx, pe_proto, "previousSibling", qjs_parsed_element_get_prev_sibling, null);
     webidlDefineGetterSetter(ctx, pe_proto, "nextSibling", qjs_parsed_element_get_next_sibling, null);
+    webidlDefineGetterSetter(ctx, pe_proto, "parentNode", qjs_node_get_parent_node, null);
     webidlDefineGetterSetter(ctx, pe_proto, "parentElement", qjs_node_get_parent_element, null);
     webidlDefineGetterSetter(ctx, pe_proto, "outerHTML", qjs_parsed_element_get_outer_html, null);
     webidlDefineGetterSetter(ctx, pe_proto, "innerHTML", qjs_parsed_element_get_inner_html, qjs_parsed_element_set_inner_html);
