@@ -2029,3 +2029,8 @@
 ### P2762 (2026-12-26)
 - Closed `intersection-observer/cross-origin-tall-iframe.sub.html` (`0/1 -> 1/1 PASS`) with top-down nested iframe viewport resolution and cached outermost `fe_rect` in `observer_impl.cp` (zero extra `getBoundingClientRect`, zero runtime regression).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.
+
+### P2763 (2026-12-26)
+- Fixed 4 real bugs in `random-computed.tentative.html` (`148 -> 152/160`, `+4 subtests`), including a `font-feature-settings` `OwnedBytes` UAF in `window_css_used_p2_impl.cp:3308`.
+- Key lead for closing the remaining 5 color subtests: `gcsGetPropertyValueCore` (`window_css_gcs_impl.cp:4997`) already computes the exact expected ASCII strings (`color(srgb 0.2 0.2 1)`, `color(srgb 0.1 0 0)`, `rgb(30, 60, 90)`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.

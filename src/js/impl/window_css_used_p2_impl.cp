@@ -3302,7 +3302,7 @@ fn p2ProcessFontAndShadowProps(p: P2Ctx) {
                 }
             }
             tag_buf.appendByte('"') catch {};
-            const tag = tag_buf.items;
+            const tag = tag_buf.toOwnedSlice() catch "\"\"";
             let val_str = p2Trim(it[qi + 1 ..]);
             if (val_str.len > 0 && p2IsCalcMinMaxClamp(val_str)) {
                 if (v := p2EvalCssLengthExpr(p, val_str, 0.0, p.font_size)) {

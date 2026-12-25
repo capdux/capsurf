@@ -77,7 +77,7 @@ const JS_TAG_SYMBOL_VAL: i64 = -8;
 // 1. Static Property Tables
 // =========================================================================
 
-const STANDARD_COMPUTED_LONGHANDS: [438][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [443][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -102,7 +102,7 @@ const STANDARD_COMPUTED_LONGHANDS: [438][]const u8 = [
     "flood-color", "flood-opacity", "lighting-color",
     "column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "column-height", "column-wrap", "contain",
     "contain-intrinsic-block-size", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-width",
-    "content", "content-visibility", "continue", "container-name", "container-type", "counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "initial-letter", "margin-trim",
+    "content", "content-visibility", "continue", "container-name", "container-type", "corner-bottom-left-shape", "corner-bottom-right-shape", "corner-shape", "corner-top-left-shape", "corner-top-right-shape", "counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "initial-letter", "margin-trim",
     "clip-rule", "mask-border-mode", "mask-border-outset", "mask-border-repeat", "mask-border-slice", "mask-border-source", "mask-border-width",
     "mask-clip", "mask-composite", "mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "mask-type",
     "empty-cells", "field-sizing", "filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink",

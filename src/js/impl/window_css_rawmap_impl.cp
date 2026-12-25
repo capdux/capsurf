@@ -4572,6 +4572,9 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32, full_va
     }
 
     const res_unit = if (min_mv.unit != .none) min_mv.unit else max_mv.unit;
+    if (res_unit == .none && rwEqlIgnoreCase(st.cur_prop_name, "math-depth")) {
+        res_val = @round(res_val);
+    }
     return rwFormatRandomNumber(st.alloc, res_val, res_unit);
 }
 

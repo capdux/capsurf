@@ -3310,3 +3310,11 @@
 - **Closed `intersection-observer/cross-origin-tall-iframe.sub.html` (`0/1 -> 1/1 PASS`, `17.1s–19.4s`, `FAIL: 84 -> 83`, `PASS: 11,628 -> 11,629` = 98.54%)**:
   - `src/js/impl/observer_impl.cp`: added `ioGetParentDocForIframe`, `ioGetElemInlineOrAttrLen`, and `ioResolveFrameVpWithParent`; pre-collected iframe chain in `evaluateIntersectionObserverWithTime` and resolved nested iframe viewports **top-down**, caching outermost `fe_rect` once (zero extra `getBoundingClientRect` calls) so `5100px` tall nested iframe chains aren't clipped to `300x150` at `fdepth=0`.
   - Verified: `cpc brief --strict-raii -n 8` PASS (`raw_alloc: 0, zig_unmanaged: 0`); `transformed-iframe-001..004` (`8/8, 18/18`), `cross-origin-iframe.sub.html` (`5/5`), `nested-cross-origin-iframe.sub.html` (`1/1`), `scroll-margin-iframe.html` (`2/2`), `iframe-no-root*.html` (`10/10`) all PASS.
+
+### P2763 (2026-12-26)
+- **Improved `css/css-values/random-computed.tentative.html` (`148/160 -> 152/160`, `+4 subtests`, 0 regressions)**:
+  - `src/js/impl/animations_css_impl.cp` (`L10059-10063`): rejected `@property` rules whose `initial-value` contains `random(` / `random-item(`.
+  - `src/js/impl/window_css_gcs_impl.cp` (`L80, 105`): added `corner-shape` and its 4 longhands to `STANDARD_COMPUTED_LONGHANDS` (`438 -> 443`).
+  - `src/js/impl/window_css_used_p2_impl.cp` (`L3308`): fixed `font-feature-settings` use-after-free (`tag_buf.toOwnedSlice()` instead of borrowing freed loop-local `OwnedBytes.items`).
+  - `src/js/impl/window_css_rawmap_impl.cp` (`L4575`): rounded unitless `random()` results for `math-depth` so `add(random(...))` satisfies `isSignedInt`.
+- All 5 modified files pass `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).

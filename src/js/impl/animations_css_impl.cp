@@ -10057,7 +10057,9 @@ fn parseAtPropertiesFromCssText(
                     }
 
                     const is_univ = std.mem.eql(u8, trimAscii(syntax_val), "*");
-                    if (has_syntax && has_inherits && (is_univ || has_initial)) {
+                    const bad_random_init = has_initial &&
+                        (kfHasCallIgnoreCase(initial_val, "random(") || kfHasCallIgnoreCase(initial_val, "random-item("));
+                    if (has_syntax && has_inherits && (is_univ || has_initial) && !bad_random_init) {
                         const entry = JS_NewObject(ctx);
                         * = unsafe { JS_SetPropertyStr(ctx, entry, "syntax", newJsStr(ctx, syntax_val)) };
                         * = unsafe { JS_SetPropertyStr(ctx, entry, "inherits", jsBool(inherits_val)) };
