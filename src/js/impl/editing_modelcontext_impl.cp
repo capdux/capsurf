@@ -16729,12 +16729,52 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             if (!(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
                 const sbp = getPropCStr(ctx, start_block, "parentNode");
                 if (jsIsObj(sbp)) {
-                    delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+                    if (delIsTableCellElem(ctx, start_block, alloc)) {
+                        delEnsureTableCellPlaceholderBr(ctx, doc, range, start_block, alloc);
+                    } else if (isBlockNodeForEditing(ctx, start_block)) {
+                        delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+                    }
                 }
                 JS_FreeValue(ctx, sbp);
             }
-        } else if (orig_sc_is_host && jsIsObj(end_block) && delGetChildCount(ctx, end_block) == 0) {
-            * = delReplaceEmptyHostPWithBr(ctx, doc, range, end_block, host, alloc);
+        }
+        // Batch2749a: ensure emptied start_block/end_block (e.g. last <p> when
+        // delReplaceEmptyHostPWithBr skips it, or cross-cell <th>/<td> deletes)
+        // still receive a placeholder <br> without stealing caret from start_block.
+        if (jsIsObj(start_block) && delGetChildCount(ctx, start_block) == 0) {
+            const sbp = getPropCStr(ctx, start_block, "parentNode");
+            const sb_connected = jsIsObj(sbp);
+            JS_FreeValue(ctx, sbp);
+            if (sb_connected && !(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
+                if (delIsTableCellElem(ctx, start_block, alloc)) {
+                    delEnsureTableCellPlaceholderBr(ctx, doc, range, start_block, alloc);
+                } else if (isBlockNodeForEditing(ctx, start_block)) {
+                    delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+                }
+            }
+        }
+        if (jsIsObj(end_block) && (!jsIsObj(start_block) || !jsStrictEq(end_block, start_block)) && delGetChildCount(ctx, end_block) == 0) {
+            const ebp = getPropCStr(ctx, end_block, "parentNode");
+            const eb_connected = jsIsObj(ebp);
+            JS_FreeValue(ctx, ebp);
+            if (eb_connected) {
+                if (orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, end_block, host, alloc)) {
+                    // Replaced empty host-direct <p> between siblings with <br>.
+                } else {
+                    const keep_caret = jsIsObj(start_block);
+                    const saved_sc = if (keep_caret) getPropCStr(ctx, range, "startContainer") else jsNull();
+                    const saved_so = if (keep_caret) getPropInt(ctx, range, "startOffset", 0) else 0;
+                    if (delIsTableCellElem(ctx, end_block, alloc)) {
+                        delEnsureTableCellPlaceholderBr(ctx, doc, range, end_block, alloc);
+                    } else if (isBlockNodeForEditing(ctx, end_block)) {
+                        delEnsureBlockPlaceholderBr(ctx, doc, range, end_block, alloc);
+                    }
+                    if (keep_caret && jsIsObj(saved_sc)) {
+                        setRangeEndpoints(ctx, range, saved_sc, saved_so, saved_sc, saved_so);
+                    }
+                    JS_FreeValue(ctx, saved_sc);
+                }
+            }
         }
 
         // Batch2699b: restore saved inline styles as pending overrides only when

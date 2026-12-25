@@ -3201,3 +3201,7 @@
   - **`editing/run/delete.html?4001-5000`: `992 -> 995/1,000 (+14 vs 981)`** (remaining 5/5 all WPT `subsetTest` shard-boundary quirks -> `UPSTREAM_BUG`).
   - **`editing/run/forwarddelete.html?4001-5000`: `996 -> 999/1,000 (+52 vs 947, 99.90%)`** (last 1 fail is WPT `subsetTest` `stylewithcss` shard-boundary quirk -> `UPSTREAM_BUG`).
 - `test/stats.db`: **`11,801 | PASS=11,619 (98.46%) | FAIL=96 | UPSTREAM_BUG=86`**.
+
+### P2750 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp` (`L16717-L16779`): remove mutual exclusion in empty `start_block`/`end_block`/`th`/`td` placeholder `<br>` fallback while keeping `P2748` `orig_sc_is_host` guard.
+- Verified zero regressions: `delete?4001-5000` `995/1,000`, `forwarddelete?4001-5000` `999/1,000`, `delete?5001-6000` `972/1,000`, `forwarddelete?5001-6000` `972/1,000`.
