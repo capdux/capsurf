@@ -3318,3 +3318,10 @@
   - `src/js/impl/window_css_used_p2_impl.cp` (`L3308`): fixed `font-feature-settings` use-after-free (`tag_buf.toOwnedSlice()` instead of borrowing freed loop-local `OwnedBytes.items`).
   - `src/js/impl/window_css_rawmap_impl.cp` (`L4575`): rounded unitless `random()` results for `math-depth` so `add(random(...))` satisfies `isSignedInt`.
 - All 5 modified files pass `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).
+
+### P2764 (2026-12-26)
+- **Closed all 5 color `random()` failures in `css/css-values/random-computed.tentative.html` (`152/160 -> 157/160`, `+5 subtests`, only 3 left)**:
+  - `src/js/impl/cssom_cascade_impl.cp` (`L4568-4572`, `+2/-1`): added `ccHasRandomFuncCall` early-return guard in `qjs_resolveWithCascadeIfNeeded` so already-computed `random()`/`random-item()` color values are not clobbered back to raw authored strings.
+- `src/js/impl/observer_impl.cp` (`L1840-1848`): set `__capsurf_in_vp_dims` guard inside `getDocViewportRect` (with `defer` restore) to bypass `wtgCvClientPropGetWrapper -> getComputedStyle`.
+- `src/js/impl/selector_impl.cp` (`L2046`): added missing `defer parts.deinit();` in `canonicalizeSelectorList`.
+- All 3 files pass `cpc fix` + `cpc brief --strict-raii -n 8` (`raw_alloc: 0, zig_unmanaged: 0`).

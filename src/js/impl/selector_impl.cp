@@ -2043,6 +2043,7 @@ fn canonicalizeSelectorList(
     const no_comments = stripSelectorComments(alloc, prep) orelse return null;
     defer if (no_comments.ptr != prep.ptr) selFreeBytes(alloc, no_comments);
     let parts = splitTopLevelSelectorList(alloc, trimCssWs(no_comments)) orelse return null;
+    defer parts.deinit();
     if (parts.items.len == 0) return null;
 
     let out = OwnedBytes.init(alloc);

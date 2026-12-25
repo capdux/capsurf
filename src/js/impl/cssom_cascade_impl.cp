@@ -4566,7 +4566,8 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
     const win_opt = findWinningDecl(cctx, el, prop, &cascade, 2.0e9, 2000000000, &empty_skip);
 
     if (win := win_opt) {
-        if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value) || ccHasDashedFnCall(win.value)) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasDashedFnCall(val_s)))) {
+        if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value) || ccHasDashedFnCall(win.value) || ccHasRandomFuncCall(win.value)) &&
+            !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasDashedFnCall(val_s) || ccHasRandomFuncCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
         if (std.ascii.eqlIgnoreCase(prop, "font-size") && hasVarOrEnvCall(win.value) && val_is_str && val_s.len > 0 && !hasVarOrEnvCall(val_s)) {

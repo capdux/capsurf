@@ -2034,3 +2034,8 @@
 - Fixed 4 real bugs in `random-computed.tentative.html` (`148 -> 152/160`, `+4 subtests`), including a `font-feature-settings` `OwnedBytes` UAF in `window_css_used_p2_impl.cp:3308`.
 - Key lead for closing the remaining 5 color subtests: `gcsGetPropertyValueCore` (`window_css_gcs_impl.cp:4997`) already computes the exact expected ASCII strings (`color(srgb 0.2 0.2 1)`, `color(srgb 0.1 0 0)`, `rgb(30, 60, 90)`).
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.
+
+### P2764 (2026-12-26)
+- Closed all 5 color subtests in `random-computed.tentative.html` (`152 -> 157/160`, cumulative `+9` since P2763) with a 2-line `ccHasRandomFuncCall` guard in `cssom_cascade_impl.cp`.
+- Also landed `__capsurf_in_vp_dims` guard in `observer_impl.cp` `getDocViewportRect` and `parts.deinit()` leak fix in `selector_impl.cp`.
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,629 (98.54%) | FAIL=83 | UPSTREAM_BUG=89`**.

@@ -1838,6 +1838,14 @@ fn ioResolveFrameVpWithParent(ctx: *JSContext, fe: JSValue, cur_doc: JSValue, pa
 }
 
 fn getDocViewportRect(ctx: *JSContext, doc_obj: JSValue, fallback_w: f64, fallback_h: f64): IoRect {
+    const vp_g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, vp_g);
+    const prev_vp_v = JS_GetPropertyStr(ctx, vp_g, "__capsurf_in_vp_dims");
+    const prev_vp = !jsIsException(prev_vp_v) && jsToBool(ctx, prev_vp_v);
+    if (jsIsException(prev_vp_v)) clearPendingException(ctx) else JS_FreeValue(ctx, prev_vp_v);
+    * = JS_SetPropertyStr(ctx, vp_g, "__capsurf_in_vp_dims", jsBool(true));
+    defer { * = JS_SetPropertyStr(ctx, vp_g, "__capsurf_in_vp_dims", jsBool(prev_vp)); }
+
     let w: f64 = 0.0;
     let h: f64 = 0.0;
     if (isJsObject(doc_obj)) {
