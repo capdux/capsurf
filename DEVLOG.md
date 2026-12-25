@@ -1999,3 +1999,8 @@
 - Fixed real `ArenaAllocator` use-after-free (`@memcpy arguments alias` panic) in `cssom_norm_impl.cp` `normalizeAnchorExpr` and tightened `gcsGetViewportDims` re-entrancy guard + raw `_attrs` `<link>` hashing in `window_css_gcs_impl.cp`.
 - `/css/css-lists/` verified restored to `173/182` (`413/422`, 0 reg) after reverting global `painter.cp` `text_step_x` experiment.
 - Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.
+
+### P2757 (2026-12-25)
+- Replaced WebIDL `tagName` getter in `gcsVpHashContainerStyleChildren` with raw `_tagName` / `_localName` lookup (`-31%` on `cancel-mousedown-in-subframe.html`).
+- Recorded W/X findings: `Cascade.computeStylesInternal` has a 50.2 MB stack frame (blocks default 8 MB stack); `animations_css_impl.cp:2697-2713` (`restoreAutoMinSizingInSnapshot`) triggers a full second `getRawComputedMapReadonly` pass when any `min-*` is `"0px"`; `grid-floats-no-intrude-002.html` (`280px`) is blocked on unified non-Ahem bitmap font metrics (`60px` vs `50px`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,625 (98.51%) | FAIL=87 | UPSTREAM_BUG=89`**.

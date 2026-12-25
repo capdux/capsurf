@@ -1115,7 +1115,11 @@ fn gcsVpHashContainerStyleChildren(ctx: *JSContext, container: JSValue, h_in: u6
         defer JS_FreeValue(ctx, node);
         if (!gcsIsObj(node)) continue;
         h = gcsVpHashMixU64(h, unsafe { node.u.uint64 });
-        const tn_v = gcsGetPropStrSafe(ctx, node, "tagName");
+        let tn_v = gcsGetPropStrSafe(ctx, node, "_tagName");
+        if (tn_v.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, tn_v);
+            tn_v = gcsGetPropStrSafe(ctx, node, "_localName");
+        }
         defer JS_FreeValue(ctx, tn_v);
         if (tn_v.tag == JS_TAG_STRING) {
             let tlen: usize = 0;

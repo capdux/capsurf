@@ -3269,3 +3269,9 @@
 - Verified:
   - `css/css-anchor-position/anchor-invalid-fallback.html`: **panic eliminated**, `10/39` (`3,736ms`).
   - `/css/css-lists/`: **`173/182` (`413/422` subtests, `8,392ms`, 0 regressions)**.
+
+### P2757 (2026-12-25)
+- `src/js/impl/window_css_gcs_impl.cp` (`L1118-1122`): in `gcsVpHashContainerStyleChildren`, read raw own `_tagName` / `_localName` instead of invoking the full `tagName` WebIDL getter chain (`qjs_element_get_tag_name -> namespaceURI -> contentType -> JS_GetGlobalObject`).
+- Verified (`cpc fix` + `cpc brief --strict-raii`, `raw_alloc: 0, zig_unmanaged: 0`):
+  - `intersection-observer/cross-origin-tall-iframe.sub.html`: `21,099ms -> 19,027ms` (still `0/1`)
+  - `uievents/mouse/cancel-mousedown-in-subframe.html`: `2,932ms -> 2,015ms` (`-31%`, still `0/2`)
