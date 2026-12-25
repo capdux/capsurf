@@ -3091,3 +3091,7 @@
 ### P2700 (2026-12-25)
 - `src/js/impl/editing_modelcontext_impl.cp` (`performDeleteOrForwardDelete`, `L16311-L16317`): call `pruneEmptyInlineSubtree` on `start_block`/`host` (and `end_block`) after `delPruneEmptyInlineAncestors` to remove empty sibling inline shells (`<b></b>`, `<i></i>`, `<a></a>`, etc.) left by cross-boundary `deleteContents()`.
 - Verified: **`editing/run/multitest.html?8001-9000` `942 -> 964/1,000 (+22)`**, `delete.html?1001-2000` `989/1,000` (0 reg), `forwarddelete.html?1001-2000` `990/1,000` (0 reg).
+
+### P2701 (2026-12-25)
+- `src/js/impl/editing_modelcontext_impl.cp`: add `DelSavedInlineValues` & `delCollectInlineValueStyles`, pass `st` into `performDeleteOrForwardDelete` (`L16419`, `L24429`), save start-of-selection inline styles (6 bool + 5 value) before non-collapsed delete and restore them into pending override only when the collapsed post-delete caret is no longer inside that style.
+- Verified: **`editing/run/multitest.html?8001-9000` `964 -> 971/1,000 (+29 vs 942)`**, `multitest.html?4001-5000` `992/1,000` (0 reg), `delete.html?1001-2000` `989/1,000` (0 reg), `forwarddelete.html?1001-2000` `990/1,000` (0 reg).

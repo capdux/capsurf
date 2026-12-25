@@ -1882,3 +1882,6 @@
 
 ### P2700 (2026-12-25)
 - Fixed empty sibling inline shells after non-collapsed `delete` by invoking existing `pruneEmptyInlineSubtree` inside `performDeleteOrForwardDelete` (`L16311-L16317`), matching `performInsertText`: `multitest?8001-9000` jumped `942 -> 964/1,000 (+22)` with zero regressions on `delete?1k` (`989/1,000`) and `forwarddelete?1k` (`990/1,000`).
+
+### P2701 (2026-12-25)
+- Fixed inline style preservation across separate `delete` + `inserttext` commands by capturing start-of-selection inline styles before `deleteContents` and applying pending overrides only when the post-delete caret exits that style: `multitest?8001-9000` rose **`964 -> 971/1,000` (+29 total from 942)** with zero regressions on `multitest?4k`, `delete?1k`, `forwarddelete?1k`.
