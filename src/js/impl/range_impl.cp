@@ -2057,10 +2057,6 @@ fn validateDocumentSequence(ctx: *JSContext, parent: JSValue, reference_node: JS
             }
             inserted_emitted = true;
         }
-        if (jsSameObj(ch, node)) {
-            JS_FreeValue(ctx, ch);
-            continue;
-        }
         const ok = checkDocSeqNode(ctx, ch, *state);
         JS_FreeValue(ctx, ch);
         if (!ok) return false;

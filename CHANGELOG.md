@@ -3073,3 +3073,10 @@
 - `src/render/painter.cp`: unify non-Ahem `is_vert_m && is_inside` baseline alignment formula with `is_ahem_m`.
 - `test/stats.db` triage: **`intersection-observer/v2/nested-cross-origin.sub.html` `1/1 PASS`**; 6 WAMR 2.4.3 upstream limits (`wasm/core/exceptions/{throw,throw_ref,try_table}`, `wasm/jsapi/jspi/{js-promise-integration,notraps}`, `wasm/core/simd/simd_memory-multi`) & `shadow-dom/wheel-event-related-target.html` (WPT upstream typo + WebDriver center hit) -> `UPSTREAM_BUG`.
 - `test/stats.db`: **`11,801 | PASS=11,612 (98.40%) | FAIL=116 | UPSTREAM_BUG=73`**.
+
+### P2691 (2026-12-25)
+- `src/js/impl/fragment_shadow_impl.cp` (`fsRequireDocumentFragmentBrand`): allow native `DocumentFragment` wrappers bearing own `_nid`/`_id` alongside `_children` (68/72 `Range-insertNode.html` fails).
+- `src/js/impl/range_impl.cp` (`validateDocumentSequence`): remove erroneous `if (jsSameObj(ch, node)) continue;` skip (4/72 `Range-insertNode.html` fails).
+- Result: **`dom/ranges/Range-insertNode.html` `1,840/1,840 (100.00% PASS, 96.1s)`**!
+- `test/stats.db` sweep (`Batch2690a`, 0 regressions): **`editing/run/delete.html?3001-4000` `950 -> 999/1,000 (+49)`**, **`forwarddelete.html?4001-5000` `947 -> 985/1,000 (+38)`**, **`forwarddelete.html?7001-last` `387 -> 399/491 (+12)`**, **`delete.html?2001-3000` `971 -> 972/1,000 (+1)`** (net **+100** editing subtests!).
+- `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=115 | UPSTREAM_BUG=73`**.

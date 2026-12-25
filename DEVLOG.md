@@ -1868,3 +1868,8 @@
 - **Root-cause unlock (+1,768 subtests)**: `el_proto` defines `nodeType`/`nodeName` as getter-only accessors returning `1`/`""`. Three `DocumentType` creation/clone sites used `JS_SetPropertyStr`, which silently failed, causing `foreignDoc.documentElement` to return `DocumentType` and `foreignDoc.body` to be `null`. Switching to `JS_DefinePropertyValueStr` unblocked `setupRangeTests()` (`Range-insertNode.html` `0 -> 1,768/1,840`).
 - **Editing closures**: `undo-redo.html` closed at **`69/69 (100% PASS)`** via snapshot undo stack; `delete.html?1001-2000` jumped to **`989/1,000 (+65 vs DB)`**; `forwarddelete.html?1001-2000` jumped to **`990/1,000 (+52 vs DB)`**. Reverted two speculative regressions immediately (`queryCommandValue` toggle-list `"true"/"false"` broke `insertorderedlist?1001-last` `731 -> 633`; `font-weight >= 700` broke `bold?2001-3000` `989 -> 981`; `has_own_de == 0` broke `quirks/percentage-height-calculation.html` `47 -> 43/52`).
 - **Baseline**: `test/stats.db`: **`11,801 | PASS=11,612 (98.40%) | FAIL=116 | UPSTREAM_BUG=73`**.
+
+### P2691 (2026-12-25)
+- Closed **`dom/ranges/Range-insertNode.html` (`1,840/1,840, 100.00% PASS`)** by fixing `fsRequireDocumentFragmentBrand` for native `_nid`/`_id` `DocumentFragment` wrappers (`68/72`) and removing the erroneous `ch == node` skip in `validateDocumentSequence` (`4/72`).
+- Swept `delete`/`forwarddelete` shards: net **+100 subtests, 0 regressions** (`delete?3001-4000` hit `999/1,000`, last 1 fail is the shared `queryCommandState("stylewithcss") before` leak seen across `delete`, `forecolor`, `bold`, `insertorderedlist`).
+- Baseline: `test/stats.db`: **`11,801 | PASS=11,613 (98.41%) | FAIL=115 | UPSTREAM_BUG=73`**.

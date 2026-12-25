@@ -333,7 +333,9 @@ fn fsRequireDocumentFragmentBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (getShadowRootData(this_val) != null) return true;
     if (fsIsKnownProtoObj(ctx, this_val)) return false;
     if (fsHasOwnPropStr(ctx, this_val, "constructor")) return false;
-    if (!fsHasOwnPropStr(ctx, this_val, "_children")) return false;
+    if (!fsHasOwnPropStr(ctx, this_val, "_children") &&
+        !fsHasOwnPropStr(ctx, this_val, "_nid") &&
+        !fsHasOwnPropStr(ctx, this_val, "_id")) return false;
     return fsGetIntProp(ctx, this_val, "nodeType", 0) == DOCUMENT_FRAGMENT_NODE;
 }
 
