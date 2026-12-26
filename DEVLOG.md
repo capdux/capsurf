@@ -2144,3 +2144,6 @@
 ### P2788 — 0-Tab Idle RSS `-85.3%` (`38.2 -> 5.50 MB`, PSS `4.26 MB`) & `-81 LOC` `fit-content()` Shim Deleted
 - `smaps` profiling of `/root/.cap/bin/capsurf-lite --daemon` proved 99.25% of idle `RssAnon` (`35,280 kB`) was `17 threads × 2.05 MB` TLS (real heap was ~264 KB). Defaulting worker count to `0` (`CP_WORKER_COUNT`) dropped idle `Rss` to `5.50 MB` (`Pss` `4.26 MB`, `Threads=1`), and upstream `cp_agy` `1180` (`e057f8924`) fixed this permanently inside `cpc` (`56 B` runtime TLS/thread, lazy spawn).
 - Removing the obsolete local single-track `fit-content()` shim (`taffy_driver.cp:10988`, `-81 LOC`) fixed `grid-fit-content-tracks-dont-stretch-001.html` (`33/36 -> 36/36 PASS`) with zero regressions in `self-baseline/` (`40/42`) or `grid-definition/` (`40/41`).
+
+### P2789 — `grid-baseline-002/003` Restored to `0 px PASS`
+- `td_findFirstInFlowBaselineOffset` (`taffy_driver.cp:18291-18312`) now stores `fallback_offset` only when `real_bl_opt` is non-null, restoring `inline-block` bottom margin-edge fallback for empty/scroll children. Confirmed `grid-item-content-baseline-001..003` are unrelated to `@round(...)` and kept all 3 `@round` sites (`self-baseline/` `40/42`).

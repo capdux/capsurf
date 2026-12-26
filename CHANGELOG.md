@@ -3498,3 +3498,7 @@
   - Upstream `cp_agy` **`1180`** (`cpc` `e057f8924`) landed lazy worker spawn (`__cp_ensure_workers_started`) + `CP_WORKER_COUNT` + lazy `__cp_runtime.zig` TLS arrays (**`56 B` runtime TLS/thread**).
 - **`src/layout/taffy_driver.cp:10988` (`-81 LOC`)**: removed obsolete local single-track `fit-content()` shim (`col_lim` + `row_lim`) -> **`grid-fit-content-tracks-dont-stretch-001.html` `33/36 → 36/36 PASS (279ms)`**, `grid-definition/` `40/41` (`404/405`), `self-baseline/` `40/42` (zero regressions).
 - Verified & acked `cp_agy` **`1171`**, **`1175`**, **`1180`**, **`1181`**.
+
+## P2789 (2026-12-26) — Fix `grid-baseline-002/003` Fallback Regression (`0 px PASS`), Preserve `self-baseline/ 40/42` & `fit-content 36/36`
+- `src/layout/taffy_driver.cp:18291-18312`: only record `fallback_offset` inside `td_findFirstInFlowBaselineOffset` when a child returns a real non-null baseline (no longer synthesizing `c_lay.size.height` on empty children and breaking `.inline-block` fallback at `L18817`).
+- Verified **`grid-baseline-002.html` (`1/1 PASS, 94ms`)**, **`grid-baseline-003.html` (`1/1 PASS, 82ms`)**, **`grid-fit-content-tracks-dont-stretch-001.html` (`36/36 PASS, 272ms`)**, and **`self-baseline/` (`40/42, 3.8s`)**.

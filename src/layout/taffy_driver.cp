@@ -18288,10 +18288,11 @@ fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: us
                         const c_wm = td_getNodeWritingMode(ctx, c_dom);
                         const c_is_orth = (c_wm == .VerticalLr || c_wm == .VerticalRl);
 
-                        let c_bl: f32 = c_lay.size.height;
-                        if (!c_is_orth && c_node.kind != .Replaced) {
-                            c_bl = td_findFirstInFlowBaselineOffset(ctx, g_child, depth + 1) ?? c_lay.size.height;
-                        }
+                        const real_bl_opt: f32? = if (!c_is_orth && c_node.kind != .Replaced)
+                            td_findFirstInFlowBaselineOffset(ctx, g_child, depth + 1)
+                        else
+                            null;
+                        const c_bl: f32 = real_bl_opt ?? c_lay.size.height;
                         let offset_y: f32 = c_lay.location.y + c_bl;
                         if (@as(usize, g_child) < ctx.box_va_shift.items.len) {
                             offset_y -= ctx.box_va_shift.items[@as(usize, g_child)];
@@ -18303,7 +18304,10 @@ fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: us
                             }
                         }
                         if (fallback_offset == null) {
-                            fallback_offset = offset_y;
+                            if (rbl := real_bl_opt) {
+                                * = rbl;
+                                fallback_offset = offset_y;
+                            }
                         }
 
                         if (c_st := c_st_opt) {
