@@ -1556,8 +1556,18 @@ pub struct CacheStorageEntry {
 }
 
 const MAX_CACHE_ENTRIES: usize = 64;
-@tls let g_cache_entries: [MAX_CACHE_ENTRIES]CacheStorageEntry = [CacheStorageEntry{}; MAX_CACHE_ENTRIES];
+@tls let g_cache_entries: [MAX_CACHE_ENTRIES]CacheStorageEntry = undefined;
+@tls let g_cache_entries_inited: bool = false;
 @tls let g_cache_cursor: usize = 0;
+
+fn ensureCacheEntriesInit() {
+    if (g_cache_entries_inited) return;
+    g_cache_entries_inited = true;
+    let i: usize = 0;
+    while (i < MAX_CACHE_ENTRIES) : (i += 1) {
+        g_cache_entries[i] = CacheStorageEntry{};
+    }
+}
 
 @c fn js_capsurf_cache_put(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -1586,6 +1596,7 @@ const MAX_CACHE_ENTRIES: usize = 64;
     defer JS_FreeCString(ctx, p_ptr);
     const payload = unsafe { p_ptr.?[0..p_len] };
 
+    ensureCacheEntriesInit();
     let target: (*CacheStorageEntry)? = null;
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
@@ -1652,6 +1663,7 @@ const MAX_CACHE_ENTRIES: usize = 64;
     defer JS_FreeCString(ctx, u_ptr);
     const url = unsafe { u_ptr.?[0..u_len] };
 
+    if (!g_cache_entries_inited) return jsNull();
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
         const e = &g_cache_entries[i];
@@ -1680,6 +1692,7 @@ const MAX_CACHE_ENTRIES: usize = 64;
     defer JS_FreeCString(ctx, c_ptr);
     const cname = unsafe { c_ptr.?[0..c_len] };
 
+    if (!g_cache_entries_inited) return jsNull();
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
         const e = &g_cache_entries[i];
@@ -1711,6 +1724,7 @@ const MAX_CACHE_ENTRIES: usize = 64;
     defer JS_FreeCString(ctx, u_ptr);
     const url = unsafe { u_ptr.?[0..u_len] };
 
+    if (!g_cache_entries_inited) return jsNull();
     let deleted = false;
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
@@ -1935,10 +1949,20 @@ struct WorkerUpstreamItem {
 
 @tls let g_worker_slots: [MAX_WORKER_SLOTS]NativeWorkerSlot = [NativeWorkerSlot{}; MAX_WORKER_SLOTS];
 @tls let g_worker_active_count: usize = 0;
-@tls let g_worker_upstream: [MAX_WORKER_UPSTREAM]WorkerUpstreamItem = [WorkerUpstreamItem{}; MAX_WORKER_UPSTREAM];
+@tls let g_worker_upstream: [MAX_WORKER_UPSTREAM]WorkerUpstreamItem = undefined;
+@tls let g_worker_upstream_inited: bool = false;
 @tls let g_worker_upstream_head: usize = 0;
 @tls let g_worker_upstream_tail: usize = 0;
 @tls let g_worker_upstream_count: usize = 0;
+
+fn ensureWorkerUpstreamInit() {
+    if (g_worker_upstream_inited) return;
+    g_worker_upstream_inited = true;
+    let i: usize = 0;
+    while (i < MAX_WORKER_UPSTREAM) : (i += 1) {
+        g_worker_upstream[i] = WorkerUpstreamItem{};
+    }
+}
 
 const MAX_BC_CHANNELS: usize = 128;
 const MAX_BC_PENDING: usize = 128;
@@ -1965,8 +1989,18 @@ struct BroadcastPendingMsg {
 
 @tls let g_bc_channels: [MAX_BC_CHANNELS]BroadcastChannelEntry = [BroadcastChannelEntry{}; MAX_BC_CHANNELS];
 @tls let g_bc_next_id: i32 = 1;
-@tls let g_bc_pending: [MAX_BC_PENDING]BroadcastPendingMsg = [BroadcastPendingMsg{}; MAX_BC_PENDING];
+@tls let g_bc_pending: [MAX_BC_PENDING]BroadcastPendingMsg = undefined;
+@tls let g_bc_pending_inited: bool = false;
 @tls let g_bc_pending_next_seq: u64 = 1;
+
+fn ensureBcPendingInit() {
+    if (g_bc_pending_inited) return;
+    g_bc_pending_inited = true;
+    let i: usize = 0;
+    while (i < MAX_BC_PENDING) : (i += 1) {
+        g_bc_pending[i] = BroadcastPendingMsg{};
+    }
+}
 
 fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
     if (target_ctx := target_ctx_opt) {
@@ -1981,6 +2015,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
                 }
             }
         }
+        if (!g_bc_pending_inited) return;
         let j: usize = 0;
         while (j < MAX_BC_PENDING) : (j += 1) {
             if (g_bc_pending[j].used) {
@@ -2048,6 +2083,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
             g_bc_channels[i].owner_ctx = null;
         }
     }
+    if (!g_bc_pending_inited) return jsUndefined();
     let j: usize = 0;
     while (j < MAX_BC_PENDING) : (j += 1) {
         if (g_bc_pending[j].used && g_bc_pending[j].target_channel_id == cid) {
@@ -2120,6 +2156,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
     } else if (pipe_idx := std.mem.indexOfScalar(u8, src_origin, '|')) {
         deliver_origin = src_origin[0..pipe_idx];
     }
+    ensureBcPendingInit();
     let k: usize = 0;
     while (k < target_count) : (k += 1) {
         const idx = target_indices[k];
@@ -2152,6 +2189,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
 }
 
 fn drainBroadcastPendingForCtx(target_ctx: *JSContext): bool {
+    if (!g_bc_pending_inited) return false;
     let any_delivered = false;
     const fn_val = getGlobalProp(target_ctx, "__capsurf_bc_deliver");
     const has_fn = JS_IsFunction(target_ctx, fn_val);
@@ -2552,6 +2590,7 @@ pub fn terminateAllWorkers() {
 
 fn pushWorkerUpstream(worker_id: i32, ev_name: []const u8, payload: []const u8) {
     if (g_worker_upstream_count >= MAX_WORKER_UPSTREAM) return;
+    ensureWorkerUpstreamInit();
     let item = &g_worker_upstream[g_worker_upstream_tail];
     if (item.used && item.payload.len > 0) {
         unsafe { std.heap.page_allocator.free(item.payload); }

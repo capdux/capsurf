@@ -13,7 +13,7 @@
 
 | 版本 | 路径 | 体积 | 空闲 RSS | 适用场合 |
 |---|---|---:|---:|---|
-| **标准版** | `~/.cap/bin/capsurf` | **18.19 MiB**（`19,074,304 B`） | ~7.5 MiB | 完整 Web 兼容场景：WPT 全量兼容（`11,696 / 11,801` PASS、`FAIL = 0`）、OTF/GSUB 字体（`skrifa`/`read-fonts`）、富文本编辑器、WebAssembly、旧式 CJK 编码、Canvas 2D、Print/PDF、Live Takeover CSIP v2 |
+| **标准版** | `~/.cap/bin/capsurf` | **16.71 MiB**（`17,523,616 B`，`.tdata` 零拷贝瘦身 `-1.48 MiB`） | **5.55 MiB**（`5,688 KB`） | 完整 Web 兼容场景：WPT 全量兼容（`11,696 / 11,801` PASS、`FAIL = 0`）、OTF/GSUB 字体（`skrifa`/`read-fonts`）、富文本编辑器、WebAssembly、旧式 CJK 编码、Canvas 2D、Print/PDF、Live Takeover CSIP v2 |
 | **极简守护版** | `~/.cap/bin/capsurf-lite` | **3.39 MiB**（`3,551,888 B`，原生 `--profile=lite` 零补丁，较原 `26.99 MB` **`-86.8%`**，较标准版 **`-81.4%`**） | **2.38 MiB**（`2,436 KB`） | CapFlow / CapDux 高密度常驻守护进程、百万级 AI Agent 并发（Browser Use）、实时人工接管截图流、网页抓取 / 语义树提取 / 表单点击 / 轻量脚本求值 |
 
 ### `capsurf-lite` 独立轻入口（`src/main_lite.cp`）与取舍清单

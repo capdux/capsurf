@@ -3555,3 +3555,10 @@
   - [src/js/impl/cssom_norm/color_shape.cp](file:///data/dev/capsurf/src/js/impl/cssom_norm/color_shape.cp)：`shape()` 与 `polygon()` 序列化省略默认前导 `nonzero` fill-rule，`/css/css-masking/parsing/` **`28/28 = 100.0% PASS`**（474/474）。
   - [src/js/impl/dom_binding_tail_impl.cp](file:///data/dev/capsurf/src/js/impl/dom_binding_tail_impl.cp)：`dtlFixInputNameAccessor` 使用标准 `"get name"`/`"set name"` 命名（`HTMLInputElement.prototype.name` 转绿，`idlharness.https.html` `5822/5823`）。
   - 全部 7 个新增/修改 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；`test/stats.db` 更新至 **`11,696 PASS / 0 FAIL / 105 UPSTREAM_BUG`（99.11%）**。
+
+## Phase 2838 (2026-12-27) — 📉 **标准完整版 `capsurf` 无损 `.tdata -> .tbss` 瘦身：`18.19 MiB -> 16.71 MiB`（`-1.48 MiB`），空闲 RSS `~7.5 MiB -> 5.55 MiB`**
+- 将全量标准版中占 `.tdata` 99.96% 的 8 个 `@tls` 大缓存数组从非零初值迁移为 `undefined`（`.tbss` 磁盘 0 字节）并配首次访问惰性初始化，零功能损失：
+  - [src/js/dom_binding.cp](file:///data/dev/capsurf/src/js/dom_binding.cp)：`g_acs_style` / `g_acs_nc_parent` / `g_acs_stamp` / `g_acs_root_font`（`-1.10 MiB` `.tdata`，复用既有 `g_acs_valid` 门控）。
+  - [src/cdp/network.cp](file:///data/dev/capsurf/src/cdp/network.cp)：`g_stored_bodies` / `g_cached_docs` / `g_pending_fetch_bodies`（`-270 KB` `.tdata`）。
+  - [src/cdp/session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：`g_cache_entries` / `g_bc_pending` / `g_worker_upstream`（`-133 KB` `.tdata`）。
+- 实测验收：`.tdata` 由 `1,562,152 B`（`1.49 MiB`）直降至 **`616 B`（`0.00 MiB`, `-99.96%`）**；`/root/.cap/bin/capsurf` 体积降至 **`16.71 MiB`（`17,523,616 B`）**，守护进程空闲 RSS 同步由 `~7.5 MiB` 降至 **`5.55 MiB`（`5,688 KB`）**；`cpc brief --strict-raii` 与 `verify_live_takeover.py` 全项 PASS；同步更新 [README.md](file:///data/dev/capsurf/README.md)。

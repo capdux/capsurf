@@ -3522,10 +3522,10 @@ fn buildAcsCacheStamp(dom_ctx: *const JsDomContext, cssom_epoch: f64): AcsCacheS
 const ACS_CACHE_SIZE: usize = 16;
 @tls let g_acs_valid: [ACS_CACHE_SIZE]bool = [false; ACS_CACHE_SIZE];
 @tls let g_acs_nid: [ACS_CACHE_SIZE]NodeId = [NULL_NODE; ACS_CACHE_SIZE];
-@tls let g_acs_stamp: [ACS_CACHE_SIZE]AcsCacheStamp = [AcsCacheStamp{}; ACS_CACHE_SIZE];
-@tls let g_acs_root_font: [ACS_CACHE_SIZE]f32 = [16.0; ACS_CACHE_SIZE];
-@tls let g_acs_style: [ACS_CACHE_SIZE]ComputedStyle = [ComputedStyle{}; ACS_CACHE_SIZE];
-@tls let g_acs_nc_parent: [ACS_CACHE_SIZE]ComputedStyle = [ComputedStyle{}; ACS_CACHE_SIZE];
+@tls let g_acs_stamp: [ACS_CACHE_SIZE]AcsCacheStamp = undefined;
+@tls let g_acs_root_font: [ACS_CACHE_SIZE]f32 = undefined;
+@tls let g_acs_style: [ACS_CACHE_SIZE]ComputedStyle = undefined;
+@tls let g_acs_nc_parent: [ACS_CACHE_SIZE]ComputedStyle = undefined;
 @tls let g_acs_has_nc_parent: [ACS_CACHE_SIZE]bool = [false; ACS_CACHE_SIZE];
 
 const PROP_CACHE_SIZE: usize = 64;

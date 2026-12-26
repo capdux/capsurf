@@ -2186,3 +2186,7 @@
 - **Worker `.any.js` 独立原型环境 & `UPSTREAM_BUG` 清点**：
   - `wpt_native_runner.cp` 对 `capsurf-wpt-worker-type` 专用环境通过 `JS_SetPrototype` 切换 `globalThis` 到 `DedicatedWorkerGlobalScope.prototype` 并移除 Window-only 构造器，使 `/html/dom/idlharness.any.html` 一次性 **`805/805 = 100% PASS`**；配合 `service-worker.https.html` 晋级，全库达 **`11,696 PASS / 0 FAIL / 105 UPSTREAM_BUG`（99.11%）**。
   - 其余 105 条均经源码级核验归档：71 条 `/editing/run/*?1001-2000` 分片尾页、20 条 WPT 上游测试用例自身缺陷（含 `aria-attribute-reflection-enumerated` 与 `subpixel-sizes-and-offsets`）、8 条三方引擎限制（7 WAMR + 1 QuickJS `Atomics.waitAsync`）、5 条手工/崩溃测试、1 条 BFCache 测试。
+
+### Phase 2838 (2026-12-27) — 📉 **标准完整版 `capsurf` 无损瘦身（`18.19 MiB -> 16.71 MiB`，RSS `5.55 MiB`）**
+- **关键发现**：在 CP/Zig 中，凡含非零默认值字段（如 `ComputedStyle{}` 的 `font_size: 16.0` 或任何 `[]u8 = []` 非空指针空切片）的 `@tls` 静态大数组会被整块放入 ELF `.tdata`（磁盘 PROGBITS + 线程启动拷贝脏页）。将其改为 `= undefined` 配合布尔门控/首次访问惰性初始化即可无损迁入 `.tbss`（磁盘 0 字节，空闲线程不触发缺页拷贝）。
+- **收益**：3 个文件（`dom_binding.cp`、`cdp/network.cp`、`cdp/session_hooks.cp`）将 `.tdata` 从 `1,562,152 B` 压至 `616 B`（`-99.96%`），标准完整版体积从 `19,074,304 B` 降至 **`17,523,616 B`（`16.71 MiB`）**，且空闲 RSS 顺带再降 ~2 MiB 至 **`5,688 KB`（`5.55 MiB`）**。

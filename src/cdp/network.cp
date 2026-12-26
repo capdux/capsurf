@@ -21,9 +21,19 @@ pub struct StoredResponseBody {
 }
 
 const MAX_STORED_BODIES: usize = 256;
-@tls let g_stored_bodies: [MAX_STORED_BODIES]StoredResponseBody = [StoredResponseBody{}; MAX_STORED_BODIES];
+@tls let g_stored_bodies: [MAX_STORED_BODIES]StoredResponseBody = undefined;
+@tls let g_stored_bodies_inited: bool = false;
 @tls let g_stored_body_cursor: usize = 0;
 @tls let g_doc_req_seq: u64 = 0;
+
+fn ensureStoredBodiesInit() {
+    if (g_stored_bodies_inited) return;
+    g_stored_bodies_inited = true;
+    let i: usize = 0;
+    while (i < MAX_STORED_BODIES) : (i += 1) {
+        g_stored_bodies[i] = StoredResponseBody{};
+    }
+}
 
 pub struct CachedDocEntry {
     used: bool = false,
@@ -38,8 +48,18 @@ pub struct CachedDocEntry {
 }
 
 const MAX_CACHED_DOCS: usize = 16;
-@tls let g_cached_docs: [MAX_CACHED_DOCS]CachedDocEntry = [CachedDocEntry{}; MAX_CACHED_DOCS];
+@tls let g_cached_docs: [MAX_CACHED_DOCS]CachedDocEntry = undefined;
+@tls let g_cached_docs_inited: bool = false;
 @tls let g_cached_doc_cursor: usize = 0;
+
+fn ensureCachedDocsInit() {
+    if (g_cached_docs_inited) return;
+    g_cached_docs_inited = true;
+    let i: usize = 0;
+    while (i < MAX_CACHED_DOCS) : (i += 1) {
+        g_cached_docs[i] = CachedDocEntry{};
+    }
+}
 
 pub fn recordCachedDoc(
     url: []const u8,
@@ -50,6 +70,7 @@ pub fn recordCachedDoc(
     html: []const u8,
 ) {
     if (url.len == 0 || url.len > 2048) return;
+    ensureCachedDocsInit();
     let slot: *CachedDocEntry = &g_cached_docs[0];
     let found = false;
     let i: usize = 0;
@@ -103,7 +124,7 @@ pub fn recordCachedDoc(
 }
 
 pub fn findCachedDoc(url: []const u8): (*const CachedDocEntry)? {
-    if (url.len == 0) return null;
+    if (url.len == 0 || !g_cached_docs_inited) return null;
     let i: usize = 0;
     while (i < MAX_CACHED_DOCS) : (i += 1) {
         if (g_cached_docs[i].used && g_cached_docs[i].url_len == url.len && std.mem.eql(u8, g_cached_docs[i].url_buf[0..g_cached_docs[i].url_len], url)) {
@@ -119,6 +140,7 @@ pub fn nextDocRequestId(out_buf: []u8): []const u8 {
 }
 
 pub fn clearDocResponseBodies() {
+    if (!g_stored_bodies_inited) return;
     let k: usize = 0;
     while (k < MAX_STORED_BODIES) : (k += 1) {
         if (g_stored_bodies[k].used) {
@@ -142,6 +164,7 @@ fn recordResponseBodyImpl(
     session_opt: (*const CdpPageSession)?,
 ) {
     if (request_id.len == 0) return;
+    ensureStoredBodiesInit();
     let slot: *StoredResponseBody = &g_stored_bodies[0];
     let found_existing = false;
     let k: usize = 0;
@@ -219,7 +242,7 @@ pub fn recordResponseBodyForSession(session: *const CdpPageSession, request_id: 
 }
 
 pub fn findResponseBody(request_id: []const u8): (*const StoredResponseBody)? {
-    if (request_id.len == 0) return null;
+    if (request_id.len == 0 || !g_stored_bodies_inited) return null;
     let i: usize = 0;
     while (i < MAX_STORED_BODIES) : (i += 1) {
         const slot = &g_stored_bodies[i];
@@ -328,8 +351,18 @@ pub struct PendingFetchBody {
 }
 
 const MAX_PENDING_FETCH_BODIES: usize = 32;
-@tls let g_pending_fetch_bodies: [MAX_PENDING_FETCH_BODIES]PendingFetchBody = [PendingFetchBody{}; MAX_PENDING_FETCH_BODIES];
+@tls let g_pending_fetch_bodies: [MAX_PENDING_FETCH_BODIES]PendingFetchBody = undefined;
+@tls let g_pending_fetch_bodies_inited: bool = false;
 @tls let g_pending_fetch_cursor: usize = 0;
+
+fn ensurePendingFetchBodiesInit() {
+    if (g_pending_fetch_bodies_inited) return;
+    g_pending_fetch_bodies_inited = true;
+    let i: usize = 0;
+    while (i < MAX_PENDING_FETCH_BODIES) : (i += 1) {
+        g_pending_fetch_bodies[i] = PendingFetchBody{};
+    }
+}
 
 fn dupePendingSlice(src: []const u8): []u8 {
     if (src.len == 0) return [];
@@ -388,6 +421,7 @@ fn writePendingFetchSlot(
     failed: bool,
 ) {
     if (url.len == 0) return;
+    ensurePendingFetchBodiesInit();
     let slot = &g_pending_fetch_bodies[g_pending_fetch_cursor % MAX_PENDING_FETCH_BODIES];
     g_pending_fetch_cursor += 1;
     unsafe {
@@ -610,7 +644,7 @@ pub fn consumePendingFetchBody(url: []const u8): PendingFetchResult {
 }
 
 pub fn consumePendingFetchBodyForSession(session_ptr: (*void)?, url: []const u8): PendingFetchResult {
-    if (url.len == 0) return PendingFetchResult{};
+    if (url.len == 0 || !g_pending_fetch_bodies_inited) return PendingFetchResult{};
     let i: usize = 0;
     while (i < MAX_PENDING_FETCH_BODIES) : (i += 1) {
         let slot = &g_pending_fetch_bodies[i];
