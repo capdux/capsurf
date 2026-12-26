@@ -15436,6 +15436,35 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 }
             }
 
+            let leaf_rel_dx: f32 = 0.0;
+            let leaf_rel_dy: f32 = 0.0;
+            if (!lf.is_block) {
+                let rel_anc = lf.parent_inline_idx;
+                let rel_guard: u32 = 0;
+                while (rel_anc >= 0 && @as(usize, @intCast(rel_anc)) < inline_count && rel_guard < 64) : (rel_guard += 1) {
+                    const rai: usize = @intCast(rel_anc);
+                    const rdom = inlines[rai].owner_dom_node;
+                    if (rdom != NULL_DOM_NODE) {
+                        if (acv := td_getComputedValues(ctx.styles, rdom)) {
+                            if (acv.position.position == .Relative) {
+                                const rel = td_computeRelativeOffsets(acv, b_cb.width, b_cb.height);
+                                leaf_rel_dx += rel.dx;
+                                leaf_rel_dy += rel.dy;
+                            }
+                        }
+                    }
+                    rel_anc = inlines[rai].parent_inline_idx;
+                }
+                if (leaf_rel_dx != 0.0 || leaf_rel_dy != 0.0) {
+                    leaf_rect.x += leaf_rel_dx;
+                    leaf_rect.y += leaf_rel_dy;
+                    f_frag.x += leaf_rel_dx;
+                    f_frag.y += leaf_rel_dy;
+                    l_frag.x += leaf_rel_dx;
+                    l_frag.y += leaf_rel_dy;
+                }
+            }
+
             if (!lf.is_block && !lf.is_pseudo) {
                 let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
                 leaf_rect.visible = lb.border_box.visible;
@@ -16105,6 +16134,35 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                         width: @max(0.0, (end_col_x + avail_inline) - start_col_x),
                         height: b_cb.height,
                     };
+                }
+            }
+
+            let leaf_rel_dx: f32 = 0.0;
+            let leaf_rel_dy: f32 = 0.0;
+            if (!lf.is_block) {
+                let rel_anc = lf.parent_inline_idx;
+                let rel_guard: u32 = 0;
+                while (rel_anc >= 0 && @as(usize, @intCast(rel_anc)) < inline_count && rel_guard < 64) : (rel_guard += 1) {
+                    const rai: usize = @intCast(rel_anc);
+                    const rdom = inlines[rai].owner_dom_node;
+                    if (rdom != NULL_DOM_NODE) {
+                        if (acv := td_getComputedValues(ctx.styles, rdom)) {
+                            if (acv.position.position == .Relative) {
+                                const rel = td_computeRelativeOffsets(acv, b_cb.width, if (bcv.box.height.kind != .Auto) b_cb.height else null);
+                                leaf_rel_dx += rel.dx;
+                                leaf_rel_dy += rel.dy;
+                            }
+                        }
+                    }
+                    rel_anc = inlines[rai].parent_inline_idx;
+                }
+                if (leaf_rel_dx != 0.0 || leaf_rel_dy != 0.0) {
+                    leaf_rect.x += leaf_rel_dx;
+                    leaf_rect.y += leaf_rel_dy;
+                    f_frag.x += leaf_rel_dx;
+                    f_frag.y += leaf_rel_dy;
+                    l_frag.x += leaf_rel_dx;
+                    l_frag.y += leaf_rel_dy;
                 }
             }
 

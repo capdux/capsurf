@@ -180,6 +180,7 @@ import {
     Cascade,
     ComputedStyle,
     CssPosition,
+    Display,
     DisplayKeyword,
     DisplayOutside,
     DisplayInside,
@@ -201,8 +202,11 @@ import {
     IntrinsicSizeKeyword,
     ClipPathKind,
     ClipRadiusKind,
+    PROP_FONT_SIZE,
+    PROP_FONT_FAMILY,
     PROP_JUSTIFY_CONTENT,
     PROP_ALIGN_ITEMS,
+    UNLAYERED_ORDER,
 } from "../css/cascade.cp";
 import { Direction } from "../css/bidi.cp";
 import { webidlThrowTypeError } from "./webidl_runtime.cp";
@@ -2501,13 +2505,37 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32,
 }
 
 fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: []u8, vw: f64, vh: f64): usize {
+    if (doc.root_element == NULL_NODE || @as(usize, doc.root_element) >= doc.nodes.items.len) return 0;
     let css_len: usize = 0;
-    let snid: usize = 0;
-    while (snid < doc.nodes.items.len) : (snid += 1) {
+    let dfs_stack: [4096]NodeId = [NULL_NODE; 4096];
+    let dfs_sp: usize = 0;
+    dfs_stack[0] = doc.root_element;
+    dfs_sp = 1;
+    let overflowed = false;
+    while (dfs_sp > 0) {
+        dfs_sp -= 1;
+        const cur_id = dfs_stack[dfs_sp];
+        const snid = @as(usize, cur_id);
+        if (snid >= doc.nodes.items.len) continue;
         const sn = &doc.nodes.items[snid];
         if (sn.node_type != NodeType.Element) continue;
-        if (!doc.isConnectedNode(@as(NodeId, @intCast(snid)))) continue;
-        if (directShadowRoot(doc, @as(NodeId, @intCast(snid))) != NULL_NODE) continue;
+        if (!std.ascii.eqlIgnoreCase(sn.tag_name, "template")) {
+            let ch = sn.last_child;
+            while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+                const ch_node = &doc.nodes.items[@as(usize, ch)];
+                if (ch_node.node_type == NodeType.Element) {
+                    if (dfs_sp < dfs_stack.len) {
+                        dfs_stack[dfs_sp] = ch;
+                        dfs_sp += 1;
+                    } else {
+                        overflowed = true;
+                        break;
+                    }
+                }
+                ch = ch_node.prev_sibling;
+            }
+            if (overflowed) break;
+        }
         if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
             const media_attr = sn.getAttribute("media") ?? "";
             if (!linkMediaMatchesScreen(media_attr, vw, vh)) continue;
@@ -2643,6 +2671,38 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
                         }
                     }
                 }
+            }
+        }
+    }
+    if (!overflowed) return css_len;
+    // Fallback linear scan for pathological >4096-deep DOM trees
+    css_len = 0;
+    let fb_nid: usize = 0;
+    while (fb_nid < doc.nodes.items.len) : (fb_nid += 1) {
+        const sn = &doc.nodes.items[fb_nid];
+        if (sn.node_type != NodeType.Element) continue;
+        if (!doc.isConnectedNode(@as(NodeId, @intCast(fb_nid)))) continue;
+        if (directShadowRoot(doc, @as(NodeId, @intCast(fb_nid))) != NULL_NODE) continue;
+        if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+            const media_attr = sn.getAttribute("media") ?? "";
+            if (!linkMediaMatchesScreen(media_attr, vw, vh)) continue;
+            if (sn.text_content.len > 0) {
+                const copy_len = @min(sn.text_content.len, css_buf.len - css_len);
+                @memcpy(css_buf[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
+                css_len += copy_len;
+            }
+            let child = sn.first_child;
+            while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) : (child = doc.nodes.items[@as(usize, child)].next_sibling) {
+                const scn = &doc.nodes.items[@as(usize, child)];
+                if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
+                    const copy_len = @min(scn.text_content.len, css_buf.len - css_len);
+                    @memcpy(css_buf[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
+                    css_len += copy_len;
+                }
+            }
+            if (css_len < css_buf.len) {
+                css_buf[css_len] = '\n';
+                css_len += 1;
             }
         }
     }
@@ -3207,6 +3267,350 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     return styles;
 }
 
+fn selectorIsPseudoElementFast(raw_sel: []const u8): bool {
+    if (std.mem.indexOfScalar(u8, raw_sel, ':') == null) return false;
+    if (std.mem.indexOf(u8, raw_sel, "::") != null) return true;
+    let i: usize = 0;
+    while (i < raw_sel.len) : (i += 1) {
+        if (raw_sel[i] == ':') {
+            const rest = raw_sel[i + 1 ..];
+            if (std.ascii.startsWithIgnoreCase(rest, "before") ||
+                std.ascii.startsWithIgnoreCase(rest, "after") ||
+                std.ascii.startsWithIgnoreCase(rest, "first-letter") ||
+                std.ascii.startsWithIgnoreCase(rest, "first-line")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn declNeedsFullCascadeFast(name_raw: []const u8, val_raw: []const u8): bool {
+    const name = std.mem.trim(u8, name_raw, " \t\r\n");
+    if (name.len >= 2 && name[0] == '-' && name[1] == '-') return true;
+    if (std.ascii.eqlIgnoreCase(name, "all")) return true;
+    const val = std.mem.trim(u8, val_raw, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(val, "revert") ||
+        std.ascii.eqlIgnoreCase(val, "revert-layer") ||
+        std.ascii.eqlIgnoreCase(val, "revert-rule")) {
+        return true;
+    }
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const c = val[i];
+        if (c == 'v' || c == 'V') {
+            if (i + 4 <= val.len && std.ascii.eqlIgnoreCase(val[i .. i + 4], "var(")) return true;
+        } else if (c == 'a' || c == 'A') {
+            if (i + 5 <= val.len && std.ascii.eqlIgnoreCase(val[i .. i + 5], "attr(")) return true;
+        } else if (c == 'l' || c == 'L') {
+            if (i + 11 <= val.len && std.ascii.eqlIgnoreCase(val[i .. i + 11], "light-dark(")) return true;
+        } else if (c == 'c' || c == 'C') {
+            if (i + 3 <= val.len && (val[i + 1] == 'q' || val[i + 1] == 'Q')) {
+                const c2 = val[i + 2];
+                if (c2 == 'w' || c2 == 'W' || c2 == 'h' || c2 == 'H' ||
+                    c2 == 'i' || c2 == 'I' || c2 == 'b' || c2 == 'B' ||
+                    c2 == 'm' || c2 == 'M') {
+                    return true;
+                }
+            }
+        } else if (i > 0 && ((val[i - 1] >= '0' && val[i - 1] <= '9') || val[i - 1] == '.')) {
+            if ((c == 'v' || c == 'V') && i + 2 <= val.len) {
+                const c1 = val[i + 1];
+                if (c1 == 'w' || c1 == 'W' || c1 == 'h' || c1 == 'H' ||
+                    c1 == 'i' || c1 == 'I' || c1 == 'b' || c1 == 'B' ||
+                    c1 == 'm' || c1 == 'M') {
+                    return true;
+                }
+            } else if ((c == 's' || c == 'S' || c == 'l' || c == 'L' || c == 'd' || c == 'D') && i + 3 <= val.len) {
+                const c1 = val[i + 1];
+                const c2 = val[i + 2];
+                if ((c1 == 'v' || c1 == 'V') && (c2 == 'w' || c2 == 'W' || c2 == 'h' || c2 == 'H' || c2 == 'i' || c2 == 'I' || c2 == 'b' || c2 == 'B' || c2 == 'm' || c2 == 'M')) {
+                    return true;
+                }
+            } else if ((c == 'l' || c == 'L') && i + 2 <= val.len && (val[i + 1] == 'h' || val[i + 1] == 'H')) {
+                return true;
+            } else if ((c == 'r' || c == 'R') && i + 3 <= val.len && (val[i + 1] == 'l' || val[i + 1] == 'L') && (val[i + 2] == 'h' || val[i + 2] == 'H')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn getCachedStyleSheetFast(dom_ctx: *JsDomContext): (*StyleSheet)? {
+    if (dom_ctx.cached_sheet == null || dom_ctx.cached_css_buf == null) return null;
+    if (dom_ctx.cached_sheet_css_len >= 65536) return null;
+    let vw: f32 = 1280.0;
+    let vh: f32 = 720.0;
+    if (lt := dom_ctx.layout) {
+        vw = lt.viewport_width;
+        vh = lt.viewport_height;
+    }
+    if (vw != dom_ctx.cached_sheet_vw || vh != dom_ctx.cached_sheet_vh ||
+        dom_ctx.emulated_media_print != dom_ctx.cached_sheet_print ||
+        dom_ctx.device_scale_factor != dom_ctx.cached_sheet_dpr) {
+        return null;
+    }
+    let css_buf: [65536]u8 = undefined;
+    let css_len = appendExternalCss(&css_buf, 0, dom_ctx.external_css);
+    if (css_len > 0 && css_len < css_buf.len) {
+        css_buf[css_len] = '\n';
+        css_len += 1;
+    }
+    css_len += collectDocCssInto(dom_ctx.doc, dom_ctx.cookie_jar, css_buf[css_len..], @as(f64, vw), @as(f64, vh));
+    css_len = appendAdoptedCss(&css_buf, css_len, dom_ctx.adopted_css);
+    if (css_len != dom_ctx.cached_sheet_css_len) return null;
+    let css_hash: u64 = 0xcbf29ce484222325;
+    for (b of css_buf[0..css_len]) {
+        css_hash ^= @as(u64, b);
+        css_hash = css_hash *% 0x100000001b3;
+    }
+    if (css_hash != dom_ctx.cached_sheet_css_hash) return null;
+    return dom_ctx.cached_sheet;
+}
+
+fn computeAncestorChainStyle(
+    dom_ctx: *JsDomContext,
+    target_nid: NodeId,
+    out_style: *ComputedStyle,
+    out_non_contents_parent: *ComputedStyle,
+    out_has_non_contents_parent: *bool,
+): bool {
+    const doc = dom_ctx.doc;
+    if (doc.in_quirks_mode) return false;
+    if (target_nid == NULL_NODE || @as(usize, target_nid) >= doc.nodes.items.len) return false;
+    if (doc.nodes.items[@as(usize, target_nid)].node_type != NodeType.Element) return false;
+
+    const sheet_ptr = getCachedStyleSheetFast(dom_ctx) ?? return false;
+    if (sheet_ptr.container_rule_count > 0 ||
+        sheet_ptr.property_rule_count > 0 ||
+        sheet_ptr.font_face_count > 0 ||
+        sheet_ptr.counter_style_count > 0) {
+        return false;
+    }
+
+    let chain: [128]NodeId = [NULL_NODE; 128];
+    let depth: usize = 0;
+    let cur = target_nid;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len) {
+        if (depth >= chain.len) return false;
+        const cn = &doc.nodes.items[@as(usize, cur)];
+        if (cn.node_type == NodeType.Document) {
+            if (std.mem.eql(u8, cn.tag_name, "#shadow-root")) return false;
+            break;
+        }
+        if (cn.node_type != NodeType.Element) return false;
+        if (cn.shadow_root != NULL_NODE) return false;
+        chain[depth] = cur;
+        depth += 1;
+        cur = cn.parent;
+    }
+    if (depth == 0) return false;
+
+    let effective_root_font_px: f32 = 16.0;
+    let prev_style = ComputedStyle{};
+    let has_prev = false;
+    let last_nc_parent = ComputedStyle{};
+    let has_nc_parent = false;
+
+    let idx = depth;
+    while (idx > 0) {
+        idx -= 1;
+        const anc_id = chain[idx];
+        const node = &doc.nodes.items[@as(usize, anc_id)];
+        if (node.hasTag("bdi") || node.hasTag("bdo") ||
+            node.hasTag("table") || node.hasTag("td") || node.hasTag("th") ||
+            node.hasTag("img") || node.hasTag("iframe") || node.hasTag("object") ||
+            node.hasTag("embed") || node.hasTag("video") ||
+            node.hasTag("details") || node.hasTag("summary")) {
+            return false;
+        }
+        if (node.hasAttribute("dir") || node.hasAttribute("fill") ||
+            node.hasAttribute("stroke-width") || node.hasAttribute("clip")) {
+            return false;
+        }
+        if (node.inline_style.len > 0 && std.mem.indexOf(u8, node.inline_style, "/*") != null) {
+            return false;
+        }
+
+        let style = ComputedStyle{};
+        const p_ptr: (*const ComputedStyle)? = if (has_prev) &prev_style else null;
+        style.initForNode(node, p_ptr);
+
+        let matched_rules: [64]usize = [0; 64];
+        let matched_specs: [64]u32 = [0; 64];
+        let matched_rule_cnt: usize = 0;
+        let r_i: usize = 0;
+        while (r_i < sheet_ptr.rule_count) : (r_i += 1) {
+            const rules = sheet_ptr.rules_ptr ?? break;
+            const rule = &rules[r_i];
+            if (rule.scope_shadow_root != NULL_NODE) continue;
+            let has_non_pseudo = false;
+            let si_p: usize = 0;
+            while (si_p < rule.selectors.count) : (si_p += 1) {
+                if (!selectorIsPseudoElementFast(rule.selectors.selectors[si_p].raw)) {
+                    has_non_pseudo = true;
+                    break;
+                }
+            }
+            if (!has_non_pseudo && rule.selectors.count > 0) continue;
+            let vis_only = false;
+            if (best_spec := Matcher.matchBestSpecificityWithVisited(doc, anc_id, &rule.selectors, &vis_only)) {
+                if (vis_only) return false;
+                if (matched_rule_cnt >= 64) return false;
+                matched_rules[matched_rule_cnt] = r_i;
+                matched_specs[matched_rule_cnt] = best_spec;
+                matched_rule_cnt += 1;
+                let cd_c: usize = 0;
+                while (cd_c < rule.decl_count) : (cd_c += 1) {
+                    if (declNeedsFullCascadeFast(rule.declarations[cd_c].name, rule.declarations[cd_c].value)) return false;
+                }
+                let ci_c: usize = 0;
+                while (ci_c < rule.important_count) : (ci_c += 1) {
+                    if (declNeedsFullCascadeFast(rule.important_declarations[ci_c].name, rule.important_declarations[ci_c].value)) return false;
+                }
+            }
+        }
+
+        const clean_inline = node.inline_style;
+        if (clean_inline.len > 0) {
+            let it_chk = std.mem.splitScalar(u8, clean_inline, ';');
+            while (raw_decl := it_chk.next()) {
+                if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
+                    if (declNeedsFullCascadeFast(prop.name, prop.value)) return false;
+                }
+            }
+        }
+
+        let source_order: u32 = 1;
+        // Pass 2a: font-size, font, line-height, direction, writing-mode
+        let fs_pass: u8 = 0;
+        while (fs_pass < 5) : (fs_pass += 1) {
+            const target_prop = if (fs_pass == 0) "font-size" else if (fs_pass == 1) "font" else if (fs_pass == 2) "line-height" else if (fs_pass == 3) "direction" else "writing-mode";
+            let fs_order: u32 = source_order;
+            let fs_mr_i: usize = 0;
+            while (fs_mr_i < matched_rule_cnt) : (fs_mr_i += 1) {
+                const rules = sheet_ptr.rules_ptr ?? break;
+                const rule = &rules[matched_rules[fs_mr_i]];
+                const best_spec = matched_specs[fs_mr_i];
+                let d_i: usize = 0;
+                while (d_i < rule.decl_count) : (d_i += 1) {
+                    const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, fs_order);
+                    fs_order += 1;
+                    const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
+                    if (std.ascii.eqlIgnoreCase(dname, target_prop)) {
+                        style.applyProperty(&rule.declarations[d_i], w, effective_root_font_px);
+                    }
+                }
+                let imp_i: usize = 0;
+                while (imp_i < rule.important_count) : (imp_i += 1) {
+                    const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, fs_order);
+                    fs_order += 1;
+                    const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
+                    if (std.ascii.eqlIgnoreCase(iname, target_prop)) {
+                        style.applyProperty(&rule.important_declarations[imp_i], w, effective_root_font_px);
+                    }
+                }
+            }
+            if (clean_inline.len > 0) {
+                let it_fs = std.mem.splitScalar(u8, clean_inline, ';');
+                while (raw_decl := it_fs.next()) {
+                    if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
+                        const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, fs_order);
+                        fs_order += 1;
+                        const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                        if (std.ascii.eqlIgnoreCase(pname, target_prop)) {
+                            style.applyProperty(&prop, w, effective_root_font_px);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass 2b: regular declarations
+        let mr_i: usize = 0;
+        while (mr_i < matched_rule_cnt) : (mr_i += 1) {
+            const rules = sheet_ptr.rules_ptr ?? break;
+            const rule = &rules[matched_rules[mr_i]];
+            const best_spec = matched_specs[mr_i];
+            let d_i: usize = 0;
+            while (d_i < rule.decl_count) : (d_i += 1) {
+                const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, source_order);
+                source_order += 1;
+                const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(dname, "font-size") &&
+                    !std.ascii.eqlIgnoreCase(dname, "font") &&
+                    !std.ascii.eqlIgnoreCase(dname, "line-height")) {
+                    style.applyProperty(&rule.declarations[d_i], w, effective_root_font_px);
+                }
+            }
+            let imp_i: usize = 0;
+            while (imp_i < rule.important_count) : (imp_i += 1) {
+                const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, source_order);
+                source_order += 1;
+                const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
+                if (!std.ascii.eqlIgnoreCase(iname, "font-size") &&
+                    !std.ascii.eqlIgnoreCase(iname, "font") &&
+                    !std.ascii.eqlIgnoreCase(iname, "line-height")) {
+                    style.applyProperty(&rule.important_declarations[imp_i], w, effective_root_font_px);
+                }
+            }
+        }
+        if (clean_inline.len > 0) {
+            let it = std.mem.splitScalar(u8, clean_inline, ';');
+            while (raw_decl := it.next()) {
+                if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
+                    const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
+                    source_order += 1;
+                    const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                    if (!std.ascii.eqlIgnoreCase(pname, "font-size") &&
+                        !std.ascii.eqlIgnoreCase(pname, "font") &&
+                        !std.ascii.eqlIgnoreCase(pname, "line-height")) {
+                        style.applyProperty(&prop, w, effective_root_font_px);
+                    }
+                }
+            }
+        }
+
+        // Bail to full cascade on rare post-processing edge cases
+        if (style.weights[PROP_FONT_SIZE] == 0 && style.weights[PROP_FONT_FAMILY] > 0 && style.font_size_px == 16.0 && style.isPrimaryGenericMonospace()) return false;
+        if (style.has_own_tab_size_lpa || style.has_own_border_spacing_lpa || style.has_own_word_spacing_lpa) return false;
+        if (style.has_bg_light_dark || style.has_color_light_dark ||
+            style.has_border_top_light_dark || style.has_border_right_light_dark ||
+            style.has_border_bottom_light_dark || style.has_border_left_light_dark) return false;
+        if (style.color_scheme.isDarkUsed()) return false;
+        if (style.display.isWebkitBox()) return false;
+        if (style.parent_zoom * style.zoom != 1.0) return false;
+        if (style.animation_name_len > 0) return false;
+        if (anc_id == doc.root_element && style.display.isContents()) {
+            style.display = Display.block();
+        }
+        style.finalizeBorders();
+        if (anc_id == doc.root_element) {
+            if (style.overflow_x == OverflowMode.Scroll || style.overflow_y == OverflowMode.Scroll || style.scrollbar_gutter_stable) {
+                return false;
+            }
+            if (std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
+                effective_root_font_px = style.font_size_px;
+            }
+        }
+
+        if (idx > 0) {
+            if (!style.display.isContents()) {
+                last_nc_parent = style;
+                has_nc_parent = true;
+            }
+        }
+        prev_style = style;
+        has_prev = true;
+    }
+
+    out_style.* = prev_style;
+    out_non_contents_parent.* = last_nc_parent;
+    out_has_non_contents_parent.* = has_nc_parent;
+    return true;
+}
+
 fn formatCssPxVal(out_buf: []u8, px_in: f32): []const u8 {
     const n = @as(f64, px_in);
     if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0px";
@@ -3485,11 +3889,20 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     const el: *JsElement = unsafe { @ptrCast(@alignCast(el_ptr.?)) };
     const nid_u = @as(usize, el.node_id);
     if (el.node_id == NULL_NODE) return jsBool(false);
-    const styles_opt = ensureComputedStylesCached(dom_ctx);
-    if (styles_opt == null) return jsBool(false);
-    const styles = styles_opt.?;
-    if (nid_u >= styles.len) return jsBool(false);
-    const cs = &styles[nid_u];
+    let single_st = ComputedStyle{};
+    let single_p = ComputedStyle{};
+    let single_has_p = false;
+    let cs: *const ComputedStyle = &single_st;
+    const has_clean_full = !dom_ctx.styles_dirty && dom_ctx.cached_styles != null && nid_u < dom_ctx.cached_styles.?.len;
+    if (has_clean_full) {
+        cs = &dom_ctx.cached_styles.?[nid_u];
+    } else if (!computeAncestorChainStyle(dom_ctx, el.node_id, &single_st, &single_p, &single_has_p)) {
+        const styles_opt = ensureComputedStylesCached(dom_ctx);
+        if (styles_opt == null) return jsBool(false);
+        const styles = styles_opt.?;
+        if (nid_u >= styles.len) return jsBool(false);
+        cs = &styles[nid_u];
+    }
     const has_tx = !cs.transform_tx.is_auto && !cs.transform_tx.is_none &&
         (cs.transform_tx.length.value != 0.0 || cs.transform_tx.is_calc || cs.transform_tx.has_anim_mix);
     const has_ty = !cs.transform_ty.is_auto && !cs.transform_ty.is_none &&
@@ -3605,16 +4018,74 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
     if (prop.len == 0) return jsNull();
     if (!isNativeComputedProp(prop)) return jsNull();
 
-    if (isLayoutBoxComputedProp(prop)) {
-        ensureLayoutUpToDate(dom_ctx);
+    let single_style = ComputedStyle{};
+    let single_parent_style = ComputedStyle{};
+    let single_has_parent = false;
+    let use_single_style = false;
+
+    const is_layout_prop = isLayoutBoxComputedProp(prop);
+    if (!is_layout_prop || dom_ctx.layout == null) {
+        const has_clean_full = !dom_ctx.styles_dirty &&
+            dom_ctx.cached_styles != null &&
+            nid_u < dom_ctx.cached_styles.?.len &&
+            (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(doc));
+        if (!has_clean_full) {
+            if (computeAncestorChainStyle(dom_ctx, @as(NodeId, @intCast(nid_u)), &single_style, &single_parent_style, &single_has_parent)) {
+                use_single_style = true;
+            }
+        }
+    } else if (dom_ctx.layout_dirty && dom_ctx.last_anim_len == 0 &&
+        (std.mem.eql(u8, prop, "width") || std.mem.eql(u8, prop, "height"))) {
+        if (computeAncestorChainStyle(dom_ctx, @as(NodeId, @intCast(nid_u)), &single_style, &single_parent_style, &single_has_parent)) {
+            const is_normal_block = !single_style.display.is_keyword &&
+                single_style.display.pair.outside == DisplayOutside.Block &&
+                single_style.display.pair.inside == DisplayInside.Flow &&
+                single_style.box_sizing == BoxSizing.ContentBox &&
+                single_style.writing_mode == WritingMode.HorizontalTb &&
+                single_style.aspect_ratio == 0.0 &&
+                !isReplacedElementTag(doc.nodes.items[nid_u].tag_name);
+            const parent_normal_block = single_has_parent &&
+                !single_parent_style.display.is_keyword &&
+                single_parent_style.display.pair.outside == DisplayOutside.Block &&
+                single_parent_style.display.pair.inside == DisplayInside.Flow;
+            if (is_normal_block && parent_normal_block) {
+                if (std.mem.eql(u8, prop, "height") &&
+                    !single_style.height.is_auto && !single_style.height.is_none &&
+                    !single_style.height.is_calc && !single_style.height.has_anim_mix &&
+                    single_style.height.length.unit == CssUnit.Px &&
+                    single_style.height.length.value >= 0.0 &&
+                    single_style.min_height.is_auto && single_style.max_height.is_none) {
+                    let out_buf_fast: [128]u8 = undefined;
+                    const h_px: f32 = @floatCast(single_style.height.length.value);
+                    return jsNewString(ctx, formatCssPxVal(&out_buf_fast, h_px));
+                }
+                if (std.mem.eql(u8, prop, "width") &&
+                    !single_style.width.is_auto && !single_style.width.is_none &&
+                    !single_style.width.is_calc && !single_style.width.has_anim_mix &&
+                    single_style.width.length.unit == CssUnit.Px &&
+                    single_style.width.length.value >= 0.0 &&
+                    single_style.min_width.is_auto && single_style.max_width.is_none) {
+                    let out_buf_fast: [128]u8 = undefined;
+                    const w_px: f32 = @floatCast(single_style.width.length.value);
+                    return jsNewString(ctx, formatCssPxVal(&out_buf_fast, w_px));
+                }
+            }
+        }
     }
 
-    const styles_opt = ensureComputedStylesCached(dom_ctx);
-    if (styles_opt == null) return jsNull();
-    const styles = styles_opt.?;
-    if (nid_u >= styles.len) return jsNull();
-
-    const st = &styles[nid_u];
+    let empty_styles_arr: [0]ComputedStyle = [];
+    let styles: []ComputedStyle = empty_styles_arr[0..0];
+    let st: *const ComputedStyle = &single_style;
+    if (!use_single_style) {
+        if (is_layout_prop) {
+            ensureLayoutUpToDate(dom_ctx);
+        }
+        const styles_opt = ensureComputedStylesCached(dom_ctx);
+        if (styles_opt == null) return jsNull();
+        styles = styles_opt.?;
+        if (nid_u >= styles.len) return jsNull();
+        st = &styles[nid_u];
+    }
     if (st.has_all_shorthand) return jsNull();
     let vw: f32 = 1280.0;
     let vh: f32 = 720.0;
@@ -3721,7 +4192,13 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.height, vh, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "min-width")) {
-        if (st.min_width.is_auto && !isFlexOrGridItem(doc, styles, nid_u, st)) {
+        const is_fg_w = if (use_single_style)
+            (st.position != CssPosition.Absolute && st.position != CssPosition.Fixed &&
+             single_has_parent && !single_parent_style.display.is_keyword &&
+             (single_parent_style.display.pair.inside == DisplayInside.Flex || single_parent_style.display.pair.inside == DisplayInside.Grid))
+        else
+            isFlexOrGridItem(doc, styles, nid_u, st);
+        if (st.min_width.is_auto && !is_fg_w) {
             return jsNewString(ctx, "0px");
         }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_width, vw, st.font_size_px, vw, vh));
@@ -3730,7 +4207,13 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.max_width, vw, st.font_size_px, vw, vh));
     }
     if (std.mem.eql(u8, prop, "min-height")) {
-        if (st.min_height.is_auto && !isFlexOrGridItem(doc, styles, nid_u, st)) {
+        const is_fg_h = if (use_single_style)
+            (st.position != CssPosition.Absolute && st.position != CssPosition.Fixed &&
+             single_has_parent && !single_parent_style.display.is_keyword &&
+             (single_parent_style.display.pair.inside == DisplayInside.Flex || single_parent_style.display.pair.inside == DisplayInside.Grid))
+        else
+            isFlexOrGridItem(doc, styles, nid_u, st);
+        if (st.min_height.is_auto && !is_fg_h) {
             return jsNewString(ctx, "0px");
         }
         return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_height, vh, st.font_size_px, vw, vh));

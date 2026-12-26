@@ -6175,6 +6175,30 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         return desc;
     }
 
+    if (st := gcsGetNativeState(state_obj)) {
+        const element = JS_GetPropertyStr(ctx, state_obj, "el");
+        defer JS_FreeValue(ctx, element);
+        const live_doc = JS_GetPropertyStr(ctx, state_obj, "doc");
+        defer JS_FreeValue(ctx, live_doc);
+        if (gcsIsObj(element) && gcsIsConnected(ctx, element)) {
+            const nat_prop = if (std.mem.eql(u8, p, "cssFloat")) "float" else p;
+            if (nv := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, nat_prop)) {
+                const final_v = if (std.mem.eql(u8, p, "gridLanesDirection") || std.mem.eql(u8, p, "grid-lanes-direction"))
+                    gcsCanonicalizeGridLanesDirection(alloc, nv)
+                else if (std.mem.eql(u8, nv, "first baseline") && isAlignBaselineProp(p))
+                    "baseline"
+                else
+                    nv;
+                const desc = JS_NewObject(ctx);
+                * = JS_SetPropertyStr(ctx, desc, "value", jsNewString(ctx, final_v));
+                * = JS_SetPropertyStr(ctx, desc, "writable", jsFalse());
+                * = JS_SetPropertyStr(ctx, desc, "enumerable", jsFalse());
+                * = JS_SetPropertyStr(ctx, desc, "configurable", jsTrue());
+                return desc;
+            }
+        }
+    }
+
     const cmap = gcsEnsureLiveComputed(ctx, alloc, global_obj, state_obj);
     defer JS_FreeValue(ctx, cmap);
 
