@@ -3162,6 +3162,398 @@ fn gcsHasCssAnimOrTransProps(ctx: *JSContext, map: JSValue): bool {
         gcsMapHas(ctx, map, "animation");
 }
 
+fn gcsIsSizingOnlyProp(k: []const u8): bool {
+    return std.mem.eql(u8, k, "width") ||
+        std.mem.eql(u8, k, "height") ||
+        std.mem.eql(u8, k, "block-size") ||
+        std.mem.eql(u8, k, "inline-size") ||
+        std.mem.eql(u8, k, "min-width") ||
+        std.mem.eql(u8, k, "max-width") ||
+        std.mem.eql(u8, k, "min-height") ||
+        std.mem.eql(u8, k, "max-height") ||
+        std.mem.eql(u8, k, "min-block-size") ||
+        std.mem.eql(u8, k, "max-block-size") ||
+        std.mem.eql(u8, k, "min-inline-size") ||
+        std.mem.eql(u8, k, "max-inline-size") ||
+        std.mem.eql(u8, k, "flex-basis");
+}
+
+fn gcsSizingPropNeedsMid(k: []const u8): bool {
+    return std.mem.eql(u8, k, "min-width") ||
+        std.mem.eql(u8, k, "max-width") ||
+        std.mem.eql(u8, k, "min-height") ||
+        std.mem.eql(u8, k, "max-height") ||
+        std.mem.eql(u8, k, "flex-basis");
+}
+
+fn gcsSizingPropNeedsCsNorm(k: []const u8): bool {
+    return std.mem.eql(u8, k, "min-width") ||
+        std.mem.eql(u8, k, "max-width") ||
+        std.mem.eql(u8, k, "min-height") ||
+        std.mem.eql(u8, k, "max-height") ||
+        std.mem.eql(u8, k, "min-block-size") ||
+        std.mem.eql(u8, k, "max-block-size") ||
+        std.mem.eql(u8, k, "min-inline-size") ||
+        std.mem.eql(u8, k, "max-inline-size");
+}
+
+fn gcsHasLoadedAhemFamilies(ctx: *JSContext, global_obj: JSValue): bool {
+    const tbl = JS_GetPropertyStr(ctx, global_obj, "__capsurf_loaded_ahem_families");
+    const has_tbl = gcsIsObj(tbl);
+    JS_FreeValue(ctx, tbl);
+    return has_tbl;
+}
+
+fn gcsHasComplexTimingProp(ctx: *JSContext, alloc: std.mem.Allocator, raw_map: JSValue): bool {
+    const time_props: [4][]const u8 = ["transition-delay", "transition-duration", "animation-delay", "animation-duration"];
+    for (tk of time_props) {
+        if (tv := gcsMapGetOpt(ctx, alloc, raw_map, tk)) {
+            if (tv.len > 0) {
+                if (gcsContainsAsciiCI(tv, "calc(") || gcsContainsAsciiCI(tv, "sign(") ||
+                    gcsContainsAsciiCI(tv, "min(") || gcsContainsAsciiCI(tv, "max(") ||
+                    gcsContainsAsciiCI(tv, "clamp(") || gcsContainsAsciiCI(tv, "ms")) {
+                    return true;
+                }
+                if (std.mem.eql(u8, tk, "animation-duration") && gcsEqlCI(gcsTrim(tv), "auto")) {
+                    return true;
+                }
+            }
+        }
+    }
+    const tf_props: [2][]const u8 = ["transition-timing-function", "animation-timing-function"];
+    for (tfk of tf_props) {
+        if (tfv := gcsMapGetOpt(ctx, alloc, raw_map, tfk)) {
+            if (tfv.len > 0) {
+                if (gcsContainsAsciiCI(tfv, "calc(") || gcsContainsAsciiCI(tfv, "sign(") ||
+                    gcsContainsAsciiCI(tfv, "step-start") || gcsContainsAsciiCI(tfv, "step-end")) {
+                    return true;
+                }
+            }
+        }
+    }
+    if (tp := gcsMapGetOpt(ctx, alloc, raw_map, "transition-property")) {
+        if (std.mem.indexOfScalar(u8, tp, ',') != null) return true;
+    }
+    if (an := gcsMapGetOpt(ctx, alloc, raw_map, "animation-name")) {
+        if (std.mem.indexOfAny(u8, an, "\"'()") != null) return true;
+    }
+    return false;
+}
+
+fn gcsApplySizingUsedValuesOnly(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    element: JSValue,
+    cmap: JSValue,
+    jp: JSValue,
+    needs_mid: bool,
+    needs_cs_norm: bool,
+) {
+    const prev_active = JS_GetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl");
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl", JS_DupValue(ctx, element));
+
+    const state_obj = JS_NewObject(ctx);
+    let args: [4]JSValue = [element, cmap, jp, state_obj];
+
+    const f1 = JS_GetPropertyStr(ctx, global_obj, "__capsurf_win_applyUsedValuesPart1");
+    let done = false;
+    if (JS_IsFunction(ctx, f1)) {
+        const r1 = JS_Call(ctx, f1, global_obj, 4, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(r1)) {
+            gcsClearEx(ctx);
+        } else {
+            done = JS_ToBool(ctx, r1) != 0;
+            JS_FreeValue(ctx, r1);
+        }
+    }
+    JS_FreeValue(ctx, f1);
+
+    if (!done && needs_mid) {
+        const fmid = JS_GetPropertyStr(ctx, global_obj, "__capsurf_win_applyUsedValuesMid");
+        if (JS_IsFunction(ctx, fmid)) {
+            const rmid = JS_Call(ctx, fmid, global_obj, 4, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(rmid)) {
+                gcsClearEx(ctx);
+            } else {
+                JS_FreeValue(ctx, rmid);
+            }
+        }
+        JS_FreeValue(ctx, fmid);
+    }
+
+    if (!done && needs_cs_norm) {
+        const norm_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_normalizeCssValue");
+        if (JS_IsFunction(ctx, norm_fn)) {
+            const cs_props: [8][]const u8 = [
+                "min-width", "min-height", "max-width", "max-height",
+                "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+            ];
+            for (ck of cs_props) {
+                if (cv_raw := gcsMapGetOpt(ctx, alloc, cmap, ck)) {
+                    const cv = gcsTrim(cv_raw);
+                    if (cv.len >= 12 && gcsStartsWithCI(cv, "calc-size(")) {
+                        const jk = jsNewString(ctx, ck);
+                        const jv = jsNewString(ctx, cv);
+                        let nargs: [2]JSValue = [jk, jv];
+                        const res = JS_Call(ctx, norm_fn, global_obj, 2, unsafe { @ptrCast(&nargs[0]) });
+                        JS_FreeValue(ctx, jk);
+                        JS_FreeValue(ctx, jv);
+                        if (jsIsException(res)) {
+                            gcsClearEx(ctx);
+                        } else {
+                            const ns = gcsToStr(ctx, alloc, res);
+                            JS_FreeValue(ctx, res);
+                            if (ns.len > 0) gcsMapSetStr(ctx, cmap, ck, ns);
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, norm_fn);
+    }
+
+    JS_FreeValue(ctx, state_obj);
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl", prev_active);
+}
+
+fn gcsTryFastSingleSizingComputed(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    element: JSValue,
+    normalized_pseudo: []const u8,
+    live_doc: JSValue,
+    prop_kebab: []const u8,
+): ([]const u8)? {
+    if (!gcsIsSizingOnlyProp(prop_kebab)) return null;
+    if (normalized_pseudo.len != 0) return null;
+    if (!gcsIsObj(element) || gcsGetNodeType(ctx, element) != 1 || !gcsIsConnected(ctx, element)) return null;
+    if (g_in_gcs_vp_dims) return null;
+    if (gcsHasLoadedAhemFamilies(ctx, global_obj)) return null;
+    if (gcsIsSvgElement(ctx, alloc, element)) return null;
+
+    const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");
+    const is_capturing = JS_ToBool(ctx, cap_val) != 0;
+    JS_FreeValue(ctx, cap_val);
+    if (is_capturing) return null;
+
+    const flush_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_flushPendingStyleChecks");
+    if (JS_IsFunction(ctx, flush_fn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = JS_Call(ctx, flush_fn, global_obj, 0, unsafe { @ptrCast(&dummy[0]) });
+        if (jsIsException(r)) gcsClearEx(ctx) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, flush_fn);
+
+    const sync_at_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncAtProperties");
+    if (JS_IsFunction(ctx, sync_at_fn)) {
+        let sa: [1]JSValue = [live_doc];
+        const r = JS_Call(ctx, sync_at_fn, global_obj, 1, unsafe { @ptrCast(&sa[0]) });
+        if (jsIsException(r)) gcsClearEx(ctx) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, sync_at_fn);
+
+    const jp = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, jp);
+    let rc_args: [2]JSValue = [element, jp];
+    const raw_map = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_collectRawComputedMap", "collectRawComputedMap", 2, unsafe { @ptrCast(&rc_args[0]) });
+    defer JS_FreeValue(ctx, raw_map);
+    if (!gcsIsObj(raw_map)) return null;
+
+    if (gcsHasComplexTimingProp(ctx, alloc, raw_map)) return null;
+
+    const anim_keys = JS_GetPropertyStr(ctx, raw_map, "_animatedKeys");
+    defer JS_FreeValue(ctx, anim_keys);
+    const has_anim_or_trans = gcsHasCssAnimOrTransProps(ctx, raw_map);
+    const has_anim_state = gcsCheckAnimState(ctx, global_obj, element, "", true);
+    const has_web_anim_keys = gcsIsObj(anim_keys) && gcsMapSize(ctx, anim_keys) > 0;
+    const has_any_anim_work = has_anim_or_trans || has_anim_state || has_web_anim_keys;
+
+    if (has_any_anim_work) {
+        const var_tpls = JS_GetPropertyStr(ctx, raw_map, "_varTemplates");
+        const has_var_tpls = gcsIsObj(var_tpls) && gcsMapSize(ctx, var_tpls) > 0;
+        JS_FreeValue(ctx, var_tpls);
+        if (has_var_tpls) return null;
+    }
+
+    const map = gcsNewMap(ctx, global_obj, raw_map);
+    defer JS_FreeValue(ctx, map);
+    if (!gcsIsObj(map)) return null;
+
+    const raw_cmw = JS_GetPropertyStr(ctx, raw_map, "_calcMixWidth");
+    if (JS_ToBool(ctx, raw_cmw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_calcMixWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_cmw);
+    const raw_arw = JS_GetPropertyStr(ctx, raw_map, "_attrResolvedWidth");
+    if (JS_ToBool(ctx, raw_arw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_attrResolvedWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_arw);
+
+    const needs_mid = gcsSizingPropNeedsMid(prop_kebab);
+    const needs_cs_norm = gcsSizingPropNeedsCsNorm(prop_kebab);
+    gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, map, jp, needs_mid, needs_cs_norm);
+
+    const is_sizing_used = std.mem.eql(u8, prop_kebab, "width") || std.mem.eql(u8, prop_kebab, "height") ||
+        std.mem.eql(u8, prop_kebab, "inline-size") || std.mem.eql(u8, prop_kebab, "block-size");
+
+    if (has_any_anim_work) {
+        const pre_val = gcsMapGetOpt(ctx, alloc, map, prop_kebab);
+        const pre_fs = gcsMapGetOpt(ctx, alloc, map, "font-size");
+        const pre_lh = gcsMapGetOpt(ctx, alloc, map, "line-height");
+
+        gcsSyncAnimStateAfterUsed(ctx, global_obj, element, map, "", raw_map);
+
+        const post_fs = gcsMapGetOpt(ctx, alloc, map, "font-size");
+        const post_lh = gcsMapGetOpt(ctx, alloc, map, "line-height");
+        const fs_changed = (post_fs == null) != (pre_fs == null) || (post_fs != null && pre_fs != null && !std.mem.eql(u8, post_fs.?, pre_fs.?));
+        const lh_changed = (post_lh == null) != (pre_lh == null) || (post_lh != null && pre_lh != null && !std.mem.eql(u8, post_lh.?, pre_lh.?));
+
+        if (fs_changed || lh_changed) {
+            const raw_v = gcsMapGetOpt(ctx, alloc, raw_map, prop_kebab);
+            const cur_v = gcsMapGetOpt(ctx, alloc, map, prop_kebab);
+            let font_rel_v: ([]const u8)? = null;
+            if (rv := raw_v) {
+                if (gcsHasFontRelativeUnit(rv)) font_rel_v = rv;
+            }
+            if (font_rel_v == null && fs_changed) {
+                if (cv := cur_v) {
+                    if (gcsHasFontRelativeUnit(cv)) font_rel_v = cv;
+                }
+            }
+            if (frv := font_rel_v) {
+                const same_pre = (cur_v == null && pre_val == null) || (cur_v != null && pre_val != null && std.mem.eql(u8, cur_v.?, pre_val.?));
+                if (same_pre) {
+                    const re_map = gcsNewMap(ctx, global_obj, jsNull());
+                    defer JS_FreeValue(ctx, re_map);
+                    gcsMapSetStr(ctx, re_map, prop_kebab, frv);
+                    if (pfs := post_fs) { if (pfs.len > 0) gcsMapSetStr(ctx, re_map, "font-size", pfs); }
+                    if (plh := post_lh) { if (plh.len > 0) gcsMapSetStr(ctx, re_map, "line-height", plh); }
+                    const re_ctx_props: [5][]const u8 = ["display", "position", "box-sizing", "writing-mode", "interpolate-size"];
+                    for (rk of re_ctx_props) {
+                        if (rv2 := gcsMapGetOpt(ctx, alloc, map, rk)) gcsMapSetStr(ctx, re_map, rk, rv2);
+                    }
+                    gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, re_map, jp, needs_mid, needs_cs_norm);
+                    if (uv := gcsMapGetOpt(ctx, alloc, re_map, prop_kebab)) {
+                        gcsMapSetStr(ctx, map, prop_kebab, uv);
+                    }
+                }
+            }
+        }
+
+        if (mv := gcsMapGetOpt(ctx, alloc, map, prop_kebab)) {
+            const mv_trim = gcsTrim(mv);
+            const is_intrinsic_kw = is_sizing_used &&
+                (std.ascii.eqlIgnoreCase(mv_trim, "auto") ||
+                 std.ascii.eqlIgnoreCase(mv_trim, "min-content") ||
+                 std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
+                 std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
+                 std.ascii.eqlIgnoreCase(mv_trim, "stretch"));
+            const is_calc_size_used = (is_sizing_used || needs_cs_norm) && gcsContainsAsciiCI(mv, "calc-size(");
+            const is_math = gcsContainsAsciiCI(mv, "calc(") || gcsContainsAsciiCI(mv, "sibling-") ||
+                gcsContainsAsciiCI(mv, "min(") || gcsContainsAsciiCI(mv, "max(") ||
+                gcsContainsAsciiCI(mv, "clamp(");
+            if (is_math || is_calc_size_used || is_intrinsic_kw) {
+                const changed_by_anim = (pre_val == null) || !std.mem.eql(u8, mv, pre_val.?);
+                const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, prop_kebab);
+                let non_lazy_sizing = false;
+                if (is_sizing_used && (is_calc_size_used || is_intrinsic_kw)) {
+                    const lazy_prop = if (std.mem.eql(u8, prop_kebab, "width")) "_lazyWidth"
+                        else if (std.mem.eql(u8, prop_kebab, "height")) "_lazyHeight"
+                        else if (std.mem.eql(u8, prop_kebab, "block-size")) "_lazyBlockSize"
+                        else "_lazyInlineSize";
+                    const lf = JS_GetPropertyStr(ctx, map, lazy_prop);
+                    const is_explicit_false = (lf.tag == JS_TAG_BOOL && JS_ToBool(ctx, lf) == 0);
+                    JS_FreeValue(ctx, lf);
+                    if (is_explicit_false) non_lazy_sizing = true;
+                }
+                if (changed_by_anim || in_ak || non_lazy_sizing) {
+                    const anim_re_map = gcsNewMap(ctx, global_obj, jsNull());
+                    defer JS_FreeValue(ctx, anim_re_map);
+                    if (pfs := post_fs) { if (pfs.len > 0) gcsMapSetStr(ctx, anim_re_map, "font-size", pfs); }
+                    if (plh := post_lh) { if (plh.len > 0) gcsMapSetStr(ctx, anim_re_map, "line-height", plh); }
+                    const re_ctx_props: [5][]const u8 = ["display", "position", "box-sizing", "writing-mode", "interpolate-size"];
+                    for (rk of re_ctx_props) {
+                        if (rv2 := gcsMapGetOpt(ctx, alloc, map, rk)) gcsMapSetStr(ctx, anim_re_map, rk, rv2);
+                    }
+                    if (is_intrinsic_kw) {
+                        const wrapped = std.fmt.allocPrint(alloc, "calc-size({s}, size)", .{mv_trim}) catch mv;
+                        gcsMapSetStr(ctx, anim_re_map, prop_kebab, wrapped);
+                    } else {
+                        gcsMapSetStr(ctx, anim_re_map, prop_kebab, mv);
+                    }
+                    gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, anim_re_map, jp, needs_mid, needs_cs_norm);
+                    if (uv := gcsMapGetOpt(ctx, alloc, anim_re_map, prop_kebab)) {
+                        if (!is_intrinsic_kw || !gcsContainsAsciiCI(uv, "calc-size(")) {
+                            gcsMapSetStr(ctx, map, prop_kebab, uv);
+                            if (std.mem.eql(u8, prop_kebab, "width")) {
+                                * = JS_SetPropertyStr(ctx, map, "_lazyWidth", jsFalse());
+                            } else if (std.mem.eql(u8, prop_kebab, "height")) {
+                                * = JS_SetPropertyStr(ctx, map, "_lazyHeight", jsFalse());
+                            } else if (std.mem.eql(u8, prop_kebab, "block-size")) {
+                                * = JS_SetPropertyStr(ctx, map, "_lazyBlockSize", jsFalse());
+                            } else if (std.mem.eql(u8, prop_kebab, "inline-size")) {
+                                * = JS_SetPropertyStr(ctx, map, "_lazyInlineSize", jsFalse());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (is_sizing_used) {
+        const lazy_prop = if (std.mem.eql(u8, prop_kebab, "width")) "_lazyWidth"
+            else if (std.mem.eql(u8, prop_kebab, "height")) "_lazyHeight"
+            else if (std.mem.eql(u8, prop_kebab, "block-size")) "_lazyBlockSize"
+            else "_lazyInlineSize";
+        const lf = JS_GetPropertyStr(ctx, map, lazy_prop);
+        const is_explicit_false = (lf.tag == JS_TAG_BOOL && JS_ToBool(ctx, lf) == 0);
+        JS_FreeValue(ctx, lf);
+        if (is_explicit_false) {
+            if (mv := gcsMapGetOpt(ctx, alloc, map, prop_kebab)) {
+                const mv_trim = gcsTrim(mv);
+                const is_intrinsic_kw = std.ascii.eqlIgnoreCase(mv_trim, "auto") ||
+                    std.ascii.eqlIgnoreCase(mv_trim, "min-content") ||
+                    std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
+                    std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
+                    std.ascii.eqlIgnoreCase(mv_trim, "stretch");
+                const is_calc_size_used = gcsContainsAsciiCI(mv, "calc-size(");
+                if (is_calc_size_used || is_intrinsic_kw) {
+                    const anim_re_map = gcsNewMap(ctx, global_obj, jsNull());
+                    defer JS_FreeValue(ctx, anim_re_map);
+                    const re_ctx_props: [7][]const u8 = ["font-size", "line-height", "display", "position", "box-sizing", "writing-mode", "interpolate-size"];
+                    for (rk of re_ctx_props) {
+                        if (rv2 := gcsMapGetOpt(ctx, alloc, map, rk)) gcsMapSetStr(ctx, anim_re_map, rk, rv2);
+                    }
+                    if (is_intrinsic_kw) {
+                        const wrapped = std.fmt.allocPrint(alloc, "calc-size({s}, size)", .{mv_trim}) catch mv;
+                        gcsMapSetStr(ctx, anim_re_map, prop_kebab, wrapped);
+                    } else {
+                        gcsMapSetStr(ctx, anim_re_map, prop_kebab, mv);
+                    }
+                    gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, anim_re_map, jp, false, false);
+                    if (uv := gcsMapGetOpt(ctx, alloc, anim_re_map, prop_kebab)) {
+                        if (!is_intrinsic_kw || !gcsContainsAsciiCI(uv, "calc-size(")) {
+                            gcsMapSetStr(ctx, map, prop_kebab, uv);
+                            * = JS_SetPropertyStr(ctx, map, lazy_prop, jsFalse());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    gcsApplyLazyDim(ctx, alloc, global_obj, element, map, prop_kebab);
+
+    if (gcsMapHas(ctx, map, prop_kebab)) {
+        if (cv := gcsMapGetOpt(ctx, alloc, map, prop_kebab)) {
+            if (cv.len > 0) return cv;
+        }
+    }
+    return gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, map, "", prop_kebab);
+}
+
 fn gcsIsAnimFastPathBlockedProp(ks: []const u8): bool {
     if (ks.len == 0) return true;
     if (std.mem.startsWith(u8, ks, "--")) return true;
@@ -3554,9 +3946,28 @@ fn gcsFinalizeLiveComputedMap(
                     gcsMapSetStr(ctx, anim_re_map, "display", dv);
                 }
             }
-            let ap3_args: [3]JSValue = [element, anim_re_map, jp];
-            const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
-            JS_FreeValue(ctx, ap3_r);
+            let all_sizing_only = !gcsHasLoadedAhemFamilies(ctx, global_obj);
+            let any_needs_mid = false;
+            let any_needs_cs_norm = false;
+            if (all_sizing_only) {
+                let aki: usize = 0;
+                while (aki < anim_re_keys.items.len) : (aki += 1) {
+                    const ks_chk = anim_re_keys.items[aki];
+                    if (!gcsIsSizingOnlyProp(ks_chk)) {
+                        all_sizing_only = false;
+                        break;
+                    }
+                    if (gcsSizingPropNeedsMid(ks_chk)) any_needs_mid = true;
+                    if (gcsSizingPropNeedsCsNorm(ks_chk)) any_needs_cs_norm = true;
+                }
+            }
+            if (all_sizing_only) {
+                gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, anim_re_map, jp, any_needs_mid, any_needs_cs_norm);
+            } else {
+                let ap3_args: [3]JSValue = [element, anim_re_map, jp];
+                const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
+                JS_FreeValue(ctx, ap3_r);
+            }
             if (!gcsIsNullOrUndef(pre_used_cs_map)) {
                 * = JS_SetPropertyStr(ctx, map, "_preUsedCalcSize", JS_DupValue(ctx, pre_used_cs_map));
             }
@@ -3637,9 +4048,28 @@ fn gcsFinalizeLiveComputedMap(
                     gcsMapSetStr(ctx, anim_re_map, "display", dv);
                 }
             }
-            let ap3_args: [3]JSValue = [element, anim_re_map, jp];
-            const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
-            JS_FreeValue(ctx, ap3_r);
+            let all_sizing_only = !gcsHasLoadedAhemFamilies(ctx, global_obj);
+            let any_needs_mid = false;
+            let any_needs_cs_norm = false;
+            if (all_sizing_only) {
+                let aki: usize = 0;
+                while (aki < anim_re_keys.items.len) : (aki += 1) {
+                    const ks_chk = anim_re_keys.items[aki];
+                    if (!gcsIsSizingOnlyProp(ks_chk)) {
+                        all_sizing_only = false;
+                        break;
+                    }
+                    if (gcsSizingPropNeedsMid(ks_chk)) any_needs_mid = true;
+                    if (gcsSizingPropNeedsCsNorm(ks_chk)) any_needs_cs_norm = true;
+                }
+            }
+            if (all_sizing_only) {
+                gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, anim_re_map, jp, any_needs_mid, any_needs_cs_norm);
+            } else {
+                let ap3_args: [3]JSValue = [element, anim_re_map, jp];
+                const ap3_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap3_args[0]) });
+                JS_FreeValue(ctx, ap3_r);
+            }
             if (!gcsIsNullOrUndef(pre_used_cs_map)) {
                 * = JS_SetPropertyStr(ctx, map, "_preUsedCalcSize", JS_DupValue(ctx, pre_used_cs_map));
             }
@@ -3892,9 +4322,28 @@ fn gcsTryFastAnimRefresh(
             * = JS_SetPropertyStr(ctx, wa_re_map, "_animatedKeys", JS_DupValue(ctx, cur_anim_keys));
         }
 
-        let ap_wa_args: [3]JSValue = [element, wa_re_map, jp];
-        const ap_wa_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_wa_args[0]) });
-        JS_FreeValue(ctx, ap_wa_r);
+        let wa_all_sizing = !gcsHasLoadedAhemFamilies(ctx, global_obj);
+        let wa_needs_mid = false;
+        let wa_needs_cs_norm = false;
+        if (wa_all_sizing) {
+            let wsi: usize = 0;
+            while (wsi < wa_keys_list.items.len) : (wsi += 1) {
+                const wks_chk = wa_keys_list.items[wsi];
+                if (!gcsIsSizingOnlyProp(wks_chk)) {
+                    wa_all_sizing = false;
+                    break;
+                }
+                if (gcsSizingPropNeedsMid(wks_chk)) wa_needs_mid = true;
+                if (gcsSizingPropNeedsCsNorm(wks_chk)) wa_needs_cs_norm = true;
+            }
+        }
+        if (wa_all_sizing) {
+            gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, wa_re_map, jp, wa_needs_mid, wa_needs_cs_norm);
+        } else {
+            let ap_wa_args: [3]JSValue = [element, wa_re_map, jp];
+            const ap_wa_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_wa_args[0]) });
+            JS_FreeValue(ctx, ap_wa_r);
+        }
 
         // If any animated sizing property remained an intrinsic keyword, wrap in calc-size(kw, size) as in full path
         let wrap_map = jsNull();
@@ -3941,9 +4390,13 @@ fn gcsTryFastAnimRefresh(
             }
         }
         if (wrap_keys.items.len > 0) {
-            let ap_w_args: [3]JSValue = [element, wrap_map, jp];
-            const ap_w_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_w_args[0]) });
-            JS_FreeValue(ctx, ap_w_r);
+            if (!gcsHasLoadedAhemFamilies(ctx, global_obj)) {
+                gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, wrap_map, jp, false, false);
+            } else {
+                let ap_w_args: [3]JSValue = [element, wrap_map, jp];
+                const ap_w_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_w_args[0]) });
+                JS_FreeValue(ctx, ap_w_r);
+            }
             let wki2: usize = 0;
             while (wki2 < wrap_keys.items.len) : (wki2 += 1) {
                 const ks = wrap_keys.items[wki2];
@@ -5637,6 +6090,11 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
             return jsNewString(ctx, fast_align);
         }
     }
+    if (gcsIsSizingOnlyProp(p_low) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
+        if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, p_low)) {
+            return jsNewString(ctx, fast_sz);
+        }
+    }
 
     const cmap = gcsEnsureLiveComputed(ctx, alloc, global_obj, state_obj);
     defer JS_FreeValue(ctx, cmap);
@@ -5962,10 +6420,15 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     JS_FreeValue(ctx, existing_cmap);
 
     const kebab = gcsToKebabAlloc(alloc, p);
+    const kebab_low_fast = gcsToLowerAlloc(alloc, kebab);
     if (cmap_is_null) {
-        const kebab_low = gcsToLowerAlloc(alloc, kebab);
-        if (fast_align := gcsTryFastAlignComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, kebab_low)) {
+        if (fast_align := gcsTryFastAlignComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, kebab_low_fast)) {
             return jsNewString(ctx, fast_align);
+        }
+    }
+    if (gcsIsSizingOnlyProp(kebab_low_fast) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
+        if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, kebab_low_fast)) {
+            return jsNewString(ctx, fast_sz);
         }
     }
 
@@ -6195,6 +6658,22 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
                 * = JS_SetPropertyStr(ctx, desc, "enumerable", jsFalse());
                 * = JS_SetPropertyStr(ctx, desc, "configurable", jsTrue());
                 return desc;
+            }
+            const kebab_low_fast = gcsToLowerAlloc(alloc, kebab);
+            if (gcsIsSizingOnlyProp(kebab_low_fast)) {
+                const existing_cmap_d = JS_GetPropertyStr(ctx, state_obj, "cmap");
+                const cmap_is_null_d = gcsIsNullOrUndef(existing_cmap_d);
+                JS_FreeValue(ctx, existing_cmap_d);
+                if (cmap_is_null_d || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true)) {
+                    if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, kebab_low_fast)) {
+                        const desc = JS_NewObject(ctx);
+                        * = JS_SetPropertyStr(ctx, desc, "value", jsNewString(ctx, fast_sz));
+                        * = JS_SetPropertyStr(ctx, desc, "writable", jsFalse());
+                        * = JS_SetPropertyStr(ctx, desc, "enumerable", jsFalse());
+                        * = JS_SetPropertyStr(ctx, desc, "configurable", jsTrue());
+                        return desc;
+                    }
+                }
             }
         }
     }

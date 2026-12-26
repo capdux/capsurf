@@ -2915,6 +2915,12 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     }
     const anim_changed = (anim_slice.len != dom_ctx.last_anim_len) || (anim_hash != dom_ctx.last_anim_hash);
 
+    const boxes_stale = if (lt_chk := dom_ctx.layout) (lt_chk.boxes.items.len < dom_ctx.doc.nodeCount()) else false;
+    if (boxes_stale) {
+        dom_ctx.layout_dirty = true;
+        dom_ctx.styles_dirty = true;
+    }
+
     if (!anim_changed && !dom_ctx.layout_dirty && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) return;
     const was_layout_dirty = dom_ctx.layout_dirty;
     dom_ctx.last_anim_len = anim_slice.len;
@@ -5143,7 +5149,7 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
         return @round(el_coord);
     }
 
-    const el_info = computeViewportRect(ctx, dom_ctx, lt, target_nid, false);
+    const el_info = computeViewportRect(ctx, dom_ctx, lt, target_nid, false, false);
     const el_doc_coord: f32 = if (is_y) (el_info.rect.y + el_info.win_y + el_info.anc_scroll_y) else (el_info.rect.x + el_info.win_x + el_info.anc_scroll_x);
 
     let op_nid: NodeId = NULL_NODE;
@@ -5181,7 +5187,7 @@ fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId
     if (op_node.hasTag("body") && op_box.position == CssPosition.Static) {
         return @round(el_doc_coord);
     }
-    const op_info = computeViewportRect(ctx, dom_ctx, lt, op_nid, false);
+    const op_info = computeViewportRect(ctx, dom_ctx, lt, op_nid, false, false);
     const op_origin: f32 = if (is_y) (op_info.rect.y + op_box.border_top + op_info.win_y + op_info.anc_scroll_y) else (op_info.rect.x + op_box.border_left + op_info.win_x + op_info.anc_scroll_x);
     return @round(el_doc_coord - op_origin);
 }
@@ -5258,7 +5264,7 @@ fn getNodeScrollOffsets(ctx: *JSContext, cache: JSValue, dom_ctx: *JsDomContext,
     out_sy.* = getJsNumberProp(ctx, el_val, "_scrollTop");
 }
 
-fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree, node_id: NodeId, ignore_sticky: bool): ViewportRectInfo {
+fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree, node_id: NodeId, ignore_sticky: bool, apply_scale: bool): ViewportRectInfo {
     let info = ViewportRectInfo{};
     if (node_id == NULL_NODE || @as(usize, node_id) >= lt.boxes.items.len) return info;
 
@@ -5353,7 +5359,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     const lty = cs.transform_ty.resolvePx(nb.rect.height, font_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
                     if (std.math.isFinite(lty)) run_ty += lty;
                 }
-                if (cs.has_transform_scale) {
+                if (apply_scale && cs.has_transform_scale) {
                     if (std.math.isFinite(cs.transform_sx)) run_sx *= cs.transform_sx;
                     if (std.math.isFinite(cs.transform_sy)) run_sy *= cs.transform_sy;
                 }
@@ -5633,7 +5639,8 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     }
     const global_obj = JS_GetGlobalObject(ctx);
     const fast_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_reconcile_snap_fast");
-    const skip_layout_check = !el.dom_ctx.layout_dirty && jsToBool(ctx, fast_val);
+    const layout_has_all_nodes = if (lt_chk := el.dom_ctx.layout) (lt_chk.boxes.items.len >= el.dom_ctx.doc.nodeCount()) else false;
+    const skip_layout_check = !el.dom_ctx.layout_dirty && layout_has_all_nodes && jsToBool(ctx, fast_val);
     JS_FreeValue(ctx, fast_val);
     if (!skip_layout_check) {
         ensureLayoutUpToDate(el.dom_ctx);
@@ -5644,7 +5651,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
         const ignore_sticky = jsToBool(ctx, ignore_val);
         JS_FreeValue(ctx, ignore_val);
 
-        const info = computeViewportRect(ctx, el.dom_ctx, lt, el.node_id, ignore_sticky);
+        const info = computeViewportRect(ctx, el.dom_ctx, lt, el.node_id, ignore_sticky, false);
         // runtime.js subtracts (win_x + anc_scroll_x, win_y + anc_scroll_y) from the returned rect,
         // so return pre-compensated coordinates so the final JS rect equals info.rect exactly.
         rect = Rect {
@@ -5918,7 +5925,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
             let hit_self = box.rect.visible && box.rect.width > 0.0 && box.rect.height > 0.0;
             let r = Rect{};
             if (hit_self) {
-                const info = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
+                const info = computeViewportRect(ctx, dom_ctx, lt, node_id, false, true);
                 r = info.rect;
                 if (px < @floor(r.x) || px >= @ceil(r.x + r.width) || py < @floor(r.y) || py >= @ceil(r.y + r.height)) {
                     hit_self = false;
@@ -5935,7 +5942,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                         const st = cs_slice[nid];
                         const has_pseudo = st.has_before_content || st.has_after_content;
                         if (has_pseudo && !st.display.isNone()) {
-                            const pinfo = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
+                            const pinfo = computeViewportRect(ctx, dom_ctx, lt, node_id, false, true);
                             const base_r = pinfo.rect;
                             let pw: f32 = base_r.width;
                             let ph: f32 = base_r.height;
@@ -6037,7 +6044,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                             if (cnid < cs_slice.len && cs_slice[cnid].display.isInline()) child_is_block = false;
                         }
                         if (child_is_block && cbox.rect.visible && !cbox.pointer_events_none) {
-                            const cinfo = computeViewportRect(ctx, dom_ctx, lt, cid, false);
+                            const cinfo = computeViewportRect(ctx, dom_ctx, lt, cid, false, true);
                             const cr = cinfo.rect;
                             const mx0 = cr.x - cbox.margin_left;
                             const my0 = cr.y - cbox.margin_top;
@@ -6085,7 +6092,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                     const anc_node = &doc.nodes.items[@as(usize, anc)];
                     const anc_box = &lt.boxes.items[@as(usize, anc)];
                     if (anc_node.node_type == NodeType.Element && !anc_node.hasTag("html") && !anc_node.hasTag("body") && !anc_box.overflow_visible) {
-                        const ar = computeViewportRect(ctx, dom_ctx, lt, anc, false).rect;
+                        const ar = computeViewportRect(ctx, dom_ctx, lt, anc, false, true).rect;
                         if (px < ar.x || px >= ar.x + ar.width || py < ar.y || py >= ar.y + ar.height) {
                             clipped = true;
                             break;
@@ -6096,7 +6103,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                         if (anc_idx < cs_slice.len) {
                             const anc_st = cs_slice[anc_idx];
                             if (anc_st.clip_path_inset.has_clip || anc_st.clip_path.kind != ClipPathKind.None) {
-                                const ar_cp = computeViewportRect(ctx, dom_ctx, lt, anc, false).rect;
+                                const ar_cp = computeViewportRect(ctx, dom_ctx, lt, anc, false, true).rect;
                                 if (!pointInsideNodeClipPath(anc_st, ar_cp, px, py, lt.viewport_width, lt.viewport_height)) {
                                     clipped = true;
                                     break;
