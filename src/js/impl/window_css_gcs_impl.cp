@@ -3554,6 +3554,184 @@ fn gcsTryFastSingleSizingComputed(
     return gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, map, "", prop_kebab);
 }
 
+fn gcsIsFastSizingLengthKey(k: []const u8): bool {
+    if (gcsIsSizingOnlyProp(k)) return true;
+    return std.mem.eql(u8, k, "display") ||
+        std.mem.eql(u8, k, "position") ||
+        std.mem.eql(u8, k, "box-sizing") ||
+        std.mem.eql(u8, k, "writing-mode") ||
+        std.mem.eql(u8, k, "direction") ||
+        std.mem.eql(u8, k, "interpolate-size") ||
+        std.mem.eql(u8, k, "font-size") ||
+        std.mem.eql(u8, k, "line-height") ||
+        std.mem.eql(u8, k, "transition-property") ||
+        std.mem.eql(u8, k, "transition-duration") ||
+        std.mem.eql(u8, k, "transition-delay") ||
+        std.mem.eql(u8, k, "transition-timing-function") ||
+        std.mem.eql(u8, k, "transition-behavior") ||
+        std.mem.eql(u8, k, "animation-name") ||
+        std.mem.eql(u8, k, "animation-duration") ||
+        std.mem.eql(u8, k, "animation-delay") ||
+        std.mem.eql(u8, k, "animation-timing-function") ||
+        std.mem.eql(u8, k, "animation-composition") ||
+        std.mem.eql(u8, k, "animation-fill-mode") ||
+        std.mem.eql(u8, k, "animation-iteration-count") ||
+        std.mem.eql(u8, k, "animation-direction") ||
+        std.mem.eql(u8, k, "animation-play-state");
+}
+
+fn gcsTryFastSizingLengthSync(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    state_obj: JSValue,
+): i32? {
+    const st = gcsGetNativeState(state_obj) ?? return null;
+    if (st.normalized_pseudo.len != 0) return null;
+
+    const existing_cmap = JS_GetPropertyStr(ctx, state_obj, "cmap");
+    const has_cmap = !gcsIsNullOrUndef(existing_cmap);
+    JS_FreeValue(ctx, existing_cmap);
+    if (has_cmap) return null;
+
+    const existing_plist = JS_GetPropertyStr(ctx, state_obj, "plist");
+    const has_plist = JS_IsArray(existing_plist);
+    JS_FreeValue(ctx, existing_plist);
+    if (has_plist) return null;
+
+    const element = JS_GetPropertyStr(ctx, state_obj, "el");
+    defer JS_FreeValue(ctx, element);
+    const live_doc = JS_GetPropertyStr(ctx, state_obj, "doc");
+    defer JS_FreeValue(ctx, live_doc);
+
+    if (!gcsIsObj(element) || gcsGetNodeType(ctx, element) != 1 || !gcsIsConnected(ctx, element)) return null;
+    if (g_in_gcs_vp_dims) return null;
+    if (gcsHasLoadedAhemFamilies(ctx, global_obj)) return null;
+    if (gcsIsSvgElement(ctx, alloc, element)) return null;
+
+    const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");
+    const is_capturing = JS_ToBool(ctx, cap_val) != 0;
+    JS_FreeValue(ctx, cap_val);
+
+    if (!is_capturing) {
+        const flush_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_flushPendingStyleChecks");
+        if (JS_IsFunction(ctx, flush_fn)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const r = JS_Call(ctx, flush_fn, global_obj, 0, unsafe { @ptrCast(&dummy[0]) });
+            if (jsIsException(r)) gcsClearEx(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, flush_fn);
+    }
+
+    const sync_at_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncAtProperties");
+    if (JS_IsFunction(ctx, sync_at_fn)) {
+        let sa: [1]JSValue = [live_doc];
+        const r = JS_Call(ctx, sync_at_fn, global_obj, 1, unsafe { @ptrCast(&sa[0]) });
+        if (jsIsException(r)) gcsClearEx(ctx) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, sync_at_fn);
+
+    const reg_props = JS_GetPropertyStr(ctx, global_obj, "__capsurf_registeredProperties");
+    const has_reg = gcsIsObj(reg_props) && gcsMapSize(ctx, reg_props) > 0;
+    JS_FreeValue(ctx, reg_props);
+    if (has_reg) return null;
+
+    const at_props = JS_GetPropertyStr(ctx, global_obj, "__capsurf_atProperties");
+    const has_at = gcsIsObj(at_props) && gcsMapSize(ctx, at_props) > 0;
+    JS_FreeValue(ctx, at_props);
+    if (has_at) return null;
+
+    const jp = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, jp);
+    let rc_args: [2]JSValue = [element, jp];
+    const raw_map = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_collectRawComputedMap", "collectRawComputedMap", 2, unsafe { @ptrCast(&rc_args[0]) });
+    defer JS_FreeValue(ctx, raw_map);
+    if (!gcsIsObj(raw_map)) return null;
+
+    const var_tpls = JS_GetPropertyStr(ctx, raw_map, "_varTemplates");
+    const has_var_tpls = gcsIsObj(var_tpls) && gcsMapSize(ctx, var_tpls) > 0;
+    JS_FreeValue(ctx, var_tpls);
+    if (has_var_tpls) return null;
+
+    if (gcsHasComplexTimingProp(ctx, alloc, raw_map)) return null;
+
+    if (tp_raw := gcsMapGetOpt(ctx, alloc, raw_map, "transition-property")) {
+        const tp = gcsToLowerAlloc(alloc, gcsTrim(tp_raw));
+        if (tp.len > 0 && !std.mem.eql(u8, tp, "all") && !std.mem.eql(u8, tp, "none") && !gcsIsSizingOnlyProp(tp)) {
+            return null;
+        }
+    }
+
+    let needs_mid = false;
+    let needs_cs_norm = false;
+    const raw_keys = gcsArrayFromMapKeys(ctx, global_obj, raw_map);
+    defer JS_FreeValue(ctx, raw_keys);
+    const rk_len = gcsGetArrayLen(ctx, raw_keys);
+    let rki: usize = 0;
+    while (rki < rk_len) : (rki += 1) {
+        const kv = JS_GetPropertyUint32(ctx, raw_keys, u32(rki));
+        const ks = gcsToStr(ctx, alloc, kv);
+        JS_FreeValue(ctx, kv);
+        if (!gcsIsFastSizingLengthKey(ks)) return null;
+        if (gcsSizingPropNeedsMid(ks)) needs_mid = true;
+        if (gcsSizingPropNeedsCsNorm(ks)) needs_cs_norm = true;
+    }
+
+    const anim_keys = JS_GetPropertyStr(ctx, raw_map, "_animatedKeys");
+    defer JS_FreeValue(ctx, anim_keys);
+    const has_web_anim_keys = gcsIsObj(anim_keys) && gcsMapSize(ctx, anim_keys) > 0;
+    if (has_web_anim_keys) {
+        const akeys = gcsArrayFromMapKeys(ctx, global_obj, anim_keys);
+        defer JS_FreeValue(ctx, akeys);
+        const ak_len = gcsGetArrayLen(ctx, akeys);
+        let aki: usize = 0;
+        while (aki < ak_len) : (aki += 1) {
+            const kv = JS_GetPropertyUint32(ctx, akeys, u32(aki));
+            const ks = gcsToStr(ctx, alloc, kv);
+            JS_FreeValue(ctx, kv);
+            if (!gcsIsFastSizingLengthKey(ks)) return null;
+            if (gcsSizingPropNeedsMid(ks)) needs_mid = true;
+            if (gcsSizingPropNeedsCsNorm(ks)) needs_cs_norm = true;
+        }
+    }
+
+    const map = gcsNewMap(ctx, global_obj, raw_map);
+    defer JS_FreeValue(ctx, map);
+    if (!gcsIsObj(map)) return null;
+
+    const raw_cmw = JS_GetPropertyStr(ctx, raw_map, "_calcMixWidth");
+    if (JS_ToBool(ctx, raw_cmw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_calcMixWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_cmw);
+    const raw_arw = JS_GetPropertyStr(ctx, raw_map, "_attrResolvedWidth");
+    if (JS_ToBool(ctx, raw_arw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_attrResolvedWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_arw);
+
+    gcsApplySizingUsedValuesOnly(ctx, alloc, global_obj, element, map, jp, needs_mid, needs_cs_norm);
+
+    const has_anim_or_trans = gcsHasCssAnimOrTransProps(ctx, raw_map);
+    const has_anim_state = gcsCheckAnimState(ctx, global_obj, element, "", true);
+    if (has_anim_or_trans || has_anim_state || has_web_anim_keys || is_capturing) {
+        gcsSyncAnimStateAfterUsed(ctx, global_obj, element, map, "", raw_map);
+    }
+
+    let extra_keys: usize = 0;
+    const mkeys = gcsArrayFromMapKeys(ctx, global_obj, map);
+    defer JS_FreeValue(ctx, mkeys);
+    const mk_len = gcsGetArrayLen(ctx, mkeys);
+    let mki: usize = 0;
+    while (mki < mk_len) : (mki += 1) {
+        const kv = JS_GetPropertyUint32(ctx, mkeys, u32(mki));
+        const ks = gcsToStr(ctx, alloc, kv);
+        JS_FreeValue(ctx, kv);
+        if (!isStandardComputedLonghand(ks)) extra_keys += 1;
+    }
+    return i32(STANDARD_COMPUTED_LONGHANDS.len + extra_keys);
+}
+
 fn gcsIsAnimFastPathBlockedProp(ks: []const u8): bool {
     if (ks.len == 0) return true;
     if (std.mem.startsWith(u8, ks, "--")) return true;
@@ -6241,9 +6419,13 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     const state_obj = unsafe { func_data[0] };
     let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
+    const alloc = arena.allocator();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    const list = gcsGetPropList(ctx, arena.allocator(), global_obj, state_obj);
+    if (fast_len := gcsTryFastSizingLengthSync(ctx, alloc, global_obj, state_obj)) {
+        return jsInt(fast_len);
+    }
+    const list = gcsGetPropList(ctx, alloc, global_obj, state_obj);
     defer JS_FreeValue(ctx, list);
     return jsInt(i32(gcsGetArrayLen(ctx, list)));
 }
