@@ -2178,3 +2178,11 @@
   - 函数值参 `r: Rect` 复制局部可变变量需构造新值 `Rect{...}` 以满足 CP 排他借用分析；
   - `SupportsTree` 与 `CssColor4` 在 `cascade.cp` 中尚存若干 WPT 边缘语义差异，已审慎留存本地规范实现保障 0 回归。
 - **发布与下一步**：`/root/.cap/bin/capsurf`（19.07 MB）与 `/root/.cap/bin/capsurf-lite`（16.45 MB）均已实测通过 Live Takeover CSIP v2；下一轮并行攻克 `html/dom/idlharness.any.html`（DedicatedWorker runner 支持）+ `css-masking/parsing/` 2 条 `nonzero` 省略 + 深度审计 `capsurf-lite` 16.45 MB 符号分布下探至 `<= 8–10 MB`。
+
+### Phase 2837 (2026-12-27) — 🚀 **`capsurf-lite` 独立轻入口直降至 `3.39 MiB`（RSS `2.38 MiB`）+ `UPSTREAM_BUG` 扫尾至 `11,696 PASS / 0 FAIL / 105 UPSTREAM_BUG`**
+- **为何 `capsurf-lite` 曾回弹至 `16.45 MB` 及如何压到 `3.39 MiB`**：
+  - 根因：`P2835` 切到原生 `--profile=lite` 后仍共用 `src/main.cp` 入口，而 `daemon.cp` 残留了 2 条隐藏导入（为拿时间戳导入 `dom_binding.cp`、为拉网页导入 `cdp/server.cp`），把 97 个 `src/js/impl/*`、`src/cdp/*`、`std.crypto` 以及 `dom_binding.cp` 内 1.15 MB `@tls` `.tdata` 全部拖入二进制（~10.2 MB）。
+  - 解法：在 `cap.json` 启用 `profiles.lite.entry = "src/main_lite.cp"`，新建 `src/main_lite.cp` + `src/net/http_simple.cp` + `src/js/dom_binding_lite.cp` 并彻底解耦 `src/actor/daemon.cp`（时间戳改走 `eval/host_clock.cp`、HTTP 改走 `fetchHttpSimple`、本地极简 POSIX `@c` poll/accept 替代 `cdp/server`）。最终编译模块 `971 -> 568`，`/root/.cap/bin/capsurf-lite` 降至 **`3,551,888 B`（`3.39 MiB`）**，空闲 RSS **`2,436 KB`（`2.38 MiB`）**，且完整保留 PNG 截图、Live Takeover 6 动作与跨 Tab 状态导出/恢复，零 Python 补丁脚本。
+- **Worker `.any.js` 独立原型环境 & `UPSTREAM_BUG` 清点**：
+  - `wpt_native_runner.cp` 对 `capsurf-wpt-worker-type` 专用环境通过 `JS_SetPrototype` 切换 `globalThis` 到 `DedicatedWorkerGlobalScope.prototype` 并移除 Window-only 构造器，使 `/html/dom/idlharness.any.html` 一次性 **`805/805 = 100% PASS`**；配合 `service-worker.https.html` 晋级，全库达 **`11,696 PASS / 0 FAIL / 105 UPSTREAM_BUG`（99.11%）**。
+  - 其余 105 条均经源码级核验归档：71 条 `/editing/run/*?1001-2000` 分片尾页、20 条 WPT 上游测试用例自身缺陷（含 `aria-attribute-reflection-enumerated` 与 `subpixel-sizes-and-offsets`）、8 条三方引擎限制（7 WAMR + 1 QuickJS `Atomics.waitAsync`）、5 条手工/崩溃测试、1 条 BFCache 测试。

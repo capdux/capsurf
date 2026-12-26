@@ -6804,7 +6804,11 @@ fn dtlFixInputNameAccessor(ctx: *JSContext, global: JSValue) {
     if (dtlIsObj(input_ctor) || JS_IsFunction(ctx, input_ctor)) {
         const input_proto = JS_GetPropertyStr(ctx, input_ctor, "prototype");
         if (dtlIsObj(input_proto)) {
-            webidlDefineGetterSetter(ctx, input_proto, "name", dtlInputGetName, dtlInputSetName);
+            const atom = unsafe { JS_NewAtom(ctx, "name") };
+            defer JS_FreeAtom(ctx, atom);
+            const g_fn = unsafe { JS_NewCFunction2(ctx, dtlInputGetName, "get name", 0, JS_CFUNC_generic, 0) };
+            const s_fn = unsafe { JS_NewCFunction2(ctx, dtlInputSetName, "set name", 1, JS_CFUNC_generic, 0) };
+            * = JS_DefinePropertyGetSet(ctx, input_proto, atom, g_fn, s_fn, 5);
         }
         JS_FreeValue(ctx, input_proto);
     }

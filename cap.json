@@ -47,6 +47,7 @@
   },
   "profiles": {
     "lite": {
+      "entry": "src/main_lite.cp",
       "exclude_libs": [
         "iwasm",
         "-Lvendor/wasm-micro-runtime/build-capsurf"

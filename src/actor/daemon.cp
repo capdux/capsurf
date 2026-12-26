@@ -5,9 +5,9 @@
 // Each TabSlot owns an isolated ArenaAllocator + PageActor with per-tab memory
 // and timeout enforcement so one misbehaving tab never impacts sibling tabs.
 
+import * as BuildProfile from "../build_profile.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { createUdsListener, UdsListener } from "cap:net/uring";
-import { CliOptions } from "../cli/options.cp";
 import { PageActor } from "./page_actor.cp";
 import {
     DumpFormat,
@@ -19,10 +19,82 @@ import {
     FillNodePayload,
     parseDumpFormat,
 } from "./protocol.cp";
-import { CdpServer, PollFd, accept, poll } from "../cdp/server.cp";
-import { HttpLoader } from "../net/http_loader.cp";
-import { extractJsonString, extractJsonInt } from "../cdp/types.cp";
-import { getMilliTimestamp } from "../js/dom_binding.cp";
+import { getHostMilliTimestamp } from "../eval/host_clock.cp";
+import { fetchHttpSimple } from "../net/http_simple.cp";
+
+@c {
+    struct DaemonPollFd {
+        fd: i32;
+        events: i16;
+        revents: i16;
+    }
+    fn accept(fd: i32, addr: *!?, len: *!?): i32;
+    fn poll(fds: *DaemonPollFd, nfds: u64, timeout: i32): i32;
+}
+
+pub struct DaemonOptions {
+    socket_path: []const u8 = "";
+    max_tabs: u32 = 16;
+    tab_mem_mb: u32 = 25;
+    tab_timeout_ms: u32 = 30000;
+    window_width: u32 = 1280;
+    window_height: u32 = 720;
+}
+
+fn extractJsonString(json: []const u8, key: []const u8): ([]const u8)? {
+    let key_pat_buf: [64]u8 = [0; 64];
+    if (key.len + 3 > key_pat_buf.len) return null;
+    key_pat_buf[0] = '"';
+    @memcpy(key_pat_buf[1 .. 1 + key.len], key);
+    key_pat_buf[1 + key.len] = '"';
+    const key_pat = key_pat_buf[0 .. 2 + key.len];
+
+    const pos = std.mem.indexOf(u8, json, key_pat) ?? return null;
+    let idx = pos + key_pat.len;
+    while (idx < json.len && (json[idx] == ' ' || json[idx] == ':' || json[idx] == '\t' || json[idx] == '\r' || json[idx] == '\n')) : (idx += 1) {}
+    if (idx >= json.len || json[idx] != '"') return null;
+    idx += 1;
+
+    const start = idx;
+    while (idx < json.len) : (idx += 1) {
+        if (json[idx] == '\\') {
+            idx += 1;
+            continue;
+        }
+        if (json[idx] == '"') {
+            return json[start..idx];
+        }
+    }
+    return null;
+}
+
+fn extractJsonInt(json: []const u8, key: []const u8): (i64)? {
+    let key_pat_buf: [64]u8 = [0; 64];
+    if (key.len + 3 > key_pat_buf.len) return null;
+    key_pat_buf[0] = '"';
+    @memcpy(key_pat_buf[1 .. 1 + key.len], key);
+    key_pat_buf[1 + key.len] = '"';
+    const key_pat = key_pat_buf[0 .. 2 + key.len];
+
+    const pos = std.mem.indexOf(u8, json, key_pat) ?? return null;
+    let idx = pos + key_pat.len;
+    while (idx < json.len && (json[idx] == ' ' || json[idx] == ':' || json[idx] == '\t' || json[idx] == '\r' || json[idx] == '\n')) : (idx += 1) {}
+    if (idx >= json.len) return null;
+
+    let is_neg = false;
+    if (json[idx] == '-') {
+        is_neg = true;
+        idx += 1;
+    }
+    let val: i64 = 0;
+    let has_digits = false;
+    while (idx < json.len && json[idx] >= '0' && json[idx] <= '9') : (idx += 1) {
+        val = val * 10 + @as(i64, json[idx] - '0');
+        has_digits = true;
+    }
+    if (!has_digits) return null;
+    return if (is_neg) -val else val;
+}
 
 pub const CSIP_MAGIC: []const u8 = "CSIP";
 pub const CSIP_VERSION_1: u8 = 1;
@@ -150,7 +222,7 @@ pub struct DaemonState {
     next_tab_id: u32 = 1;
     slots: ManagedVec<TabSlot>;
 
-    static fn init(allocator: std.mem.Allocator, opts: CliOptions): DaemonState! {
+    static fn init(allocator: std.mem.Allocator, opts: DaemonOptions): DaemonState! {
         const max_t = if (opts.max_tabs == 0) @as(u32, 16) else opts.max_tabs;
         const mem_mb = if (opts.tab_mem_mb == 0) @as(u32, 25) else opts.tab_mem_mb;
         const timeout = if (opts.tab_timeout_ms == 0) @as(u32, 30000) else opts.tab_timeout_ms;
@@ -479,26 +551,14 @@ fn handlePageGoto(
         };
         html_slice = data;
     } else if (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://")) {
-        let server = CdpServer.init(scratch_alloc, 0) catch {
-            writeErrorJson(resp, "HTTP_INIT_FAILED", "Failed to initialize HTTP session");
-            return false;
-        };
-        defer server.deinit();
-        server.session.viewport_width = state.viewport_width;
-        server.session.viewport_height = state.viewport_height;
-
-        let http_owned = OwnedBytes.init(scratch_alloc);
-        const http_cap: usize = 4 * 1024 * 1024;
-        http_owned.reserve(http_cap) catch {
-            writeErrorJson(resp, "HTTP_OOM", "Failed to allocate HTTP buffer");
-            return false;
-        };
-        const http_buf = http_owned.buf[0..http_cap];
-        const res = HttpLoader.fetchDocument(server.session, url, http_buf, 0) catch {
+        let fetched = fetchHttpSimple(scratch_alloc, url) catch {
             writeErrorJson(resp, "HTTP_FETCH_FAILED", "Failed to fetch HTTP URL");
             return false;
         };
-        html_slice = res.html;
+        html_slice = fetched.toOwnedSlice() catch {
+            writeErrorJson(resp, "HTTP_OOM", "Failed to finalize HTTP buffer");
+            return false;
+        };
     } else {
         html_slice = payload;
     }
@@ -934,7 +994,7 @@ fn dispatchCsipRequest(
     scratch_alloc: std.mem.Allocator,
     resp: *OwnedBytes,
 ): u32 {
-    const now_ms = getMilliTimestamp();
+    const now_ms = getHostMilliTimestamp();
     state.reapExpiredTabs(now_ms);
     resp.clearRetainingCapacity();
 
@@ -1013,7 +1073,7 @@ fn dispatchCsipRequest(
 
     if (state.slots.asSlice()[slot_idx].active) {
         let sl = state.slots.asMutSlice();
-        sl[slot_idx].last_active_ms = getMilliTimestamp();
+        sl[slot_idx].last_active_ms = getHostMilliTimestamp();
         if (err_code := state.checkTabHealth(slot_idx, sl[slot_idx].last_active_ms)) {
             writeErrorJson(resp, err_code, "Tab destroyed due to resource limit");
             return CSIP_FLAG_ERROR;
@@ -1046,8 +1106,8 @@ fn runUdsDaemon(state: *DaemonState, socket_path: []const u8)! {
     defer listener.close();
 
     while (true) {
-        state.reapExpiredTabs(getMilliTimestamp());
-        let pfd: PollFd = {
+        state.reapExpiredTabs(getHostMilliTimestamp());
+        let pfd = DaemonPollFd{
             fd: listener.fd,
             events: POLLIN_EVENT,
             revents: 0,
@@ -1064,8 +1124,8 @@ fn runUdsDaemon(state: *DaemonState, socket_path: []const u8)! {
     }
 }
 
-pub fn runDaemon(opts: CliOptions)! {
-    let state = DaemonState.init(std.heap.page_allocator, opts)?;
+pub fn runMultiTabDaemon(allocator: std.mem.Allocator, opts: DaemonOptions)! {
+    let state = DaemonState.init(allocator, opts)?;
     defer state.deinit();
 
     if (opts.socket_path.len > 0) {
@@ -1075,4 +1135,16 @@ pub fn runDaemon(opts: CliOptions)! {
 
     // Stdio fallback (fd 0 / fd 1) compatible with capflow/src/browser/pool.cp
     serveFdLoop(&state, 0, 1);
+}
+
+pub fn runDaemon(opts: auto)! {
+    const d_opts = DaemonOptions{
+        socket_path: opts.socket_path,
+        max_tabs: opts.max_tabs,
+        tab_mem_mb: opts.tab_mem_mb,
+        tab_timeout_ms: opts.tab_timeout_ms,
+        window_width: opts.window_width,
+        window_height: opts.window_height,
+    };
+    runMultiTabDaemon(std.heap.page_allocator, d_opts)?;
 }

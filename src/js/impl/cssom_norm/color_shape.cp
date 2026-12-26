@@ -1240,8 +1240,11 @@ fn normalizeShapeCommandSeg(alloc: std.mem.Allocator, seg: []const u8, seg_idx: 
     if (raw.len == 0) return "";
     let st_vec = ManagedVec<[]const u8>.init(alloc);
     for (rt of raw) st_vec.push(normShapeToken(alloc, rt)) catch {};
-    const st = st_vec.items;
-    if (seg_idx == 0 && st.len == 1 && std.mem.eql(u8, st[0], "nonzero")) return "";
+    let st = st_vec.items;
+    if (seg_idx == 0 && st.len > 0 && std.mem.eql(u8, st[0], "nonzero")) {
+        st = st[1..];
+        if (st.len == 0) return "";
+    }
     const cmd = st[0];
     if (std.mem.eql(u8, cmd, "from") && st.len >= 2) {
         const pos = normalizePositionLayer(alloc, joinSlices(alloc, st[1..], " "), false);
@@ -1447,6 +1450,9 @@ pub fn normalizeBasicShapeBody(alloc: std.mem.Allocator, fn_name: []const u8, in
             while (k < st.len) : (k += 1) {
                 if (skip_next) { skip_next = false; continue; }
                 const tk = normShapeLenTok(alloc, st[k]);
+                if (s_idx == 0 && raw_segs.len > 1 && eqlIgnoreCase(tk, "nonzero")) {
+                    continue;
+                }
                 if (s_idx == 0 && raw_segs.len > 1 && eqlIgnoreCase(tk, "round") && k + 1 < st.len && std.mem.eql(u8, normShapeLenTok(alloc, st[k + 1]), "0px")) {
                     skip_next = true;
                     continue;

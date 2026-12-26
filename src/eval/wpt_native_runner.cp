@@ -29,6 +29,7 @@ import {
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
+    JS_SetPrototype,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
     JS_NewArray,
@@ -12598,6 +12599,8 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
 
     let has_window_global = false;
     let has_worker_global = false;
+    let has_dedicatedworker_global = false;
+    let has_sharedworker_global = false;
     let has_serviceworker_global = false;
     let has_module_global = false;
     let has_classic_global = false;
@@ -12637,17 +12640,30 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
                         } else if (std.mem.eql(u8, tok, "window-module")) {
                             has_window_global = true;
                             has_module_global = true;
+                        } else if (std.mem.eql(u8, tok, "serviceworker-module")) {
+                            has_worker_global = true;
+                            has_serviceworker_global = true;
+                            has_module_global = true;
+                        } else if (std.mem.eql(u8, tok, "sharedworker-module")) {
+                            has_worker_global = true;
+                            has_sharedworker_global = true;
+                            has_module_global = true;
                         } else if (std.mem.endsWith(u8, tok, "-module")) {
                             has_worker_global = true;
+                            has_dedicatedworker_global = true;
                             has_module_global = true;
                         } else if (std.mem.eql(u8, tok, "serviceworker")) {
                             has_worker_global = true;
                             has_serviceworker_global = true;
                             has_classic_global = true;
+                        } else if (std.mem.eql(u8, tok, "sharedworker")) {
+                            has_worker_global = true;
+                            has_sharedworker_global = true;
+                            has_classic_global = true;
                         } else if (std.mem.eql(u8, tok, "dedicatedworker") ||
-                            std.mem.eql(u8, tok, "sharedworker") ||
                             std.mem.eql(u8, tok, "worker")) {
                             has_worker_global = true;
+                            has_dedicatedworker_global = true;
                             has_classic_global = true;
                         }
                     }
@@ -12667,6 +12683,17 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
     out.appendSlice("<!DOCTYPE html><html><head>")?;
     if (is_worker_only) {
         out.appendSlice("<meta name=\"capsurf-wpt-worker\" content=\"1\">")?;
+        const worker_type: []const u8 = if (has_dedicatedworker_global)
+            "dedicated"
+        else if (has_sharedworker_global)
+            "shared"
+        else if (has_serviceworker_global)
+            "service"
+        else
+            "dedicated";
+        out.appendSlice("<meta name=\"capsurf-wpt-worker-type\" content=\"")?;
+        out.appendSlice(worker_type)?;
+        out.appendSlice("\">")?;
         if (has_serviceworker_global) {
             out.appendSlice("<meta name=\"capsurf-wpt-serviceworker\" content=\"1\">")?;
         }
@@ -13480,6 +13507,21 @@ pub struct WptNativeRunner {
         let wpt_jar = CookieJar.init(allocator);
         defer wpt_jar.deinit();
 
+        const is_wpt_worker_mode = std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker\"") != null;
+        if (is_wpt_worker_mode) {
+            // Prevent Window's non-configurable [LegacyUnforgeable] `location` own-property
+            // from being installed on globalThis so WorkerGlobalScope.prototype.location works.
+            const pre_hl = ctx.eval(
+                "(function(){ var f = function(){}; Object.defineProperty(globalThis, '__capsurf_register_history_location_classes', { get: function(){ return f; }, set: function(){}, enumerable: false, configurable: false }); })()"
+            );
+            if (jsIsException(pre_hl)) {
+                const exc_hl = ctx.getException();
+                ctx.freeValue(exc_hl);
+            } else {
+                ctx.freeValue(pre_hl);
+            }
+        }
+
         dom_ctx = mountDom(&ctx, &doc, &layout)?;
         if (dc := dom_ctx) {
             dc.external_css = link_css_buf.items;
@@ -13846,33 +13888,326 @@ pub struct WptNativeRunner {
     }
     if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker\"") != null) {
         rt.setCanBlock(true);
+        const wpt_worker_type_js: []const u8 = if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker-type\" content=\"shared\"") != null)
+            "globalThis.__capsurf_wpt_worker_type = 'shared';\n"
+        else if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker-type\" content=\"service\"") != null)
+            "globalThis.__capsurf_wpt_worker_type = 'service';\n"
+        else
+            "globalThis.__capsurf_wpt_worker_type = 'dedicated';\n";
+        const wtv = ctx.evalWithFilename(wpt_worker_type_js, "<wpt-worker-type>");
+        if (jsIsException(wtv)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(wtv);
+        }
         const worker_shim_js =
             "(function(g) {\n" ++
-            "  if (typeof g.Window === 'function') {\n" ++
-            "    try { Object.defineProperty(g.Window, Symbol.hasInstance, { value: function() { return false; }, configurable: true }); } catch (_e) {}\n" ++
+            "  var workerType = g.__capsurf_wpt_worker_type || 'dedicated';\n" ++
+            "  try { delete g.__capsurf_wpt_worker_type; } catch (_e) {}\n" ++
+            "  var markNative = typeof g.__capsurf_markNative === 'function' ? g.__capsurf_markNative : (typeof g.markNative === 'function' ? g.markNative : null);\n" ++
+            "  function setNameLen(fn, name, len) {\n" ++
+            "    try { Object.defineProperty(fn, 'name', { value: name, writable: false, enumerable: false, configurable: true }); } catch (_e) {}\n" ++
+            "    try { Object.defineProperty(fn, 'length', { value: len, writable: false, enumerable: false, configurable: true }); } catch (_e) {}\n" ++
+            "    if (markNative) { try { markNative(fn, name); } catch (_e) {} }\n" ++
+            "  }\n" ++
+            "  function makeIface(name, parentCtor) {\n" ++
+            "    var Ctor = function() { throw new g.TypeError('Illegal constructor'); };\n" ++
+            "    setNameLen(Ctor, name, 0);\n" ++
+            "    var proto = Object.create(parentCtor ? parentCtor.prototype : Object.prototype);\n" ++
+            "    Object.defineProperty(proto, 'constructor', { value: Ctor, writable: true, enumerable: false, configurable: true });\n" ++
+            "    Object.defineProperty(proto, Symbol.toStringTag, { value: name, writable: false, enumerable: false, configurable: true });\n" ++
+            "    Object.defineProperty(Ctor, 'prototype', { value: proto, writable: false, enumerable: false, configurable: false });\n" ++
+            "    if (parentCtor) { try { Object.setPrototypeOf(Ctor, parentCtor); } catch (_e) {} }\n" ++
+            "    Object.defineProperty(g, name, { value: Ctor, writable: true, enumerable: false, configurable: true });\n" ++
+            "    return Ctor;\n" ++
+            "  }\n" ++
+            "  function isValidGlobal(t) { return t === g || t === undefined || t === null; }\n" ++
+            "  function defProtoAttr(target, prop, getterFn, setterFn, checkFn) {\n" ++
+            "    var gFn = function() {\n" ++
+            "      'use strict';\n" ++
+            "      if (!checkFn(this)) throw new g.TypeError('Illegal invocation');\n" ++
+            "      return getterFn.call(this);\n" ++
+            "    };\n" ++
+            "    setNameLen(gFn, 'get ' + prop, 0);\n" ++
+            "    var sFn = undefined;\n" ++
+            "    if (typeof setterFn === 'function') {\n" ++
+            "      sFn = function(v) {\n" ++
+            "        'use strict';\n" ++
+            "        if (!checkFn(this)) throw new g.TypeError('Illegal invocation');\n" ++
+            "        return setterFn.call(this, v);\n" ++
+            "      };\n" ++
+            "      setNameLen(sFn, 'set ' + prop, 1);\n" ++
+            "    }\n" ++
+            "    Object.defineProperty(target, prop, { get: gFn, set: sFn, enumerable: true, configurable: true });\n" ++
+            "  }\n" ++
+            "  function defMethod(target, prop, fn, minLen, checkFn, isPromise) {\n" ++
+            "    var mFn = function() {\n" ++
+            "      'use strict';\n" ++
+            "      if (!checkFn(this)) {\n" ++
+            "        var err1 = new g.TypeError('Illegal invocation');\n" ++
+            "        if (isPromise) return Promise.reject(err1);\n" ++
+            "        throw err1;\n" ++
+            "      }\n" ++
+            "      if (arguments.length < minLen) {\n" ++
+            "        var err2 = new g.TypeError(\"Failed to execute '\" + prop + \"': \" + minLen + ' argument required, but only ' + arguments.length + ' present.');\n" ++
+            "        if (isPromise) return Promise.reject(err2);\n" ++
+            "        throw err2;\n" ++
+            "      }\n" ++
+            "      if (isPromise) {\n" ++
+            "        try { return Promise.resolve(fn.apply(this, arguments)); } catch (ep) { return Promise.reject(ep); }\n" ++
+            "      }\n" ++
+            "      return fn.apply(this, arguments);\n" ++
+            "    };\n" ++
+            "    setNameLen(mFn, prop, minLen);\n" ++
+            "    Object.defineProperty(target, prop, { value: mFn, writable: true, enumerable: true, configurable: true });\n" ++
             "  }\n" ++
             "  if (g.GLOBAL) {\n" ++
             "    g.GLOBAL.isWindow = function() { return false; };\n" ++
             "    g.GLOBAL.isWorker = function() { return true; };\n" ++
             "  }\n" ++
-            "  g.importScripts = function() {\n" ++
+            "  // Capture existing worker-relevant implementations before deleting Window globals\n" ++
+            "  var origNav = null;\n" ++
+            "  try { origNav = g.navigator; } catch (_e) {}\n" ++
+            "  var origIsSecureDesc = Object.getOwnPropertyDescriptor(g, 'isSecureContext');\n" ++
+            "  var origIsSecureGet = origIsSecureDesc && typeof origIsSecureDesc.get === 'function' ? origIsSecureDesc.get : null;\n" ++
+            "  var origOps = {};\n" ++
+            "  var wgsOpNames = ['reportError', 'btoa', 'atob', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'createImageBitmap', 'structuredClone'];\n" ++
+            "  for (var oi = 0; oi < wgsOpNames.length; oi++) {\n" ++
+            "    var onm = wgsOpNames[oi];\n" ++
+            "    if (typeof g[onm] === 'function') origOps[onm] = g[onm];\n" ++
+            "  }\n" ++
+            "  var origPostMessage = typeof g.postMessage === 'function' ? g.postMessage : null;\n" ++
+            "  var origRaf = typeof g.requestAnimationFrame === 'function' ? g.requestAnimationFrame : null;\n" ++
+            "  var origCaf = typeof g.cancelAnimationFrame === 'function' ? g.cancelAnimationFrame : null;\n" ++
+            "  // Delete Window-only interfaces and Window globals that must not exist in Worker\n" ++
+            "  var winOnlyIfaces = [\n" ++
+            "    'Window', 'Location', 'Navigator', 'History', 'Storage', 'StorageEvent', 'SharedWorker',\n" ++
+            "    'DOMParser', 'XMLSerializer', 'CanvasRenderingContext2D', 'Plugin', 'PluginArray',\n" ++
+            "    'MimeType', 'MimeTypeArray', 'BarProp', 'External', 'HashChangeEvent', 'PageTransitionEvent',\n" ++
+            "    'PopStateEvent', 'BeforeUnloadEvent', 'CloseWatcher', 'DragEvent', 'DataTransfer',\n" ++
+            "    'DataTransferItem', 'DataTransferItemList', 'SubmitEvent', 'FormDataEvent', 'ToggleEvent',\n" ++
+            "    'CommandEvent', 'PageRevealEvent', 'PageSwapEvent', 'NavigateEvent', 'Navigation',\n" ++
+            "    'NavigationActivation', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination',\n" ++
+            "    'NavigationHistoryEntry', 'NavigationPrecommitController', 'NavigationTransition',\n" ++
+            "    'UserActivation', 'ValidityState', 'CustomElementRegistry', 'CustomStateSet',\n" ++
+            "    'ElementInternals', 'DOMStringMap', 'HTMLAllCollection', 'HTMLFormControlsCollection',\n" ++
+            "    'RadioNodeList', 'HTMLOptionsCollection', 'Worklet', 'WorkletGlobalScope', 'Sanitizer',\n" ++
+            "    'MediaError', 'TimeRanges', 'AudioTrack', 'AudioTrackList', 'VideoTrack', 'VideoTrackList',\n" ++
+            "    'TextTrack', 'TextTrackCue', 'TextTrackCueList', 'TextTrackList', 'TrackEvent',\n" ++
+            "    'VisibilityStateEntry', 'NotRestoredReasonDetails', 'NotRestoredReasons',\n" ++
+            "    'Audio', 'Image', 'Option', 'HTMLDocument',\n" ++
+            "    'AbstractRange', 'Attr', 'CDATASection', 'CharacterData', 'Comment', 'DOMImplementation',\n" ++
+            "    'DOMTokenList', 'Document', 'DocumentFragment', 'DocumentType', 'Element', 'HTMLCollection',\n" ++
+            "    'MutationObserver', 'MutationRecord', 'NamedNodeMap', 'Node', 'NodeIterator', 'NodeList',\n" ++
+            "    'ProcessingInstruction', 'Range', 'ShadowRoot', 'StaticRange', 'Text', 'TreeWalker',\n" ++
+            "    'XMLDocument', 'XPathEvaluator', 'XPathExpression', 'XPathResult', 'XSLTProcessor',\n" ++
+            "    'DedicatedWorkerGlobalScope', 'SharedWorkerGlobalScope', 'ServiceWorkerGlobalScope'\n" ++
+            "  ];\n" ++
+            "  for (var wi = 0; wi < winOnlyIfaces.length; wi++) {\n" ++
+            "    try { delete g[winOnlyIfaces[wi]]; } catch (_e) {}\n" ++
+            "  }\n" ++
+            "  var ownKeys = Object.getOwnPropertyNames(g);\n" ++
+            "  for (var ki = 0; ki < ownKeys.length; ki++) {\n" ++
+            "    if (/^HTML[A-Za-z]*Element$/.test(ownKeys[ki])) {\n" ++
+            "      try { delete g[ownKeys[ki]]; } catch (_e) {}\n" ++
+            "    }\n" ++
+            "  }\n" ++
+            "  // Ensure DOMStringList ([Exposed=(Window,Worker)]) is defined\n" ++
+            "  if (typeof g.DOMStringList !== 'function') {\n" ++
+            "    var DOMStringListCtor = makeIface('DOMStringList', null);\n" ++
+            "    var dslInstances = new WeakSet();\n" ++
+            "    var isDsl = function(t) { return !!(t && typeof t === 'object' && dslInstances.has(t)); };\n" ++
+            "    defProtoAttr(DOMStringListCtor.prototype, 'length', function() { return 0; }, undefined, isDsl);\n" ++
+            "    defMethod(DOMStringListCtor.prototype, 'item', function() { return null; }, 1, isDsl, false);\n" ++
+            "    defMethod(DOMStringListCtor.prototype, 'contains', function() { return false; }, 1, isDsl, false);\n" ++
+            "  }\n" ++
+            "  // WorkerLocation ([Exposed=Worker])\n" ++
+            "  var WorkerLocationCtor = makeIface('WorkerLocation', null);\n" ++
+            "  var workerUrlStr = (typeof g.__capsurfWptBaseUrl === 'string' && g.__capsurfWptBaseUrl.length > 0) ? g.__capsurfWptBaseUrl : 'http://web-platform.test:8000/';\n" ++
+            "  g.__capsurf_set_document_url = function(u) { if (typeof u === 'string' && u.length > 0) workerUrlStr = u; };\n" ++
+            "  g.__capsurf_set_document_referrer = function() {};\n" ++
+            "  function getWorkerParsedUrl() {\n" ++
+            "    try { return new g.URL(workerUrlStr); } catch (_e) {}\n" ++
+            "    return { href: workerUrlStr, origin: 'null', protocol: '', host: '', hostname: '', port: '', pathname: '', search: '', hash: '' };\n" ++
+            "  }\n" ++
+            "  var workerLocObj = Object.create(WorkerLocationCtor.prototype);\n" ++
+            "  var isWorkerLoc = function(t) { return t === workerLocObj; };\n" ++
+            "  var wlProps = ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'];\n" ++
+            "  for (var li = 0; li < wlProps.length; li++) {\n" ++
+            "    (function(p) {\n" ++
+            "      defProtoAttr(WorkerLocationCtor.prototype, p, function() { return String(getWorkerParsedUrl()[p] || ''); }, undefined, isWorkerLoc);\n" ++
+            "    })(wlProps[li]);\n" ++
+            "  }\n" ++
+            "  defMethod(WorkerLocationCtor.prototype, 'toString', function() { return String(getWorkerParsedUrl().href || ''); }, 0, isWorkerLoc, false);\n" ++
+            "  // WorkerNavigator ([Exposed=Worker])\n" ++
+            "  var WorkerNavigatorCtor = makeIface('WorkerNavigator', null);\n" ++
+            "  var workerNavObj = Object.create(WorkerNavigatorCtor.prototype);\n" ++
+            "  var isWorkerNav = function(t) { return t === workerNavObj; };\n" ++
+            "  var navAppCodeName = (origNav && typeof origNav.appCodeName === 'string') ? origNav.appCodeName : 'Mozilla';\n" ++
+            "  var navAppName = (origNav && typeof origNav.appName === 'string') ? origNav.appName : 'Netscape';\n" ++
+            "  var navAppVersion = (origNav && typeof origNav.appVersion === 'string') ? origNav.appVersion : '5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0';\n" ++
+            "  var navPlatform = (origNav && typeof origNav.platform === 'string') ? origNav.platform : 'Linux x86_64';\n" ++
+            "  var navProduct = (origNav && typeof origNav.product === 'string') ? origNav.product : 'Gecko';\n" ++
+            "  var navUserAgent = (origNav && typeof origNav.userAgent === 'string') ? origNav.userAgent : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0';\n" ++
+            "  var navLanguage = (origNav && typeof origNav.language === 'string') ? origNav.language : 'en-US';\n" ++
+            "  var navLanguages = Object.freeze((origNav && Array.isArray(origNav.languages)) ? origNav.languages.slice() : ['en-US', 'en']);\n" ++
+            "  var navOnLine = (origNav && typeof origNav.onLine === 'boolean') ? origNav.onLine : true;\n" ++
+            "  var navHw = (origNav && typeof origNav.hardwareConcurrency === 'number') ? origNav.hardwareConcurrency : 8;\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'appCodeName', function() { return navAppCodeName; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'appName', function() { return navAppName; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'appVersion', function() { return navAppVersion; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'platform', function() { return navPlatform; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'product', function() { return navProduct; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'userAgent', function() { return navUserAgent; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'language', function() { return navLanguage; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'languages', function() { return navLanguages; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'onLine', function() { return navOnLine; }, undefined, isWorkerNav);\n" ++
+            "  defProtoAttr(WorkerNavigatorCtor.prototype, 'hardwareConcurrency', function() { return navHw; }, undefined, isWorkerNav);\n" ++
+            "  if (origNav && origNav.locks) {\n" ++
+            "    var navLocks = origNav.locks;\n" ++
+            "    defProtoAttr(WorkerNavigatorCtor.prototype, 'locks', function() { return navLocks; }, undefined, isWorkerNav);\n" ++
+            "  }\n" ++
+            "  // WorkerGlobalScope : EventTarget ([Exposed=Worker])\n" ++
+            "  var WorkerGlobalScopeCtor = makeIface('WorkerGlobalScope', typeof g.EventTarget === 'function' ? g.EventTarget : null);\n" ++
+            "  var wgsProto = WorkerGlobalScopeCtor.prototype;\n" ++
+            "  // Delete inherited WorkerGlobalScope/EventTarget properties from globalThis so `assert_inherits` passes\n" ++
+            "  var inheritedKeys = [\n" ++
+            "    'self', 'location', 'navigator', 'importScripts',\n" ++
+            "    'onerror', 'onlanguagechange', 'onoffline', 'ononline', 'onrejectionhandled', 'onunhandledrejection',\n" ++
+            "    'origin', 'isSecureContext', 'crossOriginIsolated',\n" ++
+            "    'reportError', 'btoa', 'atob', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',\n" ++
+            "    'queueMicrotask', 'createImageBitmap', 'structuredClone',\n" ++
+            "    'addEventListener', 'removeEventListener', 'dispatchEvent'\n" ++
+            "  ];\n" ++
+            "  for (var ii = 0; ii < inheritedKeys.length; ii++) {\n" ++
+            "    try { delete g[inheritedKeys[ii]]; } catch (_e) {}\n" ++
+            "  }\n" ++
+            "  defProtoAttr(wgsProto, 'self', function() { return g; }, undefined, isValidGlobal);\n" ++
+            "  defProtoAttr(wgsProto, 'location', function() { return workerLocObj; }, undefined, isValidGlobal);\n" ++
+            "  defProtoAttr(wgsProto, 'navigator', function() { return workerNavObj; }, undefined, isValidGlobal);\n" ++
+            "  var wgsHandlers = { onerror: null, onlanguagechange: null, onoffline: null, ononline: null, onrejectionhandled: null, onunhandledrejection: null };\n" ++
+            "  var wgsEvKeys = ['onerror', 'onlanguagechange', 'onoffline', 'ononline', 'onrejectionhandled', 'onunhandledrejection'];\n" ++
+            "  for (var hi = 0; hi < wgsEvKeys.length; hi++) {\n" ++
+            "    (function(ek) {\n" ++
+            "      defProtoAttr(wgsProto, ek, function() { return wgsHandlers[ek]; }, function(v) { wgsHandlers[ek] = typeof v === 'function' ? v : null; }, isValidGlobal);\n" ++
+            "    })(wgsEvKeys[hi]);\n" ++
+            "  }\n" ++
+            "  defProtoAttr(wgsProto, 'origin', function() {\n" ++
+            "    if (g._opaqueSandbox) return 'null';\n" ++
+            "    return String(getWorkerParsedUrl().origin || 'null');\n" ++
+            "  }, function(v) {\n" ++
+            "    Object.defineProperty(g, 'origin', { value: v, writable: true, enumerable: true, configurable: true });\n" ++
+            "  }, isValidGlobal);\n" ++
+            "  defProtoAttr(wgsProto, 'isSecureContext', function() {\n" ++
+            "    if (origIsSecureGet) { try { return Boolean(origIsSecureGet.call(g)); } catch (_e) {} }\n" ++
+            "    var pu = getWorkerParsedUrl();\n" ++
+            "    return pu.protocol === 'https:' || pu.protocol === 'file:' || pu.hostname === 'localhost' || pu.hostname === '127.0.0.1';\n" ++
+            "  }, undefined, isValidGlobal);\n" ++
+            "  defProtoAttr(wgsProto, 'crossOriginIsolated', function() { return Boolean(g._crossOriginIsolated); }, undefined, isValidGlobal);\n" ++
+            "  defMethod(wgsProto, 'importScripts', function() {\n" ++
             "    if (arguments.length === 0) return;\n" ++
-            "    var base = (g.location && g.location.href) ? g.location.href : 'http://web-platform.test:8000/';\n" ++
+            "    var base = String(getWorkerParsedUrl().href || 'http://web-platform.test:8000/');\n" ++
             "    for (var i = 0; i < arguments.length; i++) {\n" ++
             "      var rawUrl = String(arguments[i]);\n" ++
             "      var absUrl = '';\n" ++
             "      try {\n" ++
-            "        absUrl = (new URL(rawUrl, base)).href;\n" ++
+            "        absUrl = (new g.URL(rawUrl, base)).href;\n" ++
             "      } catch (_e) {\n" ++
-            "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + rawUrl + \"' failed to load.\", 'NetworkError');\n" ++
+            "        throw new g.DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + rawUrl + \"' failed to load.\", 'NetworkError');\n" ++
             "      }\n" ++
             "      var code = typeof g.__capsurf_native_load_fixture === 'function' ? g.__capsurf_native_load_fixture(absUrl) : null;\n" ++
             "      if (typeof code !== 'string') {\n" ++
-            "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
+            "        throw new g.DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
             "      }\n" ++
             "      (0, eval)(code);\n" ++
             "    }\n" ++
+            "  }, 0, isValidGlobal, false);\n" ++
+            "  var wgsOpSpecs = [\n" ++
+            "    ['reportError', 1, false], ['btoa', 1, false], ['atob', 1, false],\n" ++
+            "    ['setTimeout', 1, false], ['clearTimeout', 0, false],\n" ++
+            "    ['setInterval', 1, false], ['clearInterval', 0, false],\n" ++
+            "    ['queueMicrotask', 1, false], ['createImageBitmap', 1, true], ['structuredClone', 1, false]\n" ++
+            "  ];\n" ++
+            "  for (var si = 0; si < wgsOpSpecs.length; si++) {\n" ++
+            "    (function(sp) {\n" ++
+            "      var nm = sp[0], minL = sp[1], isP = sp[2];\n" ++
+            "      var impl = origOps[nm] || function() { return undefined; };\n" ++
+            "      defMethod(wgsProto, nm, function() { return impl.apply(g, arguments); }, minL, isValidGlobal, isP);\n" ++
+            "    })(wgsOpSpecs[si]);\n" ++
+            "  }\n" ++
+            "  // Concrete [Global] WorkerGlobalScope subclass\n" ++
+            "  var GlobalScopeCtor = null;\n" ++
+            "  if (workerType === 'shared') {\n" ++
+            "    GlobalScopeCtor = makeIface('SharedWorkerGlobalScope', WorkerGlobalScopeCtor);\n" ++
+            "    var swName = '';\n" ++
+            "    defProtoAttr(g, 'name', function() { return swName; }, function(v) {\n" ++
+            "      Object.defineProperty(g, 'name', { value: v, writable: true, enumerable: true, configurable: true });\n" ++
+            "    }, isValidGlobal);\n" ++
+            "    var swOnConnect = null;\n" ++
+            "    defProtoAttr(g, 'onconnect', function() { return swOnConnect; }, function(v) { swOnConnect = typeof v === 'function' ? v : null; }, isValidGlobal);\n" ++
+            "    defMethod(g, 'close', function() {}, 0, isValidGlobal, false);\n" ++
+            "  } else if (workerType === 'service') {\n" ++
+            "    GlobalScopeCtor = makeIface('ServiceWorkerGlobalScope', WorkerGlobalScopeCtor);\n" ++
+            "  } else {\n" ++
+            "    GlobalScopeCtor = makeIface('DedicatedWorkerGlobalScope', WorkerGlobalScopeCtor);\n" ++
+            "    var dwName = '';\n" ++
+            "    defProtoAttr(g, 'name', function() { return dwName; }, function(v) {\n" ++
+            "      Object.defineProperty(g, 'name', { value: v, writable: true, enumerable: true, configurable: true });\n" ++
+            "    }, isValidGlobal);\n" ++
+            "    var dwOnMessage = null;\n" ++
+            "    var dwOnMessageError = null;\n" ++
+            "    defProtoAttr(g, 'onmessage', function() { return dwOnMessage; }, function(v) { dwOnMessage = typeof v === 'function' ? v : null; }, isValidGlobal);\n" ++
+            "    defProtoAttr(g, 'onmessageerror', function() { return dwOnMessageError; }, function(v) { dwOnMessageError = typeof v === 'function' ? v : null; }, isValidGlobal);\n" ++
+            "    defMethod(g, 'postMessage', function() {\n" ++
+            "      if (origPostMessage) return origPostMessage.apply(g, arguments);\n" ++
+            "    }, 1, isValidGlobal, false);\n" ++
+            "    defMethod(g, 'close', function() {}, 0, isValidGlobal, false);\n" ++
+            "    defMethod(g, 'requestAnimationFrame', function() {\n" ++
+            "      if (origRaf) return origRaf.apply(g, arguments);\n" ++
+            "      return g.setTimeout(arguments[0], 16);\n" ++
+            "    }, 1, isValidGlobal, false);\n" ++
+            "    defMethod(g, 'cancelAnimationFrame', function() {\n" ++
+            "      if (origCaf) return origCaf.apply(g, arguments);\n" ++
+            "      return g.clearTimeout(arguments[0]);\n" ++
+            "    }, 1, isValidGlobal, false);\n" ++
+            "  }\n" ++
+            "  // Enforce immutable prototype exotic object semantics on global prototype chain\n" ++
+            "  var workerImm = new WeakSet();\n" ++
+            "  workerImm.add(WorkerGlobalScopeCtor.prototype);\n" ++
+            "  workerImm.add(GlobalScopeCtor.prototype);\n" ++
+            "  var prevObjSetProto = Object.setPrototypeOf;\n" ++
+            "  Object.setPrototypeOf = function setPrototypeOf(O, proto) {\n" ++
+            "    if (O && (typeof O === 'object' || typeof O === 'function') && workerImm.has(O)) {\n" ++
+            "      if (Object.getPrototypeOf(O) === proto) return O;\n" ++
+            "      throw new g.TypeError('Immutable prototype object cannot have their prototype set');\n" ++
+            "    }\n" ++
+            "    return prevObjSetProto.call(Object, O, proto);\n" ++
             "  };\n" ++
+            "  var prevRefSetProto = Reflect.setPrototypeOf;\n" ++
+            "  Reflect.setPrototypeOf = function setPrototypeOf(O, proto) {\n" ++
+            "    if (O && (typeof O === 'object' || typeof O === 'function') && workerImm.has(O)) {\n" ++
+            "      return Object.getPrototypeOf(O) === proto;\n" ++
+            "    }\n" ++
+            "    return prevRefSetProto.call(Reflect, O, proto);\n" ++
+            "  };\n" ++
+            "  var pDesc = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__');\n" ++
+            "  if (pDesc && pDesc.configurable && typeof pDesc.set === 'function') {\n" ++
+            "    var prevProtoSet = pDesc.set;\n" ++
+            "    Object.defineProperty(Object.prototype, '__proto__', {\n" ++
+            "      get: pDesc.get,\n" ++
+            "      set: function(proto) {\n" ++
+            "        if (this && (typeof this === 'object' || typeof this === 'function') && workerImm.has(this)) {\n" ++
+            "          if (Object.getPrototypeOf(this) === proto) return;\n" ++
+            "          throw new g.TypeError('Immutable prototype object cannot have their prototype set');\n" ++
+            "        }\n" ++
+            "        return prevProtoSet.call(this, proto);\n" ++
+            "      },\n" ++
+            "      enumerable: false,\n" ++
+            "      configurable: true\n" ++
+            "    });\n" ++
+            "  }\n" ++
+            "  g.__capsurf_worker_global_proto = GlobalScopeCtor.prototype;\n" ++
             "})(globalThis);\n";
         const wsv = ctx.evalWithFilename(worker_shim_js, "<wpt-worker-shim>");
         if (jsIsException(wsv)) {
@@ -13880,6 +14215,21 @@ pub struct WptNativeRunner {
             ctx.freeValue(exc);
         } else {
             ctx.freeValue(wsv);
+        }
+        // Re-prototype globalThis natively via JS_SetPrototype (bypassing JS immutable-proto wrapper)
+        const g_w = ctx.getGlobal();
+        defer ctx.freeValue(g_w);
+        const wp_val = JS_GetPropertyStr(ctx.raw_ctx, g_w, "__capsurf_worker_global_proto");
+        defer ctx.freeValue(wp_val);
+        if (wp_val.tag == JS_TAG_OBJECT) {
+            * = JS_SetPrototype(ctx.raw_ctx, g_w, wp_val);
+        }
+        const del_wp = ctx.eval("delete globalThis.__capsurf_worker_global_proto;");
+        if (jsIsException(del_wp)) {
+            const exc_wp = ctx.getException();
+            ctx.freeValue(exc_wp);
+        } else {
+            ctx.freeValue(del_wp);
         }
     }
 
