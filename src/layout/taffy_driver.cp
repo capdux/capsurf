@@ -15761,7 +15761,8 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 }
                 pending_space = leaves[li].has_trailing_ws;
             } else {
-                let sp_w: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) fsz else 0.0;
+                const sp_adv: f32 = if (!td_isAhemForDom(ctx, leaves[li].style_dom) && fsz >= 14.0) (fsz * 0.75) else fsz;
+                let sp_w: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) sp_adv else 0.0;
                 if (cur_inline > 0.0 && cur_inline + sp_w + leaves[li].first_word_h > avail_inline + 0.5) {
                     if (leaves[li].parent_inline_idx >= 0) {
                         const seed_c_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx / lines_per_col) else 0;
@@ -15794,8 +15795,8 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                     if (ti >= txt.len) break;
                     let next_ti: usize = ti;
                     const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
-                    const ww = @as(f32, @floatFromInt(g)) * fsz;
-                    let w_sp: f32 = if (wi == 0) sp_w else if (cur_inline > 0.0) fsz else 0.0;
+                    const ww = @as(f32, @floatFromInt(g)) * sp_adv;
+                    let w_sp: f32 = if (wi == 0) sp_w else if (cur_inline > 0.0) sp_adv else 0.0;
                     if (cur_inline > 0.0 && cur_inline + w_sp + ww > avail_inline + 0.5) {
                         if (line_idx == start_l) {
                             first_in_end = cur_inline;
