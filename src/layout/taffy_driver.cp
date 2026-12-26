@@ -14682,6 +14682,8 @@ fn td_vifcCollectSubtree(
                     }
                     if (!lcv.inherited_font.line_height_is_normal && std.math.isFinite(lcv.inherited_font.line_height_px) && lcv.inherited_font.line_height_px > 0.0) {
                         lw = lcv.inherited_font.line_height_px;
+                    } else if (!td_isAhemForDom(ctx, style_dom)) {
+                        lw = @round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0));
                     } else {
                         lw = fsz;
                     }
@@ -15590,12 +15592,15 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         const avail_inline = col_inline;
         const block_is_rtl = (bcv.inherited_box.direction == .Rtl);
         const block_ta = bcv.inherited_text.text_align;
-        let base_lh: f32 = if (std.math.isFinite(bcv.inherited_font.font_size_px) && bcv.inherited_font.font_size_px > 0.0)
+        let base_fsz: f32 = if (std.math.isFinite(bcv.inherited_font.font_size_px) && bcv.inherited_font.font_size_px > 0.0)
             bcv.inherited_font.font_size_px
         else
             16.0;
+        let base_lh: f32 = base_fsz;
         if (!bcv.inherited_font.line_height_is_normal && std.math.isFinite(bcv.inherited_font.line_height_px) && bcv.inherited_font.line_height_px > 0.0) {
             base_lh = bcv.inherited_font.line_height_px;
+        } else if (!td_isAhemForDom(ctx, b_lbox.dom_node)) {
+            base_lh = @round(base_fsz * (17.0 / 16.0)) + @round(base_fsz * (5.0 / 16.0));
         }
         let lines_per_col: u32 = 0;
         if (is_multicol && b_cb.height > 0.0 && base_lh > 0.0) {

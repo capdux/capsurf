@@ -5899,10 +5899,10 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             }
         }
     }
-    if (isNumNormProp(key) && isCalcLikePrefix(s)) {
-        return canonicalizeCalcToken(nctx.alloc, s);
-    }
     if (isNumNormProp(key)) {
+        if (isCalcLikePrefix(s)) {
+            return canonicalizeCalcToken(nctx.alloc, s);
+        }
         if (n := parseFullNumber(s)) {
             if (std.math.isFinite(n)) return formatJsNumber(nctx.alloc, n);
         }
@@ -9648,6 +9648,19 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
     const arg0 = unsafe { argv[0] };
     const arg1 = unsafe { argv[1] };
     if (arg1.tag == JS_TAG_UNDEFINED || arg1.tag == JS_TAG_NULL) return JS_DupValue(ctx, arg1);
+    if (arg1.tag == JS_TAG_STRING) {
+        let fast_len: usize = 0;
+        const fast_ptr = JS_ToCStringLen2(ctx, &fast_len, arg1, 0);
+        if (fast_ptr != null) {
+            defer JS_FreeCString(ctx, fast_ptr);
+            if (fast_len >= 4 && fast_len <= 7) {
+                const fast_s = unsafe { fast_ptr.?[0..fast_len] };
+                if (std.mem.eql(u8, fast_s, "none") || std.mem.eql(u8, fast_s, "normal") || std.mem.eql(u8, fast_s, "auto") || std.mem.eql(u8, fast_s, "initial") || std.mem.eql(u8, fast_s, "inherit") || std.mem.eql(u8, fast_s, "unset")) {
+                    return JS_DupValue(ctx, arg1);
+                }
+            }
+        }
+    }
     let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();

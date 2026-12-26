@@ -5589,6 +5589,7 @@ fn p2ProcessFinalProps(p: P2Ctx) {
         for (ck of canon_props) {
             const cv = p2MapGet(p, p.cmap, ck);
             if (cv.len > 0) {
+                if (cv.len >= 4 && cv.len <= 7 && (std.mem.eql(u8, cv, "none") || std.mem.eql(u8, cv, "normal") || std.mem.eql(u8, cv, "auto") || std.mem.eql(u8, cv, "initial") || std.mem.eql(u8, cv, "inherit") || std.mem.eql(u8, cv, "unset"))) continue;
                 const jk = jsNewString(p.ctx, ck);
                 const jv = jsNewString(p.ctx, cv);
                 let args: [2]JSValue = [jk, jv];
