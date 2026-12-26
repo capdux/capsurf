@@ -14693,16 +14693,17 @@ fn td_vifcCollectSubtree(
                 let wc: u32 = 0;
                 let first_wh: f32 = 0.0;
                 let ti: usize = 0;
+                const glyph_adv: f32 = if (!td_isAhemForDom(ctx, style_dom) && fsz >= 14.0) (fsz * 0.75) else fsz;
                 while (ti < txt.len) {
                     while (ti < txt.len && td_vifcIsAsciiWs(txt[ti])) : (ti += 1) {}
                     if (ti >= txt.len) break;
                     let next_ti: usize = ti;
                     const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
-                    const wh = @as(f32, @floatFromInt(g)) * fsz;
+                    const wh = @as(f32, @floatFromInt(g)) * glyph_adv;
                     if (wc == 0) {
                         first_wh = wh;
                     } else {
-                        total_inline_h.* += fsz;
+                        total_inline_h.* += glyph_adv;
                     }
                     total_inline_h.* += wh;
                     wc += 1;
@@ -15705,7 +15706,8 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             const fsz = leaves[li].fsz;
             const lh = if (leaves[li].line_w > 0.0) leaves[li].line_w else base_lh;
             if (leaves[li].word_count == 1) {
-                let sp_w: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) fsz else 0.0;
+                const sp_adv: f32 = if (!td_isAhemForDom(ctx, leaves[li].style_dom) && fsz >= 14.0) (fsz * 0.75) else fsz;
+                let sp_w: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) sp_adv else 0.0;
                 let atomic_w: f32 = leaves[li].first_word_h;
                 if (!leaves[li].has_trailing_ws) {
                     let lk: usize = li + 1;
