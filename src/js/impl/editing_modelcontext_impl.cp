@@ -16816,7 +16816,7 @@ fn delFindListItemAtStart(ctx: *JSContext, sc: JSValue, so: i32, host: JSValue, 
         const sc_tag = getNodeTagLower(ctx, sc, alloc);
         const is_item = delIsListItemTag(sc_tag);
         if (sc_tag.len > 0) unsafe { alloc.free(sc_tag); }
-        if (is_item) return unsafe { JS_DupValue(ctx, sc) };
+        if (is_item && isBlockNodeForEditing(ctx, sc)) return unsafe { JS_DupValue(ctx, sc) };
         return jsNull();
     }
     if (snt != 3) return jsNull();
@@ -16851,7 +16851,7 @@ fn delFindListItemAtStart(ctx: *JSContext, sc: JSValue, so: i32, host: JSValue, 
             const ptag = getNodeTagLower(ctx, p, alloc);
             const is_item = delIsListItemTag(ptag);
             if (ptag.len > 0) unsafe { alloc.free(ptag); }
-            if (is_item) return p;
+            if (is_item && isBlockNodeForEditing(ctx, p)) return p;
             if (isBlockNodeForEditing(ctx, p)) {
                 JS_FreeValue(ctx, p);
                 return jsNull();
@@ -18476,6 +18476,20 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                             const ont = getPropInt(ctx, outer_next, "nodeType", 0);
                             if (ont == 3 || (ont == 1 && !isBlockNodeForEditing(ctx, outer_next) && !delIsTableBoundaryElem(ctx, outer_next, alloc) && !delIsBrNode(ctx, outer_next, alloc))) {
                                 delMergeInlineRunIntoBlock(ctx, doc, range, cur_parent, outer_next, outer_parent, host, style_with_css, alloc);
+                                JS_FreeValue(ctx, outer_next);
+                                JS_FreeValue(ctx, outer_parent);
+                                JS_FreeValue(ctx, next_sib);
+                                JS_FreeValue(ctx, up_parent);
+                                JS_FreeValue(ctx, cur_parent);
+                                return true;
+                            }
+                            if (ont == 1 &&
+                                isBlockNodeForEditing(ctx, outer_next) &&
+                                isNodeEditable(ctx, outer_next) &&
+                                !delIsTableBoundaryElem(ctx, outer_next, alloc) &&
+                                !delIsVoidLeafTag(ctx, outer_next, alloc))
+                            {
+                                delMergeBlocks(ctx, doc, range, cur_parent, outer_next, host, style_with_css, alloc);
                                 JS_FreeValue(ctx, outer_next);
                                 JS_FreeValue(ctx, outer_parent);
                                 JS_FreeValue(ctx, next_sib);
