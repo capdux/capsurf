@@ -540,6 +540,7 @@ pub struct JsDomContext {
             _.cached_css_buf = null;
         }
         if (sh := _.cached_sheet) {
+            sh.deinit();
             unsafe { std.heap.c_allocator.destroy(sh); }
             _.cached_sheet = null;
         }
@@ -2464,7 +2465,11 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32,
     const sr_styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return;
     defer unsafe { std.heap.page_allocator.free(sr_styles); }
     let sr_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
-    defer unsafe { std.heap.c_allocator.destroy(sr_sheet_ptr); }
+    sr_sheet_ptr.* = StyleSheet{};
+    defer {
+        sr_sheet_ptr.deinit();
+        unsafe { std.heap.c_allocator.destroy(sr_sheet_ptr); }
+    }
 
     let sr_idx: usize = 1;
     while (sr_idx < count) : (sr_idx += 1) {
@@ -2477,9 +2482,11 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32,
         if (vh > 0.0) {
             sr_sheet_ptr.viewport_h = vh;
         }
-        let ri: usize = 0;
-        while (ri < sr_sheet_ptr.rule_count) : (ri += 1) {
-            sr_sheet_ptr.rules[ri].scope_shadow_root = sr_nid;
+        if (sr_rules := sr_sheet_ptr.rules_ptr) {
+            let ri: usize = 0;
+            while (ri < sr_sheet_ptr.rule_count) : (ri += 1) {
+                sr_rules[ri].scope_shadow_root = sr_nid;
+            }
         }
         Cascade.computeStyles(doc, sr_sheet_ptr, sr_styles, 16.0);
         let ni: usize = 1;
@@ -2868,7 +2875,11 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
-        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        sheet_ptr.* = StyleSheet{};
+        defer {
+            sheet_ptr.deinit();
+            unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        }
         sheet_ptr.dpr = dom_ctx.device_scale_factor;
         StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
         if (lt.viewport_height > 0.0) {
@@ -3046,9 +3057,13 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         && (dpr == dom_ctx.cached_sheet_dpr);
     let new_sheet_ptr: (*StyleSheet)? = null;
     let new_sheet_transferred = false;
-    defer if (!new_sheet_transferred && new_sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(new_sheet_ptr.?); }
+    defer if (!new_sheet_transferred && new_sheet_ptr != null) {
+        new_sheet_ptr.?.deinit();
+        unsafe { std.heap.c_allocator.destroy(new_sheet_ptr.?); }
+    }
     if (!sheet_hit) {
         let sp = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return null;
+        sp.* = StyleSheet{};
         sp.dpr = dpr;
         StyleSheet.parseIntoWithMedia(sp, full_css, vw, false, is_print);
         new_sheet_ptr = sp;

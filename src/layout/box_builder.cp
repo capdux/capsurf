@@ -1166,7 +1166,7 @@ struct BoxBuilderCtx {
         children: []const u32,
         out: *ManagedVec<u32>,
     )! {
-        const table_display: LayoutDisplay = if (parent_display.isInlineFlow()) .InlineTable else .Table;
+        const table_display: LayoutDisplay = if (parent_display.isInlineFlow() || parent_display == .InlineListItem) .InlineTable else .Table;
         let i: usize = 0;
         while (i < children.len) {
             const cid = children[i];

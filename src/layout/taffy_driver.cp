@@ -8388,32 +8388,62 @@ fn td_buildTaffySubtree(
                 if (is_subgrid_cols) {
                     style.grid_subgrid_column_gap_inherit = if (has_gp) (if (cur_grid_pre_transposed) gp_val.row_gap_is_normal else gp_val.column_gap_is_normal) else true;
                     style.grid_subgrid_column_line_names_raw = taffy.subgridLineNamesAfterKeyword(cols_raw);
-                    style.size.width = taffy.Dimension.auto();
-                    style.min_size.width = taffy.Dimension.auto();
-                    style.max_size.width = taffy.Dimension.auto();
-                    if (style.justify_self != .Baseline && style.justify_self != .LastBaseline) {
-                        style.justify_self = .Stretch;
-                    }
-                    if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
-                    if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
-                    if (style.justify_content == null || style.justify_content == .Stretch) {
-                        style.justify_content = .Start;
+                    if (cur_grid_is_vert_subgrid) {
+                        // Logical columns map to physical Y when `taffy` handles vertical-wm transpose.
+                        style.size.height = taffy.Dimension.auto();
+                        style.min_size.height = taffy.Dimension.auto();
+                        style.max_size.height = taffy.Dimension.auto();
+                        if (style.align_self != .Baseline && style.align_self != .LastBaseline) {
+                            style.align_self = .Stretch;
+                        }
+                        if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.align_content == null || style.align_content == .Stretch) {
+                            style.align_content = .Start;
+                        }
+                    } else {
+                        style.size.width = taffy.Dimension.auto();
+                        style.min_size.width = taffy.Dimension.auto();
+                        style.max_size.width = taffy.Dimension.auto();
+                        if (style.justify_self != .Baseline && style.justify_self != .LastBaseline) {
+                            style.justify_self = .Stretch;
+                        }
+                        if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.justify_content == null || style.justify_content == .Stretch) {
+                            style.justify_content = .Start;
+                        }
                     }
                     child_grid_cols = col_sp.span;
                 }
                 if (is_subgrid_rows) {
                     style.grid_subgrid_row_gap_inherit = if (has_gp) (if (cur_grid_pre_transposed) gp_val.column_gap_is_normal else gp_val.row_gap_is_normal) else true;
                     style.grid_subgrid_row_line_names_raw = taffy.subgridLineNamesAfterKeyword(rows_raw);
-                    style.size.height = taffy.Dimension.auto();
-                    style.min_size.height = taffy.Dimension.auto();
-                    style.max_size.height = taffy.Dimension.auto();
-                    if (style.align_self != .Baseline && style.align_self != .LastBaseline) {
-                        style.align_self = .Stretch;
-                    }
-                    if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
-                    if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
-                    if (style.align_content == null || style.align_content == .Stretch) {
-                        style.align_content = .Start;
+                    if (cur_grid_is_vert_subgrid) {
+                        // Logical rows map to physical X when `taffy` handles vertical-wm transpose.
+                        style.size.width = taffy.Dimension.auto();
+                        style.min_size.width = taffy.Dimension.auto();
+                        style.max_size.width = taffy.Dimension.auto();
+                        if (style.justify_self != .Baseline && style.justify_self != .LastBaseline) {
+                            style.justify_self = .Stretch;
+                        }
+                        if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.justify_content == null || style.justify_content == .Stretch) {
+                            style.justify_content = .Start;
+                        }
+                    } else {
+                        style.size.height = taffy.Dimension.auto();
+                        style.min_size.height = taffy.Dimension.auto();
+                        style.max_size.height = taffy.Dimension.auto();
+                        if (style.align_self != .Baseline && style.align_self != .LastBaseline) {
+                            style.align_self = .Stretch;
+                        }
+                        if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
+                        if (style.align_content == null || style.align_content == .Stretch) {
+                            style.align_content = .Start;
+                        }
                     }
                     child_grid_rows = row_sp.span;
                 }
@@ -10223,8 +10253,25 @@ fn td_buildTaffySubtree(
                                 const b_tid = child_taffy_ids.items[ak];
                                 if (b_st := ctx.taffy_tree.style(b_tid) catch null) {
                                     const b_bl = if (@as(usize, b_id) < ctx.box_baseline.items.len) ctx.box_baseline.items[@as(usize, b_id)] else -1.0;
-                                    if (b_st.size.height.kind == .Length && b_st.size.height.value >= parent_strut_h) {
-                                        if (b_bl < 0.0 || (b_st.size.height.value - b_bl) >= strut_desc) {
+                                    let b_h: f32 = 0.0;
+                                    if (b_st.size.height.kind == .Length) {
+                                        b_h = b_st.size.height.value;
+                                    } else if (b_node.style.display == .InlineGrid) {
+                                        if (b_st.min_size.height.kind == .Length) {
+                                            b_h = b_st.min_size.height.value;
+                                        }
+                                        let row_sum: f32 = 0.0;
+                                        for (tf of b_st.grid_template_rows) {
+                                            if (tf.kind == .Length) {
+                                                row_sum += tf.value;
+                                            } else if (tf.kind == .MinMax && tf.min_kind == .Length) {
+                                                row_sum += tf.min_value;
+                                            }
+                                        }
+                                        if (row_sum > b_h) b_h = row_sum;
+                                    }
+                                    if (b_h >= parent_strut_h) {
+                                        if (b_bl < 0.0 || (b_h - b_bl) >= strut_desc) {
                                             strut_covered_by_inline_flex = true;
                                         }
                                     }
@@ -10296,28 +10343,41 @@ fn td_buildTaffySubtree(
             }
         }
     } else if (style.display == .Block && is_vert_wm && child_taffy_ids.items.len > 0) {
-        // CSS Writing Modes §3.1: Vertical block formatting context stacks block children
-        // horizontally (left-to-right for `vertical-lr`, right-to-left for `vertical-rl`).
-        let p_dir_rtl = false;
-        if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
-            p_dir_rtl = (cv.inherited_box.direction == .Rtl);
+        // Keep vertical `.Block` containers that have floated children on `.Block` so
+        // `cap:taffy`'s native `computeVerticalBlockLayout` + `float.cp` handles them.
+        let vert_has_float_child = false;
+        for (c_tid of child_taffy_ids.items) {
+            if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                if (c_style_val.float != .None) {
+                    vert_has_float_child = true;
+                    break;
+                }
+            }
         }
-        style.display = .Flex;
-        style.direction = .Ltr;
-        style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
-        style.flex_wrap = .NoWrap;
-        style.align_items = if (p_dir_rtl) .FlexEnd else .FlexStart;
-        // Keep `flex_shrink = 0.0` for multi-child vertical BFCs so sibling blocks do not compress
-        // below intrinsic width, but allow a single child inside an explicit `min-content` vertical
-        // block to shrink down to the container's min-content width.
-        const keep_no_shrink = !(child_taffy_ids.items.len == 1 && has_gp && gp_val.width_intrinsic == .MinContent);
-        if (keep_no_shrink) {
-            for (c_tid of child_taffy_ids.items) {
-                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                    let c_style = c_style_val;
-                    if (c_style.flex_shrink != 0.0) {
-                        c_style.flex_shrink = 0.0;
-                        td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+        if (!vert_has_float_child) {
+            // CSS Writing Modes §3.1: Vertical block formatting context stacks block children
+            // horizontally (left-to-right for `vertical-lr`, right-to-left for `vertical-rl`).
+            let p_dir_rtl = false;
+            if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
+                p_dir_rtl = (cv.inherited_box.direction == .Rtl);
+            }
+            style.display = .Flex;
+            style.direction = .Ltr;
+            style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
+            style.flex_wrap = .NoWrap;
+            style.align_items = if (p_dir_rtl) .FlexEnd else .FlexStart;
+            // Keep `flex_shrink = 0.0` for multi-child vertical BFCs so sibling blocks do not compress
+            // below intrinsic width, but allow a single child inside an explicit `min-content` vertical
+            // block to shrink down to the container's min-content width.
+            const keep_no_shrink = !(child_taffy_ids.items.len == 1 && has_gp && gp_val.width_intrinsic == .MinContent);
+            if (keep_no_shrink) {
+                for (c_tid of child_taffy_ids.items) {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        let c_style = c_style_val;
+                        if (c_style.flex_shrink != 0.0) {
+                            c_style.flex_shrink = 0.0;
+                            td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+                        }
                     }
                 }
             }

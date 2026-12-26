@@ -1750,7 +1750,10 @@ pub struct PageHandler {
                 applyCssPageSize(full_css, &opts);
             }
             let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
-            defer if (sheet_ptr != null) { unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); } } // cross-module/optional buffer free
+            defer if (sheet_ptr != null) {
+                sheet_ptr.?.deinit();
+                unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+            } // cross-module/optional buffer free
             if (sheet_ptr != null) {
                 sheet_ptr.?.* = StyleSheet{};
                 StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme, true);

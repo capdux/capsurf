@@ -2073,6 +2073,7 @@ pub struct AXTree {
                 let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
                 defer {
                     if (sheet_ptr != null) {
+                        sheet_ptr.?.deinit();
                         unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
                     }
                 }

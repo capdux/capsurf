@@ -322,7 +322,10 @@ pub fn runDemo() {
 
     // StyleSheet is heap-allocated to avoid overflowing the thread stack.
     let sheet_ptr = unsafe { std.heap.page_allocator.create(StyleSheet) } catch unreachable;
-    defer unsafe { std.heap.page_allocator.destroy(sheet_ptr); }
+    defer {
+        sheet_ptr.deinit();
+        unsafe { std.heap.page_allocator.destroy(sheet_ptr); }
+    }
     sheet_ptr.* = StyleSheet.parse(css_text, 800.0, false);
 
     const style_count = @max(@as(usize, 1), doc.nodeCount());

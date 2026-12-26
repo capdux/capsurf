@@ -3442,3 +3442,23 @@
 ## P2782 (2026-12-26) — Delegate Vertical Subgrid Axis Transpose to `cap:taffy`: `orthogonal-writing-mode-{001,003}` PASS (`FAIL 62 -> 61`)
 - `src/layout/taffy_driver.cp` (`L8222-L9450`): add `cur_grid_is_vert_subgrid` & `cur_grid_pre_transposed`, set `style.grid_subgrid_logical_axes = cur_grid_is_vert_subgrid`, keep raw logical `cols_raw`/`rows_raw` and `style.direction`, and skip setting `child_grid_flags = 128` for vertical subgrids to prevent double transposition.
 - Result: **`orthogonal-writing-mode-001.html` (`1,400 -> 0 px`)** and **`orthogonal-writing-mode-003.html` (`120 -> 0 px`)** both flipped straight to `PASS`! Full `/css/css-grid/subgrid/` (99 tests) now completes in **`28.4s`** (down from `58.6s`). **`PASS = 11,651 / 11,801 (98.73%) | FAIL = 61 | UPSTREAM_BUG = 89`**.
+
+## P2783 (2026-12-26) — 6/6 `subgrid/` Targets PASS (`independent-formatting-context`, `standalone-axis-size-003/004`, `line-names-013`, `orthogonal-writing-mode-001/003`) + `9.7 MB` `.data.rel.ro` Audit
+- `src/layout/taffy_driver.cp`:
+  - `L10262-10280`: include fixed `grid_template_rows` tracks and `min_size.height` in `strut_covered_by_inline_flex` for `.InlineGrid` (`standalone-axis-size-003/004` `3,400 -> 0 px` ×2).
+  - `L2856-2899`, `L8409-8454`: skip explicit track expansion on subgrid axes and clamp area line names by `col_sp.span`/`row_sp.span` (`line-names-013` `10,000 -> 0 px`).
+- Upstream `cp_agy` `task-capsurf-20261226-taffy-contain-size-subgrid` (`ack 1139`): fix `Contain.prohibitsSubgrid()` in `packages/taffy/src/style.cp` to check `LAYOUT | PAINT` only (`independent-formatting-context.html` `10,000 -> 0 px`).
+- Audited `bin_daemon_small/capsurf_daemon` (26.99 MB): pinpointed `371,568` `[]const u8 = ""` defaults putting `StyleSheet.rules: [512]` (~8.55 MB) into `.data.rel.ro` and `g_selector_cache` (~924 KB) into `.tdata`.
+
+## P2784 (2026-12-26) — Clear `/dom/nodes/` (dir #13, 100%), `self-baseline/` `33 -> 38/42` (`FAIL 61 -> 55`), Publish `capsurf-full` (`17.28 MB`, `-36%`) & `capsurf` (`15.77 MB`, `-41.6%`)
+- **Binary-size shrink & dual official release (`~/.cap/bin/`)**:
+  - `src/css/cascade.cp` (`StyleSheet.rules_ptr` lazy heap alloc with explicit `StyleRuleEntry{}` defaults preserving `UNLAYERED_ORDER = 1023` + `deinit()`), `src/css/matcher.cp` (`g_selector_cache_ptr` lazy TLS alloc), and explicit `deinit()` in `src/main.cp`, `src/cdp/{accessibility,css,page,session}.cp`, `src/eval/wpt_native_runner.cp`, `src/js/dom_binding.cp`.
+  - ReleaseSmall + `-fno-unwind-tables --no-eh-frame-hdr -ffunction-sections -fdata-sections --gc-sections -fstrip` shrank `capsurf-full` **`26.99 MB -> 17.28 MB (-36.0%)`** (`.data.rel.ro` `9.67 -> 1.59 MB`, `.tdata` `1.30 -> 0.38 MB`, `.eh_frame` `0.86 -> 0.12 MB`).
+  - Slim build (`temp/build_capsurf_slim.sh`, stubbing `editing_modelcontext_impl`, `cjk_tables`, `wasm_rt` + removing `-liwasm`) shrank `capsurf` **`26.99 MB -> 15.77 MB (-41.6%)`**. Both pass `ldd` (`~/.cap/lib/libcap_stdlib_{z,sqlite3}.so`) and `repro_capsurf_snapshot_sigsegv.py`.
+- **`/dom/nodes/` 100.00% cleared (dir #13)**: `src/eval/wpt_native_runner.cp` (`wptInvalidateChildrenCache` clears `node_js._childNodesCache`) -> `MutationObserver-document.html` `4/4 PASS (79ms)`.
+- **`/css/css-grid/alignment/self-baseline/` `33/42 -> 38/42` (+5 PASS)**: `src/layout/taffy_driver.cp:10351` keeps vertical `.Block` containers with floated children on `.Block` so `cap:taffy`'s `computeVerticalBlockLayout` (`ack 1137`) runs -> `002-b`, `002`, `003`, `006`, `vertical-lr-003` all `PASS`.
+- **`editing/run/` & Canvas RTL**:
+  - `src/js/impl/editing_modelcontext_impl.cp`: **`bold.html?2001-3000` `993 -> 997/1000`** (all 4 real subtests cleared; reverted 2 `fontsize` `if (false && ...)` toggles that regressed `fontsize?1001-2000`).
+  - `src/js/impl/fragment_shadow_impl.cp`: aligned `fsComputeTextOffsetAtPoint` RTL flip with Canvas `c2dTextUsesRtlOrder` -> `2d.text.measure.index-from-offset.tentative.html` **`5/40 -> 10/40`** (+5 PASS).
+- `src/layout/box_builder.cp:1169`: handle `.InlineListItem` in `normalizeMissingTableParents`.
+- **`PASS = 11,657 / 11,801 (98.78%) | FAIL = 55 | UPSTREAM_BUG = 89`**.

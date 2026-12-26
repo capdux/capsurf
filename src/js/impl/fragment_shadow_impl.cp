@@ -4263,6 +4263,110 @@ fn fsMakeCaretPosition(ctx: *JSContext, global: JSValue, offset_node: JSValue, o
     return obj;
 }
 
+fn fsDecodeUtf8Cp(bytes: []const u8, i: usize, step_out: *usize): u32 {
+    if (i >= bytes.len) {
+        step_out.* = 1;
+        return 0;
+    }
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+        step_out.* = 1;
+        return @as(u32, b0);
+    }
+    if ((b0 & 0xE0) == 0xC0 && i + 1 < bytes.len) {
+        step_out.* = 2;
+        return (@as(u32, b0 & 0x1F) << 6) | @as(u32, bytes[i + 1] & 0x3F);
+    }
+    if ((b0 & 0xF0) == 0xE0 && i + 2 < bytes.len) {
+        step_out.* = 3;
+        return (@as(u32, b0 & 0x0F) << 12) | (@as(u32, bytes[i + 1] & 0x3F) << 6) | @as(u32, bytes[i + 2] & 0x3F);
+    }
+    if ((b0 & 0xF8) == 0xF0 && i + 3 < bytes.len) {
+        step_out.* = 4;
+        return (@as(u32, b0 & 0x07) << 18) | (@as(u32, bytes[i + 1] & 0x3F) << 12) | (@as(u32, bytes[i + 2] & 0x3F) << 6) | @as(u32, bytes[i + 3] & 0x3F);
+    }
+    step_out.* = 1;
+    return @as(u32, b0);
+}
+
+fn fsTextBytesUsesRtlOrder(bytes: []const u8, is_rtl: bool): bool {
+    let has_rtl = false;
+    let has_ltr = false;
+    let i: usize = 0;
+    while (i < bytes.len) {
+        let step: usize = 1;
+        const cp = fsDecodeUtf8Cp(bytes, i, &step);
+        if (cp == 0x202E) return true;
+        if (cp == 0x202D) return false;
+        if ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFC)) {
+            has_rtl = true;
+        } else if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) {
+            has_ltr = true;
+        }
+        i += step;
+    }
+    if (!is_rtl) return false;
+    if (has_rtl) return true;
+    if (has_ltr) return false;
+    return true;
+}
+
+fn fsGetStyleDirection(ctx: *JSContext, style_obj: JSValue): i32 {
+    if (style_obj.tag != JS_TAG_OBJECT) return 0;
+    const dv = JS_GetPropertyStr(ctx, style_obj, "direction");
+    defer JS_FreeValue(ctx, dv);
+    if (dv.tag != JS_TAG_STRING) return 0;
+    let dlen: usize = 0;
+    const dcstr = JS_ToCStringLen2(ctx, &dlen, dv, 0);
+    if (dcstr == null) return 0;
+    defer JS_FreeCString(ctx, dcstr);
+    const ds = std.mem.trim(u8, unsafe { dcstr.?[0..dlen] }, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(ds, "rtl")) return 1;
+    if (std.ascii.eqlIgnoreCase(ds, "ltr")) return -1;
+    return 0;
+}
+
+fn fsIsTextNodeDirectionRtl(ctx: *JSContext, text_node: JSValue): bool {
+    const win = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, win);
+    const gcs = JS_GetPropertyStr(ctx, win, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    const has_gcs = JS_IsFunction(ctx, gcs);
+
+    let cur = JS_GetPropertyStr(ctx, text_node, "parentNode");
+    let depth: u32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
+        if (fsGetIntProp(ctx, cur, "nodeType", 0) == ELEMENT_NODE) {
+            if (has_gcs) {
+                let args: [1]JSValue = [cur];
+                const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
+                if (jsIsException(cs)) {
+                    fsClearException(ctx);
+                } else {
+                    const d = fsGetStyleDirection(ctx, cs);
+                    JS_FreeValue(ctx, cs);
+                    if (d != 0) {
+                        JS_FreeValue(ctx, cur);
+                        return d > 0;
+                    }
+                }
+            }
+            const st = JS_GetPropertyStr(ctx, cur, "style");
+            const sd = fsGetStyleDirection(ctx, st);
+            JS_FreeValue(ctx, st);
+            if (sd != 0) {
+                JS_FreeValue(ctx, cur);
+                return sd > 0;
+            }
+        }
+        const next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn fsComputeTextOffsetAtPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, vx: f64): i32 {
     const tlen = fsGetIntProp(ctx, text_node, "length", 0);
     if (tlen <= 0) return 0;
@@ -4290,9 +4394,22 @@ fn fsComputeTextOffsetAtPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue,
     JS_FreeValue(ctx, lv);
     JS_FreeValue(ctx, wv);
     if (width <= 0.0) return 0;
-    if (vx <= left) return 0;
-    if (vx >= left + width) return tlen;
-    const ratio = (vx - left) / width;
+    const is_rtl = fsIsTextNodeDirectionRtl(ctx, text_node);
+    if (vx <= left) return if (is_rtl) tlen else 0;
+    if (vx >= left + width) return if (is_rtl) 0 else tlen;
+    let visual_rtl = false;
+    const tv = JS_GetPropertyStr(ctx, text_node, "data");
+    if (tv.tag == JS_TAG_STRING) {
+        let blen: usize = 0;
+        const cstr = JS_ToCStringLen2(ctx, &blen, tv, 0);
+        if (cstr != null) {
+            visual_rtl = fsTextBytesUsesRtlOrder(unsafe { cstr.?[0..blen] }, is_rtl);
+            JS_FreeCString(ctx, cstr);
+        }
+    }
+    JS_FreeValue(ctx, tv);
+    let ratio = (vx - left) / width;
+    if (visual_rtl) ratio = 1.0 - ratio;
     let idx: i32 = @as(i32, @intFromFloat(@round(ratio * @as(f64, @floatFromInt(tlen)))));
     if (idx < 0) idx = 0;
     if (idx > tlen) idx = tlen;

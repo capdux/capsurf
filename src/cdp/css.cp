@@ -1163,7 +1163,10 @@ pub struct CssHandler {
             const full_css = css_owned.asSlice();
             // StyleSheet is too large for the stack frame; heap-allocate with defer cleanup.
             let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
-            defer if (sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+            defer if (sheet_ptr != null) {
+                sheet_ptr.?.deinit();
+                unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+            }
             const count = @max(@as(usize, 1), session.doc.nodeCount());
             let styles_vec = ManagedVec<ComputedStyle>.init(session.allocator);
             defer styles_vec.deinit();

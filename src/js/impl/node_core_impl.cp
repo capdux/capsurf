@@ -1471,6 +1471,14 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     return jsUndefined();
 }
 
+@c fn qjs_has_active_mutation_observers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const s = getNodeCoreState(ctx) orelse return jsBool(false);
+    return jsBool(s.active_observers.items.len > 0);
+}
+
 @c fn qjs_suppress_child_list_mutations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
@@ -5094,6 +5102,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_createMutationRecord", qjs_create_mutation_record_global, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_mrSetField", qjs_mr_set_field_global, 3);
     webidlDefineMethod(ctx, global_obj, "__capsurf_notifyMutation", qjs_notify_mutation_global, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_hasActiveMutationObservers", qjs_has_active_mutation_observers, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_scheduleMutationDelivery", qjs_schedule_mutation_delivery, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_suppressChildListMutations", qjs_suppress_child_list_mutations, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_patchNodeCore", qjs_patch_node_core, 4);

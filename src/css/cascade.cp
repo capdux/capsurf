@@ -16886,7 +16886,7 @@ pub struct KeyframesRuleEntry {
 }
 
 pub struct StyleSheet {
-    rules: [512]StyleRuleEntry = [StyleRuleEntry{}; 512];
+    rules_ptr: (*[512]StyleRuleEntry)? = null;
     rule_count: usize = 0;
     container_rules: [64]ContainerRuleEntry = [ContainerRuleEntry{}; 64];
     container_rule_count: usize = 0;
@@ -16905,6 +16905,27 @@ pub struct StyleSheet {
     viewport_h: f32 = 600.0;
     is_print: bool = false;
     dpr: f32 = 1.0;
+
+    fn ensureRules(*_): (*[512]StyleRuleEntry)? {
+        if (p := _.rules_ptr) {
+            return p;
+        }
+        let p = unsafe { std.heap.c_allocator.create([512]StyleRuleEntry) } catch return null;
+        let ri: usize = 0;
+        while (ri < MAX_SHEET_RULES) : (ri += 1) {
+            p[ri] = StyleRuleEntry{};
+        }
+        _.rules_ptr = p;
+        return p;
+    }
+
+    fn deinit(*_) {
+        if (p := _.rules_ptr) {
+            unsafe { std.heap.c_allocator.destroy(p); }
+            _.rules_ptr = null;
+        }
+        _.rule_count = 0;
+    }
 
     fn findPropertyRule(name: []const u8): CssPropertyRule? {
         let i: usize = 0;
@@ -17522,7 +17543,9 @@ pub struct StyleSheet {
         const prev_cnt = sheet.rule_count;
         StyleSheet.appendStyleRule(sheet, r);
         if (sheet.rule_count > prev_cnt) {
-            sheet.rules[prev_cnt].layer_order = if (layer_idx >= 0) @as(u16, @intCast(layer_idx)) else UNLAYERED_ORDER;
+            if (rules := sheet.rules_ptr) {
+                rules[prev_cnt].layer_order = if (layer_idx >= 0) @as(u16, @intCast(layer_idx)) else UNLAYERED_ORDER;
+            }
         }
         StyleSheet.appendNestedStyleConditionals(sheet, r.prelude, r.nested_body, ns_prefixes, viewport_w, is_dark);
     }
@@ -17707,11 +17730,13 @@ pub struct StyleSheet {
         if (sheet.layer_count > 0) {
             let next_ord: u16 = 0;
             StyleSheet.assignLayerOrdersDfs(sheet, -1, &next_ord);
-            let ri_ord: usize = 0;
-            while (ri_ord < sheet.rule_count) : (ri_ord += 1) {
-                const lidx = sheet.rules[ri_ord].layer_order;
-                if (lidx != UNLAYERED_ORDER && @as(usize, lidx) < sheet.layer_count) {
-                    sheet.rules[ri_ord].layer_order = sheet.layers[@as(usize, lidx)].order;
+            if (rules := sheet.rules_ptr) {
+                let ri_ord: usize = 0;
+                while (ri_ord < sheet.rule_count) : (ri_ord += 1) {
+                    const lidx = rules[ri_ord].layer_order;
+                    if (lidx != UNLAYERED_ORDER && @as(usize, lidx) < sheet.layer_count) {
+                        rules[ri_ord].layer_order = sheet.layers[@as(usize, lidx)].order;
+                    }
                 }
             }
             let ki_ord: usize = 0;
@@ -17741,14 +17766,23 @@ pub struct StyleSheet {
         if (css_text.len == 0 || sheet.rule_count >= MAX_SHEET_RULES) return;
         // StyleSheet is too large for the thread stack; allocate and destroy explicitly.
         let sub_sheet = unsafe { allocator.create(StyleSheet) }?;
-        defer unsafe { allocator.destroy(sub_sheet); }
+        sub_sheet.* = StyleSheet{};
+        defer {
+            sub_sheet.deinit();
+            unsafe { allocator.destroy(sub_sheet); }
+        }
         StyleSheet.parseInto(sub_sheet, css_text, viewport_w, is_dark);
-        let i: usize = 0;
-        while (i < sub_sheet.rule_count && sheet.rule_count < MAX_SHEET_RULES) : (i += 1) {
-            let entry = sub_sheet.rules[i];
-            entry.scope_shadow_root = scope_shadow_root;
-            sheet.rules[sheet.rule_count] = entry;
-            sheet.rule_count += 1;
+        if (sub_rules := sub_sheet.rules_ptr) {
+            if (dst_rules_opt := sheet.ensureRules()) {
+                let dst_rules = dst_rules_opt;
+                let i: usize = 0;
+                while (i < sub_sheet.rule_count && sheet.rule_count < MAX_SHEET_RULES) : (i += 1) {
+                    let entry = sub_rules[i];
+                    entry.scope_shadow_root = scope_shadow_root;
+                    dst_rules[sheet.rule_count] = entry;
+                    sheet.rule_count += 1;
+                }
+            }
         }
         let ki: usize = 0;
         while (ki < sub_sheet.keyframe_count && sheet.keyframe_count < 16) : (ki += 1) {
@@ -17795,7 +17829,8 @@ pub struct StyleSheet {
 
     static fn appendStyleRule(sheet: *StyleSheet, r: *const CssRule) {
         if (sheet.rule_count >= MAX_SHEET_RULES) return;
-        StyleSheet.fillStyleRuleEntry(&sheet.rules[sheet.rule_count], r);
+        const rules = sheet.ensureRules() ?? return;
+        StyleSheet.fillStyleRuleEntry(&rules[sheet.rule_count], r);
         sheet.rule_count += 1;
     }
 
@@ -19027,7 +19062,8 @@ pub struct Cascade {
         let sheet_has_double_colon = false;
         let pr_i: usize = 0;
         while (pr_i < sheet.rule_count) : (pr_i += 1) {
-            const pr_rule = &sheet.rules[pr_i];
+            const rules = sheet.rules_ptr ?? break;
+            const pr_rule = &rules[pr_i];
             let ps_i: usize = 0;
             while (ps_i < pr_rule.selectors.count) : (ps_i += 1) {
                 const ps_raw = pr_rule.selectors.selectors[ps_i].raw;
@@ -19291,7 +19327,8 @@ pub struct Cascade {
             const node_shadow_root = Cascade.getNodeShadowRoot(doc, node_id_u32);
             let r_i: usize = 0;
             while (r_i < sheet.rule_count) : (r_i += 1) {
-                const rule = &sheet.rules[r_i];
+                const rules = sheet.rules_ptr ?? break;
+                const rule = &rules[r_i];
                 const is_shadow_scoped_rule = (rule.scope_shadow_root != NULL_NODE);
                 if (is_shadow_scoped_rule) {
                     let matched_shadow = false;
@@ -19967,7 +20004,8 @@ pub struct Cascade {
                 let cp_order: u32 = source_order;
                 let cp_mr_i: usize = 0;
                 while (cp_mr_i < matched_rule_cnt) : (cp_mr_i += 1) {
-                    const rule = &sheet.rules[matched_rules[cp_mr_i]];
+                    const rules = sheet.rules_ptr ?? break;
+                    const rule = &rules[matched_rules[cp_mr_i]];
                     const best_spec = matched_specs[cp_mr_i];
                     let cd_i: usize = 0;
                     while (cd_i < rule.decl_count) : (cd_i += 1) {
@@ -20025,7 +20063,8 @@ pub struct Cascade {
                     let fs_order: u32 = source_order;
                     let fs_mr_i: usize = 0;
                     while (fs_mr_i < matched_rule_cnt) : (fs_mr_i += 1) {
-                        const rule = &sheet.rules[matched_rules[fs_mr_i]];
+                        const rules = sheet.rules_ptr ?? break;
+                        const rule = &rules[matched_rules[fs_mr_i]];
                         const best_spec = matched_specs[fs_mr_i];
                         const rule_vis_only = matched_visited[fs_mr_i];
                         let d_i: usize = 0;
@@ -20066,7 +20105,8 @@ pub struct Cascade {
                 // Pass 2b: regular declarations across all matched rules
                 let mr_i: usize = 0;
                 while (mr_i < matched_rule_cnt) : (mr_i += 1) {
-                    const rule = &sheet.rules[matched_rules[mr_i]];
+                    const rules = sheet.rules_ptr ?? break;
+                    const rule = &rules[matched_rules[mr_i]];
                     const best_spec = matched_specs[mr_i];
                     const rule_vis_only = matched_visited[mr_i];
                     // Normal declarations
@@ -20126,7 +20166,8 @@ pub struct Cascade {
                 let decl_count: usize = 0;
                 let mr_i: usize = 0;
                 while (mr_i < matched_rule_cnt) : (mr_i += 1) {
-                    const rule = &sheet.rules[matched_rules[mr_i]];
+                    const rules = sheet.rules_ptr ?? break;
+                    const rule = &rules[matched_rules[mr_i]];
                     const best_spec = matched_specs[mr_i];
                     const rule_vis_only = matched_visited[mr_i];
                     const rid: u32 = @intCast(matched_rules[mr_i] + 1);
@@ -21189,7 +21230,8 @@ pub struct Cascade {
                 let empty_bh: [0]f32 = [];
                 let mr_i: usize = 0;
                 while (mr_i < matched_rules.len) : (mr_i += 1) {
-                    const rule = &sheet.rules[matched_rules[mr_i]];
+                    const rules = sheet.rules_ptr ?? break;
+                    const rule = &rules[matched_rules[mr_i]];
                     const best_spec = matched_specs[mr_i];
                     let d_i: usize = 0;
                     while (d_i < rule.decl_count) : (d_i += 1) {

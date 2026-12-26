@@ -1074,7 +1074,18 @@ pub struct SelectorClockCache {
     }
 }
 
-@tls let g_selector_cache: SelectorClockCache = SelectorClockCache{};
+@tls let g_selector_cache_ptr: (*SelectorClockCache)? = null;
+
+fn getSelectorCache(): (*SelectorClockCache)? {
+    if (p := g_selector_cache_ptr) {
+        return p;
+    }
+    let p = unsafe { std.heap.c_allocator.create(SelectorClockCache) } catch return null;
+    unsafe { @memset(std.mem.asBytes(p), 0); }
+    p.hand = 0;
+    g_selector_cache_ptr = p;
+    return p;
+}
 
 pub struct Matcher {
     static fn strEql(a: []const u8, b: []const u8, case_insensitive: bool): bool {
@@ -1266,15 +1277,18 @@ pub struct Matcher {
                     return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, @intCast(node.element_index_in_parent));
                 }
                 let fallback_list = SelectorList{};
-                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                const cache_opt = getSelectorCache();
+                const cached_idx = if (cache := cache_opt) cache.acquire(comp.sub_selector_raw) else null;
                 defer {
                     if (cidx := cached_idx) {
-                        g_selector_cache.releasePin(cidx);
+                        if (cache := cache_opt) {
+                            cache.releasePin(cidx);
+                        }
                     }
                 }
                 let list_ptr: *const SelectorList = undefined;
                 if (cidx := cached_idx) {
-                    list_ptr = &g_selector_cache.slots[cidx].list;
+                    list_ptr = &cache_opt.?.slots[cidx].list;
                 } else {
                     fallback_list = SelectorList.parse(comp.sub_selector_raw);
                     list_ptr = &fallback_list;
@@ -1298,15 +1312,18 @@ pub struct Matcher {
                     return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, from_end);
                 }
                 let fallback_list = SelectorList{};
-                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                const cache_opt = getSelectorCache();
+                const cached_idx = if (cache := cache_opt) cache.acquire(comp.sub_selector_raw) else null;
                 defer {
                     if (cidx := cached_idx) {
-                        g_selector_cache.releasePin(cidx);
+                        if (cache := cache_opt) {
+                            cache.releasePin(cidx);
+                        }
                     }
                 }
                 let list_ptr: *const SelectorList = undefined;
                 if (cidx := cached_idx) {
-                    list_ptr = &g_selector_cache.slots[cidx].list;
+                    list_ptr = &cache_opt.?.slots[cidx].list;
                 } else {
                     fallback_list = SelectorList.parse(comp.sub_selector_raw);
                     list_ptr = &fallback_list;
@@ -1348,15 +1365,18 @@ pub struct Matcher {
             },
             .Is, .Where => {
                 let fallback_list = SelectorList{};
-                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                const cache_opt = getSelectorCache();
+                const cached_idx = if (cache := cache_opt) cache.acquire(comp.sub_selector_raw) else null;
                 defer {
                     if (idx := cached_idx) {
-                        g_selector_cache.releasePin(idx);
+                        if (cache := cache_opt) {
+                            cache.releasePin(idx);
+                        }
                     }
                 }
                 let list_ptr: *const SelectorList = undefined;
                 if (idx := cached_idx) {
-                    list_ptr = &g_selector_cache.slots[idx].list;
+                    list_ptr = &cache_opt.?.slots[idx].list;
                 } else {
                     fallback_list = SelectorList.parse(comp.sub_selector_raw);
                     list_ptr = &fallback_list;
@@ -1365,15 +1385,18 @@ pub struct Matcher {
             },
             .Not => {
                 let fallback_list = SelectorList{};
-                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                const cache_opt = getSelectorCache();
+                const cached_idx = if (cache := cache_opt) cache.acquire(comp.sub_selector_raw) else null;
                 defer {
                     if (idx := cached_idx) {
-                        g_selector_cache.releasePin(idx);
+                        if (cache := cache_opt) {
+                            cache.releasePin(idx);
+                        }
                     }
                 }
                 let list_ptr: *const SelectorList = undefined;
                 if (idx := cached_idx) {
-                    list_ptr = &g_selector_cache.slots[idx].list;
+                    list_ptr = &cache_opt.?.slots[idx].list;
                 } else {
                     fallback_list = SelectorList.parse(comp.sub_selector_raw);
                     list_ptr = &fallback_list;
@@ -1388,15 +1411,18 @@ pub struct Matcher {
                 g_scope_root_node = node_id;
                 defer g_scope_root_node = prev_scope;
                 let fallback_list = SelectorList{};
-                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                const cache_opt = getSelectorCache();
+                const cached_idx = if (cache := cache_opt) cache.acquire(comp.sub_selector_raw) else null;
                 defer {
                     if (idx := cached_idx) {
-                        g_selector_cache.releasePin(idx);
+                        if (cache := cache_opt) {
+                            cache.releasePin(idx);
+                        }
                     }
                 }
                 let list_ptr: *const SelectorList = undefined;
                 if (idx := cached_idx) {
-                    list_ptr = &g_selector_cache.slots[idx].list;
+                    list_ptr = &cache_opt.?.slots[idx].list;
                 } else {
                     fallback_list = SelectorList.parse(comp.sub_selector_raw);
                     list_ptr = &fallback_list;
@@ -1974,15 +2000,18 @@ pub struct Matcher {
         defer g_scope_root_node = prev_scope;
 
         let fallback_list = SelectorList{};
-        const cached_idx = g_selector_cache.acquire(selector_str);
+        const cache_opt = getSelectorCache();
+        const cached_idx = if (cache := cache_opt) cache.acquire(selector_str) else null;
         defer {
             if (idx := cached_idx) {
-                g_selector_cache.releasePin(idx);
+                if (cache := cache_opt) {
+                    cache.releasePin(idx);
+                }
             }
         }
         let list_ptr: *const SelectorList = undefined;
         if (idx := cached_idx) {
-            list_ptr = &g_selector_cache.slots[idx].list;
+            list_ptr = &cache_opt.?.slots[idx].list;
         } else {
             fallback_list = SelectorList.parse(selector_str);
             list_ptr = &fallback_list;
@@ -2028,15 +2057,18 @@ pub struct Matcher {
         defer g_scope_root_node = prev_scope;
 
         let fallback_list = SelectorList{};
-        const cached_idx = g_selector_cache.acquire(selector_str);
+        const cache_opt = getSelectorCache();
+        const cached_idx = if (cache := cache_opt) cache.acquire(selector_str) else null;
         defer {
             if (idx := cached_idx) {
-                g_selector_cache.releasePin(idx);
+                if (cache := cache_opt) {
+                    cache.releasePin(idx);
+                }
             }
         }
         let list_ptr: *const SelectorList = undefined;
         if (idx := cached_idx) {
-            list_ptr = &g_selector_cache.slots[idx].list;
+            list_ptr = &cache_opt.?.slots[idx].list;
         } else {
             fallback_list = SelectorList.parse(selector_str);
             list_ptr = &fallback_list;
@@ -2080,15 +2112,18 @@ pub struct Matcher {
     /// Pre-order DOM tree traversal starting at `doc.root_element` returning the first matching `NodeId`.
     static fn querySelector(doc: *const Document, selector_str: []const u8): NodeId {
         let fallback_list = SelectorList{};
-        const cached_idx = g_selector_cache.acquire(selector_str);
+        const cache_opt = getSelectorCache();
+        const cached_idx = if (cache := cache_opt) cache.acquire(selector_str) else null;
         defer {
             if (idx := cached_idx) {
-                g_selector_cache.releasePin(idx);
+                if (cache := cache_opt) {
+                    cache.releasePin(idx);
+                }
             }
         }
         let list_ptr: *const SelectorList = undefined;
         if (idx := cached_idx) {
-            list_ptr = &g_selector_cache.slots[idx].list;
+            list_ptr = &cache_opt.?.slots[idx].list;
         } else {
             fallback_list = SelectorList.parse(selector_str);
             list_ptr = &fallback_list;
@@ -2142,15 +2177,18 @@ pub struct Matcher {
             return 0;
         }
         let fallback_list = SelectorList{};
-        const cached_idx = g_selector_cache.acquire(selector_str);
+        const cache_opt = getSelectorCache();
+        const cached_idx = if (cache := cache_opt) cache.acquire(selector_str) else null;
         defer {
             if (idx := cached_idx) {
-                g_selector_cache.releasePin(idx);
+                if (cache := cache_opt) {
+                    cache.releasePin(idx);
+                }
             }
         }
         let list_ptr: *const SelectorList = undefined;
         if (idx := cached_idx) {
-            list_ptr = &g_selector_cache.slots[idx].list;
+            list_ptr = &cache_opt.?.slots[idx].list;
         } else {
             fallback_list = SelectorList.parse(selector_str);
             list_ptr = &fallback_list;

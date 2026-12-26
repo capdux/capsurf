@@ -14834,7 +14834,19 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
 
         splitOutOfPureInlineValueParent(ctx, doc, sel_t, cmd, val, alloc);
 
-        if (nodeAlreadyHasInlineValue(ctx, sel_t, cmd, val, alloc)) {
+        let skip_already_inline_val = false;
+        if (std.mem.eql(u8, cmd, "forecolor")) {
+            const p_chk = getPropCStr(ctx, sel_t, "parentNode");
+            if (jsIsObj(p_chk) && getPropInt(ctx, p_chk, "nodeType", 0) == 1) {
+                const ptag_chk = getNodeTagLower(ctx, p_chk, alloc);
+                if (isPureInlineValueElem(ctx, p_chk, ptag_chk, cmd, alloc) && !std.mem.eql(u8, ptag_chk, wrap_tag)) {
+                    skip_already_inline_val = true;
+                }
+                if (ptag_chk.len > 0) unsafe { alloc.free(ptag_chk); }
+            }
+            JS_FreeValue(ctx, p_chk);
+        }
+        if (!skip_already_inline_val && nodeAlreadyHasInlineValue(ctx, sel_t, cmd, val, alloc)) {
             continue;
         }
 
@@ -24656,6 +24668,37 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 defer JS_FreeValue(ctx, inner_node);
 
                 mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css_s, alloc);
+                if (std.mem.eql(u8, cmd, "bold") && so == 0 && eo == flen) {
+                    const host_s = getEditingHost(ctx, parent);
+                    if (!jsIsObj(host_s) || !jsStrictEq(parent, host_s)) {
+                        const gp_s = getPropCStr(ctx, parent, "parentNode");
+                        if (jsIsObj(gp_s) && (!jsIsObj(host_s) || !jsStrictEq(gp_s, host_s)) && getPropInt(ctx, gp_s, "nodeType", 0) == 1) {
+                            const gp_fc_s = getPropCStr(ctx, gp_s, "firstChild");
+                            const gp_lc_s = getPropCStr(ctx, gp_s, "lastChild");
+                            const gp_sole_s = jsIsObj(gp_fc_s) && jsIsObj(gp_lc_s) && jsStrictEq(gp_fc_s, parent) && jsStrictEq(gp_lc_s, parent);
+                            JS_FreeValue(ctx, gp_fc_s);
+                            JS_FreeValue(ctx, gp_lc_s);
+                            if (gp_sole_s) {
+                                const gp_tag_s = getNodeTagLower(ctx, gp_s, alloc);
+                                const is_gp_bold_s = isPureBareTagForCmd(ctx, gp_s, gp_tag_s, cmd) ||
+                                    isSamePureStyleElem(ctx, gp_s, gp_s, cmd, style_with_css_s, alloc);
+                                if (gp_tag_s.len > 0) unsafe { alloc.free(gp_tag_s); }
+                                if (is_gp_bold_s) {
+                                    let p_is_bold_s = true;
+                                    if (pw_s := getComputedStyleProp(ctx, parent, "fontWeight", alloc)) {
+                                        p_is_bold_s = isCssFontWeightBoldStr(pw_s);
+                                        unsafe { alloc.free(pw_s); }
+                                    }
+                                    if (!p_is_bold_s) {
+                                        unwrapPreservingChildren(ctx, gp_s);
+                                    }
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, gp_s);
+                    }
+                    JS_FreeValue(ctx, host_s);
+                }
 
                 const ss_fn = getPropCStr(ctx, range, "setStart");
                 const se_fn = getPropCStr(ctx, range, "setEnd");
@@ -24948,6 +24991,101 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 JS_FreeValue(ctx, ggp_b);
                 JS_FreeValue(ctx, gp_b);
                 JS_FreeValue(ctx, p_b);
+            }
+            if (style_with_css_s) {
+                let ti_bm: usize = 0;
+                while (ti_bm < sel_texts.items.len) : (ti_bm += 1) {
+                    const t_bm = sel_texts.items[ti_bm];
+                    const p_bm = getPropCStr(ctx, t_bm, "parentNode");
+                    if (!jsIsObj(p_bm) || !isSpanElementForMerge(ctx, p_bm, alloc) ||
+                        !isSamePureStyleElem(ctx, p_bm, p_bm, cmd, true, alloc))
+                    {
+                        JS_FreeValue(ctx, p_bm);
+                        continue;
+                    }
+                    const par_bm = getPropCStr(ctx, p_bm, "parentNode");
+                    if (!jsIsObj(par_bm)) {
+                        JS_FreeValue(ctx, par_bm);
+                        JS_FreeValue(ctx, p_bm);
+                        continue;
+                    }
+                    const rem_bm = getPropCStr(ctx, par_bm, "removeChild");
+                    const ins_bm = getPropCStr(ctx, p_bm, "insertBefore");
+                    const app_bm = getPropCStr(ctx, p_bm, "appendChild");
+                    let did_absorb = false;
+                    if (JS_IsFunction(ctx, rem_bm) && JS_IsFunction(ctx, ins_bm) && JS_IsFunction(ctx, app_bm)) {
+                        while (true) {
+                            const prev_bm = getPropCStr(ctx, p_bm, "previousSibling");
+                            if (!jsIsObj(prev_bm) || getPropInt(ctx, prev_bm, "nodeType", 0) != 1) {
+                                JS_FreeValue(ctx, prev_bm);
+                                break;
+                            }
+                            const pr_tag = getNodeTagLower(ctx, prev_bm, alloc);
+                            const is_pr_bare_b = isPureBareTagForCmd(ctx, prev_bm, pr_tag, cmd);
+                            if (pr_tag.len > 0) unsafe { alloc.free(pr_tag); }
+                            if (!is_pr_bare_b || subtreeHasUnselectedEditableText(ctx, prev_bm, &sel_texts)) {
+                                JS_FreeValue(ctx, prev_bm);
+                                break;
+                            }
+                            const first_ch_bm = getPropCStr(ctx, p_bm, "firstChild");
+                            while (true) {
+                                const ch_pr = getPropCStr(ctx, prev_bm, "firstChild");
+                                if (!jsIsObj(ch_pr)) {
+                                    JS_FreeValue(ctx, ch_pr);
+                                    break;
+                                }
+                                let ia_pr: [2]JSValue = [ch_pr, first_ch_bm];
+                                const ir_pr = unsafe { JS_Call(ctx, ins_bm, p_bm, 2, @ptrCast(&ia_pr[0])) };
+                                if (jsIsException(ir_pr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir_pr);
+                                JS_FreeValue(ctx, ch_pr);
+                            }
+                            JS_FreeValue(ctx, first_ch_bm);
+                            let ra_pr: [1]JSValue = [prev_bm];
+                            const rr_pr = unsafe { JS_Call(ctx, rem_bm, par_bm, 1, @ptrCast(&ra_pr[0])) };
+                            if (jsIsException(rr_pr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr_pr);
+                            JS_FreeValue(ctx, prev_bm);
+                            did_absorb = true;
+                        }
+                        while (true) {
+                            const next_bm = getPropCStr(ctx, p_bm, "nextSibling");
+                            if (!jsIsObj(next_bm) || getPropInt(ctx, next_bm, "nodeType", 0) != 1) {
+                                JS_FreeValue(ctx, next_bm);
+                                break;
+                            }
+                            const nx_tag = getNodeTagLower(ctx, next_bm, alloc);
+                            const is_nx_bare_b = isPureBareTagForCmd(ctx, next_bm, nx_tag, cmd);
+                            if (nx_tag.len > 0) unsafe { alloc.free(nx_tag); }
+                            if (!is_nx_bare_b || subtreeHasUnselectedEditableText(ctx, next_bm, &sel_texts)) {
+                                JS_FreeValue(ctx, next_bm);
+                                break;
+                            }
+                            while (true) {
+                                const ch_nx = getPropCStr(ctx, next_bm, "firstChild");
+                                if (!jsIsObj(ch_nx)) {
+                                    JS_FreeValue(ctx, ch_nx);
+                                    break;
+                                }
+                                let aa_nx: [1]JSValue = [ch_nx];
+                                const ar_nx = unsafe { JS_Call(ctx, app_bm, p_bm, 1, @ptrCast(&aa_nx[0])) };
+                                if (jsIsException(ar_nx)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar_nx);
+                                JS_FreeValue(ctx, ch_nx);
+                            }
+                            let ra_nx: [1]JSValue = [next_bm];
+                            const rr_nx = unsafe { JS_Call(ctx, rem_bm, par_bm, 1, @ptrCast(&ra_nx[0])) };
+                            if (jsIsException(rr_nx)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr_nx);
+                            JS_FreeValue(ctx, next_bm);
+                            did_absorb = true;
+                        }
+                    }
+                    JS_FreeValue(ctx, rem_bm);
+                    JS_FreeValue(ctx, ins_bm);
+                    JS_FreeValue(ctx, app_bm);
+                    JS_FreeValue(ctx, par_bm);
+                    if (did_absorb) {
+                        mergeAdjacentStyleWrapper(ctx, p_bm, cmd, true, alloc);
+                    }
+                    JS_FreeValue(ctx, p_bm);
+                }
             }
         }
         if (jsIsObj(first_sel_t) && jsIsObj(last_sel_t)) {

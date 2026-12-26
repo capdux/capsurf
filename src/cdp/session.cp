@@ -12,8 +12,8 @@ import { Doc, Document, NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
 import { Matcher } from "../css/matcher.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
-import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsUndefined, jsInt, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_TAG_STRING, JS_ToInt32, JS_NewObject, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetGlobalObject, JS_GetImportMeta, JS_Call, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState } from "../js/qjs_engine.cp";
-import { mountDom, JsDomContext, ConsoleRecord, getMilliTimestamp } from "../js/dom_binding.cp";
+import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsUndefined, jsInt, jsNewString, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_TAG_STRING, JS_ToInt32, JS_ToBool, JS_NewObject, JS_NewArray, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetGlobalObject, JS_GetImportMeta, JS_Call, JS_IsFunction, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState } from "../js/qjs_engine.cp";
+import { mountDom, createJsElement, JsDomContext, ConsoleRecord, getMilliTimestamp } from "../js/dom_binding.cp";
 import { CookieJar, CookieEntry } from "../net/cookies.cp";
 import { CdpBoxModel, CdpEvent, extractJsonInt, normalizeExceptionMessage, unescapeJsonString } from "./types.cp";
 import { FetchState, FetchHandler, InterceptVerdict, httpStatusText } from "./fetch.cp";
@@ -3234,6 +3234,88 @@ pub struct CdpPageSession {
         std.ascii.eqlIgnoreCase(essence, "text/livescript");
 }
 
+    fn emitParserInsertions(*_, start_nid: usize, end_nid: usize, max_nid: usize) {
+        if (start_nid > end_nid) return;
+        const dom_ctx = _.dom_ctx orelse return;
+        const raw_ctx = _.ctx.raw_ctx;
+        const global = JS_GetGlobalObject(raw_ctx);
+        defer JS_FreeValue(raw_ctx, global);
+
+        const has_mo_fn = JS_GetPropertyStr(raw_ctx, global, "__capsurf_hasActiveMutationObservers");
+        defer JS_FreeValue(raw_ctx, has_mo_fn);
+        if (!JS_IsFunction(raw_ctx, has_mo_fn)) return;
+        let dummy: [1]JSValue = [jsUndefined()];
+        const has_mo_res = JS_Call(raw_ctx, has_mo_fn, global, 0, unsafe { @ptrCast(&dummy[0]) });
+        const has_mo = if (jsIsException(has_mo_res)) blk: {
+            JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+            break :blk false;
+        } else (JS_ToBool(raw_ctx, has_mo_res) > 0);
+        JS_FreeValue(raw_ctx, has_mo_res);
+        if (!has_mo) return;
+
+        const nm = JS_GetPropertyStr(raw_ctx, global, "__capsurf_notifyMutation");
+        defer JS_FreeValue(raw_ctx, nm);
+        const mr_factory = JS_GetPropertyStr(raw_ctx, global, "__capsurf_createMutationRecord");
+        defer JS_FreeValue(raw_ctx, mr_factory);
+        const mr_set = JS_GetPropertyStr(raw_ctx, global, "__capsurf_mrSetField");
+        defer JS_FreeValue(raw_ctx, mr_set);
+        if (!JS_IsFunction(raw_ctx, nm) || !JS_IsFunction(raw_ctx, mr_factory) || !JS_IsFunction(raw_ctx, mr_set)) return;
+
+        const kind_str = jsNewString(raw_ctx, "childList");
+        defer JS_FreeValue(raw_ctx, kind_str);
+        const k_an = jsNewString(raw_ctx, "addedNodes");
+        defer JS_FreeValue(raw_ctx, k_an);
+        const k_ps = jsNewString(raw_ctx, "previousSibling");
+        defer JS_FreeValue(raw_ctx, k_ps);
+
+        let emitted = false;
+        const limit = @min(end_nid + 1, @min(max_nid, _.doc.nodes.items.len));
+        let k: usize = start_nid;
+        while (k < limit) : (k += 1) {
+            const n = &_.doc.nodes.items[k];
+            if (n.node_type != NodeType.Element &&
+                n.node_type != NodeType.Text &&
+                n.node_type != NodeType.Comment &&
+                n.node_type != NodeType.ProcessingInstruction)
+            {
+                continue;
+            }
+            const parent_nid = n.parent;
+            if (parent_nid == NULL_NODE || @as(usize, parent_nid) >= _.doc.nodes.items.len) continue;
+            const target_js = createJsElement(raw_ctx, dom_ctx, parent_nid);
+            const node_js = createJsElement(raw_ctx, dom_ctx, @as(NodeId, @intCast(k)));
+            const prev_sib_js = JS_GetPropertyStr(raw_ctx, node_js, "previousSibling");
+            let cargs: [2]JSValue = [kind_str, target_js];
+            const rec = JS_Call(raw_ctx, mr_factory, global, 2, unsafe { @ptrCast(&cargs[0]) });
+            if (!jsIsException(rec)) {
+                const added_arr = JS_NewArray(raw_ctx);
+                * = JS_SetPropertyUint32(raw_ctx, added_arr, 0, JS_DupValue(raw_ctx, node_js));
+                let a1: [3]JSValue = [rec, k_an, added_arr];
+                const r1 = JS_Call(raw_ctx, mr_set, global, 3, unsafe { @ptrCast(&a1[0]) });
+                if (jsIsException(r1)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, r1);
+                JS_FreeValue(raw_ctx, added_arr);
+
+                let a2: [3]JSValue = [rec, k_ps, prev_sib_js];
+                const r2 = JS_Call(raw_ctx, mr_set, global, 3, unsafe { @ptrCast(&a2[0]) });
+                if (jsIsException(r2)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, r2);
+
+                let margs: [1]JSValue = [rec];
+                const mres = JS_Call(raw_ctx, nm, global, 1, unsafe { @ptrCast(&margs[0]) });
+                if (jsIsException(mres)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, mres);
+                emitted = true;
+            } else {
+                JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+            }
+            JS_FreeValue(raw_ctx, rec);
+            JS_FreeValue(raw_ctx, prev_sib_js);
+            JS_FreeValue(raw_ctx, node_js);
+            JS_FreeValue(raw_ctx, target_js);
+        }
+        if (emitted) {
+            _.ctx.drainJobs();
+        }
+    }
+
     pub fn executeClassicScript(*_, code: []const u8, script_url: []const u8, script_nid: usize, has_src: bool) {
         if (_.script_execution_disabled) return;
         let cs_buf: [280]u8 = undefined;
@@ -3842,7 +3924,10 @@ pub struct CdpPageSession {
         _.layout.viewport_height = _.viewport_height;
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
-        defer if (sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+        defer if (sheet_ptr != null) {
+            sheet_ptr.?.deinit();
+            unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+        }
         if (sheet_ptr != null) {
             sheet_ptr.?.* = StyleSheet{};
             sheet_ptr.?.dpr = _.device_scale_factor;
@@ -4277,7 +4362,10 @@ pub struct CdpPageSession {
             if (has_http_ext_css && css_buf != null) {
                 const updated_css = css_buf.?[0..css_len];
                 let ext_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
-                defer if (ext_sheet_ptr != null) unsafe { std.heap.c_allocator.destroy(ext_sheet_ptr.?); }
+                defer if (ext_sheet_ptr != null) {
+                    ext_sheet_ptr.?.deinit();
+                    unsafe { std.heap.c_allocator.destroy(ext_sheet_ptr.?); }
+                }
                 if (ext_sheet_ptr != null) {
                     ext_sheet_ptr.?.* = StyleSheet{};
                     StyleSheet.parseInto(ext_sheet_ptr.?, updated_css, _.viewport_width, _.dark_color_scheme);
@@ -4912,6 +5000,8 @@ pub struct CdpPageSession {
         let nid: usize = 1;
         let script_idx: usize = 0;
         let inline_module_idx: usize = 0;
+        let prev_script_end_nid: usize = 0;
+        let has_executed_parser_script = false;
         while (nid < initial_node_count) : (nid += 1) {
             if (_.checkWindowStopped()) break;
             const n = &_.doc.nodes.items[nid];
@@ -5200,7 +5290,33 @@ pub struct CdpPageSession {
                     } else if (is_module) {
                         _.executeModuleScript(code_buf[0..code_len], script_url, nid, has_src);
                     } else {
+                        let cur_script_end_nid: usize = nid;
+                        let sk: usize = nid + 1;
+                        while (sk < _.doc.nodes.items.len) : (sk += 1) {
+                            let sp = _.doc.nodes.items[sk].parent;
+                            let is_desc = false;
+                            let sdepth: usize = 0;
+                            while (sp != NULL_NODE && @as(usize, sp) < _.doc.nodes.items.len && sdepth < 128) : (sdepth += 1) {
+                                if (@as(usize, sp) == nid) {
+                                    is_desc = true;
+                                    break;
+                                }
+                                sp = _.doc.nodes.items[@as(usize, sp)].parent;
+                            }
+                            if (is_desc) {
+                                cur_script_end_nid = sk;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (has_executed_parser_script && cur_script_end_nid > prev_script_end_nid) {
+                            _.emitParserInsertions(prev_script_end_nid + 1, cur_script_end_nid, initial_node_count);
+                        }
                         _.executeClassicScript(code_buf[0..code_len], script_url, nid, has_src);
+                        if (cur_script_end_nid > prev_script_end_nid) {
+                            prev_script_end_nid = cur_script_end_nid;
+                        }
+                        has_executed_parser_script = true;
                     }
                     if (_.checkWindowStopped()) break;
                 } else if (has_src) {
@@ -7362,7 +7478,10 @@ pub struct CdpPageSession {
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
-        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        defer {
+            sheet_ptr.deinit();
+            unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        }
         sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
         let styles = unsafe { _.allocator.alloc(ComputedStyle, count) } catch return;
@@ -7942,7 +8061,10 @@ pub struct CdpPageSession {
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
         let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return error.OutOfMemory;
-        defer unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        defer {
+            sheet_ptr.deinit();
+            unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
+        }
         sheet_ptr.* = StyleSheet{};
         StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
 
@@ -8222,7 +8344,10 @@ pub struct CdpPageSession {
                 let c_styles = unsafe { _.allocator.alloc(ComputedStyle, c_count) } catch continue;
                 defer unsafe { _.allocator.free(c_styles); }
                 let c_sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch continue;
-                defer unsafe { std.heap.c_allocator.destroy(c_sheet_ptr); }
+                defer {
+                    c_sheet_ptr.deinit();
+                    unsafe { std.heap.c_allocator.destroy(c_sheet_ptr); }
+                }
                 c_sheet_ptr.* = StyleSheet{};
                 StyleSheet.parseInto(c_sheet_ptr, "", @as(f32, @floatFromInt(iw)), false);
                 Cascade.computeStyles(&child_doc, c_sheet_ptr, c_styles, 16.0);

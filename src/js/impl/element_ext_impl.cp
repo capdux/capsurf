@@ -6942,6 +6942,22 @@ fn extGetCssLenPxForElement(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, e
                 }
                 JS_FreeValue(ctx, h_attr);
             }
+            if (fw <= 0.0 || fh <= 0.0) {
+                const ifr_rect = extCallMethod0(ctx, owner_iframe, "getBoundingClientRect");
+                if (!jsIsException(ifr_rect) && ifr_rect.tag == JS_TAG_OBJECT) {
+                    if (fw <= 0.0) {
+                        const rw_ifr = extGetCssPxProp(ctx, ifr_rect, "width");
+                        if (rw_ifr > 0.0) fw = rw_ifr;
+                    }
+                    if (fh <= 0.0) {
+                        const rh_ifr = extGetCssPxProp(ctx, ifr_rect, "height");
+                        if (rh_ifr > 0.0) fh = rh_ifr;
+                    }
+                } else if (jsIsException(ifr_rect)) {
+                    extClearExc(ctx);
+                }
+                JS_FreeValue(ctx, ifr_rect);
+            }
             if (fw > 0.0) vw = fw;
             if (fh > 0.0) vh = fh;
         }

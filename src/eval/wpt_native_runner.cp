@@ -29,6 +29,8 @@ import {
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_NewArray,
     JS_SetModuleLoaderFunc,
     JS_ToInt32,
     JS_ToFloat64,
@@ -58,8 +60,9 @@ import {
     jsToBool,
     jsNull,
     jsUndefined,
+    jsNewString,
 } from "../js/qjs_engine.cp";
-import { JsDomContext, mountDom } from "../js/dom_binding.cp";
+import { JsDomContext, mountDom, createJsElement } from "../js/dom_binding.cp";
 import { CookieJar } from "../net/cookies.cp";
 import { gunzipWithLimit, inflateWithLimit, inflateRawWithLimit, brotliDecompress, zstdDecompress } from "cap:pack";
 import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
@@ -6176,7 +6179,11 @@ fn wptRenderHtmlToRgbaDepth(
     const layout_vw: f32 = if (pw > 1.0) pw else vw;
 
     let sheet_ptr = unsafe { allocator.create(StyleSheet) }?;
-    defer unsafe { allocator.destroy(sheet_ptr); }
+    sheet_ptr.* = StyleSheet{};
+    defer {
+        sheet_ptr.deinit();
+        unsafe { allocator.destroy(sheet_ptr); }
+    }
     StyleSheet.parseInto(sheet_ptr, css_buf.items, layout_vw, false);
     wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, layout_vw, false, &shadow_css_bufs)?;
 
@@ -11668,6 +11675,174 @@ fn wptIsExecutableScriptType(script_type: []const u8): bool {
     return false;
 }
 
+struct WptDeferredNode {
+    nid: NodeId,
+    parent: NodeId,
+}
+
+fn wptFindDeferredParent(deferred: []const WptDeferredNode, start_idx: usize, nid: NodeId): NodeId {
+    let i: usize = start_idx;
+    while (i < deferred.len) : (i += 1) {
+        const dn = deferred[i];
+        if (dn.nid == nid) return dn.parent;
+        if (dn.nid > nid) break;
+    }
+    return NULL_NODE;
+}
+
+fn wptScriptSubtreeEnd(
+    doc: *const Document,
+    sid: NodeId,
+    mo_stream_active: bool,
+    deferred: []const WptDeferredNode,
+    deferred_cursor: usize,
+): usize {
+    let cur_end: usize = @as(usize, sid);
+    let sk: usize = @as(usize, sid) + 1;
+    while (sk < doc.nodes.items.len) : (sk += 1) {
+        let sp = doc.nodes.items[sk].parent;
+        if (sp == NULL_NODE && mo_stream_active) {
+            sp = wptFindDeferredParent(deferred, deferred_cursor, @as(NodeId, @intCast(sk)));
+        }
+        let is_desc = false;
+        let sdepth: usize = 0;
+        while (sp != NULL_NODE && @as(usize, sp) < doc.nodes.items.len && sdepth < 128) : (sdepth += 1) {
+            if (@as(usize, sp) == @as(usize, sid)) {
+                is_desc = true;
+                break;
+            }
+            let next_p = doc.nodes.items[@as(usize, sp)].parent;
+            if (next_p == NULL_NODE && mo_stream_active) {
+                next_p = wptFindDeferredParent(deferred, deferred_cursor, sp);
+            }
+            sp = next_p;
+        }
+        if (is_desc) {
+            cur_end = sk;
+        } else {
+            break;
+        }
+    }
+    return cur_end;
+}
+
+fn wptInvalidateChildrenCache(ctx: *JsContext, dom_ctx: *JsDomContext, nid: NodeId) {
+    if (nid == NULL_NODE) return;
+    const raw_ctx = ctx.raw_ctx;
+    const global = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, global);
+
+    const node_js = createJsElement(raw_ctx, dom_ctx, nid);
+    defer JS_FreeValue(raw_ctx, node_js);
+    if (node_js.tag != JS_TAG_OBJECT) return;
+
+    const wm = JS_GetPropertyStr(raw_ctx, global, "__capsurf_nodeChildrenMap");
+    if (wm.tag == JS_TAG_OBJECT) {
+        const del_fn = JS_GetPropertyStr(raw_ctx, wm, "delete");
+        if (JS_IsFunction(raw_ctx, del_fn)) {
+            let args: [1]JSValue = [node_js];
+            const res = JS_Call(raw_ctx, del_fn, wm, 1, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(res)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, res);
+        }
+        JS_FreeValue(raw_ctx, del_fn);
+    }
+    JS_FreeValue(raw_ctx, wm);
+
+    const cn_cache = JS_GetPropertyStr(raw_ctx, node_js, "_childNodesCache");
+    if (cn_cache.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(raw_ctx, node_js, "_childNodesCache", jsUndefined());
+    }
+    JS_FreeValue(raw_ctx, cn_cache);
+}
+
+fn wptHasActiveMutationObservers(ctx: *JsContext): bool {
+    const raw_ctx = ctx.raw_ctx;
+    const global = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, global);
+
+    const has_mo_fn = JS_GetPropertyStr(raw_ctx, global, "__capsurf_hasActiveMutationObservers");
+    defer JS_FreeValue(raw_ctx, has_mo_fn);
+    if (!JS_IsFunction(raw_ctx, has_mo_fn)) return false;
+    let dummy: [1]JSValue = [jsUndefined()];
+    const has_mo_res = JS_Call(raw_ctx, has_mo_fn, global, 0, unsafe { @ptrCast(&dummy[0]) });
+    const has_mo = if (jsIsException(has_mo_res)) blk: {
+        JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+        break :blk false;
+    } else jsToBool(raw_ctx, has_mo_res);
+    JS_FreeValue(raw_ctx, has_mo_res);
+    return has_mo;
+}
+
+fn wptEmitParserInsertions(ctx: *JsContext, doc: *Document, dom_ctx: *JsDomContext, start_nid: usize, end_nid: usize, max_nid: usize) {
+    if (start_nid > end_nid) return;
+    if (!wptHasActiveMutationObservers(ctx)) return;
+    const raw_ctx = ctx.raw_ctx;
+    const global = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, global);
+
+    const nm = JS_GetPropertyStr(raw_ctx, global, "__capsurf_notifyMutation");
+    defer JS_FreeValue(raw_ctx, nm);
+    const mr_factory = JS_GetPropertyStr(raw_ctx, global, "__capsurf_createMutationRecord");
+    defer JS_FreeValue(raw_ctx, mr_factory);
+    const mr_set = JS_GetPropertyStr(raw_ctx, global, "__capsurf_mrSetField");
+    defer JS_FreeValue(raw_ctx, mr_set);
+    if (!JS_IsFunction(raw_ctx, nm) || !JS_IsFunction(raw_ctx, mr_factory) || !JS_IsFunction(raw_ctx, mr_set)) return;
+
+    const kind_str = jsNewString(raw_ctx, "childList");
+    defer JS_FreeValue(raw_ctx, kind_str);
+    const k_an = jsNewString(raw_ctx, "addedNodes");
+    defer JS_FreeValue(raw_ctx, k_an);
+    const k_ps = jsNewString(raw_ctx, "previousSibling");
+    defer JS_FreeValue(raw_ctx, k_ps);
+
+    let emitted = false;
+    const limit = @min(end_nid + 1, @min(max_nid, doc.nodes.items.len));
+    let k: usize = start_nid;
+    while (k < limit) : (k += 1) {
+        const n = &doc.nodes.items[k];
+        if (n.node_type != NodeType.Element &&
+            n.node_type != NodeType.Text &&
+            n.node_type != NodeType.Comment &&
+            n.node_type != NodeType.ProcessingInstruction)
+        {
+            continue;
+        }
+        const parent_nid = n.parent;
+        if (parent_nid == NULL_NODE || @as(usize, parent_nid) >= doc.nodes.items.len) continue;
+        const target_js = createJsElement(raw_ctx, dom_ctx, parent_nid);
+        const node_js = createJsElement(raw_ctx, dom_ctx, @as(NodeId, @intCast(k)));
+        const prev_sib_js = JS_GetPropertyStr(raw_ctx, node_js, "previousSibling");
+        let cargs: [2]JSValue = [kind_str, target_js];
+        const rec = JS_Call(raw_ctx, mr_factory, global, 2, unsafe { @ptrCast(&cargs[0]) });
+        if (!jsIsException(rec)) {
+            const added_arr = JS_NewArray(raw_ctx);
+            * = JS_SetPropertyUint32(raw_ctx, added_arr, 0, JS_DupValue(raw_ctx, node_js));
+            let a1: [3]JSValue = [rec, k_an, added_arr];
+            const r1 = JS_Call(raw_ctx, mr_set, global, 3, unsafe { @ptrCast(&a1[0]) });
+            if (jsIsException(r1)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, r1);
+            JS_FreeValue(raw_ctx, added_arr);
+
+            let a2: [3]JSValue = [rec, k_ps, prev_sib_js];
+            const r2 = JS_Call(raw_ctx, mr_set, global, 3, unsafe { @ptrCast(&a2[0]) });
+            if (jsIsException(r2)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, r2);
+
+            let margs: [1]JSValue = [rec];
+            const mres = JS_Call(raw_ctx, nm, global, 1, unsafe { @ptrCast(&margs[0]) });
+            if (jsIsException(mres)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, mres);
+            emitted = true;
+        } else {
+            JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+        }
+        JS_FreeValue(raw_ctx, rec);
+        JS_FreeValue(raw_ctx, prev_sib_js);
+        JS_FreeValue(raw_ctx, node_js);
+        JS_FreeValue(raw_ctx, target_js);
+    }
+    if (emitted) {
+        ctx.drainJobs();
+    }
+}
+
 fn wptCollectScriptNodes(doc: *const Document, allocator: std.mem.Allocator, out: *ManagedVec<NodeId>)! {
     const total = doc.nodeCount();
     if (total <= 1) return;
@@ -12688,7 +12863,11 @@ pub struct WptNativeRunner {
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &css_buf, true) catch {};
 
             let sheet_ptr = unsafe { allocator.create(StyleSheet) }?;
-            defer unsafe { allocator.destroy(sheet_ptr); }
+            sheet_ptr.* = StyleSheet{};
+            defer {
+                sheet_ptr.deinit();
+                unsafe { allocator.destroy(sheet_ptr); }
+            }
             StyleSheet.parseInto(sheet_ptr, css_buf.items, _.viewport_width, false);
             wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, _.viewport_width, false, &shadow_css_bufs) catch {};
 
@@ -13174,9 +13353,41 @@ pub struct WptNativeRunner {
             ctx.freeValue(defer_init_v);
         }
 
+        const initial_node_count = doc.nodes.items.len;
+        let prev_script_end_nid: usize = 0;
+        let has_executed_parser_script = false;
+        let mo_stream_active = false;
+        let deferred_nodes = ManagedVec<WptDeferredNode>.init(allocator);
+        let deferred_cursor: usize = 0;
+        defer {
+            let di: usize = deferred_cursor;
+            while (di < deferred_nodes.items.len) : (di += 1) {
+                const dn = deferred_nodes.items[di];
+                if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
+                    if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                        doc.appendChild(dn.parent, dn.nid);
+                    }
+                }
+            }
+            deferred_nodes.deinit();
+        }
         let idx: usize = 0;
         while (idx < script_nodes.items.len) : (idx += 1) {
             const sid = script_nodes.items[idx];
+            const cur_script_end_nid = wptScriptSubtreeEnd(&doc, sid, mo_stream_active, deferred_nodes.items, deferred_cursor);
+            if (mo_stream_active) {
+                while (deferred_cursor < deferred_nodes.items.len && @as(usize, deferred_nodes.items[deferred_cursor].nid) <= cur_script_end_nid) : (deferred_cursor += 1) {
+                    const dn = deferred_nodes.items[deferred_cursor];
+                    if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
+                        if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                            doc.appendChild(dn.parent, dn.nid);
+                            if (dc := dom_ctx) {
+                                wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                            }
+                        }
+                    }
+                }
+            }
             let is_module = false;
             let is_importmap = false;
             if (type_attr := doc.getAttribute(sid, "type")) {
@@ -13320,6 +13531,33 @@ pub struct WptNativeRunner {
                     eval_val = JS_EvalFunction(ctx.raw_ctx, compiled);
                 }
             } else {
+                if (has_executed_parser_script && !mo_stream_active && wptHasActiveMutationObservers(&ctx)) {
+                    let dk: usize = cur_script_end_nid + 1;
+                    while (dk < initial_node_count && dk < doc.nodes.items.len) : (dk += 1) {
+                        const dparent = doc.nodes.items[dk].parent;
+                        if (dparent != NULL_NODE && @as(usize, dparent) < initial_node_count) {
+                            deferred_nodes.push(WptDeferredNode{
+                                nid: @as(NodeId, @intCast(dk)),
+                                parent: dparent,
+                            })?;
+                        }
+                    }
+                    let ri: usize = deferred_nodes.items.len;
+                    while (ri > 0) {
+                        ri -= 1;
+                        const dn = deferred_nodes.items[ri];
+                        doc.removeChild(dn.nid);
+                        if (dc := dom_ctx) {
+                            wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                        }
+                    }
+                    mo_stream_active = true;
+                }
+                if (has_executed_parser_script && cur_script_end_nid > prev_script_end_nid) {
+                    if (dc := dom_ctx) {
+                        wptEmitParserInsertions(&ctx, &doc, dc, prev_script_end_nid + 1, cur_script_end_nid, initial_node_count);
+                    }
+                }
                 let scr_fname = name;
                 if (rp := rel_src_path) {
                     scr_fname = rp;
@@ -13329,6 +13567,10 @@ pub struct WptNativeRunner {
                 defer unsafe { allocator.free(fname_z); }
                 @memcpy(fname_z[0..scr_fname.len], scr_fname);
                 eval_val = ctx.evalWithFilename(eval_code, fname_z);
+                if (cur_script_end_nid > prev_script_end_nid) {
+                    prev_script_end_nid = cur_script_end_nid;
+                }
+                has_executed_parser_script = true;
             }
             {
                 const rv = ctx.eval("if (typeof document !== 'undefined' && Array.isArray(globalThis.__capsurf_wpt_cs_stack) && globalThis.__capsurf_wpt_cs_stack.length > 0) document._currentScript = globalThis.__capsurf_wpt_cs_stack.pop();");
@@ -13400,6 +13642,20 @@ pub struct WptNativeRunner {
                     ctx.freeValue(eval_val);
                 }
                 ctx.drainJobs();
+            }
+        }
+
+        if (mo_stream_active) {
+            while (deferred_cursor < deferred_nodes.items.len) : (deferred_cursor += 1) {
+                const dn = deferred_nodes.items[deferred_cursor];
+                if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
+                    if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                        doc.appendChild(dn.parent, dn.nid);
+                        if (dc := dom_ctx) {
+                            wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                        }
+                    }
+                }
             }
         }
 

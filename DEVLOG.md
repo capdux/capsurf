@@ -2118,3 +2118,12 @@
 
 ### P2782 — Cleanly Delegate Vertical Subgrids to `cap:taffy` (`FAIL 62 -> 61`)
 - The earlier attempt to set `grid_subgrid_logical_axes = true` regressed `94/99 -> 63/99` because `taffy_driver.cp:9312` still passed `child_grid_flags = 128`, double-transposing children. Adding `cur_grid_pre_transposed` to skip both local pre-transpose and flag `128` flipped both `orthogonal-writing-mode-001.html` (`1,400 -> 0 px`) and `003.html` (`120 -> 0 px`) straight to `PASS`.
+
+### P2783 — 6/6 `subgrid/` Targets Restored to `0 px` + `.data.rel.ro` 9.7 MB Root Cause Found
+- Restored `independent-formatting-context.html` (`cp_agy` `contain-size-subgrid`), `standalone-axis-size-003/004` (`.InlineGrid` fixed-track strut coverage), and `line-names-013` (subgrid area line-name clamping) all to `0 px` in 660ms total.
+- Byte-level ELF audit of `bin_daemon_small/capsurf_daemon` (26.99 MB) uncovered why `.data.rel.ro` is 9.22 MiB and `.tdata` is 1.24 MiB: `[]const u8 = ""` compiles to a non-null `.rodata` pointer, forcing `[512]StyleRuleEntry` (~8.55 MB) into `.data.rel.ro` and `@tls g_selector_cache` (~924 KB) into `.tdata`.
+
+### P2784 — Official Dual Release (`17.28 MB` / `15.77 MB`), `/dom/nodes/` 100%, `self-baseline/` `38/42`, `FAIL 61 -> 55`
+- Moving `StyleSheet.rules: [512]StyleRuleEntry` off static storage initially used `@memset(..., 0)` which clobbered `layer_order = UNLAYERED_ORDER (1023)`. Replacing it with a per-entry `StyleRuleEntry{}` init loop preserved full cascade semantics while cutting `.data.rel.ro` by **-83.5%** (`9.67 -> 1.59 MB`).
+- Note on `capsurf` (`15.77 MB`) vs `capsurf-full` (`17.28 MB`): both share the same `-9.71 MB` static-data win, leaving only `1.51 MB` gap between slim and full (because `window_tail_globals_impl.zig` still keeps ~8.4k LOC of WASM JS glue and `dom_binding` pulls in Animations/Canvas2D/TypedOM/CSSOM).
+- Subgrid upstream follow-up: `cp_agy` `1141` (`2c000f643`) fixed Pass 2c `markRegion` but regressed `subgrid-stretch.html` (`0 -> 199,000px`); follow-up `task-capsurf-20261226-taffy-subgrid-stretch-reg` was resolved in `1144` (pending next verification).
