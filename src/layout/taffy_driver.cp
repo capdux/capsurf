@@ -457,6 +457,7 @@ struct TaffyDriverCtx {
     box_to_taffy: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     lbox_to_box: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_row_wrapper: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
+    box_flat_ifc_flex: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_before_tid: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_baseline: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     box_va_shift: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
@@ -479,6 +480,7 @@ struct TaffyDriverCtx {
         _.box_to_taffy.deinit();
         _.lbox_to_box.deinit();
         _.box_row_wrapper.deinit();
+        _.box_flat_ifc_flex.deinit();
         _.box_before_tid.deinit();
         _.box_baseline.deinit();
         _.box_va_shift.deinit();
@@ -3479,6 +3481,149 @@ fn td_prevInIfcEndsWithWhitespace(ctx: *const TaffyDriverCtx, box_id: u32): bool
     if (!td_nodeIsCollapsibleWs(ctx, pnode)) return false;
     const last_b = pnode.text_slice[pnode.text_slice.len - 1];
     return last_b == ' ' || last_b == '\t' || last_b == '\n' || last_b == '\r' || last_b == 0x0C;
+}
+
+fn td_isZeroLp(lp: taffy.LengthPercentage): bool {
+    return lp.value == 0.0;
+}
+
+fn td_isZeroLpa(lpa: taffy.LengthPercentageAuto): bool {
+    return lpa.isAuto() || lpa.value == 0.0;
+}
+
+fn td_collectFlatHorizIfcSubtree(
+    ctx: *const TaffyDriverCtx,
+    root_node: *const BoxNode,
+    root_ahem: bool,
+    root_mono: bool,
+    parent_box: *const BoxNode,
+    out_buf: *OwnedBytes,
+    inline_el_count: *u32,
+    text_piece_count: *u32,
+    depth: u32,
+): bool! {
+    if (depth > 8) return false;
+    const rps = root_node.style.parley_style;
+    let cid = parent_box.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 256) : (guard += 1) {
+        const cn = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (cn.style.out_of_flow || cn.style.position != .Static || cn.style.taffy_style.float != .None) {
+            return false;
+        }
+        if (cn.kind == .Text) {
+            if (cn.text_slice.len > 0) {
+                out_buf.appendSlice(cn.text_slice)?;
+                text_piece_count.* += 1;
+            }
+        } else if (cn.kind == .Inline && cn.style.display == .Inline && !cn.is_list_item) {
+            const cts = cn.style.taffy_style;
+            if (!td_isZeroLpa(cts.margin.left) || !td_isZeroLpa(cts.margin.right)
+                || !td_isZeroLpa(cts.margin.top) || !td_isZeroLpa(cts.margin.bottom)
+                || !td_isZeroLp(cts.padding.left) || !td_isZeroLp(cts.padding.right)
+                || !td_isZeroLp(cts.padding.top) || !td_isZeroLp(cts.padding.bottom)
+                || !td_isZeroLp(cts.border.left) || !td_isZeroLp(cts.border.right)
+                || !td_isZeroLp(cts.border.top) || !td_isZeroLp(cts.border.bottom))
+            {
+                return false;
+            }
+            const cps = cn.style.parley_style;
+            if (@abs(cps.font_size - rps.font_size) > 0.01
+                || cps.line_height_is_normal != rps.line_height_is_normal
+                || (!rps.line_height_is_normal && @abs(cps.line_height_px - rps.line_height_px) > 0.01)
+                || cps.white_space != .Normal
+                || cps.text_transform != rps.text_transform
+                || @abs(cps.letter_spacing - rps.letter_spacing) > 0.01
+                || @abs(cps.word_spacing - rps.word_spacing) > 0.01
+                || cps.is_monospace != rps.is_monospace
+                || cps.word_break != rps.word_break
+                || cps.overflow_wrap != rps.overflow_wrap
+                || cps.direction != .Ltr)
+            {
+                return false;
+            }
+            const c_dom = if (cn.dom_node != NULL_NODE) cn.dom_node else cn.owner_dom_node;
+            if (c_dom != NULL_NODE) {
+                if (@as(usize, c_dom) < ctx.grid_placements.len) {
+                    const cgp = ctx.grid_placements[@as(usize, c_dom)];
+                    if ((cgp.before_display != .None && (cgp.has_before_content || cgp.before_content.len > 0))
+                        || (cgp.after_display != .None && (cgp.has_after_content || cgp.after_content.len > 0))
+                        || cgp.is_ahem != root_ahem
+                        || cgp.is_monospace != root_mono)
+                    {
+                        return false;
+                    }
+                }
+                if (ccv := td_getComputedValues(ctx.styles, c_dom)) {
+                    if (ccv.text_extra.vertical_align != .Baseline
+                        || ccv.inherited_box.direction != .Ltr
+                        || ccv.text_extra.unicode_bidi == .BidiOverride
+                        || ccv.text_extra.unicode_bidi == .IsolateOverride)
+                    {
+                        return false;
+                    }
+                }
+            }
+            inline_el_count.* += 1;
+            if (!td_collectFlatHorizIfcSubtree(ctx, root_node, root_ahem, root_mono, cn, out_buf, inline_el_count, text_piece_count, depth + 1)?) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        cid = cn.next_sibling;
+    }
+    return cid == NULL_BOX_ID;
+}
+
+/// If a horizontal IFC block contains only plain text and zero-chrome inline elements with
+/// matching typography, builds a concatenated leaf `MeasureContext` so Taffy measures true
+/// continuous inline line wrapping instead of flexing each `<span>` onto a separate line.
+fn td_tryBuildFlatHorizIfcMeasure(
+    ctx: *TaffyDriverCtx,
+    box_id: u32,
+    node: *const BoxNode,
+): taffy.MeasureContext?! {
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+    const root_ahem = td_isAhemForDom(ctx, owner_dom);
+    let root_mono = node.style.parley_style.is_monospace;
+    if (owner_dom != NULL_NODE && @as(usize, owner_dom) < ctx.grid_placements.len) {
+        root_mono = ctx.grid_placements[@as(usize, owner_dom)].is_monospace;
+    }
+    let raw_buf = OwnedBytes.init(ctx.allocator);
+    defer raw_buf.deinit();
+    let inline_el_count: u32 = 0;
+    let text_piece_count: u32 = 0;
+    if (!td_collectFlatHorizIfcSubtree(ctx, node, root_ahem, root_mono, node, &raw_buf, &inline_el_count, &text_piece_count, 0)?) {
+        return null;
+    }
+    if (inline_el_count == 0 || text_piece_count < 2 || raw_buf.items.len == 0) {
+        return null;
+    }
+    const norm_slice = normalizeWhitespace(ctx.allocator, raw_buf.items, .Normal, node.style.parley_style.text_transform)?;
+    defer unsafe { ctx.allocator.free(norm_slice); }
+    let trimmed: []const u8 = norm_slice;
+    if (trimmed.len > 0 && trimmed[0] == ' ') {
+        trimmed = trimmed[1..];
+    }
+    if (trimmed.len > 0 && trimmed[trimmed.len - 1] == ' ') {
+        trimmed = trimmed[0 .. trimmed.len - 1];
+    }
+    if (trimmed.len == 0) {
+        return null;
+    }
+    const dup_text = unsafe { ctx.allocator.dupe(u8, trimmed) }?;
+    const entry_idx = ctx.text_entries.items.len;
+    ctx.text_entries.push(TextMeasureEntry{
+        box_id: box_id,
+        text: dup_text,
+        has_trailing_collapsible_space: false,
+    })?;
+    return taffy.MeasureContext{
+        user_data: unsafe { @intFromPtr(ctx) },
+        tag: @as(u32, @intCast(entry_idx)),
+        flags: 0,
+    };
 }
 
 /// Prepares dynamic text measurement context for a `BoxKind.Text` or `BoxKind.GeneratedContent`
@@ -9744,6 +9889,7 @@ fn td_buildTaffySubtree(
 
     let is_ifc_wrap_block: bool = false;
     let is_ifc_wrap_vert_block: bool = false;
+    let flat_horiz_ifc_mc: taffy.MeasureContext? = null;
     const before_inline_len: usize = if (before_is_block) 0 else before_text.len;
     const after_inline_len: usize = if (after_is_block) 0 else after_text.len;
     const non_pseudo_inflow_count: usize = inflow_child_count
@@ -10213,7 +10359,47 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
-            if (orig_was_block && !is_vert_wm && style.flex_wrap == .Wrap) {
+            let used_flat_horiz_ifc = false;
+            if (orig_was_block
+                && !is_vert_wm
+                && style.flex_wrap == .Wrap
+                && node.style.display == .Block
+                && !node.is_list_item
+                && style.size.height.isAuto()
+                && style.direction != .Rtl
+                && !has_override
+                && before_inline_len == 0
+                && after_inline_len == 0
+                && !has_before_pseudo
+                && !has_after_pseudo
+                && has_inline_el_child
+                && non_pseudo_inflow_count > 1
+                && child_taffy_ids.items.len > 1
+                && node.style.parley_style.white_space == .Normal)
+            {
+                const flat_mc_opt = td_tryBuildFlatHorizIfcMeasure(ctx, box_id, node)?;
+                if (flat_mc := flat_mc_opt) {
+                    let flat_flex_style = taffy.Style{};
+                    flat_flex_style.display = .Flex;
+                    flat_flex_style.flex_direction = .Row;
+                    flat_flex_style.flex_wrap = .Wrap;
+                    flat_flex_style.align_items = .Baseline;
+                    flat_flex_style.justify_content = style.justify_content;
+                    const flat_flex_tid = ctx.taffy_tree.newWithChildren(flat_flex_style, child_taffy_ids.items)?;
+                    if (@as(usize, box_id) < ctx.box_flat_ifc_flex.items.len) {
+                        ctx.box_flat_ifc_flex.items[@as(usize, box_id)] = flat_flex_tid;
+                    }
+                    style.display = .Block;
+                    style.flex_direction = .Row;
+                    style.flex_wrap = .NoWrap;
+                    style.align_items = null;
+                    style.justify_content = null;
+                    child_taffy_ids.clearRetainingCapacity();
+                    flat_horiz_ifc_mc = flat_mc;
+                    used_flat_horiz_ifc = true;
+                }
+            }
+            if (!used_flat_horiz_ifc && orig_was_block && !is_vert_wm && style.flex_wrap == .Wrap) {
                 is_ifc_wrap_block = true;
                 const parent_is_grid = node.parent != NULL_BOX_ID
                     && ctx.box_tree.nodes.items[@as(usize, node.parent)].style.display.isGridContainer();
@@ -10606,7 +10792,7 @@ fn td_buildTaffySubtree(
     }
 
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
-    let text_measure_ctx: taffy.MeasureContext? = null;
+    let text_measure_ctx: taffy.MeasureContext? = flat_horiz_ifc_mc;
     if (node.kind == .Text || node.kind == .GeneratedContent) {
         text_measure_ctx = td_applyTextLeafMeasurement(ctx, box_id, node)?;
     } else if (node.kind == .ListMarker) {
@@ -14188,6 +14374,23 @@ fn td_projectSubtree(
     if (depth < MAX_DRIVER_DEPTH) {
         let child_parent_x = abs_x;
         let child_parent_y = abs_y;
+        let child_parent_tid = tid;
+        if (@as(usize, box_id) < ctx.box_flat_ifc_flex.items.len) {
+            const flat_flex_tid = ctx.box_flat_ifc_flex.items[@as(usize, box_id)];
+            if (flat_flex_tid != NULL_TAFFY_NODE) {
+                const flat_cb = layout_tree.boxes.items[@as(usize, lbox_id)].content_box;
+                const TSize = taffy.Size;
+                const TAvail = taffy.AvailableSpace;
+                const flat_avail = TSize<TAvail>{
+                    width: TAvail.definite(@max(0.0, flat_cb.width)),
+                    height: TAvail.definite(@max(0.0, flat_cb.height)),
+                };
+                ctx.taffy_tree.computeLayoutWithBaselines(flat_flex_tid, flat_avail, td_measureTaffyNodeWithBaselines, null)?;
+                child_parent_x = flat_cb.x;
+                child_parent_y = flat_cb.y;
+                child_parent_tid = flat_flex_tid;
+            }
+        }
         if (node.style.display == .TableCell && node.first_child != NULL_BOX_ID && ctx.taffy_tree.childCount(tid) == 1) {
             const sole_tid = ctx.taffy_tree.children(tid)[0];
             const first_child_tid = ctx.box_to_taffy.items[@as(usize, node.first_child)];
@@ -14218,7 +14421,7 @@ fn td_projectSubtree(
                 layout_tree,
                 child_id,
                 lbox_id,
-                tid,
+                child_parent_tid,
                 child_parent_x,
                 eff_child_parent_y,
                 next_cb,
@@ -14287,7 +14490,7 @@ fn td_projectSubtree(
                 let taffy_mirrored_y = false;
                 if (tid != NULL_TAFFY_NODE) {
                     if (p_st := ctx.taffy_tree.style(tid) catch null) {
-                        taffy_mirrored_y = p_st.grid_subgrid_logical_axes;
+                        taffy_mirrored_y = p_st.grid_subgrid_logical_axes || (p_st.writing_mode == .VerticalLr && p_st.direction == .Rtl);
                     }
                 }
                 if (p_gp.is_vertical_wm && p_gp.is_rtl && !taffy_mirrored_y) {
@@ -16056,8 +16259,15 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             }
         }
 
+        let is_flat_ifc_measured = false;
+        if (bi < ctx.lbox_to_box.items.len) {
+            const b_bid = ctx.lbox_to_box.items[bi];
+            if (b_bid != NULL_BOX_ID && @as(usize, b_bid) < ctx.box_flat_ifc_flex.items.len) {
+                is_flat_ifc_measured = (ctx.box_flat_ifc_flex.items[@as(usize, b_bid)] != NULL_TAFFY_NODE);
+            }
+        }
         const total_lines: u32 = if (leaf_count > 0 && leaves[leaf_count - 1].is_block && line_idx > 0 && cur_inline == 0.0) line_idx else (line_idx + 1);
-        if (!is_multicol && b_lbox.dom_node != NULL_DOM_NODE && bcv.box.height.kind == .Auto) {
+        if (!is_multicol && !is_flat_ifc_measured && b_lbox.dom_node != NULL_DOM_NODE && bcv.box.height.kind == .Auto) {
             const new_ch = @as(f32, @floatFromInt(total_lines)) * base_lh;
             const dh = new_ch - b_cb.height;
             if (@abs(dh) > 0.5 && new_ch > 0.0) {
@@ -18483,12 +18693,15 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
             }
             // In vertical-rl subgrids, reserve the vertical scrollbar gutter on the physical
             // right edge to match block/flex vertical-rl containers.
-            if (sb_w > 0.0 && is_vert_rl && @as(usize, box_id) < ctx.box_to_taffy.items.len) {
-                const sg_tid = ctx.box_to_taffy.items[@as(usize, box_id)];
+            if (sb_w > 0.0 && is_vert_rl && si < ctx.lbox_to_box.items.len) {
+                const sg_bid = ctx.lbox_to_box.items[si];
                 let is_vert_subgrid = false;
-                if (sg_tid != NULL_TAFFY_NODE) {
-                    if (sg_st := ctx.taffy_tree.style(sg_tid) catch null) {
-                        is_vert_subgrid = sg_st.grid_subgrid_columns || sg_st.grid_subgrid_rows;
+                if (sg_bid != NULL_BOX_ID && @as(usize, sg_bid) < ctx.box_to_taffy.items.len) {
+                    const sg_tid = ctx.box_to_taffy.items[@as(usize, sg_bid)];
+                    if (sg_tid != NULL_TAFFY_NODE) {
+                        if (sg_st := ctx.taffy_tree.style(sg_tid) catch null) {
+                            is_vert_subgrid = sg_st.grid_subgrid_columns || sg_st.grid_subgrid_rows;
+                        }
                     }
                 }
                 if (is_vert_subgrid) {
@@ -20770,6 +20983,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     const box_count = box_tree.nodes.items.len;
     ctx.box_to_taffy.reserve(box_count)?;
     ctx.box_row_wrapper.reserve(box_count)?;
+    ctx.box_flat_ifc_flex.reserve(box_count)?;
     ctx.box_before_tid.reserve(box_count)?;
     ctx.box_baseline.reserve(box_count)?;
     ctx.box_va_shift.reserve(box_count)?;
@@ -20777,6 +20991,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     while (k < box_count) : (k += 1) {
         ctx.box_to_taffy.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_row_wrapper.appendAssumeCapacity(NULL_TAFFY_NODE);
+        ctx.box_flat_ifc_flex.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_before_tid.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_baseline.appendAssumeCapacity(-1.0);
         ctx.box_va_shift.appendAssumeCapacity(0.0);

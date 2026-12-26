@@ -1106,6 +1106,22 @@ fn isSimpleAsciiIdent(c: u8): bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
 }
 
+fn isSimpleSingleAsciiSelector(s: []const u8): bool {
+    if (s.len == 0) return false;
+    if (s.len == 1 && s[0] == '*') return true;
+    let i: usize = 0;
+    if (s[0] == '.' || s[0] == '#') {
+        if (s.len < 2) return false;
+        i = 1;
+    }
+    if (!isSimpleAsciiStart(s[i])) return false;
+    i += 1;
+    while (i < s.len) : (i += 1) {
+        if (!isSimpleAsciiIdent(s[i])) return false;
+    }
+    return true;
+}
+
 fn isSimpleAsciiSelector(s: []const u8, allow_comma: bool): bool {
     if (s.len == 0) return false;
     let i: usize = 0;
@@ -1160,7 +1176,7 @@ fn canonicalizeComplexSelector(
     in_part: bool,
     ns_opts: JSValue,
 ): ([]u8)? {
-    if (!in_part && isSimpleAsciiSelector(raw, false)) return dupSlice(alloc, raw);
+    if (!in_part && (isSimpleSingleAsciiSelector(raw) || isSimpleAsciiSelector(raw, false))) return dupSlice(alloc, raw);
     const has_default_ns = jsGetPropBool(ctx, ns_opts, "hasDefaultNs");
     if (hasControlChars(raw)) return null;
     const s = trimCssWs(raw);
@@ -2036,7 +2052,7 @@ fn canonicalizeSelectorList(
     in_func: bool,
     ns_opts: JSValue,
 ): ([]u8)? {
-    if (isSimpleAsciiSelector(selector, true)) return dupSlice(alloc, selector);
+    if (isSimpleSingleAsciiSelector(selector) || isSimpleAsciiSelector(selector, true)) return dupSlice(alloc, selector);
     const prep = preprocessCssInput(alloc, selector);
     defer selFreeBytes(alloc, prep);
     if (hasControlChars(prep)) return null;
@@ -4160,16 +4176,47 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
 @c fn qjs_wrappedQuerySelector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
-    const alloc = std.heap.c_allocator;
-    const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
-    defer selFreeBytes(alloc, raw_sel);
+    const arg0 = unsafe { argv[0] };
+    let raw_len: usize = 0;
+    const raw_ptr = JS_ToCStringLen2(ctx, &raw_len, arg0, 0);
+    if (raw_ptr == null) return jsException();
+    defer JS_FreeCString(ctx, raw_ptr);
+    const raw_sel = unsafe { raw_ptr.?[0..raw_len] };
     const s = trimCssWs(raw_sel);
-    const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
-        return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
-    };
-    defer selFreeBytes(alloc, canon);
-    const eff = stripPseudoElementSelectors(alloc, canon);
-    defer selFreeBytes(alloc, eff);
+
+    const is_simple_single = isSimpleSingleAsciiSelector(s);
+    if (is_simple_single && s[0] != '#') {
+        const orig_fn = unsafe { func_data[0] };
+        if (JS_IsFunction(ctx, orig_fn)) {
+            const reuse_arg = arg0.tag == JS_TAG_STRING && s.len == raw_sel.len;
+            let call_args: [1]JSValue = [if (reuse_arg) arg0 else jsNewString(ctx, s)];
+            defer if (!reuse_arg) JS_FreeValue(ctx, call_args[0]);
+            const res = unsafe { JS_Call(ctx, orig_fn, this_val, 1, @ptrCast(&call_args[0])) };
+            if (jsIsException(res)) return res;
+            if (jsIsNull(res) || jsIsUndefined(res)) {
+                JS_FreeValue(ctx, res);
+                return jsNull();
+            }
+            const up = upgradeIfPresent(ctx, res);
+            JS_FreeValue(ctx, res);
+            return up;
+        }
+        return jsNull();
+    }
+
+    const alloc = std.heap.c_allocator;
+    let eff: []const u8 = s;
+    let eff_owned: ([]u8)? = null;
+    defer if (own_eff := eff_owned) selFreeBytes(alloc, own_eff);
+    if (!is_simple_single && !isSimpleAsciiSelector(s, true)) {
+        const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
+            return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
+        };
+        defer selFreeBytes(alloc, canon);
+        const stripped = stripPseudoElementSelectors(alloc, canon);
+        eff_owned = stripped;
+        eff = stripped;
+    }
     if (eff.len == 0) return jsNull();
 
     if (needsNativeFallbackOverride(ctx, this_val, eff)) {
@@ -4231,8 +4278,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
 
     const orig_fn = unsafe { func_data[0] };
     if (JS_IsFunction(ctx, orig_fn)) {
-        let call_args: [1]JSValue = [jsNewString(ctx, eff)];
-        defer JS_FreeValue(ctx, call_args[0]);
+        const reuse_arg = eff_owned == null && arg0.tag == JS_TAG_STRING && eff.len == raw_sel.len;
+        let call_args: [1]JSValue = [if (reuse_arg) arg0 else jsNewString(ctx, eff)];
+        defer if (!reuse_arg) JS_FreeValue(ctx, call_args[0]);
         const res = unsafe { JS_Call(ctx, orig_fn, this_val, 1, @ptrCast(&call_args[0])) };
         if (jsIsException(res)) return res;
         if (jsIsNull(res) || jsIsUndefined(res)) {
@@ -4249,16 +4297,55 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
 @c fn qjs_wrappedQuerySelectorAll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
-    const alloc = std.heap.c_allocator;
-    const raw_sel = jsToDomStringAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsException();
-    defer selFreeBytes(alloc, raw_sel);
+    const arg0 = unsafe { argv[0] };
+    let raw_len: usize = 0;
+    const raw_ptr = JS_ToCStringLen2(ctx, &raw_len, arg0, 0);
+    if (raw_ptr == null) return jsException();
+    defer JS_FreeCString(ctx, raw_ptr);
+    const raw_sel = unsafe { raw_ptr.?[0..raw_len] };
     const s = trimCssWs(raw_sel);
-    const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
-        return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
-    };
-    defer selFreeBytes(alloc, canon);
-    const eff = stripPseudoElementSelectors(alloc, canon);
-    defer selFreeBytes(alloc, eff);
+
+    const is_simple_single = isSimpleSingleAsciiSelector(s);
+    if (is_simple_single && s[0] != '#') {
+        const orig_fn = unsafe { func_data[0] };
+        const list = JS_NewArray(ctx);
+        if (JS_IsFunction(ctx, orig_fn)) {
+            const reuse_arg = arg0.tag == JS_TAG_STRING && s.len == raw_sel.len;
+            let call_args: [1]JSValue = [if (reuse_arg) arg0 else jsNewString(ctx, s)];
+            defer if (!reuse_arg) JS_FreeValue(ctx, call_args[0]);
+            const raw = unsafe { JS_Call(ctx, orig_fn, this_val, 1, @ptrCast(&call_args[0])) };
+            if (jsIsException(raw)) {
+                JS_FreeValue(ctx, list);
+                return raw;
+            }
+            defer JS_FreeValue(ctx, raw);
+            if (raw.tag == JS_TAG_OBJECT) {
+                const rlen = jsGetPropInt(ctx, raw, "length", 0);
+                let ri: i32 = 0;
+                while (ri < rlen) : (ri += 1) {
+                    const item = JS_GetPropertyUint32(ctx, raw, @as(u32, @intCast(ri)));
+                    const up = upgradeIfPresent(ctx, item);
+                    JS_FreeValue(ctx, item);
+                    * = JS_SetPropertyUint32(ctx, list, @as(u32, @intCast(ri)), up);
+                }
+            }
+        }
+        return newNodeListFromArray(ctx, list);
+    }
+
+    const alloc = std.heap.c_allocator;
+    let eff: []const u8 = s;
+    let eff_owned: ([]u8)? = null;
+    defer if (own_eff := eff_owned) selFreeBytes(alloc, own_eff);
+    if (!is_simple_single && !isSimpleAsciiSelector(s, true)) {
+        const canon = canonicalizeSelectorList(ctx, alloc, s, false, false, jsUndefined()) orelse {
+            return webidlThrowDOMException(ctx, "The provided selector is invalid.", "SyntaxError");
+        };
+        defer selFreeBytes(alloc, canon);
+        const stripped = stripPseudoElementSelectors(alloc, canon);
+        eff_owned = stripped;
+        eff = stripped;
+    }
     if (eff.len == 0) return newNodeListFromArray(ctx, JS_NewArray(ctx));
 
     if (needsNativeFallbackOverride(ctx, this_val, eff)) {
@@ -4311,8 +4398,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const orig_fn = unsafe { func_data[0] };
     const list = JS_NewArray(ctx);
     if (JS_IsFunction(ctx, orig_fn)) {
-        let call_args: [1]JSValue = [jsNewString(ctx, eff)];
-        defer JS_FreeValue(ctx, call_args[0]);
+        const reuse_arg = eff_owned == null && arg0.tag == JS_TAG_STRING && eff.len == raw_sel.len;
+        let call_args: [1]JSValue = [if (reuse_arg) arg0 else jsNewString(ctx, eff)];
+        defer if (!reuse_arg) JS_FreeValue(ctx, call_args[0]);
         const raw = unsafe { JS_Call(ctx, orig_fn, this_val, 1, @ptrCast(&call_args[0])) };
         if (jsIsException(raw)) {
             JS_FreeValue(ctx, list);
