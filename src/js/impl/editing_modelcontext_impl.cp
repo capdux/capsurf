@@ -16307,6 +16307,83 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
 
     const merge_idx = delGetChildCount(ctx, dst_block);
 
+    if (!skip_src_br && ipIsFlexOrGridDisplay(ctx, src_block, alloc)) {
+        let first_item = delGetChildAt(ctx, src_block, 0);
+        let fguard: usize = 0;
+        while (jsIsObj(first_item) && fguard < 64) : (fguard += 1) {
+            const fnt = getPropInt(ctx, first_item, "nodeType", 0);
+            if (fnt == 8 || (fnt == 3 && delIsSkippableTextNode(ctx, first_item, alloc))) {
+                const fn_next = getPropCStr(ctx, first_item, "nextSibling");
+                JS_FreeValue(ctx, first_item);
+                first_item = fn_next;
+                continue;
+            }
+            break;
+        }
+        let has_other_item = false;
+        if (jsIsObj(first_item)) {
+            let sib = getPropCStr(ctx, first_item, "nextSibling");
+            let oguard: usize = 0;
+            while (jsIsObj(sib) && oguard < 64) : (oguard += 1) {
+                const snt = getPropInt(ctx, sib, "nodeType", 0);
+                if (snt == 8 || (snt == 3 && delIsSkippableTextNode(ctx, sib, alloc))) {
+                    const sn = getPropCStr(ctx, sib, "nextSibling");
+                    JS_FreeValue(ctx, sib);
+                    sib = sn;
+                    continue;
+                }
+                has_other_item = true;
+                break;
+            }
+            JS_FreeValue(ctx, sib);
+        }
+        if (has_other_item &&
+            jsIsObj(first_item) &&
+            getPropInt(ctx, first_item, "nodeType", 0) == 1 &&
+            isNodeEditable(ctx, first_item) &&
+            !delIsTableBoundaryElem(ctx, first_item, alloc) &&
+            !delIsVoidLeafTag(ctx, first_item, alloc) &&
+            delGetChildCount(ctx, first_item) > 0)
+        {
+            const skip_item_br = delBlockHasOnlyPlaceholderBr(ctx, first_item, alloc);
+            if (!skip_item_br) {
+                let mguard: usize = 0;
+                while (delGetChildCount(ctx, first_item) > 0 && mguard < 4096) : (mguard += 1) {
+                    const ch = delGetChildAt(ctx, first_item, 0);
+                    if (!jsIsObj(ch)) {
+                        JS_FreeValue(ctx, ch);
+                        break;
+                    }
+                    if (getPropInt(ctx, ch, "nodeType", 0) == 8) {
+                        delRemoveChild(ctx, first_item, ch);
+                        JS_FreeValue(ctx, ch);
+                        continue;
+                    }
+                    delAppendChild(ctx, dst_block, ch);
+                    JS_FreeValue(ctx, ch);
+                }
+            }
+            delRemoveChild(ctx, src_block, first_item);
+            let inserted_placeholder_br = false;
+            if (delGetChildCount(ctx, dst_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, dst_block)) {
+                delStripEmptyTextChildren(ctx, dst_block);
+                delEnsureBlockPlaceholderBr(ctx, doc, range, dst_block, alloc);
+                inserted_placeholder_br = true;
+            }
+            if (!inserted_placeholder_br) {
+                if (caret_in_text) {
+                    setRangeEndpoints(ctx, range, caret_node, caret_text_off, caret_node, caret_text_off);
+                } else {
+                    setRangeEndpoints(ctx, range, dst_block, merge_idx, dst_block, merge_idx);
+                }
+            }
+            JS_FreeValue(ctx, first_item);
+            JS_FreeValue(ctx, caret_node);
+            return;
+        }
+        JS_FreeValue(ctx, first_item);
+    }
+
     if (!skip_src_br) {
         let mguard: usize = 0;
         while (delGetChildCount(ctx, src_block) > 0 && mguard < 4096) : (mguard += 1) {
@@ -17984,7 +18061,33 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                             return true;
                         }
                         if (jsIsObj(at_cur) && !(getPropInt(ctx, at_cur, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, at_cur))) {
-                            const dst_blk = delDeepestLastBlock(ctx, prev, alloc);
+                            let dst_blk = delDeepestLastBlock(ctx, prev, alloc);
+                            if (ipIsFlexOrGridDisplay(ctx, dst_blk, alloc)) {
+                                let last_item = getPropCStr(ctx, dst_blk, "lastChild");
+                                let lguard: usize = 0;
+                                while (jsIsObj(last_item) && lguard < 64) : (lguard += 1) {
+                                    const lnt = getPropInt(ctx, last_item, "nodeType", 0);
+                                    if (lnt == 8 || (lnt == 3 && delIsSkippableTextNode(ctx, last_item, alloc))) {
+                                        const lp = getPropCStr(ctx, last_item, "previousSibling");
+                                        JS_FreeValue(ctx, last_item);
+                                        last_item = lp;
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                if (jsIsObj(last_item) &&
+                                    getPropInt(ctx, last_item, "nodeType", 0) == 1 &&
+                                    isNodeEditable(ctx, last_item) &&
+                                    !delIsTableBoundaryElem(ctx, last_item, alloc) &&
+                                    !delIsVoidLeafTag(ctx, last_item, alloc) &&
+                                    delGetChildCount(ctx, last_item) > 0)
+                                {
+                                    JS_FreeValue(ctx, dst_blk);
+                                    dst_blk = last_item;
+                                } else {
+                                    JS_FreeValue(ctx, last_item);
+                                }
+                            }
                             delMergeInlineRunIntoBlock(ctx, doc, range, dst_blk, at_cur, cur_parent, host, style_with_css, alloc);
                             JS_FreeValue(ctx, dst_blk);
                             JS_FreeValue(ctx, at_cur);
