@@ -1053,6 +1053,119 @@ struct GcsIframeVpCacheEntry {
     GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{}, GcsIframeVpCacheEntry{},
 ];
 
+struct GcsProxyGetDescCache {
+    valid: bool = false,
+    ctx_ptr: usize = 0,
+    state_u64: u64 = 0,
+    target_u64: u64 = 0,
+    dom_epoch: f64 = 0.0,
+    cssom_epoch: f64 = 0.0,
+    prop_len: u16 = 0,
+    val_len: u16 = 0,
+    prop_buf: [64]u8 = undefined,
+    val_buf: [256]u8 = undefined,
+}
+
+@tls let g_gcs_proxy_get_desc_cache: GcsProxyGetDescCache = GcsProxyGetDescCache{};
+
+fn gcsProxyGetDescCacheStore(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    state_obj: JSValue,
+    target: JSValue,
+    prop: []const u8,
+    val: []const u8,
+) {
+    if (prop.len == 0 || prop.len > 64 || val.len > 256) {
+        g_gcs_proxy_get_desc_cache.valid = false;
+        return;
+    }
+    if (prop[0] == '_' || std.mem.startsWith(u8, prop, "--")) {
+        g_gcs_proxy_get_desc_cache.valid = false;
+        return;
+    }
+    g_gcs_proxy_get_desc_cache.ctx_ptr = unsafe { @intFromPtr(ctx) };
+    g_gcs_proxy_get_desc_cache.state_u64 = unsafe { state_obj.u.uint64 };
+    g_gcs_proxy_get_desc_cache.target_u64 = unsafe { target.u.uint64 };
+    g_gcs_proxy_get_desc_cache.dom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_domMutationEpoch");
+    g_gcs_proxy_get_desc_cache.cssom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_cssom_epoch");
+    g_gcs_proxy_get_desc_cache.prop_len = u16(prop.len);
+    g_gcs_proxy_get_desc_cache.val_len = u16(val.len);
+    let pi: usize = 0;
+    while (pi < prop.len) : (pi += 1) {
+        g_gcs_proxy_get_desc_cache.prop_buf[pi] = prop[pi];
+    }
+    let vi: usize = 0;
+    while (vi < val.len) : (vi += 1) {
+        g_gcs_proxy_get_desc_cache.val_buf[vi] = val[vi];
+    }
+    g_gcs_proxy_get_desc_cache.valid = true;
+}
+
+fn gcsReturnAndCacheProxyGet(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    state_obj: JSValue,
+    target: JSValue,
+    prop: []const u8,
+    val: []const u8,
+): JSValue {
+    gcsProxyGetDescCacheStore(ctx, global_obj, state_obj, target, prop, val);
+    return jsNewString(ctx, val);
+}
+
+fn gcsProxyGetDescCacheTake(
+    ctx: *JSContext,
+    state_obj: JSValue,
+    target: JSValue,
+    prop_val: JSValue,
+): JSValue {
+    if (!g_gcs_proxy_get_desc_cache.valid) return jsUndefined();
+    if (prop_val.tag != JS_TAG_STRING) return jsUndefined();
+    const ctx_ptr = unsafe { @intFromPtr(ctx) };
+    const state_u64 = unsafe { state_obj.u.uint64 };
+    const target_u64 = unsafe { target.u.uint64 };
+    if (g_gcs_proxy_get_desc_cache.ctx_ptr != ctx_ptr ||
+        g_gcs_proxy_get_desc_cache.state_u64 != state_u64 ||
+        g_gcs_proxy_get_desc_cache.target_u64 != target_u64) {
+        return jsUndefined();
+    }
+    let plen: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &plen, prop_val, 0);
+    if (ptr == null) {
+        gcsClearEx(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const cached_plen = usize(g_gcs_proxy_get_desc_cache.prop_len);
+    if (plen != cached_plen) return jsUndefined();
+    const p_slice = unsafe { ptr.?[0..plen] };
+    if (!std.mem.eql(u8, g_gcs_proxy_get_desc_cache.prop_buf[0..cached_plen], p_slice)) {
+        return jsUndefined();
+    }
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const cur_dom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_domMutationEpoch");
+    const cur_cssom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_cssom_epoch");
+    if (cur_dom_epoch != g_gcs_proxy_get_desc_cache.dom_epoch ||
+        cur_cssom_epoch != g_gcs_proxy_get_desc_cache.cssom_epoch) {
+        g_gcs_proxy_get_desc_cache.valid = false;
+        return jsUndefined();
+    }
+    g_gcs_proxy_get_desc_cache.valid = false;
+    const vlen = usize(g_gcs_proxy_get_desc_cache.val_len);
+    const val_js = if (vlen > 0)
+        jsNewString(ctx, g_gcs_proxy_get_desc_cache.val_buf[0..vlen])
+    else
+        jsNewString(ctx, "");
+    const desc = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, desc, "value", val_js);
+    * = JS_SetPropertyStr(ctx, desc, "writable", jsFalse());
+    * = JS_SetPropertyStr(ctx, desc, "enumerable", jsFalse());
+    * = JS_SetPropertyStr(ctx, desc, "configurable", jsTrue());
+    return desc;
+}
+
 fn gcsGetPropStrSafe(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): JSValue {
     if (!gcsIsObj(obj)) return jsUndefined();
     const v = JS_GetPropertyStr(ctx, obj, prop);
@@ -1322,6 +1435,9 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
 
 @c fn qjs_gcs_state_finalizer(rt: *JSRuntime, val: JSValue) {
     * = rt;
+    if (g_gcs_proxy_get_desc_cache.valid && g_gcs_proxy_get_desc_cache.state_u64 == unsafe { val.u.uint64 }) {
+        g_gcs_proxy_get_desc_cache.valid = false;
+    }
     const raw = JS_GetOpaque(val, g_gcs_state_class_id);
     if (raw == null) return;
     const st: *GcsState! = unsafe { @ptrCast(@alignCast(raw.?)) };
@@ -6544,6 +6660,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     const target = unsafe { argv[0] };
     const prop = unsafe { argv[1] };
     const state_obj = unsafe { func_data[0] };
+    g_gcs_proxy_get_desc_cache.valid = false;
 
     if (prop.tag == JS_TAG_SYMBOL_VAL) {
         const atom = JS_ValueToAtom(ctx, prop);
@@ -6589,15 +6706,17 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
 
     if (std.mem.eql(u8, p, "cssFloat")) {
         if (nf := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, "float")) {
-            return jsNewString(ctx, nf);
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, nf);
         }
-    } else {
+    } else if (!std.mem.eql(u8, p, "size") && !std.mem.eql(u8, p, "page-orientation") && !std.mem.eql(u8, p, "pageOrientation")) {
         if (nv := gcsTryNativeComputedProp(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, p)) {
-            if (std.mem.eql(u8, p, "gridLanesDirection") || std.mem.eql(u8, p, "grid-lanes-direction")) {
-                return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, nv));
-            }
-            if (std.mem.eql(u8, nv, "first baseline") && isAlignBaselineProp(p)) return jsNewString(ctx, "baseline");
-            return jsNewString(ctx, nv);
+            const final_nv = if (std.mem.eql(u8, p, "gridLanesDirection") || std.mem.eql(u8, p, "grid-lanes-direction"))
+                gcsCanonicalizeGridLanesDirection(alloc, nv)
+            else if (std.mem.eql(u8, nv, "first baseline") && isAlignBaselineProp(p))
+                "baseline"
+            else
+                nv;
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, final_nv);
         }
     }
 
@@ -6609,12 +6728,12 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     const kebab_low_fast = gcsToLowerAlloc(alloc, kebab);
     if (cmap_is_null) {
         if (fast_align := gcsTryFastAlignComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, kebab_low_fast)) {
-            return jsNewString(ctx, fast_align);
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, fast_align);
         }
     }
     if (gcsIsFastSinglePart1Prop(kebab_low_fast) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
         if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, kebab_low_fast)) {
-            return jsNewString(ctx, fast_sz);
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, fast_sz);
         }
     }
 
@@ -6641,7 +6760,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         std.mem.eql(u8, p, "overflow-wrap") || std.mem.eql(u8, p, "overflowWrap")) {
         return jsNewString(ctx, gcsMapGetOpt(ctx, alloc, cmap, "overflow-wrap") ?? gcsMapGetOpt(ctx, alloc, cmap, "word-wrap") ?? "normal");
     }
-    if (sh_d := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, p)) return jsNewString(ctx, sh_d);
+    if (sh_d := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, p)) return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, sh_d);
 
     if (std.mem.eql(u8, p, "width") || std.mem.eql(u8, p, "height")) {
         gcsApplyLazyDim(ctx, alloc, global_obj, element, cmap, p);
@@ -6654,28 +6773,28 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     const lower = gcsToLowerAlloc(alloc, p);
     const kebab_low = gcsToLowerAlloc(alloc, kebab);
 
-    if (std.mem.eql(u8, p, "cssFloat")) return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "float", ""));
+    if (std.mem.eql(u8, p, "cssFloat")) return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, gcsMapGetDef(ctx, alloc, cmap, "float", ""));
     if (gcsMapHas(ctx, cmap, p)) {
         const cv_p = gcsMapGetOpt(ctx, alloc, cmap, p) ?? "";
         if (std.mem.eql(u8, lower, "grid-lanes-direction")) {
-            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv_p));
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, gcsCanonicalizeGridLanesDirection(alloc, cv_p));
         }
         if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_p)) {
-            return jsNewString(ctx, cv_p);
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, cv_p);
         }
     }
     if (std.mem.startsWith(u8, p, "--")) return jsNewString(ctx, "");
 
-    if (sh_k := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, kebab)) return jsNewString(ctx, sh_k);
+    if (sh_k := gcsGetShorthandComputed(ctx, alloc, global_obj, cmap, kebab)) return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, sh_k);
     if (gcsMapHas(ctx, cmap, kebab)) {
         const cv = gcsMapGetOpt(ctx, alloc, cmap, kebab) ?? "";
         if (cv.len > 0) {
             if (std.mem.eql(u8, kebab_low, "grid-lanes-direction")) {
-                return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv));
+                return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, gcsCanonicalizeGridLanesDirection(alloc, cv));
             }
-            if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return jsNewString(ctx, "baseline");
+            if (std.mem.eql(u8, cv, "first baseline") && isAlignBaselineProp(kebab)) return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, "baseline");
             if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, kebab_low, cv)) {
-                return jsNewString(ctx, cv);
+                return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, cv);
             }
         }
     }
@@ -6686,15 +6805,15 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (gcsMapHas(ctx, cmap, lower)) {
         const cv_l = gcsMapGetOpt(ctx, alloc, cmap, lower) ?? "";
         if (std.mem.eql(u8, lower, "grid-lanes-direction")) {
-            return jsNewString(ctx, gcsCanonicalizeGridLanesDirection(alloc, cv_l));
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, gcsCanonicalizeGridLanesDirection(alloc, cv_l));
         }
         if (!gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, st.normalized_pseudo, lower, cv_l)) {
-            return jsNewString(ctx, cv_l);
+            return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, cv_l);
         }
     }
 
     if (svg_attr_v := gcsTryResolveSvgPresentationAttr(ctx, alloc, element, cmap, st.normalized_pseudo, kebab_low)) {
-        return jsNewString(ctx, svg_attr_v);
+        return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, svg_attr_v);
     }
 
     if (!gcsHasKnownComputedProp(ctx, alloc, global_obj, state_obj, p) &&
@@ -6704,7 +6823,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
         !std.mem.startsWith(u8, p, "--")) {
         return jsUndefined();
     }
-    return jsNewString(ctx, gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, cmap, st.normalized_pseudo, kebab));
+    return gcsReturnAndCacheProxyGet(ctx, global_obj, state_obj, target, p, gcsGetComputedDefaultValue(ctx, alloc, global_obj, element, cmap, st.normalized_pseudo, kebab));
 }
 
 @c fn qjs_gcs_proxy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6770,6 +6889,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     const target = unsafe { argv[0] };
     const prop = unsafe { argv[1] };
     const state_obj = unsafe { func_data[0] };
+
+    const cached_desc = gcsProxyGetDescCacheTake(ctx, state_obj, target, prop);
+    if (cached_desc.tag != JS_TAG_UNDEFINED) return cached_desc;
 
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);

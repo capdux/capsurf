@@ -10299,7 +10299,7 @@ fn td_buildTaffySubtree(
                 if (style.flex_wrap == .Wrap
                     && std.math.isFinite(cur_cb_w)
                     && cur_cb_w > 0.0
-                    && child_taffy_ids.items.len >= 3
+                    && child_taffy_ids.items.len >= 2
                     && child_box_ids.items.len == child_taffy_ids.items.len)
                 {
                     let line_w: f32 = 0.0;
@@ -10317,13 +10317,22 @@ fn td_buildTaffySubtree(
                                     && td_isWhitespaceOnly(c_node_ws.text_slice)
                                     && td_nodeIsCollapsibleWs(ctx, c_node_ws))
                                 {
-                                    if (line_known && line_w > 0.0) {
-                                        if (line_w >= cur_cb_w - 0.5) {
-                                            drop_ws = true;
-                                            line_w = 0.0;
+                                    if (line_known) {
+                                        if (line_w > 0.0) {
+                                            if (line_w >= cur_cb_w - 0.5) {
+                                                drop_ws = true;
+                                                line_w = 0.0;
+                                            } else if (r_ws + 1 < child_taffy_ids.items.len) {
+                                                if (nw := td_resolveKnownIfcChildOuterWidth(ctx, child_taffy_ids.items[r_ws + 1], cur_cb_w)) {
+                                                    if (nw > 0.0 && line_w + nw > cur_cb_w + 0.5) {
+                                                        drop_ws = true;
+                                                        line_w = 0.0;
+                                                    }
+                                                }
+                                            }
                                         } else if (r_ws + 1 < child_taffy_ids.items.len) {
                                             if (nw := td_resolveKnownIfcChildOuterWidth(ctx, child_taffy_ids.items[r_ws + 1], cur_cb_w)) {
-                                                if (nw > 0.0 && line_w + nw > cur_cb_w + 0.5) {
+                                                if (nw > 0.0 && nw >= cur_cb_w - 0.5) {
                                                     drop_ws = true;
                                                     line_w = 0.0;
                                                 }
