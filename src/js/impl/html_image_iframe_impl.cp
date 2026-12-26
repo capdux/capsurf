@@ -3468,6 +3468,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "DOMParser", "Range", "StaticRange", "Selection", "URL", "URLSearchParams",
             \\    "Blob", "FormData", "Headers", "Request", "Response",
             \\    "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
+    \\    "CustomElementRegistry",
             \\    "setTimeout", "clearTimeout", "setInterval", "clearInterval",
             \\    "requestAnimationFrame", "cancelAnimationFrame", "console", "fetch",
             \\    "History", "WebSocket", "CloseEvent", "XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload",
@@ -3981,6 +3982,20 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        enumerable: true
             \\      });
             \\    } catch (e) {}
+            \\  }
+            \\  if (typeof pageGlobal.CustomElementRegistry === "function" && !win.customElements) {
+            \\    try {
+            \\      var frameCER = new pageGlobal.CustomElementRegistry();
+            \\      if (win.document) {
+            \\        try { Object.defineProperty(frameCER, "_ownerDocument", { value: win.document, configurable: true, writable: true }); } catch (_cerDoc) {}
+            \\      }
+            \\      Object.defineProperty(win, "customElements", {
+            \\        value: frameCER,
+            \\        writable: true,
+            \\        enumerable: true,
+            \\        configurable: true
+            \\      });
+            \\    } catch (_cerErr) {}
             \\  }
             \\  if (win.__capsurf_is_oopif && typeof pageGlobal.Worker === "function") {
             \\    var OopifWorker = function Worker(scriptURL, options) {
@@ -5882,20 +5897,32 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      }
             \\      return pop;
             \\    },
-            \\    navigation: {
-            \\      navigate: function (url) {
-            \\        if (iframeEl) iframeEl._lazyDeferred = false;
-            \\        contentWindow.location.href = String(url);
-            \\        return { committed: Promise.resolve(), finished: Promise.resolve() };
-            \\      },
-            \\      reload: function () {
-            \\        if (iframeEl && iframeEl._lazyDeferred) {
+            \\    navigation: (function () {
+            \\      var pg = typeof window !== "undefined" ? window : g;
+            \\      var NavProto = pg && pg.Navigation && pg.Navigation.prototype;
+            \\      if (NavProto && typeof pg.EventTarget === "function") {
+            \\        try {
+            \\          var navObj = Object.create(NavProto);
+            \\          pg.EventTarget.call(navObj);
+            \\          Object.defineProperty(navObj, "__nav_realm", { value: contentWindow, configurable: true, writable: true, enumerable: false });
+            \\          return navObj;
+            \\        } catch (_eNav) {}
+            \\      }
+            \\      return {
+            \\        navigate: function (url) {
+            \\          if (iframeEl) iframeEl._lazyDeferred = false;
+            \\          contentWindow.location.href = String(url);
+            \\          return { committed: Promise.resolve(), finished: Promise.resolve() };
+            \\        },
+            \\        reload: function () {
+            \\          if (iframeEl && iframeEl._lazyDeferred) {
+            \\            return { committed: Promise.resolve(), finished: Promise.resolve() };
+            \\          }
+            \\          contentWindow.location.reload();
             \\          return { committed: Promise.resolve(), finished: Promise.resolve() };
             \\        }
-            \\        contentWindow.location.reload();
-            \\        return { committed: Promise.resolve(), finished: Promise.resolve() };
-            \\      }
-            \\    },
+            \\      };
+            \\    })(),
             \\    fetch: function (resource, init) {
             \\      var f = g.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\      if (typeof f === "function") {

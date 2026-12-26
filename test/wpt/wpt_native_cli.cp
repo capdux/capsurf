@@ -11,6 +11,7 @@
 
 import { WptNativeRunner, WptBatchSummary } from "../../src/eval/wpt_native_runner.cp";
 import { getHostMilliTimestamp } from "../../src/eval/host_clock.cp";
+import { OwnedBytes, ManagedVec } from "cap:col";
 
 const DEFAULT_WPT_ROOT: []const u8 = "/data/dev/capsurf/test/wpt/.wpt";
 const DEFAULT_WPT_TESTS_JSON: []const u8 = "/data/dev/capsurf/test/wpt/wpt-tests.json";
@@ -18,21 +19,21 @@ const DEFAULT_WPT_FILTER: []const u8 = "/css/css-sizing/,/css/css-tables/,/css/c
 
 let g_jsonl_fd: c_int = -1;
 
-fn appendJsonEscaped(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+fn appendJsonEscaped(out: *OwnedBytes, s: []const u8) {
     for (ch of s) {
         switch (ch) {
-            '"' => out.appendSlice(allocator, "\\\"") catch {},
-            '\\' => out.appendSlice(allocator, "\\\\") catch {},
-            '\n' => out.appendSlice(allocator, "\\n") catch {},
-            '\r' => out.appendSlice(allocator, "\\r") catch {},
-            '\t' => out.appendSlice(allocator, "\\t") catch {},
+            '"' => out.appendSlice("\\\"") catch {},
+            '\\' => out.appendSlice("\\\\") catch {},
+            '\n' => out.appendSlice("\\n") catch {},
+            '\r' => out.appendSlice("\\r") catch {},
+            '\t' => out.appendSlice("\\t") catch {},
             else => {
                 if (ch < 0x20) {
                     let tmp: [6]u8 = [0; 6];
                     const u_hex = std.fmt.bufPrint(&tmp, "\\u{x:0>4}", .{ch}) catch "";
-                    out.appendSlice(allocator, u_hex) catch {};
+                    out.appendSlice(u_hex) catch {};
                 } else {
-                    out.append(allocator, ch) catch {};
+                    out.appendByte(ch) catch {};
                 }
             },
         }
@@ -41,19 +42,19 @@ fn appendJsonEscaped(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(
 
 fn writeJsonlLine(allocator: std.mem.Allocator, file_path: []const u8, passed: bool, sub_p: usize, sub_t: usize, elapsed_ms: u64, subtests_json_opt: []const u8) {
     if (g_jsonl_fd < 0) return;
-    let line = std.ArrayListUnmanaged(u8).empty;
-    defer line.deinit(allocator);
-    line.appendSlice(allocator, "{\"path\":\"") catch return;
-    appendJsonEscaped(allocator, *line, file_path);
-    line.appendSlice(allocator, "\",\"status\":\"") catch return;
-    line.appendSlice(allocator, if (passed) "PASS" else "FAIL") catch return;
+    let line = OwnedBytes.init(allocator);
+    defer line.deinit();
+    line.appendSlice("{\"path\":\"") catch return;
+    appendJsonEscaped(*line, file_path);
+    line.appendSlice("\",\"status\":\"") catch return;
+    line.appendSlice(if (passed) "PASS" else "FAIL") catch return;
     let num_buf: [128]u8 = [0; 128];
     const meta = std.fmt.bufPrint(&num_buf, "\",\"subtests_passed\":{d},\"subtests_total\":{d},\"elapsed_ms\":{d},\"subtests\":[", .{ sub_p, sub_t, elapsed_ms }) catch return;
-    line.appendSlice(allocator, meta) catch return;
+    line.appendSlice(meta) catch return;
     if (subtests_json_opt.len > 0) {
-        line.appendSlice(allocator, subtests_json_opt) catch return;
+        line.appendSlice(subtests_json_opt) catch return;
     }
-    line.appendSlice(allocator, "]}\n") catch return;
+    line.appendSlice("]}\n") catch return;
     let written: usize = 0;
     while (written < line.items.len) {
         const n = std.c.write(g_jsonl_fd, unsafe { line.items.ptr + written }, line.items.len - written);
@@ -74,7 +75,7 @@ fn openJsonlOut(path: []const u8) {
     }
 }
 
-fn readFileLocal(allocator: std.mem.Allocator, path: []const u8): ([]u8)! {
+fn readFileLocal(allocator: std.mem.Allocator, path: []const u8): OwnedBytes! {
     if (path.len == 0 || path.len >= 4095) return error.PathTooLong;
     let buf: [4096]u8 = [0; 4096];
     std.mem.copyForwards(u8, buf[0..path.len], path);
@@ -84,19 +85,19 @@ fn readFileLocal(allocator: std.mem.Allocator, path: []const u8): ([]u8)! {
     if (fd < 0) return error.FileOpenFailed;
     defer * = std.c.close(fd);
 
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
     let chunk: [8192]u8 = [0; 8192];
     while (true) {
         const n = std.c.read(fd, &chunk, chunk.len);
         if (n <= 0) break;
         const un: usize = @intCast(n);
-        out.appendSlice(allocator, chunk[0..un])?;
+        out.appendSlice(chunk[0..un])?;
     }
-    return out.toOwnedSlice(allocator);
+    return out;
 }
 
-fn parseJsonStringArray(allocator: std.mem.Allocator, content: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+fn parseJsonStringArray(content: []const u8, out: *ManagedVec<[]const u8>)! {
     let i: usize = 0;
     while (i < content.len) {
         if (content[i] != '"') {
@@ -123,20 +124,20 @@ fn parseJsonStringArray(allocator: std.mem.Allocator, content: []const u8, out: 
         if (i < content.len && content[i] == '"') {
             const item = content[start..i];
             if (item.len > 0) {
-                out.append(allocator, item)?;
+                out.push(item)?;
             }
             i += 1;
         }
     }
 }
 
-fn splitCsvTrimmed(allocator: std.mem.Allocator, raw: []const u8, out: *std.ArrayListUnmanaged([]const u8))! {
+fn splitCsvTrimmed(raw: []const u8, out: *ManagedVec<[]const u8>)! {
     if (raw.len == 0) return;
     let it = std.mem.splitScalar(u8, raw, ',');
     while (part := it.next()) {
         const trimmed = std.mem.trim(u8, part, " \t\r\n");
         if (trimmed.len > 0) {
-            out.append(allocator, trimmed)?;
+            out.push(trimmed)?;
         }
     }
 }
@@ -171,51 +172,68 @@ fn stripLeadingSlash(path: []const u8): []const u8 {
     return path;
 }
 
-fn dupeStr(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
-    if (s.len == 0) return "";
-    const out = allocator.alloc(u8, s.len)?;
-    std.mem.copyForwards(u8, out, s);
-    return out;
+fn dupeOwnedStr(allocator: std.mem.Allocator, s: []const u8): OwnedBytes {
+    if (s.len == 0) return OwnedBytes.init(allocator);
+    return OwnedBytes.fromSlice(allocator, s) catch OwnedBytes.init(allocator);
 }
 
 struct FailSubtestInfo {
-    name: []const u8 = "";
-    message: []const u8 = "";
+    name: OwnedBytes,
+    message: OwnedBytes,
 
-    fn deinit(*_, allocator: std.mem.Allocator) {
-        if (_.name.len > 0) allocator.free(_.name);
-        if (_.message.len > 0) allocator.free(_.message);
-        _.name = "";
-        _.message = "";
+    static fn init(allocator: std.mem.Allocator): FailSubtestInfo {
+        return FailSubtestInfo{
+            name: OwnedBytes.init(allocator),
+            message: OwnedBytes.init(allocator),
+        };
+    }
+
+    fn deinit(*_) {
+        _.name.deinit();
+        _.message.deinit();
     }
 }
 
 struct FailFileRecord {
-    file_path: []const u8 = "";
-    subtest_count: u8 = 0;
-    subtests: [2]FailSubtestInfo = [FailSubtestInfo{}, FailSubtestInfo{}];
-    fallback_msg: []const u8 = "";
+    file_path: OwnedBytes,
+    subtest_count: u8 = 0,
+    subtests: [2]FailSubtestInfo,
+    fallback_msg: OwnedBytes,
 
-    fn deinit(*_, allocator: std.mem.Allocator) {
-        if (_.file_path.len > 0) allocator.free(_.file_path);
-        _.file_path = "";
-        if (_.fallback_msg.len > 0) allocator.free(_.fallback_msg);
-        _.fallback_msg = "";
-        _.subtests[0].deinit(allocator);
-        _.subtests[1].deinit(allocator);
+    static fn init(allocator: std.mem.Allocator): FailFileRecord {
+        return FailFileRecord{
+            file_path: OwnedBytes.init(allocator),
+            subtest_count: 0,
+            subtests: [FailSubtestInfo.init(allocator), FailSubtestInfo.init(allocator)],
+            fallback_msg: OwnedBytes.init(allocator),
+        };
+    }
+
+    fn deinit(*_) {
+        _.file_path.deinit();
+        _.fallback_msg.deinit();
+        _.subtests[0].deinit();
+        _.subtests[1].deinit();
     }
 }
 
 struct FailWorkerPartial {
     summary: WptBatchSummary = WptBatchSummary{},
-    fails: std.ArrayListUnmanaged(FailFileRecord) = std.ArrayListUnmanaged(FailFileRecord).empty,
+    fails: ManagedVec<FailFileRecord>,
 
-    fn deinit(*_, allocator: std.mem.Allocator) {
+    static fn init(allocator: std.mem.Allocator): FailWorkerPartial {
+        return FailWorkerPartial{
+            summary: WptBatchSummary{},
+            fails: ManagedVec<FailFileRecord>.init(allocator),
+        };
+    }
+
+    fn deinit(*_) {
         let i: usize = 0;
         while (i < _.fails.items.len) : (i += 1) {
-            _.fails.items[i].deinit(allocator);
+            _.fails.items[i].deinit();
         }
-        _.fails.deinit(allocator);
+        _.fails.deinit();
     }
 }
 
@@ -231,7 +249,7 @@ struct FailWorkerArg {
 fn failWorkerMain(arg: FailWorkerArg) {
     const allocator = std.heap.page_allocator;
     const runner = WptNativeRunner{};
-    let local = FailWorkerPartial{};
+    let local = FailWorkerPartial.init(allocator);
     let i = arg.start_idx;
     while (i < arg.rel_paths.len) : (i += arg.step) {
         const f_start_ms = getHostMilliTimestamp();
@@ -241,11 +259,11 @@ fn failWorkerMain(arg: FailWorkerArg) {
             writeJsonlLine(allocator, arg.rel_paths[i], false, 0, 0, f_el, "");
             local.summary.files_total += 1;
             if (local.fails.items.len < arg.max_fails) {
-                let rec = FailFileRecord{};
-                rec.file_path = dupeStr(allocator, arg.rel_paths[i]) catch "";
-                rec.fallback_msg = dupeStr(allocator, "[runWptFile error]") catch "";
-                local.fails.append(allocator, rec) catch {
-                    rec.deinit(allocator);
+                let rec = FailFileRecord.init(allocator);
+                rec.file_path = dupeOwnedStr(allocator, arg.rel_paths[i]);
+                rec.fallback_msg = dupeOwnedStr(allocator, "[runWptFile error]");
+                local.fails.push(rec) catch {
+                    rec.deinit();
                 };
             }
             continue;
@@ -254,23 +272,23 @@ fn failWorkerMain(arg: FailWorkerArg) {
         const f_end_ms = getHostMilliTimestamp();
         const f_el: u64 = if (f_end_ms > f_start_ms) @as(u64, @intCast(f_end_ms - f_start_ms)) else 0;
         if (g_jsonl_fd >= 0) {
-            let sbuf = std.ArrayListUnmanaged(u8).empty;
-            defer sbuf.deinit(allocator);
+            let sbuf = OwnedBytes.init(allocator);
+            defer sbuf.deinit();
             let si: usize = 0;
             while (si < rep.subtests.items.len) : (si += 1) {
                 const st = &rep.subtests.items[si];
-                if (si > 0) sbuf.append(allocator, ',') catch {};
-                sbuf.appendSlice(allocator, "{\"name\":\"") catch {};
-                appendJsonEscaped(allocator, *sbuf, st.name);
-                sbuf.appendSlice(allocator, "\",\"status\":\"") catch {};
-                sbuf.appendSlice(allocator, if (st.passed) "PASS" else "FAIL") catch {};
-                sbuf.appendSlice(allocator, "\",\"message\":\"") catch {};
+                if (si > 0) sbuf.appendByte(',') catch {};
+                sbuf.appendSlice("{\"name\":\"") catch {};
+                appendJsonEscaped(*sbuf, st.name);
+                sbuf.appendSlice("\",\"status\":\"") catch {};
+                sbuf.appendSlice(if (st.passed) "PASS" else "FAIL") catch {};
+                sbuf.appendSlice("\",\"message\":\"") catch {};
                 if (!st.passed) {
                     const m_cap: usize = if (std.c.getenv("WPT_FULL_MSG") != null) 4096 else 240;
                     const m_end = @min(st.message.len, m_cap);
-                    appendJsonEscaped(allocator, *sbuf, st.message[0..m_end]);
+                    appendJsonEscaped(*sbuf, st.message[0..m_end]);
                 }
-                sbuf.appendSlice(allocator, "\"}") catch {};
+                sbuf.appendSlice("\"}") catch {};
             }
             writeJsonlLine(
                 allocator,
@@ -286,23 +304,23 @@ fn failWorkerMain(arg: FailWorkerArg) {
         if (rep.passed) {
             local.summary.files_passed += 1;
         } else if (local.fails.items.len < arg.max_fails) {
-            let rec = FailFileRecord{};
-            rec.file_path = dupeStr(allocator, rep.file_path) catch "";
+            let rec = FailFileRecord.init(allocator);
+            rec.file_path = dupeOwnedStr(allocator, rep.file_path);
             let st_idx: usize = 0;
             while (st_idx < rep.subtests.items.len && rec.subtest_count < 2) : (st_idx += 1) {
                 const st = &rep.subtests.items[st_idx];
                 if (!st.passed) {
                     const slot = @as(usize, rec.subtest_count);
-                    rec.subtests[slot].name = dupeStr(allocator, st.name) catch "";
-                    rec.subtests[slot].message = dupeStr(allocator, st.message) catch "";
+                    rec.subtests[slot].name = dupeOwnedStr(allocator, st.name);
+                    rec.subtests[slot].message = dupeOwnedStr(allocator, st.message);
                     rec.subtest_count += 1;
                 }
             }
             if (rec.subtest_count == 0) {
-                rec.fallback_msg = dupeStr(allocator, "[reftest fail]") catch "";
+                rec.fallback_msg = dupeOwnedStr(allocator, "[reftest fail]");
             }
-            local.fails.append(allocator, rec) catch {
-                rec.deinit(allocator);
+            local.fails.push(rec) catch {
+                rec.deinit();
             };
         }
         local.summary.subtests_total += rep.subtests_passed + rep.subtests_failed;
@@ -320,11 +338,11 @@ fn runBatchAndPrintFails(
     printed_total: *usize,
 ): WptBatchSummary! {
     const start_ms = getHostMilliTimestamp();
-    let partials: [16]FailWorkerPartial = [FailWorkerPartial{}; 16];
+    let partials: [16]FailWorkerPartial = [FailWorkerPartial.init(allocator); 16];
     defer {
         let di: usize = 0;
         while (di < 16) : (di += 1) {
-            partials[di].deinit(allocator);
+            partials[di].deinit();
         }
     }
 
@@ -386,15 +404,15 @@ fn runBatchAndPrintFails(
             const rec = &fails[fi];
             printed_this += 1;
             printed_total.* += 1;
-            std.debug.print("  FAIL [{d}] {s}\n", .{ printed_total.*, rec.file_path });
+            std.debug.print("  FAIL [{d}] {s}\n", .{ printed_total.*, rec.file_path.items });
             if (rec.subtest_count > 0) {
                 let si: usize = 0;
                 while (si < @as(usize, rec.subtest_count)) : (si += 1) {
                     const st = &rec.subtests[si];
-                    std.debug.print("    - {s}: {s}\n", .{ st.name, st.message });
+                    std.debug.print("    - {s}: {s}\n", .{ st.name.items, st.message.items });
                 }
             } else {
-                std.debug.print("    - {s}\n", .{ rec.fallback_msg });
+                std.debug.print("    - {s}\n", .{ rec.fallback_msg.items });
             }
         }
     }
@@ -406,15 +424,46 @@ fn runBatchAndPrintFails(
     return summary;
 }
 
+fn parseWorkerSpec(raw_spec: []const u8, nproc: usize): usize? {
+    const s = std.mem.trim(u8, raw_spec, " \t\r\n");
+    if (s.len == 0) return null;
+    if (std.mem.eql(u8, s, "auto")) {
+        return @min(@max(nproc, @as(usize, 2)), @as(usize, 16));
+    }
+    if (std.mem.eql(u8, s, "max")) {
+        return @min(@max(nproc, @as(usize, 1)), @as(usize, 16));
+    }
+    if (slash := std.mem.indexOfScalar(u8, s, '/')) {
+        const a = std.fmt.parseInt(usize, std.mem.trim(u8, s[0..slash], " \t"), 10) catch return null;
+        const b = std.fmt.parseInt(usize, std.mem.trim(u8, s[slash + 1 ..], " \t"), 10) catch return null;
+        if (b == 0) return null;
+        if (a == 0) return 1;
+        return @min(@max((nproc * a) / b, @as(usize, 1)), @as(usize, 16));
+    }
+    if (s[0] == '-') {
+        const k = std.fmt.parseInt(usize, s[1..], 10) catch return null;
+        if (k == 0) return 1;
+        const res: usize = if (nproc > k) nproc - k else 1;
+        return @min(@max(res, @as(usize, 1)), @as(usize, 16));
+    }
+    const parsed = std.fmt.parseInt(usize, s, 10) catch return null;
+    if (parsed == 0) return 1;
+    return @min(@max(parsed, @as(usize, 1)), @as(usize, 16));
+}
+
+@worker("auto")
 pub fn main()! {
     const allocator = std.heap.page_allocator;
     const wpt_root = DEFAULT_WPT_ROOT;
 
-    let threads: usize = 8;
+    const nproc: usize = std.Thread.getCpuCount() catch 4;
+    let threads: usize = @min(@max(nproc, @as(usize, 2)), @as(usize, 16));
     if (ev_t := std.c.getenv("WPT_THREADS")) {
-        const ts = std.mem.span(ev_t);
-        const parsed = std.fmt.parseInt(usize, ts, 10) catch 8;
-        if (parsed >= 1 && parsed <= 32) {
+        if (parsed := parseWorkerSpec(std.mem.span(ev_t), nproc)) {
+            threads = parsed;
+        }
+    } else if (ev_w := std.c.getenv("CP_WORKER_COUNT")) {
+        if (parsed := parseWorkerSpec(std.mem.span(ev_w), nproc)) {
             threads = parsed;
         }
     }
@@ -443,11 +492,11 @@ pub fn main()! {
         }
     }
 
-    let excludes = std.ArrayListUnmanaged([]const u8).empty;
-    defer excludes.deinit(allocator);
+    let excludes = ManagedVec<[]const u8>.init(allocator);
+    defer excludes.deinit();
     if (ev_ex := std.c.getenv("WPT_EXCLUDE")) {
         const ex_str = std.mem.span(ev_ex);
-        splitCsvTrimmed(allocator, ex_str, *excludes)?;
+        splitCsvTrimmed(ex_str, *excludes)?;
     }
 
     const runner = WptNativeRunner{};
@@ -458,19 +507,19 @@ pub fn main()! {
     }
 
     if (list_path.len > 0) {
-        const content = readFileLocal(allocator, list_path)?;
-        defer allocator.free(content);
+        let content = readFileLocal(allocator, list_path)?;
+        defer content.deinit();
 
-        let files = std.ArrayListUnmanaged([]const u8).empty;
-        defer files.deinit(allocator);
+        let files = ManagedVec<[]const u8>.init(allocator);
+        defer files.deinit();
 
-        let it = std.mem.splitScalar(u8, content, '\n');
+        let it = std.mem.splitScalar(u8, content.items, '\n');
         while (line_raw := it.next()) {
             let line = std.mem.trim(u8, line_raw, " \t\r\n");
             if (line.len == 0 || line[0] == '#') continue;
             if (isExcluded(line, excludes.items)) continue;
             line = stripLeadingSlash(line);
-            files.append(allocator, line)?;
+            files.push(line)?;
         }
 
         let printed_fails: usize = 0;
@@ -501,22 +550,22 @@ pub fn main()! {
         }
     }
 
-    let prefixes = std.ArrayListUnmanaged([]const u8).empty;
-    defer prefixes.deinit(allocator);
-    splitCsvTrimmed(allocator, filter_raw, *prefixes)?;
+    let prefixes = ManagedVec<[]const u8>.init(allocator);
+    defer prefixes.deinit();
+    splitCsvTrimmed(filter_raw, *prefixes)?;
     if (prefixes.items.len == 0) {
-        splitCsvTrimmed(allocator, DEFAULT_WPT_FILTER, *prefixes)?;
+        splitCsvTrimmed(DEFAULT_WPT_FILTER, *prefixes)?;
     }
 
-    const json_content = readFileLocal(allocator, DEFAULT_WPT_TESTS_JSON)?;
-    defer allocator.free(json_content);
+    let json_content = readFileLocal(allocator, DEFAULT_WPT_TESTS_JSON)?;
+    defer json_content.deinit();
 
-    let all_tests = std.ArrayListUnmanaged([]const u8).empty;
-    defer all_tests.deinit(allocator);
-    parseJsonStringArray(allocator, json_content, *all_tests)?;
+    let all_tests = ManagedVec<[]const u8>.init(allocator);
+    defer all_tests.deinit();
+    parseJsonStringArray(json_content.items, *all_tests)?;
 
-    let matched = std.ArrayListUnmanaged([]const u8).empty;
-    defer matched.deinit(allocator);
+    let matched = ManagedVec<[]const u8>.init(allocator);
+    defer matched.deinit();
 
     let total_files_passed: u64 = 0;
     let total_files_total: u64 = 0;
@@ -533,7 +582,7 @@ pub fn main()! {
             if (isExcluded(raw_path, excludes.items)) continue;
             const rel = stripLeadingSlash(raw_path);
             if (rel.len > 0) {
-                matched.append(allocator, rel)?;
+                matched.push(rel)?;
             }
         }
 

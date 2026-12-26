@@ -7157,8 +7157,7 @@ fn wptCompositeOfflineIframes(
 struct WptWorkerArg {
     wpt_root: []const u8 = "";
     rel_paths: []const []const u8 = [];
-    start_idx: usize = 0;
-    step: usize = 1;
+    next_idx: *std.atomic.Value(usize);
     out: *WptBatchSummary;
 }
 
@@ -7166,8 +7165,9 @@ fn wptWorkerMain(arg: WptWorkerArg) {
     const allocator = std.heap.c_allocator;
     const runner = WptNativeRunner{};
     let local = WptBatchSummary{};
-    let i = arg.start_idx;
-    while (i < arg.rel_paths.len) : (i += arg.step) {
+    while (true) {
+        const i = arg.next_idx.fetchAdd(1, .monotonic);
+        if (i >= arg.rel_paths.len) break;
         let rep = runner.runWptFile(allocator, arg.wpt_root, arg.rel_paths[i]) catch {
             local.files_total += 1;
             continue;
@@ -13373,6 +13373,10 @@ pub struct WptNativeRunner {
     }
 
     /// Multi-threaded in-process WPT batch runner (zero subprocess, zero WebSocket).
+    /// Uses a dynamic `std.atomic.Value(usize)` task queue with 64 MiB worker stacks.
+    /// Note: `spawn.cpu` currently lowers to detached `std.Thread.spawn(.{}, ...)` with
+    /// the default OS stack size, which is insufficient for deep recursive QuickJS/DOM/layout
+    /// frames in Debug builds.
     fn runWptFileBatchConcurrent(
         allocator: std.mem.Allocator,
         wpt_root: []const u8,
@@ -13385,6 +13389,7 @@ pub struct WptNativeRunner {
         const workers = @min(@min(requested_workers, rel_paths.len), @as(usize, 16));
         const start_ms = getHostMilliTimestamp();
 
+        let next_idx = std.atomic.Value(usize).init(0);
         let partials: [16]WptBatchSummary = [WptBatchSummary{}; 16];
         let handles: [16](std.Thread)? = [null; 16];
 
@@ -13393,8 +13398,7 @@ pub struct WptNativeRunner {
             const arg = WptWorkerArg{
                 wpt_root: wpt_root,
                 rel_paths: rel_paths,
-                start_idx: wi,
-                step: workers,
+                next_idx: &next_idx,
                 out: &partials[wi],
             };
             handles[wi] = std.Thread.spawn(.{ .stack_size = 64 * 1024 * 1024 }, wptWorkerMain, .{arg}) catch null;

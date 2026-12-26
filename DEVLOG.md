@@ -2194,3 +2194,9 @@
 ### Phase 2839 (2026-12-27) — **WPT 升级至 `2026-12-26` + 第一梯队扩面首战（`trusted-types` / `navigation-api` / `custom-elements`）**
 - **WPT 升级实证**：4 个月跨度的上游更新（`2026-08-29 -> 2026-12-26`）仅自动消除 1 条 `UPSTREAM_BUG`（`outline-color-computed.html` `3/3 PASS`），`common/subset-tests.js` 零变动；三方横评显示 CapSurf 在共同路径上显著领先 Moli（`98.3%` vs `85.1%`）和 Obscura（`99.6%` vs `22.0%`）。
 - **第一梯队扩面**：基于 Kitesurf 原 `36` 目录基线外新建 `temp/wpt_tier1_list.txt`（1,933 条可跑用例）。首轮 3 路正交并行落地 `trusted_types_impl.cp`、`web_apis_misc_impl.cp` Navigation API P0+P1、`html_element_impl.cp`/`node_dom_core_impl.cp`/`index_doc_ext_impl.cp` Custom Elements 规范修复，抽样 64 文件一次由 **`10/64 -> 29/64`（subtests `50 -> 331`, +281）**。
+
+### Phase 2840 (2026-12-27) — **Tier 1 全量基线入库（`791/1,933`）+ `@worker` 动态任务队列升级**
+- **关键收获**：
+  - `IndexedDB` 首扫即达 **`431/442 = 97.5%`**（超越 Moli `427/442`），`accessibility` 首扫 **`57/57 = 100%`**。
+  - `service-workers/` **122/193（63%）** 失败指向同一个 5 行根因：`web_apis_misc_impl.cp:920-924` `register()` 写死 `installing: null, waiting: null, active: sw`。
+  - 实查 `/data/dev/cp/cpc/src/codegen/expr/call.rs:1844` 确认当前 `spawn.cpu` 仅用默认 OS 栈且立即 `detach()`，故先在 `wpt_native_runner.cp` 落地 `std.atomic.Value(usize)` 动态任务队列 + `wpt_native_cli.cp` `@worker("auto")` 与默认 `min(max(nproc, 2), 16)`，消除静态分片长尾并保持 64 MiB 栈安全。

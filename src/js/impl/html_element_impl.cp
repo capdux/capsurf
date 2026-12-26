@@ -87,6 +87,8 @@ import {
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_IsConstructor(ctx: *JSContext, val: JSValue): i32;
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+    fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
@@ -160,7 +162,7 @@ struct ElementInternalsData {
 }
 
 struct CustomElementRegistryData {
-    reserved: u8;
+    state_holder: JSValue;
 }
 
 // ============================================================================
@@ -486,6 +488,47 @@ fn getCeRealmState(ctx: *JSContext): (*CeRealmState)? {
         return unsafe { @as(*CeRealmState, @ptrCast(ptr)) };
     }
     return null;
+}
+
+fn createCeRealmStateHolder(ctx: *JSContext, current_cer: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
+    let realm_state = unsafe { alloc.create(CeRealmState) } catch return jsException();
+    const upgraded_nids = jsNewGlobalInstance(ctx, "Map");
+    realm_state.* = CeRealmState{
+        registry_map: jsNewGlobalInstance(ctx, "Map"),
+        by_ctor_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        observed_attrs_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        callbacks_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        upgrading_set: jsNewGlobalInstance(ctx, "WeakSet"),
+        queued_attr_changes: jsNewGlobalInstance(ctx, "WeakMap"),
+        when_defined_resolvers: jsNewGlobalInstance(ctx, "Map"),
+        when_defined_promises: jsNewGlobalInstance(ctx, "Map"),
+        upgraded_node_ids: upgraded_nids,
+        internals_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        current_custom_elements: current_cer,
+        dialog_return_values: jsNewGlobalInstance(ctx, "WeakMap"),
+        dialog_modal_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        element_definition_is_running: false,
+    };
+    const state_holder = JS_NewObjectClass(ctx, g_ce_realm_state_class_id);
+    if (jsIsUndefined(state_holder) || jsIsException(state_holder)) {
+        unsafe { alloc.destroy(realm_state); }
+        return state_holder;
+    }
+    * = unsafe { JS_SetOpaque(state_holder, @ptrCast(realm_state)) };
+    return state_holder;
+}
+
+fn getCerState(ctx: *JSContext, this_val: JSValue): (*CeRealmState)? {
+    if (ptr := JS_GetOpaque(this_val, g_custom_element_registry_class_id)) {
+        const data = unsafe { @as(*CustomElementRegistryData, @ptrCast(ptr)) };
+        if (isObjectOrFunction(data.state_holder)) {
+            if (sp := JS_GetOpaque(data.state_holder, g_ce_realm_state_class_id)) {
+                return unsafe { @as(*CeRealmState, @ptrCast(sp)) };
+            }
+        }
+    }
+    return getCeRealmState(ctx);
 }
 
 // ============================================================================
@@ -1294,25 +1337,37 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
 // ============================================================================
 
 @c fn qjs_custom_element_registry_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
-    * = rt;
-    * = val;
-    * = mark_func;
+    if (ptr := JS_GetOpaque(val, g_custom_element_registry_class_id)) {
+        const data = unsafe { @as(*CustomElementRegistryData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.state_holder, mark_func);
+    }
 }
 
 @c fn qjs_custom_element_registry_finalizer(rt: *JSRuntime, val: JSValue) {
-    * = rt;
     if (ptr := JS_GetOpaque(val, g_custom_element_registry_class_id)) {
         const data = unsafe { @as(*CustomElementRegistryData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.state_holder);
         unsafe { std.heap.c_allocator.destroy(data); }
     }
 }
 
-fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
+fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
-    let data = unsafe { alloc.create(CustomElementRegistryData) } catch return jsException();
-    data.* = CustomElementRegistryData{ reserved: 0 };
+    let holder = jsUndefined();
+    if (isObjectOrFunction(existing_state_holder)) {
+        holder = JS_DupValue(ctx, existing_state_holder);
+    } else {
+        holder = createCeRealmStateHolder(ctx, jsUndefined());
+        if (jsIsException(holder)) return holder;
+    }
+    let data = unsafe { alloc.create(CustomElementRegistryData) } catch {
+        JS_FreeValue(ctx, holder);
+        return jsException();
+    };
+    data.* = CustomElementRegistryData{ state_holder: holder };
     const obj = JS_NewObjectClass(ctx, g_custom_element_registry_class_id);
     if (jsIsUndefined(obj) || jsIsException(obj)) {
+        JS_FreeValue(ctx, holder);
         unsafe { alloc.destroy(data); }
         return obj;
     }
@@ -1326,7 +1381,7 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'CustomElementRegistry': Please use the 'new' operator.");
     }
-    const obj = createCustomElementRegistryInstance(ctx);
+    const obj = createCustomElementRegistryInstance(ctx, jsUndefined());
     if (jsIsException(obj)) return obj;
     const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
     if (!jsIsUndefined(nt_proto)) {
@@ -1334,6 +1389,46 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     }
     JS_FreeValue(ctx, nt_proto);
     return obj;
+}
+
+@c fn qjs_builtin_html_element_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el_ctor);
+    if (!JS_IsFunction(ctx, html_el_ctor)) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_CallConstructor2(ctx, html_el_ctor, new_target, 0, unsafe { @ptrCast(&dummy[0]) });
+}
+
+fn wrapBuiltinHtmlCtor(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u8) {
+    const orig_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, name) };
+    if (!JS_IsFunction(ctx, orig_ctor)) {
+        JS_FreeValue(ctx, orig_ctor);
+        return;
+    }
+    defer JS_FreeValue(ctx, orig_ctor);
+    const proto = unsafe { JS_GetPropertyStr(ctx, orig_ctor, "prototype") };
+    if (!isObjectOrFunction(proto)) {
+        JS_FreeValue(ctx, proto);
+        return;
+    }
+    defer JS_FreeValue(ctx, proto);
+    const new_ctor = unsafe { JS_NewCFunction2(ctx, qjs_builtin_html_element_ctor, name, 0, JS_CFUNC_constructor, 0) };
+    const orig_ctor_proto = JS_GetPrototype(ctx, orig_ctor);
+    if (isObjectOrFunction(orig_ctor_proto)) {
+        * = JS_SetPrototype(ctx, new_ctor, orig_ctor_proto);
+    }
+    JS_FreeValue(ctx, orig_ctor_proto);
+    * = JS_SetConstructor(ctx, new_ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name, new_ctor, JS_PROP_C_W_E); }
 }
 
 fn getStoredLifecycleCallback(ctx: *JSContext, state: *CeRealmState, ctor: JSValue, cb_name: [*:0]const u8): JSValue {
@@ -1524,7 +1619,7 @@ fn upgradeMatchingInShadowTree(
     if (argc < 2) {
         return webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': 2 arguments required.");
     }
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const state = getCerState(ctx, this_val) orelse return jsUndefined();
     const alloc = std.heap.c_allocator;
 
     // 1. IsConstructor(constructor)
@@ -1769,7 +1864,11 @@ fn upgradeMatchingInShadowTree(
     // 13. Upgrade existing matching elements in shadow-including tree order
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    }
     if (isObjectOrFunction(doc)) {
         const up_opts = JS_NewObject(ctx);
         unsafe {
@@ -1808,7 +1907,7 @@ fn upgradeMatchingInShadowTree(
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'get' on 'CustomElementRegistry': 1 argument required.");
     }
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const state = getCerState(ctx, this_val) orelse return jsUndefined();
     const arg0 = unsafe { argv[0] };
     const s = jsToStringValue(ctx, arg0);
     if (jsIsException(s)) return s;
@@ -1829,7 +1928,7 @@ fn upgradeMatchingInShadowTree(
     if (!JS_IsFunction(ctx, ctor)) {
         return webidlThrowTypeError(ctx, "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'CustomElementConstructor'.");
     }
-    const state = getCeRealmState(ctx) orelse return jsNull();
+    const state = getCerState(ctx, this_val) orelse return jsNull();
     const def = jsCollGet(ctx, state.by_ctor_map, ctor);
     defer JS_FreeValue(ctx, def);
     if (!isObjectOrFunction(def)) return jsNull();
@@ -1855,7 +1954,7 @@ fn cerRejectPendingException(ctx: *JSContext): JSValue {
         * = webidlThrowTypeError(ctx, "Failed to execute 'whenDefined' on 'CustomElementRegistry': 1 argument required.");
         return cerRejectPendingException(ctx);
     }
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const state = getCerState(ctx, this_val) orelse return jsUndefined();
     const arg0 = unsafe { argv[0] };
 
     let name_len: usize = 0;
@@ -2020,7 +2119,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
     if (!isObjectOrFunction(root) || getPropIntOrNeg1(ctx, root, "nodeType") < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'upgrade' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
     }
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const state = getCerState(ctx, this_val) orelse return jsUndefined();
     upgradeVisitSubtree(ctx, state, root);
     return jsUndefined();
 }
@@ -2842,31 +2941,35 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     JS_FreeValue(ctx, cer_proto);
 
     // 5. Initialize CeRealmState and attach to global_obj
-    const alloc = std.heap.c_allocator;
-    let realm_state = unsafe { alloc.create(CeRealmState) } catch return;
-    const upgraded_nids = jsNewGlobalInstance(ctx, "Map");
-    const cer_inst = createCustomElementRegistryInstance(ctx);
-    realm_state.* = CeRealmState{
-        registry_map: jsNewGlobalInstance(ctx, "Map"),
-        by_ctor_map: jsNewGlobalInstance(ctx, "WeakMap"),
-        observed_attrs_map: jsNewGlobalInstance(ctx, "WeakMap"),
-        callbacks_map: jsNewGlobalInstance(ctx, "WeakMap"),
-        upgrading_set: jsNewGlobalInstance(ctx, "WeakSet"),
-        queued_attr_changes: jsNewGlobalInstance(ctx, "WeakMap"),
-        when_defined_resolvers: jsNewGlobalInstance(ctx, "Map"),
-        when_defined_promises: jsNewGlobalInstance(ctx, "Map"),
-        upgraded_node_ids: upgraded_nids,
-        internals_map: jsNewGlobalInstance(ctx, "WeakMap"),
-        current_custom_elements: cer_inst,
-        dialog_return_values: jsNewGlobalInstance(ctx, "WeakMap"),
-        dialog_modal_map: jsNewGlobalInstance(ctx, "WeakMap"),
-        element_definition_is_running: false,
-    };
-    const state_holder = JS_NewObjectClass(ctx, g_ce_realm_state_class_id);
-    if (!jsIsUndefined(state_holder) && !jsIsException(state_holder)) {
-        * = unsafe { JS_SetOpaque(state_holder, @ptrCast(realm_state)) };
-        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_ce_realm_state", state_holder, 0); }
+    const state_holder = createCeRealmStateHolder(ctx, jsUndefined());
+    if (jsIsUndefined(state_holder) || jsIsException(state_holder)) return;
+    const cer_inst = createCustomElementRegistryInstance(ctx, state_holder);
+    let upgraded_nids = jsUndefined();
+    if (sp := JS_GetOpaque(state_holder, g_ce_realm_state_class_id)) {
+        const rs = unsafe { @as(*CeRealmState, @ptrCast(sp)) };
+        rs.current_custom_elements = cer_inst;
+        upgraded_nids = rs.upgraded_node_ids;
+    } else {
+        JS_FreeValue(ctx, cer_inst);
     }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_ce_realm_state", state_holder, 0); }
+
+    // 5b. Allow customized built-in HTML element constructors to be subclassed via super()
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDetailsElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLLIElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLAudioElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLVideoElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMetaElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMeterElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLModElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLOListElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLParamElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLProgressElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLQuoteElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLSlotElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableCellElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableColElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTimeElement");
 
     // 6. Define globalThis.customElements and __capsurf_* helpers
     webidlDefineGetterSetter(ctx, global_obj, "customElements", qjs_get_custom_elements, null);

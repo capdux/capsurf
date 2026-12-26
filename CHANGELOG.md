@@ -3573,3 +3573,16 @@
   - `navigation-api`：files `4/30 -> 11/30 (+7)`，subtests `8/54 -> 17/54`。
   - `trusted-types`：files `5/30 -> 17/30 (+12)`，subtests `13/49 -> 260/322 (80.7%)`。
   - 全部 6 个新增/修改 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。
+
+## Phase 2840 (2026-12-27) — **`wpt_tier1_list.txt` 持久化全量入库（`791/1,933 = 40.9%`）+ `@worker` / `atomic` 动态任务队列升级**
+- **持久清单与全量首扫**：将 `1,933` 条 Tier 1 可跑清单持久化至 [test/wpt/wpt_tier1_list.txt](file:///data/dev/capsurf/test/wpt/wpt_tier1_list.txt)，Debug 模式下完成全量基线扫描并入库 `test/stats.db`（`suite='wpt-tier1'`）：首扫即收 **`774/1,933`（`40.0%`）**（其中 **`accessibility` `57/57 = 100%`**、**`IndexedDB` `431/442 = 97.5%`，已超 Moli 的 `427/442 = 96.6%`**）。
+- **并发批跑架构升级**：
+  - [test/wpt/wpt_native_cli.cp](file:///data/dev/capsurf/test/wpt/wpt_native_cli.cp)：`pub fn main()!` 声明 `@worker("auto")`，新增 `parseWorkerSpec` 默认 `min(max(nproc, 2), 16)`（优先读取 `WPT_THREADS` / `CP_WORKER_COUNT`），同步完成 `OwnedBytes`/`ManagedVec` RAII 迁移。
+  - [src/eval/wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：`runWptFileBatchConcurrent` 从静态步长升级为 **`std.atomic.Value(usize)` 动态任务队列**，消除静态分片木桶长尾（核实 `cpc` `spawn.cpu` 当前默认 OS 栈且立即 `detach()`，暂不适合 Debug 64 MiB 栈与确定性 `join`）。
+- **第一批根因簇修复（`774 -> 791/1,933`, `+17 PASS`）**：
+  - [src/js/impl/html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`CustomElementRegistry` 独立 `state_holder` 与 15 个内置元素构造器委托 `HTMLElement`（`custom-elements` `44 -> 52/161`）。
+  - [src/js/impl/html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：`iframe.contentWindow` 挂载独立 `CustomElementRegistry` 与真实 `Navigation` 实例（修复 `pageGlobal` 作用域笔误，消除 154 个 `pageGlobal is not defined`）。
+  - [src/js/impl/web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：Navigation API realm 感知结果/Promise/`DOMException`、`committed`/`finished` 解析为目标 `NavigationHistoryEntry` 与 `InvalidStateError` 校验（`navigation-api` `49 -> 55/443`）。
+  - [src/js/impl/trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)：`ttInvokePolicyCallback` 参数与 `this` 修正、SVG/MathML `getAttributeType` 与精确 `on*` 白名单（`trusted-types` `74 -> 77/213`）。
+  - 全部 6 个修改文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；同时定位 `service-workers/` `122/193` 同一根因（`web_apis_misc_impl.cp:920-924` `register()` 写死 `installing: null`）。
+- **`GEMINI.md` 同步更新**：合并固化 `test/wpt/` 持久清单、`@worker`/`-w` 线程规则、Debug 优先与「先扫入库 -> 聚类 -> 批量修复」铁律。

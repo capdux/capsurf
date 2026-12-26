@@ -61,6 +61,8 @@ import {
 
 const HTML_NAMESPACE: []const u8 = "http://www.w3.org/1999/xhtml";
 const SVG_NAMESPACE: []const u8 = "http://www.w3.org/2000/svg";
+const MATHML_NAMESPACE: []const u8 = "http://www.w3.org/1998/Math/MathML";
+const XLINK_NAMESPACE: []const u8 = "http://www.w3.org/1999/xlink";
 
 let g_trusted_html_class_id: u32 = 0;
 let g_trusted_script_class_id: u32 = 0;
@@ -177,6 +179,138 @@ fn ttHasPrefix(s: []const u8, prefix: []const u8): bool {
 
 fn ttEql(a: []const u8, b: []const u8): bool {
     return std.mem.eql(u8, a, b);
+}
+
+fn ttIsEventHandlerAttr(attr: []const u8): bool {
+    if (!ttHasPrefix(attr, "on") || attr.len < 5) return false;
+    const rest = attr[2..];
+    return ttEql(rest, "abort") ||
+        ttEql(rest, "afterprint") ||
+        ttEql(rest, "animationcancel") ||
+        ttEql(rest, "animationend") ||
+        ttEql(rest, "animationiteration") ||
+        ttEql(rest, "animationstart") ||
+        ttEql(rest, "auxclick") ||
+        ttEql(rest, "beforeinput") ||
+        ttEql(rest, "beforematch") ||
+        ttEql(rest, "beforeprint") ||
+        ttEql(rest, "beforetoggle") ||
+        ttEql(rest, "beforeunload") ||
+        ttEql(rest, "begin") ||
+        ttEql(rest, "blur") ||
+        ttEql(rest, "cancel") ||
+        ttEql(rest, "canplay") ||
+        ttEql(rest, "canplaythrough") ||
+        ttEql(rest, "change") ||
+        ttEql(rest, "click") ||
+        ttEql(rest, "close") ||
+        ttEql(rest, "command") ||
+        ttEql(rest, "contentvisibilityautostatechange") ||
+        ttEql(rest, "contextlost") ||
+        ttEql(rest, "contextmenu") ||
+        ttEql(rest, "contextrestored") ||
+        ttEql(rest, "copy") ||
+        ttEql(rest, "cuechange") ||
+        ttEql(rest, "cut") ||
+        ttEql(rest, "dblclick") ||
+        ttEql(rest, "drag") ||
+        ttEql(rest, "dragend") ||
+        ttEql(rest, "dragenter") ||
+        ttEql(rest, "dragleave") ||
+        ttEql(rest, "dragover") ||
+        ttEql(rest, "dragstart") ||
+        ttEql(rest, "drop") ||
+        ttEql(rest, "durationchange") ||
+        ttEql(rest, "emptied") ||
+        ttEql(rest, "end") ||
+        ttEql(rest, "ended") ||
+        ttEql(rest, "error") ||
+        ttEql(rest, "focus") ||
+        ttEql(rest, "focusin") ||
+        ttEql(rest, "focusout") ||
+        ttEql(rest, "formdata") ||
+        ttEql(rest, "gotpointercapture") ||
+        ttEql(rest, "hashchange") ||
+        ttEql(rest, "input") ||
+        ttEql(rest, "invalid") ||
+        ttEql(rest, "keydown") ||
+        ttEql(rest, "keypress") ||
+        ttEql(rest, "keyup") ||
+        ttEql(rest, "languagechange") ||
+        ttEql(rest, "load") ||
+        ttEql(rest, "loadeddata") ||
+        ttEql(rest, "loadedmetadata") ||
+        ttEql(rest, "loadstart") ||
+        ttEql(rest, "lostpointercapture") ||
+        ttEql(rest, "message") ||
+        ttEql(rest, "messageerror") ||
+        ttEql(rest, "mousedown") ||
+        ttEql(rest, "mouseenter") ||
+        ttEql(rest, "mouseleave") ||
+        ttEql(rest, "mousemove") ||
+        ttEql(rest, "mouseout") ||
+        ttEql(rest, "mouseover") ||
+        ttEql(rest, "mouseup") ||
+        ttEql(rest, "offline") ||
+        ttEql(rest, "online") ||
+        ttEql(rest, "pagehide") ||
+        ttEql(rest, "pagereveal") ||
+        ttEql(rest, "pageshow") ||
+        ttEql(rest, "pageswap") ||
+        ttEql(rest, "paste") ||
+        ttEql(rest, "pause") ||
+        ttEql(rest, "play") ||
+        ttEql(rest, "playing") ||
+        ttEql(rest, "pointercancel") ||
+        ttEql(rest, "pointerdown") ||
+        ttEql(rest, "pointerenter") ||
+        ttEql(rest, "pointerleave") ||
+        ttEql(rest, "pointermove") ||
+        ttEql(rest, "pointerout") ||
+        ttEql(rest, "pointerover") ||
+        ttEql(rest, "pointerrawupdate") ||
+        ttEql(rest, "pointerup") ||
+        ttEql(rest, "popstate") ||
+        ttEql(rest, "progress") ||
+        ttEql(rest, "ratechange") ||
+        ttEql(rest, "rejectionhandled") ||
+        ttEql(rest, "repeat") ||
+        ttEql(rest, "reset") ||
+        ttEql(rest, "resize") ||
+        ttEql(rest, "scroll") ||
+        ttEql(rest, "scrollend") ||
+        ttEql(rest, "scrollsnapchange") ||
+        ttEql(rest, "scrollsnapchanging") ||
+        ttEql(rest, "securitypolicyviolation") ||
+        ttEql(rest, "seeked") ||
+        ttEql(rest, "seeking") ||
+        ttEql(rest, "select") ||
+        ttEql(rest, "selectionchange") ||
+        ttEql(rest, "selectstart") ||
+        ttEql(rest, "slotchange") ||
+        ttEql(rest, "stalled") ||
+        ttEql(rest, "storage") ||
+        ttEql(rest, "submit") ||
+        ttEql(rest, "suspend") ||
+        ttEql(rest, "timeupdate") ||
+        ttEql(rest, "toggle") ||
+        ttEql(rest, "touchcancel") ||
+        ttEql(rest, "touchend") ||
+        ttEql(rest, "touchmove") ||
+        ttEql(rest, "touchstart") ||
+        ttEql(rest, "transitioncancel") ||
+        ttEql(rest, "transitionend") ||
+        ttEql(rest, "transitionrun") ||
+        ttEql(rest, "transitionstart") ||
+        ttEql(rest, "unhandledrejection") ||
+        ttEql(rest, "unload") ||
+        ttEql(rest, "volumechange") ||
+        ttEql(rest, "waiting") ||
+        ttEql(rest, "webkitanimationend") ||
+        ttEql(rest, "webkitanimationiteration") ||
+        ttEql(rest, "webkitanimationstart") ||
+        ttEql(rest, "webkittransitionend") ||
+        ttEql(rest, "wheel");
 }
 
 // ============================================================================
@@ -296,11 +430,16 @@ fn ttInvokePolicyCallback(
         err_msg = "Policy does not implement createScriptURL.";
     }
 
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "TrustedTypePolicy creation methods require an input value.");
+    }
+
     if (jsIsUndefined(cb) || jsIsNull(cb) || !JS_IsFunction(ctx, cb)) {
         return webidlThrowTypeError(ctx, err_msg);
     }
 
-    const res = JS_Call(ctx, cb, this_val, argc, argv);
+    // Per WebIDL callback invocation rules, TrustedTypePolicy callbacks run with `this === undefined`.
+    const res = JS_Call(ctx, cb, jsUndefined(), argc, argv);
     if (jsIsException(res)) return jsException();
 
     let str_val = jsUndefined();
@@ -517,6 +656,7 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
 
     let is_html = true;
     let is_svg = false;
+    let is_mathml = false;
     if (argc >= 3) {
         const ns_arg = unsafe { argv[2] };
         if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
@@ -526,6 +666,9 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
                 } else if (ttEql(ns_slice, SVG_NAMESPACE)) {
                     is_html = false;
                     is_svg = true;
+                } else if (ttEql(ns_slice, MATHML_NAMESPACE)) {
+                    is_html = false;
+                    is_mathml = true;
                 } else {
                     is_html = false;
                 }
@@ -535,11 +678,20 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
         }
     }
 
+    let attr_ns_is_empty = true;
+    let attr_ns_is_xlink = false;
     if (argc >= 4) {
         const attr_ns_arg = unsafe { argv[3] };
         if (!jsIsUndefined(attr_ns_arg) && !jsIsNull(attr_ns_arg)) {
             if (ans := ttReadExactSlice(ctx, attr_ns_arg, &attr_ns_buf)) {
-                if (ans.len > 0) return jsNull();
+                if (ans.len == 0) {
+                    attr_ns_is_empty = true;
+                } else if (ttEql(ans, XLINK_NAMESPACE)) {
+                    attr_ns_is_empty = false;
+                    attr_ns_is_xlink = true;
+                } else {
+                    return jsNull();
+                }
             } else {
                 return jsNull();
             }
@@ -547,14 +699,23 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
     }
 
     if (is_html) {
-        if (ttHasPrefix(attr, "on")) return jsNewString(ctx, "TrustedScript");
+        if (!attr_ns_is_empty) return jsNull();
+        if (ttIsEventHandlerAttr(attr)) return jsNewString(ctx, "TrustedScript");
         if (ttEql(tag, "iframe") && ttEql(attr, "srcdoc")) return jsNewString(ctx, "TrustedHTML");
         if (ttEql(tag, "script") && ttEql(attr, "src")) return jsNewString(ctx, "TrustedScriptURL");
         return jsNull();
     }
 
     if (is_svg) {
-        if (ttHasPrefix(attr, "on")) return jsNewString(ctx, "TrustedScript");
+        if (attr_ns_is_empty && ttIsEventHandlerAttr(attr)) return jsNewString(ctx, "TrustedScript");
+        if ((attr_ns_is_empty || attr_ns_is_xlink) && ttEql(tag, "script") && ttEql(attr, "href")) {
+            return jsNewString(ctx, "TrustedScriptURL");
+        }
+        return jsNull();
+    }
+
+    if (is_mathml) {
+        if (attr_ns_is_empty && ttIsEventHandlerAttr(attr)) return jsNewString(ctx, "TrustedScript");
         return jsNull();
     }
 
