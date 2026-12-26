@@ -12106,6 +12106,7 @@ fn listConvertItemsRangeToTag(
     target_tag: []const u8,
     sc: JSValue,
     ec: JSValue,
+    style_with_css: bool,
     alloc: std.mem.Allocator,
 ): bool {
     const lp = getPropCStr(ctx, src_list, "parentNode");
@@ -12116,6 +12117,24 @@ fn listConvertItemsRangeToTag(
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, src_list, &kids);
     if (lo > hi || hi >= kids.items.len) return false;
+
+    // Preserve inherited inline color from src_list (e.g. <ul style="color:blue">)
+    // onto converted <li> items before detaching them from src_list.
+    const src_color = outdentExtractStyleColor(ctx, src_list, alloc);
+    defer if (src_color.len > 0) unsafe { alloc.free(src_color); }
+    if (src_color.len > 0) {
+        let ck: usize = lo;
+        while (ck <= hi) : (ck += 1) {
+            if (outdentIsLiElem(ctx, kids.items[ck], alloc)) {
+                const own_col = outdentExtractStyleColor(ctx, kids.items[ck], alloc);
+                const has_own_col = own_col.len > 0;
+                if (own_col.len > 0) unsafe { alloc.free(own_col); }
+                if (!has_own_col) {
+                    outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, kids.items[ck], src_color, style_with_css, alloc);
+                }
+            }
+        }
+    }
 
     const new_list = fbCreateElem(ctx, doc, ce_fn, target_tag);
     if (!jsIsObj(new_list)) return false;
@@ -12383,6 +12402,7 @@ fn listWrapSingleContainerRange(
     doc: JSValue,
     ce_fn: JSValue,
     container: JSValue,
+    host: JSValue,
     lo_in: usize,
     hi_in: usize,
     target_tag: []const u8,
@@ -12597,9 +12617,78 @@ fn listWrapSingleContainerRange(
     }
 
     listMergeWithAdjacentSameTag(ctx, list_el, target_tag, alloc);
+
+    if (!jsStrictEq(container, host) && getPropInt(ctx, container, "nodeType", 0) == 1 && isNodeEditable(ctx, container)) {
+        const ctag_post = getNodeTagLower(ctx, container, alloc);
+        const c_is_bq = std.mem.eql(u8, ctag_post, "blockquote");
+        const c_is_div = std.mem.eql(u8, ctag_post, "div");
+        if (ctag_post.len > 0) unsafe { alloc.free(ctag_post); }
+
+        if (c_is_bq && elemAttrCount(ctx, container) == 0) {
+            const list_parent_now = getPropCStr(ctx, list_el, "parentNode");
+            const still_in_bq = jsIsObj(list_parent_now) && jsStrictEq(list_parent_now, container);
+            JS_FreeValue(ctx, list_parent_now);
+            if (still_in_bq) {
+                let prev_in_bq = getPropCStr(ctx, list_el, "previousSibling");
+                while (jsIsObj(prev_in_bq) && indentIsWhitespaceText(ctx, prev_in_bq, alloc)) {
+                    const pp = getPropCStr(ctx, prev_in_bq, "previousSibling");
+                    JS_FreeValue(ctx, prev_in_bq);
+                    prev_in_bq = pp;
+                }
+                const is_first_in_bq = !jsIsObj(prev_in_bq);
+                JS_FreeValue(ctx, prev_in_bq);
+                if (is_first_in_bq) {
+                    const bq_parent = getPropCStr(ctx, container, "parentNode");
+                    if (jsIsObj(bq_parent)) {
+                        let bq_prev = getPropCStr(ctx, container, "previousSibling");
+                        while (jsIsObj(bq_prev) && indentIsWhitespaceText(ctx, bq_prev, alloc)) {
+                            const bp = getPropCStr(ctx, bq_prev, "previousSibling");
+                            JS_FreeValue(ctx, bq_prev);
+                            bq_prev = bp;
+                        }
+                        if (jsIsObj(bq_prev) && getPropInt(ctx, bq_prev, "nodeType", 0) == 1) {
+                            const bpt = getNodeTagLower(ctx, bq_prev, alloc);
+                            const prev_matches = std.mem.eql(u8, bpt, target_tag);
+                            if (bpt.len > 0) unsafe { alloc.free(bpt); }
+                            if (prev_matches) {
+                                delAppendChild(ctx, bq_prev, list_el);
+                                const rem_bq_fc = getPropCStr(ctx, container, "firstChild");
+                                const bq_now_empty = !jsIsObj(rem_bq_fc);
+                                JS_FreeValue(ctx, rem_bq_fc);
+                                if (bq_now_empty) {
+                                    delRemoveChild(ctx, bq_parent, container);
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, bq_prev);
+                    }
+                    JS_FreeValue(ctx, bq_parent);
+                }
+            }
+        } else if (c_is_div && elemAttrCount(ctx, container) == 0 && kids.items.len > 1) {
+            if (delGetChildCount(ctx, container) == 1) {
+                const only_ch = delGetChildAt(ctx, container, 0);
+                if (jsIsObj(only_ch) && getPropInt(ctx, only_ch, "nodeType", 0) == 1) {
+                    const ot = getNodeTagLower(ctx, only_ch, alloc);
+                    const only_is_target = std.mem.eql(u8, ot, target_tag);
+                    if (ot.len > 0) unsafe { alloc.free(ot); }
+                    if (only_is_target) {
+                        const div_parent = getPropCStr(ctx, container, "parentNode");
+                        if (jsIsObj(div_parent)) {
+                            fbInsertBefore(ctx, div_parent, only_ch, container);
+                            delRemoveChild(ctx, div_parent, container);
+                            listMergeWithAdjacentSameTag(ctx, only_ch, target_tag, alloc);
+                        }
+                        JS_FreeValue(ctx, div_parent);
+                    }
+                }
+                JS_FreeValue(ctx, only_ch);
+            }
+        }
+    }
 }
 
-fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: []const u8, default_sep: []const u8): bool {
+fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: []const u8, default_sep: []const u8, style_with_css: bool): bool {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
     const ec = getPropCStr(ctx, range, "endContainer");
@@ -12725,7 +12814,7 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
                     defer freeJSValueList(ctx, &ckids);
                     collectNodeChildren(ctx, cells.items[ci], &ckids);
                     if (ckids.items.len > 0) {
-                        listWrapSingleContainerRange(ctx, doc, ce_fn, cells.items[ci], 0, ckids.items.len - 1, target_tag, range, sc, ec, so, eo, alloc);
+                        listWrapSingleContainerRange(ctx, doc, ce_fn, cells.items[ci], host, 0, ckids.items.len - 1, target_tag, range, sc, ec, so, eo, alloc);
                     }
                 }
                 listRestoreRangeIfConnected(ctx, range, host, sc, so, ec, eo);
@@ -12834,7 +12923,7 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
                     }
                 }
                 if (valid_l) {
-                    const has_sublist = listConvertItemsRangeToTag(ctx, doc, ce_fn, src_list, lo_l, hi_l, target_tag, sc, ec, alloc);
+                    const has_sublist = listConvertItemsRangeToTag(ctx, doc, ce_fn, src_list, lo_l, hi_l, target_tag, sc, ec, style_with_css, alloc);
                     if (has_sublist) {
                         setRangeEndpoints(ctx, range, host, 0, host, 0);
                     } else {
@@ -13023,7 +13112,7 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
         hi = @intCast(idx);
     }
 
-    listWrapSingleContainerRange(ctx, doc, ce_fn, work_ca, lo, hi, target_tag, range, sc, ec, so, eo, alloc);
+    listWrapSingleContainerRange(ctx, doc, ce_fn, work_ca, host, lo, hi, target_tag, range, sc, ec, so, eo, alloc);
     let restored_keep_div = false;
     if (jsStrictEq(sc, ec) && so == eo && getPropInt(ctx, sc, "nodeType", 0) == 1) {
         const sct = getNodeTagLower(ctx, sc, alloc);
@@ -18259,7 +18348,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                 const start_is_empty = (delGetChildCount(ctx, start_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, start_block));
                 const start_li = if (start_is_empty) listFindNearestAncestorLi(ctx, start_block, host, alloc) else jsNull();
                 const end_li = if (start_is_empty && !jsIsObj(start_li)) listFindNearestAncestorLi(ctx, end_block, host, alloc) else jsNull();
-                const drop_empty_start_before_list = start_is_empty && !jsIsObj(start_li) && jsIsObj(end_li);
+                const drop_empty_start_before_list = start_is_empty && !jsIsObj(start_li) && jsIsObj(end_li) && !jsStrictEq(end_block, end_li);
                 JS_FreeValue(ctx, start_li);
                 JS_FreeValue(ctx, end_li);
                 if (drop_empty_start_before_list) {
@@ -19608,9 +19697,13 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                         if (jsIsObj(block_after)) {
                             // Collapsed trailing <br> immediately before a sibling block (e.g. foo[]<br><p>bar</p>)
                             const has_inline_before = itHasVisibleBeforeInBlock(ctx, nxt, host, alloc);
+                            const nested_list_in_li = !has_inline_before &&
+                                jsIsObj(block_after_parent) &&
+                                outdentIsLiElem(ctx, block_after_parent, alloc) &&
+                                outdentIsListElem(ctx, block_after, alloc);
                             delRemoveChild(ctx, cur_parent, nxt);
                             JS_FreeValue(ctx, nxt);
-                            if (has_inline_before) {
+                            if (has_inline_before || nested_list_in_li) {
                                 delPruneEmptyInlineAncestors(ctx, range, cur_parent, host);
                                 if (!delIsTableBoundaryElem(ctx, block_after, alloc) && isNodeEditable(ctx, block_after)) {
                                     const inner_next = delDeepestFirstBlock(ctx, block_after, alloc);
@@ -27495,7 +27588,10 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         defer if (dps_s.len > 0) unsafe { alloc.free(dps_s); }
         syncOverridesWithRange(ctx, st, range);
         const had_ov_tl = hasAnyActiveOverride(ctx, st);
-        const ok_tl = performToggleList(ctx, doc, range, listCmdTargetTag(cmd), dps_s);
+        const swc_tl_v = getPropCStr(ctx, st, "styleWithCSS");
+        const swc_tl = jsToBool(ctx, swc_tl_v);
+        JS_FreeValue(ctx, swc_tl_v);
+        const ok_tl = performToggleList(ctx, doc, range, listCmdTargetTag(cmd), dps_s, swc_tl);
         if (ok_tl && had_ov_tl) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(ok_tl);
     }

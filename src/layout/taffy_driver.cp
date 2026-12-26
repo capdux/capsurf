@@ -6145,6 +6145,7 @@ fn td_applyIfcChildVerticalAlign(
 )! {
     const parent_dom_va = if (parent_node.dom_node != NULL_NODE) parent_node.dom_node else parent_node.owner_dom_node;
     const parent_wm_va = td_getNodeWritingMode(ctx, parent_dom_va);
+    const parent_is_vert_va = (parent_wm_va == .VerticalLr || parent_wm_va == .VerticalRl);
     const parent_is_vrl_va = (parent_wm_va == .VerticalRl);
     const parent_font_sz: f32 = if (parent_node.style.font_size > 0.0) parent_node.style.font_size else 16.0;
     let parent_x_ratio: f32 = 0.50;
@@ -6281,6 +6282,23 @@ fn td_applyIfcChildVerticalAlign(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                // CSS 2.1 §10.8.1: In a horizontal IFC, a non-empty `inline-block` with
+                // `vertical-align: baseline` and non-suppressed baseline aligns by its last line box.
+                if (!parent_is_vert_va
+                    && c_node.style.display == .InlineBlock
+                    && c_node.kind != .Replaced
+                    && c_node.first_child != NULL_BOX_ID
+                    && c_node.style.overflow_x == .Visible
+                    && c_node.style.overflow_y == .Visible)
+                {
+                    if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        if (!c_style_val.contain.suppressesBaseline() && c_style_val.align_self == .Auto) {
+                            let c_style = c_style_val;
+                            c_style.align_self = .LastBaseline;
+                            td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                         }
                     }
                 }
@@ -8240,11 +8258,17 @@ fn td_buildTaffySubtree(
         if (gp.justify_items_kind != .Normal && gp.justify_items_kind != .Auto) {
             style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl, true);
         }
-        if (gp.align_self_kind != .Auto) {
-            style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false, is_abspos_item);
-        }
-        if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
-            style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true, is_abspos_item);
+        const allow_self_align = parent_is_flex || parent_in_grid || node.style.position.isOutOfFlow();
+        if (allow_self_align) {
+            if (gp.align_self_kind != .Auto) {
+                style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false, is_abspos_item);
+            }
+            if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
+                style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true, is_abspos_item);
+            }
+        } else {
+            style.align_self = .Auto;
+            style.justify_self = .Auto;
         }
         if (gp_val.align_content_kind != .Normal) {
             style.align_content = td_resolveContentAlign(gp_val.align_content_kind, false);
@@ -8264,6 +8288,10 @@ fn td_buildTaffySubtree(
         if (style.justify_content == null) {
             style.justify_content = .Stretch;
         }
+    }
+    if (!parent_is_flex && !parent_in_grid && !node.style.position.isOutOfFlow()) {
+        style.align_self = .Auto;
+        style.justify_self = .Auto;
     }
 
     // CSS Grid §2.1 / Writing Modes §7: Transpose vertical writing-mode grid containers
@@ -19837,7 +19865,8 @@ fn td_applyVerticalIfcBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                             const synth_x: f32 = 0.0;
                             let bl_x: f32 = synth_x;
                             if (!ov_sup && c_node.kind != .Replaced && c_is_vert) {
-                                bl_x = td_findVerticalBaselineOffset(ctx, cid, c_wm == .VerticalRl, false, 0) ?? synth_x;
+                                const use_last_bl = (c_node.style.display == .InlineBlock);
+                                bl_x = td_findVerticalBaselineOffset(ctx, cid, c_wm == .VerticalRl, use_last_bl, 0) ?? synth_x;
                             }
                             const metric: f32 = if (p_is_vrl)
                                 (@max(0.0, c_lay.size.width - bl_x) + c_lay.margin.right)
@@ -19855,6 +19884,12 @@ fn td_applyVerticalIfcBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         }
 
         if (c_cnt < 2) continue;
+        if (p_st.align_items == .Center) {
+            let mut_p_st = p_st;
+            mut_p_st.align_items = if (p_is_vrl) .FlexEnd else .FlexStart;
+            td_setStylePreservingTracks(ctx, p_tid, mut_p_st)?;
+            changed = true;
+        }
         let k: usize = 0;
         while (k < c_cnt) : (k += 1) {
             const shim = max_m - c_metrics[k];

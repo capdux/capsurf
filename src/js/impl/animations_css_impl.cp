@@ -5374,6 +5374,220 @@ fn getElFontSizePx(ctx: *JSContext, result_obj: JSValue, underlying_map: JSValue
 @tls let g_in_parent_computed_prop: bool = false;
 @tls let g_in_allow_size_kw: bool = false;
 
+struct AllowSizeKwElCacheEntry {
+    ctx_ptr: usize = 0,
+    el_u64: u64 = 0,
+    el_nid: i32 = 0,
+    dom_epoch: f64 = -1.0,
+    cssom_epoch: f64 = -1.0,
+    result: bool = false,
+    valid: bool = false,
+}
+
+struct AllowSizeKwSheetCacheEntry {
+    ctx_ptr: usize = 0,
+    doc_u64: u64 = 0,
+    cssom_epoch: f64 = -1.0,
+    has_isz: bool = false,
+    valid: bool = false,
+}
+
+const ALLOW_SIZE_KW_EL_CACHE_CAP: usize = 64;
+const ALLOW_SIZE_KW_SHEET_CACHE_CAP: usize = 8;
+@tls let g_allow_size_kw_cache_inited: bool = false;
+@tls let g_allow_size_kw_el_cache: [64]AllowSizeKwElCacheEntry = undefined;
+@tls let g_allow_size_kw_sheet_cache: [8]AllowSizeKwSheetCacheEntry = undefined;
+@tls let g_allow_size_kw_sheet_next: usize = 0;
+
+fn ensureAllowSizeKwCaches() {
+    if (g_allow_size_kw_cache_inited) return;
+    let i: usize = 0;
+    while (i < ALLOW_SIZE_KW_EL_CACHE_CAP) : (i += 1) {
+        g_allow_size_kw_el_cache[i] = AllowSizeKwElCacheEntry{};
+    }
+    let j: usize = 0;
+    while (j < ALLOW_SIZE_KW_SHEET_CACHE_CAP) : (j += 1) {
+        g_allow_size_kw_sheet_cache[j] = AllowSizeKwSheetCacheEntry{};
+    }
+    g_allow_size_kw_sheet_next = 0;
+    g_allow_size_kw_cache_inited = true;
+}
+
+fn containsIgnoreCaseAscii(haystack: []const u8, needle_lower: []const u8): bool {
+    if (needle_lower.len == 0) return true;
+    if (haystack.len < needle_lower.len) return false;
+    const last = haystack.len - needle_lower.len;
+    const first = needle_lower[0];
+    let i: usize = 0;
+    while (i <= last) : (i += 1) {
+        if (toLowerChar(haystack[i]) == first) {
+            let j: usize = 1;
+            while (j < needle_lower.len && toLowerChar(haystack[i + j]) == needle_lower[j]) : (j += 1) {}
+            if (j == needle_lower.len) return true;
+        }
+    }
+    return false;
+}
+
+fn jsValContainsInterpolateSize(ctx: *JSContext, v: JSValue): bool {
+    if (v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len < 16) return false;
+    const s = unsafe { ptr.?[0..len] };
+    return containsIgnoreCaseAscii(s, "interpolate-size");
+}
+
+fn getGlobalEpochF64(ctx: *JSContext, global: JSValue, prop_name: [*:0]const u8): f64 {
+    const v = unsafe { JS_GetPropertyStr(ctx, global, prop_name) };
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return 0.0;
+    }
+    defer JS_FreeValue(ctx, v);
+    let d: f64 = 0.0;
+    if (jsValToDouble(ctx, v, &d)) return d;
+    return 0.0;
+}
+
+fn getElementNidI32(ctx: *JSContext, el: JSValue): i32 {
+    const v = unsafe { JS_GetPropertyStr(ctx, el, "_nid") };
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, v);
+    let d: f64 = 0.0;
+    if (v.tag == JS_TAG_INT && jsValToDouble(ctx, v, &d)) {
+        return @as(i32, @intFromFloat(d));
+    }
+    return 0;
+}
+
+fn sheetObjContainsInterpolateSize(ctx: *JSContext, sheet: JSValue, allow_load: bool): bool {
+    if (sheet.tag != JS_TAG_OBJECT) return false;
+    const dis_v = unsafe { JS_GetPropertyStr(ctx, sheet, "disabled") };
+    if (jsIsException(dis_v)) {
+        clearPendingException(ctx);
+    } else {
+        const is_dis = jsToBool(ctx, dis_v);
+        JS_FreeValue(ctx, dis_v);
+        if (is_dis) return false;
+    }
+
+    const ct = unsafe { JS_GetPropertyStr(ctx, sheet, "_cascadeCssText") };
+    if (jsIsException(ct)) {
+        clearPendingException(ctx);
+    } else {
+        defer JS_FreeValue(ctx, ct);
+        if (ct.tag == JS_TAG_STRING) {
+            if (jsValContainsInterpolateSize(ctx, ct)) return true;
+            let ct_len: usize = 0;
+            const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
+            if (ct_ptr != null) {
+                JS_FreeCString(ctx, ct_ptr);
+                if (ct_len > 0) return false;
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    }
+
+    if (allow_load) {
+        const load_fn = unsafe { JS_GetPropertyStr(ctx, sheet, "_loadLinkSheet") };
+        if (jsIsException(load_fn)) {
+            clearPendingException(ctx);
+        } else {
+            defer JS_FreeValue(ctx, load_fn);
+            if (JS_IsFunction(ctx, load_fn)) {
+                const lr = callJsZeroArg(ctx, load_fn, sheet);
+                if (jsIsException(lr)) {
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, lr);
+                }
+                const ct2 = unsafe { JS_GetPropertyStr(ctx, sheet, "_cascadeCssText") };
+                if (jsIsException(ct2)) {
+                    clearPendingException(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, ct2);
+                    if (jsValContainsInterpolateSize(ctx, ct2)) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn styleNodesMayHaveInterpolateSize(ctx: *JSContext, global: JSValue, style_nodes: JSValue): bool {
+    const ua_css = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_tty_ua_css_text") };
+    if (jsIsException(ua_css)) {
+        clearPendingException(ctx);
+    } else {
+        defer JS_FreeValue(ctx, ua_css);
+        if (jsValContainsInterpolateSize(ctx, ua_css)) return true;
+    }
+
+    const ext_css = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_external_css_text") };
+    if (jsIsException(ext_css)) {
+        clearPendingException(ctx);
+    } else {
+        defer JS_FreeValue(ctx, ext_css);
+        if (jsValContainsInterpolateSize(ctx, ext_css)) return true;
+    }
+
+    if (style_nodes.tag != JS_TAG_OBJECT) return false;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, style_nodes, "length") };
+    let len_f: f64 = 0.0;
+    const ok_len = !jsIsException(len_v) && jsValToDouble(ctx, len_v, &len_f);
+    if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+    if (!ok_len || len_f <= 0.0) return false;
+
+    const count: u32 = @as(u32, @intFromFloat(len_f));
+    let i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const sn = JS_GetPropertyUint32(ctx, style_nodes, i);
+        if (jsIsException(sn) || sn.tag != JS_TAG_OBJECT) {
+            if (jsIsException(sn)) clearPendingException(ctx) else JS_FreeValue(ctx, sn);
+            continue;
+        }
+        defer JS_FreeValue(ctx, sn);
+
+        const txt_v = unsafe { JS_GetPropertyStr(ctx, sn, "textContent") };
+        if (jsIsException(txt_v)) {
+            clearPendingException(ctx);
+        } else {
+            const hit_txt = jsValContainsInterpolateSize(ctx, txt_v);
+            JS_FreeValue(ctx, txt_v);
+            if (hit_txt) return true;
+        }
+
+        const sh1 = unsafe { JS_GetPropertyStr(ctx, sn, "_sheet") };
+        if (jsIsException(sh1)) {
+            clearPendingException(ctx);
+        } else {
+            const hit_sh1 = sheetObjContainsInterpolateSize(ctx, sh1, false);
+            JS_FreeValue(ctx, sh1);
+            if (hit_sh1) return true;
+        }
+
+        const sh2 = unsafe { JS_GetPropertyStr(ctx, sn, "sheet") };
+        if (jsIsException(sh2)) {
+            clearPendingException(ctx);
+        } else {
+            const hit_sh2 = sheetObjContainsInterpolateSize(ctx, sh2, true);
+            JS_FreeValue(ctx, sh2);
+            if (hit_sh2) return true;
+        }
+    }
+    return false;
+}
+
 fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, prop: []const u8): ([]u8)? {
     if (g_in_parent_computed_prop) return null;
     g_in_parent_computed_prop = true;
@@ -5431,12 +5645,42 @@ fn getOwnDeclaredInterpolateSize(
     alloc: std.mem.Allocator,
     global: JSValue,
     map_ctor: JSValue,
-    get_sn_fn: JSValue,
+    style_nodes: JSValue,
+    use_sheets: bool,
     collect_fn: JSValue,
     parse_decl_fn: JSValue,
+    style_attr_key: JSValue,
     el: JSValue,
 ): ([]u8)? {
     if (el.tag != JS_TAG_OBJECT || !JS_IsFunction(ctx, map_ctor)) return null;
+
+    let inline_attr = jsUndefined();
+    let has_inline_style = false;
+    if (JS_IsFunction(ctx, parse_decl_fn)) {
+        const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+        if (jsIsException(get_attr)) {
+            clearPendingException(ctx);
+        } else {
+            defer JS_FreeValue(ctx, get_attr);
+            if (JS_IsFunction(ctx, get_attr)) {
+                const attr_v = callJsOneArg(ctx, get_attr, el, style_attr_key);
+                if (jsIsException(attr_v)) {
+                    clearPendingException(ctx);
+                } else if (attr_v.tag == JS_TAG_STRING) {
+                    inline_attr = attr_v;
+                    has_inline_style = true;
+                } else {
+                    JS_FreeValue(ctx, attr_v);
+                }
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, inline_attr);
+
+    if (!use_sheets) {
+        if (!has_inline_style || !jsValContainsInterpolateSize(ctx, inline_attr)) return null;
+    }
+
     let dummy: [1]JSValue = [jsUndefined()];
     const own_map = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&dummy[0])) };
     if (jsIsException(own_map)) {
@@ -5446,55 +5690,25 @@ fn getOwnDeclaredInterpolateSize(
     defer JS_FreeValue(ctx, own_map);
     if (own_map.tag != JS_TAG_OBJECT) return null;
 
-    if (JS_IsFunction(ctx, get_sn_fn) && JS_IsFunction(ctx, collect_fn)) {
-        let sn_args: [1]JSValue = [el];
-        const style_nodes = unsafe { JS_Call(ctx, get_sn_fn, global, 1, @ptrCast(&sn_args[0])) };
-        if (jsIsException(style_nodes)) {
+    if (use_sheets && style_nodes.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, collect_fn)) {
+        const j_empty = newJsStr(ctx, "");
+        defer JS_FreeValue(ctx, j_empty);
+        let ce_args: [4]JSValue = [el, style_nodes, j_empty, own_map];
+        const r = unsafe { JS_Call(ctx, collect_fn, global, 4, @ptrCast(&ce_args[0])) };
+        if (jsIsException(r)) {
             clearPendingException(ctx);
         } else {
-            defer JS_FreeValue(ctx, style_nodes);
-            if (style_nodes.tag == JS_TAG_OBJECT) {
-                const j_empty = newJsStr(ctx, "");
-                defer JS_FreeValue(ctx, j_empty);
-                let ce_args: [4]JSValue = [el, style_nodes, j_empty, own_map];
-                const r = unsafe { JS_Call(ctx, collect_fn, global, 4, @ptrCast(&ce_args[0])) };
-                if (jsIsException(r)) {
-                    clearPendingException(ctx);
-                } else {
-                    JS_FreeValue(ctx, r);
-                }
-            }
+            JS_FreeValue(ctx, r);
         }
     }
 
-    if (JS_IsFunction(ctx, parse_decl_fn)) {
-        const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
-        defer JS_FreeValue(ctx, get_attr);
-        if (JS_IsFunction(ctx, get_attr)) {
-            const s_key = newJsStr(ctx, "style");
-            const attr_v = callJsOneArg(ctx, get_attr, el, s_key);
-            JS_FreeValue(ctx, s_key);
-            if (jsIsException(attr_v)) {
-                clearPendingException(ctx);
-            } else {
-                defer JS_FreeValue(ctx, attr_v);
-                if (!jsIsNull(attr_v) && !jsIsUndefined(attr_v)) {
-                    if (inline_s := jsValToDupeStr(ctx, attr_v, alloc)) {
-                        defer freeSlice(alloc, inline_s);
-                        if (trimAscii(inline_s).len > 0) {
-                            const j_inl = newJsStr(ctx, inline_s);
-                            defer JS_FreeValue(ctx, j_inl);
-                            let pd_args: [3]JSValue = [el, j_inl, own_map];
-                            const pr = unsafe { JS_Call(ctx, parse_decl_fn, global, 3, @ptrCast(&pd_args[0])) };
-                            if (jsIsException(pr)) {
-                                clearPendingException(ctx);
-                            } else {
-                                JS_FreeValue(ctx, pr);
-                            }
-                        }
-                    }
-                }
-            }
+    if (has_inline_style && JS_IsFunction(ctx, parse_decl_fn)) {
+        let pd_args: [3]JSValue = [el, inline_attr, own_map];
+        const pr = unsafe { JS_Call(ctx, parse_decl_fn, global, 3, @ptrCast(&pd_args[0])) };
+        if (jsIsException(pr)) {
+            clearPendingException(ctx);
+        } else {
+            JS_FreeValue(ctx, pr);
         }
     }
 
@@ -5517,30 +5731,208 @@ fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
     }
     if (el.tag != JS_TAG_OBJECT) return false;
 
+    ensureAllowSizeKwCaches();
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+
+    const ctx_ptr: usize = unsafe { @intFromPtr(ctx) };
+    const el_u64: u64 = el.u.uint64;
+    const el_nid: i32 = getElementNidI32(ctx, el);
+    const cur_dom_epoch: f64 = getGlobalEpochF64(ctx, global, "__capsurf_domMutationEpoch");
+    const cur_cssom_epoch: f64 = getGlobalEpochF64(ctx, global, "__capsurf_cssom_epoch");
+
+    // Layer 1: O(1) direct-mapped per-element cache keyed by (ctx, el, nid, domEpoch, cssomEpoch)
+    const el_slot_idx: usize = @as(usize, @truncate((el_u64 >> 4) ^ @as(u64, @intCast(if (el_nid >= 0) el_nid else 0)))) & (ALLOW_SIZE_KW_EL_CACHE_CAP - 1);
+    const cached_el = g_allow_size_kw_el_cache[el_slot_idx];
+    if (cached_el.valid &&
+        cached_el.ctx_ptr == ctx_ptr &&
+        cached_el.el_u64 == el_u64 &&
+        cached_el.el_nid == el_nid &&
+        cached_el.dom_epoch == cur_dom_epoch &&
+        cached_el.cssom_epoch == cur_cssom_epoch)
+    {
+        return cached_el.result;
+    }
+
+    // Layer 2: Lightweight ancestor scan for inline `interpolate-size` + main-document check
+    const style_attr_key = newJsStr(ctx, "style");
+    defer JS_FreeValue(ctx, style_attr_key);
+
+    let any_inline_isz = false;
+    let top_u64: u64 = el_u64;
+    {
+        let scan_cur = JS_DupValue(ctx, el);
+        let scan_depth: usize = 0;
+        while (scan_cur.tag == JS_TAG_OBJECT && scan_depth < 64) : (scan_depth += 1) {
+            top_u64 = scan_cur.u.uint64;
+            if (!any_inline_isz) {
+                const ga = unsafe { JS_GetPropertyStr(ctx, scan_cur, "getAttribute") };
+                if (jsIsException(ga)) {
+                    clearPendingException(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, ga);
+                    if (JS_IsFunction(ctx, ga)) {
+                        const av = callJsOneArg(ctx, ga, scan_cur, style_attr_key);
+                        if (jsIsException(av)) {
+                            clearPendingException(ctx);
+                        } else {
+                            if (jsValContainsInterpolateSize(ctx, av)) any_inline_isz = true;
+                            JS_FreeValue(ctx, av);
+                        }
+                    }
+                }
+            }
+            const next = unsafe { JS_GetPropertyStr(ctx, scan_cur, "parentElement") };
+            JS_FreeValue(ctx, scan_cur);
+            if (jsIsException(next)) {
+                clearPendingException(ctx);
+                scan_cur = jsNull();
+                break;
+            }
+            scan_cur = next;
+        }
+        JS_FreeValue(ctx, scan_cur);
+    }
+
+    let in_main_doc = false;
+    let doc_u64: u64 = 0;
+    {
+        let doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (jsIsException(doc)) {
+            clearPendingException(ctx);
+            doc = jsNull();
+        }
+        if (doc.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, doc);
+            doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+            if (jsIsException(doc)) {
+                clearPendingException(ctx);
+                doc = jsNull();
+            }
+        }
+        defer JS_FreeValue(ctx, doc);
+        if (doc.tag == JS_TAG_OBJECT) {
+            doc_u64 = doc.u.uint64;
+            const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+            if (jsIsException(doc_el)) {
+                clearPendingException(ctx);
+            } else {
+                defer JS_FreeValue(ctx, doc_el);
+                if (doc_el.tag == JS_TAG_OBJECT && doc_el.u.uint64 == top_u64) {
+                    in_main_doc = true;
+                }
+            }
+        }
+    }
+
+    let sheets_have_isz = false;
+    let sheet_cache_hit = false;
+    if (in_main_doc) {
+        let si: usize = 0;
+        while (si < ALLOW_SIZE_KW_SHEET_CACHE_CAP) : (si += 1) {
+            const sc = g_allow_size_kw_sheet_cache[si];
+            if (sc.valid && sc.ctx_ptr == ctx_ptr && sc.doc_u64 == doc_u64 && sc.cssom_epoch == cur_cssom_epoch) {
+                sheets_have_isz = sc.has_isz;
+                sheet_cache_hit = true;
+                break;
+            }
+        }
+    }
+
+    let style_nodes = jsNull();
+    defer JS_FreeValue(ctx, style_nodes);
+
+    if (!sheet_cache_hit) {
+        const get_sn_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_getStyleNodesForElement") };
+        defer JS_FreeValue(ctx, get_sn_fn);
+        if (JS_IsFunction(ctx, get_sn_fn)) {
+            const sn_res = callJsOneArg(ctx, get_sn_fn, global, el);
+            if (jsIsException(sn_res)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, style_nodes);
+                style_nodes = sn_res;
+            }
+        }
+        sheets_have_isz = styleNodesMayHaveInterpolateSize(ctx, global, style_nodes);
+        if (in_main_doc) {
+            let updated = false;
+            let si: usize = 0;
+            while (si < ALLOW_SIZE_KW_SHEET_CACHE_CAP) : (si += 1) {
+                if (g_allow_size_kw_sheet_cache[si].valid &&
+                    g_allow_size_kw_sheet_cache[si].ctx_ptr == ctx_ptr &&
+                    g_allow_size_kw_sheet_cache[si].doc_u64 == doc_u64)
+                {
+                    g_allow_size_kw_sheet_cache[si].cssom_epoch = cur_cssom_epoch;
+                    g_allow_size_kw_sheet_cache[si].has_isz = sheets_have_isz;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                const idx = g_allow_size_kw_sheet_next & (ALLOW_SIZE_KW_SHEET_CACHE_CAP - 1);
+                g_allow_size_kw_sheet_next +%= 1;
+                g_allow_size_kw_sheet_cache[idx] = AllowSizeKwSheetCacheEntry{
+                    ctx_ptr: ctx_ptr,
+                    doc_u64: doc_u64,
+                    cssom_epoch: cur_cssom_epoch,
+                    has_isz: sheets_have_isz,
+                    valid: true,
+                };
+            }
+        }
+    }
+
+    if (!sheets_have_isz && !any_inline_isz) {
+        g_allow_size_kw_el_cache[el_slot_idx] = AllowSizeKwElCacheEntry{
+            ctx_ptr: ctx_ptr,
+            el_u64: el_u64,
+            el_nid: el_nid,
+            dom_epoch: cur_dom_epoch,
+            cssom_epoch: cur_cssom_epoch,
+            result: false,
+            valid: true,
+        };
+        return false;
+    }
+
+    // Layer 3: Exact resolution (only when sheets or inline styles actually contain `interpolate-size`)
+    if (sheets_have_isz && style_nodes.tag != JS_TAG_OBJECT) {
+        const get_sn_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_getStyleNodesForElement") };
+        defer JS_FreeValue(ctx, get_sn_fn);
+        if (JS_IsFunction(ctx, get_sn_fn)) {
+            const sn_res = callJsOneArg(ctx, get_sn_fn, global, el);
+            if (jsIsException(sn_res)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, style_nodes);
+                style_nodes = sn_res;
+            }
+        }
+    }
+
     const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
     defer JS_FreeValue(ctx, map_ctor);
-    const get_sn_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_getStyleNodesForElement") };
-    defer JS_FreeValue(ctx, get_sn_fn);
     const collect_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_collectElementOwnDeclarations") };
     defer JS_FreeValue(ctx, collect_fn);
     const parse_decl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_parseDeclarationsBlockInto") };
     defer JS_FreeValue(ctx, parse_decl_fn);
 
+    let resolved = false;
     let cur = JS_DupValue(ctx, el);
     let depth: usize = 0;
     while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
-        if (own_isz := getOwnDeclaredInterpolateSize(ctx, alloc, global, map_ctor, get_sn_fn, collect_fn, parse_decl_fn, cur)) {
+        if (own_isz := getOwnDeclaredInterpolateSize(ctx, alloc, global, map_ctor, style_nodes, sheets_have_isz, collect_fn, parse_decl_fn, style_attr_key, cur)) {
             defer freeSlice(alloc, own_isz);
             const t = trimAscii(own_isz);
             if (eqlIgnoreCase(t, "allow-keywords")) {
-                JS_FreeValue(ctx, cur);
-                return true;
+                resolved = true;
+                break;
             }
             if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) {
-                JS_FreeValue(ctx, cur);
-                return false;
+                resolved = false;
+                break;
             }
             if (!eqlIgnoreCase(t, "inherit") && !eqlIgnoreCase(t, "unset") && t.len > 0) {
                 const raw_map = getRawComputedMapReadonly(ctx, cur, "");
@@ -5550,12 +5942,12 @@ fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
                         defer freeSlice(alloc, r_isz);
                         const rt = trimAscii(r_isz);
                         if (eqlIgnoreCase(rt, "allow-keywords")) {
-                            JS_FreeValue(ctx, cur);
-                            return true;
+                            resolved = true;
+                            break;
                         }
                         if (eqlIgnoreCase(rt, "numeric-only") || eqlIgnoreCase(rt, "initial")) {
-                            JS_FreeValue(ctx, cur);
-                            return false;
+                            resolved = false;
+                            break;
                         }
                     }
                 }
@@ -5565,12 +5957,23 @@ fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSVal
         JS_FreeValue(ctx, cur);
         if (jsIsException(next)) {
             clearPendingException(ctx);
-            return false;
+            cur = jsNull();
+            break;
         }
         cur = next;
     }
     JS_FreeValue(ctx, cur);
-    return false;
+
+    g_allow_size_kw_el_cache[el_slot_idx] = AllowSizeKwElCacheEntry{
+        ctx_ptr: ctx_ptr,
+        el_u64: el_u64,
+        el_nid: el_nid,
+        dom_epoch: cur_dom_epoch,
+        cssom_epoch: cur_cssom_epoch,
+        result: resolved,
+        valid: true,
+    };
+    return resolved;
 }
 
 fn formatPxStr(alloc: std.mem.Allocator, v: f64): ([]u8)? {
