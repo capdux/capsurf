@@ -194,6 +194,8 @@ pub enum MoliContentAlignKind {
     SpaceEvenly,
     Left,
     Right,
+    SelfStart,
+    SelfEnd,
     Baseline,
     LastBaseline,
 }
@@ -6014,6 +6016,8 @@ fn td_resolveContentAlign(k: MoliContentAlignKind, container_is_rtl: bool): taff
         .SpaceEvenly => return .SpaceEvenly,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
+        .SelfStart => return .Start,
+        .SelfEnd => return .End,
         .Baseline => return .Baseline,
         .LastBaseline => return .LastBaseline,
     }
@@ -6033,6 +6037,8 @@ fn td_resolveJustifyContent(k: MoliContentAlignKind, container_is_rtl: bool): ta
         .SpaceEvenly => return .SpaceEvenly,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
+        .SelfStart => return .Start,
+        .SelfEnd => return .End,
         .Baseline => return .Start,
         .LastBaseline => return .End,
     }

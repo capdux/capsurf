@@ -427,6 +427,8 @@ fn ma_parseContentAlignKind(raw: []const u8): MoliContentAlignKind {
     if (std.ascii.eqlIgnoreCase(s, "space-evenly")) return .SpaceEvenly;
     if (std.ascii.eqlIgnoreCase(s, "left")) return .Left;
     if (std.ascii.eqlIgnoreCase(s, "right")) return .Right;
+    if (std.ascii.eqlIgnoreCase(s, "self-start")) return .SelfStart;
+    if (std.ascii.eqlIgnoreCase(s, "self-end")) return .SelfEnd;
     return .Normal;
 }
 

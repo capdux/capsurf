@@ -16698,6 +16698,32 @@ fn delEnsureBlockPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, co
     setRangeEndpoints(ctx, range, container, 0, container, 0);
 }
 
+fn delHasOnlyNonEditableChildren(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    let has_child = false;
+    let ch = getPropCStr(ctx, node, "firstChild");
+    let guard: usize = 0;
+    while (jsIsObj(ch) && guard < 256) : (guard += 1) {
+        const nxt = getPropCStr(ctx, ch, "nextSibling");
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 8 || (nt == 3 && delIsSkippableTextNode(ctx, ch, alloc))) {
+            JS_FreeValue(ctx, ch);
+            ch = nxt;
+            continue;
+        }
+        has_child = true;
+        if (nt != 1 || isNodeEditable(ctx, ch)) {
+            JS_FreeValue(ctx, ch);
+            JS_FreeValue(ctx, nxt);
+            return false;
+        }
+        JS_FreeValue(ctx, ch);
+        ch = nxt;
+    }
+    JS_FreeValue(ctx, ch);
+    return has_child;
+}
+
 fn delReplaceEmptyHostPWithBr(ctx: *JSContext, doc: JSValue, range: JSValue, blk: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(doc) || !jsIsObj(blk) || !jsIsObj(host)) return false;
     if (getPropInt(ctx, blk, "nodeType", 0) != 1) return false;
@@ -17206,16 +17232,21 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                 delEnsureBlockPlaceholderBr(ctx, doc, range, after_sc, alloc);
             }
         } else if (jsIsObj(after_sc) && getPropInt(ctx, after_sc, "nodeType", 0) == 1 &&
-            ipIsFlexOrGridDisplay(ctx, after_sc, alloc) && delGetChildCount(ctx, after_sc) == 1)
+            ipIsFlexOrGridDisplay(ctx, after_sc, alloc))
         {
-            const only_ch = delGetChildAt(ctx, after_sc, 0);
-            if (jsIsObj(only_ch) && getPropInt(ctx, only_ch, "nodeType", 0) == 1 &&
-                (delGetChildCount(ctx, only_ch) == 0 || isElemEmptyOrEmptyTextOnly(ctx, only_ch)))
-            {
-                delStripEmptyTextChildren(ctx, only_ch);
-                delEnsureBlockPlaceholderBr(ctx, doc, range, only_ch, alloc);
+            const fg_cnt = delGetChildCount(ctx, after_sc);
+            let fg_i: i32 = 0;
+            while (fg_i < fg_cnt) : (fg_i += 1) {
+                const fg_ch = delGetChildAt(ctx, after_sc, fg_i);
+                if (jsIsObj(fg_ch) && getPropInt(ctx, fg_ch, "nodeType", 0) == 1 &&
+                    isNodeEditable(ctx, fg_ch) &&
+                    (delGetChildCount(ctx, fg_ch) == 0 || isElemEmptyOrEmptyTextOnly(ctx, fg_ch)))
+                {
+                    delStripEmptyTextChildren(ctx, fg_ch);
+                    delEnsureBlockPlaceholderBr(ctx, doc, range, fg_ch, alloc);
+                }
+                JS_FreeValue(ctx, fg_ch);
             }
-            JS_FreeValue(ctx, only_ch);
         } else if (jsIsObj(start_block) && (delGetChildCount(ctx, start_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, start_block))) {
             if (!(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
                 const sbp = getPropCStr(ctx, start_block, "parentNode");
@@ -17839,17 +17870,47 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                                 break;
                             }
                         }
+                        if (!isNodeEditable(ctx, prev_sib) ||
+                            (outdentIsListElem(ctx, prev_sib, alloc) && delHasOnlyNonEditableChildren(ctx, prev_sib, alloc)))
+                        {
+                            const was_list_elem = outdentIsListElem(ctx, prev_sib, alloc);
+                            let before_nonedit = if (was_list_elem) getPropCStr(ctx, prev_sib, "previousSibling") else jsNull();
+                            delRemoveChild(ctx, cparent, prev_sib);
+                            JS_FreeValue(ctx, prev_sib);
+                            if (was_list_elem) {
+                                let bskip: usize = 0;
+                                while (jsIsObj(before_nonedit) && bskip < 64) : (bskip += 1) {
+                                    const bnt = getPropInt(ctx, before_nonedit, "nodeType", 0);
+                                    if (bnt == 8 || (bnt == 3 && delIsSkippableTextNode(ctx, before_nonedit, alloc))) {
+                                        const bp = getPropCStr(ctx, before_nonedit, "previousSibling");
+                                        JS_FreeValue(ctx, before_nonedit);
+                                        before_nonedit = bp;
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                if (jsIsObj(before_nonedit) &&
+                                    getPropInt(ctx, before_nonedit, "nodeType", 0) == 1 &&
+                                    isBlockNodeForEditing(ctx, before_nonedit) &&
+                                    isNodeEditable(ctx, before_nonedit) &&
+                                    !delIsTableBoundaryElem(ctx, before_nonedit, alloc) &&
+                                    !(outdentIsListElem(ctx, before_nonedit, alloc) && delHasOnlyNonEditableChildren(ctx, before_nonedit, alloc)))
+                                {
+                                    const dst_blk = delDeepestLastBlock(ctx, before_nonedit, alloc);
+                                    delStripBoundarySpacesBeforeMerge(ctx, dst_blk, src_block, alloc);
+                                    delMergeBlocks(ctx, doc, range, dst_blk, src_block, host, style_with_css, alloc);
+                                    JS_FreeValue(ctx, dst_blk);
+                                }
+                            }
+                            JS_FreeValue(ctx, before_nonedit);
+                            handled = true;
+                            break;
+                        }
                         if (getPropInt(ctx, prev_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, prev_sib) && isNodeEditable(ctx, prev_sib)) {
                             const dst_blk = delDeepestLastBlock(ctx, prev_sib, alloc);
                             delStripBoundarySpacesBeforeMerge(ctx, dst_blk, src_block, alloc);
                             delMergeBlocks(ctx, doc, range, dst_blk, src_block, host, style_with_css, alloc);
                             JS_FreeValue(ctx, dst_blk);
-                            JS_FreeValue(ctx, prev_sib);
-                            handled = true;
-                            break;
-                        }
-                        if (!isNodeEditable(ctx, prev_sib)) {
-                            delRemoveChild(ctx, cparent, prev_sib);
                             JS_FreeValue(ctx, prev_sib);
                             handled = true;
                             break;
