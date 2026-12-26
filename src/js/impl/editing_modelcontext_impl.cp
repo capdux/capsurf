@@ -15884,8 +15884,12 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
             }
         }
         let prev_b = utf8PrevCodepointStart(full_s, cur_b);
-        if (ws_mode != 1 && prev_b < cur_b && (full_s[prev_b] == ' ' || (ws_mode == 2 && full_s[prev_b] == '\t'))) {
-            while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || (ws_mode == 2 && full_s[prev_b - 1] == '\t'))) {
+        if (ws_mode == 0 && prev_b < cur_b && (full_s[prev_b] == ' ' || full_s[prev_b] == '\t' || full_s[prev_b] == '\n' || full_s[prev_b] == '\r')) {
+            while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || full_s[prev_b - 1] == '\t' || full_s[prev_b - 1] == '\n' || full_s[prev_b - 1] == '\r')) {
+                prev_b -= 1;
+            }
+        } else if (ws_mode == 2 && prev_b < cur_b && (full_s[prev_b] == ' ' || full_s[prev_b] == '\t')) {
+            while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || full_s[prev_b - 1] == '\t')) {
                 prev_b -= 1;
             }
         }
@@ -15897,10 +15901,6 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
                 while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || full_s[prev_b - 1] == '\t')) {
                     prev_b -= 1;
                 }
-            }
-        } else if (ws_mode == 0 && prev_b < cur_b && full_s[prev_b] == '\n') {
-            while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || full_s[prev_b - 1] == '\t')) {
-                prev_b -= 1;
             }
         }
         const deleted_was_space = delIsSpaceOrNbspSlice(full_s[prev_b..cur_b]);
@@ -16009,17 +16009,21 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
     } else if (is_forward && so >= 0 && so < flen) {
         const cur_b = utf16OffsetToUtf8Byte(full_s, so);
         let next_b = utf8NextCodepointEnd(full_s, cur_b);
-        if (ws_mode != 1 && cur_b < next_b && (full_s[cur_b] == ' ' || (ws_mode == 2 && full_s[cur_b] == '\t'))) {
-            while (next_b < full_s.len && (full_s[next_b] == ' ' || (ws_mode == 2 && full_s[next_b] == '\t'))) {
+        if (ws_mode == 0 && cur_b < next_b && (full_s[cur_b] == ' ' || full_s[cur_b] == '\t' || full_s[cur_b] == '\n' || full_s[cur_b] == '\r')) {
+            while (next_b < full_s.len && (full_s[next_b] == ' ' || full_s[next_b] == '\t' || full_s[next_b] == '\n' || full_s[next_b] == '\r')) {
                 next_b += 1;
             }
-            if (ws_mode == 2 && next_b < full_s.len && full_s[next_b] == '\n') {
+        } else if (ws_mode == 2 && cur_b < next_b && (full_s[cur_b] == ' ' || full_s[cur_b] == '\t')) {
+            while (next_b < full_s.len && (full_s[next_b] == ' ' || full_s[next_b] == '\t')) {
+                next_b += 1;
+            }
+            if (next_b < full_s.len && full_s[next_b] == '\n') {
                 next_b += 1;
                 while (next_b < full_s.len && (full_s[next_b] == ' ' || full_s[next_b] == '\t')) {
                     next_b += 1;
                 }
             }
-        } else if ((ws_mode == 2 || ws_mode == 0) && cur_b < next_b && full_s[cur_b] == '\n') {
+        } else if (ws_mode == 2 && cur_b < next_b && full_s[cur_b] == '\n') {
             while (next_b < full_s.len && (full_s[next_b] == ' ' || full_s[next_b] == '\t')) {
                 next_b += 1;
             }
@@ -16981,8 +16985,46 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             JS_FreeValue(ctx, first_txt_del);
         }
 
-        const start_block = delFindEnclosingBlock(ctx, sc, host);
-        const end_block = delFindEnclosingBlock(ctx, ec, host);
+        // If selection wraps an entire single <ul>/<ol> (e.g. {<ul><li>...</li></ul>}),
+        // narrow endpoints into first/last <li> so delete preserves <ul><li><br></li></ul>.
+        let eff_sc = unsafe { JS_DupValue(ctx, sc) };
+        let eff_ec = unsafe { JS_DupValue(ctx, ec) };
+        defer JS_FreeValue(ctx, eff_sc);
+        defer JS_FreeValue(ctx, eff_ec);
+        if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 1 && so == 0 && eo == 1 && delGetChildCount(ctx, sc) == 1) {
+            const only_el = delGetChildAt(ctx, sc, 0);
+            if (jsIsObj(only_el) && getPropInt(ctx, only_el, "nodeType", 0) == 1 && outdentIsListElem(ctx, only_el, alloc)) {
+                const lcnt = delGetChildCount(ctx, only_el);
+                let first_li = jsNull();
+                let last_li = jsNull();
+                let li: i32 = 0;
+                while (li < lcnt) : (li += 1) {
+                    const ch = delGetChildAt(ctx, only_el, li);
+                    if (jsIsObj(ch) && outdentIsLiElem(ctx, ch, alloc)) {
+                        if (!jsIsObj(first_li)) {
+                            first_li = unsafe { JS_DupValue(ctx, ch) };
+                        }
+                        JS_FreeValue(ctx, last_li);
+                        last_li = unsafe { JS_DupValue(ctx, ch) };
+                    }
+                    JS_FreeValue(ctx, ch);
+                }
+                if (jsIsObj(first_li) && jsIsObj(last_li)) {
+                    const last_cnt = delGetChildCount(ctx, last_li);
+                    setRangeEndpoints(ctx, range, first_li, 0, last_li, last_cnt);
+                    JS_FreeValue(ctx, eff_sc);
+                    JS_FreeValue(ctx, eff_ec);
+                    eff_sc = unsafe { JS_DupValue(ctx, first_li) };
+                    eff_ec = unsafe { JS_DupValue(ctx, last_li) };
+                }
+                JS_FreeValue(ctx, first_li);
+                JS_FreeValue(ctx, last_li);
+            }
+            JS_FreeValue(ctx, only_el);
+        }
+
+        const start_block = delFindEnclosingBlock(ctx, eff_sc, host);
+        const end_block = delFindEnclosingBlock(ctx, eff_ec, host);
         defer JS_FreeValue(ctx, start_block);
         defer JS_FreeValue(ctx, end_block);
 
@@ -17159,10 +17201,21 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                 delEnsureEditingHostPlaceholderBr(ctx, doc, range, host, alloc);
             } else if (orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, after_sc, host, alloc)) {
                 // Replaced empty host-direct <p> between siblings with <br>.
-            } else if (isBlockNodeForEditing(ctx, after_sc)) {
+            } else if (isBlockNodeForEditing(ctx, after_sc) || itIsFlexOrGridItem(ctx, after_sc, host, alloc)) {
                 delStripEmptyTextChildren(ctx, after_sc);
                 delEnsureBlockPlaceholderBr(ctx, doc, range, after_sc, alloc);
             }
+        } else if (jsIsObj(after_sc) && getPropInt(ctx, after_sc, "nodeType", 0) == 1 &&
+            ipIsFlexOrGridDisplay(ctx, after_sc, alloc) && delGetChildCount(ctx, after_sc) == 1)
+        {
+            const only_ch = delGetChildAt(ctx, after_sc, 0);
+            if (jsIsObj(only_ch) && getPropInt(ctx, only_ch, "nodeType", 0) == 1 &&
+                (delGetChildCount(ctx, only_ch) == 0 || isElemEmptyOrEmptyTextOnly(ctx, only_ch)))
+            {
+                delStripEmptyTextChildren(ctx, only_ch);
+                delEnsureBlockPlaceholderBr(ctx, doc, range, only_ch, alloc);
+            }
+            JS_FreeValue(ctx, only_ch);
         } else if (jsIsObj(start_block) && (delGetChildCount(ctx, start_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, start_block))) {
             if (!(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
                 const sbp = getPropCStr(ctx, start_block, "parentNode");
