@@ -6530,10 +6530,14 @@ fn nativeElIsConnected(obj: JSValue): i32 {
         matched_count = Matcher.querySelectorAll(dom_ctx.doc, sel_str, matched_ids);
     }
     const arr = JS_NewArray(ctx);
+    if (matched_count == 0) return arr;
+    const non_global_doc = isNonGlobalDoc(ctx, this_val);
     let i: u32 = 0;
     while (i < matched_count) : (i += 1) {
         const el_val = createJsElement(ctx, dom_ctx, matched_ids[@as(usize, i)]);
-        attachOwnerDocIfNonGlobal(ctx, this_val, el_val);
+        if (non_global_doc && el_val.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, el_val, "ownerDocument", JS_DupValue(ctx, this_val), 3);
+        }
         * = JS_SetPropertyUint32(ctx, arr, i, el_val);
     }
     return arr;
@@ -6573,10 +6577,20 @@ fn nativeElIsConnected(obj: JSValue): i32 {
         matched_count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, matched_ids);
     }
     const arr = JS_NewArray(ctx);
+    if (matched_count == 0) return arr;
+    let non_global_od = getOwnDataPropStr(ctx, this_val, "ownerDocument");
+    if (!jsIsObject(non_global_od)) {
+        JS_FreeValue(ctx, non_global_od);
+        non_global_od = getOwnDataPropStr(ctx, this_val, "_ownerDocument");
+    }
+    defer JS_FreeValue(ctx, non_global_od);
+    const has_non_global_od = jsIsObject(non_global_od) && isNonGlobalDoc(ctx, non_global_od);
     let i: u32 = 0;
     while (i < matched_count) : (i += 1) {
         const el_val = createJsElement(ctx, el.dom_ctx, matched_ids[@as(usize, i)]);
-        propagateOwnerDocIfNonGlobal(ctx, this_val, el_val);
+        if (has_non_global_od && el_val.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, el_val, "ownerDocument", JS_DupValue(ctx, non_global_od), 3);
+        }
         * = JS_SetPropertyUint32(ctx, arr, i, el_val);
     }
     return arr;
@@ -6638,15 +6652,20 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     return el_val;
 }
 
-fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValue) {
-    if (node_val.tag != JS_TAG_OBJECT) return;
+fn isNonGlobalDoc(ctx: *JSContext, doc_val: JSValue): bool {
     const g = JS_GetGlobalObject(ctx);
     const gdoc = JS_GetPropertyStr(ctx, g, "document");
-    if (doc_val.u.uint64 != gdoc.u.uint64) {
-        * = JS_DefinePropertyValueStr(ctx, node_val, "ownerDocument", JS_DupValue(ctx, doc_val), 3);
-    }
+    const non_global = doc_val.u.uint64 != gdoc.u.uint64;
     JS_FreeValue(ctx, gdoc);
     JS_FreeValue(ctx, g);
+    return non_global;
+}
+
+fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValue) {
+    if (node_val.tag != JS_TAG_OBJECT) return;
+    if (isNonGlobalDoc(ctx, doc_val)) {
+        * = JS_DefinePropertyValueStr(ctx, node_val, "ownerDocument", JS_DupValue(ctx, doc_val), 3);
+    }
 }
 
 fn propagateOwnerDocIfNonGlobal(ctx: *JSContext, src_el: JSValue, dst_el: JSValue) {

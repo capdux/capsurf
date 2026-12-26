@@ -15585,7 +15585,10 @@ fn td_hifcSeedInlineStartFrag(
     let aguard: u32 = 0;
     while (anc_idx >= 0 && @as(usize, @intCast(anc_idx)) < inline_count && aguard < 64) : (aguard += 1) {
         const ai: usize = @intCast(anc_idx);
-        if (!inlines[ai].has_frag) {
+        // Only seed an inline start fragment on the preceding line for `position: relative/sticky`
+        // containing blocks (CSS Position 3 §2.1); seeding static inlines pulls their `border_box.y`
+        // up onto the previous line and misplaces wrapped `::before`/`::after` pseudo-elements.
+        if (inlines[ai].is_rel_cb && !inlines[ai].has_frag) {
             inlines[ai].has_frag = true;
             inlines[ai].first_line = line_idx;
             inlines[ai].last_line = line_idx;

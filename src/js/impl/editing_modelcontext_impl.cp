@@ -3893,6 +3893,7 @@ fn isBlockNodeForEditing(ctx: *JSContext, node: JSValue): bool {
                 const is_inline = std.mem.eql(u8, trimmed, "inline") ||
                     std.mem.eql(u8, trimmed, "inline-block") ||
                     std.mem.eql(u8, trimmed, "inline-table") ||
+                    std.mem.eql(u8, trimmed, "contents") ||
                     std.mem.eql(u8, trimmed, "none");
                 unsafe { alloc.free(s); }
                 JS_FreeValue(ctx, disp);
@@ -18348,35 +18349,26 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     break;
                 }
                 if (!isBlockNodeForEditing(ctx, cur_parent)) {
-                    if (ipIsFlexOrGridDisplay(ctx, up_parent, alloc) &&
-                        getPropInt(ctx, cur_parent, "nodeType", 0) == 1 &&
-                        isNodeEditable(ctx, cur_parent))
-                    {
-                        let prev_sib = getPropCStr(ctx, cur_parent, "previousSibling");
-                        let sguard: usize = 0;
-                        while (jsIsObj(prev_sib) && sguard < 64) : (sguard += 1) {
-                            const snt = getPropInt(ctx, prev_sib, "nodeType", 0);
-                            if (snt == 8 || (snt == 3 && delIsSkippableTextNode(ctx, prev_sib, alloc))) {
-                                const sp = getPropCStr(ctx, prev_sib, "previousSibling");
+                    if (getPropInt(ctx, cur_parent, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_parent)) {
+                        const fg_container = ipFindEnclosingFlexOrGridContainer(ctx, cur_parent, host, alloc);
+                        if (jsIsObj(fg_container)) {
+                            const prev_sib = ipFindAdjacentFlexOrGridItem(ctx, cur_parent, fg_container, false, alloc);
+                            if (jsIsObj(prev_sib) &&
+                                getPropInt(ctx, prev_sib, "nodeType", 0) == 1 &&
+                                isNodeEditable(ctx, prev_sib) &&
+                                !delIsTableBoundaryElem(ctx, prev_sib, alloc) &&
+                                !delIsVoidLeafTag(ctx, prev_sib, alloc))
+                            {
+                                delMergeBlocks(ctx, doc, range, prev_sib, cur_parent, host, style_with_css, alloc);
                                 JS_FreeValue(ctx, prev_sib);
-                                prev_sib = sp;
-                                continue;
+                                JS_FreeValue(ctx, fg_container);
+                                JS_FreeValue(ctx, up_parent);
+                                JS_FreeValue(ctx, cur_parent);
+                                return true;
                             }
-                            break;
-                        }
-                        if (jsIsObj(prev_sib) &&
-                            getPropInt(ctx, prev_sib, "nodeType", 0) == 1 &&
-                            isNodeEditable(ctx, prev_sib) &&
-                            !delIsTableBoundaryElem(ctx, prev_sib, alloc) &&
-                            !delIsVoidLeafTag(ctx, prev_sib, alloc))
-                        {
-                            delMergeBlocks(ctx, doc, range, prev_sib, cur_parent, host, style_with_css, alloc);
                             JS_FreeValue(ctx, prev_sib);
-                            JS_FreeValue(ctx, up_parent);
-                            JS_FreeValue(ctx, cur_parent);
-                            return true;
+                            JS_FreeValue(ctx, fg_container);
                         }
-                        JS_FreeValue(ctx, prev_sib);
                     }
                     const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
                     JS_FreeValue(ctx, cur_parent);
@@ -18889,67 +18881,60 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     JS_FreeValue(ctx, up_parent);
                     break;
                 }
-                if (ipIsFlexOrGridDisplay(ctx, up_parent, alloc) &&
-                    getPropInt(ctx, cur_parent, "nodeType", 0) == 1 &&
-                    isNodeEditable(ctx, cur_parent))
-                {
-                    let next_sib = getPropCStr(ctx, cur_parent, "nextSibling");
-                    let sguard: usize = 0;
-                    while (jsIsObj(next_sib) && sguard < 64) : (sguard += 1) {
-                        const snt = getPropInt(ctx, next_sib, "nodeType", 0);
-                        if (snt == 8 || (snt == 3 && delIsSkippableTextNode(ctx, next_sib, alloc))) {
-                            const sn = getPropCStr(ctx, next_sib, "nextSibling");
+                if (getPropInt(ctx, cur_parent, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_parent)) {
+                    const fg_container = ipFindEnclosingFlexOrGridContainer(ctx, cur_parent, host, alloc);
+                    if (jsIsObj(fg_container)) {
+                        const next_sib = ipFindAdjacentFlexOrGridItem(ctx, cur_parent, fg_container, true, alloc);
+                        if (jsIsObj(next_sib) &&
+                            getPropInt(ctx, next_sib, "nodeType", 0) == 1 &&
+                            isNodeEditable(ctx, next_sib) &&
+                            !delIsTableBoundaryElem(ctx, next_sib, alloc) &&
+                            !delIsVoidLeafTag(ctx, next_sib, alloc))
+                        {
+                            delMergeBlocks(ctx, doc, range, cur_parent, next_sib, host, style_with_css, alloc);
                             JS_FreeValue(ctx, next_sib);
-                            next_sib = sn;
-                            continue;
+                            JS_FreeValue(ctx, fg_container);
+                            JS_FreeValue(ctx, up_parent);
+                            JS_FreeValue(ctx, cur_parent);
+                            return true;
                         }
-                        break;
-                    }
-                    if (jsIsObj(next_sib) &&
-                        getPropInt(ctx, next_sib, "nodeType", 0) == 1 &&
-                        isNodeEditable(ctx, next_sib) &&
-                        !delIsTableBoundaryElem(ctx, next_sib, alloc) &&
-                        !delIsVoidLeafTag(ctx, next_sib, alloc))
-                    {
-                        delMergeBlocks(ctx, doc, range, cur_parent, next_sib, host, style_with_css, alloc);
+                        if (!jsIsObj(next_sib)) {
+                            let outer_parent = jsNull();
+                            const outer_next = delFindNextSiblingClimbing(ctx, fg_container, host, alloc, *outer_parent);
+                            if (jsIsObj(outer_next)) {
+                                const ont = getPropInt(ctx, outer_next, "nodeType", 0);
+                                if (ont == 3 || (ont == 1 && !isBlockNodeForEditing(ctx, outer_next) && !delIsTableBoundaryElem(ctx, outer_next, alloc) && !delIsBrNode(ctx, outer_next, alloc))) {
+                                    delMergeInlineRunIntoBlock(ctx, doc, range, cur_parent, outer_next, outer_parent, host, style_with_css, alloc);
+                                    JS_FreeValue(ctx, outer_next);
+                                    JS_FreeValue(ctx, outer_parent);
+                                    JS_FreeValue(ctx, next_sib);
+                                    JS_FreeValue(ctx, fg_container);
+                                    JS_FreeValue(ctx, up_parent);
+                                    JS_FreeValue(ctx, cur_parent);
+                                    return true;
+                                }
+                                if (ont == 1 &&
+                                    isBlockNodeForEditing(ctx, outer_next) &&
+                                    isNodeEditable(ctx, outer_next) &&
+                                    !delIsTableBoundaryElem(ctx, outer_next, alloc) &&
+                                    !delIsVoidLeafTag(ctx, outer_next, alloc))
+                                {
+                                    delMergeBlocks(ctx, doc, range, cur_parent, outer_next, host, style_with_css, alloc);
+                                    JS_FreeValue(ctx, outer_next);
+                                    JS_FreeValue(ctx, outer_parent);
+                                    JS_FreeValue(ctx, next_sib);
+                                    JS_FreeValue(ctx, fg_container);
+                                    JS_FreeValue(ctx, up_parent);
+                                    JS_FreeValue(ctx, cur_parent);
+                                    return true;
+                                }
+                            }
+                            JS_FreeValue(ctx, outer_next);
+                            JS_FreeValue(ctx, outer_parent);
+                        }
                         JS_FreeValue(ctx, next_sib);
-                        JS_FreeValue(ctx, up_parent);
-                        JS_FreeValue(ctx, cur_parent);
-                        return true;
+                        JS_FreeValue(ctx, fg_container);
                     }
-                    if (!jsIsObj(next_sib)) {
-                        let outer_parent = jsNull();
-                        const outer_next = delFindNextSiblingClimbing(ctx, up_parent, host, alloc, *outer_parent);
-                        if (jsIsObj(outer_next)) {
-                            const ont = getPropInt(ctx, outer_next, "nodeType", 0);
-                            if (ont == 3 || (ont == 1 && !isBlockNodeForEditing(ctx, outer_next) && !delIsTableBoundaryElem(ctx, outer_next, alloc) && !delIsBrNode(ctx, outer_next, alloc))) {
-                                delMergeInlineRunIntoBlock(ctx, doc, range, cur_parent, outer_next, outer_parent, host, style_with_css, alloc);
-                                JS_FreeValue(ctx, outer_next);
-                                JS_FreeValue(ctx, outer_parent);
-                                JS_FreeValue(ctx, next_sib);
-                                JS_FreeValue(ctx, up_parent);
-                                JS_FreeValue(ctx, cur_parent);
-                                return true;
-                            }
-                            if (ont == 1 &&
-                                isBlockNodeForEditing(ctx, outer_next) &&
-                                isNodeEditable(ctx, outer_next) &&
-                                !delIsTableBoundaryElem(ctx, outer_next, alloc) &&
-                                !delIsVoidLeafTag(ctx, outer_next, alloc))
-                            {
-                                delMergeBlocks(ctx, doc, range, cur_parent, outer_next, host, style_with_css, alloc);
-                                JS_FreeValue(ctx, outer_next);
-                                JS_FreeValue(ctx, outer_parent);
-                                JS_FreeValue(ctx, next_sib);
-                                JS_FreeValue(ctx, up_parent);
-                                JS_FreeValue(ctx, cur_parent);
-                                return true;
-                            }
-                        }
-                        JS_FreeValue(ctx, outer_next);
-                        JS_FreeValue(ctx, outer_parent);
-                    }
-                    JS_FreeValue(ctx, next_sib);
                 }
                 const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
                 JS_FreeValue(ctx, cur_parent);
@@ -19502,6 +19487,106 @@ fn ipIsFlexOrGridDisplay(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocato
         }
     }
     return false;
+}
+
+fn ipIsDisplayContents(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const st_obj = getPropCStr(ctx, node, "style");
+    defer JS_FreeValue(ctx, st_obj);
+    if (jsIsObj(st_obj)) {
+        const dv = getPropCStr(ctx, st_obj, "display");
+        defer JS_FreeValue(ctx, dv);
+        if (ds := valueToLowerSlice(ctx, dv, alloc)) {
+            const tr = std.mem.trim(u8, ds, " \t\r\n");
+            const is_c = std.mem.eql(u8, tr, "contents");
+            unsafe { alloc.free(ds); }
+            return is_c;
+        }
+    }
+    return false;
+}
+
+fn ipFindEnclosingFlexOrGridContainer(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(node)) return jsNull();
+    let cur = getPropCStr(ctx, node, "parentNode");
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        if (ipIsFlexOrGridDisplay(ctx, cur, alloc)) {
+            return cur;
+        }
+        if ((jsIsObj(host) && jsStrictEq(cur, host)) || !ipIsDisplayContents(ctx, cur, alloc)) {
+            JS_FreeValue(ctx, cur);
+            return jsNull();
+        }
+        const nxt = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn ipFindAdjacentFlexOrGridItem(ctx: *JSContext, item: JSValue, fg_container: JSValue, is_next: bool, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(item) || !jsIsObj(fg_container)) return jsNull();
+    let walk = unsafe { JS_DupValue(ctx, item) };
+    let sib = jsNull();
+    let cguard: usize = 0;
+    while (jsIsObj(walk) && cguard < 32) : (cguard += 1) {
+        let s = getPropCStr(ctx, walk, if (is_next) "nextSibling" else "previousSibling");
+        let sguard: usize = 0;
+        while (jsIsObj(s) && sguard < 64) : (sguard += 1) {
+            const snt = getPropInt(ctx, s, "nodeType", 0);
+            if (snt == 8 || (snt == 3 && delIsSkippableTextNode(ctx, s, alloc))) {
+                const sn = getPropCStr(ctx, s, if (is_next) "nextSibling" else "previousSibling");
+                JS_FreeValue(ctx, s);
+                s = sn;
+                continue;
+            }
+            break;
+        }
+        if (jsIsObj(s)) {
+            sib = s;
+            break;
+        }
+        JS_FreeValue(ctx, s);
+        const wp = getPropCStr(ctx, walk, "parentNode");
+        JS_FreeValue(ctx, walk);
+        walk = wp;
+        if (!jsIsObj(walk) || jsStrictEq(walk, fg_container) || !ipIsDisplayContents(ctx, walk, alloc)) {
+            break;
+        }
+    }
+    JS_FreeValue(ctx, walk);
+    if (!jsIsObj(sib)) return sib;
+
+    let dguard: usize = 0;
+    while (jsIsObj(sib) && ipIsDisplayContents(ctx, sib, alloc) && dguard < 32) : (dguard += 1) {
+        let ch = getPropCStr(ctx, sib, if (is_next) "firstChild" else "lastChild");
+        let kguard: usize = 0;
+        while (jsIsObj(ch) && kguard < 64) : (kguard += 1) {
+            const cnt = getPropInt(ctx, ch, "nodeType", 0);
+            if (cnt == 8 || (cnt == 3 && delIsSkippableTextNode(ctx, ch, alloc))) {
+                const cn = getPropCStr(ctx, ch, if (is_next) "nextSibling" else "previousSibling");
+                JS_FreeValue(ctx, ch);
+                ch = cn;
+                continue;
+            }
+            break;
+        }
+        if (jsIsObj(ch) &&
+            getPropInt(ctx, ch, "nodeType", 0) == 1 &&
+            isNodeEditable(ctx, ch) &&
+            !delIsTableBoundaryElem(ctx, ch, alloc) &&
+            !delIsVoidLeafTag(ctx, ch, alloc))
+        {
+            JS_FreeValue(ctx, sib);
+            sib = ch;
+            continue;
+        }
+        JS_FreeValue(ctx, ch);
+        break;
+    }
+    return sib;
 }
 
 fn ipIsBrNode(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
@@ -21125,9 +21210,10 @@ fn itExtractSpanColorAtRangeStart(ctx: *JSContext, sc: JSValue, so: i32, host: J
 fn itIsFlexOrGridItem(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
     if (jsIsObj(host) && jsStrictEq(node, host)) return false;
-    const p = getPropCStr(ctx, node, "parentNode");
-    defer JS_FreeValue(ctx, p);
-    return jsIsObj(p) && ipIsFlexOrGridDisplay(ctx, p, alloc);
+    const fg = ipFindEnclosingFlexOrGridContainer(ctx, node, host, alloc);
+    const res = jsIsObj(fg);
+    JS_FreeValue(ctx, fg);
+    return res;
 }
 
 fn itFindEnclosingFlexOrGridItemWalk(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): JSValue {
