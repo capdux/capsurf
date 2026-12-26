@@ -2127,3 +2127,8 @@
 - Moving `StyleSheet.rules: [512]StyleRuleEntry` off static storage initially used `@memset(..., 0)` which clobbered `layer_order = UNLAYERED_ORDER (1023)`. Replacing it with a per-entry `StyleRuleEntry{}` init loop preserved full cascade semantics while cutting `.data.rel.ro` by **-83.5%** (`9.67 -> 1.59 MB`).
 - Note on `capsurf` (`15.77 MB`) vs `capsurf-full` (`17.28 MB`): both share the same `-9.71 MB` static-data win, leaving only `1.51 MB` gap between slim and full (because `window_tail_globals_impl.zig` still keeps ~8.4k LOC of WASM JS glue and `dom_binding` pulls in Animations/Canvas2D/TypedOM/CSSOM).
 - Subgrid upstream follow-up: `cp_agy` `1141` (`2c000f643`) fixed Pass 2c `markRegion` but regressed `subgrid-stretch.html` (`0 -> 199,000px`); follow-up `task-capsurf-20261226-taffy-subgrid-stretch-reg` was resolved in `1144` (pending next verification).
+
+### P2785 — `capsurf-lite` `11.99 MB` (`-55.6%`) + `subgrid/` `81 -> 90/99` (`-60` LOC Shims)
+- Zero-invasive Route-B stubbing in `temp/build_capsurf_lite.sh` (36 `.zig` files, zero edits to `src/*.cp`) cut `.text` from `12.40 -> 7.84 MB` and brought `~/.cap/bin/capsurf-lite` down to **`11.99 MB`** while keeping `capsurf` (`17.28 MB`) completely untouched.
+- Deleting obsolete local `td_injectGridTemplateTracks` subgrid-axis expansion and abspos line-name pre-resolution shims in `taffy_driver.cp` fixed both `line-names-008` and `line-names-013` cleanly, pushing `subgrid/` to **`90/99`**.
+- `4s gdb` profiling of `calc-size/animation/` caught two `getComputedStyle` hotspots (`wpGetDocumentMetaColorScheme` O(N³) traversal + unconditional `wpGetParentFontSize` rebuilding parent computedMap). Both are now eliminated.

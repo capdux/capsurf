@@ -3462,3 +3462,16 @@
   - `src/js/impl/fragment_shadow_impl.cp`: aligned `fsComputeTextOffsetAtPoint` RTL flip with Canvas `c2dTextUsesRtlOrder` -> `2d.text.measure.index-from-offset.tentative.html` **`5/40 -> 10/40`** (+5 PASS).
 - `src/layout/box_builder.cp:1169`: handle `.InlineListItem` in `normalizeMissingTableParents`.
 - **`PASS = 11,657 / 11,801 (98.78%) | FAIL = 55 | UPSTREAM_BUG = 89`**.
+
+## P2785 (2026-12-26) — `capsurf-lite` **`11.99 MB` (`-55.6%`)**, `subgrid/` **`81 → 90/99` (+9)**, `README.md`
+- **Official `capsurf` (`17.28 MB`) + `capsurf-lite` (`11.99 MB`) release & `README.md`**:
+  - Promoted `17.28 MB` standard binary to `~/.cap/bin/capsurf` (removed `capsurf-full` duplicate).
+  - Built & published `~/.cap/bin/capsurf-lite` (**`11,996,416 B` / `11.99 MB`**, **`-55.6%`** vs `26.99 MB`, **`-5.28 MB / -30.6%`** vs `capsurf`) via zero-invasive `temp/build_capsurf_lite.sh` (36 stubbed `.zig` files, zero `-liwasm`, `.text` `12.40 → 7.84 MB`, `.data.rel.ro` `9.67 → 1.45 MB`). Verified `ldd` + `repro_capsurf_snapshot_sigsegv.py`.
+  - Created [README.md](README.md) documenting `capsurf` vs `capsurf-lite` trade-offs, use cases, and build commands.
+- **`/css/css-grid/subgrid/` jumped `81/99 → 90/99` (+9 PASS, `27.7s`)**:
+  - `src/layout/taffy_driver.cp`:
+    - `L5627-5634`: skip premature `td_applyIntrinsicSizing` freeze on cross-axis subgrid (`standalone-axis-size-007.html` `10,000 → 0 px`).
+    - `L19232-19312`: resolve pure height-percentage deferred grid items post-layout without Pass-2 track re-stretch (`item-percentage-height-001.html` `6,600 → 0 px`).
+    - `L2768-2905` & abspos block (`-60` LOC): removed obsolete local subgrid area/abspos line-name pre-resolution shims (`line-names-008.html` `16,413 → 0 px`, `line-names-013.html` `10,000 → 0 px`).
+  - Upstream `cp_agy` `1144` (`subgrid-stretch.html` `199,000 → 0 px`), `1150` (`block.cp` empty-block baseline -> `subgrid-baseline-001/002`, `baseline-001` all `PASS`), plus `subgrid-no-items-on-edges-002` & `orthogonal-writing-mode-004` `PASS`.
+- **`src/js/impl/window_css_used_p1_impl.cp`**: eliminated O(N³) `wpGetDocumentMetaColorScheme` DOM traversal and added lazy `wpParsePlainPx` / `cached_parent_fs` fast path in `wpGetParentFontSize` & `wpApplyUsedValuesPart1`.

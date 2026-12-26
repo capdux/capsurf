@@ -2765,10 +2765,13 @@ fn td_injectGridTemplateTracks(
 
     const cv_opt = td_getComputedValues(ctx.styles, dom_node);
     let font_px: f32 = 16.0;
+    let cols_is_subgrid = false;
+    let rows_is_subgrid = false;
     if (cv := cv_opt) {
         font_px = if (std.math.isFinite(cv.inherited_font.font_size_px) && cv.inherited_font.font_size_px > 0.0) cv.inherited_font.font_size_px else 16.0;
         const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
-        if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none") && !taffy.isSubgridTemplate(cols_raw)) {
+        cols_is_subgrid = taffy.isSubgridTemplate(cols_raw);
+        if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none") && !cols_is_subgrid) {
             const cols_res = td_resolveGridTrackUnits(ctx.allocator, cols_raw, font_px, &ctx.owned_grid) catch cols_raw;
             if (pc_css := td_parseGridTemplateViaCss(ctx.allocator, cols_res, font_px, avail_inner_w, col_gap_px, &ctx.owned_grid, oof_both_x)) {
                 exp_col_tracks = pc_css.exp_track_count;
@@ -2790,7 +2793,8 @@ fn td_injectGridTemplateTracks(
         }
 
         const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
-        if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none") && !taffy.isSubgridTemplate(rows_raw)) {
+        rows_is_subgrid = taffy.isSubgridTemplate(rows_raw);
+        if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none") && !rows_is_subgrid) {
             const rows_res = td_resolveGridTrackUnits(ctx.allocator, rows_raw, font_px, &ctx.owned_grid) catch rows_raw;
             if (pr_css := td_parseGridTemplateViaCss(ctx.allocator, rows_res, font_px, avail_inner_h, row_gap_px, &ctx.owned_grid, oof_both_y)) {
                 exp_row_tracks = pr_css.exp_track_count;
@@ -2853,44 +2857,48 @@ fn td_injectGridTemplateTracks(
                 while (ait.next() != null) {
                     area_cols_cnt += 1;
                 }
-                if (area_cols_cnt > style.grid_template_columns.len) {
-                    let ext = ManagedVec<taffy.TrackSizingFunction>.init(ctx.allocator);
-                    defer ext.deinit();
-                    ext.appendSlice(style.grid_template_columns)?;
-                    while (ext.items.len < area_cols_cnt) {
-                        ext.push(style.grid_auto_columns)?;
+                if (!cols_is_subgrid) {
+                    if (area_cols_cnt > style.grid_template_columns.len) {
+                        let ext = ManagedVec<taffy.TrackSizingFunction>.init(ctx.allocator);
+                        defer ext.deinit();
+                        ext.appendSlice(style.grid_template_columns)?;
+                        while (ext.items.len < area_cols_cnt) {
+                            ext.push(style.grid_auto_columns)?;
+                        }
+                        style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
                     }
-                    style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
+                    style.grid_template_column_names = td_appendAreaNamedLinesAxis(
+                        ctx.allocator,
+                        areas_raw,
+                        area_rows,
+                        style.grid_template_column_names,
+                        false,
+                        0,
+                        &ctx.owned_grid,
+                    )?;
+                    if (area_cols_cnt > exp_col_tracks) exp_col_tracks = area_cols_cnt;
                 }
-                if (area_rows.len > style.grid_template_rows.len) {
-                    let ext = ManagedVec<taffy.TrackSizingFunction>.init(ctx.allocator);
-                    defer ext.deinit();
-                    ext.appendSlice(style.grid_template_rows)?;
-                    while (ext.items.len < area_rows.len) {
-                        ext.push(style.grid_auto_rows)?;
+                if (!rows_is_subgrid) {
+                    if (area_rows.len > style.grid_template_rows.len) {
+                        let ext = ManagedVec<taffy.TrackSizingFunction>.init(ctx.allocator);
+                        defer ext.deinit();
+                        ext.appendSlice(style.grid_template_rows)?;
+                        while (ext.items.len < area_rows.len) {
+                            ext.push(style.grid_auto_rows)?;
+                        }
+                        style.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
                     }
-                    style.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
+                    style.grid_template_row_names = td_appendAreaNamedLinesAxis(
+                        ctx.allocator,
+                        areas_raw,
+                        area_rows,
+                        style.grid_template_row_names,
+                        true,
+                        0,
+                        &ctx.owned_grid,
+                    )?;
+                    if (area_rows.len > exp_row_tracks) exp_row_tracks = area_rows.len;
                 }
-                style.grid_template_column_names = td_appendAreaNamedLinesAxis(
-                    ctx.allocator,
-                    areas_raw,
-                    area_rows,
-                    style.grid_template_column_names,
-                    false,
-                    0,
-                    &ctx.owned_grid,
-                )?;
-                style.grid_template_row_names = td_appendAreaNamedLinesAxis(
-                    ctx.allocator,
-                    areas_raw,
-                    area_rows,
-                    style.grid_template_row_names,
-                    true,
-                    0,
-                    &ctx.owned_grid,
-                )?;
-                if (area_cols_cnt > exp_col_tracks) exp_col_tracks = area_cols_cnt;
-                if (area_rows.len > exp_row_tracks) exp_row_tracks = area_rows.len;
             }
         }
     }
@@ -5627,6 +5635,10 @@ fn td_applyIntrinsicSizing(
     if (!td_hasIntrinsicSizing(gp)) {
         return;
     }
+    const is_col_flow = (style.grid_auto_flow == .Column || style.grid_auto_flow == .ColumnDense);
+    if ((style.grid_subgrid_rows && is_col_flow) || (style.grid_subgrid_columns && !is_col_flow)) {
+        return;
+    }
     const TAvail = taffy.AvailableSpace;
     let changed = false;
 
@@ -8293,75 +8305,7 @@ fn td_buildTaffySubtree(
         style.direction = if (gp_val.is_rtl) .Rtl else .Ltr;
     }
 
-    if (parent_in_grid && node.style.position.isOutOfFlow()) {
-        // Only resolve named lines against the parent subgrid if the parent subgrid is actually
-        // the abspos containing block; otherwise the item aligns against an ancestor grid CB.
-        let parent_is_abs_cb_local = false;
-        if (node.parent != NULL_BOX_ID && @as(usize, node.parent) < ctx.box_tree.nodes.items.len) {
-            const pbox = ctx.box_tree.nodes.items[@as(usize, node.parent)];
-            if (pbox.style.position != .Static) {
-                parent_is_abs_cb_local = true;
-            } else if (pbox.dom_node != NULL_NODE) {
-                if (pcv := td_getComputedValues(ctx.styles, pbox.dom_node)) {
-                    if (pcv.visual.establishes_transform_containing_block || pcv.visual.establishes_filter_containing_block) {
-                        parent_is_abs_cb_local = true;
-                    }
-                }
-            }
-        }
-        if (parent_is_abs_cb_local && parent_is_subgrid_cols && parent_grid_cols > 0) {
-            const max_c_ln: i32 = @as(i32, @intCast(parent_grid_cols)) + 1;
-            if (style.grid_column.start.kind == .NamedLine) {
-                if (ln := td_resolveLinePlacement1Based(style.grid_column.start, max_c_ln, parent_col_names)) {
-                    style.grid_column.start = if (ln >= 1 && ln <= max_c_ln) taffy.GridPlacement.line(@intCast(ln)) else taffy.GridPlacement.auto();
-                } else {
-                    style.grid_column.start = taffy.GridPlacement.auto();
-                }
-            }
-            if (style.grid_column.end.kind == .NamedLine) {
-                if (ln := td_resolveLinePlacement1Based(style.grid_column.end, max_c_ln, parent_col_names)) {
-                    style.grid_column.end = if (ln >= 1 && ln <= max_c_ln) taffy.GridPlacement.line(@intCast(ln)) else taffy.GridPlacement.auto();
-                } else {
-                    style.grid_column.end = taffy.GridPlacement.auto();
-                }
-            }
-            if (style.grid_column.start.kind == .Line && style.grid_column.end.kind == .NamedSpan) {
-                const s_ln: i32 = @as(i32, style.grid_column.start.value);
-                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_column.end.name, style.grid_column.end.value, s_ln, true, max_c_ln, parent_col_names);
-                style.grid_column.end = if (t_ln >= 1 && t_ln <= max_c_ln) taffy.GridPlacement.line(@intCast(t_ln)) else taffy.GridPlacement.auto();
-            } else if (style.grid_column.end.kind == .Line && style.grid_column.start.kind == .NamedSpan) {
-                const e_ln: i32 = @as(i32, style.grid_column.end.value);
-                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_column.start.name, style.grid_column.start.value, e_ln, false, max_c_ln, parent_col_names);
-                style.grid_column.start = if (t_ln >= 1 && t_ln <= max_c_ln) taffy.GridPlacement.line(@intCast(t_ln)) else taffy.GridPlacement.auto();
-            }
-        }
-        if (parent_is_abs_cb_local && parent_is_subgrid_rows && parent_grid_rows > 0) {
-            const max_r_ln: i32 = @as(i32, @intCast(parent_grid_rows)) + 1;
-            if (style.grid_row.start.kind == .NamedLine) {
-                if (ln := td_resolveLinePlacement1Based(style.grid_row.start, max_r_ln, parent_row_names)) {
-                    style.grid_row.start = if (ln >= 1 && ln <= max_r_ln) taffy.GridPlacement.line(@intCast(ln)) else taffy.GridPlacement.auto();
-                } else {
-                    style.grid_row.start = taffy.GridPlacement.auto();
-                }
-            }
-            if (style.grid_row.end.kind == .NamedLine) {
-                if (ln := td_resolveLinePlacement1Based(style.grid_row.end, max_r_ln, parent_row_names)) {
-                    style.grid_row.end = if (ln >= 1 && ln <= max_r_ln) taffy.GridPlacement.line(@intCast(ln)) else taffy.GridPlacement.auto();
-                } else {
-                    style.grid_row.end = taffy.GridPlacement.auto();
-                }
-            }
-            if (style.grid_row.start.kind == .Line && style.grid_row.end.kind == .NamedSpan) {
-                const s_ln: i32 = @as(i32, style.grid_row.start.value);
-                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_row.end.name, style.grid_row.end.value, s_ln, true, max_r_ln, parent_row_names);
-                style.grid_row.end = if (t_ln >= 1 && t_ln <= max_r_ln) taffy.GridPlacement.line(@intCast(t_ln)) else taffy.GridPlacement.auto();
-            } else if (style.grid_row.end.kind == .Line && style.grid_row.start.kind == .NamedSpan) {
-                const e_ln: i32 = @as(i32, style.grid_row.end.value);
-                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_row.start.name, style.grid_row.start.value, e_ln, false, max_r_ln, parent_row_names);
-                style.grid_row.start = if (t_ln >= 1 && t_ln <= max_r_ln) taffy.GridPlacement.line(@intCast(t_ln)) else taffy.GridPlacement.auto();
-            }
-        }
-    }
+    // Out-of-flow subgrid named-line resolution is delegated to `cap:taffy`'s `normalizeAbsoluteSubgridAxis`.
 
     // CSS Grid Level 2: Delegate eligible subgrid axes directly to upstream `taffy`.
     let is_subgrid_cols = false;
@@ -19225,6 +19169,76 @@ fn td_findLastInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: usi
     return last_bl;
 }
 
+/// Returns true when a deferred grid percentage-height record can be resolved directly on the
+/// post-layout box geometry without writing a fixed height back into style and triggering a
+/// Pass-2 relayout (which would feed the resolved percentage back into `auto` row track sizing).
+fn td_isPostLayoutGridPctHeightOnly(ctx: *TaffyDriverCtx, rec: GridPctItemRecord): bool {
+    if (rec.tid == NULL_TAFFY_NODE) return false;
+    if (rec.pct_h == null && rec.calc_h == null) return false;
+    if (rec.pct_w != null || rec.calc_w != null
+        || rec.pct_min_w != null || rec.calc_min_w != null
+        || rec.pct_max_w != null || rec.calc_max_w != null
+        || rec.pct_min_h != null || rec.calc_min_h != null
+        || rec.pct_max_h != null || rec.calc_max_h != null
+        || rec.restore_justify_self)
+    {
+        return false;
+    }
+    if (@as(usize, rec.box_id) >= ctx.box_tree.nodes.items.len) return false;
+    const item_node = &ctx.box_tree.nodes.items[@as(usize, rec.box_id)];
+    if (item_node.kind == .Replaced) return false;
+    if (ctx.taffy_tree.childCount(rec.tid) != 0) return false;
+    if (item_node.parent == NULL_BOX_ID || @as(usize, item_node.parent) >= ctx.box_tree.nodes.items.len) {
+        return false;
+    }
+    const p_node = &ctx.box_tree.nodes.items[@as(usize, item_node.parent)];
+    if (p_node.style.taffy_style.writing_mode != .HorizontalTb) return false;
+    const st = ctx.taffy_tree.style(rec.tid) catch return false;
+    if (st.margin.top.isAuto() || st.margin.bottom.isAuto()) return false;
+    return true;
+}
+
+/// Applies a deferred percentage/calc height directly to the node's resolved Pass-1 layout
+/// without mutating style or forcing parent grid track recomputation.
+fn td_applyPostLayoutGridPctHeight(ctx: *TaffyDriverCtx, rec: GridPctItemRecord) {
+    const lay = ctx.taffy_tree.layout(rec.tid) catch return;
+    const st = ctx.taffy_tree.style(rec.tid) catch return;
+    const area_h = lay.size.height + lay.margin.top + lay.margin.bottom;
+    let raw_h: f32 = lay.size.height;
+    if (ch := rec.calc_h) {
+        raw_h = ch.resolve(area_h);
+    } else if (ph := rec.pct_h) {
+        raw_h = ph * area_h;
+    }
+    const inset_h: f32 = if (st.box_sizing == .ContentBox)
+        lay.border.top + lay.border.bottom + lay.padding.top + lay.padding.bottom
+    else
+        0.0;
+    let new_h = raw_h + inset_h;
+    if (st.min_size.height.kind == .Length) {
+        const min_h = st.min_size.height.value + inset_h;
+        if (new_h < min_h) new_h = min_h;
+    }
+    if (st.max_size.height.kind == .Length) {
+        const max_h = st.max_size.height.value + inset_h;
+        if (new_h > max_h) new_h = max_h;
+    }
+    let new_lay = lay;
+    if (rec.restore_align_self && new_h < lay.size.height) {
+        const diff_h = lay.size.height - new_h;
+        if (rec.orig_align_self == .Center) {
+            new_lay.location.y += diff_h * 0.5;
+        } else if (rec.orig_align_self == .End || rec.orig_align_self == .FlexEnd) {
+            new_lay.location.y += diff_h;
+        }
+    }
+    new_lay.size.height = new_h;
+    if (new_h > new_lay.content_size.height) {
+        new_lay.content_size.height = new_h;
+    }
+    ctx.taffy_tree.store.setLayout(rec.tid, new_lay);
+}
+
 /// Pass-2 resolution of grid item percentage sizes against their Pass-1 grid area dimensions
 /// (CSS Grid §4 / §11.5) for non-definite tracks (`1fr`, `auto`, `minmax(...)`).
 fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
@@ -19232,6 +19246,10 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
     let changed = false;
     for (rec of ctx.grid_pct_items.items) {
         if (rec.tid == NULL_TAFFY_NODE) continue;
+        if (td_isPostLayoutGridPctHeightOnly(ctx, rec)) {
+            td_applyPostLayoutGridPctHeight(ctx, rec);
+            continue;
+        }
         const lay = ctx.taffy_tree.layout(rec.tid) catch continue;
         const st = ctx.taffy_tree.style(rec.tid) catch continue;
         let mut_st = st;
@@ -20821,6 +20839,13 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     }
     if (needs_relayout) {
         ctx.taffy_tree.computeLayoutWithBaselines(root_taffy, root_avail, td_measureTaffyNodeWithBaselines, null)?;
+        if (ctx.grid_pct_items.items.len > 0) {
+            for (rec of ctx.grid_pct_items.items) {
+                if (td_isPostLayoutGridPctHeightOnly(&ctx, rec)) {
+                    td_applyPostLayoutGridPctHeight(&ctx, rec);
+                }
+            }
+        }
     }
 
     // Step 4: Project Taffy results into MoliLayoutTree with positioning, stacking & transforms.

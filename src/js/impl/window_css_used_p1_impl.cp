@@ -302,6 +302,17 @@ fn wpIsPlainPx(s: []const u8): bool {
     return wpIsPlainNumber(t[0 .. t.len - 2]);
 }
 
+fn wpParsePlainPx(s: []const u8): f64? {
+    const t = wpTrim(s);
+    if (t.len < 3 || !wpEndsWithIgnoreCase(t, "px")) return null;
+    const num_s = t[0 .. t.len - 2];
+    if (num_s.len == 0 || wpIsWs(num_s[num_s.len - 1])) return null;
+    if (!wpIsPlainNumber(num_s)) return null;
+    const val = std.fmt.parseFloat(f64, num_s) catch return null;
+    if (std.math.isNan(val) || std.math.isInf(val) || val < 0.0) return null;
+    return val;
+}
+
 // =========================================================================
 // 2. QuickJS & Map / Global Helper Wrappers
 // =========================================================================
@@ -1800,6 +1811,104 @@ fn wpIsValidIdent(s: []const u8): bool {
     return true;
 }
 
+fn wpEvalMetaColorSchemeEl(wctx: WpCtx, cur: JSValue): i8 {
+    if (!wpIsObj(cur) || wpGetIntProp(wctx.ctx, cur, "nodeType", 0) != 1) return 0;
+    const tag_v = wpGetPropStr(wctx.ctx, cur, "tagName");
+    const is_meta = if (wpIsObj(tag_v) || wpIsNullOrUndef(tag_v)) false else wpEqlIgnoreCase(wpJsToStr(wctx, tag_v), "meta");
+    JS_FreeValue(wctx.ctx, tag_v);
+    if (!is_meta) return 0;
+    const get_attr = wpGetPropStr(wctx.ctx, cur, "getAttribute");
+    defer JS_FreeValue(wctx.ctx, get_attr);
+    if (!JS_IsFunction(wctx.ctx, get_attr)) return 0;
+    const j_name = jsNewString(wctx.ctx, "name");
+    defer JS_FreeValue(wctx.ctx, j_name);
+    let na_args: [1]JSValue = [j_name];
+    const na_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&na_args[0]) });
+    if (jsIsException(na_v)) {
+        wpClearEx(wctx.ctx);
+        return 0;
+    }
+    const name_attr = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, na_v)));
+    JS_FreeValue(wctx.ctx, na_v);
+    if (!std.mem.eql(u8, name_attr, "color-scheme")) return 0;
+    let has_c = true;
+    const has_attr = wpGetPropStr(wctx.ctx, cur, "hasAttribute");
+    defer JS_FreeValue(wctx.ctx, has_attr);
+    if (JS_IsFunction(wctx.ctx, has_attr)) {
+        const j_cnt = jsNewString(wctx.ctx, "content");
+        defer JS_FreeValue(wctx.ctx, j_cnt);
+        let ha_args: [1]JSValue = [j_cnt];
+        const ha_v = JS_Call(wctx.ctx, has_attr, cur, 1, unsafe { @ptrCast(&ha_args[0]) });
+        if (jsIsException(ha_v)) {
+            wpClearEx(wctx.ctx);
+            has_c = false;
+        } else {
+            has_c = JS_ToBool(wctx.ctx, ha_v) > 0;
+            JS_FreeValue(wctx.ctx, ha_v);
+        }
+    }
+    if (!has_c) return 0;
+    const j_cnt2 = jsNewString(wctx.ctx, "content");
+    defer JS_FreeValue(wctx.ctx, j_cnt2);
+    let ca_args: [1]JSValue = [j_cnt2];
+    const ca_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&ca_args[0]) });
+    if (jsIsException(ca_v)) {
+        wpClearEx(wctx.ctx);
+        return 0;
+    }
+    defer JS_FreeValue(wctx.ctx, ca_v);
+    if (wpIsNullOrUndef(ca_v)) return 0;
+    const content = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, ca_v)));
+    if (content.len == 0) return 0;
+    const toks = wpSplitWs(wctx.alloc, content);
+    if (toks.len == 0) return 0;
+    let valid = true;
+    let has_only = false;
+    let has_normal = false;
+    let has_light = false;
+    let has_dark = false;
+    let scheme_count: usize = 0;
+    let j: usize = 0;
+    while (j < toks.len) : (j += 1) {
+        const t = toks[j];
+        if (!wpIsValidIdent(t)) {
+            valid = false;
+            break;
+        }
+        if (std.mem.eql(u8, t, "normal")) has_normal = true
+        else if (std.mem.eql(u8, t, "only")) has_only = true
+        else {
+            scheme_count += 1;
+            if (std.mem.eql(u8, t, "light")) has_light = true;
+            if (std.mem.eql(u8, t, "dark")) has_dark = true;
+        }
+    }
+    if (valid && !(has_normal && toks.len > 1) && !(has_only && scheme_count == 0)) {
+        if (has_normal) return 1;
+        if (has_light) return 1;
+        if (has_dark) return 2;
+        return 1;
+    }
+    return 0;
+}
+
+fn wpScanChildNodesMetaColorScheme(wctx: WpCtx, container: JSValue, max_nodes: i32): i8 {
+    if (!wpIsObj(container)) return 0;
+    const cns = wpGetPropStr(wctx.ctx, container, "childNodes");
+    defer JS_FreeValue(wctx.ctx, cns);
+    if (!wpIsObj(cns)) return 0;
+    let len_i = wpGetIntProp(wctx.ctx, cns, "length", 0);
+    if (len_i > max_nodes) len_i = max_nodes;
+    let i: i32 = 0;
+    while (i < len_i) : (i += 1) {
+        const child = JS_GetPropertyUint32(wctx.ctx, cns, @as(u32, @intCast(i)));
+        const res = wpEvalMetaColorSchemeEl(wctx, child);
+        JS_FreeValue(wctx.ctx, child);
+        if (res != 0) return res;
+    }
+    return 0;
+}
+
 fn wpGetDocumentMetaColorScheme(wctx: WpCtx): []const u8 {
     let doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
     if (!wpIsObj(doc)) {
@@ -1808,122 +1917,23 @@ fn wpGetDocumentMetaColorScheme(wctx: WpCtx): []const u8 {
     }
     defer JS_FreeValue(wctx.ctx, doc);
     if (!wpIsObj(doc)) return "light";
-    // Walk documentElement via firstElementChild/nextElementSibling instead of
-    // doc.querySelectorAll("meta[name]"), which parses a CSS selector and triggers
-    // page_allocator mmap64() on every getComputedStyle() call.
+    // Scan <head>.childNodes directly (and direct children of <html> as fallback)
+    // instead of walking the whole DOM via firstElementChild/nextElementSibling,
+    // which rebuilds HTMLCollection internally and turns getComputedStyle() into O(N^2)/O(N^3).
+    // Reading childNodes live also keeps dynamic meta.content / setAttribute updates accurate.
+    const head_el = wpGetPropStr(wctx.ctx, doc, "head");
+    defer JS_FreeValue(wctx.ctx, head_el);
+    if (wpIsObj(head_el)) {
+        const r = wpScanChildNodesMetaColorScheme(wctx, head_el, 4096);
+        if (r == 2) return "dark";
+        if (r == 1) return "light";
+    }
     const root_el = wpGetPropStr(wctx.ctx, doc, "documentElement");
     defer JS_FreeValue(wctx.ctx, root_el);
-    if (!wpIsObj(root_el)) return "light";
-    let cur = JS_DupValue(wctx.ctx, root_el);
-    defer JS_FreeValue(wctx.ctx, cur);
-    let steps: usize = 0;
-    while (wpIsObj(cur) && steps < 4096) : (steps += 1) {
-        const tag_v = wpGetPropStr(wctx.ctx, cur, "tagName");
-        const is_meta = if (wpIsObj(tag_v) || wpIsNullOrUndef(tag_v)) false else wpEqlIgnoreCase(wpJsToStr(wctx, tag_v), "meta");
-        JS_FreeValue(wctx.ctx, tag_v);
-        if (is_meta) {
-            const get_attr = wpGetPropStr(wctx.ctx, cur, "getAttribute");
-            defer JS_FreeValue(wctx.ctx, get_attr);
-            if (JS_IsFunction(wctx.ctx, get_attr)) {
-                const j_name = jsNewString(wctx.ctx, "name");
-                defer JS_FreeValue(wctx.ctx, j_name);
-                let na_args: [1]JSValue = [j_name];
-                const na_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&na_args[0]) });
-                if (jsIsException(na_v)) {
-                    wpClearEx(wctx.ctx);
-                } else {
-                    const name_attr = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, na_v)));
-                    JS_FreeValue(wctx.ctx, na_v);
-                    if (std.mem.eql(u8, name_attr, "color-scheme")) {
-                        let has_c = true;
-                        const has_attr = wpGetPropStr(wctx.ctx, cur, "hasAttribute");
-                        defer JS_FreeValue(wctx.ctx, has_attr);
-                        if (JS_IsFunction(wctx.ctx, has_attr)) {
-                            const j_cnt = jsNewString(wctx.ctx, "content");
-                            defer JS_FreeValue(wctx.ctx, j_cnt);
-                            let ha_args: [1]JSValue = [j_cnt];
-                            const ha_v = JS_Call(wctx.ctx, has_attr, cur, 1, unsafe { @ptrCast(&ha_args[0]) });
-                            if (jsIsException(ha_v)) {
-                                wpClearEx(wctx.ctx);
-                                has_c = false;
-                            } else {
-                                has_c = JS_ToBool(wctx.ctx, ha_v) > 0;
-                                JS_FreeValue(wctx.ctx, ha_v);
-                            }
-                        }
-                        if (has_c) {
-                            const j_cnt2 = jsNewString(wctx.ctx, "content");
-                            defer JS_FreeValue(wctx.ctx, j_cnt2);
-                            let ca_args: [1]JSValue = [j_cnt2];
-                            const ca_v = JS_Call(wctx.ctx, get_attr, cur, 1, unsafe { @ptrCast(&ca_args[0]) });
-                            if (jsIsException(ca_v)) {
-                                wpClearEx(wctx.ctx);
-                            } else {
-                                defer JS_FreeValue(wctx.ctx, ca_v);
-                                if (!wpIsNullOrUndef(ca_v)) {
-                                    const content = wpToLowerAlloc(wctx.alloc, wpTrim(wpJsToStr(wctx, ca_v)));
-                                    if (content.len > 0) {
-                                        const toks = wpSplitWs(wctx.alloc, content);
-                                        if (toks.len > 0) {
-                                            let valid = true;
-                                            let has_only = false;
-                                            let has_normal = false;
-                                            let has_light = false;
-                                            let has_dark = false;
-                                            let scheme_count: usize = 0;
-                                            let j: usize = 0;
-                                            while (j < toks.len) : (j += 1) {
-                                                const t = toks[j];
-                                                if (!wpIsValidIdent(t)) {
-                                                    valid = false;
-                                                    break;
-                                                }
-                                                if (std.mem.eql(u8, t, "normal")) has_normal = true
-                                                else if (std.mem.eql(u8, t, "only")) has_only = true
-                                                else {
-                                                    scheme_count += 1;
-                                                    if (std.mem.eql(u8, t, "light")) has_light = true;
-                                                    if (std.mem.eql(u8, t, "dark")) has_dark = true;
-                                                }
-                                            }
-                                            if (valid && !(has_normal && toks.len > 1) && !(has_only && scheme_count == 0)) {
-                                                if (has_normal) return "light";
-                                                if (has_light) return "light";
-                                                if (has_dark) return "dark";
-                                                return "light";
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        const first_child = wpGetPropStr(wctx.ctx, cur, "firstElementChild");
-        if (wpIsObj(first_child) && wpGetIntProp(wctx.ctx, first_child, "nodeType", 0) == 1) {
-            JS_FreeValue(wctx.ctx, cur);
-            cur = first_child;
-            continue;
-        }
-        JS_FreeValue(wctx.ctx, first_child);
-        let moved = false;
-        while (!wpSameJs(cur, root_el)) {
-            const sib = wpGetPropStr(wctx.ctx, cur, "nextElementSibling");
-            if (wpIsObj(sib) && wpGetIntProp(wctx.ctx, sib, "nodeType", 0) == 1) {
-                JS_FreeValue(wctx.ctx, cur);
-                cur = sib;
-                moved = true;
-                break;
-            }
-            JS_FreeValue(wctx.ctx, sib);
-            const par = wpGetPropStr(wctx.ctx, cur, "parentElement");
-            JS_FreeValue(wctx.ctx, cur);
-            cur = par;
-            if (!wpIsObj(cur)) break;
-        }
-        if (!moved) break;
+    if (wpIsObj(root_el)) {
+        const r = wpScanChildNodesMetaColorScheme(wctx, root_el, 256);
+        if (r == 2) return "dark";
+        if (r == 1) return "light";
     }
     return "light";
 }
@@ -3120,12 +3130,18 @@ fn wpGetParentFontSize(wctx: WpCtx): f64 {
         const p_map = wpCollectRawComputedMapReadonly(wctx, p_el, "");
         defer JS_FreeValue(wctx.ctx, p_map);
         const p_raw_opt = wpMapGetOpt(wctx, p_map, "font-size");
-        const p_raw = wpToLowerAlloc(wctx.alloc, wpTrim(p_raw_opt ?? "16px"));
-        if (kw_px := wpFontAbsKwPx(p_raw)) return kw_px;
-        if (p_val := wpEvalCssLengthExpr(wctx, p_raw, 16.0, 16.0, null)) {
-            if (!std.math.isNan(p_val) && !std.math.isInf(p_val)) {
-                p_fs = if (p_val < 0.0) 0.0 else p_val;
+        if (p_raw_val := p_raw_opt) {
+            const p_raw_trim = wpTrim(p_raw_val);
+            if (px := wpParsePlainPx(p_raw_trim)) return px;
+            const p_raw = wpToLowerAlloc(wctx.alloc, p_raw_trim);
+            if (kw_px := wpFontAbsKwPx(p_raw)) return kw_px;
+            if (p_val := wpEvalCssLengthExpr(wctx, p_raw, 16.0, 16.0, null)) {
+                if (!std.math.isNan(p_val) && !std.math.isInf(p_val)) {
+                    p_fs = if (p_val < 0.0) 0.0 else p_val;
+                }
             }
+        } else {
+            return 16.0;
         }
     }
     return p_fs;
@@ -4864,6 +4880,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
     }
 
     // font-size (lines 4948..4984)
+    let cached_parent_fs: f64? = null;
     if (fs_raw := wpMapGetOpt(wctx, wctx.computed_map, "font-size")) {
         const fst = wpToLowerAlloc(wctx.alloc, wpTrim(fs_raw));
         if (std.mem.eql(u8, fst, "0")) {
@@ -4871,11 +4888,13 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         } else if (kw_px := wpFontAbsKwPx(fst)) {
             wpMapSet(wctx.ctx, wctx.computed_map, "font-size", std.fmt.allocPrint(wctx.alloc, "{d}px", .{@as(i32, @intFromFloat(kw_px))}) catch "16px");
         } else if (std.mem.eql(u8, fst, "larger")) {
-            const p_fs = wpGetParentFontSize(wctx);
+            const p_fs = cached_parent_fs ?? wpGetParentFontSize(wctx);
+            cached_parent_fs = p_fs;
             const val = @round(p_fs * 1.2 * 100.0) / 100.0;
             wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, val));
         } else if (std.mem.eql(u8, fst, "smaller")) {
-            const p_fs = wpGetParentFontSize(wctx);
+            const p_fs = cached_parent_fs ?? wpGetParentFontSize(wctx);
+            cached_parent_fs = p_fs;
             const val = @round((p_fs / 1.2) * 100.0) / 100.0;
             wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, val));
         } else if (!std.mem.eql(u8, fst, "inherit") &&
@@ -4884,7 +4903,8 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             !std.mem.eql(u8, fst, "revert") &&
             !std.mem.eql(u8, fst, "revert-layer"))
         {
-            const parent_fs = wpGetParentFontSize(wctx);
+            const parent_fs = cached_parent_fs ?? wpGetParentFontSize(wctx);
+            cached_parent_fs = parent_fs;
             const fs_owner_doc = wpGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
             defer JS_FreeValue(wctx.ctx, fs_owner_doc);
             const fs_doc_el = wpGetPropStr(wctx.ctx, fs_owner_doc, "documentElement");
@@ -5209,10 +5229,17 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpMapSet(wctx.ctx, wctx.computed_map, "font-size", fm);
         }
     }
-    const parent_fs_resolved = wpGetParentFontSize(wctx);
-    let font_size = wpEvalCssLengthExpr(wctx, wpMapGetOpt(wctx, wctx.computed_map, "font-size") ?? "16px", parent_fs_resolved, parent_fs_resolved, null) ?? parent_fs_resolved;
-    if (std.math.isNan(font_size) || std.math.isInf(font_size)) font_size = parent_fs_resolved;
-    if (font_size < 0.0) font_size = 0.0;
+    const fs_str = wpTrim(wpMapGetOpt(wctx, wctx.computed_map, "font-size") ?? "16px");
+    let font_size: f64 = 16.0;
+    if (fs_px := wpParsePlainPx(fs_str)) {
+        font_size = fs_px;
+    } else {
+        const parent_fs_resolved = cached_parent_fs ?? wpGetParentFontSize(wctx);
+        cached_parent_fs = parent_fs_resolved;
+        font_size = wpEvalCssLengthExpr(wctx, fs_str, parent_fs_resolved, parent_fs_resolved, null) ?? parent_fs_resolved;
+        if (std.math.isNan(font_size) || std.math.isInf(font_size)) font_size = parent_fs_resolved;
+        if (font_size < 0.0) font_size = 0.0;
+    }
     wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, font_size));
 
     const is_dark_color_scheme = std.mem.eql(u8, wpResolveElementUsedColorScheme(wctx), "dark");
