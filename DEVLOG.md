@@ -2190,3 +2190,7 @@
 ### Phase 2838 (2026-12-27) — 📉 **标准完整版 `capsurf` 无损瘦身（`18.19 MiB -> 16.71 MiB`，RSS `5.55 MiB`）**
 - **关键发现**：在 CP/Zig 中，凡含非零默认值字段（如 `ComputedStyle{}` 的 `font_size: 16.0` 或任何 `[]u8 = []` 非空指针空切片）的 `@tls` 静态大数组会被整块放入 ELF `.tdata`（磁盘 PROGBITS + 线程启动拷贝脏页）。将其改为 `= undefined` 配合布尔门控/首次访问惰性初始化即可无损迁入 `.tbss`（磁盘 0 字节，空闲线程不触发缺页拷贝）。
 - **收益**：3 个文件（`dom_binding.cp`、`cdp/network.cp`、`cdp/session_hooks.cp`）将 `.tdata` 从 `1,562,152 B` 压至 `616 B`（`-99.96%`），标准完整版体积从 `19,074,304 B` 降至 **`17,523,616 B`（`16.71 MiB`）**，且空闲 RSS 顺带再降 ~2 MiB 至 **`5,688 KB`（`5.55 MiB`）**。
+
+### Phase 2839 (2026-12-27) — **WPT 升级至 `2026-12-26` + 第一梯队扩面首战（`trusted-types` / `navigation-api` / `custom-elements`）**
+- **WPT 升级实证**：4 个月跨度的上游更新（`2026-08-29 -> 2026-12-26`）仅自动消除 1 条 `UPSTREAM_BUG`（`outline-color-computed.html` `3/3 PASS`），`common/subset-tests.js` 零变动；三方横评显示 CapSurf 在共同路径上显著领先 Moli（`98.3%` vs `85.1%`）和 Obscura（`99.6%` vs `22.0%`）。
+- **第一梯队扩面**：基于 Kitesurf 原 `36` 目录基线外新建 `temp/wpt_tier1_list.txt`（1,933 条可跑用例）。首轮 3 路正交并行落地 `trusted_types_impl.cp`、`web_apis_misc_impl.cp` Navigation API P0+P1、`html_element_impl.cp`/`node_dom_core_impl.cp`/`index_doc_ext_impl.cp` Custom Elements 规范修复，抽样 64 文件一次由 **`10/64 -> 29/64`（subtests `50 -> 331`, +281）**。

@@ -86,6 +86,7 @@ import {
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+    fn JS_IsConstructor(ctx: *JSContext, val: JSValue): i32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
@@ -138,6 +139,7 @@ struct CeRealmState {
     current_custom_elements: JSValue;
     dialog_return_values: JSValue;
     dialog_modal_map: JSValue;
+    element_definition_is_running: bool;
 }
 
 struct CustomStateSetData {
@@ -1272,7 +1274,11 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             const conn_bool = JS_ToBool(ctx, is_conn) > 0;
             JS_FreeValue(ctx, is_conn);
             if (conn_bool) {
-                const conn_cb = unsafe { JS_GetPropertyStr(ctx, element, "connectedCallback") };
+                let conn_cb = unsafe { JS_GetPropertyStr(ctx, element, "connectedCallback") };
+                if (!JS_IsFunction(ctx, conn_cb)) {
+                    JS_FreeValue(ctx, conn_cb);
+                    conn_cb = getStoredLifecycleCallback(ctx, state, ctor, "connectedCallback");
+                }
                 if (JS_IsFunction(ctx, conn_cb)) {
                     const r = jsCall0(ctx, conn_cb, element);
                     JS_FreeValue(ctx, r);
@@ -1330,6 +1336,188 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     return obj;
 }
 
+fn getStoredLifecycleCallback(ctx: *JSContext, state: *CeRealmState, ctor: JSValue, cb_name: [*:0]const u8): JSValue {
+    const def = jsCollGet(ctx, state.by_ctor_map, ctor);
+    defer JS_FreeValue(ctx, def);
+    if (!isObjectOrFunction(def)) return jsUndefined();
+    const lc = unsafe { JS_GetPropertyStr(ctx, def, "lifecycleCallbacks") };
+    defer JS_FreeValue(ctx, lc);
+    if (!isObjectOrFunction(lc)) return jsUndefined();
+    return unsafe { JS_GetPropertyStr(ctx, lc, cb_name) };
+}
+
+fn readWebIDLStringSequenceToSet(ctx: *JSContext, val: JSValue, target_set: JSValue): bool {
+    if (!isObjectOrFunction(val)) {
+        * = webidlThrowTypeError(ctx, "The value is not iterable.");
+        return false;
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const sym = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") };
+    const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym, "iterator") };
+    const iter_atom = JS_ValueToAtom(ctx, sym_iter);
+    const iter_fn = JS_GetProperty(ctx, val, iter_atom);
+    JS_FreeAtom(ctx, iter_atom);
+    JS_FreeValue(ctx, sym_iter);
+    JS_FreeValue(ctx, sym);
+    JS_FreeValue(ctx, g);
+    if (jsIsException(iter_fn)) return false;
+    if (!JS_IsFunction(ctx, iter_fn)) {
+        JS_FreeValue(ctx, iter_fn);
+        * = webidlThrowTypeError(ctx, "The object is not iterable.");
+        return false;
+    }
+    const iter = jsCall0(ctx, iter_fn, val);
+    JS_FreeValue(ctx, iter_fn);
+    if (jsIsException(iter)) return false;
+    if (!isObjectOrFunction(iter)) {
+        JS_FreeValue(ctx, iter);
+        * = webidlThrowTypeError(ctx, "Iterator result is not an object.");
+        return false;
+    }
+    defer JS_FreeValue(ctx, iter);
+    const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
+    if (jsIsException(next_fn)) return false;
+    if (!JS_IsFunction(ctx, next_fn)) {
+        JS_FreeValue(ctx, next_fn);
+        * = webidlThrowTypeError(ctx, "Iterator 'next' is not callable.");
+        return false;
+    }
+    defer JS_FreeValue(ctx, next_fn);
+    while (true) {
+        const step = jsCall0(ctx, next_fn, iter);
+        if (jsIsException(step)) return false;
+        if (!isObjectOrFunction(step)) {
+            JS_FreeValue(ctx, step);
+            * = webidlThrowTypeError(ctx, "Iterator step is not an object.");
+            return false;
+        }
+        const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+        if (jsIsException(done_v)) {
+            JS_FreeValue(ctx, step);
+            return false;
+        }
+        const done_i = JS_ToBool(ctx, done_v);
+        JS_FreeValue(ctx, done_v);
+        if (done_i < 0) {
+            JS_FreeValue(ctx, step);
+            return false;
+        }
+        if (done_i > 0) {
+            JS_FreeValue(ctx, step);
+            break;
+        }
+        const item_v = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+        JS_FreeValue(ctx, step);
+        if (jsIsException(item_v)) return false;
+        const item_s = jsToStringValue(ctx, item_v);
+        JS_FreeValue(ctx, item_v);
+        if (jsIsException(item_s)) return false;
+        jsSetAdd(ctx, target_set, item_s);
+        JS_FreeValue(ctx, item_s);
+    }
+    return true;
+}
+
+fn readLifecycleCallback(ctx: *JSContext, proto: JSValue, cb_name: [*:0]const u8, callbacks_obj: JSValue): bool {
+    const cb = unsafe { JS_GetPropertyStr(ctx, proto, cb_name) };
+    if (jsIsException(cb)) return false;
+    if (!jsIsUndefined(cb)) {
+        if (!JS_IsFunction(ctx, cb)) {
+            JS_FreeValue(ctx, cb);
+            * = webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': lifecycle callback is not a function.");
+            return false;
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, callbacks_obj, cb_name, cb); }
+    } else {
+        JS_FreeValue(ctx, cb);
+    }
+    return true;
+}
+
+fn upgradeMatchingInShadowTree(
+    ctx: *JSContext,
+    node: JSValue,
+    tag_name: []const u8,
+    has_extends: bool,
+    extends_tag: []const u8,
+    ctor: JSValue,
+    up_opts: JSValue,
+) {
+    if (!isObjectOrFunction(node)) return;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropIntOrNeg1(ctx, node, "nodeType");
+    if (nt == 1) {
+        let ns_val = unsafe { JS_GetPropertyStr(ctx, node, "_namespaceURI") };
+        if (jsIsUndefined(ns_val)) {
+            JS_FreeValue(ctx, ns_val);
+            ns_val = unsafe { JS_GetPropertyStr(ctx, node, "namespaceURI") };
+        }
+        let is_xhtml = true;
+        if (!jsIsUndefined(ns_val) && !jsIsNull(ns_val)) {
+            let nlen: usize = 0;
+            const nptr = JS_ToCStringLen2(ctx, &nlen, ns_val, 0);
+            if (nptr != null) {
+                is_xhtml = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, "http://www.w3.org/1999/xhtml");
+                JS_FreeCString(ctx, nptr);
+            }
+        }
+        JS_FreeValue(ctx, ns_val);
+
+        if (is_xhtml) {
+            if (local_s := getElementLocalLower(ctx, node, alloc)) {
+                defer heFree(alloc, local_s);
+                let matched = false;
+                if (has_extends) {
+                    if (std.mem.eql(u8, local_s, extends_tag)) {
+                        const is_attr = getCustomIsValueJs(ctx, node);
+                        if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
+                            let ilen: usize = 0;
+                            const iptr = JS_ToCStringLen2(ctx, &ilen, is_attr, 0);
+                            if (iptr != null) {
+                                matched = std.mem.eql(u8, unsafe { iptr.?[0..ilen] }, tag_name);
+                                JS_FreeCString(ctx, iptr);
+                            }
+                        }
+                        JS_FreeValue(ctx, is_attr);
+                    }
+                } else {
+                    matched = std.mem.eql(u8, local_s, tag_name);
+                }
+                if (matched) {
+                    upgradeCustomElementInternal(ctx, node, ctor, up_opts);
+                }
+            }
+        }
+    }
+
+    const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
+    if (isObjectOrFunction(sr)) {
+        upgradeMatchingInShadowTree(ctx, sr, tag_name, has_extends, extends_tag, ctor, up_opts);
+    }
+    JS_FreeValue(ctx, sr);
+
+    let kids = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
+    if (!isObjectOrFunction(kids) || getPropIntOrNeg1(ctx, kids, "length") == 0) {
+        const alt_kids = unsafe { JS_GetPropertyStr(ctx, node, "_children") };
+        if (isObjectOrFunction(alt_kids) && getPropIntOrNeg1(ctx, alt_kids, "length") > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
+    }
+    if (isObjectOrFunction(kids)) {
+        const k_len = getPropIntOrNeg1(ctx, kids, "length");
+        let ki: i32 = 0;
+        while (ki < k_len) : (ki += 1) {
+            const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+            upgradeMatchingInShadowTree(ctx, child, tag_name, has_extends, extends_tag, ctor, up_opts);
+            JS_FreeValue(ctx, child);
+        }
+    }
+    JS_FreeValue(ctx, kids);
+}
+
 @c fn qjs_cer_define(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_custom_element_registry_class_id);
     if (ptr == null) return jsException();
@@ -1339,6 +1527,13 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
     const state = getCeRealmState(ctx) orelse return jsUndefined();
     const alloc = std.heap.c_allocator;
 
+    // 1. IsConstructor(constructor)
+    const ctor = unsafe { argv[1] };
+    if (JS_IsConstructor(ctx, ctor) == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.");
+    }
+
+    // 2. Validate custom element name
     const name_arg = unsafe { argv[0] };
     let name_len: usize = 0;
     const name_ptr = JS_ToCStringLen2(ctx, &name_len, name_arg, 0);
@@ -1356,14 +1551,10 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
         return webidlThrowDOMException(ctx, msg, "SyntaxError");
     }
 
-    const ctor = unsafe { argv[1] };
-    if (!JS_IsFunction(ctx, ctor)) {
-        return webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.");
-    }
-
     const tag_name_js = jsNewString(ctx, tag_name);
     defer JS_FreeValue(ctx, tag_name_js);
 
+    // 3. Check duplicate name / constructor
     if (jsCollHas(ctx, state.registry_map, tag_name_js)) {
         let buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(
@@ -1377,6 +1568,7 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
         return webidlThrowDOMException(ctx, "Failed to execute 'define' on 'CustomElementRegistry': this constructor has already been used with this registry", "NotSupportedError");
     }
 
+    // 4. Parse options.extends
     let extends_tag_js = jsNull();
     let extends_tag_buf: []u8 = g_empty_u8_arr[0..0];
     let has_extends = false;
@@ -1390,6 +1582,10 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
                 return webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': parameter 3 ('options') is not an object.");
             }
             const ext_val = unsafe { JS_GetPropertyStr(ctx, options, "extends") };
+            if (jsIsException(ext_val)) {
+                JS_FreeValue(ctx, extends_tag_js);
+                return jsException();
+            }
             if (!jsIsUndefined(ext_val) && !jsIsNull(ext_val)) {
                 let ext_len: usize = 0;
                 const ext_ptr = JS_ToCStringLen2(ctx, &ext_len, ext_val, 0);
@@ -1428,106 +1624,130 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
         }
     }
 
-    // disabledFeatures
-    const disabled_features = jsNewGlobalInstance(ctx, "Set");
-    const df_prop = unsafe { JS_GetPropertyStr(ctx, ctor, "disabledFeatures") };
-    if (JS_IsArray(df_prop)) {
-        const df_len = getPropIntOrNeg1(ctx, df_prop, "length");
-        let di: i32 = 0;
-        while (di < df_len) : (di += 1) {
-            const item = JS_GetPropertyUint32(ctx, df_prop, @as(u32, @intCast(di)));
-            const item_s = jsToStringValue(ctx, item);
-            if (!jsIsException(item_s)) {
-                jsSetAdd(ctx, disabled_features, item_s);
-            }
-            JS_FreeValue(ctx, item_s);
-            JS_FreeValue(ctx, item);
+    // 5. Check element definition is running flag (per-realm)
+    if (state.element_definition_is_running) {
+        JS_FreeValue(ctx, extends_tag_js);
+        return webidlThrowDOMException(ctx, "Failed to execute 'define' on 'CustomElementRegistry': element definition is running.", "NotSupportedError");
+    }
+    state.element_definition_is_running = true;
+    let def_running_guard = true;
+    defer {
+        if (def_running_guard) {
+            state.element_definition_is_running = false;
         }
     }
-    JS_FreeValue(ctx, df_prop);
 
-    const form_assoc_prop = unsafe { JS_GetPropertyStr(ctx, ctor, "formAssociated") };
-    const form_associated = JS_ToBool(ctx, form_assoc_prop) > 0;
-    JS_FreeValue(ctx, form_assoc_prop);
-
-    // observedAttributes
-    const observed_set = jsNewGlobalInstance(ctx, "Set");
-    const attrs_key = jsNewString(ctx, "attributes");
-    if (!jsCollHas(ctx, disabled_features, attrs_key)) {
-        const obs_arr = unsafe { JS_GetPropertyStr(ctx, ctor, "observedAttributes") };
-        if (isObjectOrFunction(obs_arr)) {
-            if (JS_IsArray(obs_arr)) {
-                const oa_len = getPropIntOrNeg1(ctx, obs_arr, "length");
-                let oi: i32 = 0;
-                while (oi < oa_len) : (oi += 1) {
-                    const item = JS_GetPropertyUint32(ctx, obs_arr, @as(u32, @intCast(oi)));
-                    const item_s = jsToStringValue(ctx, item);
-                    if (!jsIsException(item_s)) {
-                        jsSetAdd(ctx, observed_set, item_s);
-                    }
-                    JS_FreeValue(ctx, item_s);
-                    JS_FreeValue(ctx, item);
-                }
-            } else {
-                const g = JS_GetGlobalObject(ctx);
-                const sym = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") };
-                const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym, "iterator") };
-                const iter_atom = JS_ValueToAtom(ctx, sym_iter);
-                const iter_fn = JS_GetProperty(ctx, obs_arr, iter_atom);
-                if (JS_IsFunction(ctx, iter_fn)) {
-                    const iter = jsCall0(ctx, iter_fn, obs_arr);
-                    if (isObjectOrFunction(iter)) {
-                        const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
-                        while (JS_IsFunction(ctx, next_fn)) {
-                            const step = jsCall0(ctx, next_fn, iter);
-                            if (!isObjectOrFunction(step)) {
-                                JS_FreeValue(ctx, step);
-                                break;
-                            }
-                            const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
-                            const is_done = JS_ToBool(ctx, done_v) > 0;
-                            JS_FreeValue(ctx, done_v);
-                            if (is_done) {
-                                JS_FreeValue(ctx, step);
-                                break;
-                            }
-                            const val_v = unsafe { JS_GetPropertyStr(ctx, step, "value") };
-                            const val_s = jsToStringValue(ctx, val_v);
-                            if (!jsIsException(val_s)) jsSetAdd(ctx, observed_set, val_s);
-                            JS_FreeValue(ctx, val_s);
-                            JS_FreeValue(ctx, val_v);
-                            JS_FreeValue(ctx, step);
-                        }
-                        JS_FreeValue(ctx, next_fn);
-                    }
-                    JS_FreeValue(ctx, iter);
-                }
-                JS_FreeValue(ctx, iter_fn);
-                JS_FreeAtom(ctx, iter_atom);
-                JS_FreeValue(ctx, sym_iter);
-                JS_FreeValue(ctx, sym);
-                JS_FreeValue(ctx, g);
-            }
-        }
-        JS_FreeValue(ctx, obs_arr);
-    }
-    JS_FreeValue(ctx, attrs_key);
-    jsCollSet(ctx, state.observed_attrs_map, ctor, observed_set);
-    JS_FreeValue(ctx, observed_set);
-
+    // 6. Get(constructor, "prototype") FIRST
     const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    if (jsIsException(proto)) {
+        JS_FreeValue(ctx, extends_tag_js);
+        return jsException();
+    }
     if (!isObjectOrFunction(proto)) {
         JS_FreeValue(ctx, proto);
-        JS_FreeValue(ctx, disabled_features);
         JS_FreeValue(ctx, extends_tag_js);
         return webidlThrowTypeError(ctx, "Failed to execute 'define' on 'CustomElementRegistry': constructor prototype is not an object.");
     }
-    const attr_cb = unsafe { JS_GetPropertyStr(ctx, proto, "attributeChangedCallback") };
-    if (JS_IsFunction(ctx, attr_cb)) {
+    defer JS_FreeValue(ctx, proto);
+
+    // 7. Get lifecycle callbacks from prototype in exact spec order
+    const callbacks_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, callbacks_obj);
+    if (!readLifecycleCallback(ctx, proto, "connectedCallback", callbacks_obj) ||
+        !readLifecycleCallback(ctx, proto, "disconnectedCallback", callbacks_obj) ||
+        !readLifecycleCallback(ctx, proto, "connectedMoveCallback", callbacks_obj) ||
+        !readLifecycleCallback(ctx, proto, "adoptedCallback", callbacks_obj) ||
+        !readLifecycleCallback(ctx, proto, "attributeChangedCallback", callbacks_obj))
+    {
+        JS_FreeValue(ctx, extends_tag_js);
+        return jsException();
+    }
+
+    const attr_cb = unsafe { JS_GetPropertyStr(ctx, callbacks_obj, "attributeChangedCallback") };
+    const has_attr_cb = JS_IsFunction(ctx, attr_cb);
+
+    // 8. If attributeChangedCallback is defined, get(constructor, "observedAttributes")
+    const observed_set = jsNewGlobalInstance(ctx, "Set");
+    defer JS_FreeValue(ctx, observed_set);
+    if (has_attr_cb) {
+        const obs_val = unsafe { JS_GetPropertyStr(ctx, ctor, "observedAttributes") };
+        if (jsIsException(obs_val)) {
+            JS_FreeValue(ctx, attr_cb);
+            JS_FreeValue(ctx, extends_tag_js);
+            return jsException();
+        }
+        if (!jsIsUndefined(obs_val)) {
+            const ok = readWebIDLStringSequenceToSet(ctx, obs_val, observed_set);
+            JS_FreeValue(ctx, obs_val);
+            if (!ok) {
+                JS_FreeValue(ctx, attr_cb);
+                JS_FreeValue(ctx, extends_tag_js);
+                return jsException();
+            }
+        } else {
+            JS_FreeValue(ctx, obs_val);
+        }
+    }
+
+    // 9. Get(constructor, "disabledFeatures")
+    const disabled_features = jsNewGlobalInstance(ctx, "Set");
+    const df_prop = unsafe { JS_GetPropertyStr(ctx, ctor, "disabledFeatures") };
+    if (jsIsException(df_prop)) {
+        JS_FreeValue(ctx, disabled_features);
+        JS_FreeValue(ctx, attr_cb);
+        JS_FreeValue(ctx, extends_tag_js);
+        return jsException();
+    }
+    if (!jsIsUndefined(df_prop)) {
+        const ok = readWebIDLStringSequenceToSet(ctx, df_prop, disabled_features);
+        JS_FreeValue(ctx, df_prop);
+        if (!ok) {
+            JS_FreeValue(ctx, disabled_features);
+            JS_FreeValue(ctx, attr_cb);
+            JS_FreeValue(ctx, extends_tag_js);
+            return jsException();
+        }
+    } else {
+        JS_FreeValue(ctx, df_prop);
+    }
+
+    // 10. Get(constructor, "formAssociated")
+    const form_assoc_prop = unsafe { JS_GetPropertyStr(ctx, ctor, "formAssociated") };
+    if (jsIsException(form_assoc_prop)) {
+        JS_FreeValue(ctx, disabled_features);
+        JS_FreeValue(ctx, attr_cb);
+        JS_FreeValue(ctx, extends_tag_js);
+        return jsException();
+    }
+    const fa_bool_i = JS_ToBool(ctx, form_assoc_prop);
+    JS_FreeValue(ctx, form_assoc_prop);
+    if (fa_bool_i < 0) {
+        JS_FreeValue(ctx, disabled_features);
+        JS_FreeValue(ctx, attr_cb);
+        JS_FreeValue(ctx, extends_tag_js);
+        return jsException();
+    }
+    const form_associated = fa_bool_i > 0;
+
+    // 11. If formAssociated is true, get four additional callbacks on prototype
+    if (form_associated) {
+        if (!readLifecycleCallback(ctx, proto, "formAssociatedCallback", callbacks_obj) ||
+            !readLifecycleCallback(ctx, proto, "formResetCallback", callbacks_obj) ||
+            !readLifecycleCallback(ctx, proto, "formDisabledCallback", callbacks_obj) ||
+            !readLifecycleCallback(ctx, proto, "formStateRestoreCallback", callbacks_obj))
+        {
+            JS_FreeValue(ctx, disabled_features);
+            JS_FreeValue(ctx, attr_cb);
+            JS_FreeValue(ctx, extends_tag_js);
+            return jsException();
+        }
+    }
+
+    jsCollSet(ctx, state.observed_attrs_map, ctor, observed_set);
+    if (has_attr_cb) {
         jsCollSet(ctx, state.callbacks_map, ctor, attr_cb);
     }
     JS_FreeValue(ctx, attr_cb);
-    JS_FreeValue(ctx, proto);
 
     const def_obj = JS_NewObject(ctx);
     unsafe {
@@ -1536,46 +1756,28 @@ fn createCustomElementRegistryInstance(ctx: *JSContext): JSValue {
         * = JS_SetPropertyStr(ctx, def_obj, "extendsTag", extends_tag_js);
         * = JS_SetPropertyStr(ctx, def_obj, "formAssociated", jsBool(form_associated));
         * = JS_SetPropertyStr(ctx, def_obj, "disabledFeatures", disabled_features);
+        * = JS_SetPropertyStr(ctx, def_obj, "lifecycleCallbacks", JS_DupValue(ctx, callbacks_obj));
     }
     jsCollSet(ctx, state.registry_map, tag_name_js, def_obj);
     jsCollSet(ctx, state.by_ctor_map, ctor, def_obj);
     JS_FreeValue(ctx, def_obj);
 
-    // Upgrade existing matching elements in document
+    // 12. Unset element definition is running flag BEFORE upgrading custom elements
+    state.element_definition_is_running = false;
+    def_running_guard = false;
+
+    // 13. Upgrade existing matching elements in shadow-including tree order
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
     if (isObjectOrFunction(doc)) {
-        const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
-        if (JS_IsFunction(ctx, qsa)) {
-            let sel_js = jsUndefined();
-            if (has_extends) {
-                let sel_buf: [512]u8 = undefined;
-                const sel = std.fmt.bufPrint(sel_buf[0..], "{s}[is=\"{s}\"]", .{ extends_tag_buf, tag_name }) catch tag_name;
-                sel_js = jsNewString(ctx, sel);
-            } else {
-                sel_js = JS_DupValue(ctx, tag_name_js);
-            }
-            const existing = jsCall1(ctx, qsa, doc, sel_js);
-            JS_FreeValue(ctx, sel_js);
-            if (isObjectOrFunction(existing)) {
-                const up_opts = JS_NewObject(ctx);
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, up_opts, "tagName", JS_DupValue(ctx, tag_name_js));
-                    * = JS_SetPropertyStr(ctx, up_opts, "fireConnectedCallback", jsBool(true));
-                }
-                const ex_len = getPropIntOrNeg1(ctx, existing, "length");
-                let ei: i32 = 0;
-                while (ei < ex_len) : (ei += 1) {
-                    const el = JS_GetPropertyUint32(ctx, existing, @as(u32, @intCast(ei)));
-                    upgradeCustomElementInternal(ctx, el, ctor, up_opts);
-                    JS_FreeValue(ctx, el);
-                }
-                JS_FreeValue(ctx, up_opts);
-            }
-            JS_FreeValue(ctx, existing);
+        const up_opts = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, up_opts, "tagName", JS_DupValue(ctx, tag_name_js));
+            * = JS_SetPropertyStr(ctx, up_opts, "fireConnectedCallback", jsBool(true));
         }
-        JS_FreeValue(ctx, qsa);
+        upgradeMatchingInShadowTree(ctx, doc, tag_name, has_extends, extends_tag_buf, ctor, up_opts);
+        JS_FreeValue(ctx, up_opts);
     }
     JS_FreeValue(ctx, doc);
 
@@ -1939,6 +2141,23 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
         return jsBool(isCtorProtoOfElement(ctx, ctor, el));
     }
     return jsBool(true);
+}
+
+@c fn qjs_helper_get_ce_callback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const el = unsafe { argv[0] };
+    if (!isObjectOrFunction(el)) return jsUndefined();
+    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const ctor = unsafe { JS_GetPropertyStr(ctx, el, "constructor") };
+    defer JS_FreeValue(ctx, ctor);
+    if (!isObjectOrFunction(ctor)) return jsUndefined();
+    const cb_name_arg = unsafe { argv[1] };
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, cb_name_arg, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    return getStoredLifecycleCallback(ctx, state, ctor, unsafe { @ptrCast(ptr.?) });
 }
 
 @c fn qjs_helper_upgrade_custom_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2641,6 +2860,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
         current_custom_elements: cer_inst,
         dialog_return_values: jsNewGlobalInstance(ctx, "WeakMap"),
         dialog_modal_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        element_definition_is_running: false,
     };
     const state_holder = JS_NewObjectClass(ctx, g_ce_realm_state_class_id);
     if (!jsIsUndefined(state_holder) && !jsIsException(state_holder)) {
@@ -2658,6 +2878,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineMethod(ctx, global_obj, "__capsurf_hasDisabledFeature", qjs_helper_has_disabled_feature, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementDefinition", qjs_helper_get_ce_def, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementByCtor", qjs_helper_get_ce_by_ctor, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementCallback", qjs_helper_get_ce_callback, 2);
     webidlDefineMethod(ctx, global_obj, "notifyCustomElementAttributeChanged", qjs_helper_notify_attr_changed, 5);
     webidlDefineMethod(ctx, global_obj, "upgradeCustomElement", qjs_helper_upgrade_custom_element, 3);
 

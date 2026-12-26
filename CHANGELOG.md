@@ -3562,3 +3562,14 @@
   - [src/cdp/network.cp](file:///data/dev/capsurf/src/cdp/network.cp)：`g_stored_bodies` / `g_cached_docs` / `g_pending_fetch_bodies`（`-270 KB` `.tdata`）。
   - [src/cdp/session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：`g_cache_entries` / `g_bc_pending` / `g_worker_upstream`（`-133 KB` `.tdata`）。
 - 实测验收：`.tdata` 由 `1,562,152 B`（`1.49 MiB`）直降至 **`616 B`（`0.00 MiB`, `-99.96%`）**；`/root/.cap/bin/capsurf` 体积降至 **`16.71 MiB`（`17,523,616 B`）**，守护进程空闲 RSS 同步由 `~7.5 MiB` 降至 **`5.55 MiB`（`5,688 KB`）**；`cpc brief --strict-raii` 与 `verify_live_takeover.py` 全项 PASS；同步更新 [README.md](file:///data/dev/capsurf/README.md)。
+
+## Phase 2839 (2026-12-27) — 🚀 **第一梯队 WPT 扩面攻坚首战大捷（`custom-elements` / `navigation-api` / `trusted-types`）+ WPT 升级至 `2026-12-26`**
+- **WPT 上游更新**：`test/wpt/.wpt/` 由 `6efb1b12b`（`2026-08-29`）更新至 **`2a34bc4097`（`2026-12-26`）**；`css/css-ui/parsing/outline-color-computed.html` 自动 **`3/3 PASS`**，`test/stats.db` 升至 **`11,697 PASS / 0 FAIL / 104 UPSTREAM_BUG`（`99.12%`）**。
+- **新建独立模块 [src/js/impl/trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)**（接入 [src/js/dom_binding.cp](file:///data/dev/capsurf/src/js/dom_binding.cp)）：完整实现 `TrustedHTML` / `TrustedScript` / `TrustedScriptURL` / `TrustedTypePolicy` / `TrustedTypePolicyFactory` + `trustedTypes` 实例（`createPolicy`/`defaultPolicy`/`is*`/`empty*`/`getAttributeType`/`getPropertyType`）。
+- **Navigation API P0+P1（[src/js/impl/web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)）**：实现会话历史条目状态模型、`NavigationHistoryEntry`/`NavigationDestination` 槽位、`currentEntry`/`entries()`/`canGoBack`/`canGoForward`、`updateCurrentEntry`、`NavigateEvent.intercept` 枚举校验与同文档导航事件流（`navigate`/`currententrychange`/`navigatesuccess`/`navigateerror`）。
+- **Custom Elements 规范对齐（[src/js/impl/html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp), [src/js/impl/node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/index_doc_ext_impl.cp)）**：修复 `define()` 检查顺序与异常透传、`shadow-including tree order` 升级以及 4 处生命周期回调强引用回退。
+- **首轮扩面抽样实测（64 文件，`10/64 -> 29/64` 文件，`50/162 -> 331/435` subtests，0 崩溃）**：
+  - `custom-elements`：subtests `29/59 (49.2%) -> 54/59 (91.5%)`（原基线 `17/17 = 148/148` 零回归）。
+  - `navigation-api`：files `4/30 -> 11/30 (+7)`，subtests `8/54 -> 17/54`。
+  - `trusted-types`：files `5/30 -> 17/30 (+12)`，subtests `13/49 -> 260/322 (80.7%)`。
+  - 全部 6 个新增/修改 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。

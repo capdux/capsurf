@@ -1,0 +1,781 @@
+// src/js/impl/trusted_types_impl.cp
+// W3C Trusted Types native CP implementation:
+// - TrustedHTML, TrustedScript, TrustedScriptURL
+// - TrustedTypePolicy
+// - TrustedTypePolicyFactory (+ global.trustedTypes)
+// - Sink helpers: ttIsHtml, ttExtractHtmlValue
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_SetClassProto,
+    JS_SetConstructor,
+    JS_GetPropertyStr,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_IsFunction,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
+    jsBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+@c {
+    fn JS_ToString(ctx: *JSContext, val: JSValue): JSValue;
+}
+
+const HTML_NAMESPACE: []const u8 = "http://www.w3.org/1999/xhtml";
+const SVG_NAMESPACE: []const u8 = "http://www.w3.org/2000/svg";
+
+let g_trusted_html_class_id: u32 = 0;
+let g_trusted_script_class_id: u32 = 0;
+let g_trusted_script_url_class_id: u32 = 0;
+let g_trusted_type_policy_class_id: u32 = 0;
+let g_trusted_type_policy_factory_class_id: u32 = 0;
+
+struct TrustedValueData {
+    value: JSValue;
+}
+
+struct TrustedTypePolicyData {
+    name: JSValue;
+    create_html: JSValue;
+    create_script: JSValue;
+    create_script_url: JSValue;
+}
+
+struct TrustedTypePolicyFactoryData {
+    empty_html: JSValue;
+    empty_script: JSValue;
+    default_policy: JSValue;
+}
+
+// ============================================================================
+// Shared internal helpers
+// ============================================================================
+
+fn ttIllegalCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn ttCreateValueObject(ctx: *JSContext, class_id: u32, str_val: JSValue): JSValue {
+    const obj = JS_NewObjectClass(ctx, class_id);
+    if (jsIsException(obj)) return obj;
+    let data = unsafe { std.heap.c_allocator.create(TrustedValueData) } catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = TrustedValueData{ value: JS_DupValue(ctx, str_val) };
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+fn ttValueFinalizer(rt: *JSRuntime, val: JSValue, class_id: u32) {
+    if (ptr := JS_GetOpaque(val, class_id)) {
+        const d = unsafe { @as(*TrustedValueData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, d.value);
+        unsafe { std.heap.c_allocator.destroy(d); }
+    }
+}
+
+fn ttValueGcMark(
+    rt: *JSRuntime,
+    val: JSValue,
+    class_id: u32,
+    mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?,
+) {
+    if (ptr := JS_GetOpaque(val, class_id)) {
+        const d = unsafe { @as(*TrustedValueData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.value, mark_func);
+    }
+}
+
+fn ttValueToString(ctx: *JSContext, this_val: JSValue, class_id: u32): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedValueData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.value);
+}
+
+fn ttIsClassInstance(val: JSValue, class_id: u32): bool {
+    if (class_id == 0 || val.tag != JS_TAG_OBJECT) return false;
+    return JS_GetOpaque(val, class_id) != null;
+}
+
+fn ttToAsciiLowerSlice(ctx: *JSContext, val: JSValue, buf: *([256]u8)): []const u8 {
+    let slen: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, val, 0) };
+    if (cstr == null) return "";
+    defer unsafe { JS_FreeCString(ctx, cstr); }
+    const copy_len = @min(slen, buf.len);
+    let i: usize = 0;
+    while (i < copy_len) : (i += 1) {
+        const ch = unsafe { cstr.?[i] };
+        if (ch >= 'A' && ch <= 'Z') {
+            buf[i] = ch + 32;
+        } else {
+            buf[i] = ch;
+        }
+    }
+    return buf[0..copy_len];
+}
+
+fn ttReadExactSlice(ctx: *JSContext, val: JSValue, buf: *([256]u8)): ([]const u8)? {
+    let slen: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, val, 0) };
+    if (cstr == null) return null;
+    defer unsafe { JS_FreeCString(ctx, cstr); }
+    if (slen > buf.len) return null;
+    let i: usize = 0;
+    while (i < slen) : (i += 1) {
+        buf[i] = unsafe { cstr.?[i] };
+    }
+    return buf[0..slen];
+}
+
+fn ttHasPrefix(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.mem.eql(u8, s[0..prefix.len], prefix);
+}
+
+fn ttEql(a: []const u8, b: []const u8): bool {
+    return std.mem.eql(u8, a, b);
+}
+
+// ============================================================================
+// TrustedHTML / TrustedScript / TrustedScriptURL callbacks
+// ============================================================================
+
+@c fn qjs_trusted_html_finalizer(rt: *JSRuntime, val: JSValue) {
+    ttValueFinalizer(rt, val, g_trusted_html_class_id);
+}
+
+@c fn qjs_trusted_html_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    ttValueGcMark(rt, val, g_trusted_html_class_id, mark_func);
+}
+
+@c fn qjs_trusted_html_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttIllegalCtor(ctx, new_target, argc, argv);
+}
+
+@c fn qjs_trusted_html_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return ttValueToString(ctx, this_val, g_trusted_html_class_id);
+}
+
+@c fn qjs_trusted_script_finalizer(rt: *JSRuntime, val: JSValue) {
+    ttValueFinalizer(rt, val, g_trusted_script_class_id);
+}
+
+@c fn qjs_trusted_script_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    ttValueGcMark(rt, val, g_trusted_script_class_id, mark_func);
+}
+
+@c fn qjs_trusted_script_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttIllegalCtor(ctx, new_target, argc, argv);
+}
+
+@c fn qjs_trusted_script_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return ttValueToString(ctx, this_val, g_trusted_script_class_id);
+}
+
+@c fn qjs_trusted_script_url_finalizer(rt: *JSRuntime, val: JSValue) {
+    ttValueFinalizer(rt, val, g_trusted_script_url_class_id);
+}
+
+@c fn qjs_trusted_script_url_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    ttValueGcMark(rt, val, g_trusted_script_url_class_id, mark_func);
+}
+
+@c fn qjs_trusted_script_url_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttIllegalCtor(ctx, new_target, argc, argv);
+}
+
+@c fn qjs_trusted_script_url_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return ttValueToString(ctx, this_val, g_trusted_script_url_class_id);
+}
+
+// ============================================================================
+// TrustedTypePolicy callbacks
+// ============================================================================
+
+@c fn qjs_tt_policy_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_trusted_type_policy_class_id)) {
+        const d = unsafe { @as(*TrustedTypePolicyData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, d.name);
+        JS_FreeValueRT(rt, d.create_html);
+        JS_FreeValueRT(rt, d.create_script);
+        JS_FreeValueRT(rt, d.create_script_url);
+        unsafe { std.heap.c_allocator.destroy(d); }
+    }
+}
+
+@c fn qjs_tt_policy_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_trusted_type_policy_class_id)) {
+        const d = unsafe { @as(*TrustedTypePolicyData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.name, mark_func);
+        JS_MarkValue(rt, d.create_html, mark_func);
+        JS_MarkValue(rt, d.create_script, mark_func);
+        JS_MarkValue(rt, d.create_script_url, mark_func);
+    }
+}
+
+@c fn qjs_tt_policy_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttIllegalCtor(ctx, new_target, argc, argv);
+}
+
+@c fn qjs_tt_policy_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedTypePolicyData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.name);
+}
+
+fn ttInvokePolicyCallback(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    kind: i32,
+): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedTypePolicyData, @ptrCast(ptr)) };
+    let cb = d.create_html;
+    let target_class_id = g_trusted_html_class_id;
+    let err_msg: []const u8 = "Policy does not implement createHTML.";
+    if (kind == 1) {
+        cb = d.create_script;
+        target_class_id = g_trusted_script_class_id;
+        err_msg = "Policy does not implement createScript.";
+    } else if (kind == 2) {
+        cb = d.create_script_url;
+        target_class_id = g_trusted_script_url_class_id;
+        err_msg = "Policy does not implement createScriptURL.";
+    }
+
+    if (jsIsUndefined(cb) || jsIsNull(cb) || !JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, err_msg);
+    }
+
+    const res = JS_Call(ctx, cb, this_val, argc, argv);
+    if (jsIsException(res)) return jsException();
+
+    let str_val = jsUndefined();
+    if (jsIsNull(res) || jsIsUndefined(res)) {
+        JS_FreeValue(ctx, res);
+        str_val = jsNewString(ctx, "");
+    } else {
+        str_val = JS_ToString(ctx, res);
+        JS_FreeValue(ctx, res);
+    }
+    if (jsIsException(str_val)) return jsException();
+
+    const wrapped = ttCreateValueObject(ctx, target_class_id, str_val);
+    JS_FreeValue(ctx, str_val);
+    return wrapped;
+}
+
+@c fn qjs_tt_policy_create_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttInvokePolicyCallback(ctx, this_val, argc, argv, 0);
+}
+
+@c fn qjs_tt_policy_create_script(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttInvokePolicyCallback(ctx, this_val, argc, argv, 1);
+}
+
+@c fn qjs_tt_policy_create_script_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttInvokePolicyCallback(ctx, this_val, argc, argv, 2);
+}
+
+// ============================================================================
+// TrustedTypePolicyFactory callbacks
+// ============================================================================
+
+@c fn qjs_tt_factory_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_trusted_type_policy_factory_class_id)) {
+        const d = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, d.empty_html);
+        JS_FreeValueRT(rt, d.empty_script);
+        JS_FreeValueRT(rt, d.default_policy);
+        unsafe { std.heap.c_allocator.destroy(d); }
+    }
+}
+
+@c fn qjs_tt_factory_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_trusted_type_policy_factory_class_id)) {
+        const d = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.empty_html, mark_func);
+        JS_MarkValue(rt, d.empty_script, mark_func);
+        JS_MarkValue(rt, d.default_policy, mark_func);
+    }
+}
+
+@c fn qjs_tt_factory_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return ttIllegalCtor(ctx, new_target, argc, argv);
+}
+
+@c fn qjs_tt_factory_get_empty_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.empty_html);
+}
+
+@c fn qjs_tt_factory_get_empty_script(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.empty_script);
+}
+
+@c fn qjs_tt_factory_get_default_policy(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    const d = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.default_policy);
+}
+
+fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const u8, out_cb: *JSValue): bool {
+    const val = unsafe { JS_GetPropertyStr(ctx, opts, prop_name) };
+    if (jsIsException(val)) return false;
+    if (jsIsUndefined(val) || jsIsNull(val)) {
+        JS_FreeValue(ctx, val);
+        out_cb.* = jsUndefined();
+        return true;
+    }
+    if (!JS_IsFunction(ctx, val)) {
+        JS_FreeValue(ctx, val);
+        * = webidlThrowTypeError(ctx, "TrustedTypePolicy callback must be a function.");
+        return false;
+    }
+    out_cb.* = val;
+    return true;
+}
+
+@c fn qjs_tt_factory_create_policy(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required.");
+    }
+
+    const name_val = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(name_val)) return jsException();
+
+    let name_len: usize = 0;
+    const name_cstr = unsafe { JS_ToCStringLen2(ctx, &name_len, name_val, 0) };
+    if (name_cstr == null) {
+        JS_FreeValue(ctx, name_val);
+        return jsException();
+    }
+    const is_default = (name_len == 7) && std.mem.eql(u8, unsafe { name_cstr.?[0..name_len] }, "default");
+    unsafe { JS_FreeCString(ctx, name_cstr); }
+
+    if (is_default && !jsIsNull(factory.default_policy)) {
+        JS_FreeValue(ctx, name_val);
+        return webidlThrowTypeError(ctx, "Policy with name \"default\" already exists.");
+    }
+
+    let create_html = jsUndefined();
+    let create_script = jsUndefined();
+    let create_script_url = jsUndefined();
+
+    if (argc >= 2) {
+        const opts = unsafe { argv[1] };
+        if (!jsIsUndefined(opts) && !jsIsNull(opts)) {
+            if (opts.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, name_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': parameter 2 is not of type 'TrustedTypePolicyOptions'.");
+            }
+            if (!ttReadOptionalCallback(ctx, opts, "createHTML", &create_html)) {
+                JS_FreeValue(ctx, name_val);
+                return jsException();
+            }
+            if (!ttReadOptionalCallback(ctx, opts, "createScript", &create_script)) {
+                JS_FreeValue(ctx, create_html);
+                JS_FreeValue(ctx, name_val);
+                return jsException();
+            }
+            if (!ttReadOptionalCallback(ctx, opts, "createScriptURL", &create_script_url)) {
+                JS_FreeValue(ctx, create_html);
+                JS_FreeValue(ctx, create_script);
+                JS_FreeValue(ctx, name_val);
+                return jsException();
+            }
+        }
+    }
+
+    const policy_obj = JS_NewObjectClass(ctx, g_trusted_type_policy_class_id);
+    if (jsIsException(policy_obj)) {
+        JS_FreeValue(ctx, create_html);
+        JS_FreeValue(ctx, create_script);
+        JS_FreeValue(ctx, create_script_url);
+        JS_FreeValue(ctx, name_val);
+        return jsException();
+    }
+
+    let pdata = unsafe { std.heap.c_allocator.create(TrustedTypePolicyData) } catch {
+        JS_FreeValue(ctx, policy_obj);
+        JS_FreeValue(ctx, create_html);
+        JS_FreeValue(ctx, create_script);
+        JS_FreeValue(ctx, create_script_url);
+        JS_FreeValue(ctx, name_val);
+        return jsException();
+    };
+    pdata.* = TrustedTypePolicyData{
+        name: name_val,
+        create_html: create_html,
+        create_script: create_script,
+        create_script_url: create_script_url,
+    };
+    * = JS_SetOpaque(policy_obj, pdata);
+
+    if (is_default) {
+        factory.default_policy = JS_DupValue(ctx, policy_obj);
+    }
+    return policy_obj;
+}
+
+@c fn qjs_tt_factory_is_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    if (argc < 1) return jsBool(false);
+    return jsBool(ttIsClassInstance(unsafe { argv[0] }, g_trusted_html_class_id));
+}
+
+@c fn qjs_tt_factory_is_script(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    if (argc < 1) return jsBool(false);
+    return jsBool(ttIsClassInstance(unsafe { argv[0] }, g_trusted_script_class_id));
+}
+
+@c fn qjs_tt_factory_is_script_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    if (argc < 1) return jsBool(false);
+    return jsBool(ttIsClassInstance(unsafe { argv[0] }, g_trusted_script_url_class_id));
+}
+
+@c fn qjs_tt_factory_get_attribute_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required.");
+    }
+
+    let tag_buf: [256]u8 = [0; 256];
+    let attr_buf: [256]u8 = [0; 256];
+    let ns_buf: [256]u8 = [0; 256];
+    let attr_ns_buf: [256]u8 = [0; 256];
+
+    const tag = ttToAsciiLowerSlice(ctx, unsafe { argv[0] }, &tag_buf);
+    const attr = ttToAsciiLowerSlice(ctx, unsafe { argv[1] }, &attr_buf);
+
+    let is_html = true;
+    let is_svg = false;
+    if (argc >= 3) {
+        const ns_arg = unsafe { argv[2] };
+        if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
+            if (ns_slice := ttReadExactSlice(ctx, ns_arg, &ns_buf)) {
+                if (ns_slice.len == 0 || ttEql(ns_slice, HTML_NAMESPACE)) {
+                    is_html = true;
+                } else if (ttEql(ns_slice, SVG_NAMESPACE)) {
+                    is_html = false;
+                    is_svg = true;
+                } else {
+                    is_html = false;
+                }
+            } else {
+                is_html = false;
+            }
+        }
+    }
+
+    if (argc >= 4) {
+        const attr_ns_arg = unsafe { argv[3] };
+        if (!jsIsUndefined(attr_ns_arg) && !jsIsNull(attr_ns_arg)) {
+            if (ans := ttReadExactSlice(ctx, attr_ns_arg, &attr_ns_buf)) {
+                if (ans.len > 0) return jsNull();
+            } else {
+                return jsNull();
+            }
+        }
+    }
+
+    if (is_html) {
+        if (ttHasPrefix(attr, "on")) return jsNewString(ctx, "TrustedScript");
+        if (ttEql(tag, "iframe") && ttEql(attr, "srcdoc")) return jsNewString(ctx, "TrustedHTML");
+        if (ttEql(tag, "script") && ttEql(attr, "src")) return jsNewString(ctx, "TrustedScriptURL");
+        return jsNull();
+    }
+
+    if (is_svg) {
+        if (ttHasPrefix(attr, "on")) return jsNewString(ctx, "TrustedScript");
+        return jsNull();
+    }
+
+    return jsNull();
+}
+
+@c fn qjs_tt_factory_get_property_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_trusted_type_policy_factory_class_id) ?? return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required.");
+    }
+
+    let tag_buf: [256]u8 = [0; 256];
+    let prop_buf: [256]u8 = [0; 256];
+    let ns_buf: [256]u8 = [0; 256];
+
+    const tag = ttToAsciiLowerSlice(ctx, unsafe { argv[0] }, &tag_buf);
+    const prop = ttReadExactSlice(ctx, unsafe { argv[1] }, &prop_buf) ?? return jsNull();
+
+    let is_html = true;
+    if (argc >= 3) {
+        const ns_arg = unsafe { argv[2] };
+        if (!jsIsUndefined(ns_arg) && !jsIsNull(ns_arg)) {
+            if (ns_slice := ttReadExactSlice(ctx, ns_arg, &ns_buf)) {
+                is_html = ns_slice.len == 0 || ttEql(ns_slice, HTML_NAMESPACE);
+            } else {
+                is_html = false;
+            }
+        }
+    }
+
+    if (!is_html) return jsNull();
+
+    if (ttEql(prop, "innerHTML") || ttEql(prop, "outerHTML")) {
+        return jsNewString(ctx, "TrustedHTML");
+    }
+    if (ttEql(tag, "iframe") && ttEql(prop, "srcdoc")) {
+        return jsNewString(ctx, "TrustedHTML");
+    }
+    if (ttEql(tag, "script")) {
+        if (ttEql(prop, "src")) return jsNewString(ctx, "TrustedScriptURL");
+        if (ttEql(prop, "text") || ttEql(prop, "textContent") || ttEql(prop, "innerText")) {
+            return jsNewString(ctx, "TrustedScript");
+        }
+    }
+    return jsNull();
+}
+
+// ============================================================================
+// Registration & Sink Helpers
+// ============================================================================
+
+fn ttRegisterValueInterface(
+    ctx: *JSContext,
+    rt: *JSRuntime,
+    global_obj: JSValue,
+    class_id: *u32,
+    name: [*:0]const u8,
+    finalizer: (@c fn(rt: *JSRuntime, val: JSValue))?,
+    gc_mark: (@c fn(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?))?,
+    ctor_fn: (@c fn(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    to_string_fn: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+) {
+    if (class_id.* == 0) * = JS_NewClassID(rt, class_id);
+    let def = JSClassDef{
+        class_name: name,
+        finalizer: finalizer,
+        gc_mark: gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, class_id.*, &def);
+    const name_slice = std.mem.span(name);
+    webidlRegisterDescriptor(class_id.*, 0, name_slice);
+
+    const proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, proto, "toString", to_string_fn, 0);
+    webidlDefineMethod(ctx, proto, "toJSON", to_string_fn, 0);
+    webidlDefineMethod(ctx, proto, "valueOf", to_string_fn, 0);
+    webidlDefineToStringTag(ctx, proto, name_slice);
+    JS_SetClassProto(ctx, class_id.*, JS_DupValue(ctx, proto));
+
+    const ctor = unsafe { JS_NewCFunction2(ctx, ctor_fn, name, 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, name, JS_DupValue(ctx, ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    JS_FreeValue(ctx, ctor);
+    JS_FreeValue(ctx, proto);
+}
+
+pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 1. TrustedHTML
+    ttRegisterValueInterface(
+        ctx,
+        rt,
+        global_obj,
+        &g_trusted_html_class_id,
+        "TrustedHTML",
+        qjs_trusted_html_finalizer,
+        qjs_trusted_html_gc_mark,
+        qjs_trusted_html_ctor,
+        qjs_trusted_html_to_string,
+    );
+
+    // 2. TrustedScript
+    ttRegisterValueInterface(
+        ctx,
+        rt,
+        global_obj,
+        &g_trusted_script_class_id,
+        "TrustedScript",
+        qjs_trusted_script_finalizer,
+        qjs_trusted_script_gc_mark,
+        qjs_trusted_script_ctor,
+        qjs_trusted_script_to_string,
+    );
+
+    // 3. TrustedScriptURL
+    ttRegisterValueInterface(
+        ctx,
+        rt,
+        global_obj,
+        &g_trusted_script_url_class_id,
+        "TrustedScriptURL",
+        qjs_trusted_script_url_finalizer,
+        qjs_trusted_script_url_gc_mark,
+        qjs_trusted_script_url_ctor,
+        qjs_trusted_script_url_to_string,
+    );
+
+    // 4. TrustedTypePolicy
+    if (g_trusted_type_policy_class_id == 0) * = JS_NewClassID(rt, &g_trusted_type_policy_class_id);
+    let policy_def = JSClassDef{
+        class_name: "TrustedTypePolicy",
+        finalizer: qjs_tt_policy_finalizer,
+        gc_mark: qjs_tt_policy_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_trusted_type_policy_class_id, &policy_def);
+    webidlRegisterDescriptor(g_trusted_type_policy_class_id, 0, "TrustedTypePolicy");
+
+    const policy_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, policy_proto, "name", qjs_tt_policy_get_name, null);
+    webidlDefineMethod(ctx, policy_proto, "createHTML", qjs_tt_policy_create_html, 1);
+    webidlDefineMethod(ctx, policy_proto, "createScript", qjs_tt_policy_create_script, 1);
+    webidlDefineMethod(ctx, policy_proto, "createScriptURL", qjs_tt_policy_create_script_url, 1);
+    webidlDefineToStringTag(ctx, policy_proto, "TrustedTypePolicy");
+    JS_SetClassProto(ctx, g_trusted_type_policy_class_id, JS_DupValue(ctx, policy_proto));
+
+    const policy_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tt_policy_ctor, "TrustedTypePolicy", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, policy_ctor, policy_proto);
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "TrustedTypePolicy", JS_DupValue(ctx, policy_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    JS_FreeValue(ctx, policy_ctor);
+    JS_FreeValue(ctx, policy_proto);
+
+    // 5. TrustedTypePolicyFactory + global.trustedTypes
+    if (g_trusted_type_policy_factory_class_id == 0) * = JS_NewClassID(rt, &g_trusted_type_policy_factory_class_id);
+    let factory_def = JSClassDef{
+        class_name: "TrustedTypePolicyFactory",
+        finalizer: qjs_tt_factory_finalizer,
+        gc_mark: qjs_tt_factory_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_trusted_type_policy_factory_class_id, &factory_def);
+    webidlRegisterDescriptor(g_trusted_type_policy_factory_class_id, 0, "TrustedTypePolicyFactory");
+
+    const factory_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, factory_proto, "emptyHTML", qjs_tt_factory_get_empty_html, null);
+    webidlDefineGetterSetter(ctx, factory_proto, "emptyScript", qjs_tt_factory_get_empty_script, null);
+    webidlDefineGetterSetter(ctx, factory_proto, "defaultPolicy", qjs_tt_factory_get_default_policy, null);
+    webidlDefineMethod(ctx, factory_proto, "createPolicy", qjs_tt_factory_create_policy, 1);
+    webidlDefineMethod(ctx, factory_proto, "isHTML", qjs_tt_factory_is_html, 1);
+    webidlDefineMethod(ctx, factory_proto, "isScript", qjs_tt_factory_is_script, 1);
+    webidlDefineMethod(ctx, factory_proto, "isScriptURL", qjs_tt_factory_is_script_url, 1);
+    webidlDefineMethod(ctx, factory_proto, "getAttributeType", qjs_tt_factory_get_attribute_type, 2);
+    webidlDefineMethod(ctx, factory_proto, "getPropertyType", qjs_tt_factory_get_property_type, 2);
+    webidlDefineToStringTag(ctx, factory_proto, "TrustedTypePolicyFactory");
+    JS_SetClassProto(ctx, g_trusted_type_policy_factory_class_id, JS_DupValue(ctx, factory_proto));
+
+    const factory_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tt_factory_ctor, "TrustedTypePolicyFactory", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, factory_ctor, factory_proto);
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "TrustedTypePolicyFactory", JS_DupValue(ctx, factory_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+
+    const factory_inst = JS_NewObjectClass(ctx, g_trusted_type_policy_factory_class_id);
+    if (!jsIsException(factory_inst)) {
+        const empty_str = jsNewString(ctx, "");
+        const empty_html = ttCreateValueObject(ctx, g_trusted_html_class_id, empty_str);
+        const empty_script = ttCreateValueObject(ctx, g_trusted_script_class_id, empty_str);
+        JS_FreeValue(ctx, empty_str);
+
+        if (fdata := unsafe { std.heap.c_allocator.create(TrustedTypePolicyFactoryData) } catch null) {
+            fdata.* = TrustedTypePolicyFactoryData{
+                empty_html: empty_html,
+                empty_script: empty_script,
+                default_policy: jsNull(),
+            };
+            * = JS_SetOpaque(factory_inst, fdata);
+            * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "trustedTypes", JS_DupValue(ctx, factory_inst), JS_PROP_CONFIGURABLE) };
+        } else {
+            JS_FreeValue(ctx, empty_html);
+            JS_FreeValue(ctx, empty_script);
+        }
+        JS_FreeValue(ctx, factory_inst);
+    }
+
+    JS_FreeValue(ctx, factory_ctor);
+    JS_FreeValue(ctx, factory_proto);
+}
+
+pub fn ttIsHtml(ctx: *JSContext, val: JSValue): bool {
+    * = ctx;
+    return ttIsClassInstance(val, g_trusted_html_class_id);
+}
+
+pub fn ttExtractHtmlValue(ctx: *JSContext, val: JSValue): JSValue {
+    if (ttIsClassInstance(val, g_trusted_html_class_id)) {
+        if (ptr := JS_GetOpaque(val, g_trusted_html_class_id)) {
+            const d = unsafe { @as(*TrustedValueData, @ptrCast(ptr)) };
+            return JS_DupValue(ctx, d.value);
+        }
+    }
+    return JS_DupValue(ctx, val);
+}

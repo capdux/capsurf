@@ -1932,7 +1932,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                 }
                 JS_FreeValue(ctx, upgrade_ce);
             } else {
-                const cc = JS_GetPropertyStr(ctx, node, "connectedCallback");
+                const cc = getCeLifecycleCallback(ctx, node, "connectedCallback", "connectedCallback");
                 if (JS_IsFunction(ctx, cc)) {
                     let dummy: [1]JSValue = [jsUndefined()];
                     const cr = unsafe { JS_Call(ctx, cc, node, 0, @ptrCast(&dummy[0])) };
@@ -1985,6 +1985,28 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     }
 }
 
+fn getCeLifecycleCallback(ctx: *JSContext, node: JSValue, cb_name: [*:0]const u8, cb_slice: []const u8): JSValue {
+    const cb = JS_GetPropertyStr(ctx, node, cb_name);
+    if (JS_IsFunction(ctx, cb)) return cb;
+    JS_FreeValue(ctx, cb);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const get_cb = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementCallback");
+    defer JS_FreeValue(ctx, get_cb);
+    if (JS_IsFunction(ctx, get_cb)) {
+        const name_str = jsNewString(ctx, cb_slice);
+        defer JS_FreeValue(ctx, name_str);
+        let args: [2]JSValue = [node, name_str];
+        const fb = unsafe { JS_Call(ctx, get_cb, g, 2, @ptrCast(&args[0])) };
+        if (jsIsException(fb)) {
+            clearExc(ctx);
+            return jsUndefined();
+        }
+        return fb;
+    }
+    return jsUndefined();
+}
+
 fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     if (node.tag != JS_TAG_OBJECT) return;
     const nt = getNodeType(ctx, node);
@@ -2006,7 +2028,7 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     }
     if (nt != ELEMENT_NODE) return;
 
-    const dc = JS_GetPropertyStr(ctx, node, "disconnectedCallback");
+    const dc = getCeLifecycleCallback(ctx, node, "disconnectedCallback", "disconnectedCallback");
     if (JS_IsFunction(ctx, dc)) {
         let dummy: [1]JSValue = [jsUndefined()];
         const dr = unsafe { JS_Call(ctx, dc, node, 0, @ptrCast(&dummy[0])) };
@@ -2128,7 +2150,7 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
     }
 
     if (nt == ELEMENT_NODE && old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObj(old_doc, new_doc)) {
-        const ac = JS_GetPropertyStr(ctx, node, "adoptedCallback");
+        const ac = getCeLifecycleCallback(ctx, node, "adoptedCallback", "adoptedCallback");
         if (JS_IsFunction(ctx, ac)) {
             let args: [2]JSValue = [old_doc, new_doc];
             const ar = unsafe { JS_Call(ctx, ac, node, 2, @ptrCast(&args[0])) };

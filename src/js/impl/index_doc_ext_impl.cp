@@ -1370,7 +1370,19 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
         JS_FreeValue(ctx, attrs);
 
         if (!deSameObj(old_doc, new_doc)) {
-            const acb = JS_GetPropertyStr(ctx, n, "adoptedCallback");
+            let acb = JS_GetPropertyStr(ctx, n, "adoptedCallback");
+            if (!JS_IsFunction(ctx, acb)) {
+                JS_FreeValue(ctx, acb);
+                acb = jsUndefined();
+                const get_cb = deGetGlobalOrFallback(ctx, global, "__capsurf_getCustomElementCallback");
+                if (JS_IsFunction(ctx, get_cb)) {
+                    const name_val = jsNewString(ctx, "adoptedCallback");
+                    let args_cb: [2]JSValue = [n, name_val];
+                    acb = deClearException(ctx, unsafe { JS_Call(ctx, get_cb, global, 2, @ptrCast(&args_cb[0])) });
+                    JS_FreeValue(ctx, name_val);
+                }
+                JS_FreeValue(ctx, get_cb);
+            }
             if (JS_IsFunction(ctx, acb)) {
                 let args: [2]JSValue = [old_doc, new_doc];
                 JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, acb, n, 2, &args)));

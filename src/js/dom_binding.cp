@@ -38,6 +38,7 @@ import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_im
 import { registerStreamsCoreClasses } from "./impl/streams_core_impl.cp";
 import { registerXPathClasses } from "./impl/xpath_impl.cp";
 import { registerWebApisMiscClasses } from "./impl/web_apis_misc_impl.cp";
+import { registerTrustedTypesClasses } from "./impl/trusted_types_impl.cp";
 import { registerCssTypedOmClasses } from "./impl/css_typed_om_impl.cp";
 import { registerCollectionsNodeClasses } from "./impl/collections_node_impl.cp";
 import { registerFetchCore } from "./impl/fetch_core_impl.cp";
@@ -8722,6 +8723,7 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
         const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
         const g = JS_GetGlobalObject(ctx);
         registerWebApisMiscClasses(ctx, rt, g);
+        registerTrustedTypesClasses(ctx, rt, g);
         JS_FreeValue(ctx, g);
     }
     return jsUndefined();
