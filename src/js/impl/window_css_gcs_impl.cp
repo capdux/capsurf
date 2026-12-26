@@ -3571,11 +3571,16 @@ fn gcsTryFastSingleSizingComputed(
                  std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
                  std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
                  std.ascii.eqlIgnoreCase(mv_trim, "stretch"));
+            const is_min_auto = (std.mem.eql(u8, prop_kebab, "min-width") ||
+                std.mem.eql(u8, prop_kebab, "min-height") ||
+                std.mem.eql(u8, prop_kebab, "min-inline-size") ||
+                std.mem.eql(u8, prop_kebab, "min-block-size")) &&
+                std.ascii.eqlIgnoreCase(mv_trim, "auto");
             const is_calc_size_used = (is_sizing_used || needs_cs_norm) && gcsContainsAsciiCI(mv, "calc-size(");
             const is_math = gcsContainsAsciiCI(mv, "calc(") || gcsContainsAsciiCI(mv, "sibling-") ||
                 gcsContainsAsciiCI(mv, "min(") || gcsContainsAsciiCI(mv, "max(") ||
                 gcsContainsAsciiCI(mv, "clamp(");
-            if (is_math || is_calc_size_used || is_intrinsic_kw) {
+            if (is_math || is_calc_size_used || is_intrinsic_kw || is_min_auto) {
                 const changed_by_anim = (pre_val == null) || !std.mem.eql(u8, mv, pre_val.?);
                 const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, prop_kebab);
                 let non_lazy_sizing = false;
@@ -4197,12 +4202,17 @@ fn gcsFinalizeLiveComputedMap(
                  std.ascii.eqlIgnoreCase(mv_trim, "max-content") ||
                  std.ascii.eqlIgnoreCase(mv_trim, "fit-content") ||
                  std.ascii.eqlIgnoreCase(mv_trim, "stretch"));
+            const is_min_auto = (std.mem.eql(u8, ks, "min-width") ||
+                std.mem.eql(u8, ks, "min-height") ||
+                std.mem.eql(u8, ks, "min-inline-size") ||
+                std.mem.eql(u8, ks, "min-block-size")) &&
+                std.ascii.eqlIgnoreCase(mv_trim, "auto");
             const is_calc_size_used = (is_sizing_used || is_minmax_sizing) && gcsContainsAsciiCI(mv, "calc-size(");
             const is_math_or_shape = gcsContainsAsciiCI(mv, "calc(") || gcsContainsAsciiCI(mv, "sibling-") ||
                 gcsContainsAsciiCI(mv, "min(") || gcsContainsAsciiCI(mv, "max(") ||
                 gcsContainsAsciiCI(mv, "clamp(") ||
                 ((std.mem.eql(u8, ks, "clip-path") || std.mem.eql(u8, ks, "shape-outside")) && gcsContainsAsciiCI(mv, "round "));
-            if (!is_math_or_shape && !is_calc_size_used && !is_intrinsic_kw) continue;
+            if (!is_math_or_shape && !is_calc_size_used && !is_intrinsic_kw && !is_min_auto) continue;
             const pv_opt = gcsMapGetOpt(ctx, alloc, pre_snapshot, ks);
             const changed_by_anim = (pv_opt == null) || !std.mem.eql(u8, mv, pv_opt.?);
             const in_ak = gcsIsObj(anim_keys) && gcsMapHas(ctx, anim_keys, ks);
@@ -6072,7 +6082,8 @@ fn gcsGetComputedDefaultValue(
     if (std.mem.eql(u8, lower, "block-size") || std.mem.eql(u8, lower, "inline-size") ||
         std.mem.startsWith(u8, lower, "scroll-padding") || std.mem.startsWith(u8, lower, "inset-")) return "auto";
     if (std.mem.eql(u8, lower, "min-block-size") || std.mem.eql(u8, lower, "min-inline-size")) return "auto";
-    if (std.mem.eql(u8, lower, "max-block-size") || std.mem.eql(u8, lower, "max-inline-size")) return "none";
+    if (std.mem.eql(u8, lower, "max-width") || std.mem.eql(u8, lower, "max-height") ||
+        std.mem.eql(u8, lower, "max-block-size") || std.mem.eql(u8, lower, "max-inline-size")) return "none";
     if (std.mem.eql(u8, lower, "fill-rule")) return "nonzero";
     if (std.mem.eql(u8, lower, "vertical-align") || std.mem.eql(u8, lower, "alignment-baseline") ||
         std.mem.eql(u8, lower, "baseline-shift")) return "baseline";

@@ -3502,3 +3502,12 @@
 ## P2789 (2026-12-26) — Fix `grid-baseline-002/003` Fallback Regression (`0 px PASS`), Preserve `self-baseline/ 40/42` & `fit-content 36/36`
 - `src/layout/taffy_driver.cp:18291-18312`: only record `fallback_offset` inside `td_findFirstInFlowBaselineOffset` when a child returns a real non-null baseline (no longer synthesizing `c_lay.size.height` on empty children and breaking `.inline-block` fallback at `L18817`).
 - Verified **`grid-baseline-002.html` (`1/1 PASS, 94ms`)**, **`grid-baseline-003.html` (`1/1 PASS, 82ms`)**, **`grid-fit-content-tracks-dont-stretch-001.html` (`36/36 PASS, 272ms`)**, and **`self-baseline/` (`40/42, 3.8s`)**.
+
+### Phase 2832 (2026-12-27) — 🏆 `/css/css-grid/` 与 `/css/css-values/` 双目录 100% 清零！WPT 11,680 / 11,801 (98.97%, FAIL=14, +12 PASS / 0 reg)
+- **CSS Grid 100% 清零（`0 FAIL`）**：
+  - 集成并验收 `cp_agy` `813b8ee55`（`grid.cp` `.ComputeSize` 恢复 `saved_lay` 同步还原 `cache` + `flexbox.cp` `!is_row` 基线探测传 `known_height: null`），`grid-baseline-001.html` `0px PASS`；
+  - `src/layout/taffy_driver.cp`, `src/render/painter.cp`：实现 Multicol 直接 Grid 子元素行带分片（Row-track Fragmentation）、统一 `1/64px` `col_stride` 量化与 `non_uniform_b` 直角边框外边缘 `@round` 抗锯齿（`grid-item-mixed-baseline-004.html` `0px PASS`）；修复 `<br clear="all">` 调用 `td_effectiveBrClear`（`grid-item-self-baseline-001.html` `0px PASS`）；新增单字无空白、非 list-item/Grid/Flex/inline-block 块盒溢出比例步进对齐（`grid-floats-no-intrude-002.html` `0px PASS`，`css/css-lists/` `178/182` 0 回归）；
+  - 数学证实 `grid-self-baseline-vertical-lr-007.html` ref 硬编码 `15.5px` 与 `vertical-rl-007-ref.html` `16px` 互斥，归类 `UPSTREAM_BUG`。
+- **CSS Values `calc-size/animation` 8/8 全部 100% PASS（3,676 / 3,676 子测试全绿，`css/css-values/` 0 FAIL）**：
+  - `src/js/impl/window_hit_pointer_impl.cp`：预驻留 9-atom 单遍 DFS + `js_element_get_id` O(1) 直读 + `has_managed` 空快退，根除 `appendChild` 时 `whpSyncNamedGlobalsImpl` 的 $O(N^2)$ 性能瓶颈；
+  - `src/js/impl/animations_css_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`：补齐 CSS Transitions 缺失 sizing 属性（`initial`/`unset`/`neutral`）回退 `"auto"`/`"none"`、`max-width`/`max-height` 默认值 `"none"`、离散 `min-*: auto` 重算、`height: stretch` 求值、`wpHasDefiniteCbH` 非确定包含块 `%` 规范处理、`isValidCalcSizeDepth` 深度放宽至 32，以及接入 `cp_agy` `6172b664b` 并在 `normalizeCalcSizeExpr` 对超展开预算 `raw_size_expansion > CSS_MATH_AST_MAX_NODES` 保留原串不提前化简。

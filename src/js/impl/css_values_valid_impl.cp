@@ -2447,7 +2447,7 @@ fn replaceWordSizeWithPx(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn isValidCalcSizeDepth(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8, depth: i32): bool {
-    if (depth > 16) return false;
+    if (depth > 32) return false;
     const t = trimCss(raw_tok);
     if (!startsWithIgnoreCase(t, "calc-size(") || t.len < 12 || t[t.len - 1] != ')') return false;
     let d: i32 = 0;

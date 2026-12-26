@@ -503,16 +503,16 @@ fn whpIsInstanceByName(ctx: *JSContext, global: JSValue, val: JSValue, ctor_name
 //            Window Event Handlers, reportError, window.length
 // ============================================================================
 
-fn whpGetElTagLower(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8 {
-    let tag_v = unsafe { JS_GetPropertyStr(ctx, el, "localName") };
-    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
-        JS_FreeValue(ctx, tag_v);
-        tag_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+fn whpGetArrayLenAtom(ctx: *JSContext, arr: JSValue, atom_length: u32): u32 {
+    const lv = JS_GetProperty(ctx, arr, atom_length);
+    defer JS_FreeValue(ctx, lv);
+    let n: i32 = 0;
+    if (JS_ToInt32(ctx, &n, lv) < 0) {
+        whpClearExc(ctx);
+        return 0;
     }
-    defer JS_FreeValue(ctx, tag_v);
-    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) return "";
-    const s = whpToStr(ctx, alloc, tag_v);
-    return whpLowerAscii(alloc, s);
+    if (n < 0) return 0;
+    return @as(u32, @intCast(n));
 }
 
 fn whpGetElAttrStr(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8): JSValue {
@@ -533,11 +533,53 @@ fn whpGetElAttrStr(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8): JSVa
     return unsafe { JS_GetPropertyStr(ctx, el, attr_name) };
 }
 
-fn whpIsFrameLikeEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
-    const tag = whpGetElTagLower(ctx, alloc, el);
-    if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) return true;
-    if (std.mem.eql(u8, tag, "object") || std.mem.eql(u8, tag, "embed")) {
-        const cw = unsafe { JS_GetPropertyStr(ctx, el, "contentWindow") };
+fn whpGetElIdFast(ctx: *JSContext, el: JSValue, atom_id: u32): JSValue {
+    const id_v = JS_GetProperty(ctx, el, atom_id);
+    if (jsIsException(id_v)) {
+        whpClearExc(ctx);
+        return whpGetElAttrStr(ctx, el, "id");
+    }
+    if (id_v.tag == JS_TAG_STRING) {
+        return id_v;
+    }
+    JS_FreeValue(ctx, id_v);
+    return whpGetElAttrStr(ctx, el, "id");
+}
+
+fn whpIsFrameLikeElFast(ctx: *JSContext, el: JSValue, atom_local_name: u32, atom_tag_name: u32, atom_content_window: u32): bool {
+    let tag_v = JS_GetProperty(ctx, el, atom_local_name);
+    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = JS_GetProperty(ctx, el, atom_tag_name);
+    }
+    defer JS_FreeValue(ctx, tag_v);
+    if (tag_v.tag != JS_TAG_STRING) {
+        if (jsIsException(tag_v)) whpClearExc(ctx);
+        return false;
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tag_v, 0);
+    if (ptr == null) {
+        whpClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    // Fast length reject: only "frame" (5), "embed" (5), "iframe" (6), "object" (6) can match
+    if (len != 5 && len != 6) return false;
+    const s = unsafe { ptr.?[0..len] };
+    if (len == 6) {
+        if (std.ascii.eqlIgnoreCase(s, "iframe")) return true;
+        if (std.ascii.eqlIgnoreCase(s, "object")) {
+            const cw = JS_GetProperty(ctx, el, atom_content_window);
+            const ok = jsToBool(ctx, cw);
+            JS_FreeValue(ctx, cw);
+            return ok;
+        }
+        return false;
+    }
+    if (std.ascii.eqlIgnoreCase(s, "frame")) return true;
+    if (std.ascii.eqlIgnoreCase(s, "embed")) {
+        const cw = JS_GetProperty(ctx, el, atom_content_window);
         const ok = jsToBool(ctx, cw);
         JS_FreeValue(ctx, cw);
         return ok;
@@ -545,8 +587,36 @@ fn whpIsFrameLikeEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): boo
     return false;
 }
 
-fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out_list: *ManagedVec<JSValue>) {
+fn whpWalkAndCollectNamed(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    root: JSValue,
+    iframes: *ManagedVec<JSValue>,
+    id_keys: *ManagedVec<[]const u8>,
+    id_els: *ManagedVec<JSValue>,
+    id_seen: *ManagedStringMap<u8>,
+) {
     if (!whpIsObj(root)) return;
+
+    const atom_node_type = JS_NewAtom(ctx, "nodeType");
+    defer JS_FreeAtom(ctx, atom_node_type);
+    const atom_children = JS_NewAtom(ctx, "_children");
+    defer JS_FreeAtom(ctx, atom_children);
+    const atom_length = JS_NewAtom(ctx, "length");
+    defer JS_FreeAtom(ctx, atom_length);
+    const atom_first_child = JS_NewAtom(ctx, "firstChild");
+    defer JS_FreeAtom(ctx, atom_first_child);
+    const atom_next_sibling = JS_NewAtom(ctx, "nextSibling");
+    defer JS_FreeAtom(ctx, atom_next_sibling);
+    const atom_local_name = JS_NewAtom(ctx, "localName");
+    defer JS_FreeAtom(ctx, atom_local_name);
+    const atom_tag_name = JS_NewAtom(ctx, "tagName");
+    defer JS_FreeAtom(ctx, atom_tag_name);
+    const atom_content_window = JS_NewAtom(ctx, "contentWindow");
+    defer JS_FreeAtom(ctx, atom_content_window);
+    const atom_id = JS_NewAtom(ctx, "id");
+    defer JS_FreeAtom(ctx, atom_id);
+
     let stack = ManagedVec<JSValue>.init(alloc);
     defer {
         for (item of stack.items) {
@@ -561,21 +631,49 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
             JS_FreeValue(ctx, node);
             continue;
         }
-        const nt = unsafe { JS_GetPropertyStr(ctx, node, "nodeType") };
+        const nt = JS_GetProperty(ctx, node, atom_node_type);
         let nt_i: i32 = 0;
         * = JS_ToInt32(ctx, &nt_i, nt);
         JS_FreeValue(ctx, nt);
+        if (nt_i == 3 || nt_i == 8) {
+            JS_FreeValue(ctx, node);
+            continue;
+        }
         if (nt_i == 1) {
-            out_list.push(JS_DupValue(ctx, node)) catch {};
+            if (whpIsFrameLikeElFast(ctx, node, atom_local_name, atom_tag_name, atom_content_window)) {
+                iframes.push(JS_DupValue(ctx, node)) catch {};
+            }
+            const id_v = whpGetElIdFast(ctx, node, atom_id);
+            if (id_v.tag == JS_TAG_STRING) {
+                let id_len: usize = 0;
+                const id_ptr = JS_ToCStringLen2(ctx, &id_len, id_v, 0);
+                if (id_ptr != null) {
+                    if (id_len > 0) {
+                        const id_slice = unsafe { id_ptr.?[0..id_len] };
+                        if (!id_seen.contains(id_slice)) {
+                            const id_copy = whpToStr(ctx, alloc, id_v);
+                            if (id_copy.len > 0) {
+                                id_seen.put(id_copy, 1) catch {};
+                                id_keys.push(id_copy) catch {};
+                                id_els.push(JS_DupValue(ctx, node)) catch {};
+                            }
+                        }
+                    }
+                    JS_FreeCString(ctx, id_ptr);
+                } else {
+                    whpClearExc(ctx);
+                }
+            }
+            JS_FreeValue(ctx, id_v);
         }
 
         // Traverse children without calling Element.prototype.querySelectorAll
-        const _kids = unsafe { JS_GetPropertyStr(ctx, node, "_children") };
+        const _kids = JS_GetProperty(ctx, node, atom_children);
         let used_kids_arr = false;
-        if (whpIsObj(_kids)) {
-            const klen = whpGetArrayLen(ctx, _kids);
+        if (JS_IsArray(_kids)) {
+            used_kids_arr = true;
+            const klen = whpGetArrayLenAtom(ctx, _kids, atom_length);
             if (klen > 0) {
-                used_kids_arr = true;
                 let i: i32 = @as(i32, @intCast(klen)) - 1;
                 while (i >= 0) : (i -= 1) {
                     const ch = JS_GetPropertyUint32(ctx, _kids, @as(u32, @intCast(i)));
@@ -587,13 +685,13 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
 
         if (!used_kids_arr) {
             let temp = ManagedVec<JSValue>.init(alloc);
-            let cur_ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+            let cur_ch = JS_GetProperty(ctx, node, atom_first_child);
             while (whpIsObj(cur_ch)) {
                 temp.push(cur_ch) catch {
                     JS_FreeValue(ctx, cur_ch);
                     break;
                 };
-                const next = unsafe { JS_GetPropertyStr(ctx, cur_ch, "nextSibling") };
+                const next = JS_GetProperty(ctx, cur_ch, atom_next_sibling);
                 cur_ch = next;
             }
             JS_FreeValue(ctx, cur_ch);
@@ -607,6 +705,93 @@ fn whpWalkConnectedElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSV
 
         JS_FreeValue(ctx, node);
     }
+}
+
+fn whpCountFrameLikeElements(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue): i32 {
+    if (!whpIsObj(root)) return 0;
+
+    const atom_node_type = JS_NewAtom(ctx, "nodeType");
+    defer JS_FreeAtom(ctx, atom_node_type);
+    const atom_children = JS_NewAtom(ctx, "_children");
+    defer JS_FreeAtom(ctx, atom_children);
+    const atom_length = JS_NewAtom(ctx, "length");
+    defer JS_FreeAtom(ctx, atom_length);
+    const atom_first_child = JS_NewAtom(ctx, "firstChild");
+    defer JS_FreeAtom(ctx, atom_first_child);
+    const atom_next_sibling = JS_NewAtom(ctx, "nextSibling");
+    defer JS_FreeAtom(ctx, atom_next_sibling);
+    const atom_local_name = JS_NewAtom(ctx, "localName");
+    defer JS_FreeAtom(ctx, atom_local_name);
+    const atom_tag_name = JS_NewAtom(ctx, "tagName");
+    defer JS_FreeAtom(ctx, atom_tag_name);
+    const atom_content_window = JS_NewAtom(ctx, "contentWindow");
+    defer JS_FreeAtom(ctx, atom_content_window);
+
+    let stack = ManagedVec<JSValue>.init(alloc);
+    defer {
+        for (item of stack.items) {
+            JS_FreeValue(ctx, item);
+        }
+    }
+    stack.push(JS_DupValue(ctx, root)) catch return 0;
+
+    let cnt: i32 = 0;
+    while (stack.items.len > 0) {
+        const node = stack.pop().?;
+        if (!whpIsObj(node)) {
+            JS_FreeValue(ctx, node);
+            continue;
+        }
+        const nt = JS_GetProperty(ctx, node, atom_node_type);
+        let nt_i: i32 = 0;
+        * = JS_ToInt32(ctx, &nt_i, nt);
+        JS_FreeValue(ctx, nt);
+        if (nt_i == 3 || nt_i == 8) {
+            JS_FreeValue(ctx, node);
+            continue;
+        }
+        if (nt_i == 1 && whpIsFrameLikeElFast(ctx, node, atom_local_name, atom_tag_name, atom_content_window)) {
+            cnt += 1;
+        }
+
+        const _kids = JS_GetProperty(ctx, node, atom_children);
+        let used_kids_arr = false;
+        if (JS_IsArray(_kids)) {
+            used_kids_arr = true;
+            const klen = whpGetArrayLenAtom(ctx, _kids, atom_length);
+            if (klen > 0) {
+                let i: i32 = @as(i32, @intCast(klen)) - 1;
+                while (i >= 0) : (i -= 1) {
+                    const ch = JS_GetPropertyUint32(ctx, _kids, @as(u32, @intCast(i)));
+                    stack.push(ch) catch JS_FreeValue(ctx, ch);
+                }
+            }
+        }
+        JS_FreeValue(ctx, _kids);
+
+        if (!used_kids_arr) {
+            let temp = ManagedVec<JSValue>.init(alloc);
+            let cur_ch = JS_GetProperty(ctx, node, atom_first_child);
+            while (whpIsObj(cur_ch)) {
+                temp.push(cur_ch) catch {
+                    JS_FreeValue(ctx, cur_ch);
+                    break;
+                };
+                const next = JS_GetProperty(ctx, cur_ch, atom_next_sibling);
+                cur_ch = next;
+            }
+            JS_FreeValue(ctx, cur_ch);
+            let i: isize = @as(isize, @intCast(temp.items.len)) - 1;
+            while (i >= 0) : (i -= 1) {
+                stack.push(temp.items[@as(usize, @intCast(i))]) catch {
+                    JS_FreeValue(ctx, temp.items[@as(usize, @intCast(i))]);
+                };
+            }
+        }
+
+        JS_FreeValue(ctx, node);
+    }
+    return cnt;
 }
 
 // func_data[0] = state { in_sync: bool, resolvers: {}, getters: {}, win_target: obj }
@@ -753,38 +938,36 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
     unsafe { * = JS_SetPropertyStr(ctx, state, "in_sync", jsBool(true)); }
     defer { unsafe { * = JS_SetPropertyStr(ctx, state, "in_sync", jsBool(false)); } }
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let elements = ManagedVec<JSValue>.init(alloc);
+    let iframes = ManagedVec<JSValue>.init(alloc);
     defer {
-        for (el of elements.items) {
+        for (el of iframes.items) {
             JS_FreeValue(ctx, el);
         }
     }
-    whpWalkConnectedElements(ctx, alloc, doc_el, &elements);
-
-    let iframes = ManagedVec<JSValue>.init(alloc);
 
     let id_keys = ManagedVec<[]const u8>.init(alloc);
     let id_els = ManagedVec<JSValue>.init(alloc);
+    defer {
+        for (el of id_els.items) {
+            JS_FreeValue(ctx, el);
+        }
+    }
     let id_seen = ManagedStringMap<u8>.init(alloc);
 
-    for (el of elements.items) {
-        if (whpIsFrameLikeEl(ctx, alloc, el)) {
-            iframes.push(el) catch {};
+    whpWalkAndCollectNamed(ctx, alloc, doc_el, &iframes, &id_keys, &id_els, &id_seen);
+
+    if (iframes.items.len == 0 && id_keys.items.len == 0) {
+        const hm_v = unsafe { JS_GetPropertyStr(ctx, state, "has_managed") };
+        const has_managed = jsToBool(ctx, hm_v);
+        JS_FreeValue(ctx, hm_v);
+        if (!has_managed) {
+            unsafe { * = JS_SetPropertyStr(ctx, state, "last_iframe_count", jsInt(0)); }
+            return 0;
         }
-        const id_v = whpGetElAttrStr(ctx, el, "id");
-        if (id_v.tag == JS_TAG_STRING) {
-            const id_s = whpToStr(ctx, alloc, id_v);
-            if (id_s.len > 0 && !id_seen.contains(id_s)) {
-                id_seen.put(id_s, 1) catch {};
-                id_keys.push(id_s) catch {};
-                id_els.push(el) catch {};
-            }
-        }
-        JS_FreeValue(ctx, id_v);
     }
 
     let next_keys = ManagedVec<[]const u8>.init(alloc);
@@ -927,7 +1110,10 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
     }
 
     const last_cnt = @as(i32, @intCast(iframes.items.len));
-    unsafe { * = JS_SetPropertyStr(ctx, state, "last_iframe_count", jsInt(last_cnt)); }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, state, "has_managed", jsBool(next_keys.items.len > 0));
+        * = JS_SetPropertyStr(ctx, state, "last_iframe_count", jsInt(last_cnt));
+    }
     return last_cnt;
 }
 
@@ -1236,22 +1422,11 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
     defer JS_FreeValue(ctx, doc_el);
     if (!whpIsObj(doc_el)) return jsInt(0);
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    let elements = ManagedVec<JSValue>.init(alloc);
-    defer {
-        for (el of elements.items) {
-            JS_FreeValue(ctx, el);
-        }
-    }
-    whpWalkConnectedElements(ctx, alloc, doc_el, &elements);
-
-    let cnt: i32 = 0;
-    for (el of elements.items) {
-        if (whpIsFrameLikeEl(ctx, alloc, el)) cnt += 1;
-    }
+    const cnt = whpCountFrameLikeElements(ctx, alloc, doc_el);
     return jsInt(cnt);
 }
 
@@ -1428,6 +1603,7 @@ fn installNamedGlobalsAndHandlers(ctx: *JSContext, global: JSValue) {
         * = JS_SetPropertyStr(ctx, state, "win_target", JS_DupValue(ctx, win_target));
         * = JS_SetPropertyStr(ctx, state, "defer_timers", jsBool(jsToBool(ctx, cur_dt)));
         * = JS_SetPropertyStr(ctx, state, "set_timeout_val", cur_st);
+        * = JS_SetPropertyStr(ctx, state, "has_managed", jsBool(false));
     }
     JS_FreeValue(ctx, cur_dt);
 

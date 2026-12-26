@@ -2740,6 +2740,22 @@ fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el:
     restoreAutoMinSizingInSnapshotWithRawMap(ctx, alloc, el, pseudo_s, snapshot, jsNull());
 }
 
+fn sizingLogicalPhysicalCounterpart(prop: []const u8, is_vert: bool): []const u8 {
+    if (std.mem.eql(u8, prop, "width")) return if (is_vert) "block-size" else "inline-size";
+    if (std.mem.eql(u8, prop, "height")) return if (is_vert) "inline-size" else "block-size";
+    if (std.mem.eql(u8, prop, "min-width")) return if (is_vert) "min-block-size" else "min-inline-size";
+    if (std.mem.eql(u8, prop, "min-height")) return if (is_vert) "min-inline-size" else "min-block-size";
+    if (std.mem.eql(u8, prop, "max-width")) return if (is_vert) "max-block-size" else "max-inline-size";
+    if (std.mem.eql(u8, prop, "max-height")) return if (is_vert) "max-inline-size" else "max-block-size";
+    if (std.mem.eql(u8, prop, "block-size")) return if (is_vert) "width" else "height";
+    if (std.mem.eql(u8, prop, "inline-size")) return if (is_vert) "height" else "width";
+    if (std.mem.eql(u8, prop, "min-block-size")) return if (is_vert) "min-width" else "min-height";
+    if (std.mem.eql(u8, prop, "min-inline-size")) return if (is_vert) "min-height" else "min-width";
+    if (std.mem.eql(u8, prop, "max-block-size")) return if (is_vert) "max-width" else "max-height";
+    if (std.mem.eql(u8, prop, "max-inline-size")) return if (is_vert) "max-height" else "max-width";
+    return "";
+}
+
 fn restorePreUsedCalcSizeInSnapshotWithRawMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue, provided_raw_map: JSValue) {
     let owned_raw_map = false;
     let raw_map = provided_raw_map;
@@ -2750,17 +2766,45 @@ fn restorePreUsedCalcSizeInSnapshotWithRawMap(ctx: *JSContext, alloc: std.mem.Al
     }
     defer if (owned_raw_map) JS_FreeValue(ctx, raw_map);
 
+    let is_vert = false;
+    if (wm := mapGetStr(ctx, alloc, snapshot, "writing-mode")) {
+        defer freeSlice(alloc, wm);
+        const wmt = trimAscii(wm);
+        is_vert = startsWithIgnoreCase(wmt, "vertical-") || startsWithIgnoreCase(wmt, "sideways-");
+    }
+
     const sizing_props: [13][]const u8 = [
         "width", "height", "min-width", "min-height", "max-width", "max-height",
         "inline-size", "block-size", "min-inline-size", "min-block-size",
         "max-inline-size", "max-block-size", "flex-basis",
     ];
     for (sp of sizing_props) {
+        const default_kw = if (std.mem.startsWith(u8, sp, "max-")) "none" else "auto";
         if (rv := mapGetStr(ctx, alloc, raw_map, sp)) {
             defer freeSlice(alloc, rv);
             const rt = trimAscii(rv);
             if (startsWithIgnoreCase(rt, "calc-size(") || isAnimIntrinsicKw(rt)) {
                 mapSetStr(ctx, snapshot, sp, rt);
+            } else if (eqlIgnoreCase(rt, "initial") || eqlIgnoreCase(rt, "unset")) {
+                mapSetStr(ctx, snapshot, sp, default_kw);
+            }
+        } else {
+            if (sv := mapGetStr(ctx, alloc, snapshot, sp)) {
+                freeSlice(alloc, sv);
+                let has_cp_val = false;
+                const cp_prop = sizingLogicalPhysicalCounterpart(sp, is_vert);
+                if (cp_prop.len > 0) {
+                    if (cv := mapGetStr(ctx, alloc, raw_map, cp_prop)) {
+                        defer freeSlice(alloc, cv);
+                        const ct = trimAscii(cv);
+                        if (!eqlIgnoreCase(ct, "initial") && !eqlIgnoreCase(ct, "unset")) {
+                            has_cp_val = true;
+                        }
+                    }
+                }
+                if (!has_cp_val) {
+                    mapSetStr(ctx, snapshot, sp, default_kw);
+                }
             }
         }
     }
@@ -9429,6 +9473,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 prev_opt = mapGetStr(ctx, alloc, st.last_style, "font-width");
             } else if (prev_opt == null && std.mem.eql(u8, prop, "font-width")) {
                 prev_opt = mapGetStr(ctx, alloc, st.last_style, "font-stretch");
+            } else if (prev_opt == null && isAnimSizingProp(prop)) {
+                prev_opt = getSizingUnderlyingFallback(ctx, alloc, st.last_style, prop);
             }
             defer if (s := prev_opt) freeSlice(alloc, s);
             let next_opt = mapGetStr(ctx, alloc, static_snapshot, prop);
@@ -9436,6 +9482,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 next_opt = mapGetStr(ctx, alloc, static_snapshot, "font-width");
             } else if (next_opt == null && std.mem.eql(u8, prop, "font-width")) {
                 next_opt = mapGetStr(ctx, alloc, static_snapshot, "font-stretch");
+            } else if (next_opt == null && isAnimSizingProp(prop)) {
+                next_opt = getSizingUnderlyingFallback(ctx, alloc, static_snapshot, prop);
             }
             defer if (s := next_opt) freeSlice(alloc, s);
             if (prev_opt == null || next_opt == null) continue;

@@ -3,7 +3,7 @@
 // and shorthand serialization (migrated from src/js/shim/cssom.js lines 5676-10134).
 
 import { OwnedBytes, ManagedVec } from "cap:col";
-import { normalizeCalcSizeString } from "cap:css";
+import { CSS_MATH_AST_MAX_NODES, CssMathSerializeOptions, parseCalcSizeStrict } from "cap:css";
 
 import {
     JSContext,
@@ -5768,7 +5768,9 @@ fn normalizeAnchorExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
 fn normalizeCalcSizeExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     const s = trimCss(raw);
     if (!startsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return s;
-    const out = normalizeCalcSizeString(alloc, s, null) catch return s;
+    const cs = parseCalcSizeStrict(alloc, s, false) catch return s;
+    if (cs.raw_size_expansion > CSS_MATH_AST_MAX_NODES) return s;
+    const out = cs.serializeWithOptions(alloc, CssMathSerializeOptions{ wrap_calc: false }) catch return s;
     return unsafe { alloc.dupe(u8, out.asSlice()) } catch s;
 }
 

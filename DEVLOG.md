@@ -2147,3 +2147,8 @@
 
 ### P2789 — `grid-baseline-002/003` Restored to `0 px PASS`
 - `td_findFirstInFlowBaselineOffset` (`taffy_driver.cp:18291-18312`) now stores `fallback_offset` only when `real_bl_opt` is non-null, restoring `inline-block` bottom margin-edge fallback for empty/scroll children. Confirmed `grid-item-content-baseline-001..003` are unrelated to `@round(...)` and kept all 3 `@round` sites (`self-baseline/` `40/42`).
+
+### Phase 2832 (2026-12-27) — `/css/css-grid/` 与 `/css/css-values/` 双目录 100% 清零（`FAIL: 27 -> 14`, `11,680 / 11,801 = 98.97%`）
+- **核心经验 1（`calc-size/animation` 8 文件一次性雪崩全绿 3,676/3,676）**：`whpSyncNamedGlobalsImpl` 消除 `appendChild` $O(N^2)$ 后，8 个文件不再超时暴露出 5 处精确规范缺口（Transition `initial`/`unset`/`neutral` 回退、`max-*` 默认 `"none"`、离散 `min-*: auto` 重算、`wpHasDefiniteCbH` indefinite `%` 基准、`normalizeCalcSizeExpr` 提前化简 `size/2+size/2` 销毁 `raw_size_expansion`），逐一源头修复即全绿。
+- **核心经验 2（1/255 亚像素级 Reftest 精准收尾）**：`grid-item-mixed-baseline-004` 的 Col 1/2 `51` vs `52` 源于布局 Step 5 `roundLayoutToCssSubpixels`（`1/64px`）与绘制期未量化 `mc_col_stride` 差 `0.003125px`，统一 `@round((col_inline + col_gap) * 64.0) / 64.0` 后 0px 对齐；`grid-item-self-baseline-001` 的 2px `2` vs `1` 源于 `<br clear="all">` 漏调 `td_effectiveBrClear` 致浮动重叠；`grid-floats-no-intrude-002` 的比例步进补全 `!isInlineBlock && !Grid/Flex` 对称守卫，确保 `css-lists 178/182` 与 4 个 Grid 全绿 0 回归。
+- **全量回归与门禁**：8 个修改 `.cp` 文件全部通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；`css/css-lists/` `178/182`、`self-baseline/` `41/42`、`subgrid/` `98/99`、`grid-definition/` `41/41`、`css-multicol/` `32/32` 全部 0 回归。

@@ -1213,13 +1213,23 @@ pub struct Canvas {
         if (has_custom_shape || non_uniform_r || non_uniform_b || collapsed_corners != null) {
             const pad_cx = rect.x + bl + @max(0.0, rect.width - bl - br) * 0.5;
             const pad_cy = rect.y + bt + @max(0.0, rect.height - bt - bb) * 0.5;
+            const use_rect_aa = (!has_custom_shape && r_tl == 0.0 && r_tr == 0.0 && r_br == 0.0 && r_bl == 0.0 && collapsed_corners == null);
+            const aa_cx = rect.x + rect.width * 0.5;
+            const aa_cy = rect.y + rect.height * 0.5;
+            const aa_half_w = rect.width * 0.5;
+            const aa_half_h = rect.height * 0.5;
             let py = y0;
             while (py < y1) : (py += 1) {
                 const py_f = @as(f32, @floatFromInt(py)) + 0.5;
                 let px = x0;
                 while (px < x1) : (px += 1) {
                     const px_f = @as(f32, @floatFromInt(px)) + 0.5;
-                    if (!isInsideOuterShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, r_tl, r_tr, r_br, r_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl)) {
+                    let edge_cov: f32 = 1.0;
+                    if (use_rect_aa) {
+                        const out_dist = @max(@abs(px_f - aa_cx) - aa_half_w, @abs(py_f - aa_cy) - aa_half_h);
+                        if (out_dist >= 0.5) continue;
+                        edge_cov = std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+                    } else if (!isInsideOuterShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, r_tl, r_tr, r_br, r_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl)) {
                         continue;
                     }
                     let final_color = if (has_conic)
@@ -1229,7 +1239,11 @@ pub struct Canvas {
 
                     let in_border = false;
                     let side_col = style.border_color;
-                    if (has_any_border && !isInsideInnerShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, bt, br, bb, bl, r_tl, r_tr, r_br, r_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl)) {
+                    const in_border_region = if (use_rect_aa)
+                        ((bt > 0.0 && py_f - rect.y < bt) || (bb > 0.0 && (rect.y + rect.height) - py_f < bb) || (bl > 0.0 && px_f - rect.x < bl) || (br > 0.0 && (rect.x + rect.width) - px_f < br))
+                    else
+                        !isInsideInnerShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, bt, br, bb, bl, r_tl, r_tr, r_br, r_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl);
+                    if (has_any_border && in_border_region) {
                         in_border = true;
                         const dx_l = px_f - rect.x;
                         const dx_r = (rect.x + rect.width) - px_f;
@@ -1280,17 +1294,20 @@ pub struct Canvas {
                     }
                     if ((!in_border || side_col.a < 255) && !bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         if (final_color.a > 0) {
-                            _.blendPixel(px, py, final_color);
+                            const blended_a = if (edge_cov < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(final_color.a)) * edge_cov))) else final_color.a;
+                            if (blended_a > 0) _.blendPixel(px, py, CssColor.rgba(final_color.r, final_color.g, final_color.b, blended_a));
                         }
                         if (has_bg_grad) {
                             const gc = style.bg_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f);
                             if (gc.a > 0) {
-                                _.blendPixel(px, py, gc);
+                                const blended_a = if (edge_cov < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(gc.a)) * edge_cov))) else gc.a;
+                                if (blended_a > 0) _.blendPixel(px, py, CssColor.rgba(gc.r, gc.g, gc.b, blended_a));
                             }
                         }
                     }
                     if (in_border && side_col.a > 0) {
-                        _.blendPixel(px, py, side_col);
+                        const blended_a = if (edge_cov < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(side_col.a)) * edge_cov))) else side_col.a;
+                        if (blended_a > 0) _.blendPixel(px, py, CssColor.rgba(side_col.r, side_col.g, side_col.b, blended_a));
                     }
                 }
             }
@@ -1373,20 +1390,20 @@ pub struct Canvas {
                         else
                             style.bg_color;
                         if (base_c.a > 0) {
-                            const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(base_c.a)) * edge_cov));
+                            const blended_a = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(base_c.a)) * edge_cov)));
                             _.blendPixel(px, py, CssColor.rgba(base_c.r, base_c.g, base_c.b, blended_a));
                         }
                         if (has_bg_grad) {
                             const gc = style.bg_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f);
                             if (gc.a > 0) {
-                                const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(gc.a)) * edge_cov));
+                                const blended_a = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(gc.a)) * edge_cov)));
                                 _.blendPixel(px, py, CssColor.rgba(gc.r, gc.g, gc.b, blended_a));
                             }
                         }
                     }
                     if (in_u_border && uniform_bc.a > 0) {
                         const bc = uniform_bc;
-                        const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
+                        const blended_a = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(bc.a)) * edge_cov)));
                         _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
                     }
                 }
@@ -11750,7 +11767,38 @@ fn paintNodeCore(
                                 if (is_mono_txt && allows_wrap_s && r.height >= eff_lh_s * 1.5 && r.width > 0.0) {
                                     canvas.drawScaledTextSteppedWrappedClipped(eff_draw_x, r.y, r.width, eff_lh_s, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
                                 } else {
-                                    canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                    let eff_step_x = text_step_x;
+                                    if (!is_ahem && !is_mono_txt && fsz >= 14.0 && text_step_x == 0.0 && text_x == r.x) {
+                                        if (ps := p_style_opt) {
+                                            const pn_m = &doc.nodes.items[@as(usize, parent_id)];
+                                            if (!ps.writing_mode.isVertical() && !ps.display.isInline() && !ps.display.isInlineBlock() && !ps.display.isContents() &&
+                                                !ps.display.isListItem() && !pn_m.hasTag("li") &&
+                                                !ps.has_before_content && !ps.has_after_content &&
+                                                ps.direction == .Ltr &&
+                                                std.mem.indexOfAny(u8, draw_slice, " \t\n\r") == null &&
+                                                !(pn_m.parent != NULL_NODE && @as(usize, pn_m.parent) < styles.len && !styles[@as(usize, pn_m.parent)].display.is_keyword && (styles[@as(usize, pn_m.parent)].display.pair.inside == .Grid || styles[@as(usize, pn_m.parent)].display.pair.inside == .Flex)) &&
+                                                pn_m.first_child == node_id && node.next_sibling == NULL_NODE &&
+                                                @as(usize, parent_id) < rects.len)
+                                            {
+                                                const cols = countUtf8Cols(draw_slice);
+                                                if (cols > 0) {
+                                                    const parent_rect = rects[@as(usize, parent_id)];
+                                                    const p_paint_m = ps.extractPaintStyle(parent_rect.width, 16.0, vw, vh);
+                                                    const p_pad_l = ps.padding_left.resolvePx(parent_rect.width, fsz, 16.0, vw, vh);
+                                                    const p_pad_r = ps.padding_right.resolvePx(parent_rect.width, fsz, 16.0, vw, vh);
+                                                    const parent_content_w = parent_rect.width - p_paint_m.border_left_width - p_paint_m.border_right_width - p_pad_l - p_pad_r;
+                                                    if (parent_content_w > 0.0) {
+                                                        const measured_w = LayoutTree.measureTextSegmentWithTabs(draw_slice, ps, 0.0);
+                                                        const drawn_w = @as(f32, @floatFromInt(cols)) * (8.0 * @max(1.0, scaled_h / 8.0));
+                                                        if (measured_w > 0.0 && measured_w <= parent_content_w + 0.5 && drawn_w > parent_content_w) {
+                                                            eff_step_x = measured_w / @as(f32, @floatFromInt(cols));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, eff_step_x, txt_color, active_clip);
                                 }
                             }
                         } else {
@@ -11921,7 +11969,7 @@ fn paintNodeCore(
         else
             @max(0.0, (mc_cw - (mc_n - 1.0) * mc_gap) / mc_n);
         mc_col_block = if (mc_is_vert) mc_cw else mc_ch;
-        mc_col_stride = mc_col_inline + mc_gap;
+        mc_col_stride = @round((mc_col_inline + mc_gap) * 64.0) / 64.0;
     }
 
     // Defect C (position-absolute-in-inline-007a..012):
@@ -11984,7 +12032,7 @@ fn paintNodeCore(
                 else
                     @max(0.0, (abs_mc_cw - (amc_n - 1.0) * amc_gap) / amc_n);
                 abs_mc_col_block = if (abs_mc_is_vert) abs_mc_cw else abs_mc_ch;
-                abs_mc_col_stride = abs_mc_col_inline + amc_gap;
+                abs_mc_col_stride = @round((abs_mc_col_inline + amc_gap) * 64.0) / 64.0;
                 has_abs_mc = (abs_mc_col_block > 0.0 && abs_mc_col_inline > 0.0);
                 break;
             }
@@ -12242,27 +12290,108 @@ fn paintNodeCore(
                             @floor((cr_x - mc_cx + 0.5) / mc_col_stride)
                     ) else 0.0;
                     const eff_start_pos: f32 = @max(0.0, start_pos);
+                    let grid_breaks: [64]f32 = [0.0; 64];
+                    let grid_break_cnt: usize = 0;
+                    if (@as(usize, child) < styles.len && @as(usize, child) < doc.nodes.items.len) {
+                        const c_st = &styles[@as(usize, child)];
+                        if (!c_st.display.is_keyword && c_st.display.pair.inside == .Grid) {
+                            let band_s: [64]f32 = [0.0; 64];
+                            let band_e: [64]f32 = [0.0; 64];
+                            let band_cnt: usize = 0;
+                            let gc_id = doc.nodes.items[@as(usize, child)].first_child;
+                            let gc_guard: u32 = 0;
+                            while (gc_id != NULL_NODE && @as(usize, gc_id) < doc.nodes.items.len && gc_guard < 4096) : (gc_guard += 1) {
+                                const gc_node = doc.nodes.items[@as(usize, gc_id)];
+                                if (gc_node.node_type == NodeType.Element && @as(usize, gc_id) < rects.len) {
+                                    let gc_oof = false;
+                                    if (@as(usize, gc_id) < styles.len) {
+                                        const gc_pos = styles[@as(usize, gc_id)].position;
+                                        gc_oof = (gc_pos == CssPosition.Absolute || gc_pos == CssPosition.Fixed);
+                                    }
+                                    if (!gc_oof) {
+                                        const gr = rects[@as(usize, gc_id)];
+                                        const gb = if (mc_is_vert) gr.width else gr.height;
+                                        if (gb > 0.0 && band_cnt < 64) {
+                                            const rel_s_raw = if (mc_is_vert) (
+                                                if (mc_is_vrl) ((cr_raw.x + cr_raw.width) - (gr.x + gr.width)) else (gr.x - cr_raw.x)
+                                            ) else (gr.y - cr_raw.y);
+                                            const rel_s = @max(0.0, rel_s_raw);
+                                            const rel_e = @min(c_block, rel_s_raw + gb);
+                                            if (rel_e > rel_s + 0.001) {
+                                                let ins = band_cnt;
+                                                while (ins > 0 && band_s[ins - 1] > rel_s) : (ins -= 1) {
+                                                    band_s[ins] = band_s[ins - 1];
+                                                    band_e[ins] = band_e[ins - 1];
+                                                }
+                                                band_s[ins] = rel_s;
+                                                band_e[ins] = rel_e;
+                                                band_cnt += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                                if (gc_node.next_sibling == gc_id) break;
+                                gc_id = gc_node.next_sibling;
+                            }
+                            if (band_cnt > 0) {
+                                let cur_e = band_e[0];
+                                let bi_m: usize = 1;
+                                while (bi_m < band_cnt) : (bi_m += 1) {
+                                    if (band_s[bi_m] < cur_e - 0.5) {
+                                        cur_e = @max(cur_e, band_e[bi_m]);
+                                    } else {
+                                        if (band_s[bi_m] > 0.5 && band_s[bi_m] < c_block - 0.5 && grid_break_cnt < 63) {
+                                            grid_breaks[grid_break_cnt] = band_s[bi_m];
+                                            grid_break_cnt += 1;
+                                        }
+                                        cur_e = band_e[bi_m];
+                                    }
+                                }
+                                if (grid_break_cnt < 64) {
+                                    grid_breaks[grid_break_cnt] = c_block;
+                                    grid_break_cnt += 1;
+                                }
+                            }
+                        }
+                    }
                     let consumed: f32 = 0.0;
                     let s_idx: u32 = 0;
                     while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
                         const s_f = @as(f32, @floatFromInt(s_idx));
                         const cur_col_f = start_col_f + s_f;
                         const slice_cap = if (s_idx == 0) @max(0.0, mc_col_block - eff_start_pos) else mc_col_block;
-                        const slice_len = @min(c_block - consumed, slice_cap);
+                        let slice_len = @min(c_block - consumed, slice_cap);
+                        if (grid_break_cnt > 0) {
+                            let best_bp: f32 = 0.0;
+                            let bki: usize = 0;
+                            while (bki < grid_break_cnt) : (bki += 1) {
+                                const bp = grid_breaks[bki];
+                                if (bp > consumed + 0.5 && bp - consumed <= slice_cap + 0.5) {
+                                    best_bp = bp;
+                                }
+                            }
+                            if (best_bp > consumed + 0.5) {
+                                slice_len = best_bp - consumed;
+                            }
+                        }
                         if (slice_len <= 0.001) {
                             if (s_idx == 0) continue else break;
                         }
+                        const slice_block_end = if (grid_break_cnt > 0)
+                            @min(mc_col_block, (if (s_idx == 0) eff_start_pos else 0.0) + slice_len)
+                        else
+                            mc_col_block;
                         const col_rect = if (mc_is_vert) Rect{
-                            x: mc_cx,
+                            x: if (mc_is_vrl) (mc_cx + mc_col_block - slice_block_end) else mc_cx,
                             y: mc_cy + cur_col_f * mc_col_stride,
-                            width: mc_col_block,
+                            width: slice_block_end,
                             height: mc_col_inline,
                             visible: true,
                         } else Rect{
                             x: mc_cx + cur_col_f * mc_col_stride,
                             y: mc_cy,
                             width: mc_col_inline,
-                            height: mc_col_block,
+                            height: slice_block_end,
                             visible: true,
                         };
                         const col_clip_raw = ClipRect.fromRect(col_rect);

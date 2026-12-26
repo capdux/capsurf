@@ -5557,7 +5557,7 @@ fn td_splitCalcSizeArgs(raw: []const u8): TdCalcSizeArgs? {
 }
 
 fn td_calcSizeHasIntrinsicBasis(raw: []const u8, depth: u8): bool {
-    if (depth > 6) return false;
+    if (depth > 32) return false;
     const args = td_splitCalcSizeArgs(raw) ?? return false;
     const b = args.basis;
     if (std.ascii.eqlIgnoreCase(b, "auto") ||
@@ -5578,7 +5578,7 @@ fn td_calcSizeHasIntrinsicBasis(raw: []const u8, depth: u8): bool {
 }
 
 fn td_calcSizeNeedsAutoFitContrib(raw: []const u8, depth: u8): bool {
-    if (depth > 6) return false;
+    if (depth > 32) return false;
     const args = td_splitCalcSizeArgs(raw) ?? return false;
     const b = args.basis;
     if (std.ascii.eqlIgnoreCase(b, "auto") ||
@@ -5594,7 +5594,7 @@ fn td_calcSizeNeedsAutoFitContrib(raw: []const u8, depth: u8): bool {
 }
 
 fn td_evalCalcSize(raw: []const u8, b: TdCalcSizeBasis, depth: u8): f32? {
-    if (depth > 6) return null;
+    if (depth > 32) return null;
     const args = td_splitCalcSizeArgs(raw) ?? return null;
     const eff_pct_base: f64 = if (b.pct_definite) @as(f64, b.pct_base) else 0.0;
     let basis_px: f64 = 0.0;
@@ -10223,7 +10223,7 @@ fn td_buildTaffySubtree(
                         {
                             const br_bid = child_box_ids.items[ci];
                             if (br_bid != NULL_BOX_ID && @as(usize, br_bid) < ctx.box_tree.nodes.items.len) {
-                                const br_clear = ctx.box_tree.nodes.items[@as(usize, br_bid)].style.taffy_style.clear;
+                                const br_clear = td_effectiveBrClear(ctx, &ctx.box_tree.nodes.items[@as(usize, br_bid)]);
                                 if (br_clear != .None && td_hasPrecedingMatchingFloat(ctx, node.parent, box_id, br_clear)) {
                                     style.clear = br_clear;
                                     br_clears_prev_float = true;
@@ -13233,7 +13233,7 @@ fn td_projectSubtree(
                             }
                         }
                     }
-                    if (snode.style.taffy_style.clear != .None && row_max_bottom > float_base_y) {
+                    if (td_effectiveBrClear(ctx, snode) != .None && row_max_bottom > float_base_y) {
                         float_base_y = row_max_bottom;
                     }
                     left_cursor_x = p_cb.x;
@@ -16763,7 +16763,7 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
             }
         }
         if (col_block <= 0.0) continue;
-        const col_stride = col_inline + col_gap;
+        const col_stride = @round((col_inline + col_gap) * 64.0) / 64.0;
 
         let col_idx: u32 = 0;
         let cur_pos: f32 = 0.0;
@@ -16789,6 +16789,67 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     && @as(usize, c_box.dom_node) < ctx.grid_placements.len
                     && ctx.grid_placements[@as(usize, c_box.dom_node)].break_inside_avoid);
 
+                let grid_breaks: [64]f32 = [0.0; 64];
+                let grid_break_cnt: usize = 0;
+                let is_grid_child = false;
+                if (c_box.dom_node != NULL_NODE) {
+                    if (c_cv := td_getComputedValues(ctx.styles, c_box.dom_node)) {
+                        is_grid_child = (c_cv.box.display == .Grid || c_cv.box.display == .InlineGrid);
+                    }
+                }
+                if (is_grid_child && c_block > 0.0) {
+                    let band_s: [64]f32 = [0.0; 64];
+                    let band_e: [64]f32 = [0.0; 64];
+                    let band_cnt: usize = 0;
+                    let gcid = c_box.first_child;
+                    let gguard: u32 = 0;
+                    while (gcid != NULL_BOX && layout_tree.isValidBox(gcid) && gguard < 4096) : (gguard += 1) {
+                        const gc_box = layout_tree.boxes.items[@as(usize, gcid)];
+                        if (!gc_box.is_out_of_flow && gc_box.kind != .Inline && gc_box.kind != .TextRun) {
+                            const gc_b = if (is_vert) gc_box.border_box.width else gc_box.border_box.height;
+                            if (gc_b > 0.0 && band_cnt < 64) {
+                                const rel_s_raw = if (is_vert) (
+                                    if (is_vrl) ((bx + bw) - (gc_box.border_box.x + gc_box.border_box.width)) else (gc_box.border_box.x - bx)
+                                ) else (gc_box.border_box.y - by);
+                                const rel_s = @max(0.0, rel_s_raw);
+                                const rel_e = @min(c_block, rel_s_raw + gc_b);
+                                if (rel_e > rel_s + 0.001) {
+                                    let ins = band_cnt;
+                                    while (ins > 0 && band_s[ins - 1] > rel_s) : (ins -= 1) {
+                                        band_s[ins] = band_s[ins - 1];
+                                        band_e[ins] = band_e[ins - 1];
+                                    }
+                                    band_s[ins] = rel_s;
+                                    band_e[ins] = rel_e;
+                                    band_cnt += 1;
+                                }
+                            }
+                        }
+                        const gc_next = gc_box.next_sibling;
+                        if (gc_next == gcid) break;
+                        gcid = gc_next;
+                    }
+                    if (band_cnt > 0) {
+                        let cur_e = band_e[0];
+                        let bi_m: usize = 1;
+                        while (bi_m < band_cnt) : (bi_m += 1) {
+                            if (band_s[bi_m] < cur_e - 0.5) {
+                                cur_e = @max(cur_e, band_e[bi_m]);
+                            } else {
+                                if (band_s[bi_m] > 0.5 && band_s[bi_m] < c_block - 0.5 && grid_break_cnt < 63) {
+                                    grid_breaks[grid_break_cnt] = band_s[bi_m];
+                                    grid_break_cnt += 1;
+                                }
+                                cur_e = band_e[bi_m];
+                            }
+                        }
+                        if (grid_break_cnt < 64) {
+                            grid_breaks[grid_break_cnt] = c_block;
+                            grid_break_cnt += 1;
+                        }
+                    }
+                }
+
                 if (cur_pos >= col_block - 0.001) {
                     col_idx += 1;
                     cur_pos = 0.0;
@@ -16813,6 +16874,15 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     prev_m_end = 0.0;
                 }
 
+                if (grid_break_cnt > 0 && cur_pos > 0.001 && !avoid_inside) {
+                    const first_break = grid_breaks[0];
+                    if (first_break > (col_block - cur_pos) + 0.5) {
+                        col_idx += 1;
+                        cur_pos = 0.0;
+                        prev_m_end = 0.0;
+                    }
+                }
+
                 const col_off = @as(f32, @floatFromInt(col_idx)) * col_stride;
                 const target_x = if (is_vert) (
                     if (is_vrl) (cx + col_block - cur_pos - c_block) else (cx + cur_pos)
@@ -16832,6 +16902,43 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                         if (cur_pos >= col_block - 0.001) {
                             col_idx += 1;
                             cur_pos = 0.0;
+                        }
+                    } else if (grid_break_cnt > 0) {
+                        let consumed: f32 = 0.0;
+                        let s_guard: u32 = 0;
+                        while (consumed < c_block - 0.001 && s_guard < 64) : (s_guard += 1) {
+                            const slice_cap = if (s_guard == 0) first_cap else col_block;
+                            let best_bp: f32 = 0.0;
+                            let bki: usize = 0;
+                            while (bki < grid_break_cnt) : (bki += 1) {
+                                const bp = grid_breaks[bki];
+                                if (bp > consumed + 0.5 && bp - consumed <= slice_cap + 0.5) {
+                                    best_bp = bp;
+                                }
+                            }
+                            const slice_len = if (best_bp > consumed + 0.5) (best_bp - consumed) else @min(c_block - consumed, slice_cap);
+                            if (slice_len <= 0.001) {
+                                if (s_guard == 0) {
+                                    col_idx += 1;
+                                    cur_pos = 0.0;
+                                    continue;
+                                } else {
+                                    break;
+                                }
+                            }
+                            consumed += slice_len;
+                            if (consumed < c_block - 0.001) {
+                                col_idx += 1;
+                                cur_pos = 0.0;
+                            } else {
+                                const end_pos = if (s_guard == 0) (cur_pos + slice_len) else slice_len;
+                                if (end_pos >= col_block - 0.001) {
+                                    col_idx += 1;
+                                    cur_pos = 0.0;
+                                } else {
+                                    cur_pos = end_pos;
+                                }
+                            }
                         }
                     } else {
                         // Even break-inside:avoid boxes fragment when taller than a
