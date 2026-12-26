@@ -15293,8 +15293,12 @@ fn delDeepestLastBlock(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator
             break;
         }
         if (jsIsObj(last_vis) && getPropInt(ctx, last_vis, "nodeType", 0) == 1 &&
-            isBlockNodeForEditing(ctx, last_vis) && isNodeEditable(ctx, last_vis) &&
-            !delIsTableBoundaryElem(ctx, last_vis, alloc)) {
+            isNodeEditable(ctx, last_vis) &&
+            !delIsTableBoundaryElem(ctx, last_vis, alloc) &&
+            (isBlockNodeForEditing(ctx, last_vis) ||
+                (ipIsFlexOrGridDisplay(ctx, cur, alloc) &&
+                    !delIsVoidLeafTag(ctx, last_vis, alloc) &&
+                    delGetChildCount(ctx, last_vis) > 0))) {
             JS_FreeValue(ctx, cur);
             cur = last_vis;
             continue;
@@ -16337,8 +16341,7 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
             }
             JS_FreeValue(ctx, sib);
         }
-        if (has_other_item &&
-            jsIsObj(first_item) &&
+        if (jsIsObj(first_item) &&
             getPropInt(ctx, first_item, "nodeType", 0) == 1 &&
             isNodeEditable(ctx, first_item) &&
             !delIsTableBoundaryElem(ctx, first_item, alloc) &&
@@ -16369,6 +16372,22 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
                 delStripEmptyTextChildren(ctx, dst_block);
                 delEnsureBlockPlaceholderBr(ctx, doc, range, dst_block, alloc);
                 inserted_placeholder_br = true;
+            }
+            if (!has_other_item) {
+                const src_parent = getPropCStr(ctx, src_block, "parentNode");
+                if (jsIsObj(src_parent)) {
+                    const src_idx = delGetIndexInParent(ctx, src_block, src_parent);
+                    delRemoveChild(ctx, src_parent, src_block);
+                    delPruneEmptyBlocksUpTo(ctx, src_parent, dst_block, host, alloc);
+                    if (src_idx > 0) {
+                        const prev_after = delGetChildAt(ctx, src_parent, src_idx - 1);
+                        if (jsIsObj(prev_after)) {
+                            * = delMergeAdjacentSameLists(ctx, prev_after, alloc);
+                        }
+                        JS_FreeValue(ctx, prev_after);
+                    }
+                }
+                JS_FreeValue(ctx, src_parent);
             }
             if (!inserted_placeholder_br) {
                 if (caret_in_text) {
