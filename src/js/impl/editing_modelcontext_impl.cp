@@ -11813,9 +11813,11 @@ fn listOutdentSingleLiOneLevel(
     if (!jsIsObj(gp)) return;
 
     let gp_is_list = false;
+    let gp_is_cell = false;
     if (getPropInt(ctx, gp, "nodeType", 0) == 1) {
         const gpt = getNodeTagLower(ctx, gp, alloc);
         gp_is_list = indentIsListTag(gpt);
+        gp_is_cell = std.mem.eql(u8, gpt, "td") || std.mem.eql(u8, gpt, "th");
         if (gpt.len > 0) unsafe { alloc.free(gpt); }
     }
 
@@ -11825,6 +11827,19 @@ fn listOutdentSingleLiOneLevel(
     const idx = findDirectChildIndexForJustify(ctx, lp, kids.items, li);
     if (idx < 0) return;
     const uidx: usize = @intCast(idx);
+
+    if (gp_is_cell && uidx == 0 && kids.items.len == 1 && elemAttrCount(ctx, li) == 0 && listHasSingleNonWsChild(ctx, gp, lp, alloc)) {
+        let li_kids = ManagedVec<JSValue>.init(std.heap.c_allocator);
+        defer freeJSValueList(ctx, &li_kids);
+        collectNodeChildren(ctx, li, &li_kids);
+        let ci: usize = 0;
+        while (ci < li_kids.items.len) : (ci += 1) {
+            fbInsertBefore(ctx, gp, li_kids.items[ci], lp);
+        }
+        delRemoveChild(ctx, lp, li);
+        delRemoveChild(ctx, gp, lp);
+        return;
+    }
 
     if (uidx == 0) {
         fbInsertBefore(ctx, gp, li, lp);
@@ -12272,6 +12287,78 @@ fn listNodeIsAtStartOfBlock(ctx: *JSContext, target: JSValue, off: i32, block: J
     return false;
 }
 
+fn listSplitInlineChildrenAroundBr(
+    ctx: *JSContext,
+    container: JSValue,
+    sc: JSValue,
+    ec: JSValue,
+    alloc: std.mem.Allocator,
+    depth: usize,
+) {
+    if (depth >= 8 || !jsIsObj(container)) return;
+    let kids = ManagedVec<JSValue>.init(std.heap.c_allocator);
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, container, &kids);
+
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ch = kids.items[i];
+        if (getPropInt(ctx, ch, "nodeType", 0) != 1) continue;
+        if (isBlockNodeForEditing(ctx, ch) || delIsBrNode(ctx, ch, alloc)) continue;
+        if (jsStrictEq(ch, sc) || jsStrictEq(ch, ec)) continue;
+
+        listSplitInlineChildrenAroundBr(ctx, ch, sc, ec, alloc, depth + 1);
+
+        let cur_el = JS_DupValue(ctx, ch);
+        let guard: usize = 0;
+        while (jsIsObj(cur_el) && guard < 64) : (guard += 1) {
+            let ck = ManagedVec<JSValue>.init(std.heap.c_allocator);
+            defer freeJSValueList(ctx, &ck);
+            collectNodeChildren(ctx, cur_el, &ck);
+
+            let br_idx: usize = ck.items.len;
+            let j: usize = 0;
+            while (j < ck.items.len) : (j += 1) {
+                if (delIsBrNode(ctx, ck.items[j], alloc)) {
+                    br_idx = j;
+                    break;
+                }
+            }
+            if (br_idx >= ck.items.len) break;
+
+            const br_node = ck.items[br_idx];
+            if (br_idx == 0) {
+                fbInsertBefore(ctx, container, br_node, cur_el);
+                if (ck.items.len == 1) {
+                    delRemoveChild(ctx, container, cur_el);
+                    JS_FreeValue(ctx, cur_el);
+                    cur_el = jsNull();
+                    break;
+                }
+            } else if (br_idx + 1 == ck.items.len) {
+                const nxt = getPropCStr(ctx, cur_el, "nextSibling");
+                fbInsertBefore(ctx, container, br_node, nxt);
+                JS_FreeValue(ctx, nxt);
+                break;
+            } else {
+                const right_clone = rfCloneShallowWithoutId(ctx, cur_el);
+                if (!jsIsObj(right_clone)) break;
+                let m: usize = br_idx + 1;
+                while (m < ck.items.len) : (m += 1) {
+                    delAppendChild(ctx, right_clone, ck.items[m]);
+                }
+                const nxt = getPropCStr(ctx, cur_el, "nextSibling");
+                fbInsertBefore(ctx, container, br_node, nxt);
+                fbInsertBefore(ctx, container, right_clone, nxt);
+                JS_FreeValue(ctx, nxt);
+                JS_FreeValue(ctx, cur_el);
+                cur_el = right_clone;
+            }
+        }
+        JS_FreeValue(ctx, cur_el);
+    }
+}
+
 fn listWrapSingleContainerRange(
     ctx: *JSContext,
     doc: JSValue,
@@ -12556,9 +12643,30 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
 
     if (getPropInt(ctx, ca, "nodeType", 0) == 1) {
         const cat = getNodeTagLower(ctx, ca, alloc);
+        const is_table = std.mem.eql(u8, cat, "table");
         const is_table_or_dl = std.mem.eql(u8, cat, "tr") || std.mem.eql(u8, cat, "tbody") ||
-            std.mem.eql(u8, cat, "table") || std.mem.eql(u8, cat, "dl");
+            is_table || std.mem.eql(u8, cat, "dl");
         if (cat.len > 0) unsafe { alloc.free(cat); }
+        if (is_table && jsStrictEq(sc, ca) && jsStrictEq(ec, ca) && so == 0 && eo >= delGetChildCount(ctx, ca)) {
+            const tbl_parent = getPropCStr(ctx, ca, "parentNode");
+            defer JS_FreeValue(ctx, tbl_parent);
+            if (jsIsObj(tbl_parent) && isNodeEditable(ctx, ca)) {
+                const list_t = fbCreateElem(ctx, doc, ce_fn, target_tag);
+                const li_t = fbCreateElem(ctx, doc, ce_fn, "li");
+                if (jsIsObj(list_t) && jsIsObj(li_t)) {
+                    fbInsertBefore(ctx, tbl_parent, list_t, ca);
+                    delAppendChild(ctx, li_t, ca);
+                    delAppendChild(ctx, list_t, li_t);
+                    listMergeWithAdjacentSameTag(ctx, list_t, target_tag, alloc);
+                    JS_FreeValue(ctx, li_t);
+                    JS_FreeValue(ctx, list_t);
+                    listRestoreRangeIfConnected(ctx, range, host, sc, so, ec, eo);
+                    return true;
+                }
+                JS_FreeValue(ctx, li_t);
+                JS_FreeValue(ctx, list_t);
+            }
+        }
         if (is_table_or_dl && texts.items.len > 0) {
             let cells = ManagedVec<JSValue>.init(alloc);
             defer freeJSValueList(ctx, &cells);
@@ -12773,6 +12881,7 @@ fn performToggleList(ctx: *JSContext, doc: JSValue, range: JSValue, target_tag: 
     }
 
     // Step 5: General block/inline wrapping in <target_tag><li>...</li></target_tag>
+    listSplitInlineChildrenAroundBr(ctx, ca, sc, ec, alloc, 0);
     let kids = ManagedVec<JSValue>.init(alloc);
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, ca, &kids);

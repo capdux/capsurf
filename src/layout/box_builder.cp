@@ -1574,6 +1574,7 @@ struct BoxBuilderCtx {
     ): u32! {
         const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow();
         let marker_style = anonymousInlineStyle(cv);
+        marker_style.parley_style.white_space = .Pre;
         const dom_idx = @as(usize, dom_node);
         const marker_text: []const u8 = if (dom_idx < _.marker_texts.len) _.marker_texts[dom_idx] else "";
         if (!is_outside_marker && dom_idx < _.marker_font_sizes.len && _.marker_font_sizes[dom_idx] > 0.0) {

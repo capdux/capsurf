@@ -3798,24 +3798,39 @@ fn td_applyListMarkerMeasurement(
     style: *taffy.Style,
 ) {
     let marker_buf: [64]u8 = [0; 64];
+    let marker_ps = node.style.parley_style;
+    marker_ps.white_space = .Pre;
     const measured: TextMeasureResult = if (node.text_slice.len > 0)
-        measureInlineText(node.text_slice, &node.style.parley_style, null, 0)
+        measureInlineText(node.text_slice, &marker_ps, null, 0)
     else
         formatAndMeasureListMarker(
             node.style.list_marker_type,
             node.list_index,
-            &node.style.parley_style,
+            &marker_ps,
             marker_buf[0..64],
         );
     ctx.stats.inline_runs += 1;
     if (measured.line_count > 0) {
         ctx.box_baseline.items[@as(usize, box_id)] = measured.first_baseline;
     }
-    if (style.size.width.isAuto()) {
-        style.size.width = taffy.Dimension.length(if (measured.width > 0.0) measured.width else 0.0);
-    }
-    if (style.size.height.isAuto()) {
-        style.size.height = taffy.Dimension.length(if (measured.height > 0.0) measured.height else 0.0);
+    const marker_wm = td_getNodeWritingMode(ctx, node.owner_dom_node);
+    const is_vert_marker = (marker_wm == .VerticalLr || marker_wm == .VerticalRl);
+    const mw = if (measured.width > 0.0) measured.width else 0.0;
+    const mh = if (measured.height > 0.0) measured.height else 0.0;
+    if (is_vert_marker) {
+        if (style.size.width.isAuto()) {
+            style.size.width = taffy.Dimension.length(mh);
+        }
+        if (style.size.height.isAuto()) {
+            style.size.height = taffy.Dimension.length(mw);
+        }
+    } else {
+        if (style.size.width.isAuto()) {
+            style.size.width = taffy.Dimension.length(mw);
+        }
+        if (style.size.height.isAuto()) {
+            style.size.height = taffy.Dimension.length(mh);
+        }
     }
 }
 
@@ -14480,6 +14495,8 @@ struct VertIfcLeaf {
     parent_inline_idx: i32 = -1,
     is_br: bool = false,
     is_block: bool = false,
+    is_pseudo: bool = false,
+    pseudo_text: []const u8 = "",
     fsz: f32 = 16.0,
     line_w: f32 = 16.0,
     has_leading_ws: bool = false,
@@ -14634,6 +14651,73 @@ fn td_vifcParentHasIbSplitAnonChild(
     return false;
 }
 
+fn td_vifcAppendPseudoTextLeaf(
+    ctx: *const TaffyDriverCtx,
+    box_id: u32,
+    dom_node: u32,
+    style_dom: u32,
+    parent_inline_idx: i32,
+    txt: []const u8,
+    leaves: []VertIfcLeaf,
+    leaf_count: *usize,
+    total_inline_h: *f32,
+): bool {
+    if (txt.len == 0) return true;
+    let fsz: f32 = 16.0;
+    let lw: f32 = 16.0;
+    if (lcv := td_getComputedValues(ctx.styles, style_dom)) {
+        if (std.math.isFinite(lcv.inherited_font.font_size_px) && lcv.inherited_font.font_size_px > 0.0) {
+            fsz = lcv.inherited_font.font_size_px;
+        }
+        if (!lcv.inherited_font.line_height_is_normal && std.math.isFinite(lcv.inherited_font.line_height_px) && lcv.inherited_font.line_height_px > 0.0) {
+            lw = lcv.inherited_font.line_height_px;
+        } else if (!td_isAhemForDom(ctx, style_dom)) {
+            lw = @round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0));
+        } else {
+            lw = fsz;
+        }
+    }
+    const has_lead = td_vifcIsAsciiWs(txt[0]);
+    const has_trail = td_vifcIsAsciiWs(txt[txt.len - 1]);
+    let wc: u32 = 0;
+    let first_wh: f32 = 0.0;
+    let ti: usize = 0;
+    const glyph_adv: f32 = if (!td_isAhemForDom(ctx, style_dom) && fsz >= 14.0) (fsz * 0.75) else fsz;
+    while (ti < txt.len) {
+        while (ti < txt.len && td_vifcIsAsciiWs(txt[ti])) : (ti += 1) {}
+        if (ti >= txt.len) break;
+        let next_ti: usize = ti;
+        const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
+        const wh = @as(f32, @floatFromInt(g)) * glyph_adv;
+        if (wc == 0) {
+            first_wh = wh;
+        } else {
+            total_inline_h.* += glyph_adv;
+        }
+        total_inline_h.* += wh;
+        wc += 1;
+        ti = next_ti;
+    }
+    if (leaf_count.* >= leaves.len) return false;
+    leaves[leaf_count.*] = VertIfcLeaf{
+        box_id: box_id,
+        dom_node: dom_node,
+        style_dom: style_dom,
+        parent_inline_idx: parent_inline_idx,
+        is_br: false,
+        is_pseudo: true,
+        pseudo_text: txt,
+        fsz: fsz,
+        line_w: lw,
+        has_leading_ws: has_lead,
+        has_trailing_ws: has_trail,
+        word_count: wc,
+        first_word_h: first_wh,
+    };
+    leaf_count.* += 1;
+    return true;
+}
+
 fn td_vifcCollectSubtree(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
@@ -14756,6 +14840,34 @@ fn td_vifcCollectSubtree(
                     is_rel_cb: is_rel,
                 };
                 inline_count.* += 1;
+                let has_inline_before = false;
+                let inline_before_txt: []const u8 = "";
+                let has_inline_after = false;
+                let inline_after_txt: []const u8 = "";
+                if (eff_owner_dom != NULL_DOM_NODE && @as(usize, eff_owner_dom) < ctx.grid_placements.len) {
+                    const igp = ctx.grid_placements[@as(usize, eff_owner_dom)];
+                    if (igp.has_before_content && igp.before_content.len > 0 && igp.before_display == .Inline) {
+                        has_inline_before = true;
+                        inline_before_txt = igp.before_content;
+                    }
+                    if (igp.has_after_content && igp.after_content.len > 0 && igp.after_display == .Inline) {
+                        has_inline_after = true;
+                        inline_after_txt = igp.after_content;
+                    }
+                }
+                if (has_inline_before) {
+                    if (!td_vifcAppendPseudoTextLeaf(
+                        ctx,
+                        cid,
+                        eff_owner_dom,
+                        next_style_dom,
+                        my_idx,
+                        inline_before_txt,
+                        leaves,
+                        leaf_count,
+                        total_inline_h,
+                    )) return false;
+                }
                 if (!td_vifcCollectSubtree(
                     ctx,
                     layout_tree,
@@ -14771,6 +14883,19 @@ fn td_vifcCollectSubtree(
                     false,
                     depth + 1,
                 )) return false;
+                if (has_inline_after) {
+                    if (!td_vifcAppendPseudoTextLeaf(
+                        ctx,
+                        cid,
+                        eff_owner_dom,
+                        next_style_dom,
+                        my_idx,
+                        inline_after_txt,
+                        leaves,
+                        leaf_count,
+                        total_inline_h,
+                    )) return false;
+                }
             } else if (cbox.kind == .Block && (parent_inline_idx >= 0 || parent_has_ib_split)) {
                 if (leaf_count.* >= leaves.len) return false;
                 leaves[leaf_count.*] = VertIfcLeaf{
@@ -15061,7 +15186,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 cur_inline = 0.0;
                 continue;
             }
-            const txt = ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
+            const txt = if (leaves[li].is_pseudo) leaves[li].pseudo_text else ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
             if (leaves[li].word_count == 0) {
                 if (txt.len > 0 && cur_inline > 0.0) {
                     pending_space = true;
@@ -15077,7 +15202,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                     while (lk < leaf_count) : (lk += 1) {
                         if (leaves[lk].is_br || leaves[lk].is_block) break;
                         if (leaves[lk].word_count == 0) {
-                            const ltxt = ctx.doc.nodes.items[@as(usize, leaves[lk].dom_node)].text_content;
+                            const ltxt = if (leaves[lk].is_pseudo) leaves[lk].pseudo_text else ctx.doc.nodes.items[@as(usize, leaves[lk].dom_node)].text_content;
                             if (ltxt.len > 0) break;
                             continue;
                         }
@@ -15311,7 +15436,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 }
             }
 
-            if (!lf.is_block) {
+            if (!lf.is_block && !lf.is_pseudo) {
                 let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
                 leaf_rect.visible = lb.border_box.visible;
                 lb.border_box = leaf_rect;
@@ -15440,8 +15565,8 @@ fn td_ifcShouldMirrorRtl(ctx: *const TaffyDriverCtx, bcv: *const stylo.ComputedV
     let li: usize = 0;
     while (li < leaf_count) : (li += 1) {
         if (leaves[li].is_br || leaves[li].is_block || leaves[li].dom_node == NULL_DOM_NODE) continue;
-        if (@as(usize, leaves[li].dom_node) >= ctx.doc.nodes.items.len) continue;
-        const txt = ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
+        if (!leaves[li].is_pseudo && @as(usize, leaves[li].dom_node) >= ctx.doc.nodes.items.len) continue;
+        const txt = if (leaves[li].is_pseudo) leaves[li].pseudo_text else ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
         for (ch of txt) {
             if (ch >= 0x80) return true;
         }
@@ -15572,6 +15697,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         if (!has_br_leaf && !is_multicol) {
             let any_ahem = false;
             let actual_inline_w: f32 = 0.0;
+            let last_chk_box_id: u32 = NULL_BOX;
             let li_chk: usize = 0;
             while (li_chk < leaf_count) : (li_chk += 1) {
                 const lf_chk = leaves[li_chk];
@@ -15582,6 +15708,8 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                         break;
                     }
                 }
+                if (lf_chk.is_pseudo && lf_chk.box_id == last_chk_box_id) continue;
+                last_chk_box_id = lf_chk.box_id;
                 const lbox_chk = &layout_tree.boxes.items[@as(usize, lf_chk.box_id)];
                 actual_inline_w += lbox_chk.border_box.width;
             }
@@ -15696,7 +15824,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 cur_inline = 0.0;
                 continue;
             }
-            const txt = ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
+            const txt = if (leaves[li].is_pseudo) leaves[li].pseudo_text else ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
             if (leaves[li].word_count == 0) {
                 if (txt.len > 0 && cur_inline > 0.0) {
                     pending_space = true;
@@ -15714,7 +15842,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                     while (lk < leaf_count) : (lk += 1) {
                         if (leaves[lk].is_br || leaves[lk].is_block) break;
                         if (leaves[lk].word_count == 0) {
-                            const ltxt = ctx.doc.nodes.items[@as(usize, leaves[lk].dom_node)].text_content;
+                            const ltxt = if (leaves[lk].is_pseudo) leaves[lk].pseudo_text else ctx.doc.nodes.items[@as(usize, leaves[lk].dom_node)].text_content;
                             if (ltxt.len > 0) break;
                             continue;
                         }
@@ -15977,7 +16105,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 }
             }
 
-            if (!lf.is_block) {
+            if (!lf.is_block && !lf.is_pseudo) {
                 let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
                 leaf_rect.visible = lb.border_box.visible;
                 lb.border_box = leaf_rect;
