@@ -1301,6 +1301,157 @@ fn rwVpHashJsProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, h_in: u64):
     return rwVpHashJsVal(ctx, v, h_in);
 }
 
+fn rwSheetTextHasDomDepSel(t: []const u8): bool {
+    if (rwIndexOf(t, "~") != null || rwIndexOf(t, "+") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":has(") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":empty") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":last-") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":nth-") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":only-") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":first-") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":target") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":checked") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":valid") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":invalid") != null) return true;
+    return false;
+}
+
+fn rwIsStaticCacheableTag(ctx: *JSContext, element: JSValue): bool {
+    if (!rwIsValidObj(element)) return false;
+    const tn_v = rwGetPropStr(ctx, element, "tagName");
+    defer JS_FreeValue(ctx, tn_v);
+    if (tn_v.tag != JS_TAG_STRING) return false;
+    let tlen: usize = 0;
+    const tptr = JS_ToCStringLen2(ctx, &tlen, tn_v, 0);
+    if (tptr == null) {
+        rwClearEx(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, tptr);
+    const tag = unsafe { tptr.?[0..tlen] };
+    if (rwEqlIgnoreCase(tag, "input") ||
+        rwEqlIgnoreCase(tag, "select") ||
+        rwEqlIgnoreCase(tag, "option") ||
+        rwEqlIgnoreCase(tag, "textarea") ||
+        rwEqlIgnoreCase(tag, "details") ||
+        rwEqlIgnoreCase(tag, "dialog") ||
+        rwEqlIgnoreCase(tag, "fieldset") ||
+        rwEqlIgnoreCase(tag, "progress") ||
+        rwEqlIgnoreCase(tag, "meter")) {
+        return false;
+    }
+    return true;
+}
+
+fn rwComputeAncInlineSig(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue): u64 {
+    * = alloc;
+    let h: u64 = 0xcbf29ce484222325;
+    if (!rwIsValidObj(element)) return h & @as(u64, 0x1fffffffffffff);
+    let cur = rwGetFlatParent(ctx, element);
+    let depth: u32 = 0;
+    while (rwIsValidObj(cur) && rwGetIntProp(ctx, cur, "nodeType", 0) == 1 && depth < 128) : (depth += 1) {
+        h = rwVpHashMixU64(h, unsafe { cur.u.uint64 });
+        const cst = rwGetPropStr(ctx, cur, "_styleCascadeText");
+        let has_cst = false;
+        if (cst.tag == JS_TAG_STRING) {
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(ctx, &slen, cst, 0);
+            if (sptr != null) {
+                defer JS_FreeCString(ctx, sptr);
+                if (slen > 0) {
+                    h = rwVpHashMixBytes(h, unsafe { sptr.?[0..slen] });
+                    has_cst = true;
+                }
+            } else {
+                rwClearEx(ctx);
+            }
+        }
+        JS_FreeValue(ctx, cst);
+        if (!has_cst) {
+            if (rwHasMethod(ctx, cur, "getAttribute")) {
+                const ga_fn = rwGetPropStr(ctx, cur, "getAttribute");
+                defer JS_FreeValue(ctx, ga_fn);
+                if (JS_IsFunction(ctx, ga_fn)) {
+                    const key_s = jsNewString(ctx, "style");
+                    defer JS_FreeValue(ctx, key_s);
+                    let ga_args: [1]JSValue = [key_s];
+                    const sv = JS_Call(ctx, ga_fn, cur, 1, unsafe { @ptrCast(&ga_args[0]) });
+                    if (jsIsException(sv)) {
+                        rwClearEx(ctx);
+                        h = rwVpHashMixU64(h, 0);
+                    } else {
+                        defer JS_FreeValue(ctx, sv);
+                        h = rwVpHashJsVal(ctx, sv, h);
+                    }
+                } else {
+                    h = rwVpHashMixU64(h, 0);
+                }
+            } else {
+                h = rwVpHashMixU64(h, 0);
+            }
+        }
+        const next_p = rwGetFlatParent(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+    return h & @as(u64, 0x1fffffffffffff);
+}
+
+fn rwComputeAncDomSig(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue): u64 {
+    * = alloc;
+    let h: u64 = 0xcbf29ce484222325;
+    if (!rwIsValidObj(element)) return h & @as(u64, 0x1fffffffffffff);
+    let cur = JS_DupValue(ctx, element);
+    let depth: u32 = 0;
+    while (rwIsValidObj(cur) && rwGetIntProp(ctx, cur, "nodeType", 0) == 1 && depth < 128) : (depth += 1) {
+        h = rwVpHashMixU64(h, unsafe { cur.u.uint64 });
+        const dn = rwGetBoolProp(ctx, cur, "_displayNone", false);
+        h = rwVpHashMixU64(h, if (dn) @as(u64, 1) else @as(u64, 0));
+        h = rwVpHashJsProp(ctx, cur, "_styleCascadeText", h);
+
+        const attr_list = rwGetPropStr(ctx, cur, "_attrList");
+        if (JS_IsArray(attr_list)) {
+            const alen = rwGetArrayLen(ctx, attr_list);
+            h = rwVpHashMixU64(h, @as(u64, alen));
+            let ai: u32 = 0;
+            while (ai < alen) : (ai += 1) {
+                const item = JS_GetPropertyUint32(ctx, attr_list, ai);
+                defer JS_FreeValue(ctx, item);
+                if (!rwIsValidObj(item)) continue;
+                h = rwVpHashJsProp(ctx, item, "name", h);
+                h = rwVpHashMixU64(h, 61);
+                h = rwVpHashJsProp(ctx, item, "value", h);
+            }
+            JS_FreeValue(ctx, attr_list);
+        } else {
+            JS_FreeValue(ctx, attr_list);
+            const attrs_nm = rwGetPropStr(ctx, cur, "attributes");
+            defer JS_FreeValue(ctx, attrs_nm);
+            if (rwIsValidObj(attrs_nm)) {
+                const alen = rwGetArrayLen(ctx, attrs_nm);
+                h = rwVpHashMixU64(h, @as(u64, alen));
+                let ai: u32 = 0;
+                while (ai < alen) : (ai += 1) {
+                    const item = JS_GetPropertyUint32(ctx, attrs_nm, ai);
+                    defer JS_FreeValue(ctx, item);
+                    if (!rwIsValidObj(item)) continue;
+                    h = rwVpHashJsProp(ctx, item, "name", h);
+                    h = rwVpHashMixU64(h, 61);
+                    h = rwVpHashJsProp(ctx, item, "value", h);
+                }
+            } else {
+                h = rwVpHashMixU64(h, 0);
+            }
+        }
+        const next_p = rwGetFlatParent(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(ctx, cur);
+    return h & @as(u64, 0x1fffffffffffff);
+}
+
 fn rwVpHashContainerStyleChildren(ctx: *JSContext, container: JSValue, h_in: u64): u64 {
     if (!rwIsValidObj(container)) return rwVpHashMixU64(h_in, 0);
     const ch = rwGetPropStr(ctx, container, "_children");
@@ -10732,6 +10883,17 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 
     const cur_dom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_domMutationEpoch", 0.0);
     const cur_cssom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_cssom_epoch", 0.0);
+    const cur_inline_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_inlineStyleEpoch", 0.0);
+    const cur_tree_dom_epoch = cur_dom_epoch - cur_inline_epoch;
+    const cur_eff_cssom_epoch = cur_cssom_epoch - cur_inline_epoch;
+    let has_cur_anc_inline_sig = false;
+    let cur_anc_inline_sig: u64 = 0;
+    let has_cur_anc_dom_sig = false;
+    let cur_anc_dom_sig: u64 = 0;
+    let has_static_tag_chk = false;
+    let is_static_cacheable_tag = false;
+    let sheets_has_style_attr = false;
+    let sheets_has_dom_dep_sel = false;
 
     let cur_active_el: JSValue = jsNull();
     const od = rwGetPropStr(ctx, element, "ownerDocument");
@@ -10810,12 +10972,24 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             const cached_ht = rwGetStrProp(ctx, alloc, sn, "_cachedHashText");
             if (cached_ht != null && std.mem.eql(u8, cached_ht.?, t)) {
                 h = @intFromFloat(rwGetFloatProp(ctx, sn, "_cachedHashVal", 2166136261.0));
+                if (!sheets_has_style_attr && rwGetBoolProp(ctx, sn, "_cachedHasStyleAttrSel", false)) {
+                    sheets_has_style_attr = true;
+                }
+                if (!sheets_has_dom_dep_sel && rwGetBoolProp(ctx, sn, "_cachedHasDomDepSel", false)) {
+                    sheets_has_dom_dep_sel = true;
+                }
             } else {
                 for (ch of t) {
                     h = (h ^ @as(u32, ch)) *% 16777619;
                 }
+                const has_sa = rwIndexOfIgnoreCase(t, "[style") != null;
+                const has_dd = rwSheetTextHasDomDepSel(t);
                 * = JS_SetPropertyStr(ctx, sn, "_cachedHashText", jsNewString(ctx, t));
                 * = JS_SetPropertyStr(ctx, sn, "_cachedHashVal", jsFloat(@floatFromInt(h)));
+                * = JS_SetPropertyStr(ctx, sn, "_cachedHasStyleAttrSel", jsBool(has_sa));
+                * = JS_SetPropertyStr(ctx, sn, "_cachedHasDomDepSel", jsBool(has_dd));
+                if (has_sa) sheets_has_style_attr = true;
+                if (has_dd) sheets_has_dom_dep_sel = true;
             }
             const len_str = unsafe { std.fmt.allocPrint(alloc, "{d}", .{t.len}) } catch "0";
             sk_buf.appendSlice(len_str) catch {};
@@ -10835,14 +11009,51 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 const same_ae = (rwIsNullOrUndef(f_ae) && rwIsNullOrUndef(cur_active_el)) || (rwIsValidObj(f_ae) && rwIsValidObj(cur_active_el) && rwSameJsValue(f_ae, cur_active_el));
                 const same_sk = std.mem.eql(u8, rwGetStrProp(ctx, alloc, f_cache, "sheetKey") ?? "", sheet_key);
                 const same_in = std.mem.eql(u8, rwGetStrProp(ctx, alloc, f_cache, "elInline") ?? "", el_inline_self);
-                if (rwGetFloatProp(ctx, f_cache, "domEpoch", -1.0) == cur_dom_epoch &&
-                    rwGetFloatProp(ctx, f_cache, "cssomEpoch", -1.0) == cur_cssom_epoch &&
-                    same_sk && same_ae &&
+                const f_base_ok = same_sk && same_ae &&
                     rwGetIntProp(ctx, f_cache, "hoveredNid", -999) == cur_hovered_nid &&
                     rwGetIntProp(ctx, f_cache, "styleCount", -1) == @as(i32, @intCast(sn_len)) &&
                     rwGetFloatProp(ctx, f_cache, "vw", -1.0) == cur_vp.vw &&
                     rwGetFloatProp(ctx, f_cache, "vh", -1.0) == cur_vp.vh &&
-                    same_in) {
+                    same_in;
+                let f_hit = false;
+                if (f_base_ok) {
+                    if (rwGetFloatProp(ctx, f_cache, "domEpoch", -1.0) == cur_dom_epoch &&
+                        rwGetFloatProp(ctx, f_cache, "cssomEpoch", -1.0) == cur_cssom_epoch) {
+                        f_hit = true;
+                    } else if (rwGetFloatProp(ctx, f_cache, "effCssomEpoch", -1.0) == cur_eff_cssom_epoch && !sheets_has_style_attr) {
+                        if (rwGetFloatProp(ctx, f_cache, "treeDomEpoch", -1.0) == cur_tree_dom_epoch) {
+                            const cached_ais = rwGetFloatProp(ctx, f_cache, "ancInlineSig", -1.0);
+                            if (cached_ais >= 0.0) {
+                                if (!has_cur_anc_inline_sig) {
+                                    cur_anc_inline_sig = rwComputeAncInlineSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+                                    has_cur_anc_inline_sig = true;
+                                }
+                                if (cached_ais == @as(f64, @floatFromInt(cur_anc_inline_sig))) {
+                                    f_hit = true;
+                                }
+                            }
+                        }
+                        if (!f_hit && normalized_pseudo.len == 0 && !sheets_has_dom_dep_sel) {
+                            const cached_ads = rwGetFloatProp(ctx, f_cache, "ancDomSig", -1.0);
+                            if (cached_ads >= 0.0) {
+                                if (!has_static_tag_chk) {
+                                    is_static_cacheable_tag = rwIsStaticCacheableTag(ctx, element);
+                                    has_static_tag_chk = true;
+                                }
+                                if (is_static_cacheable_tag) {
+                                    if (!has_cur_anc_dom_sig) {
+                                        cur_anc_dom_sig = rwComputeAncDomSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+                                        has_cur_anc_dom_sig = true;
+                                    }
+                                    if (cached_ads == @as(f64, @floatFromInt(cur_anc_dom_sig))) {
+                                        f_hit = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (f_hit) {
                     const fm = rwGetPropStr(ctx, f_cache, "map");
                     if (readonly_mode && rwIsValidObj(fm)) {
                         return fm;
@@ -10899,12 +11110,31 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 const same_ae = (rwIsNullOrUndef(b_ae) && rwIsNullOrUndef(cur_active_el)) || (rwIsValidObj(b_ae) && rwIsValidObj(cur_active_el) && rwSameJsValue(b_ae, cur_active_el));
                 const same_sk = std.mem.eql(u8, rwGetStrProp(ctx, alloc, b_cache, "sheetKey") ?? "", sheet_key);
                 const same_in = !is_before_or_after || std.mem.eql(u8, rwGetStrProp(ctx, alloc, b_cache, "elInline") ?? "", el_inline_self);
-                if (rwGetFloatProp(ctx, b_cache, "domEpoch", -1.0) == cur_dom_epoch &&
-                    rwGetFloatProp(ctx, b_cache, "cssomEpoch", -1.0) == cur_cssom_epoch &&
-                    same_sk && same_ae &&
+                const b_base_ok = same_sk && same_ae &&
                     rwGetIntProp(ctx, b_cache, "hoveredNid", -999) == cur_hovered_nid &&
                     rwGetIntProp(ctx, b_cache, "styleCount", -1) == @as(i32, @intCast(sn_len)) &&
-                    same_in) {
+                    same_in;
+                let b_hit = false;
+                if (b_base_ok) {
+                    if (rwGetFloatProp(ctx, b_cache, "domEpoch", -1.0) == cur_dom_epoch &&
+                        rwGetFloatProp(ctx, b_cache, "cssomEpoch", -1.0) == cur_cssom_epoch) {
+                        b_hit = true;
+                    } else if (rwGetFloatProp(ctx, b_cache, "effCssomEpoch", -1.0) == cur_eff_cssom_epoch &&
+                               rwGetFloatProp(ctx, b_cache, "treeDomEpoch", -1.0) == cur_tree_dom_epoch &&
+                               !sheets_has_style_attr) {
+                        const cached_ais = rwGetFloatProp(ctx, b_cache, "ancInlineSig", -1.0);
+                        if (cached_ais >= 0.0) {
+                            if (!has_cur_anc_inline_sig) {
+                                cur_anc_inline_sig = rwComputeAncInlineSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+                                has_cur_anc_inline_sig = true;
+                            }
+                            if (cached_ais == @as(f64, @floatFromInt(cur_anc_inline_sig))) {
+                                b_hit = true;
+                            }
+                        }
+                    }
+                }
+                if (b_hit) {
                     const bm = rwGetPropStr(ctx, b_cache, "baseMap");
                     defer JS_FreeValue(ctx, bm);
                     computed_map = rwNewJsMap(ctx, global_obj, bm);
@@ -11248,9 +11478,16 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         let a_idx: u32 = 0;
         for (anc of ancestors.items) rwArrayPush(ctx, anc_js_arr, &a_idx, anc);
 
+        if (!has_cur_anc_inline_sig) {
+            cur_anc_inline_sig = rwComputeAncInlineSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+            has_cur_anc_inline_sig = true;
+        }
         const b_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, b_obj, "domEpoch", jsFloat(cur_dom_epoch));
         * = JS_SetPropertyStr(ctx, b_obj, "cssomEpoch", jsFloat(cur_cssom_epoch));
+        * = JS_SetPropertyStr(ctx, b_obj, "treeDomEpoch", jsFloat(cur_tree_dom_epoch));
+        * = JS_SetPropertyStr(ctx, b_obj, "effCssomEpoch", jsFloat(cur_eff_cssom_epoch));
+        * = JS_SetPropertyStr(ctx, b_obj, "ancInlineSig", jsFloat(@as(f64, @floatFromInt(cur_anc_inline_sig))));
         * = JS_SetPropertyStr(ctx, b_obj, "sheetKey", jsNewString(ctx, sheet_key));
         * = JS_SetPropertyStr(ctx, b_obj, "activeEl", JS_DupValue(ctx, cur_active_el));
         * = JS_SetPropertyStr(ctx, b_obj, "hoveredNid", jsInt(cur_hovered_nid));
@@ -11769,9 +12006,29 @@ fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         JS_FreeValue(ctx, c_arw);
         const f_vp = rwGetElementViewDims(ctx, global_obj, element);
 
+        if (!has_cur_anc_inline_sig) {
+            cur_anc_inline_sig = rwComputeAncInlineSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+            has_cur_anc_inline_sig = true;
+        }
         const f_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, f_obj, "domEpoch", jsFloat(cur_dom_epoch));
         * = JS_SetPropertyStr(ctx, f_obj, "cssomEpoch", jsFloat(cur_cssom_epoch));
+        * = JS_SetPropertyStr(ctx, f_obj, "treeDomEpoch", jsFloat(cur_tree_dom_epoch));
+        * = JS_SetPropertyStr(ctx, f_obj, "effCssomEpoch", jsFloat(cur_eff_cssom_epoch));
+        * = JS_SetPropertyStr(ctx, f_obj, "ancInlineSig", jsFloat(@as(f64, @floatFromInt(cur_anc_inline_sig))));
+        if (normalized_pseudo.len == 0 && !sheets_has_dom_dep_sel && !sheets_has_style_attr) {
+            if (!has_static_tag_chk) {
+                is_static_cacheable_tag = rwIsStaticCacheableTag(ctx, element);
+                has_static_tag_chk = true;
+            }
+            if (is_static_cacheable_tag) {
+                if (!has_cur_anc_dom_sig) {
+                    cur_anc_dom_sig = rwComputeAncDomSig(ctx, alloc, element) & @as(u64, 0x1fffffffffffff);
+                    has_cur_anc_dom_sig = true;
+                }
+                * = JS_SetPropertyStr(ctx, f_obj, "ancDomSig", jsFloat(@as(f64, @floatFromInt(cur_anc_dom_sig))));
+            }
+        }
         * = JS_SetPropertyStr(ctx, f_obj, "sheetKey", jsNewString(ctx, sheet_key));
         * = JS_SetPropertyStr(ctx, f_obj, "activeEl", JS_DupValue(ctx, cur_active_el));
         * = JS_SetPropertyStr(ctx, f_obj, "hoveredNid", jsInt(cur_hovered_nid));

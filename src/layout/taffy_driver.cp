@@ -6352,6 +6352,7 @@ fn td_applyIfcChildVerticalAlign(
     ctx: *TaffyDriverCtx,
     parent_node: *const BoxNode,
     parent_avail_w: f32,
+    parent_has_auto_h: bool,
     child_box_ids: []const u32,
     child_taffy_ids: []const taffy.NodeId,
 )! {
@@ -6496,9 +6497,34 @@ fn td_applyIfcChildVerticalAlign(
                         }
                     }
                 }
+                // CSS Writing Modes 3 §4.2 / CSS Box Alignment 3 §9.3:
+                // An orthogonal vertical `inline-block` inside a horizontal IFC has no horizontal
+                // baseline; its baseline is synthesized from its border-box under edge (`height`,
+                // including bottom padding & border). Setting `overflow.y = .Clip` (non-scroll,
+                // layout-only in Taffy) makes `flexbox.cp` synthesize `height` rather than
+                // propagating the inner child's box height without bottom padding/border.
+                if (!parent_is_vert_va
+                    && c_node.style.display == .InlineBlock
+                    && c_node.kind != .Replaced)
+                {
+                    const c_wm_ortho = td_getNodeWritingMode(ctx, c_dom);
+                    if (c_wm_ortho == .VerticalLr || c_wm_ortho == .VerticalRl) {
+                        if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                            if (c_style_val.overflow.y == .Visible) {
+                                let c_style = c_style_val;
+                                c_style.overflow.y = .Clip;
+                                td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+                            }
+                        }
+                    }
+                }
                 // CSS 2.1 §10.8.1: In a horizontal IFC, a non-empty `inline-block` with
                 // `vertical-align: baseline` and non-suppressed baseline aligns by its last line box.
+                // Guard with `parent_has_auto_h`: in Taffy Flexbox, `align_self = .LastBaseline`
+                // aligns toward the cross-end (bottom) of the flex line, which would push
+                // `inline-block` children to the bottom of a definite-height IFC container.
                 if (!parent_is_vert_va
+                    && parent_has_auto_h
                     && c_node.style.display == .InlineBlock
                     && c_node.kind != .Replaced
                     && c_node.first_child != NULL_BOX_ID
@@ -10020,7 +10046,8 @@ fn td_buildTaffySubtree(
             * = child_is_box_only.pop();
         }
 
-        td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
+        const ifc_has_auto_h = style.size.height.isAuto() && style.min_size.height.isAuto();
+        td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, ifc_has_auto_h, child_box_ids.items, child_taffy_ids.items)?;
         let ifc_nowrap: bool = false;
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             const ws = cv.inherited_text.white_space;
@@ -10782,7 +10809,8 @@ fn td_buildTaffySubtree(
         && child_taffy_ids.items.len > 0
         && (inflow_child_count > 1 || has_inline_el_child))
     {
-        td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
+        const ifc_has_auto_h = style.size.height.isAuto() && style.min_size.height.isAuto();
+        td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, ifc_has_auto_h, child_box_ids.items, child_taffy_ids.items)?;
         let cell_ifc_nowrap: bool = false;
         let cell_dir_rtl: bool = false;
         let cell_ta: stylo.TextAlignKind = .Start;
