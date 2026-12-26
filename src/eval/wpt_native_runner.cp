@@ -11728,6 +11728,8 @@ fn wptScriptSubtreeEnd(
 
 fn wptInvalidateChildrenCache(ctx: *JsContext, dom_ctx: *JsDomContext, nid: NodeId) {
     if (nid == NULL_NODE) return;
+    dom_ctx.layout_dirty = true;
+    dom_ctx.styles_dirty = true;
     const raw_ctx = ctx.raw_ctx;
     const global = JS_GetGlobalObject(raw_ctx);
     defer JS_FreeValue(raw_ctx, global);

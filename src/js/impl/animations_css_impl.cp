@@ -9862,7 +9862,24 @@ fn styleNodesHaveAnimOrTrans(ctx: *JSContext, styles: JSValue, len_f: f64): bool
     return false;
 }
 
+@tls let g_doc_anim_cache_ctx: usize = 0;
+@tls let g_doc_anim_cache_doc: u64 = 0;
+@tls let g_doc_anim_cache_epoch: f64 = -1.0;
+@tls let g_doc_anim_cache_val: bool = false;
+
 fn docHasAnimOrTrans(ctx: *JSContext, doc: JSValue, eng: *CssAnimEngineState, use_count_cache: bool): bool {
+    const ctx_ptr: usize = unsafe { @intFromPtr(ctx) };
+    const global_chk = JS_GetGlobalObject(ctx);
+    const eff_cssom_epoch: f64 = getGlobalEpochF64(ctx, global_chk, "__capsurf_cssom_epoch") -
+        getGlobalEpochF64(ctx, global_chk, "__capsurf_inlineStyleEpoch");
+    JS_FreeValue(ctx, global_chk);
+    if (g_doc_anim_cache_ctx == ctx_ptr && g_doc_anim_cache_doc == doc.u.uint64 &&
+        g_doc_anim_cache_epoch == eff_cssom_epoch)
+    {
+        if (g_doc_anim_cache_val) eng.page_has_anim_or_trans = true;
+        return g_doc_anim_cache_val;
+    }
+
     const styles = collectAllStyleNodes(ctx, doc);
     if (jsIsException(styles) || styles.tag != JS_TAG_OBJECT) {
         if (jsIsException(styles)) clearPendingException(ctx) else JS_FreeValue(ctx, styles);
@@ -9877,16 +9894,30 @@ fn docHasAnimOrTrans(ctx: *JSContext, doc: JSValue, eng: *CssAnimEngineState, us
     if (!ok_len) return false;
     const n_styles: i64 = @intFromFloat(len_f);
     if (use_count_cache) {
-        if (n_styles == eng.checked_style_count) return eng.page_has_anim_or_trans;
+        if (n_styles == eng.checked_style_count) {
+            g_doc_anim_cache_ctx = ctx_ptr;
+            g_doc_anim_cache_doc = doc.u.uint64;
+            g_doc_anim_cache_epoch = eff_cssom_epoch;
+            g_doc_anim_cache_val = eng.page_has_anim_or_trans;
+            return eng.page_has_anim_or_trans;
+        }
         eng.checked_style_count = n_styles;
     } else if (n_styles <= 0) {
+        g_doc_anim_cache_ctx = ctx_ptr;
+        g_doc_anim_cache_doc = doc.u.uint64;
+        g_doc_anim_cache_epoch = eff_cssom_epoch;
+        g_doc_anim_cache_val = false;
         return false;
     }
-    if (styleNodesHaveAnimOrTrans(ctx, styles, len_f)) {
+    const has_anim = styleNodesHaveAnimOrTrans(ctx, styles, len_f);
+    if (has_anim) {
         eng.page_has_anim_or_trans = true;
-        return true;
     }
-    return false;
+    g_doc_anim_cache_ctx = ctx_ptr;
+    g_doc_anim_cache_doc = doc.u.uint64;
+    g_doc_anim_cache_epoch = eff_cssom_epoch;
+    g_doc_anim_cache_val = has_anim;
+    return has_anim;
 }
 
 fn refreshPageHasAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState): bool {

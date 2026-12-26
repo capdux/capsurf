@@ -2676,8 +2676,9 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
 
     if (!rwIsValidObj(style_scope)) return JS_NewArray(ctx);
 
-    const cur_dom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_domMutationEpoch", 0.0);
-    const cur_cssom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_cssom_epoch", 0.0);
+    const inline_only = rwGetFloatProp(ctx, global_obj, "__capsurf_inlineStyleEpoch", 0.0);
+    const cur_dom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_domMutationEpoch", 0.0) - inline_only;
+    const cur_cssom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_cssom_epoch", 0.0) - inline_only;
 
     const sn_cache = rwGetPropStr(ctx, style_scope, "_cachedStyleNodes");
     defer JS_FreeValue(ctx, sn_cache);

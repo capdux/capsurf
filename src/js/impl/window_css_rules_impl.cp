@@ -2688,11 +2688,11 @@ fn wcrMatchesSingleSelector(wctx: WcrCtx, el: JSValue, sel: []const u8, scope_el
             wcrClearException(wctx.ctx);
         } else {
             defer JS_FreeValue(wctx.ctx, res);
-            if (JS_ToBool(wctx.ctx, res) != 0) return true;
+            return JS_ToBool(wctx.ctx, res) != 0;
         }
     }
 
-    // querySelectorAll fallback
+    // querySelectorAll fallback (only when el.matches is missing or threw)
     let el_root = wcrCallMethod0(wctx.ctx, el, "getRootNode");
     let doc = jsUndefined();
     if (wcrIsValidObj(el_root)) {
