@@ -413,6 +413,7 @@ pub struct JsDomContext {
     cached_sheet_css_hash: u64 = 0,
     cached_sheet_css_len: usize = 0,
     cached_sheet_vw: f32 = 0.0,
+    cached_sheet_vh: f32 = 0.0,
     cached_sheet_print: bool = false,
     cached_sheet_dpr: f32 = 1.0,
     last_cssom_epoch: f64 = -1.0,
@@ -547,6 +548,7 @@ pub struct JsDomContext {
         _.cached_sheet_css_hash = 0;
         _.cached_sheet_css_len = 0;
         _.cached_sheet_vw = 0.0;
+        _.cached_sheet_vh = 0.0;
         _.cached_sheet_print = false;
         _.cached_sheet_dpr = 1.0;
         _.styles_dirty = true;
@@ -2854,37 +2856,77 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     const anim_changed = (anim_slice.len != dom_ctx.last_anim_len) || (anim_hash != dom_ctx.last_anim_hash);
 
     if (!anim_changed && !dom_ctx.layout_dirty && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) return;
+    const was_layout_dirty = dom_ctx.layout_dirty;
     dom_ctx.last_anim_len = anim_slice.len;
     dom_ctx.last_anim_hash = anim_hash;
     dom_ctx.layout_dirty = false;
     if (lt := dom_ctx.layout) {
         const doc = dom_ctx.doc;
         const count = @max(@as(usize, 1), doc.nodeCount());
-        let css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch null;
+        const vw = lt.viewport_width;
+        const vh = lt.viewport_height;
+        const is_print = dom_ctx.emulated_media_print;
+        const dpr = dom_ctx.device_scale_factor;
+        const can_reuse_sheet_fast = anim_changed
+            && !was_layout_dirty
+            && !dom_ctx.styles_dirty
+            && (dom_ctx.cached_sheet != null)
+            && (dom_ctx.cached_css_buf != null)
+            && (vw == dom_ctx.cached_sheet_vw)
+            && (vh == dom_ctx.cached_sheet_vh)
+            && (is_print == dom_ctx.cached_sheet_print)
+            && (dpr == dom_ctx.cached_sheet_dpr);
+        let css_buf: ([]u8)? = null;
         let css_buf_transferred = false;
         defer if (!css_buf_transferred && css_buf != null) unsafe { std.heap.page_allocator.free(css_buf.?); }
         let css_len: usize = 0;
-        if (css_buf != null) {
-            css_len = appendExternalCss(css_buf.?, 0, dom_ctx.external_css);
-            if (css_len > 0 && css_len < css_buf.?.len) {
-                css_buf.?[css_len] = '\n';
-                css_len += 1;
+        let css_hash: u64 = 0;
+        let sheet_hit = can_reuse_sheet_fast;
+        let new_sheet_ptr: (*StyleSheet)? = null;
+        let new_sheet_transferred = false;
+        defer if (!new_sheet_transferred && new_sheet_ptr != null) {
+            new_sheet_ptr.?.deinit();
+            unsafe { std.heap.c_allocator.destroy(new_sheet_ptr.?); }
+        }
+        if (!sheet_hit) {
+            css_buf = unsafe { std.heap.page_allocator.alloc(u8, 65536) } catch null;
+            if (css_buf != null) {
+                css_len = appendExternalCss(css_buf.?, 0, dom_ctx.external_css);
+                if (css_len > 0 && css_len < css_buf.?.len) {
+                    css_buf.?[css_len] = '\n';
+                    css_len += 1;
+                }
+                css_len += collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?[css_len..], @as(f64, vw), @as(f64, vh));
+                css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
             }
-            css_len += collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?[css_len..], @as(f64, lt.viewport_width), @as(f64, lt.viewport_height));
-            css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
+            const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
+            let h: u64 = 0xcbf29ce484222325;
+            for (b of full_css) {
+                h ^= @as(u64, b);
+                h = h *% 0x100000001b3;
+            }
+            css_hash = h;
+            if ((dom_ctx.cached_sheet != null)
+                && (dom_ctx.cached_css_buf != null)
+                && (css_len == dom_ctx.cached_sheet_css_len)
+                && (css_hash == dom_ctx.cached_sheet_css_hash)
+                && (vw == dom_ctx.cached_sheet_vw)
+                && (vh == dom_ctx.cached_sheet_vh)
+                && (is_print == dom_ctx.cached_sheet_print)
+                && (dpr == dom_ctx.cached_sheet_dpr)) {
+                sheet_hit = true;
+            } else {
+                let sp = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
+                sp.* = StyleSheet{};
+                sp.dpr = dpr;
+                StyleSheet.parseIntoWithMedia(sp, full_css, vw, false, is_print);
+                if (vh > 0.0) {
+                    sp.viewport_h = vh;
+                }
+                new_sheet_ptr = sp;
+            }
         }
-        const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch return;
-        sheet_ptr.* = StyleSheet{};
-        defer {
-            sheet_ptr.deinit();
-            unsafe { std.heap.c_allocator.destroy(sheet_ptr); }
-        }
-        sheet_ptr.dpr = dom_ctx.device_scale_factor;
-        StyleSheet.parseIntoWithMedia(sheet_ptr, full_css, lt.viewport_width, false, dom_ctx.emulated_media_print);
-        if (lt.viewport_height > 0.0) {
-            sheet_ptr.viewport_h = lt.viewport_height;
-        }
+        const sheet_ptr = if (sheet_hit) dom_ctx.cached_sheet.? else new_sheet_ptr.?;
 
         let anim_nids: [64]u32 = [0; 64];
         let anim_orig_styles: [64][]const u8 = [""; 64];
@@ -2934,9 +2976,21 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
             }
         }
 
-        let styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return;
+        let styles_reused = false;
+        let styles: []ComputedStyle = undefined;
+        if (sheet_hit) {
+            if (old_cs := dom_ctx.cached_styles) {
+                if (old_cs.len == count) {
+                    styles = old_cs;
+                    styles_reused = true;
+                }
+            }
+        }
+        if (!styles_reused) {
+            styles = unsafe { std.heap.page_allocator.alloc(ComputedStyle, count) } catch return;
+        }
         Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
-        applyShadowRootStyles(doc, styles, lt.viewport_width, lt.viewport_height);
+        applyShadowRootStyles(doc, styles, vw, vh);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = unsafe { std.heap.c_allocator.alloc(f32, count) } catch null;
@@ -2996,10 +3050,29 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                 }
             }
         }
-        dom_ctx.invalidateCachedStyles();
-        dom_ctx.cached_styles = styles;
-        dom_ctx.cached_css_buf = css_buf;
-        css_buf_transferred = true;
+        if (sheet_hit) {
+            if (!styles_reused) {
+                if (old_cs := dom_ctx.cached_styles) {
+                    unsafe { std.heap.page_allocator.free(old_cs); }
+                }
+                dom_ctx.cached_styles = styles;
+            }
+        } else {
+            dom_ctx.invalidateCachedStyles();
+            dom_ctx.cached_styles = styles;
+            if (css_buf != null) {
+                dom_ctx.cached_css_buf = css_buf;
+                css_buf_transferred = true;
+            }
+            dom_ctx.cached_sheet = new_sheet_ptr;
+            new_sheet_transferred = true;
+            dom_ctx.cached_sheet_css_hash = css_hash;
+            dom_ctx.cached_sheet_css_len = css_len;
+            dom_ctx.cached_sheet_vw = vw;
+            dom_ctx.cached_sheet_vh = vh;
+            dom_ctx.cached_sheet_print = is_print;
+            dom_ctx.cached_sheet_dpr = dpr;
+        }
         dom_ctx.styles_dirty = false;
         dom_ctx.paint_prepares += 1;
     }
@@ -3015,7 +3088,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         }
     }
     if (lt := dom_ctx.layout) {
-        if (docHasContainerQuery(dom_ctx.doc) && (dom_ctx.layout_dirty || lt.boxes.items.len < need_len || dom_ctx.paint_prepares == 0)) {
+        if ((dom_ctx.layout_dirty || lt.boxes.items.len < need_len || dom_ctx.paint_prepares == 0) && docHasContainerQuery(dom_ctx.doc)) {
             ensureLayoutUpToDate(dom_ctx);
             if (cs := dom_ctx.cached_styles) {
                 if (cs.len >= need_len) return cs;
@@ -3053,6 +3126,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         && (css_len == dom_ctx.cached_sheet_css_len)
         && (css_hash == dom_ctx.cached_sheet_css_hash)
         && (vw == dom_ctx.cached_sheet_vw)
+        && (vh == dom_ctx.cached_sheet_vh)
         && (is_print == dom_ctx.cached_sheet_print)
         && (dpr == dom_ctx.cached_sheet_dpr);
     let new_sheet_ptr: (*StyleSheet)? = null;
@@ -3125,6 +3199,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         dom_ctx.cached_sheet_css_hash = css_hash;
         dom_ctx.cached_sheet_css_len = css_len;
         dom_ctx.cached_sheet_vw = vw;
+        dom_ctx.cached_sheet_vh = vh;
         dom_ctx.cached_sheet_print = is_print;
         dom_ctx.cached_sheet_dpr = dpr;
     }

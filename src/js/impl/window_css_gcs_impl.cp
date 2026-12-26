@@ -3724,10 +3724,11 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
 
     const active_changed = (cur_active_el.u.uint64 != last_active_el.u.uint64) || (cur_active_el.tag != last_active_el.tag);
     const vp_changed = !vp_reentrant && (cur_vw != st.last_vw || cur_vh != st.last_vh);
-    if (gcsIsNullOrUndef(computed_map) || !std.mem.eql(u8, cur_style_attr, st.last_style_attr) ||
+    const struct_changed = gcsIsNullOrUndef(computed_map) || !std.mem.eql(u8, cur_style_attr, st.last_style_attr) ||
         active_changed || cur_dom_epoch != st.last_dom_epoch || cur_cssom_epoch != st.last_cssom_epoch ||
-        cur_hovered_nid != st.last_hovered_nid || cur_anim_tick != st.last_anim_tick ||
-        vp_changed) {
+        cur_hovered_nid != st.last_hovered_nid || vp_changed;
+    const anim_changed = cur_anim_tick != st.last_anim_tick;
+    if (struct_changed || anim_changed) {
         JS_FreeValue(ctx, computed_map);
         gcsReplaceOwnedStr(&st.last_style_attr, cur_style_attr);
         * = JS_SetPropertyStr(ctx, state_obj, "act", JS_DupValue(ctx, cur_active_el));
@@ -3739,7 +3740,9 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
             st.last_vw = cur_vw;
             st.last_vh = cur_vh;
         }
-        * = JS_SetPropertyStr(ctx, state_obj, "plist", jsNull());
+        if (struct_changed) {
+            * = JS_SetPropertyStr(ctx, state_obj, "plist", jsNull());
+        }
 
         const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");
         const is_cap = JS_ToBool(ctx, cap_val) != 0;
@@ -3846,12 +3849,45 @@ fn gcsAddRegMapProps(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSVa
 }
 
 fn gcsGetPropList(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, state_obj: JSValue): JSValue {
+    const cached = JS_GetPropertyStr(ctx, state_obj, "plist");
+    if (JS_IsArray(cached)) {
+        if (st := gcsGetNativeState(state_obj)) {
+            const vp_reentrant = g_in_gcs_vp_dims;
+            const cmap_chk = JS_GetPropertyStr(ctx, state_obj, "cmap");
+            const has_cmap = !gcsIsNullOrUndef(cmap_chk);
+            JS_FreeValue(ctx, cmap_chk);
+            if (vp_reentrant && has_cmap) return cached;
+            if (has_cmap) {
+                const element = JS_GetPropertyStr(ctx, state_obj, "el");
+                defer JS_FreeValue(ctx, element);
+                const live_doc = JS_GetPropertyStr(ctx, state_obj, "doc");
+                defer JS_FreeValue(ctx, live_doc);
+                const cur_style_attr = gcsGetAttrStr(ctx, alloc, element, "style");
+                const cur_active_el = if (gcsIsObj(live_doc)) JS_GetPropertyStr(ctx, live_doc, "activeElement") else jsNull();
+                defer JS_FreeValue(ctx, cur_active_el);
+                const last_active_el = JS_GetPropertyStr(ctx, state_obj, "act");
+                defer JS_FreeValue(ctx, last_active_el);
+                const cur_dom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_domMutationEpoch");
+                const cur_cssom_epoch = gcsGetNumProp(ctx, global_obj, "__capsurf_cssom_epoch");
+                const cur_hovered_nid = @as(i32, @intFromFloat(@trunc(gcsGetNumProp(ctx, global_obj, "__capsurf_hovered_nid"))));
+                const vp = gcsGetViewportDims(ctx, global_obj, live_doc);
+                const active_changed = (cur_active_el.u.uint64 != last_active_el.u.uint64) || (cur_active_el.tag != last_active_el.tag);
+                const vp_changed = !vp_reentrant && (vp.vw != st.last_vw || vp.vh != st.last_vh);
+                const struct_changed = !std.mem.eql(u8, cur_style_attr, st.last_style_attr) ||
+                    active_changed || cur_dom_epoch != st.last_dom_epoch || cur_cssom_epoch != st.last_cssom_epoch ||
+                    cur_hovered_nid != st.last_hovered_nid || vp_changed;
+                if (!struct_changed) return cached;
+            }
+        }
+    }
+    JS_FreeValue(ctx, cached);
+
     const cmap = gcsEnsureLiveComputed(ctx, alloc, global_obj, state_obj);
     defer JS_FreeValue(ctx, cmap);
 
-    const cached = JS_GetPropertyStr(ctx, state_obj, "plist");
-    if (JS_IsArray(cached)) return cached;
-    JS_FreeValue(ctx, cached);
+    const cached2 = JS_GetPropertyStr(ctx, state_obj, "plist");
+    if (JS_IsArray(cached2)) return cached2;
+    JS_FreeValue(ctx, cached2);
 
     const prop_set = gcsNewMap(ctx, global_obj, jsNull());
     defer JS_FreeValue(ctx, prop_set);

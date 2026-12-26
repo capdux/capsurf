@@ -5359,68 +5359,140 @@ fn getParentComputedProp(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue,
     return out;
 }
 
+fn getOwnDeclaredInterpolateSize(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global: JSValue,
+    map_ctor: JSValue,
+    get_sn_fn: JSValue,
+    collect_fn: JSValue,
+    parse_decl_fn: JSValue,
+    el: JSValue,
+): ([]u8)? {
+    if (el.tag != JS_TAG_OBJECT || !JS_IsFunction(ctx, map_ctor)) return null;
+    let dummy: [1]JSValue = [jsUndefined()];
+    const own_map = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(own_map)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, own_map);
+    if (own_map.tag != JS_TAG_OBJECT) return null;
+
+    if (JS_IsFunction(ctx, get_sn_fn) && JS_IsFunction(ctx, collect_fn)) {
+        let sn_args: [1]JSValue = [el];
+        const style_nodes = unsafe { JS_Call(ctx, get_sn_fn, global, 1, @ptrCast(&sn_args[0])) };
+        if (jsIsException(style_nodes)) {
+            clearPendingException(ctx);
+        } else {
+            defer JS_FreeValue(ctx, style_nodes);
+            if (style_nodes.tag == JS_TAG_OBJECT) {
+                const j_empty = newJsStr(ctx, "");
+                defer JS_FreeValue(ctx, j_empty);
+                let ce_args: [4]JSValue = [el, style_nodes, j_empty, own_map];
+                const r = unsafe { JS_Call(ctx, collect_fn, global, 4, @ptrCast(&ce_args[0])) };
+                if (jsIsException(r)) {
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, r);
+                }
+            }
+        }
+    }
+
+    if (JS_IsFunction(ctx, parse_decl_fn)) {
+        const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+        defer JS_FreeValue(ctx, get_attr);
+        if (JS_IsFunction(ctx, get_attr)) {
+            const s_key = newJsStr(ctx, "style");
+            const attr_v = callJsOneArg(ctx, get_attr, el, s_key);
+            JS_FreeValue(ctx, s_key);
+            if (jsIsException(attr_v)) {
+                clearPendingException(ctx);
+            } else {
+                defer JS_FreeValue(ctx, attr_v);
+                if (!jsIsNull(attr_v) && !jsIsUndefined(attr_v)) {
+                    if (inline_s := jsValToDupeStr(ctx, attr_v, alloc)) {
+                        defer freeSlice(alloc, inline_s);
+                        if (trimAscii(inline_s).len > 0) {
+                            const j_inl = newJsStr(ctx, inline_s);
+                            defer JS_FreeValue(ctx, j_inl);
+                            let pd_args: [3]JSValue = [el, j_inl, own_map];
+                            const pr = unsafe { JS_Call(ctx, parse_decl_fn, global, 3, @ptrCast(&pd_args[0])) };
+                            if (jsIsException(pr)) {
+                                clearPendingException(ctx);
+                            } else {
+                                JS_FreeValue(ctx, pr);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return mapGetStr(ctx, alloc, own_map, "interpolate-size");
+}
+
 fn resolveAllowSizeKeywords(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, style_map: JSValue): bool {
     if (g_in_allow_size_kw) return false;
     g_in_allow_size_kw = true;
     defer g_in_allow_size_kw = false;
 
+    // Fast path: only trust "allow-keywords" from style_map.
+    // A "numeric-only" value in style_map / raw computed cache may be a
+    // default-filled initial value rather than an explicit declaration, so we
+    // must check each element's own declarations before stopping inheritance.
     if (isz := mapGetStr(ctx, alloc, style_map, "interpolate-size")) {
         defer freeSlice(alloc, isz);
         const t = trimAscii(isz);
         if (eqlIgnoreCase(t, "allow-keywords")) return true;
-        if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) return false;
     }
     if (el.tag != JS_TAG_OBJECT) return false;
-    const self_raw = getRawComputedMapReadonly(ctx, el, "");
-    if (self_raw.tag == JS_TAG_OBJECT) {
-        if (s_isz := mapGetStr(ctx, alloc, self_raw, "interpolate-size")) {
-            const t = trimAscii(s_isz);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
+    defer JS_FreeValue(ctx, map_ctor);
+    const get_sn_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_getStyleNodesForElement") };
+    defer JS_FreeValue(ctx, get_sn_fn);
+    const collect_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_collectElementOwnDeclarations") };
+    defer JS_FreeValue(ctx, collect_fn);
+    const parse_decl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_parseDeclarationsBlockInto") };
+    defer JS_FreeValue(ctx, parse_decl_fn);
+
+    let cur = JS_DupValue(ctx, el);
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
+        if (own_isz := getOwnDeclaredInterpolateSize(ctx, alloc, global, map_ctor, get_sn_fn, collect_fn, parse_decl_fn, cur)) {
+            defer freeSlice(alloc, own_isz);
+            const t = trimAscii(own_isz);
             if (eqlIgnoreCase(t, "allow-keywords")) {
-                freeSlice(alloc, s_isz);
-                JS_FreeValue(ctx, self_raw);
+                JS_FreeValue(ctx, cur);
                 return true;
             }
             if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) {
-                freeSlice(alloc, s_isz);
-                JS_FreeValue(ctx, self_raw);
+                JS_FreeValue(ctx, cur);
                 return false;
             }
-            freeSlice(alloc, s_isz);
-        }
-        JS_FreeValue(ctx, self_raw);
-    } else {
-        JS_FreeValue(ctx, self_raw);
-    }
-    // Walk parentElement via lightweight raw computed map lookup instead of
-    // getParentComputedProp (which triggers full nested getComputedStyle + layout).
-    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
-    if (jsIsException(cur)) {
-        clearPendingException(ctx);
-        return false;
-    }
-    let depth: usize = 0;
-    while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
-        const p_map = getRawComputedMapReadonly(ctx, cur, "");
-        if (p_map.tag == JS_TAG_OBJECT) {
-            if (p_isz := mapGetStr(ctx, alloc, p_map, "interpolate-size")) {
-                const t = trimAscii(p_isz);
-                if (eqlIgnoreCase(t, "allow-keywords")) {
-                    freeSlice(alloc, p_isz);
-                    JS_FreeValue(ctx, p_map);
-                    JS_FreeValue(ctx, cur);
-                    return true;
+            if (!eqlIgnoreCase(t, "inherit") && !eqlIgnoreCase(t, "unset") && t.len > 0) {
+                const raw_map = getRawComputedMapReadonly(ctx, cur, "");
+                defer JS_FreeValue(ctx, raw_map);
+                if (raw_map.tag == JS_TAG_OBJECT) {
+                    if (r_isz := mapGetStr(ctx, alloc, raw_map, "interpolate-size")) {
+                        defer freeSlice(alloc, r_isz);
+                        const rt = trimAscii(r_isz);
+                        if (eqlIgnoreCase(rt, "allow-keywords")) {
+                            JS_FreeValue(ctx, cur);
+                            return true;
+                        }
+                        if (eqlIgnoreCase(rt, "numeric-only") || eqlIgnoreCase(rt, "initial")) {
+                            JS_FreeValue(ctx, cur);
+                            return false;
+                        }
+                    }
                 }
-                if (eqlIgnoreCase(t, "numeric-only") || eqlIgnoreCase(t, "initial")) {
-                    freeSlice(alloc, p_isz);
-                    JS_FreeValue(ctx, p_map);
-                    JS_FreeValue(ctx, cur);
-                    return false;
-                }
-                freeSlice(alloc, p_isz);
             }
-            JS_FreeValue(ctx, p_map);
-        } else {
-            JS_FreeValue(ctx, p_map);
         }
         const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
         JS_FreeValue(ctx, cur);
