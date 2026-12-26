@@ -2245,23 +2245,27 @@ fn ugEvalCalcSizeWidthPx(
     return res;
 }
 
-fn ugIsRowFlexContainer(uctx: UgCtx, el: JSValue): bool {
-    if (!ugIsValidObj(el) || ugGetIntProp(uctx.ctx, el, "nodeType", 0) != 1) return false;
+fn ugGetSinglePropFast(uctx: UgCtx, el: JSValue, prop: []const u8): []const u8 {
+    const nat = ugTrim(ugGetComputedPropNative(uctx, el, prop));
+    if (nat.len > 0) return ugToLowerAlloc(uctx.alloc, nat);
     const pmap = ugCollectRawComputedMapReadonly(uctx, el, "");
     defer JS_FreeValue(uctx.ctx, pmap);
-    const pd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "display")));
+    return ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, prop)));
+}
+
+fn ugIsRowFlexContainer(uctx: UgCtx, el: JSValue): bool {
+    if (!ugIsValidObj(el) || ugGetIntProp(uctx.ctx, el, "nodeType", 0) != 1) return false;
+    const pd_low = ugGetSinglePropFast(uctx, el, "display");
     if (!std.mem.eql(u8, pd_low, "flex") && !std.mem.eql(u8, pd_low, "inline-flex")) return false;
-    const fd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "flex-direction")));
+    const fd_low = ugGetSinglePropFast(uctx, el, "flex-direction");
     return fd_low.len == 0 || std.mem.eql(u8, fd_low, "row") || std.mem.eql(u8, fd_low, "row-reverse");
 }
 
 fn ugIsColFlexContainer(uctx: UgCtx, el: JSValue): bool {
     if (!ugIsValidObj(el) || ugGetIntProp(uctx.ctx, el, "nodeType", 0) != 1) return false;
-    const pmap = ugCollectRawComputedMapReadonly(uctx, el, "");
-    defer JS_FreeValue(uctx.ctx, pmap);
-    const pd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "display")));
+    const pd_low = ugGetSinglePropFast(uctx, el, "display");
     if (!std.mem.eql(u8, pd_low, "flex") && !std.mem.eql(u8, pd_low, "inline-flex")) return false;
-    const fd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "flex-direction")));
+    const fd_low = ugGetSinglePropFast(uctx, el, "flex-direction");
     return std.mem.eql(u8, fd_low, "column") || std.mem.eql(u8, fd_low, "column-reverse");
 }
 
@@ -2454,8 +2458,8 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     const is_abs_auto = (std.mem.eql(u8, pos_raw, "absolute") || std.mem.eql(u8, pos_raw, "fixed")) &&
         (!ugMapHas(uctx.ctx, raw_map, "left") || !ugMapHas(uctx.ctx, raw_map, "right"));
 
-    const is_row_flex_item = ugIsRowFlexContainer(uctx, parent_el) &&
-        !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed");
+    const is_row_flex_item = !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed") &&
+        ugIsRowFlexContainer(uctx, parent_el);
 
     let w: f64 = cb_w;
     if (is_row_flex_item) {
@@ -2646,6 +2650,8 @@ fn ugIsQuirksOrLimitedQuirks(uctx: UgCtx, element: JSValue): bool {
 }
 
 fn ugGetChildDisplayLow(uctx: UgCtx, child: JSValue): []const u8 {
+    const nat = ugTrim(ugGetComputedPropNative(uctx, child, "display"));
+    if (nat.len > 0) return ugToLowerAlloc(uctx.alloc, nat);
     const c_map = ugCollectRawComputedMapReadonly(uctx, child, "");
     defer JS_FreeValue(uctx.ctx, c_map);
     let disp = ugMapGetStr(uctx, c_map, "display");
@@ -3056,8 +3062,8 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         if (pos_raw.len == 0) pos_raw = "static";
         const parent_el = ugGetParentElOrNode(uctx.ctx, element);
         defer JS_FreeValue(uctx.ctx, parent_el);
-        const is_col_flex_item = ugIsColFlexContainer(uctx, parent_el) &&
-            !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed");
+        const is_col_flex_item = !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed") &&
+            ugIsColFlexContainer(uctx, parent_el);
         if (is_col_flex_item) {
             const cb_h = if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
                 ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true)
@@ -3171,9 +3177,7 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                 let a_steps: i32 = 0;
                 while (ugIsValidObj(anc) && ugGetIntProp(uctx.ctx, anc, "nodeType", 0) == 1 && a_steps < 64) {
                     a_steps += 1;
-                    const a_map = ugCollectRawComputedMapReadonly(uctx, anc, "");
-                    const a_pos = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, a_map, "position")));
-                    JS_FreeValue(uctx.ctx, a_map);
+                    const a_pos = ugGetSinglePropFast(uctx, anc, "position");
                     if (a_pos.len > 0 && !std.mem.eql(u8, a_pos, "static")) {
                         cb_h = ugComputeElementUsedHeightPx(uctx, anc, depth + 1, true);
                         found_cb = true;

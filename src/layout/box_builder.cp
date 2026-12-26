@@ -1578,8 +1578,13 @@ struct BoxBuilderCtx {
         const dom_idx = @as(usize, dom_node);
         const marker_text: []const u8 = if (dom_idx < _.marker_texts.len) _.marker_texts[dom_idx] else "";
         if (!is_outside_marker && dom_idx < _.marker_font_sizes.len && _.marker_font_sizes[dom_idx] > 0.0) {
-            marker_style.font_size = _.marker_font_sizes[dom_idx];
-            marker_style.parley_style.font_size = _.marker_font_sizes[dom_idx];
+            const mfs = _.marker_font_sizes[dom_idx];
+            marker_style.font_size = mfs;
+            marker_style.parley_style.font_size = mfs;
+            if (marker_style.parley_style.line_height_is_normal) {
+                marker_style.line_height = mfs * 1.2;
+                marker_style.parley_style.line_height_px = mfs * 1.2;
+            }
         }
         if (is_outside_marker) {
             marker_style.out_of_flow = true;

@@ -2040,8 +2040,11 @@ pub fn splitBlockInInlineDetailed(
         right_inline_end += 1;
     }
 
-    // Detach children from `inline_box_id` so we can re-attach them into split fragments.
+    // Detach children from `inline_box_id` and `parent_block_id` so we can re-attach them cleanly
+    // into split fragments without `attachChildrenSlice(parent_block_id, ...)` severing `inline_box_id`
+    // from `left_anon_id` along stale sibling links.
     box_tree.clearChildren(inline_box_id);
+    box_tree.clearChildren(parent_block_id);
 
     // Build replacement child list for `parent_block_id`.
     let new_parent_children = ManagedVec<u32>.init(allocator);

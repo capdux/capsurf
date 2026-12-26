@@ -10019,7 +10019,15 @@ fn td_buildTaffySubtree(
                 style.direction = .Ltr;
                 style.flex_direction = if (flex_is_rtl) .ColumnReverse else .Column;
                 style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
-                style.align_items = if (is_vrl_wm) .FlexEnd else .FlexStart;
+                // CSS Writing Modes §4.2: Vertical IFC items of differing font sizes align along the
+                // central baseline when the line box sizes to its content (auto block-size).
+                const vert_auto_block_size = style.size.width.isAuto() && style.min_size.width.isAuto();
+                style.align_items = if (vert_auto_block_size && inflow_child_count > 1)
+                    .Center
+                else if (is_vrl_wm)
+                    .FlexEnd
+                else
+                    .FlexStart;
                 if (multi_inline && ((ta != .Start && ta != .Justify) || (dir_rtl && !flex_is_rtl))) {
                     if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
                         style.justify_content = jc;

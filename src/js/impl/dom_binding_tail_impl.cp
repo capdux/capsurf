@@ -4383,7 +4383,89 @@ fn dtlSumTransformTranslateUpTo(ctx: *JSContext, global: JSValue, wrapped_gcs: J
     return sum;
 }
 
-fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y: bool): JSValue {
+fn dtlIsStickyStr(ctx: *JSContext, val: JSValue): bool {
+    if (!dtlIsStr(val)) return false;
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, val, 0);
+    if (sptr == null) return false;
+    defer JS_FreeCString(ctx, sptr);
+    const sl = unsafe { sptr.?[0..slen] };
+    return dtlAsciiLowerEql(dtlTrimAscii(sl), "sticky");
+}
+
+fn dtlHasStickyInChain(ctx: *JSContext, global: JSValue, start_el: JSValue, start_box: JSValue): bool {
+    if (dtlIsObj(start_box)) {
+        const pv = JS_GetPropertyStr(ctx, start_box, "position");
+        const is_s = dtlIsStickyStr(ctx, pv);
+        JS_FreeValue(ctx, pv);
+        if (is_s) return true;
+    }
+    const gcp = JS_GetPropertyStr(ctx, global, "__capsurf_get_computed_prop");
+    defer JS_FreeValue(ctx, gcp);
+    const has_gcp = JS_IsFunction(ctx, gcp);
+    const j_pos = if (has_gcp) jsNewString(ctx, "position") else jsUndefined();
+    defer JS_FreeValue(ctx, j_pos);
+
+    let anc = dtlGetFlatTreeParentElement(ctx, start_el);
+    let hops: u32 = 0;
+    while (dtlIsObj(anc) && hops < 64) : (hops += 1) {
+        let is_s = false;
+        const nid = dtlGetNid(ctx, anc);
+        if (nid > 0 && has_gcp) {
+            let args: [2]JSValue = [jsInt(nid), j_pos];
+            const pv = JS_Call(ctx, gcp, global, 2, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(pv)) {
+                dtlClearExc(ctx);
+            } else {
+                is_s = dtlIsStickyStr(ctx, pv);
+                JS_FreeValue(ctx, pv);
+            }
+        } else {
+            const abox = dtlGetLayoutBox(ctx, global, anc);
+            if (dtlIsObj(abox)) {
+                const pv = JS_GetPropertyStr(ctx, abox, "position");
+                is_s = dtlIsStickyStr(ctx, pv);
+                JS_FreeValue(ctx, pv);
+            }
+            JS_FreeValue(ctx, abox);
+        }
+        if (is_s) {
+            JS_FreeValue(ctx, anc);
+            return true;
+        }
+        const next_anc = dtlGetFlatTreeParentElement(ctx, anc);
+        JS_FreeValue(ctx, anc);
+        anc = next_anc;
+    }
+    JS_FreeValue(ctx, anc);
+    return false;
+}
+
+fn dtlGetOwnPropGetter(ctx: *JSContext, global: JSValue, proto: JSValue, prop_name: []const u8): JSValue {
+    if (!dtlIsObj(proto)) return jsUndefined();
+    const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!dtlIsObj(obj_ctor) && !JS_IsFunction(ctx, obj_ctor)) return jsUndefined();
+    const gopd = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
+    defer JS_FreeValue(ctx, gopd);
+    if (!JS_IsFunction(ctx, gopd)) return jsUndefined();
+    const j_prop = jsNewString(ctx, prop_name);
+    defer JS_FreeValue(ctx, j_prop);
+    let args: [2]JSValue = [proto, j_prop];
+    const desc = JS_Call(ctx, gopd, obj_ctor, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(desc)) {
+        dtlClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, desc);
+    if (!dtlIsObj(desc)) return jsUndefined();
+    const getter = JS_GetPropertyStr(ctx, desc, "get");
+    if (JS_IsFunction(ctx, getter)) return getter;
+    JS_FreeValue(ctx, getter);
+    return jsUndefined();
+}
+
+fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, orig_getter: JSValue, is_y: bool): JSValue {
     if (!dtlIsObj(this_val)) return jsFloat(0.0);
     const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
     let nt: i32 = 0;
@@ -4416,6 +4498,35 @@ fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y
         }
         JS_FreeValue(ctx, od);
         if (is_root) return jsFloat(0.0);
+    }
+
+    if (JS_IsFunction(ctx, orig_getter) && dtlHasStickyInChain(ctx, global, this_val, box)) {
+        const nat_v = JS_Call(ctx, orig_getter, this_val, 0, unsafe { @ptrCast(&dtl_dummy_argv[0]) });
+        if (jsIsException(nat_v)) {
+            dtlClearExc(ctx);
+        } else {
+            let nat_f: f64 = 0.0;
+            const ok = JS_ToFloat64(ctx, &nat_f, nat_v) == 0 && !std.math.isNan(nat_f) && !std.math.isInf(nat_f);
+            JS_FreeValue(ctx, nat_v);
+            if (ok) {
+                const op_s = dtlFindOffsetParent(ctx, global, wrapped_gcs, this_val, box);
+                defer JS_FreeValue(ctx, op_s);
+                let stop_op = jsNull();
+                if (dtlIsObj(op_s)) {
+                    const op_s_box = dtlGetLayoutBox(ctx, global, op_s);
+                    defer JS_FreeValue(ctx, op_s_box);
+                    let op_s_tbuf: [64]u8 = undefined;
+                    const op_s_tag = op_s_tbuf[0..dtlGetTagLower(ctx, op_s, &op_s_tbuf)];
+                    let op_s_pbuf: [32]u8 = undefined;
+                    const op_s_pos = op_s_pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, op_s, op_s_box, &op_s_pbuf)];
+                    if (!(std.mem.eql(u8, op_s_tag, "body") && std.mem.eql(u8, op_s_pos, "static"))) {
+                        stop_op = op_s;
+                    }
+                }
+                const tx_s = dtlSumTransformTranslateUpTo(ctx, global, wrapped_gcs, this_val, stop_op, is_y);
+                return jsFloat(@round(nat_f - tx_s));
+            }
+        }
     }
 
     const el_coord = dtlBoxGetF64(ctx, box, if (is_y) "y" else "x");
@@ -4459,7 +4570,7 @@ fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y
     * = argc;
     * = argv;
     * = magic;
-    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, false);
+    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, unsafe { func_data[1] }, false);
 }
 
 @c fn dtlOffsetTopGetter(
@@ -4473,7 +4584,7 @@ fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y
     * = argc;
     * = argv;
     * = magic;
-    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, true);
+    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, unsafe { func_data[1] }, true);
 }
 
 fn dtlIsWideCp(cp: u21): bool {
@@ -4782,19 +4893,40 @@ fn dtlRegisterCssGcsPatches(ctx: *JSContext, global: JSValue) {
         if (rc < 0) dtlClearExc(ctx);
         JS_FreeAtom(ctx, atom);
 
-        let ol_data: [1]JSValue = [wrapped_gcs];
-        const ol_get = JS_NewCFunctionData2(ctx, dtlOffsetLeftGetter, "get offsetLeft", 0, 0, 1, unsafe { @ptrCast(&ol_data[0]) });
+        let el_proto_orig = jsUndefined();
+        const el_ctor_orig = JS_GetPropertyStr(ctx, global, "Element");
+        if (dtlIsObj(el_ctor_orig) || JS_IsFunction(ctx, el_ctor_orig)) {
+            el_proto_orig = JS_GetPropertyStr(ctx, el_ctor_orig, "prototype");
+        }
+        JS_FreeValue(ctx, el_ctor_orig);
+
+        let orig_ol_get = dtlGetOwnPropGetter(ctx, global, op_proto, "offsetLeft");
+        if (!JS_IsFunction(ctx, orig_ol_get)) {
+            JS_FreeValue(ctx, orig_ol_get);
+            orig_ol_get = dtlGetOwnPropGetter(ctx, global, el_proto_orig, "offsetLeft");
+        }
+        let orig_ot_get = dtlGetOwnPropGetter(ctx, global, op_proto, "offsetTop");
+        if (!JS_IsFunction(ctx, orig_ot_get)) {
+            JS_FreeValue(ctx, orig_ot_get);
+            orig_ot_get = dtlGetOwnPropGetter(ctx, global, el_proto_orig, "offsetTop");
+        }
+        JS_FreeValue(ctx, el_proto_orig);
+
+        let ol_data: [2]JSValue = [wrapped_gcs, orig_ol_get];
+        const ol_get = JS_NewCFunctionData2(ctx, dtlOffsetLeftGetter, "get offsetLeft", 0, 0, 2, unsafe { @ptrCast(&ol_data[0]) });
         const ol_atom = JS_NewAtom(ctx, "offsetLeft");
         const ol_rc = JS_DefinePropertyGetSet(ctx, op_proto, ol_atom, ol_get, jsUndefined(), JS_PROP_CONFIGURABLE);
         if (ol_rc < 0) dtlClearExc(ctx);
         JS_FreeAtom(ctx, ol_atom);
+        JS_FreeValue(ctx, orig_ol_get);
 
-        let ot_data: [1]JSValue = [wrapped_gcs];
-        const ot_get = JS_NewCFunctionData2(ctx, dtlOffsetTopGetter, "get offsetTop", 0, 0, 1, unsafe { @ptrCast(&ot_data[0]) });
+        let ot_data: [2]JSValue = [wrapped_gcs, orig_ot_get];
+        const ot_get = JS_NewCFunctionData2(ctx, dtlOffsetTopGetter, "get offsetTop", 0, 0, 2, unsafe { @ptrCast(&ot_data[0]) });
         const ot_atom = JS_NewAtom(ctx, "offsetTop");
         const ot_rc = JS_DefinePropertyGetSet(ctx, op_proto, ot_atom, ot_get, jsUndefined(), JS_PROP_CONFIGURABLE);
         if (ot_rc < 0) dtlClearExc(ctx);
         JS_FreeAtom(ctx, ot_atom);
+        JS_FreeValue(ctx, orig_ot_get);
     }
     JS_FreeValue(ctx, op_proto);
     JS_FreeValue(ctx, wrapped_gcs);
