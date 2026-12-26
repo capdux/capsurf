@@ -5897,32 +5897,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      }
             \\      return pop;
             \\    },
-            \\    navigation: (function () {
-            \\      var pg = typeof window !== "undefined" ? window : g;
-            \\      var NavProto = pg && pg.Navigation && pg.Navigation.prototype;
-            \\      if (NavProto && typeof pg.EventTarget === "function") {
-            \\        try {
-            \\          var navObj = Object.create(NavProto);
-            \\          pg.EventTarget.call(navObj);
-            \\          Object.defineProperty(navObj, "__nav_realm", { value: contentWindow, configurable: true, writable: true, enumerable: false });
-            \\          return navObj;
-            \\        } catch (_eNav) {}
-            \\      }
-            \\      return {
-            \\        navigate: function (url) {
-            \\          if (iframeEl) iframeEl._lazyDeferred = false;
-            \\          contentWindow.location.href = String(url);
-            \\          return { committed: Promise.resolve(), finished: Promise.resolve() };
-            \\        },
-            \\        reload: function () {
-            \\          if (iframeEl && iframeEl._lazyDeferred) {
-            \\            return { committed: Promise.resolve(), finished: Promise.resolve() };
-            \\          }
-            \\          contentWindow.location.reload();
-            \\          return { committed: Promise.resolve(), finished: Promise.resolve() };
-            \\        }
-            \\      };
-            \\    })(),
+            \\    navigation: null,
             \\    fetch: function (resource, init) {
             \\      var f = g.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\      if (typeof f === "function") {
@@ -6438,6 +6413,9 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    if (typeof setTimeout === "function") setTimeout(deliver, 0);
             \\    else Promise.resolve().then(deliver);
             \\  };
+            \\  if (typeof g.__capsurf_createNavigation === "function") {
+            \\    try { contentWindow.navigation = g.__capsurf_createNavigation(contentWindow); } catch (_eNavCreate) {}
+            \\  }
             \\  return contentWindow;
             \\})
         ;

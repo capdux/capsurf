@@ -2200,3 +2200,7 @@
   - `IndexedDB` 首扫即达 **`431/442 = 97.5%`**（超越 Moli `427/442`），`accessibility` 首扫 **`57/57 = 100%`**。
   - `service-workers/` **122/193（63%）** 失败指向同一个 5 行根因：`web_apis_misc_impl.cp:920-924` `register()` 写死 `installing: null, waiting: null, active: sw`。
   - 实查 `/data/dev/cp/cpc/src/codegen/expr/call.rs:1844` 确认当前 `spawn.cpu` 仅用默认 OS 栈且立即 `detach()`，故先在 `wpt_native_runner.cp` 落地 `std.atomic.Value(usize)` 动态任务队列 + `wpt_native_cli.cp` `@worker("auto")` 与默认 `min(max(nproc, 2), 16)`，消除静态分片长尾并保持 64 MiB 栈安全。
+
+### Phase 2841 (2026-12-27) — **清零 122 个 `service-workers` 与 67+17+14+9 个 `navigation-api` 根因簇（`824 / 1,933 = 42.6%`）**
+- **教训与突破**：`Object.create(NavProto)` + `EventTarget.call(navObj)` 在 QuickJS 中因 `JS_CFUNC_constructor` 禁止非 `new` 调用而必抛异常；统一由 CP 侧 `__capsurf_createNavigation(contentWindow)` 用 `JS_NewObjectClass` 构造并绑定 `__nav_realm`，一次性清空 4 个高频失败簇。
+- **下一步**：合批编译已过 `--strict-raii` 的 `performance_impl.cp`（`resourcetimingbufferfull`）并复测 `resource-timing/`。

@@ -3586,3 +3586,8 @@
   - [src/js/impl/trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)：`ttInvokePolicyCallback` 参数与 `this` 修正、SVG/MathML `getAttributeType` 与精确 `on*` 白名单（`trusted-types` `74 -> 77/213`）。
   - 全部 6 个修改文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；同时定位 `service-workers/` `122/193` 同一根因（`web_apis_misc_impl.cp:920-924` `register()` 写死 `installing: null`）。
 - **`GEMINI.md` 同步更新**：合并固化 `test/wpt/` 持久清单、`@worker`/`-w` 线程规则、Debug 优先与「先扫入库 -> 聚类 -> 批量修复」铁律。
+
+## Phase 2841 (2026-12-27) — 🚀 **单批 `+33 PASS`（`wpt-tier1` 达 `824 / 1,933 = 42.6%`）！清零 122 个 SW 与 67 个 NavAPI 根因簇**
+- **`service-workers/` `4 -> 20/193`（5x，`+16`）**：[src/js/impl/web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) 实现异步 `installing -> installed -> activating -> activated` 生命周期、`statechange` 事件、`ready` 门控与 `onstatechange`/`postMessage`；**`wait_for_state needs a ServiceWorker object` 报错由 `122` 清零至 `0`**。
+- **`navigation-api/` `55 -> 72/443`（`+17`）**：[src/js/impl/web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) 导出 `__capsurf_createNavigation(realmWin)`（真实 `g_navigation_class_id` brand + `wmCallEventTargetInit`），替换 [src/js/impl/html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) 中的 `EventTarget.call` + 对象字面量提升问题；**`not a function`（67）、`result object must be from the right realm`（17）、`key of undefined`（14）、`url of undefined`（9）四大簇全部清零至 `0`**。
+- **回归门禁**：`service-worker.https.html` (`1/1`)、`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`808/808`) 合计 **`19/19 = 957/957` 零回归**。
