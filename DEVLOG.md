@@ -2136,3 +2136,7 @@
 ### P2786 — `subgrid/` `93/99` (`line-names-010`, `auto-track-sizing-002`, `grid-gap-008/009` all `0 px`)
 - `cp_agy` `1169` pinpointed why `grid-gap-008/009` kept showing `y=3` despite `taffy_driver.cp` passing `wm=VerticalLr, dir=Rtl`: our legacy post-layout Y-axis mirror at `taffy_driver.cp:14271` was double-mirroring Taffy's already-correct `y=128` / `y=353` right back to `y=3`. Guarding with `!p_st.grid_subgrid_logical_axes` cleared both immediately (`orthogonal-writing-mode-004` reopened at `800px`, pending check with `cp_agy` without double-mirror).
 - Fixing `cur_grid_is_vert_subgrid` at `taffy_driver.cp:11111` stopped wiping `.subgrid { block-size: 75px }` to `auto()`, halving `scrollbar-gutter-001/002` from `5,950 -> 3,000 px`.
+
+### P2787 — `self-baseline/` `40/42` (`FAIL 55 -> 53`, **`98.80%`**)
+- Rounding sideways vertical Ahem ascent (`@round(0.8 * fsz)`) matches FreeType/Blink integer ascent used by WPT `*-007-ref.html` (`19/5`, `26/6`, `38/10`, `51/13`), flipping both `horiz-007` and `vertical-rl-007` straight from `796 px -> 0 px` with zero regressions across all 42 `self-baseline/` tests.
+- `grid-baseline-001.html` dropped to `5,708 px`; remaining 2 cases (`+13/+15 px`) traced to `packages/taffy/src/grid.cp:7016` clearing `first_has = false` when `first_count <= 1`.

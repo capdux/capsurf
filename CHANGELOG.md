@@ -3484,3 +3484,9 @@
   - `src/layout/taffy_driver.cp:11111-11126`: respect `cur_grid_is_vert_subgrid` when clearing subgrid size -> **`scrollbar-gutter-001/002.html` halved `5,950 → 3,000 px` ×2** (blue border `0 px`).
   - Upstream `cp_agy` `1163` (`grid_named.cp`/`grid.cp`): **`line-names-010.html` (`3,252 → 0 px PASS`)**; `1167` (`computeSubgridChildWithContext`): **`auto-track-sizing-002.html` (`51,873 → 0 px PASS`)**.
 - Only 5 non-`UPSTREAM_BUG` files left in `/css/css-grid/subgrid/` (`orthogonal-writing-mode-002/004`, `scrollbar-gutter-001/002`, `subgrid-item-block-size-001`).
+
+## P2787 (2026-12-26) — `self-baseline/` **`38 → 40/42` (+2 PASS, `95.2%`!)**, `grid-baseline-001` `40,434 → 5,708 px` (`FAIL 55 → 53`, **`98.80%`**!)
+- `src/layout/taffy_driver.cp`:
+  - `L3728`, `L3734`, `L19505`: round sideways vertical Ahem ascent (`@round(measured.first_baseline)` / `@round(measured.last_baseline)` / `@round(bl_m)`) -> **`grid-self-baseline-horiz-007.html` (`796 → 0 px`)** & **`grid-self-baseline-vertical-rl-007.html` (`796 → 0 px`)** both `PASS` (`40/42`, `4.0s`, zero regressions; `vertical-lr-007` down to `286 px`).
+  - `L18349-18428`: `td_findFirstInFlowBaselineOffset` follows CSS Grid §11.5 first-row baseline-participating items (`grid-baseline-001.html` `40,434 → 5,708 px`; remaining `first_count <= 1` bug submitted as `task-capsurf-20261226-taffy-grid-baseline-001-single`).
+- **`PASS = 11,659 / 11,801 (98.80%) | FAIL = 53 | UPSTREAM_BUG = 89`**.

@@ -3725,13 +3725,13 @@ fn td_measureTaffyNodeWithBaselines(
             }
             const first_off: f32 = if (is_sideways) (
                 if (measured.first_baseline >= 0.0 && std.math.isFinite(measured.first_baseline) && measured.first_baseline <= col_w)
-                    (col_w - measured.first_baseline)
+                    (col_w - @round(measured.first_baseline))
                 else
                     (col_w * 0.2)
             ) else (col_w * 0.5);
             const last_off: f32 = if (is_sideways) (
                 if (measured.last_baseline >= 0.0 && std.math.isFinite(measured.last_baseline) && measured.last_baseline <= col_w)
-                    (col_w - measured.last_baseline)
+                    (col_w - @round(measured.last_baseline))
                 else
                     (col_w * 0.2)
             ) else (col_w * 0.5);
@@ -18346,6 +18346,87 @@ fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: us
         return lay.size.height;
     }
 
+    // CSS Grid §11.5: For grid containers, if any first-row item participates in
+    // baseline alignment (without vertical auto margins), use its baseline rather
+    // than blindly taking the first in-flow DOM child (which may be `align-self: end`).
+    // Otherwise fall back to the first in-flow item in the grid, synthesizing the
+    // border-box bottom edge for orthogonal or empty items.
+    if (node.style.display.isGridContainer()) {
+        const grid_st_opt = ctx.taffy_tree.style(tid) catch null;
+        const is_col_flow = if (gs := grid_st_opt) gs.grid_auto_flow.isColumn() else false;
+        let row1_end: f32? = null;
+        let fallback_offset: f32? = null;
+        let g_child = node.first_child;
+        while (g_child != NULL_BOX_ID && @as(usize, g_child) < ctx.box_tree.nodes.items.len) {
+            const c_node = &ctx.box_tree.nodes.items[@as(usize, g_child)];
+            if (!c_node.style.out_of_flow && c_node.style.display != .None) {
+                const c_tid = ctx.box_to_taffy.items[@as(usize, g_child)];
+                if (c_tid != NULL_TAFFY_NODE) {
+                    const c_lay_opt = ctx.taffy_tree.layout(c_tid) catch null;
+                    const c_st_opt = ctx.taffy_tree.style(c_tid) catch null;
+                    if (c_lay := c_lay_opt) {
+                        const c_dom = if (c_node.dom_node != NULL_NODE) c_node.dom_node else c_node.owner_dom_node;
+                        const c_wm = td_getNodeWritingMode(ctx, c_dom);
+                        const c_is_orth = (c_wm == .VerticalLr || c_wm == .VerticalRl);
+
+                        let c_bl: f32 = c_lay.size.height;
+                        if (!c_is_orth && c_node.kind != .Replaced) {
+                            c_bl = td_findFirstInFlowBaselineOffset(ctx, g_child, depth + 1) ?? c_lay.size.height;
+                        }
+                        let offset_y: f32 = c_lay.location.y + c_bl;
+                        if (@as(usize, g_child) < ctx.box_va_shift.items.len) {
+                            offset_y -= ctx.box_va_shift.items[@as(usize, g_child)];
+                        }
+                        const rw_tid = ctx.box_row_wrapper.items[@as(usize, g_child)];
+                        if (rw_tid != NULL_TAFFY_NODE) {
+                            if (rw_lay := ctx.taffy_tree.layout(rw_tid) catch null) {
+                                offset_y += rw_lay.location.y;
+                            }
+                        }
+                        if (fallback_offset == null) {
+                            fallback_offset = offset_y;
+                        }
+
+                        if (c_st := c_st_opt) {
+                            let in_first_row = true;
+                            if (c_st.grid_row.start.kind == .Line && c_st.grid_row.start.value > 1) {
+                                in_first_row = false;
+                            } else if (!is_col_flow) {
+                                const c_bottom = c_lay.location.y + c_lay.size.height + c_lay.margin.bottom;
+                                if (r1 := row1_end) {
+                                    if (c_st.grid_row.start.kind == .Line && c_st.grid_row.start.value == 1) {
+                                        if (c_bottom > r1) row1_end = c_bottom;
+                                    } else if (c_lay.location.y >= r1 - 0.5) {
+                                        in_first_row = false;
+                                    }
+                                } else {
+                                    row1_end = c_bottom;
+                                }
+                            }
+
+                            if (in_first_row) {
+                                const has_y_auto_margin = (c_st.margin.top.kind == .Auto || c_st.margin.bottom.kind == .Auto);
+                                let is_baseline_item = (c_st.align_self == .Baseline);
+                                if (c_st.align_self == .Auto) {
+                                    if (gs := grid_st_opt) {
+                                        if (ai := gs.align_items) {
+                                            is_baseline_item = (ai == .Baseline);
+                                        }
+                                    }
+                                }
+                                if (is_baseline_item && !has_y_auto_margin) {
+                                    return offset_y;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            g_child = c_node.next_sibling;
+        }
+        return fallback_offset;
+    }
+
     let child_id = node.first_child;
     while (child_id != NULL_BOX_ID && @as(usize, child_id) < ctx.box_tree.nodes.items.len) {
         const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
@@ -19421,7 +19502,7 @@ fn td_findVerticalBaselineOffset(
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
             const descent: f32 = if (bl_m >= 0.0 && std.math.isFinite(bl_m) && bl_m <= col_w)
-                (col_w - bl_m)
+                (col_w - @round(bl_m))
             else
                 (col_w * 0.2);
             if (is_vrl != is_last) {
