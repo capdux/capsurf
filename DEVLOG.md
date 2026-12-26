@@ -2132,3 +2132,7 @@
 - Zero-invasive Route-B stubbing in `temp/build_capsurf_lite.sh` (36 `.zig` files, zero edits to `src/*.cp`) cut `.text` from `12.40 -> 7.84 MB` and brought `~/.cap/bin/capsurf-lite` down to **`11.99 MB`** while keeping `capsurf` (`17.28 MB`) completely untouched.
 - Deleting obsolete local `td_injectGridTemplateTracks` subgrid-axis expansion and abspos line-name pre-resolution shims in `taffy_driver.cp` fixed both `line-names-008` and `line-names-013` cleanly, pushing `subgrid/` to **`90/99`**.
 - `4s gdb` profiling of `calc-size/animation/` caught two `getComputedStyle` hotspots (`wpGetDocumentMetaColorScheme` O(N³) traversal + unconditional `wpGetParentFontSize` rebuilding parent computedMap). Both are now eliminated.
+
+### P2786 — `subgrid/` `93/99` (`line-names-010`, `auto-track-sizing-002`, `grid-gap-008/009` all `0 px`)
+- `cp_agy` `1169` pinpointed why `grid-gap-008/009` kept showing `y=3` despite `taffy_driver.cp` passing `wm=VerticalLr, dir=Rtl`: our legacy post-layout Y-axis mirror at `taffy_driver.cp:14271` was double-mirroring Taffy's already-correct `y=128` / `y=353` right back to `y=3`. Guarding with `!p_st.grid_subgrid_logical_axes` cleared both immediately (`orthogonal-writing-mode-004` reopened at `800px`, pending check with `cp_agy` without double-mirror).
+- Fixing `cur_grid_is_vert_subgrid` at `taffy_driver.cp:11111` stopped wiping `.subgrid { block-size: 75px }` to `auto()`, halving `scrollbar-gutter-001/002` from `5,950 -> 3,000 px`.

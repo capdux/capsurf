@@ -3475,3 +3475,12 @@
     - `L2768-2905` & abspos block (`-60` LOC): removed obsolete local subgrid area/abspos line-name pre-resolution shims (`line-names-008.html` `16,413 → 0 px`, `line-names-013.html` `10,000 → 0 px`).
   - Upstream `cp_agy` `1144` (`subgrid-stretch.html` `199,000 → 0 px`), `1150` (`block.cp` empty-block baseline -> `subgrid-baseline-001/002`, `baseline-001` all `PASS`), plus `subgrid-no-items-on-edges-002` & `orthogonal-writing-mode-004` `PASS`.
 - **`src/js/impl/window_css_used_p1_impl.cp`**: eliminated O(N³) `wpGetDocumentMetaColorScheme` DOM traversal and added lazy `wpParsePlainPx` / `cached_parent_fs` fast path in `wpGetParentFontSize` & `wpApplyUsedValuesPart1`.
+
+## P2786 (2026-12-26) — `subgrid/` **`90 → 93/99` (`+12` since `81/99`!)**, Install `capsurf`/`capsurf-lite` to `/root/.cap/bin/`
+- **Installed both official binaries to `/root/.cap/bin/`** (alongside `cap`/`cpc`/`capdux`):
+  - `/root/.cap/bin/capsurf` (`17.28 MB`, `-36.0%`), `/root/.cap/bin/capsurf-lite` (`11.99 MB`, `-55.6%`), `/root/.cap/lib/libcap_stdlib_{z,sqlite3}.so` (`ldd` verified via `$ORIGIN/../lib`).
+- **`/css/css-grid/subgrid/` jumped `90/99 → 93/99` (`27.4s`)**:
+  - `src/layout/taffy_driver.cp:14271-14277`: skip redundant local Y-axis mirror when `p_st.grid_subgrid_logical_axes` is true (`cp_agy` `1169`) -> **`grid-gap-008.html` (`14,756 → 0 px`)** & **`grid-gap-009.html` (`18,500 → 0 px`)** both `PASS`!
+  - `src/layout/taffy_driver.cp:11111-11126`: respect `cur_grid_is_vert_subgrid` when clearing subgrid size -> **`scrollbar-gutter-001/002.html` halved `5,950 → 3,000 px` ×2** (blue border `0 px`).
+  - Upstream `cp_agy` `1163` (`grid_named.cp`/`grid.cp`): **`line-names-010.html` (`3,252 → 0 px PASS`)**; `1167` (`computeSubgridChildWithContext`): **`auto-track-sizing-002.html` (`51,873 → 0 px PASS`)**.
+- Only 5 non-`UPSTREAM_BUG` files left in `/css/css-grid/subgrid/` (`orthogonal-writing-mode-002/004`, `scrollbar-gutter-001/002`, `subgrid-item-block-size-001`).

@@ -11109,12 +11109,14 @@ fn td_buildTaffySubtree(
         const is_shrink_w_cs = (node.style.display == .InlineBlock || node.style.display == .InlineFlex || node.style.display == .InlineGrid || node.style.display == .InlineTable || style.float != .None || style.position == .Absolute || style.position == .Fixed);
         td_applyIntrinsicSizing(ctx, tid, &style, intr_gp, cur_avail_w, parent_avail_h, parent_is_flex, parent_flex_is_row, is_shrink_w_cs)?;
         if (is_subgrid_cols || is_subgrid_rows) {
-            if (is_subgrid_cols) {
+            const clear_w = if (cur_grid_is_vert_subgrid) is_subgrid_rows else is_subgrid_cols;
+            const clear_h = if (cur_grid_is_vert_subgrid) is_subgrid_cols else is_subgrid_rows;
+            if (clear_w) {
                 style.size.width = taffy.Dimension.auto();
                 style.min_size.width = taffy.Dimension.auto();
                 style.max_size.width = taffy.Dimension.auto();
             }
-            if (is_subgrid_rows) {
+            if (clear_h) {
                 style.size.height = taffy.Dimension.auto();
                 style.min_size.height = taffy.Dimension.auto();
                 style.max_size.height = taffy.Dimension.auto();
@@ -14266,7 +14268,13 @@ fn td_projectSubtree(
             // `direction: .Rtl` for `vertical-rl` X-axis reversal.
             if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len && @as(usize, lbox_id) < layout_tree.boxes.items.len) {
                 const p_gp = ctx.grid_placements[@as(usize, node.dom_node)];
-                if (p_gp.is_vertical_wm && p_gp.is_rtl) {
+                let taffy_mirrored_y = false;
+                if (tid != NULL_TAFFY_NODE) {
+                    if (p_st := ctx.taffy_tree.style(tid) catch null) {
+                        taffy_mirrored_y = p_st.grid_subgrid_logical_axes;
+                    }
+                }
+                if (p_gp.is_vertical_wm && p_gp.is_rtl && !taffy_mirrored_y) {
                     const p_lbox = layout_tree.boxes.items[@as(usize, lbox_id)];
                     const cb_y = p_lbox.content_box.y;
                     const cb_h = p_lbox.content_box.height;
@@ -18266,9 +18274,8 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                     }
                 }
             }
-            // In vertical-rl subgrids, Taffy's grid layout places the vertical scrollbar gutter
-            // on the physical left edge because `style.direction == .Rtl` is used for column reversal.
-            // Match block/flex vertical-rl containers by reserving the gutter on the physical right edge.
+            // In vertical-rl subgrids, reserve the vertical scrollbar gutter on the physical
+            // right edge to match block/flex vertical-rl containers.
             if (sb_w > 0.0 && is_vert_rl && @as(usize, box_id) < ctx.box_to_taffy.items.len) {
                 const sg_tid = ctx.box_to_taffy.items[@as(usize, box_id)];
                 let is_vert_subgrid = false;
