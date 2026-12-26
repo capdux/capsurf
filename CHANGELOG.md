@@ -3490,3 +3490,11 @@
   - `L3728`, `L3734`, `L19505`: round sideways vertical Ahem ascent (`@round(measured.first_baseline)` / `@round(measured.last_baseline)` / `@round(bl_m)`) -> **`grid-self-baseline-horiz-007.html` (`796 → 0 px`)** & **`grid-self-baseline-vertical-rl-007.html` (`796 → 0 px`)** both `PASS` (`40/42`, `4.0s`, zero regressions; `vertical-lr-007` down to `286 px`).
   - `L18349-18428`: `td_findFirstInFlowBaselineOffset` follows CSS Grid §11.5 first-row baseline-participating items (`grid-baseline-001.html` `40,434 → 5,708 px`; remaining `first_count <= 1` bug submitted as `task-capsurf-20261226-taffy-grid-baseline-001-single`).
 - **`PASS = 11,659 / 11,801 (98.80%) | FAIL = 53 | UPSTREAM_BUG = 89`**.
+
+## P2788 (2026-12-26) — `capsurf-lite` 0-Tab Idle RSS **`38.2 → 5.50 MB` (`-85.3%`, PSS `4.26 MB`!)**, Delete `-81 LOC` `fit-content()` Shim (`36/36 PASS`)
+- **CapFlow production density (`task-capflow-20261226-capsurf-lite-idle-rss` RESOLVED)**:
+  - Diagnosed 99.25% of `35.3 MB` anonymous RSS as `17 threads × 2.05 MB TLS` (`cpc` eagerly spawned 16 `_WorkerPoolRunner` threads; real heap ~264 KB).
+  - Updated `temp/build_capsurf_lite.sh` (`CP_WORKER_COUNT`, default `0`) and reinstalled `/root/.cap/bin/capsurf-lite`: 0-Tab idle **`Rss 38,252 → 5,628 kB (-85.3%)`**, **`Pss 36,639 → 4,364 kB (-88.1%)`**, **`Pss_Anon 35,276 → 2,304 kB (-93.5%)`**, `Threads 17 → 1`.
+  - Upstream `cp_agy` **`1180`** (`cpc` `e057f8924`) landed lazy worker spawn (`__cp_ensure_workers_started`) + `CP_WORKER_COUNT` + lazy `__cp_runtime.zig` TLS arrays (**`56 B` runtime TLS/thread**).
+- **`src/layout/taffy_driver.cp:10988` (`-81 LOC`)**: removed obsolete local single-track `fit-content()` shim (`col_lim` + `row_lim`) -> **`grid-fit-content-tracks-dont-stretch-001.html` `33/36 → 36/36 PASS (279ms)`**, `grid-definition/` `40/41` (`404/405`), `self-baseline/` `40/42` (zero regressions).
+- Verified & acked `cp_agy` **`1171`**, **`1175`**, **`1180`**, **`1181`**.

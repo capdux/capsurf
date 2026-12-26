@@ -2140,3 +2140,7 @@
 ### P2787 — `self-baseline/` `40/42` (`FAIL 55 -> 53`, **`98.80%`**)
 - Rounding sideways vertical Ahem ascent (`@round(0.8 * fsz)`) matches FreeType/Blink integer ascent used by WPT `*-007-ref.html` (`19/5`, `26/6`, `38/10`, `51/13`), flipping both `horiz-007` and `vertical-rl-007` straight from `796 px -> 0 px` with zero regressions across all 42 `self-baseline/` tests.
 - `grid-baseline-001.html` dropped to `5,708 px`; remaining 2 cases (`+13/+15 px`) traced to `packages/taffy/src/grid.cp:7016` clearing `first_has = false` when `first_count <= 1`.
+
+### P2788 — 0-Tab Idle RSS `-85.3%` (`38.2 -> 5.50 MB`, PSS `4.26 MB`) & `-81 LOC` `fit-content()` Shim Deleted
+- `smaps` profiling of `/root/.cap/bin/capsurf-lite --daemon` proved 99.25% of idle `RssAnon` (`35,280 kB`) was `17 threads × 2.05 MB` TLS (real heap was ~264 KB). Defaulting worker count to `0` (`CP_WORKER_COUNT`) dropped idle `Rss` to `5.50 MB` (`Pss` `4.26 MB`, `Threads=1`), and upstream `cp_agy` `1180` (`e057f8924`) fixed this permanently inside `cpc` (`56 B` runtime TLS/thread, lazy spawn).
+- Removing the obsolete local single-track `fit-content()` shim (`taffy_driver.cp:10988`, `-81 LOC`) fixed `grid-fit-content-tracks-dont-stretch-001.html` (`33/36 -> 36/36 PASS`) with zero regressions in `self-baseline/` (`40/42`) or `grid-definition/` (`40/41`).
