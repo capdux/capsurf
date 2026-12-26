@@ -5968,17 +5968,67 @@ fn styleOverridePropName(cmd: []const u8): ([*:0]const u8)? {
     return null;
 }
 
+fn appendBoolOverrideOrder(ctx: *JSContext, st: JSValue, cmd: []const u8) {
+    if (!jsIsObj(st) || cmd.len == 0) return;
+    const alloc = std.heap.c_allocator;
+    let out = OwnedBytes.init(alloc);
+    defer out.deinit();
+    const cur_v = getPropCStr(ctx, st, "override_bool_order");
+    if (!jsIsNull(cur_v) && !jsIsUndefined(cur_v) && !jsIsException(cur_v)) {
+        if (cur_s := valueToSlice(ctx, cur_v, alloc)) {
+            let it = std.mem.splitScalar(u8, cur_s, ',');
+            while (tok := it.next()) {
+                if (tok.len == 0 || std.mem.eql(u8, tok, cmd)) continue;
+                if (out.items.len > 0) out.appendByte(',') catch {};
+                out.appendSlice(tok) catch {};
+            }
+            unsafe { alloc.free(cur_s); }
+        }
+    }
+    JS_FreeValue(ctx, cur_v);
+    if (out.items.len > 0) out.appendByte(',') catch {};
+    out.appendSlice(cmd) catch {};
+    unsafe { * = JS_SetPropertyStr(ctx, st, "override_bool_order", jsNewString(ctx, out.items)); }
+}
+
+fn removeBoolOverrideOrder(ctx: *JSContext, st: JSValue, cmd: []const u8) {
+    if (!jsIsObj(st) || cmd.len == 0) return;
+    const alloc = std.heap.c_allocator;
+    const cur_v = getPropCStr(ctx, st, "override_bool_order");
+    defer JS_FreeValue(ctx, cur_v);
+    if (jsIsNull(cur_v) || jsIsUndefined(cur_v) || jsIsException(cur_v)) return;
+    if (cur_s := valueToSlice(ctx, cur_v, alloc)) {
+        let out = OwnedBytes.init(alloc);
+        defer out.deinit();
+        let it = std.mem.splitScalar(u8, cur_s, ',');
+        while (tok := it.next()) {
+            if (tok.len == 0 || std.mem.eql(u8, tok, cmd)) continue;
+            if (out.items.len > 0) out.appendByte(',') catch {};
+            out.appendSlice(tok) catch {};
+        }
+        unsafe { alloc.free(cur_s); }
+        if (out.items.len > 0) {
+            unsafe { * = JS_SetPropertyStr(ctx, st, "override_bool_order", jsNewString(ctx, out.items)); }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, st, "override_bool_order", jsNull()); }
+        }
+    }
+}
+
 fn setStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8, val: bool) {
     if (!jsIsObj(st)) return;
     if (prop := styleOverridePropName(cmd)) {
         unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsBool(val)); }
     }
     if (val) {
+        appendBoolOverrideOrder(ctx, st, cmd);
         if (std.mem.eql(u8, cmd, "subscript")) {
             clearStyleOverride(ctx, st, "superscript");
         } else if (std.mem.eql(u8, cmd, "superscript")) {
             clearStyleOverride(ctx, st, "subscript");
         }
+    } else {
+        removeBoolOverrideOrder(ctx, st, cmd);
     }
 }
 
@@ -5986,6 +6036,10 @@ fn clearStyleOverride(ctx: *JSContext, st: JSValue, cmd: []const u8) {
     if (!jsIsObj(st)) return;
     if (prop := styleOverridePropName(cmd)) {
         unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsNull()); }
+    }
+    removeBoolOverrideOrder(ctx, st, cmd);
+    if (std.mem.eql(u8, cmd, "bold")) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "override_bold_explicit", jsNull()); }
     }
 }
 
@@ -6042,11 +6096,13 @@ fn clearAllStyleOverrides(ctx: *JSContext, st: JSValue) {
     if (!jsIsObj(st)) return;
     unsafe {
         * = JS_SetPropertyStr(ctx, st, "override_bold", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_bold_explicit", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_italic", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_underline", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_strikethrough", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_subscript", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_superscript", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_bool_order", jsNull());
     }
 }
 
@@ -6100,6 +6156,45 @@ fn wrapNodeWithBoolStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, c
     const parent = getPropCStr(ctx, node, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (!jsIsObj(parent)) return;
+    const alloc = std.heap.c_allocator;
+    if (style_with_css) {
+        const parent_tag = getNodeTagLower(ctx, parent, alloc);
+        const parent_is_span = std.mem.eql(u8, parent_tag, "span");
+        if (parent_tag.len > 0) unsafe { alloc.free(parent_tag); }
+        const host_w = getEditingHost(ctx, node);
+        const parent_is_host = jsIsObj(host_w) && jsStrictEq(parent, host_w);
+        JS_FreeValue(ctx, host_w);
+        if (parent_is_span && !parent_is_host) {
+            const ps_w = getPropCStr(ctx, node, "previousSibling");
+            const ns_w = getPropCStr(ctx, node, "nextSibling");
+            const only_child = !jsIsObj(ps_w) && !jsIsObj(ns_w);
+            JS_FreeValue(ctx, ps_w);
+            JS_FreeValue(ctx, ns_w);
+            if (only_child) {
+                const pstyle = getPropCStr(ctx, parent, "style");
+                if (jsIsObj(pstyle)) {
+                    let merged_style = false;
+                    if (std.mem.eql(u8, cmd, "bold")) {
+                        unsafe { * = JS_SetPropertyStr(ctx, pstyle, "fontWeight", jsNewString(ctx, "bold")); }
+                        merged_style = true;
+                    } else if (std.mem.eql(u8, cmd, "italic")) {
+                        unsafe { * = JS_SetPropertyStr(ctx, pstyle, "fontStyle", jsNewString(ctx, "italic")); }
+                        merged_style = true;
+                    } else if (std.mem.eql(u8, cmd, "subscript")) {
+                        unsafe { * = JS_SetPropertyStr(ctx, pstyle, "verticalAlign", jsNewString(ctx, "sub")); }
+                        merged_style = true;
+                    } else if (std.mem.eql(u8, cmd, "superscript")) {
+                        unsafe { * = JS_SetPropertyStr(ctx, pstyle, "verticalAlign", jsNewString(ctx, "super")); }
+                        merged_style = true;
+                    }
+                    JS_FreeValue(ctx, pstyle);
+                    if (merged_style) return;
+                } else {
+                    JS_FreeValue(ctx, pstyle);
+                }
+            }
+        }
+    }
     const wrapper = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, style_with_css);
     if (!jsIsObj(wrapper)) {
         JS_FreeValue(ctx, wrapper);
@@ -6117,7 +6212,28 @@ fn wrapNodeWithBoolStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, c
         let aa: [1]JSValue = [node];
         const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
         if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+        mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css, alloc);
     }
+}
+
+fn isTrailingRedundantBrInBlock(ctx: *JSContext, br_node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    if (!itOnlyEmptyInlineAfter(ctx, br_node, host, alloc)) return false;
+    let anc = getPropCStr(ctx, br_node, "parentNode");
+    let g: usize = 0;
+    while (jsIsObj(anc) && g < 16) : (g += 1) {
+        if ((jsIsObj(host) && jsStrictEq(anc, host)) || isBlockNodeForEditing(ctx, anc)) {
+            break;
+        }
+        if (!itOnlyEmptyInlineAfter(ctx, anc, host, alloc)) {
+            JS_FreeValue(ctx, anc);
+            return false;
+        }
+        const up = getPropCStr(ctx, anc, "parentNode");
+        JS_FreeValue(ctx, anc);
+        anc = up;
+    }
+    JS_FreeValue(ctx, anc);
+    return true;
 }
 
 fn removeTrailingRedundantBrAfterNode(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator) {
@@ -6130,7 +6246,7 @@ fn removeTrailingRedundantBrAfterNode(ctx: *JSContext, node: JSValue, host: JSVa
                 const ntag = getNodeTagLower(ctx, ns, alloc);
                 const is_br = std.mem.eql(u8, ntag, "br");
                 if (ntag.len > 0) unsafe { alloc.free(ntag); }
-                if (is_br && itOnlyEmptyInlineAfter(ctx, ns, host, alloc)) {
+                if (is_br && isTrailingRedundantBrInBlock(ctx, ns, host, alloc)) {
                     const p_ns = getPropCStr(ctx, ns, "parentNode");
                     if (jsIsObj(p_ns)) delRemoveChild(ctx, p_ns, ns);
                     JS_FreeValue(ctx, p_ns);
@@ -6303,8 +6419,35 @@ fn splitOutOfBoolStyleForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
     }
 }
 
+fn hasInlineBoldTagInBlock(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node)) return false;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 32) : (g += 1) {
+        if ((jsIsObj(host) && jsStrictEq(cur, host)) || isBlockNodeForEditing(ctx, cur)) {
+            break;
+        }
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            const tag = getNodeTagLower(ctx, cur, alloc);
+            const is_b = std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong") || isStyleSpanForCmd(ctx, cur, tag, "bold");
+            if (tag.len > 0) unsafe { alloc.free(tag); }
+            if (is_b) {
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn applyBoolStyleOverridesToNode(ctx: *JSContext, doc: JSValue, node: JSValue, st: JSValue, style_with_css: bool) {
     if (!jsIsObj(node) || !jsIsObj(st)) return;
+    const alloc = std.heap.c_allocator;
     // Pass 1: apply false (toggle-off) overrides first so newly typed text splits out of matching inline ancestors
     const bool_cmds: [6][]const u8 = [ "bold", "italic", "underline", "strikethrough", "subscript", "superscript" ];
     let bi_off: usize = 0;
@@ -6316,12 +6459,52 @@ fn applyBoolStyleOverridesToNode(ctx: *JSContext, doc: JSValue, node: JSValue, s
             }
         }
     }
-    // Pass 2: apply true (toggle-on) overrides
+    // Pass 2: apply true (toggle-on) overrides in the exact order they were set
+    const host_ov = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host_ov);
+    const bold_explicit_v = getPropCStr(ctx, st, "override_bold_explicit");
+    const bold_explicit = bold_explicit_v.tag == JS_TAG_BOOL && jsToBool(ctx, bold_explicit_v);
+    JS_FreeValue(ctx, bold_explicit_v);
+
+    let applied: [6]bool = [ false, false, false, false, false, false ];
+    const order_v = getPropCStr(ctx, st, "override_bool_order");
+    if (!jsIsNull(order_v) && !jsIsUndefined(order_v) && !jsIsException(order_v)) {
+        if (order_s := valueToSlice(ctx, order_v, alloc)) {
+            let it = std.mem.splitScalar(u8, order_s, ',');
+            while (tok := it.next()) {
+                let ci: usize = 0;
+                while (ci < bool_cmds.len) : (ci += 1) {
+                    if (!applied[ci] && std.mem.eql(u8, tok, bool_cmds[ci])) {
+                        applied[ci] = true;
+                        const bcmd = bool_cmds[ci];
+                        if (ov := getStyleOverride(ctx, st, bcmd)) {
+                            const need_wrap = if (std.mem.eql(u8, bcmd, "bold") && bold_explicit)
+                                !hasInlineBoldTagInBlock(ctx, node, host_ov, alloc)
+                            else
+                                !isNodeStyledForCommand(ctx, node, bcmd);
+                            if (ov && need_wrap) {
+                                wrapNodeWithBoolStyleOverride(ctx, doc, node, bcmd, style_with_css);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            unsafe { alloc.free(order_s); }
+        }
+    }
+    JS_FreeValue(ctx, order_v);
+
     let bi_on: usize = 0;
     while (bi_on < bool_cmds.len) : (bi_on += 1) {
+        if (applied[bi_on]) continue;
         const bcmd = bool_cmds[bi_on];
         if (ov := getStyleOverride(ctx, st, bcmd)) {
-            if (ov && !isNodeStyledForCommand(ctx, node, bcmd)) {
+            const need_wrap = if (std.mem.eql(u8, bcmd, "bold") && bold_explicit)
+                !hasInlineBoldTagInBlock(ctx, node, host_ov, alloc)
+            else
+                !isNodeStyledForCommand(ctx, node, bcmd);
+            if (ov && need_wrap) {
                 wrapNodeWithBoolStyleOverride(ctx, doc, node, bcmd, style_with_css);
             }
         }
@@ -17986,6 +18169,8 @@ fn delCollectInlineValueStyles(ctx: *JSContext, node: JSValue, host: JSValue, al
     if (!jsIsObj(node)) return out;
     const nt = getPropInt(ctx, node, "nodeType", 0);
     let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    let seen_link_href = false;
+    let sub_sup_count: u8 = 0;
     let depth: usize = 0;
     while (jsIsObj(cur) && depth < 16) : (depth += 1) {
         if (jsIsObj(host) && jsStrictEq(cur, host)) break;
@@ -18017,16 +18202,19 @@ fn delCollectInlineValueStyles(ctx: *JSContext, node: JSValue, host: JSValue, al
                             parent_px = getNodeEffectiveFontSizePx(ctx, pnode, alloc);
                             JS_FreeValue(ctx, pnode);
                         }
-                        const code = mapCssFontSizeToLegacyCode(s, parent_px);
+                        let code = mapCssFontSizeToLegacyCode(s, parent_px);
                         unsafe { alloc.free(s); }
                         if (code > 0) {
+                            if (sub_sup_count > 0) {
+                                code = if (code > sub_sup_count) code - sub_sup_count else 1;
+                            }
                             out.fontsize = unsafe { alloc.dupe(u8, legacyFontSizeCodeToStr(code)) } catch null;
                         }
                     }
                 }
                 JS_FreeValue(ctx, fs);
             }
-            if (out.forecolor == null) {
+            if (out.forecolor == null && !seen_link_href) {
                 const fg = getPropCStr(ctx, style_obj, "color");
                 if (jsToBool(ctx, fg)) {
                     if (s := valueToLowerSlice(ctx, fg, alloc)) {
@@ -18066,12 +18254,18 @@ fn delCollectInlineValueStyles(ctx: *JSContext, node: JSValue, host: JSValue, al
                 if (sz := callGetAttributeLower(ctx, cur, "size", alloc)) {
                     const trimmed = std.mem.trim(u8, sz, " \t\r\n");
                     if (trimmed.len > 0) {
-                        out.fontsize = unsafe { alloc.dupe(u8, trimmed) } catch null;
+                        if (sub_sup_count > 0 && trimmed.len == 1 && trimmed[0] >= '1' && trimmed[0] <= '7') {
+                            const raw_code: u8 = trimmed[0] - '0';
+                            const eff_code: u8 = if (raw_code > sub_sup_count) raw_code - sub_sup_count else 1;
+                            out.fontsize = unsafe { alloc.dupe(u8, legacyFontSizeCodeToStr(eff_code)) } catch null;
+                        } else {
+                            out.fontsize = unsafe { alloc.dupe(u8, trimmed) } catch null;
+                        }
                     }
                     unsafe { alloc.free(sz); }
                 }
             }
-            if (out.forecolor == null) {
+            if (out.forecolor == null && !seen_link_href) {
                 if (col := callGetAttributeLower(ctx, cur, "color", alloc)) {
                     const trimmed = std.mem.trim(u8, col, " \t\r\n");
                     if (trimmed.len > 0) {
@@ -18081,10 +18275,21 @@ fn delCollectInlineValueStyles(ctx: *JSContext, node: JSValue, host: JSValue, al
                 }
             }
         } else if (std.mem.eql(u8, tag, "a")) {
-            if (out.createlink == null) {
-                if (href := callGetAttributeExact(ctx, cur, "href", alloc)) {
-                    if (href.len > 0) out.createlink = href else unsafe { alloc.free(href); }
+            if (href := callGetAttributeExact(ctx, cur, "href", alloc)) {
+                if (href.len > 0) {
+                    seen_link_href = true;
+                    if (out.createlink == null) {
+                        out.createlink = href;
+                    } else {
+                        unsafe { alloc.free(href); }
+                    }
+                } else {
+                    unsafe { alloc.free(href); }
                 }
+            }
+        } else if (std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup")) {
+            if (out.fontsize == null && sub_sup_count < 6) {
+                sub_sup_count += 1;
             }
         }
         if (tag.len > 0) unsafe { alloc.free(tag); }
@@ -18407,6 +18612,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         // Batch2699b: preserve inline styles at range start across non-collapsed delete
         // so a subsequent independent insertText keeps the original inline wrapping.
         let saved_bold = false;
+        let saved_bold_explicit = false;
         let saved_italic = false;
         let saved_underline = false;
         let saved_strike = false;
@@ -18424,6 +18630,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         defer JS_FreeValue(ctx, first_txt_del);
         if (jsIsObj(first_txt_del)) {
             saved_bold = isNodeStyledForCommand(ctx, first_txt_del, "bold");
+            saved_bold_explicit = hasInlineBoldTagInBlock(ctx, first_txt_del, host, alloc);
             saved_italic = isNodeStyledForCommand(ctx, first_txt_del, "italic");
             saved_underline = isNodeStyledForCommand(ctx, first_txt_del, "underline");
             saved_strike = isNodeStyledForCommand(ctx, first_txt_del, "strikethrough");
@@ -18790,8 +18997,13 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             defer JS_FreeValue(ctx, post_sc);
             let wrote_ov = false;
             if (jsIsObj(post_sc)) {
-                if (saved_bold && !isNodeStyledForCommand(ctx, post_sc, "bold") && getStyleOverride(ctx, st, "bold") == null) {
+                const need_bold_ov = (saved_bold && !isNodeStyledForCommand(ctx, post_sc, "bold")) ||
+                    (saved_bold_explicit && !hasInlineBoldTagInBlock(ctx, post_sc, host, alloc));
+                if (need_bold_ov && getStyleOverride(ctx, st, "bold") == null) {
                     setStyleOverride(ctx, st, "bold", true);
+                    if (saved_bold_explicit && isNodeStyledForCommand(ctx, post_sc, "bold")) {
+                        unsafe { * = JS_SetPropertyStr(ctx, st, "override_bold_explicit", jsBool(true)); }
+                    }
                     wrote_ov = true;
                 }
                 if (saved_italic && !isNodeStyledForCommand(ctx, post_sc, "italic") && getStyleOverride(ctx, st, "italic") == null) {
@@ -18806,11 +19018,13 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     setStyleOverride(ctx, st, "strikethrough", true);
                     wrote_ov = true;
                 }
-                if (saved_sub && !isNodeStyledForCommand(ctx, post_sc, "subscript") && getStyleOverride(ctx, st, "subscript") == null) {
+                const restore_sub = saved_sub && !isNodeStyledForCommand(ctx, post_sc, "subscript");
+                const restore_sup = saved_sup && !isNodeStyledForCommand(ctx, post_sc, "superscript");
+                if (restore_sub && getStyleOverride(ctx, st, "subscript") == null) {
                     setStyleOverride(ctx, st, "subscript", true);
                     wrote_ov = true;
                 }
-                if (saved_sup && !isNodeStyledForCommand(ctx, post_sc, "superscript") && getStyleOverride(ctx, st, "superscript") == null) {
+                if (restore_sup && getStyleOverride(ctx, st, "superscript") == null) {
                     setStyleOverride(ctx, st, "superscript", true);
                     wrote_ov = true;
                 }
@@ -18822,8 +19036,11 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                         wrote_ov = true;
                     }
                     if (saved_vals.fontsize != null && post_vals.fontsize == null && !isOverridePropActive(ctx, st, "override_fontsize")) {
-                        setValueOverride(ctx, st, "fontsize", saved_vals.fontsize.?);
-                        wrote_ov = true;
+                        const redundant_sub_fs = (restore_sub || restore_sup) && std.mem.eql(u8, saved_vals.fontsize.?, "2");
+                        if (!redundant_sub_fs) {
+                            setValueOverride(ctx, st, "fontsize", saved_vals.fontsize.?);
+                            wrote_ov = true;
+                        }
                     }
                     if (saved_vals.forecolor != null && post_vals.forecolor == null && !isOverridePropActive(ctx, st, "override_forecolor")) {
                         setValueOverride(ctx, st, "forecolor", saved_vals.forecolor.?);
@@ -24553,7 +24770,7 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
             } else if (sc0_nt == 1) {
                 if (lbIsStyleInlineCandidate(ctx, sc0, host0, alloc)) {
                     keep_inline = JS_DupValue(ctx, sc0);
-                } else if (so0 >= 0) {
+                } else if (so0 == 0) {
                     const cand_ch = delGetChildAt(ctx, sc0, so0);
                     if (lbIsStyleInlineCandidate(ctx, cand_ch, host0, alloc) && !lbIsEmptyInlineElem(ctx, cand_ch, host0, alloc)) {
                         keep_inline_orig = JS_DupValue(ctx, cand_ch);

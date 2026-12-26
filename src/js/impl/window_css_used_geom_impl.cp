@@ -846,33 +846,37 @@ fn ugIsKnownLengthUnit(u: []const u8): bool {
         ugEqlIgnoreCase(ul, "cqmax");
 }
 
-fn ugSyncRootAnimMap(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
+fn ugHasRootAnim(uctx: UgCtx, root_el: JSValue, r_map: JSValue): bool {
+    if (!ugIsValidObj(root_el) || !ugIsValidObj(r_map)) return false;
+    if (ugMapHas(uctx.ctx, r_map, "animation") ||
+        ugMapHas(uctx.ctx, r_map, "animation-name") ||
+        ugMapHas(uctx.ctx, r_map, "transition") ||
+        ugMapHas(uctx.ctx, r_map, "transition-property"))
+    {
+        return true;
+    }
+    const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
+    defer JS_FreeValue(uctx.ctx, has_fn);
+    if (JS_IsFunction(uctx.ctx, has_fn)) {
+        const j_empty = jsNewString(uctx.ctx, "");
+        defer JS_FreeValue(uctx.ctx, j_empty);
+        let h_args: [2]JSValue = [root_el, j_empty];
+        const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
+        if (jsIsException(h_res)) {
+            ugClearEx(uctx.ctx);
+        } else {
+            defer JS_FreeValue(uctx.ctx, h_res);
+            return JS_ToBool(uctx.ctx, h_res) > 0;
+        }
+    }
+    return false;
+}
+
+fn ugSyncRootAnimMapCore(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
     if (!ugIsValidObj(root_el) || !ugIsValidObj(r_map)) return;
     const sync_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_syncCssTransitionsAndAnimations");
     defer JS_FreeValue(uctx.ctx, sync_fn);
     if (!JS_IsFunction(uctx.ctx, sync_fn)) return;
-
-    let has_anim = ugMapHas(uctx.ctx, r_map, "animation") ||
-        ugMapHas(uctx.ctx, r_map, "animation-name") ||
-        ugMapHas(uctx.ctx, r_map, "transition") ||
-        ugMapHas(uctx.ctx, r_map, "transition-property");
-    if (!has_anim) {
-        const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
-        defer JS_FreeValue(uctx.ctx, has_fn);
-        if (JS_IsFunction(uctx.ctx, has_fn)) {
-            const j_empty = jsNewString(uctx.ctx, "");
-            defer JS_FreeValue(uctx.ctx, j_empty);
-            let h_args: [2]JSValue = [root_el, j_empty];
-            const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
-            if (jsIsException(h_res)) {
-                ugClearEx(uctx.ctx);
-            } else {
-                defer JS_FreeValue(uctx.ctx, h_res);
-                has_anim = JS_ToBool(uctx.ctx, h_res) > 0;
-            }
-        }
-    }
-    if (!has_anim) return;
 
     const sn = ugGetStyleNodesForElement(uctx, root_el);
     defer JS_FreeValue(uctx.ctx, sn);
@@ -885,6 +889,15 @@ fn ugSyncRootAnimMap(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
     } else {
         JS_FreeValue(uctx.ctx, s_res);
     }
+}
+
+fn ugCollectRootMapForRead(uctx: UgCtx, root_el: JSValue): JSValue {
+    const ro_map = ugCollectRawComputedMapReadonly(uctx, root_el, "");
+    if (!ugHasRootAnim(uctx, root_el, ro_map)) return ro_map;
+    JS_FreeValue(uctx.ctx, ro_map);
+    const w_map = ugCollectRawComputedMap(uctx, root_el, "");
+    ugSyncRootAnimMapCore(uctx, root_el, w_map);
+    return w_map;
 }
 
 fn ugNormalLineHeightPx(fs: f64): f64 {
@@ -902,9 +915,8 @@ fn ugGetRootFontSize(uctx: UgCtx): f64 {
             if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
                 ug_in_root_fs = true;
                 defer ug_in_root_fs = false;
-                const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
+                const r_map = ugCollectRootMapForRead(uctx, doc_el);
                 defer JS_FreeValue(uctx.ctx, r_map);
-                ugSyncRootAnimMap(uctx, doc_el, r_map);
                 let r_raw = ugMapGetStr(uctx, r_map, "font-size");
                 r_raw = ugTrim(r_raw);
                 if (r_raw.len == 0) r_raw = "16px";
@@ -955,9 +967,8 @@ fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
             ug_in_root_lh = true;
             defer ug_in_root_lh = false;
             r_lh = ugNormalLineHeightPxForEl(uctx, doc_el, r_fs);
-            const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
+            const r_map = ugCollectRootMapForRead(uctx, doc_el);
             defer JS_FreeValue(uctx.ctx, r_map);
-            ugSyncRootAnimMap(uctx, doc_el, r_map);
             let r_lh_raw = ugMapGetStr(uctx, r_map, "line-height");
             r_lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(r_lh_raw));
             if (r_lh_raw.len > 0 && !std.mem.eql(u8, r_lh_raw, "normal")) {
@@ -1798,34 +1809,38 @@ fn ugHasLayoutBox(uctx: UgCtx, element: JSValue, raw_map: JSValue): bool {
     return jsUndefined();
 }
 
-fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
+fn ugHasUsedSizeAnim(uctx: UgCtx, el: JSValue, r_map: JSValue): bool {
+    if (!ugIsValidObj(el) || !ugIsValidObj(r_map)) return false;
+    if (ugMapHas(uctx.ctx, r_map, "transition-property") ||
+        ugMapHas(uctx.ctx, r_map, "transition-duration") ||
+        ugMapHas(uctx.ctx, r_map, "transition") ||
+        ugMapHas(uctx.ctx, r_map, "animation-name") ||
+        ugMapHas(uctx.ctx, r_map, "animation"))
+    {
+        return true;
+    }
+    const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
+    defer JS_FreeValue(uctx.ctx, has_fn);
+    if (JS_IsFunction(uctx.ctx, has_fn)) {
+        const j_empty = jsNewString(uctx.ctx, "");
+        defer JS_FreeValue(uctx.ctx, j_empty);
+        let h_args: [2]JSValue = [el, j_empty];
+        const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
+        if (jsIsException(h_res)) {
+            ugClearEx(uctx.ctx);
+        } else {
+            defer JS_FreeValue(uctx.ctx, h_res);
+            return JS_ToBool(uctx.ctx, h_res) > 0;
+        }
+    }
+    return false;
+}
+
+fn ugSyncAnimMapForUsedSizeCore(uctx: UgCtx, el: JSValue, r_map: JSValue) {
     if (!ugIsValidObj(el) || !ugIsValidObj(r_map)) return;
     const sync_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_syncCssTransitionsAndAnimations");
     defer JS_FreeValue(uctx.ctx, sync_fn);
     if (!JS_IsFunction(uctx.ctx, sync_fn)) return;
-
-    let has_anim = ugMapHas(uctx.ctx, r_map, "transition-property") ||
-        ugMapHas(uctx.ctx, r_map, "transition-duration") ||
-        ugMapHas(uctx.ctx, r_map, "transition") ||
-        ugMapHas(uctx.ctx, r_map, "animation-name") ||
-        ugMapHas(uctx.ctx, r_map, "animation");
-    if (!has_anim) {
-        const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
-        defer JS_FreeValue(uctx.ctx, has_fn);
-        if (JS_IsFunction(uctx.ctx, has_fn)) {
-            const j_empty = jsNewString(uctx.ctx, "");
-            defer JS_FreeValue(uctx.ctx, j_empty);
-            let h_args: [2]JSValue = [el, j_empty];
-            const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
-            if (jsIsException(h_res)) {
-                ugClearEx(uctx.ctx);
-            } else {
-                defer JS_FreeValue(uctx.ctx, h_res);
-                has_anim = JS_ToBool(uctx.ctx, h_res) > 0;
-            }
-        }
-    }
-    if (!has_anim) return;
 
     const map_ctor = ugGetPropStr(uctx.ctx, uctx.global_obj, "Map");
     defer JS_FreeValue(uctx.ctx, map_ctor);
@@ -1903,6 +1918,20 @@ fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
             * = JS_SetPropertyStr(uctx.ctx, r_map, "_element", jsUndefined());
         }
     }
+}
+
+fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
+    if (!ugHasUsedSizeAnim(uctx, el, r_map)) return;
+    ugSyncAnimMapForUsedSizeCore(uctx, el, r_map);
+}
+
+fn ugCollectUsedSizeMapForRead(uctx: UgCtx, el: JSValue): JSValue {
+    const ro_map = ugCollectRawComputedMapReadonly(uctx, el, "");
+    if (!ugHasUsedSizeAnim(uctx, el, ro_map)) return ro_map;
+    JS_FreeValue(uctx.ctx, ro_map);
+    const w_map = ugCollectRawComputedMap(uctx, el, "");
+    ugSyncAnimMapForUsedSizeCore(uctx, el, w_map);
+    return w_map;
 }
 
 fn ugSetHas(ctx: *JSContext, set_obj: JSValue, item: JSValue): bool {
@@ -2392,9 +2421,8 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     ugSetAdd(uctx.ctx, visited, element);
     defer ugSetDelete(uctx.ctx, visited, element);
 
-    const raw_map = ugCollectRawComputedMap(uctx, element, "");
+    const raw_map = ugCollectUsedSizeMapForRead(uctx, element);
     defer JS_FreeValue(uctx.ctx, raw_map);
-    ugSyncAnimMapForUsedSize(uctx, element, raw_map);
 
     let disp = ugMapGetStr(uctx, raw_map, "display");
     if (disp.len == 0) disp = ugGetDefaultDisplay(uctx, element);
@@ -3032,9 +3060,8 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
     const prev_active = ugSetActiveComputedEl(uctx, element);
     defer ugRestoreActiveComputedEl(uctx, prev_active);
 
-    const raw_map = ugCollectRawComputedMap(uctx, element, "");
+    const raw_map = ugCollectUsedSizeMapForRead(uctx, element);
     defer JS_FreeValue(uctx.ctx, raw_map);
-    ugSyncAnimMapForUsedSize(uctx, element, raw_map);
 
     let fs_raw = ugMapGetStr(uctx, raw_map, "font-size");
     if (fs_raw.len == 0) fs_raw = "16px";
