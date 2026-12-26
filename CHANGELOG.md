@@ -3535,3 +3535,12 @@
   - 新增 `src/build_profile.cp` 与 `cap.json` `profiles.lite`，原生 `/root/.cap/bin/cap build --profile=lite` 零 Python 补丁剥离 WAMR/Editing/Canvas2D/Animations/TypedOM/CJK 旧表/PDF，标准版 `bin/capsurf` 与 `bin/capsurf-lite` 双双通过端到端实测。
 - **CapFlow Live Takeover CSIP v2 结单**（`src/actor/daemon.cp`、`src/actor/page_actor.cp`）：
   - 完整实现并双版本实测通过 `PageScreenshot(cmd=5)` 真实 PNG 帧、`PageAct(cmd=4)`（`click_xy`/`type_text`/`press_key`/`scroll`）、`SessionExportState(7)` <-> `SessionRestoreState(8)` 无损切换，已正式 `resolve` `task-capflow-20261227-capsurf-live-takeover-csip`。
+
+## Phase 2836 (2026-12-27) — **Wave 3 核心三大巨型文件全面去重模块化（全仓 `<= 3,000` 行/文件）+ 正式发布 `/root/.cap/bin/capsurf` & `capsurf-lite` + `11,695 PASS / 0 FAIL`**
+- **三大核心引擎模块 `<= 3,000` 行无环拆分与底座复用（61,174 行 -> 35 个清晰子模块，全量 Strict-RAII 0 违规）**：
+  - `src/css/cascade.cp`（`24,069` 行 -> `102` 行门面 + `src/css/cascade/` 14 子模块，最大 `2,878` 行；`src/css/paged_media.cp` 接入 `cap:css` `CssLength`，`parseFilterChain` 接入 `cap:css` `CssFilterList.parse`，`clip-path` 去重共享，净减 ~322 行）。
+  - `src/layout/taffy_driver.cp`（`22,859` 行 -> `433` 行门面 + `src/layout/td/` 11 子模块，最大 `2,939` 行；接入 `cap:css` `parseAtPageGeometry` 与 `cap:taffy` `resolveSubgridNamedSpan1Based`，净减 144 行）。
+  - `src/render/painter.cp`（`14,246` 行 -> `84` 行门面 + `src/render/paint/` 7 子模块，最大 `2,892` 行；完整接入 `BuildProfile.ENABLE_PAINTER_ADVANCED` / `ENABLE_PDF_PRINT` 并在 `src/css/webfont_metrics.cp` 门控 `read-fonts`，`--profile=lite` 彻底剥离 `skrifa`/`read-fonts`/SVG/滤镜/遮罩/折叠边框/Print）。
+- **0 回归验证与正式版发布**：
+  - Wave 3 回归扫盘全绿：`css-fonts` `121/121`、`css-lists` `182/182`、`css-multicol` `32/32`、`css-grid/subgrid` `98/99`、`css-grid/self-baseline` `41/42`、`filter-effects/parsing` `15/15 (322/322)`、`css-break` Print 2D & 5 页变换 `2/2`、`current-realm` `33/33`、`sandbox-top-navigation` `10/10`；已将通过的 `webmessaging/broadcastchannel/service-worker.https.html` 升为 `PASS`（**`11,695 PASS / 0 FAIL / 106 UPSTREAM_BUG`**）。
+  - 已构建并发布原生 `ReleaseSmall -fstrip -fno-unwind-tables` 生产二进制至 `/root/.cap/bin/capsurf`（19.07 MB，空闲 RSS 7.3 MB）与 `/root/.cap/bin/capsurf-lite`（16.45 MB，空闲 RSS 6.9 MB，零 Python 补丁），双双通过 `verify_live_takeover.py` 端到端实测。

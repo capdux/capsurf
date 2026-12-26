@@ -2,7 +2,7 @@
 // Pure CP CSS Paged Media (@page margins), Fragmentation (break-before/after/inside),
 // and Legacy Charset (ISO-8859-15 / Latin-1 / Windows-1252) CSS Byte Decoding.
 
-import { CssProperty } from "cap:css";
+import { CssProperty, CssLength, CssUnit } from "cap:css";
 
 pub enum BreakValue {
     Auto,
@@ -61,38 +61,11 @@ pub struct PageMarginRule {
     static fn parseLengthPx(raw: []const u8): f32? {
         const s = std.mem.trim(u8, raw, " \t\r\n");
         if (s.len == 0) return null;
-        if (std.mem.eql(u8, s, "0")) return 0.0;
-
-        let num_end: usize = 0;
-        if (num_end < s.len && (s[num_end] == '+' || s[num_end] == '-')) {
-            num_end += 1;
-        }
-        let has_digit = false;
-        while (num_end < s.len) : (num_end += 1) {
-            const c = s[num_end];
-            if (c >= '0' && c <= '9') {
-                has_digit = true;
-            } else if (c == '.') {
-                // decimal point
-            } else {
-                break;
-            }
-        }
-        if (!has_digit) return null;
-        const val = std.fmt.parseFloat(f32, s[0..num_end]) catch return null;
-        const unit = std.mem.trim(u8, s[num_end..], " \t\r\n");
-        if (unit.len == 0) {
-            if (val == 0.0) return 0.0;
-            return null;
-        }
-        if (std.ascii.eqlIgnoreCase(unit, "px")) return val;
-        if (std.ascii.eqlIgnoreCase(unit, "in")) return val * 96.0;
-        if (std.ascii.eqlIgnoreCase(unit, "cm")) return val * (96.0 / 2.54);
-        if (std.ascii.eqlIgnoreCase(unit, "mm")) return val * (96.0 / 25.4);
-        if (std.ascii.eqlIgnoreCase(unit, "pt")) return val * (96.0 / 72.0);
-        if (std.ascii.eqlIgnoreCase(unit, "pc")) return val * 16.0;
-        if (std.ascii.eqlIgnoreCase(unit, "q")) return val * (96.0 / 101.6);
-        return null;
+        const len_v = CssLength.parse(s) ?? return null;
+        return switch (len_v.unit) {
+            .Px, .In, .Cm, .Mm, .Pt, .Pc, .Q => @floatCast(len_v.toPx(0.0, 0.0, 0.0)),
+            else => null,
+        };
     }
 
     fn applyDecl(*_, prop: *const CssProperty) {

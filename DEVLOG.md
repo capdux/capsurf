@@ -2170,3 +2170,11 @@
 - **原生 `--profile=lite` 与 CapFlow Live Takeover**：
   - 基于 `cp_agy` 结单的 `cap --profile=lite` 首次实现零 `.zig` 行号脚本补丁原生构建 `bin/capsurf-lite`，并与标准版 `bin/capsurf` 双双跑通 `verify_live_takeover.py`（真实 PNG 帧 + 6 类 `PageAct` + 跨进程状态导出恢复），正式结单 `task-capflow-20261227-capsurf-live-takeover-csip`。
 - **质量门禁**：全部 69+ 修改/新增 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。
+
+### Phase 2836 (2026-12-27) — **Wave 3 核心引擎三大巨型文件无环拆分 + 双版本生产二进制正式发布**
+- **架构治理成果**：将 `cascade.cp`（24k）、`taffy_driver.cp`（22.8k）、`painter.cp`（14.2k）全部拆为 `<= 3,000` 行无环 DAG 子模块（共 35 文件，全数通过 `cpc brief --strict-raii`），保留 100% 门面导出符号零外部改动。
+- **CP 编译器与底座适配经验**：
+  - 跨模块泛型可变形参须显式写 `self_st: *auto`（不可写只读 `self_st: auto`），且对 `*auto` 字段赋固定数组需显式声明局部 `[4]T` 防 `cp_array_lit` 切片推断；
+  - 函数值参 `r: Rect` 复制局部可变变量需构造新值 `Rect{...}` 以满足 CP 排他借用分析；
+  - `SupportsTree` 与 `CssColor4` 在 `cascade.cp` 中尚存若干 WPT 边缘语义差异，已审慎留存本地规范实现保障 0 回归。
+- **发布与下一步**：`/root/.cap/bin/capsurf`（19.07 MB）与 `/root/.cap/bin/capsurf-lite`（16.45 MB）均已实测通过 Live Takeover CSIP v2；下一轮并行攻克 `html/dom/idlharness.any.html`（DedicatedWorker runner 支持）+ `css-masking/parsing/` 2 条 `nonzero` 省略 + 深度审计 `capsurf-lite` 16.45 MB 符号分布下探至 `<= 8–10 MB`。

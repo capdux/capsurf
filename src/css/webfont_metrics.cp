@@ -3,6 +3,7 @@
 // and OpenType/TrueType raw font bytes parsed via `read-fonts`, queried by CSS cascade, inline layout,
 // and the `skrifa` vector glyph rasterizer.
 
+import * as BuildProfile from "../build_profile.cp";
 import { ManagedVec, OwnedBytes } from "cap:col";
 import * as read_fonts from "read-fonts";
 
@@ -148,113 +149,119 @@ pub fn clearActiveLoadedWebfontFamilies() {
 }
 
 pub fn registerLoadedWebfontBytes(family: []const u8, bytes: []const u8): u32 {
-    const trimmed = wfvm_trimFamilyToken(family);
-    if (trimmed.len == 0 || bytes.len == 0) return 0;
+    comptime if (BuildProfile.ENABLE_PAINTER_ADVANCED) {
+        const trimmed = wfvm_trimFamilyToken(family);
+        if (trimmed.len == 0 || bytes.len == 0) return 0;
 
-    let fam_buf: [64]u8 = [0; 64];
-    const copy_len = @min(trimmed.len, 64);
-    let fi: usize = 0;
-    while (fi < copy_len) : (fi += 1) {
-        fam_buf[fi] = wfvm_asciiLower(trimmed[fi]);
-    }
-    const fam_lower = fam_buf[0..copy_len];
-    const h = wfvm_hashBytes(bytes);
-
-    let i: usize = 0;
-    while (i < g_loaded_wf_bytes.length()) : (i += 1) {
-        const entry = &g_loaded_wf_bytes.items[i];
-        if (entry.family_len == copy_len &&
-            entry.byte_len == bytes.len &&
-            entry.simple_hash == h &&
-            wfvm_eqlIgnoreCase(entry.family_buf[0..entry.family_len], fam_lower))
-        {
-            wfvm_deactivateFamily(fam_lower);
-            g_loaded_wf_bytes.items[i].active = true;
-            return @as(u32, @intCast(i + 1));
+        let fam_buf: [64]u8 = [0; 64];
+        const copy_len = @min(trimmed.len, 64);
+        let fi: usize = 0;
+        while (fi < copy_len) : (fi += 1) {
+            fam_buf[fi] = wfvm_asciiLower(trimmed[fi]);
         }
-    }
+        const fam_lower = fam_buf[0..copy_len];
+        const h = wfvm_hashBytes(bytes);
 
-    const font_ref = read_fonts.FontRef.new(bytes) catch return 0;
-
-    let upem: u16 = 0;
-    if (head := font_ref.head() catch null) {
-        upem = head.unitsPerEm();
-    }
-    if (upem == 0) {
-        upem = font_ref.unitsPerEm();
-    }
-
-    let adv_ratio: f32 = 0.0;
-    if (upem > 0) {
-        let asc_i: i16 = 0;
-        let desc_i: i16 = 0;
-        let lg_i: i16 = 0;
-        let has_vm = false;
-        if (hhea := font_ref.hhea() catch null) {
-            asc_i = hhea.ascender().toI16();
-            desc_i = hhea.descender().toI16();
-            lg_i = hhea.lineGap().toI16();
-            if (asc_i != 0 || desc_i != 0) has_vm = true;
+        let i: usize = 0;
+        while (i < g_loaded_wf_bytes.length()) : (i += 1) {
+            const entry = &g_loaded_wf_bytes.items[i];
+            if (entry.family_len == copy_len &&
+                entry.byte_len == bytes.len &&
+                entry.simple_hash == h &&
+                wfvm_eqlIgnoreCase(entry.family_buf[0..entry.family_len], fam_lower))
+            {
+                wfvm_deactivateFamily(fam_lower);
+                g_loaded_wf_bytes.items[i].active = true;
+                return @as(u32, @intCast(i + 1));
+            }
         }
-        if (!has_vm) {
-            if (os2 := font_ref.os2() catch null) {
-                asc_i = os2.sTypoAscender();
-                desc_i = os2.sTypoDescender();
-                lg_i = os2.sTypoLineGap();
+
+        const font_ref = read_fonts.FontRef.new(bytes) catch return 0;
+
+        let upem: u16 = 0;
+        if (head := font_ref.head() catch null) {
+            upem = head.unitsPerEm();
+        }
+        if (upem == 0) {
+            upem = font_ref.unitsPerEm();
+        }
+
+        let adv_ratio: f32 = 0.0;
+        if (upem > 0) {
+            let asc_i: i16 = 0;
+            let desc_i: i16 = 0;
+            let lg_i: i16 = 0;
+            let has_vm = false;
+            if (hhea := font_ref.hhea() catch null) {
+                asc_i = hhea.ascender().toI16();
+                desc_i = hhea.descender().toI16();
+                lg_i = hhea.lineGap().toI16();
                 if (asc_i != 0 || desc_i != 0) has_vm = true;
             }
-        }
-        const upm_f: f32 = @floatFromInt(upem);
-        if (has_vm) {
-            const asc_f: f32 = @floatFromInt(asc_i);
-            const desc_f: f32 = @floatFromInt(desc_i);
-            const lg_f: f32 = @floatFromInt(lg_i);
-            const asc_r = asc_f / upm_f;
-            const desc_r = (if (desc_f < 0.0) (-desc_f) else desc_f) / upm_f;
-            const lg_r = lg_f / upm_f;
-            registerLoadedWebfontVMetrics(fam_lower, asc_r, desc_r, lg_r);
-        }
-
-        if (hmtx := font_ref.hmtx() catch null) {
-            let sample_gid = read_fonts.GlyphId.new(0);
-            if (cmap := font_ref.cmap() catch null) {
-                if (g := cmap.mapCodepoint('M')) {
-                    sample_gid = g;
-                } else if (g := cmap.mapCodepoint('A')) {
-                    sample_gid = g;
-                } else if (g := cmap.mapCodepoint('0')) {
-                    sample_gid = g;
-                } else if (g := cmap.mapCodepoint(' ')) {
-                    sample_gid = g;
+            if (!has_vm) {
+                if (os2 := font_ref.os2() catch null) {
+                    asc_i = os2.sTypoAscender();
+                    desc_i = os2.sTypoDescender();
+                    lg_i = os2.sTypoLineGap();
+                    if (asc_i != 0 || desc_i != 0) has_vm = true;
                 }
             }
-            if (sample_gid.toU32() == 0) {
-                sample_gid = read_fonts.GlyphId.new(1);
+            const upm_f: f32 = @floatFromInt(upem);
+            if (has_vm) {
+                const asc_f: f32 = @floatFromInt(asc_i);
+                const desc_f: f32 = @floatFromInt(desc_i);
+                const lg_f: f32 = @floatFromInt(lg_i);
+                const asc_r = asc_f / upm_f;
+                const desc_r = (if (desc_f < 0.0) (-desc_f) else desc_f) / upm_f;
+                const lg_r = lg_f / upm_f;
+                registerLoadedWebfontVMetrics(fam_lower, asc_r, desc_r, lg_r);
             }
-            if (adv := hmtx.advance(sample_gid)) {
-                if (adv > 0) {
-                    adv_ratio = @as(f32, @floatFromInt(adv)) / upm_f;
+
+            if (hmtx := font_ref.hmtx() catch null) {
+                let sample_gid = read_fonts.GlyphId.new(0);
+                if (cmap := font_ref.cmap() catch null) {
+                    if (g := cmap.mapCodepoint('M')) {
+                        sample_gid = g;
+                    } else if (g := cmap.mapCodepoint('A')) {
+                        sample_gid = g;
+                    } else if (g := cmap.mapCodepoint('0')) {
+                        sample_gid = g;
+                    } else if (g := cmap.mapCodepoint(' ')) {
+                        sample_gid = g;
+                    }
+                }
+                if (sample_gid.toU32() == 0) {
+                    sample_gid = read_fonts.GlyphId.new(1);
+                }
+                if (adv := hmtx.advance(sample_gid)) {
+                    if (adv > 0) {
+                        adv_ratio = @as(f32, @floatFromInt(adv)) / upm_f;
+                    }
                 }
             }
         }
-    }
 
-    wfvm_deactivateFamily(fam_lower);
-    g_loaded_wf_bytes.push(LoadedWebfontBytesEntry{
-        family_buf: fam_buf,
-        family_len: copy_len,
-        byte_len: bytes.len,
-        simple_hash: h,
-        advance_ratio: adv_ratio,
-        active: true,
-        bytes: OwnedBytes.init(std.heap.c_allocator),
-    }) catch return 0;
-    const slot_idx = g_loaded_wf_bytes.length() - 1;
-    g_loaded_wf_bytes.items[slot_idx].bytes.appendSlice(bytes) catch {
-        * = g_loaded_wf_bytes.pop();
+        wfvm_deactivateFamily(fam_lower);
+        g_loaded_wf_bytes.push(LoadedWebfontBytesEntry{
+            family_buf: fam_buf,
+            family_len: copy_len,
+            byte_len: bytes.len,
+            simple_hash: h,
+            advance_ratio: adv_ratio,
+            active: true,
+            bytes: OwnedBytes.init(std.heap.c_allocator),
+        }) catch return 0;
+        const slot_idx = g_loaded_wf_bytes.length() - 1;
+        g_loaded_wf_bytes.items[slot_idx].bytes.appendSlice(bytes) catch {
+            * = g_loaded_wf_bytes.pop();
+            return 0;
+        };
+        return @as(u32, @intCast(slot_idx + 1));
+    } else {
+        * = family;
+        * = bytes;
         return 0;
-    };
-    return @as(u32, @intCast(slot_idx + 1));
+    }
 }
 
 pub fn lookupLoadedWebfontId(family: []const u8): u32 {
