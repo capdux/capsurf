@@ -431,6 +431,13 @@ struct ReplacedMeasureEntry {
     aspect_ratio: f32?,
 }
 
+struct PseudoTextMeasureEntry {
+    width: f32,
+    height: f32,
+    first_baseline: f32,
+    last_baseline: f32,
+}
+
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
 struct CalcSizeContribEntry {
     tid: taffy.NodeId,
@@ -455,6 +462,7 @@ struct TaffyDriverCtx {
     box_va_shift: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     text_entries: ManagedVec<TextMeasureEntry> = ManagedVec<TextMeasureEntry>.init(std.heap.c_allocator),
     replaced_entries: ManagedVec<ReplacedMeasureEntry> = ManagedVec<ReplacedMeasureEntry>.init(std.heap.c_allocator),
+    pseudo_text_entries: ManagedVec<PseudoTextMeasureEntry> = ManagedVec<PseudoTextMeasureEntry>.init(std.heap.c_allocator),
     cleared_pct_heights: ManagedVec<ClearedPctHeight> = ManagedVec<ClearedPctHeight>.init(std.heap.c_allocator),
     grid_pct_items: ManagedVec<GridPctItemRecord> = ManagedVec<GridPctItemRecord>.init(std.heap.c_allocator),
     grid_baseline_items: ManagedVec<GridBaselineItemRecord> = ManagedVec<GridBaselineItemRecord>.init(std.heap.c_allocator),
@@ -479,6 +487,7 @@ struct TaffyDriverCtx {
         }
         _.text_entries.deinit();
         _.replaced_entries.deinit();
+        _.pseudo_text_entries.deinit();
         _.cleared_pct_heights.deinit();
         _.grid_pct_items.deinit();
         _.grid_baseline_items.deinit();
@@ -3655,6 +3664,17 @@ fn td_measureTaffyNodeWithBaselines(
         }
         return TOut{ size: TSize<f32>{ width: rep.intrinsic_w, height: rep.intrinsic_h } };
     }
+    if (mc.flags == 2) {
+        if (entry_idx >= ctx.pseudo_text_entries.items.len) {
+            return TOut{ size: TSize<f32>{ width: 0.0, height: 0.0 } };
+        }
+        const p = ctx.pseudo_text_entries.items[entry_idx];
+        return TOut{
+            size: TSize<f32>{ width: p.width, height: p.height },
+            first_baseline_y: p.first_baseline,
+            last_baseline_y: p.last_baseline,
+        };
+    }
     if (entry_idx >= ctx.text_entries.items.len) {
         return TOut{ size: TSize<f32>{ width: 0.0, height: 0.0 } };
     }
@@ -5931,37 +5951,22 @@ fn td_createPseudoTextLeaf(
     leaf_style.size.width = taffy.Dimension.length(w);
     leaf_style.size.height = taffy.Dimension.length(h);
     const tid = ctx.taffy_tree.newLeaf(leaf_style)?;
+    if (measured.line_count > 0) {
+        const entry_idx = ctx.pseudo_text_entries.items.len;
+        ctx.pseudo_text_entries.push(PseudoTextMeasureEntry{
+            width: w,
+            height: h,
+            first_baseline: measured.first_baseline,
+            last_baseline: measured.last_baseline,
+        })?;
+        ctx.taffy_tree.setNodeContext(tid, taffy.MeasureContext{
+            user_data: unsafe { @intFromPtr(ctx) },
+            tag: @as(u32, @intCast(entry_idx)),
+            flags: 2,
+        })?;
+    }
     ctx.stats.taffy_nodes += 1;
     return tid;
-}
-
-fn td_applyPseudoLeafVerticalAlign(
-    ctx: *TaffyDriverCtx,
-    node: *const BoxNode,
-    pseudo_tid: taffy.NodeId,
-    text: []const u8,
-    parent_avail_w: f32,
-)! {
-    if (text.len == 0) return;
-    let max_w_opt: f32? = null;
-    if (std.math.isFinite(parent_avail_w) && parent_avail_w > 0.0) {
-        max_w_opt = parent_avail_w;
-    }
-    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
-    const measured = td_measureLeafText(ctx, owner_dom, node, text, max_w_opt);
-    if (measured.line_count > 0 && measured.height > measured.first_baseline && measured.first_baseline >= 0.0) {
-        const descent = measured.height - measured.first_baseline;
-        if (descent > 0.0 && std.math.isFinite(descent)) {
-            if (c_style_val := ctx.taffy_tree.style(pseudo_tid) catch null) {
-                let c_style = c_style_val;
-                const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
-                const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
-                c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
-                c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                td_setStylePreservingTracks(ctx, pseudo_tid, c_style)?;
-            }
-        }
-    }
 }
 
 fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool, is_justify: bool): taffy.AlignItems? {
@@ -9757,15 +9762,6 @@ fn td_buildTaffySubtree(
         }
 
         td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
-        if (!before_is_block && before_text.len > 0 && child_taffy_ids.items.len > 0 && child_box_ids.items[0] == NULL_BOX_ID) {
-            td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[0], before_text, cur_avail_w)?;
-        }
-        if (!after_is_block && after_text.len > 0 && child_taffy_ids.items.len > 0) {
-            const last_idx = child_taffy_ids.items.len - 1;
-            if (child_box_ids.items[last_idx] == NULL_BOX_ID) {
-                td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[last_idx], after_text, cur_avail_w)?;
-            }
-        }
         let ifc_nowrap: bool = false;
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             const ws = cv.inherited_text.white_space;
