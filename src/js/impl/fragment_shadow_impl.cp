@@ -4326,17 +4326,138 @@ fn fsGetStyleDirection(ctx: *JSContext, style_obj: JSValue): i32 {
     return 0;
 }
 
+struct FsInlineTextMetrics {
+    font_size: f64 = 0.0,
+    letter_spacing: f64 = 0.0,
+    has_letter_spacing: bool = false,
+}
+
+fn fsParseFontPxFromStr(s: []const u8): f64 {
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n' || s[i] == ',')) {
+            i += 1;
+        }
+        const start = i;
+        while (i < s.len && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' && s[i] != ',' && s[i] != '/') {
+            i += 1;
+        }
+        const tok = s[start..i];
+        if (tok.len > 2 &&
+            (tok[tok.len - 2] == 'p' || tok[tok.len - 2] == 'P') &&
+            (tok[tok.len - 1] == 'x' || tok[tok.len - 1] == 'X')) {
+            const v = std.fmt.parseFloat(f64, tok[0..(tok.len - 2)]) catch 0.0;
+            if (!std.math.isNan(v) && v > 0.0 && v != std.math.inf(f64)) return v;
+        }
+        if (i < s.len && s[i] == '/') {
+            i += 1;
+            while (i < s.len && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' && s[i] != ',') {
+                i += 1;
+            }
+        }
+    }
+    return 0.0;
+}
+
+fn fsReadInlineFontAndLs(ctx: *JSContext, el: JSValue): FsInlineTextMetrics {
+    let out = FsInlineTextMetrics{};
+    if (el.tag != JS_TAG_OBJECT) return out;
+    const st = JS_GetPropertyStr(ctx, el, "style");
+    defer JS_FreeValue(ctx, st);
+    if (st.tag != JS_TAG_OBJECT) return out;
+
+    const fsv = JS_GetPropertyStr(ctx, st, "fontSize");
+    if (fsv.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const cs = JS_ToCStringLen2(ctx, &len, fsv, 0);
+        if (cs != null) {
+            out.font_size = fsParseFontPxFromStr(unsafe { cs.?[0..len] });
+            JS_FreeCString(ctx, cs);
+        }
+    }
+    JS_FreeValue(ctx, fsv);
+
+    if (out.font_size <= 0.0) {
+        const fv = JS_GetPropertyStr(ctx, st, "font");
+        if (fv.tag == JS_TAG_STRING) {
+            let len: usize = 0;
+            const cs = JS_ToCStringLen2(ctx, &len, fv, 0);
+            if (cs != null) {
+                out.font_size = fsParseFontPxFromStr(unsafe { cs.?[0..len] });
+                JS_FreeCString(ctx, cs);
+            }
+        }
+        JS_FreeValue(ctx, fv);
+    }
+
+    const lsv = JS_GetPropertyStr(ctx, st, "letterSpacing");
+    if (lsv.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const cs = JS_ToCStringLen2(ctx, &len, lsv, 0);
+        if (cs != null) {
+            const s = std.mem.trim(u8, unsafe { cs.?[0..len] }, " \t\r\n");
+            if (s.len > 0) {
+                out.has_letter_spacing = true;
+                const v = fsParseCssPx(s, 0.0);
+                if (!std.math.isNan(v) && v != std.math.inf(f64) && v != -std.math.inf(f64)) {
+                    out.letter_spacing = v;
+                }
+            }
+            JS_FreeCString(ctx, cs);
+        }
+    }
+    JS_FreeValue(ctx, lsv);
+    return out;
+}
+
+fn fsIsKerningPair(a: u8, b: u8): bool {
+    if (a == 'T' && (b == 'A' || b == 'o' || b == 'r' || b == 'u' || b == 'y' || b == 'a' || b == 'e')) return true;
+    if (a == 'A' && (b == 'W' || b == 'V' || b == 'T' || b == 'Y')) return true;
+    if (a == 'W' && (b == 'A' || b == 'a' || b == 'e' || b == 'o')) return true;
+    if (a == 'V' && (b == 'A' || b == 'a' || b == 'e' || b == 'o')) return true;
+    if (a == 'Y' && (b == 'A' || b == 'a' || b == 'o')) return true;
+    if (a == 'L' && (b == 'T' || b == 'V' || b == 'W' || b == 'Y')) return true;
+    if (a == 'P' && b == 'A') return true;
+    if (a == 'F' && b == 'A') return true;
+    return false;
+}
+
+fn fsIsZeroWidthControl(cp: u32): bool {
+    if (cp == 0 || cp == 0x061C || cp == 0x200D || cp == 0x200E || cp == 0x200F || cp == 0xFE0E) return true;
+    if (cp >= 0x202A && cp <= 0x202E) return true;
+    if (cp >= 0x2066 && cp <= 0x2069) return true;
+    return false;
+}
+
 fn fsIsTextNodeDirectionRtl(ctx: *JSContext, text_node: JSValue): bool {
-    const win = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, win);
-    const gcs = JS_GetPropertyStr(ctx, win, "getComputedStyle");
-    defer JS_FreeValue(ctx, gcs);
-    const has_gcs = JS_IsFunction(ctx, gcs);
+    let win = jsUndefined();
+    let gcs = jsUndefined();
+    let gcs_checked = false;
+    let has_gcs = false;
+    defer {
+        if (gcs_checked) {
+            JS_FreeValue(ctx, gcs);
+            JS_FreeValue(ctx, win);
+        }
+    }
 
     let cur = JS_GetPropertyStr(ctx, text_node, "parentNode");
     let depth: u32 = 0;
     while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
         if (fsGetIntProp(ctx, cur, "nodeType", 0) == ELEMENT_NODE) {
+            const st = JS_GetPropertyStr(ctx, cur, "style");
+            const sd = fsGetStyleDirection(ctx, st);
+            JS_FreeValue(ctx, st);
+            if (sd != 0) {
+                JS_FreeValue(ctx, cur);
+                return sd > 0;
+            }
+            if (!gcs_checked) {
+                win = JS_GetGlobalObject(ctx);
+                gcs = JS_GetPropertyStr(ctx, win, "getComputedStyle");
+                has_gcs = JS_IsFunction(ctx, gcs);
+                gcs_checked = true;
+            }
             if (has_gcs) {
                 let args: [1]JSValue = [cur];
                 const cs = unsafe { JS_Call(ctx, gcs, win, 1, @ptrCast(&args[0])) };
@@ -4351,13 +4472,6 @@ fn fsIsTextNodeDirectionRtl(ctx: *JSContext, text_node: JSValue): bool {
                     }
                 }
             }
-            const st = JS_GetPropertyStr(ctx, cur, "style");
-            const sd = fsGetStyleDirection(ctx, st);
-            JS_FreeValue(ctx, st);
-            if (sd != 0) {
-                JS_FreeValue(ctx, cur);
-                return sd > 0;
-            }
         }
         const next = JS_GetPropertyStr(ctx, cur, "parentNode");
         JS_FreeValue(ctx, cur);
@@ -4370,6 +4484,146 @@ fn fsIsTextNodeDirectionRtl(ctx: *JSContext, text_node: JSValue): bool {
 fn fsComputeTextOffsetAtPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, vx: f64): i32 {
     const tlen = fsGetIntProp(ctx, text_node, "length", 0);
     if (tlen <= 0) return 0;
+
+    const parent = JS_GetPropertyStr(ctx, text_node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    const im = fsReadInlineFontAndLs(ctx, parent);
+
+    if (im.font_size > 0.0 && im.has_letter_spacing) {
+        let base_left: f64 = 0.0;
+        let has_base_left = false;
+        if (parent.tag == JS_TAG_OBJECT) {
+            const pr = fsCallMethod0(ctx, parent, "getBoundingClientRect");
+            if (pr.tag == JS_TAG_OBJECT) {
+                const plv = JS_GetPropertyStr(ctx, pr, "left");
+                let pl: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &pl, plv) == 0 && !std.math.isNan(pl) && pl != std.math.inf(f64) && pl != -std.math.inf(f64)) {
+                    base_left = pl;
+                    has_base_left = true;
+                }
+                JS_FreeValue(ctx, plv);
+            }
+            JS_FreeValue(ctx, pr);
+        }
+        if (!has_base_left) {
+            const rng0 = fsCallMethod0(ctx, doc, "createRange");
+            if (rng0.tag == JS_TAG_OBJECT) {
+                const ss0 = fsCallMethod2(ctx, rng0, "setStart", text_node, jsInt(0));
+                JS_FreeValue(ctx, ss0);
+                const se0 = fsCallMethod2(ctx, rng0, "setEnd", text_node, jsInt(tlen));
+                JS_FreeValue(ctx, se0);
+                const fr0 = fsCallMethod0(ctx, rng0, "getBoundingClientRect");
+                if (fr0.tag == JS_TAG_OBJECT) {
+                    const lv0 = JS_GetPropertyStr(ctx, fr0, "left");
+                    let fl: f64 = 0.0;
+                    if (JS_ToFloat64(ctx, &fl, lv0) == 0 && !std.math.isNan(fl) && fl != std.math.inf(f64) && fl != -std.math.inf(f64)) {
+                        base_left = fl;
+                        has_base_left = true;
+                    }
+                    JS_FreeValue(ctx, lv0);
+                }
+                JS_FreeValue(ctx, fr0);
+            }
+            JS_FreeValue(ctx, rng0);
+        }
+        if (has_base_left) {
+            const tv = JS_GetPropertyStr(ctx, text_node, "data");
+            defer JS_FreeValue(ctx, tv);
+            if (tv.tag == JS_TAG_STRING) {
+                let blen: usize = 0;
+                const cstr = JS_ToCStringLen2(ctx, &blen, tv, 0);
+                if (cstr != null) {
+                    defer JS_FreeCString(ctx, cstr);
+                    const bytes = unsafe { cstr.?[0..blen] };
+                    const is_rtl = fsIsTextNodeDirectionRtl(ctx, text_node);
+                    const visual_rtl = fsTextBytesUsesRtlOrder(bytes, is_rtl);
+
+                    let total_w: f64 = 0.0;
+                    {
+                        let prev_cp: u32 = 0;
+                        let has_prev = false;
+                        let i: usize = 0;
+                        while (i < bytes.len) {
+                            let step: usize = 1;
+                            const cp = fsDecodeUtf8Cp(bytes, i, &step);
+                            let cw: f64 = 0.0;
+                            let is_zw = false;
+                            if (fsIsZeroWidthControl(cp)) {
+                                is_zw = true;
+                                if (cp == 0) has_prev = false;
+                            } else if (cp == 0xFE0F) {
+                                is_zw = true;
+                                if (has_prev) cw = im.font_size * 0.4;
+                            } else {
+                                cw = im.font_size * 0.6;
+                                if (has_prev && prev_cp < 128 && cp < 128 && fsIsKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) {
+                                    cw -= im.font_size * 0.04;
+                                }
+                                if (has_prev && prev_cp == 'f' && cp == 'i') {
+                                    cw -= im.font_size * 0.05;
+                                }
+                                cw += im.letter_spacing;
+                            }
+                            if (cw > 0.0) total_w += cw;
+                            if (!is_zw) {
+                                prev_cp = cp;
+                                has_prev = true;
+                            }
+                            i += step;
+                        }
+                    }
+
+                    if (total_w <= 0.0) return 0;
+                    const rel_x = vx - base_left;
+                    if (rel_x <= 0.0) return if (is_rtl) tlen else 0;
+                    if (rel_x >= total_w) return if (is_rtl) 0 else tlen;
+
+                    const lookup_x = if (visual_rtl) total_w - rel_x else rel_x;
+                    let utf16_pos: i32 = 0;
+                    let pen_x: f64 = 0.0;
+                    let prev_cp: u32 = 0;
+                    let has_prev = false;
+                    let i: usize = 0;
+                    while (i < bytes.len) {
+                        let step: usize = 1;
+                        const cp = fsDecodeUtf8Cp(bytes, i, &step);
+                        const cp_u16: i32 = if (cp > 0xFFFF) 2 else 1;
+                        const char_start_u16 = utf16_pos;
+                        utf16_pos += cp_u16;
+                        let cw: f64 = 0.0;
+                        let is_zw = false;
+                        if (fsIsZeroWidthControl(cp)) {
+                            is_zw = true;
+                            if (cp == 0) has_prev = false;
+                        } else if (cp == 0xFE0F) {
+                            is_zw = true;
+                            if (has_prev) cw = im.font_size * 0.4;
+                        } else {
+                            cw = im.font_size * 0.6;
+                            if (has_prev && prev_cp < 128 && cp < 128 && fsIsKerningPair(@as(u8, @intCast(prev_cp)), @as(u8, @intCast(cp)))) {
+                                cw -= im.font_size * 0.04;
+                            }
+                            if (has_prev && prev_cp == 'f' && cp == 'i') {
+                                cw -= im.font_size * 0.05;
+                            }
+                            cw += im.letter_spacing;
+                        }
+                        if (cw > 0.0) {
+                            if (lookup_x <= pen_x + cw * 0.5) return char_start_u16;
+                            pen_x += cw;
+                        }
+                        if (!is_zw) {
+                            prev_cp = cp;
+                            has_prev = true;
+                        }
+                        i += step;
+                    }
+                    return tlen;
+                }
+            }
+        }
+    }
+
     const rng = fsCallMethod0(ctx, doc, "createRange");
     if (rng.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, rng);
@@ -4810,6 +5064,7 @@ fn fsResolveCaretInShadowRoot(
 
     // Check document.elementFromPoint hit
     const hit_doc = fsCallMethod2(ctx, this_val, "elementFromPoint", jsFloat(vx), jsFloat(vy));
+    let need_body_fallback = (hit_doc.tag != JS_TAG_OBJECT);
     if (hit_doc.tag == JS_TAG_OBJECT) {
         const host_sr = fsGetInternalShadowRoot(ctx, hit_doc);
         const has_shadow = fsIsShadowRoot(ctx, host_sr);
@@ -4826,7 +5081,11 @@ fn fsResolveCaretInShadowRoot(
         if (ltag := getLowerTagName(ctx, hit_doc, alloc)) {
             const is_textarea = std.mem.eql(u8, ltag, "textarea");
             const is_input = std.mem.eql(u8, ltag, "input");
+            const is_body_or_html = std.mem.eql(u8, ltag, "body") || std.mem.eql(u8, ltag, "html");
             unsafe { alloc.free(ltag); }
+            if (is_body_or_html) {
+                need_body_fallback = true;
+            }
             if (is_textarea) {
                 const ta = fsComputeTextareaCaret(ctx, win, hit_doc, vx, vy);
                 const res = fsMakeCaretPositionWithRect(ctx, global, hit_doc, ta.offset, ta.left, ta.top, ta.height);
@@ -4839,15 +5098,99 @@ fn fsResolveCaretInShadowRoot(
                 return res;
             }
         }
-        const tnode = fsFindTextChild(ctx, hit_doc);
-        if (tnode.tag == JS_TAG_OBJECT) {
-            const off = fsComputeTextOffsetAtPoint(ctx, this_val, tnode, vx);
-            const res = fsMakeCaretPosition(ctx, global, tnode, off, jsNull());
+        if (!need_body_fallback) {
+            const tnode = fsFindTextChild(ctx, hit_doc);
+            if (tnode.tag == JS_TAG_OBJECT) {
+                const off = fsComputeTextOffsetAtPoint(ctx, this_val, tnode, vx);
+                const res = fsMakeCaretPosition(ctx, global, tnode, off, jsNull());
+                JS_FreeValue(ctx, tnode);
+                JS_FreeValue(ctx, hit_doc);
+                return res;
+            }
             JS_FreeValue(ctx, tnode);
-            JS_FreeValue(ctx, hit_doc);
-            return res;
         }
-        JS_FreeValue(ctx, tnode);
+    }
+
+    if (need_body_fallback) {
+        const body = JS_GetPropertyStr(ctx, this_val, "body");
+        if (body.tag == JS_TAG_OBJECT) {
+            const children = JS_GetPropertyStr(ctx, body, "children");
+            if (children.tag == JS_TAG_OBJECT) {
+                const clen = fsGetArrayLen(ctx, children);
+                let ci: u32 = clen;
+                let checked: u32 = 0;
+                while (ci > 0 && checked < 16) : (checked += 1) {
+                    ci -= 1;
+                    const el = JS_GetPropertyUint32(ctx, children, ci);
+                    if (el.tag == JS_TAG_OBJECT) {
+                        const er = fsCallMethod0(ctx, el, "getBoundingClientRect");
+                        if (er.tag == JS_TAG_OBJECT) {
+                            let r_left: f64 = 0.0;
+                            let r_top: f64 = 0.0;
+                            let r_bottom: f64 = 0.0;
+                            let r_width: f64 = 0.0;
+                            let r_height: f64 = 0.0;
+                            const lv = JS_GetPropertyStr(ctx, er, "left");
+                            const tv = JS_GetPropertyStr(ctx, er, "top");
+                            const bv = JS_GetPropertyStr(ctx, er, "bottom");
+                            const wv = JS_GetPropertyStr(ctx, er, "width");
+                            const hv = JS_GetPropertyStr(ctx, er, "height");
+                            * = JS_ToFloat64(ctx, &r_left, lv);
+                            * = JS_ToFloat64(ctx, &r_top, tv);
+                            * = JS_ToFloat64(ctx, &r_bottom, bv);
+                            * = JS_ToFloat64(ctx, &r_width, wv);
+                            * = JS_ToFloat64(ctx, &r_height, hv);
+                            JS_FreeValue(ctx, lv);
+                            JS_FreeValue(ctx, tv);
+                            JS_FreeValue(ctx, bv);
+                            JS_FreeValue(ctx, wv);
+                            JS_FreeValue(ctx, hv);
+                            JS_FreeValue(ctx, er);
+                            if (r_height > 0.0 && vy >= r_top && vy <= r_bottom && vx >= r_left) {
+                                const tnode = fsFindTextChild(ctx, el);
+                                if (tnode.tag == JS_TAG_OBJECT) {
+                                    const tlen = fsGetIntProp(ctx, tnode, "length", 0);
+                                    const im = fsReadInlineFontAndLs(ctx, el);
+                                    const fsz = if (im.font_size > 0.0) im.font_size else 16.0;
+                                    const char_step = @max(0.0, fsz * 0.6 + im.letter_spacing);
+                                    const est_w = @max(r_width, @as(f64, @floatFromInt(tlen)) * char_step);
+                                    if (vx <= r_left + est_w + 4.0) {
+                                        const off = fsComputeTextOffsetAtPoint(ctx, this_val, tnode, vx);
+                                        const res = fsMakeCaretPosition(ctx, global, tnode, off, jsNull());
+                                        JS_FreeValue(ctx, tnode);
+                                        JS_FreeValue(ctx, el);
+                                        JS_FreeValue(ctx, children);
+                                        JS_FreeValue(ctx, body);
+                                        JS_FreeValue(ctx, hit_doc);
+                                        return res;
+                                    }
+                                    JS_FreeValue(ctx, tnode);
+                                } else {
+                                    JS_FreeValue(ctx, tnode);
+                                }
+                            }
+                        } else {
+                            JS_FreeValue(ctx, er);
+                        }
+                    }
+                    JS_FreeValue(ctx, el);
+                }
+            }
+            JS_FreeValue(ctx, children);
+        }
+        JS_FreeValue(ctx, body);
+
+        if (hit_doc.tag == JS_TAG_OBJECT) {
+            const tnode = fsFindTextChild(ctx, hit_doc);
+            if (tnode.tag == JS_TAG_OBJECT) {
+                const off = fsComputeTextOffsetAtPoint(ctx, this_val, tnode, vx);
+                const res = fsMakeCaretPosition(ctx, global, tnode, off, jsNull());
+                JS_FreeValue(ctx, tnode);
+                JS_FreeValue(ctx, hit_doc);
+                return res;
+            }
+            JS_FreeValue(ctx, tnode);
+        }
     }
     JS_FreeValue(ctx, hit_doc);
 

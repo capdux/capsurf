@@ -4717,6 +4717,29 @@ fn dtlIsWideCp(cp: u21): bool {
     }
     if (!has_wide) return list;
 
+    if (dtlIsObj(host_el)) {
+        const st = JS_GetPropertyStr(ctx, host_el, "style");
+        if (dtlIsObj(st)) {
+            const lsv = JS_GetPropertyStr(ctx, st, "letterSpacing");
+            if (lsv.tag == JS_TAG_STRING) {
+                let ls_len: usize = 0;
+                const ls_cs = JS_ToCStringLen2(ctx, &ls_len, lsv, 0);
+                if (ls_cs != null) {
+                    const ls_trimmed = std.mem.trim(u8, unsafe { ls_cs.?[0..ls_len] }, " \t\r\n");
+                    const has_ls = ls_trimmed.len > 0;
+                    JS_FreeCString(ctx, ls_cs);
+                    if (has_ls) {
+                        JS_FreeValue(ctx, lsv);
+                        JS_FreeValue(ctx, st);
+                        return list;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, lsv);
+        }
+        JS_FreeValue(ctx, st);
+    }
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
@@ -4758,6 +4781,9 @@ fn dtlIsWideCp(cp: u21): bool {
     {
         let idx: usize = 0;
         while (cp := dtlNextCodepointLossy(txt, &idx)) {
+            if (cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)) {
+                continue;
+            }
             mw += if (dtlIsWideCp(cp)) fsz else (fsz * 0.5);
         }
     }

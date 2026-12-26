@@ -3511,3 +3511,8 @@
 - **CSS Values `calc-size/animation` 8/8 全部 100% PASS（3,676 / 3,676 子测试全绿，`css/css-values/` 0 FAIL）**：
   - `src/js/impl/window_hit_pointer_impl.cp`：预驻留 9-atom 单遍 DFS + `js_element_get_id` O(1) 直读 + `has_managed` 空快退，根除 `appendChild` 时 `whpSyncNamedGlobalsImpl` 的 $O(N^2)$ 性能瓶颈；
   - `src/js/impl/animations_css_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`, `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/cssom_norm_impl.cp`：补齐 CSS Transitions 缺失 sizing 属性（`initial`/`unset`/`neutral`）回退 `"auto"`/`"none"`、`max-width`/`max-height` 默认值 `"none"`、离散 `min-*: auto` 重算、`height: stretch` 求值、`wpHasDefiniteCbH` 非确定包含块 `%` 规范处理、`isValidCalcSizeDepth` 深度放宽至 32，以及接入 `cp_agy` `6172b664b` 并在 `normalizeCalcSizeExpr` 对超展开预算 `raw_size_expansion > CSS_MATH_AST_MAX_NODES` 保留原串不提前化简。
+
+### Phase 2833 (2026-12-27) — 🏆 `/html/canvas/` 全目录 100% 清零！WPT 11,682 / 11,801 (98.99%, FAIL=12, +2 PASS / 0 reg)
+- `src/js/impl/dom_binding_tail_impl.cp`：`dtlRangeGetClientRects` 保留 `!has_wide` 快退，在调 `orig_gcs` 前对 `host_el.style.letterSpacing` 做 O(1) inline 检测，非空时直接返回 `orig_gcr` 结果（保留 `range_impl.cp` 已对齐的 `0.6 * fsz + ls`、零宽 bidi 控制符与 `visual_rtl` 坐标），老 CJK 路径同步跳过 bidi 控制符。
+- `src/js/impl/fragment_shadow_impl.cp`：`fsIsTextNodeDirectionRtl` 优先读 inline `style.direction` 消除冗余 GCS；`fsComputeTextOffsetAtPoint` 对带 inline `letterSpacing` 的文本节点走 O(1) UTF-8 码点步进（跳过零宽控制符、对齐 UTF-16 代理对与 `c2dIndexFromRelX`）；`qjs_fs_doc_caret_position_from_point` 在 `elementFromPoint` 落空/命中 `body`/`html` 时倒序查最多 16 个 `body.children` 直接子元素命中溢出文本节点。
+- 实测验收（`ReleaseFast`）：`2d.text.measure.index-from-offset.tentative.html` **`40/40 PASS`**、`2d.text.measure.selection-rects.tentative.html` **`24/24 PASS`**（`/html/canvas/` 全目录 `0 FAIL`，总 `FAIL` 降至 **`12`**）。
