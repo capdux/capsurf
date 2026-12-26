@@ -3,7 +3,7 @@
 // CSSTransition, CSSAnimation, easing/interpolation/composition,
 // keyframe/transition sampling, and DOM/CSS animation hooks.
 
-import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
+import { OwnedBytes, ManagedVec, ManagedStringMap, ManagedAutoMap } from "cap:col";
 import {
     CssMathInterpOptions,
     canInterpolateCalcSize,
@@ -4398,6 +4398,9 @@ struct CssAnimEngineState {
     at_prop_sync_doc: u64,
     state_count: usize,
     has_unflagged_state: bool,
+    target_anim_head: ManagedAutoMap<u64, u32>,
+    target_anim_next: ManagedVec<u32>,
+    target_index_dirty: bool,
 }
 
 fn subAnimStateInit(): SubAnimState {
@@ -4492,6 +4495,8 @@ fn markSubAnimState(rt: *JSRuntime, st: *SubAnimState, mark_func: (@c fn(rt: *JS
         data.active_elements.deinit();
         for (p of data.pending_elements.items) JS_FreeValueRT(rt, p);
         data.pending_elements.deinit();
+        data.target_anim_head.deinit();
+        data.target_anim_next.deinit();
         unsafe { alloc.destroy(data); }
     }
 }
@@ -4523,14 +4528,75 @@ fn getEngineState(ctx: *JSContext): (*CssAnimEngineState)? {
     return null;
 }
 
+const ANIM_IDX_NONE: u32 = 0xFFFF_FFFF;
+
+fn getAnimTargetKey(ctx: *JSContext, anim: JSValue): u64 {
+    if (anim.tag != JS_TAG_OBJECT) return 0;
+    const eff = unsafe { JS_GetPropertyStr(ctx, anim, "effect") };
+    if (jsIsException(eff)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, eff);
+    if (eff.tag != JS_TAG_OBJECT) return 0;
+    const target = unsafe { JS_GetPropertyStr(ctx, eff, "target") };
+    if (jsIsException(target)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, target);
+    if (target.tag != JS_TAG_OBJECT) return 0;
+    return target.u.uint64;
+}
+
+fn ensureAnimTargetIndex(ctx: *JSContext, eng: *CssAnimEngineState) {
+    if (!eng.target_index_dirty && eng.target_anim_next.items.len == eng.registered_animations.items.len) return;
+    eng.target_anim_head.clearRetainingCapacity();
+    eng.target_anim_next.clearRetainingCapacity();
+    let i: usize = 0;
+    while (i < eng.registered_animations.items.len) : (i += 1) {
+        const anim = eng.registered_animations.items[i];
+        const key = getAnimTargetKey(ctx, anim);
+        if (key != 0) {
+            const prev = eng.target_anim_head.get(key) ?? ANIM_IDX_NONE;
+            * = eng.target_anim_next.push(prev) catch {};
+            * = eng.target_anim_head.put(key, @intCast(i)) catch {};
+        } else {
+            * = eng.target_anim_next.push(ANIM_IDX_NONE) catch {};
+        }
+    }
+    eng.target_index_dirty = false;
+}
+
 fn registerAnimInEngine(ctx: *JSContext, anim: JSValue) {
     if (anim.tag != JS_TAG_OBJECT) return;
     const eng = getEngineState(ctx) ?? return;
     for (existing of eng.registered_animations.items) {
         if (sameJsObj(existing, anim)) return;
     }
-    const alloc = std.heap.c_allocator;
-    * = eng.registered_animations.push(JS_DupValue(ctx, anim)) catch {};
+    const idx: u32 = @intCast(eng.registered_animations.items.len);
+    * = eng.registered_animations.push(JS_DupValue(ctx, anim)) catch return;
+    if (!eng.target_index_dirty && eng.target_anim_next.items.len == idx) {
+        const key = getAnimTargetKey(ctx, anim);
+        if (key != 0) {
+            const prev = eng.target_anim_head.get(key) ?? ANIM_IDX_NONE;
+            * = eng.target_anim_next.push(prev) catch {
+                eng.target_index_dirty = true;
+                return;
+            };
+            * = eng.target_anim_head.put(key, idx) catch {
+                eng.target_index_dirty = true;
+                return;
+            };
+        } else {
+            * = eng.target_anim_next.push(ANIM_IDX_NONE) catch {
+                eng.target_index_dirty = true;
+                return;
+            };
+        }
+    } else {
+        eng.target_index_dirty = true;
+    }
 }
 
 fn unregisterAnimInEngine(ctx: *JSContext, anim: JSValue) {
@@ -4541,6 +4607,7 @@ fn unregisterAnimInEngine(ctx: *JSContext, anim: JSValue) {
             if (removed := eng.registered_animations.swapRemove(i)) {
                 JS_FreeValue(ctx, removed);
             }
+            eng.target_index_dirty = true;
             return;
         }
     }
@@ -5995,13 +6062,16 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
 @c fn qjs_compute_animated_styles_for_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    const result = JS_NewObject(ctx);
     const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    if (el.tag != JS_TAG_OBJECT) return result;
+    if (el.tag != JS_TAG_OBJECT) return jsNull();
+    const eng = getEngineState(ctx) ?? return jsNull();
+    if (eng.registered_animations.items.len == 0) return jsNull();
+    ensureAnimTargetIndex(ctx, eng);
+    const head_opt = eng.target_anim_head.get(el.u.uint64);
+    if (head_opt == null || head_opt.? == ANIM_IDX_NONE) return jsNull();
+
     const pseudo_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     const underlying_map = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
-
-    const eng = getEngineState(ctx) ?? return result;
     const alloc = std.heap.c_allocator;
 
     let want_pseudo: []u8 = "";
@@ -6015,7 +6085,11 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
     let matching = ManagedVec<JSValue>.init(alloc);
     defer matching.deinit();
 
-    for (anim of eng.registered_animations.items) {
+    let cur_idx = head_opt.?;
+    while (cur_idx != ANIM_IDX_NONE && cur_idx < eng.registered_animations.items.len) {
+        const next_idx = eng.target_anim_next.items[cur_idx];
+        const anim = eng.registered_animations.items[cur_idx];
+        cur_idx = next_idx;
         if (anim.tag != JS_TAG_OBJECT) continue;
         const eff = unsafe { JS_GetPropertyStr(ctx, anim, "effect") };
         if (jsIsException(eff)) {
@@ -6075,16 +6149,28 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         * = matching.push(anim) catch {};
     }
 
+    if (matching.items.len == 0) return jsNull();
+    if (matching.items.len > 1) {
+        let li: usize = 0;
+        let ri: usize = matching.items.len - 1;
+        while (li < ri) {
+            const tmp = matching.items[li];
+            matching.items[li] = matching.items[ri];
+            matching.items[ri] = tmp;
+            li += 1;
+            ri -= 1;
+        }
+    }
+
+    const result = JS_NewObject(ctx);
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
     const prev_vp = setAnimViewportForEl(ctx, el);
     defer restoreAnimViewport(prev_vp);
-    if (matching.items.len > 0) {
-        if (underlying_map.tag == JS_TAG_OBJECT) {
-            restoreAutoMinSizingInSnapshot(ctx, alloc, el, want_pseudo, underlying_map);
-        }
-        g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, underlying_map);
+    if (underlying_map.tag == JS_TAG_OBJECT) {
+        restoreAutoMinSizingInSnapshot(ctx, alloc, el, want_pseudo, underlying_map);
     }
+    g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, underlying_map);
 
     let cached_raw_map = jsNull();
     let tried_raw_map = false;
@@ -9883,13 +9969,15 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
 
 @c fn qjs_get_css_anim_and_trans_styles(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    const out = JS_NewObject(ctx);
-    if (argc < 1) return out;
+    if (argc < 1) return jsNull();
     const el = unsafe { argv[0] };
-    if (el.tag != JS_TAG_OBJECT) return out;
-    const eng = getEngineState(ctx) ?? return out;
-    let el_st = getElAnimStateObj(ctx, eng, el) ?? return out;
-    let st = getOrCreateSubState(el_st, "") ?? return out;
+    if (el.tag != JS_TAG_OBJECT) return jsNull();
+    const eng = getEngineState(ctx) ?? return jsNull();
+    if (eng.state_count == 0) return jsNull();
+    let el_st = getElAnimStateObj(ctx, eng, el) ?? return jsNull();
+    let st = getSubState(el_st, "") ?? return jsNull();
+    if (st.transitions.items.len == 0 && st.animations.items.len == 0) return jsNull();
+    const out = JS_NewObject(ctx);
     const alloc = std.heap.c_allocator;
     const now = getCssAnimNow(ctx, eng);
 
@@ -10011,10 +10099,19 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             if (sub.transitions.items.len > 0 || sub.animations.items.len > 0) return jsBool(true);
         }
     }
+    if (eng.registered_animations.items.len == 0) return jsBool(false);
+    ensureAnimTargetIndex(ctx, eng);
+    const head_opt = eng.target_anim_head.get(el.u.uint64);
+    if (head_opt == null || head_opt.? == ANIM_IDX_NONE) return jsBool(false);
+
     const want_pseudo: []u8 = if (pseudo_s.len > 0) (asciiLowerAlloc(alloc, pseudo_s) ?? emptyMutU8()) else emptyMutU8();
     defer if (pseudo_s.len > 0) freeSlice(alloc, want_pseudo);
 
-    for (anim of eng.registered_animations.items) {
+    let cur_idx = head_opt.?;
+    while (cur_idx != ANIM_IDX_NONE && cur_idx < eng.registered_animations.items.len) {
+        const next_idx = eng.target_anim_next.items[cur_idx];
+        const anim = eng.registered_animations.items[cur_idx];
+        cur_idx = next_idx;
         if (anim.tag != JS_TAG_OBJECT) continue;
         const eff = unsafe { JS_GetPropertyStr(ctx, anim, "effect") };
         if (jsIsException(eff)) {
@@ -10387,6 +10484,67 @@ fn parseAtPropertiesFromCssText(
     return jsUndefined();
 }
 
+@c fn qjs_anim_dirty_setter_wrapper(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_set = unsafe { func_data[0] };
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const res = if (argc >= 1) callJsOneArg(ctx, orig_set, this_val, arg0) else callJsZeroArg(ctx, orig_set, this_val);
+    if (jsIsException(res)) return res;
+    if (eng := getEngineState(ctx)) {
+        eng.target_index_dirty = true;
+    }
+    return res;
+}
+
+fn wrapSetterMarkAnimIndexDirty(ctx: *JSContext, global_obj: JSValue, proto: JSValue, prop_name: []const u8) {
+    if (proto.tag != JS_TAG_OBJECT) return;
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Object") };
+    if (jsIsException(obj_ctor)) {
+        clearPendingException(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+    const def_prop = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "defineProperty") };
+    defer JS_FreeValue(ctx, gopd);
+    defer JS_FreeValue(ctx, def_prop);
+    if (!JS_IsFunction(ctx, gopd) || !JS_IsFunction(ctx, def_prop)) return;
+
+    const pn_js = newJsStr(ctx, prop_name);
+    defer JS_FreeValue(ctx, pn_js);
+    const desc = callJsTwoArg(ctx, gopd, obj_ctor, proto, pn_js);
+    if (jsIsException(desc)) {
+        clearPendingException(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, desc);
+    if (desc.tag != JS_TAG_OBJECT) return;
+
+    const orig_get = unsafe { JS_GetPropertyStr(ctx, desc, "get") };
+    const orig_set = unsafe { JS_GetPropertyStr(ctx, desc, "set") };
+    defer JS_FreeValue(ctx, orig_get);
+    defer JS_FreeValue(ctx, orig_set);
+    if (!JS_IsFunction(ctx, orig_set)) return;
+
+    let fdata: [1]JSValue = [orig_set];
+    const wrapped_set = unsafe { JS_NewCFunctionData2(ctx, qjs_anim_dirty_setter_wrapper, "set", 1, 0, 1, @ptrCast(&fdata[0])) };
+    if (jsIsException(wrapped_set)) {
+        clearPendingException(ctx);
+        return;
+    }
+
+    const new_desc = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, new_desc, "get", JS_DupValue(ctx, orig_get)) };
+    * = unsafe { JS_SetPropertyStr(ctx, new_desc, "set", wrapped_set) };
+    * = unsafe { JS_SetPropertyStr(ctx, new_desc, "enumerable", jsBool(true)) };
+    * = unsafe { JS_SetPropertyStr(ctx, new_desc, "configurable", jsBool(true)) };
+    defer JS_FreeValue(ctx, new_desc);
+
+    let dp_args: [3]JSValue = [proto, pn_js, new_desc];
+    const dp_res = JS_Call(ctx, def_prop, obj_ctor, 3, unsafe { @ptrCast(&dp_args[0]) });
+    if (jsIsException(dp_res)) clearPendingException(ctx) else JS_FreeValue(ctx, dp_res);
+}
+
 pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. Internal GC-tracked state classes
     if (g_el_css_anim_state_class_id == 0) {
@@ -10443,6 +10601,9 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
             at_prop_sync_doc: 0,
             state_count: 0,
             has_unflagged_state: false,
+            target_anim_head: ManagedAutoMap<u64, u32>.init(alloc),
+            target_anim_next: ManagedVec<u32>.init(alloc),
+            target_index_dirty: false,
         };
         const holder = JS_NewObjectClass(ctx, g_css_anim_engine_state_class_id);
         * = JS_SetOpaque(holder, eng_ptr);
@@ -10473,6 +10634,23 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
     const ca_proto = registerCssAnimSubclass(ctx, rt, global_obj, anim_proto, anim_cid, &g_css_animation_class_id, "CSSAnimation", "CSSAnimation", qjs_css_animation_ctor, 3);
     webidlDefineGetterSetter(ctx, ca_proto, "animationName", qjs_css_animation_get_name, null);
     JS_FreeValue(ctx, ca_proto);
+
+    // Wrap Animation.prototype.effect and KeyframeEffect.prototype.target setters
+    // so dynamic retargeting marks eng.target_index_dirty = true.
+    wrapSetterMarkAnimIndexDirty(ctx, global_obj, anim_proto, "effect");
+    const kf_ctor_w = unsafe { JS_GetPropertyStr(ctx, global_obj, "KeyframeEffect") };
+    if (!jsIsUndefined(kf_ctor_w) && !jsIsException(kf_ctor_w)) {
+        const kf_proto_w = unsafe { JS_GetPropertyStr(ctx, kf_ctor_w, "prototype") };
+        if (!jsIsUndefined(kf_proto_w) && !jsIsException(kf_proto_w)) {
+            wrapSetterMarkAnimIndexDirty(ctx, global_obj, kf_proto_w, "target");
+            JS_FreeValue(ctx, kf_proto_w);
+        } else if (jsIsException(kf_proto_w)) {
+            clearPendingException(ctx);
+        }
+    } else if (jsIsException(kf_ctor_w)) {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, kf_ctor_w);
 
     // 4. Register global_obj hooks
     defineMethod(ctx, global_obj, "__capsurf_animateElement", qjs_animate_element, 3);

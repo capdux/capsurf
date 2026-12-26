@@ -1229,6 +1229,13 @@ struct RwIframeVpCacheEntry {
     vh: f64 = 0.0,
 }
 
+struct RwReadonlyCacheEntry {
+    ctx_ptr: usize,
+    el_ptr: u64,
+    pseudo_hash: u64,
+    map: JSValue,
+}
+
 @tls let g_in_rw_view_dims: bool = false;
 @tls let g_rw_cached_vw: f64 = 0.0;
 @tls let g_rw_cached_vh: f64 = 0.0;
@@ -1236,10 +1243,25 @@ struct RwIframeVpCacheEntry {
 @tls let g_rw_vp_has: bool = false;
 @tls let g_rw_vp_doc_ptr: u64 = 0;
 @tls let g_rw_vp_val: RwVpDims = RwVpDims{ vw: 0.0, vh: 0.0 };
+@tls let g_rw_ro_cache: [32]RwReadonlyCacheEntry = undefined;
+@tls let g_rw_ro_cache_len: usize = 0;
 @tls let g_rw_iframe_vp_cache: [8]RwIframeVpCacheEntry = [
     RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{},
     RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{}, RwIframeVpCacheEntry{},
 ];
+
+fn rwClearReadonlyCache(ctx: *JSContext) {
+    let i: usize = 0;
+    while (i < g_rw_ro_cache_len) : (i += 1) {
+        JS_FreeValue(ctx, g_rw_ro_cache[i].map);
+    }
+    g_rw_ro_cache_len = 0;
+}
+
+fn rwPseudoHash(s: []const u8): u64 {
+    if (s.len == 0) return 0;
+    return rwVpHashMixBytes(14695981039346656037, s);
+}
 
 fn rwVpHashMixU64(h_in: u64, v: u64): u64 {
     let h = h_in ^ v;
@@ -10348,22 +10370,31 @@ fn rwResolveVarStringQuick(
 
 fn collectRawComputedMapReadonlyImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8): JSValue {
     if (!rwIsValidObj(element) || rwGetIntProp(ctx, element, "nodeType", 0) != 1) {
-        return collectRawComputedMapImpl(ctx, global_obj, alloc, element, normalized_pseudo);
+        return collectRawComputedMapCore(ctx, global_obj, alloc, element, normalized_pseudo, false);
     }
-    const full_prop_opt = rwGetFullCacheProp(normalized_pseudo);
-    if (full_prop_opt == null) {
-        return collectRawComputedMapImpl(ctx, global_obj, alloc, element, normalized_pseudo);
-    }
-    const map = collectRawComputedMapImpl(ctx, global_obj, alloc, element, normalized_pseudo);
-    const f_cache = rwGetPropStr(ctx, element, full_prop_opt.?);
-    defer JS_FreeValue(ctx, f_cache);
-    if (rwIsValidObj(f_cache)) {
-        const f_map = rwGetPropStr(ctx, f_cache, "map");
-        if (rwIsValidObj(f_map)) {
-            JS_FreeValue(ctx, map);
-            return f_map;
+    const ctx_ptr = unsafe { @intFromPtr(ctx) };
+    const el_ptr = element.u.uint64;
+    const p_hash = rwPseudoHash(normalized_pseudo);
+    if (g_rw_vp_depth > 0 && g_rw_ro_cache_len > 0) {
+        let ci: usize = 0;
+        while (ci < g_rw_ro_cache_len) : (ci += 1) {
+            if (g_rw_ro_cache[ci].ctx_ptr == ctx_ptr &&
+                g_rw_ro_cache[ci].el_ptr == el_ptr &&
+                g_rw_ro_cache[ci].pseudo_hash == p_hash)
+            {
+                return JS_DupValue(ctx, g_rw_ro_cache[ci].map);
+            }
         }
-        JS_FreeValue(ctx, f_map);
+    }
+    const map = collectRawComputedMapCore(ctx, global_obj, alloc, element, normalized_pseudo, true);
+    if (g_rw_vp_depth > 0 && rwIsValidObj(map) && g_rw_ro_cache_len < 32) {
+        g_rw_ro_cache[g_rw_ro_cache_len] = RwReadonlyCacheEntry{
+            ctx_ptr: ctx_ptr,
+            el_ptr: el_ptr,
+            pseudo_hash: p_hash,
+            map: JS_DupValue(ctx, map),
+        };
+        g_rw_ro_cache_len += 1;
     }
     return map;
 }
@@ -10674,6 +10705,10 @@ fn rwApplyHtml5UaMapDefaults(
 }
 
 fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8): JSValue {
+    return collectRawComputedMapCore(ctx, global_obj, alloc, element, normalized_pseudo, false);
+}
+
+fn collectRawComputedMapCore(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, normalized_pseudo: []const u8, readonly_mode: bool): JSValue {
     const prev_vp_depth = g_rw_vp_depth;
     g_rw_vp_depth += 1;
     defer {
@@ -10681,6 +10716,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         if (prev_vp_depth == 0) {
             g_rw_vp_has = false;
             g_rw_vp_doc_ptr = 0;
+            rwClearReadonlyCache(ctx);
         }
     }
     if (std.mem.eql(u8, normalized_pseudo, "::first-letter") && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
@@ -10736,7 +10772,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         }
     }
 
-    const can_use_full_cache = full_cache_prop_opt != null && el_inline_self.len == 0 && sn_len <= 64 && !has_anim_state;
+    const can_use_full_cache = full_cache_prop_opt != null && sn_len <= 64 && !has_anim_state;
     const can_use_raw_cache = cache_prop_opt != null && (!has_inline_imp || is_before_or_after) && sn_len <= 64;
 
     let sheet_key: []const u8 = "";
@@ -10810,6 +10846,9 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     rwGetFloatProp(ctx, f_cache, "vh", -1.0) == cur_vp.vh &&
                     same_in) {
                     const fm = rwGetPropStr(ctx, f_cache, "map");
+                    if (readonly_mode && rwIsValidObj(fm)) {
+                        return fm;
+                    }
                     defer JS_FreeValue(ctx, fm);
                     const cloned = rwNewJsMap(ctx, global_obj, fm);
                     const f_imp = rwGetPropStr(ctx, f_cache, "impKeys");
@@ -11289,6 +11328,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     defer JS_FreeValue(ctx, keys_fn);
     const has_keys_fn = JS_IsFunction(ctx, keys_fn);
 
+    let has_anc_anim_overlay = false;
     if (has_get_anim || has_get_css_anim) {
         let ai: i64 = @as(i64, ancestors.items.len) - 1;
         while (ai >= 0) : (ai -= 1) {
@@ -11310,6 +11350,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             for (anc_anim of anc_sources) {
                 defer JS_FreeValue(ctx, anc_anim);
                 if (!rwIsValidObj(anc_anim) || !has_keys_fn) continue;
+                has_anc_anim_overlay = true;
                 let kargs: [1]JSValue = [anc_anim];
                 const karr = JS_Call(ctx, keys_fn, obj_ctor, 1, unsafe { @ptrCast(&kargs[0]) });
                 if (jsIsException(karr)) { rwClearEx(ctx); continue; }
@@ -11704,7 +11745,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     }
 
     // Update full cache
-    if (can_use_full_cache && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
+    if (can_use_full_cache && !has_anc_anim_overlay && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
         const full_snap = rwNewJsMap(ctx, global_obj, computed_map);
         const c_imp = rwGetPropStr(ctx, computed_map, "_importantKeys");
         defer JS_FreeValue(ctx, c_imp);
