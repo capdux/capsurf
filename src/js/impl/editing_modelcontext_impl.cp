@@ -16456,6 +16456,9 @@ fn delUnwrapBlockBefore(ctx: *JSContext, doc: JSValue, range: JSValue, insert_pa
     if (!jsIsObj(insert_parent) || !jsIsObj(ref_block) || !jsIsObj(inner_src_block)) return;
     const ref_idx = delGetIndexInParent(ctx, ref_block, insert_parent);
     let prev_sib = getPropCStr(ctx, ref_block, "previousSibling");
+    if (jsIsObj(prev_sib)) {
+        delStripTrailingPlaceholderBr(ctx, prev_sib, alloc);
+    }
     let caret_in_text = false;
     let caret_text_off: i32 = 0;
     let cdesc_guard: usize = 0;
@@ -18465,6 +18468,24 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                         JS_FreeValue(ctx, up_parent);
                         JS_FreeValue(ctx, cur_parent);
                         return true;
+                    }
+                    if (!jsIsObj(next_sib)) {
+                        let outer_parent = jsNull();
+                        const outer_next = delFindNextSiblingClimbing(ctx, up_parent, host, alloc, *outer_parent);
+                        if (jsIsObj(outer_next)) {
+                            const ont = getPropInt(ctx, outer_next, "nodeType", 0);
+                            if (ont == 3 || (ont == 1 && !isBlockNodeForEditing(ctx, outer_next) && !delIsTableBoundaryElem(ctx, outer_next, alloc) && !delIsBrNode(ctx, outer_next, alloc))) {
+                                delMergeInlineRunIntoBlock(ctx, doc, range, cur_parent, outer_next, outer_parent, host, style_with_css, alloc);
+                                JS_FreeValue(ctx, outer_next);
+                                JS_FreeValue(ctx, outer_parent);
+                                JS_FreeValue(ctx, next_sib);
+                                JS_FreeValue(ctx, up_parent);
+                                JS_FreeValue(ctx, cur_parent);
+                                return true;
+                            }
+                        }
+                        JS_FreeValue(ctx, outer_next);
+                        JS_FreeValue(ctx, outer_parent);
                     }
                     JS_FreeValue(ctx, next_sib);
                 }
