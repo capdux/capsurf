@@ -124,6 +124,13 @@ pub struct LayoutBox {
     before_pseudo_y: f32 = 0.0;
     before_pseudo_w: f32 = 0.0;
     before_pseudo_h: f32 = 0.0;
+    has_list_marker_rect: bool = false;
+    list_marker_x: f32 = 0.0;
+    list_marker_y: f32 = 0.0;
+    list_marker_w: f32 = 0.0;
+    list_marker_h: f32 = 0.0;
+    list_marker_outside: bool = false;
+    list_marker_font_size: f32 = 0.0;
 
     fn paddingHorizontal(): f32 {
         return _.padding_left + _.padding_right;
@@ -5295,6 +5302,13 @@ pub struct LayoutTree {
                 lbox.before_pseudo_y = p.before_pseudo_y;
                 lbox.before_pseudo_w = p.before_pseudo_w;
                 lbox.before_pseudo_h = p.before_pseudo_h;
+                lbox.has_list_marker_rect = p.has_list_marker_rect;
+                lbox.list_marker_x = p.list_marker_x;
+                lbox.list_marker_y = p.list_marker_y;
+                lbox.list_marker_w = p.list_marker_w;
+                lbox.list_marker_h = p.list_marker_h;
+                lbox.list_marker_outside = p.list_marker_outside;
+                lbox.list_marker_font_size = p.list_marker_font_size;
                 lbox.no_box = !p.has_box;
             }
             if (i < styles.len) {

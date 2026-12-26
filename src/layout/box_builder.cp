@@ -722,6 +722,8 @@ struct BoxBuilderCtx {
     replaced_content_flags: []const bool = [],
     table_row_group_flags: []const u8 = [],
     list_item_flags: []const bool = [],
+    marker_texts: []const []const u8 = [],
+    marker_font_sizes: []const f32 = [],
     tree: BoxTree,
 
     fn flushInlineRun(
@@ -1572,6 +1574,12 @@ struct BoxBuilderCtx {
     ): u32! {
         const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow();
         let marker_style = anonymousInlineStyle(cv);
+        const dom_idx = @as(usize, dom_node);
+        const marker_text: []const u8 = if (dom_idx < _.marker_texts.len) _.marker_texts[dom_idx] else "";
+        if (!is_outside_marker && dom_idx < _.marker_font_sizes.len && _.marker_font_sizes[dom_idx] > 0.0) {
+            marker_style.font_size = _.marker_font_sizes[dom_idx];
+            marker_style.parley_style.font_size = _.marker_font_sizes[dom_idx];
+        }
         if (is_outside_marker) {
             marker_style.out_of_flow = true;
             marker_style.position = .Absolute;
@@ -1581,6 +1589,7 @@ struct BoxBuilderCtx {
             dom_node: NULL_NODE,
             kind: .ListMarker,
             style: marker_style,
+            text_slice: marker_text,
             is_anonymous: true,
             list_index: item_list_index,
             owner_dom_node: dom_node,
@@ -1653,6 +1662,30 @@ pub fn buildBoxTreeWithAllFlagsAndListItems(
     table_row_group_flags: []const u8,
     list_item_flags: []const bool,
 ): BoxTree! {
+    return buildBoxTreeWithListMarkers(
+        allocator,
+        doc,
+        styles,
+        table_caption_flags,
+        replaced_content_flags,
+        table_row_group_flags,
+        list_item_flags,
+        [],
+        [],
+    );
+}
+
+pub fn buildBoxTreeWithListMarkers(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool,
+    replaced_content_flags: []const bool,
+    table_row_group_flags: []const u8,
+    list_item_flags: []const bool,
+    marker_texts: []const []const u8,
+    marker_font_sizes: []const f32,
+): BoxTree! {
     let ctx = BoxBuilderCtx{
         allocator: allocator,
         doc: doc,
@@ -1661,6 +1694,8 @@ pub fn buildBoxTreeWithAllFlagsAndListItems(
         replaced_content_flags: replaced_content_flags,
         table_row_group_flags: table_row_group_flags,
         list_item_flags: list_item_flags,
+        marker_texts: marker_texts,
+        marker_font_sizes: marker_font_sizes,
         tree: BoxTree.init(allocator)?,
     };
     errdefer ctx.tree.deinit();

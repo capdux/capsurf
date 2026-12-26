@@ -28,6 +28,7 @@ import {
     buildBoxTreeWithCaptionFlags,
     buildBoxTreeWithAllFlags,
     buildBoxTreeWithAllFlagsAndListItems,
+    buildBoxTreeWithListMarkers,
 } from "./box_builder.cp";
 import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
@@ -309,6 +310,8 @@ pub struct MoliGridItemPlacement {
     x_height_ratio: f32 = 0.50,
     is_flow_root: bool = false,
     is_list_item: bool = false,
+    marker_resolved_content: []const u8 = "",
+    marker_font_size_px: f32 = 0.0,
     is_table_caption: bool = false,
     table_row_group_kind: u8 = 0,
     tab_size: f32 = 8.0,
@@ -367,6 +370,13 @@ pub struct MoliGridUsedTracks {
     before_pseudo_y: f32 = 0.0,
     before_pseudo_w: f32 = 0.0,
     before_pseudo_h: f32 = 0.0,
+    has_list_marker_rect: bool = false,
+    list_marker_x: f32 = 0.0,
+    list_marker_y: f32 = 0.0,
+    list_marker_w: f32 = 0.0,
+    list_marker_h: f32 = 0.0,
+    list_marker_outside: bool = false,
+    list_marker_font_size: f32 = 0.0,
 }
 
 struct TextMeasureEntry {
@@ -3768,12 +3778,15 @@ fn td_applyListMarkerMeasurement(
     style: *taffy.Style,
 ) {
     let marker_buf: [64]u8 = [0; 64];
-    const measured: TextMeasureResult = formatAndMeasureListMarker(
-        node.style.list_marker_type,
-        node.list_index,
-        &node.style.parley_style,
-        marker_buf[0..64],
-    );
+    const measured: TextMeasureResult = if (node.text_slice.len > 0)
+        measureInlineText(node.text_slice, &node.style.parley_style, null, 0)
+    else
+        formatAndMeasureListMarker(
+            node.style.list_marker_type,
+            node.list_index,
+            &node.style.parley_style,
+            marker_buf[0..64],
+        );
     ctx.stats.inline_runs += 1;
     if (measured.line_count > 0) {
         ctx.box_baseline.items[@as(usize, box_id)] = measured.first_baseline;
@@ -9549,7 +9562,7 @@ fn td_buildTaffySubtree(
                     || c_node.style.display == .InlineGrid
                     || c_node.style.display == .InlineTable);
                 const is_text_like = !is_oof && !is_br && !is_box_only
-                    && (c_node.kind == .Text || c_node.kind == .GeneratedContent || c_node.style.display == .Inline || is_button_ctrl);
+                    && (c_node.kind == .Text || c_node.kind == .GeneratedContent || c_node.kind == .ListMarker || c_node.style.display == .Inline || is_button_ctrl);
                 const c_ord: i32 = if (is_flex_or_grid && !c_node.style.position.isOutOfFlow()) c_node.style.order else 0;
                 child_taffy_ids.push(c_tid)?;
                 child_box_ids.push(child_id)?;
@@ -17254,6 +17267,13 @@ fn td_probeAllGridTracks(
         used.before_pseudo_y = prev_gt.before_pseudo_y;
         used.before_pseudo_w = prev_gt.before_pseudo_w;
         used.before_pseudo_h = prev_gt.before_pseudo_h;
+        used.has_list_marker_rect = prev_gt.has_list_marker_rect;
+        used.list_marker_x = prev_gt.list_marker_x;
+        used.list_marker_y = prev_gt.list_marker_y;
+        used.list_marker_w = prev_gt.list_marker_w;
+        used.list_marker_h = prev_gt.list_marker_h;
+        used.list_marker_outside = prev_gt.list_marker_outside;
+        used.list_marker_font_size = prev_gt.list_marker_font_size;
         ctx.grid_tracks_out[dom_idx] = used;
     }
 }
@@ -20427,20 +20447,28 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     defer row_group_flags.deinit();
     let list_item_flags = ManagedVec<bool>.init(allocator);
     defer list_item_flags.deinit();
+    let marker_texts = ManagedVec<[]const u8>.init(allocator);
+    defer marker_texts.deinit();
+    let marker_font_sizes = ManagedVec<f32>.init(allocator);
+    defer marker_font_sizes.deinit();
     if (grid_placements.len > 0) {
         caption_flags.reserve(grid_placements.len)?;
         replaced_content_flags.reserve(grid_placements.len)?;
         row_group_flags.reserve(grid_placements.len)?;
         list_item_flags.reserve(grid_placements.len)?;
+        marker_texts.reserve(grid_placements.len)?;
+        marker_font_sizes.reserve(grid_placements.len)?;
         let cfi: usize = 0;
         while (cfi < grid_placements.len) : (cfi += 1) {
             caption_flags.push(grid_placements[cfi].is_table_caption)?;
             replaced_content_flags.push(grid_placements[cfi].content_url.len > 0)?;
             row_group_flags.appendByte(grid_placements[cfi].table_row_group_kind)?;
             list_item_flags.push(grid_placements[cfi].is_list_item)?;
+            marker_texts.push(grid_placements[cfi].marker_resolved_content)?;
+            marker_font_sizes.push(grid_placements[cfi].marker_font_size_px)?;
         }
     }
-    let box_tree = buildBoxTreeWithAllFlagsAndListItems(allocator, doc, styles, caption_flags.items, replaced_content_flags.items, row_group_flags.items, list_item_flags.items)?;
+    let box_tree = buildBoxTreeWithListMarkers(allocator, doc, styles, caption_flags.items, replaced_content_flags.items, row_group_flags.items, list_item_flags.items, marker_texts.items, marker_font_sizes.items)?;
     defer box_tree.deinit();
     * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 
@@ -20670,6 +20698,26 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
                 gt_ref.before_pseudo_y = bl.location.y;
                 gt_ref.before_pseudo_w = if (bl.size.width > 0.0) bl.size.width else 0.0;
                 gt_ref.before_pseudo_h = if (bl.size.height > 0.0) bl.size.height else 0.0;
+            }
+        }
+        let mi: usize = 0;
+        while (mi < ctx.box_tree.nodes.items.len) : (mi += 1) {
+            const bnode = &ctx.box_tree.nodes.items[mi];
+            if (bnode.kind != .ListMarker || bnode.owner_dom_node == NULL_NODE) continue;
+            if (mi >= ctx.box_to_taffy.items.len) continue;
+            const b_tid = ctx.box_to_taffy.items[mi];
+            if (b_tid == NULL_TAFFY_NODE) continue;
+            const mdom_idx: usize = @as(usize, bnode.owner_dom_node);
+            if (mdom_idx >= ctx.grid_tracks_out.len) continue;
+            if (ml := ctx.taffy_tree.layout(b_tid) catch null) {
+                let gt_ref = &ctx.grid_tracks_out[mdom_idx];
+                gt_ref.has_list_marker_rect = true;
+                gt_ref.list_marker_x = ml.location.x;
+                gt_ref.list_marker_y = ml.location.y;
+                gt_ref.list_marker_w = if (ml.size.width > 0.0) ml.size.width else 0.0;
+                gt_ref.list_marker_h = if (ml.size.height > 0.0) ml.size.height else 0.0;
+                gt_ref.list_marker_outside = bnode.outside_list_marker;
+                gt_ref.list_marker_font_size = bnode.style.parley_style.font_size;
             }
         }
     }

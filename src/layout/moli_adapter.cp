@@ -99,6 +99,13 @@ pub struct MoliProjectedBox {
     before_pseudo_y: f32 = 0.0;
     before_pseudo_w: f32 = 0.0;
     before_pseudo_h: f32 = 0.0;
+    has_list_marker_rect: bool = false;
+    list_marker_x: f32 = 0.0;
+    list_marker_y: f32 = 0.0;
+    list_marker_w: f32 = 0.0;
+    list_marker_h: f32 = 0.0;
+    list_marker_outside: bool = false;
+    list_marker_font_size: f32 = 0.0;
 }
 
 // ============================================================================
@@ -1221,6 +1228,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
             x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot() || cs.column_count > 0,
             is_list_item: !cs.display.is_keyword && cs.display.pair.is_list_item,
+            marker_resolved_content: if (cs.marker_resolved_content_len > 0) cs.marker_resolved_content_buf[0..cs.marker_resolved_content_len] else "",
+            marker_font_size_px: if (cs.has_marker_font_size && cs.marker_font_size_px > 0.0) cs.marker_font_size_px else 0.0,
             is_table_caption: cs.display.isTableCaption(),
             table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else if (!cs.display.is_keyword && cs.display.pair.inside == DisplayInside.Table && cs.display.pair.outside == DisplayOutside.Inline) @as(u8, 4) else @as(u8, 0),
             tab_size: cs.tab_size,
@@ -1487,6 +1496,13 @@ pub fn computeMoliProjectedBoxesWithSticky(
             before_pseudo_y: gt.before_pseudo_y,
             before_pseudo_w: gt.before_pseudo_w,
             before_pseudo_h: gt.before_pseudo_h,
+            has_list_marker_rect: gt.has_list_marker_rect,
+            list_marker_x: gt.list_marker_x,
+            list_marker_y: gt.list_marker_y,
+            list_marker_w: gt.list_marker_w,
+            list_marker_h: gt.list_marker_h,
+            list_marker_outside: gt.list_marker_outside,
+            list_marker_font_size: gt.list_marker_font_size,
         };
     }
 

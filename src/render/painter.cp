@@ -10178,7 +10178,15 @@ fn paintNodeCore(
             const marker_str = formatListMarker(doc, styles, node_id, &marker_buf);
             if (marker_str.len > 0) {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
-                const marker_fsz = if (style.has_marker_font_size && style.marker_font_size_px > 0.0) style.marker_font_size_px else fsz;
+                const use_layout_marker = (@as(usize, node_id) < opts.layout_boxes.len)
+                    && opts.layout_boxes[@as(usize, node_id)].has_list_marker_rect
+                    && !opts.layout_boxes[@as(usize, node_id)].list_marker_outside
+                    && opts.layout_boxes[@as(usize, node_id)].list_marker_w > 0.0
+                    && opts.layout_boxes[@as(usize, node_id)].list_marker_h > 0.0;
+                let marker_fsz = if (style.has_marker_font_size && style.marker_font_size_px > 0.0) style.marker_font_size_px else fsz;
+                if (use_layout_marker && opts.layout_boxes[@as(usize, node_id)].list_marker_font_size > 0.0) {
+                    marker_fsz = opts.layout_boxes[@as(usize, node_id)].list_marker_font_size;
+                }
                 const is_inline_li = !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside) || is_inline_li;
                 const is_vert_m = style.writing_mode.isVertical();
@@ -10195,48 +10203,59 @@ fn paintNodeCore(
                 const marker_w_px = @as(f32, @floatFromInt(marker_cols)) * scaled_h_m;
                 let marker_y = r.y;
                 let line_h = if (style.has_line_height) style.line_height_px else (if (style.font_size_px > 0.0) style.font_size_px * 1.2 else 19.2);
-                let first_text_x: f32? = null;
-                const has_before_li_marker = style.has_before_content && style.before_content_len > 0 && (if (bd := style.before_display) bd.isListItem() else false);
-                if (has_before_li_marker) {
-                    if (!is_vert_m) {
-                        marker_y = r.y + effective_paint_style.border_top_width + pad_t;
-                        const nat_lh_m = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
-                        line_h = if (style.has_line_height) style.line_height_px else nat_lh_m;
+                let marker_x: f32 = r.x;
+                if (use_layout_marker) {
+                    const mlbox = &opts.layout_boxes[@as(usize, node_id)];
+                    marker_x = r.x + mlbox.list_marker_x;
+                    marker_y = r.y + mlbox.list_marker_y;
+                    line_h = mlbox.list_marker_h;
+                } else {
+                    let first_text_x: f32? = null;
+                    const has_before_li_marker = style.has_before_content && style.before_content_len > 0 && (if (bd := style.before_display) bd.isListItem() else false);
+                    if (has_before_li_marker) {
+                        if (!is_vert_m) {
+                            marker_y = r.y + effective_paint_style.border_top_width + pad_t;
+                            const nat_lh_m = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                            line_h = if (style.has_line_height) style.line_height_px else nat_lh_m;
+                        }
+                    } else if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
+                        first_text_x = tr.x - eff_scroll_dx;
+                        if (!is_vert_m) {
+                            marker_y = tr.y - eff_scroll_dy;
+                            line_h = tr.height;
+                        }
                     }
-                } else if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
-                    first_text_x = tr.x - eff_scroll_dx;
-                    if (!is_vert_m) {
-                        marker_y = tr.y - eff_scroll_dy;
-                        line_h = tr.height;
+                    let marker_x_vert_off: f32 = 0.0;
+                    if (is_vert_m) {
+                        if (is_inside) {
+                            const li_asc = @round(fsz * (17.0 / 16.0));
+                            const m_asc = @round(marker_fsz * (17.0 / 16.0));
+                            const m_desc = @round(marker_fsz * (5.0 / 16.0));
+                            const m_nat = m_asc + m_desc;
+                            const baseline_x = @max(li_asc, m_asc);
+                            const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
+                            line_h = @max(li_line_h, m_nat);
+                            marker_y = r.y + effective_paint_style.border_top_width + pad_t;
+                            marker_x_vert_off = baseline_x - m_asc;
+                        } else {
+                            const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
+                            line_h = @max(li_line_h, marker_fsz * 1.2);
+                            marker_y = r.y - marker_w_px;
+                        }
                     }
+                    marker_x = if (is_vert_m && !is_inside)
+                        (first_text_x ?? (r.x + effective_paint_style.border_left_width + pad_l))
+                    else if (is_inside)
+                        (if (is_rtl_m) (r.x + r.width - effective_paint_style.border_right_width - pad_r - marker_w_px - marker_x_vert_off) else (r.x + effective_paint_style.border_left_width + pad_l + marker_x_vert_off))
+                    else if (is_rtl_m)
+                        (if (is_explicit_str || marker_str[marker_str.len - 1] == ' ') (r.x + r.width) else (r.x + r.width + scaled_h_m))
+                    else if (is_explicit_str || marker_str[marker_str.len - 1] == ' ')
+                        (r.x - marker_w_px)
+                    else if (!is_bullet_m)
+                        (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
+                    else
+                        @max(2.0, r.x - 22.0);
                 }
-                if (is_vert_m) {
-                    if (is_inside) {
-                        const li_asc = @round(fsz * (17.0 / 16.0));
-                        const m_asc = @round(marker_fsz * (17.0 / 16.0));
-                        const m_desc = @round(marker_fsz * (5.0 / 16.0));
-                        const m_nat = m_asc + m_desc;
-                        const baseline_y = @max(li_asc, m_asc);
-                        line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
-                        marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
-                    } else {
-                        const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
-                        line_h = @max(li_line_h, marker_fsz * 1.2);
-                        marker_y = r.y - marker_w_px;
-                    }
-                }
-                const marker_x = if (is_vert_m && !is_inside)
-                    (first_text_x ?? (r.x + effective_paint_style.border_left_width + pad_l))
-                else if (is_inside)
-                    (if (is_rtl_m) (r.x + r.width - effective_paint_style.border_right_width - pad_r - marker_w_px) else (r.x + effective_paint_style.border_left_width + pad_l))
-                else if (is_rtl_m)
-                    (if (is_explicit_str || marker_str[marker_str.len - 1] == ' ') (r.x + r.width) else (r.x + r.width + scaled_h_m))
-                else if (is_explicit_str || marker_str[marker_str.len - 1] == ' ')
-                    (r.x - marker_w_px)
-                else if (!is_bullet_m)
-                    (r.x - @as(f32, @floatFromInt(marker_cols + 1)) * scaled_h_m)
-                else
-                    @max(2.0, r.x - 22.0);
                 if (marker_color.a > 0) {
                     if (textHasBidiSignal(marker_str) || (is_rtl_m && is_explicit_str)) {
                         let mitems: [128]BidiCharItem = [BidiCharItem{}; 128];
@@ -11496,6 +11515,10 @@ fn paintNodeCore(
                                 const p_pad_l = ps.padding_left.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
                                 const ps_inline_li = !ps.display.is_keyword && ps.display.pair.outside == .Inline && ps.display.pair.inside == .Flow;
                                 if ((pnode_t.hasTag("li") || ps.display.isListItem()) && (ps.list_style_position == ListStylePosition.Inside || ps_inline_li) && pnode_t.parent != NULL_NODE) {
+                                    const p_has_layout_inside_marker = (@as(usize, parent_id) < opts.layout_boxes.len)
+                                        && opts.layout_boxes[@as(usize, parent_id)].has_list_marker_rect
+                                        && !opts.layout_boxes[@as(usize, parent_id)].list_marker_outside;
+                                    if (!p_has_layout_inside_marker) {
                                     let mbuf_t: [128]u8 = undefined;
                                     const mstr_t = formatListMarker(doc, styles, parent_id, &mbuf_t);
                                     if (mstr_t.len > 0) {
@@ -11506,7 +11529,23 @@ fn paintNodeCore(
                                         const is_ahem_m = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
                                         const m_scaled_h = if (is_ahem_m) m_fsz else (if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0);
                                         const marker_adv = @as(f32, @floatFromInt(cols)) * m_scaled_h;
-                                        if (ps.direction == Direction.Rtl) {
+                                        if (ps.writing_mode.isVertical()) {
+                                            let p_rect_y = rects[@as(usize, parent_id)].y;
+                                            const p_rect_h = rects[@as(usize, parent_id)].height;
+                                            if (ps.position == CssPosition.Fixed) {
+                                                p_rect_y -= 0.0;
+                                            } else if (ps.position == CssPosition.Absolute) {
+                                                p_rect_y -= abs_scroll_dy;
+                                            } else {
+                                                p_rect_y -= eff_scroll_dy;
+                                            }
+                                            const p_pad_t = ps.padding_top.resolvePx(p_rect_h, fsz, 16.0, vw, vh);
+                                            const li_asc_v = @round(fsz * (17.0 / 16.0));
+                                            const m_asc_v = @round(m_fsz * (17.0 / 16.0));
+                                            const baseline_x_v = @max(li_asc_v, m_asc_v);
+                                            text_x = p_rect_x + p_ps.border_left_width + p_pad_l + (baseline_x_v - li_asc_v);
+                                            draw_y = p_rect_y + p_ps.border_top_width + p_pad_t + marker_adv;
+                                        } else if (ps.direction == Direction.Rtl) {
                                             if (ps.text_align == CssTextAlign.Right || ps.text_align == CssTextAlign.Start) {
                                                 const p_pad_r = ps.padding_right.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
                                                 const txt_w = @as(f32, @floatFromInt(countUtf8Cols(trimmed))) * advance_step_x;
@@ -11516,6 +11555,7 @@ fn paintNodeCore(
                                         } else {
                                             text_x = p_rect_x + p_ps.border_left_width + p_pad_l + marker_adv;
                                         }
+                                    }
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
                                     let b_not_none = true;
