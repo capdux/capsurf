@@ -7009,22 +7009,43 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return JS_NewArray(ctx);
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    const max_cap = dom_ctx.doc.nodes.items.len;
-    if (max_cap == 0) return JS_NewArray(ctx);
-    const matched_ids = unsafe { std.heap.page_allocator.alloc(NodeId, max_cap) } catch return JS_NewArray(ctx);
-    defer unsafe { std.heap.page_allocator.free(matched_ids); }
+    const doc = dom_ctx.doc;
+    const max_cap = doc.nodes.items.len;
+    if (max_cap == 0 || doc.root_element == NULL_NODE || @as(usize, doc.root_element) >= max_cap) return JS_NewArray(ctx);
+
+    let stack_ids: [256]NodeId = [NULL_NODE; 256];
+    let heap_ids = ManagedVec<NodeId>.init(std.heap.c_allocator);
+    let use_heap = false;
     let matched_count: usize = 0;
     {
         const sel_str = jsToSlice(ctx, unsafe { argv[0] });
         defer unsafe { std.heap.c_allocator.free(sel_str); }
-        matched_count = Matcher.querySelectorAll(dom_ctx.doc, sel_str, matched_ids);
+        matched_count = Matcher.querySelectorAll(doc, sel_str, stack_ids[0..]);
+        if (matched_count == stack_ids.len && max_cap > stack_ids.len) {
+            let cap: usize = @min(@as(usize, 1024), max_cap);
+            while (true) {
+                if (heap_ids.buf.len < cap) {
+                    heap_ids.reserve(cap) catch break;
+                }
+                const target_cap = @min(cap, heap_ids.buf.len);
+                const count = Matcher.querySelectorAll(doc, sel_str, heap_ids.buf[0..target_cap]);
+                use_heap = true;
+                matched_count = count;
+                if (count < target_cap || target_cap >= max_cap) {
+                    break;
+                }
+                const next_cap = std.math.mul(usize, cap, 2) catch max_cap;
+                cap = @min(next_cap, max_cap);
+            }
+        }
     }
     const arr = JS_NewArray(ctx);
     if (matched_count == 0) return arr;
+    const result_ids: []const NodeId = if (use_heap) heap_ids.buf[0..matched_count] else stack_ids[0..matched_count];
     const non_global_doc = isNonGlobalDoc(ctx, this_val);
     let i: u32 = 0;
-    while (i < matched_count) : (i += 1) {
-        const el_val = createJsElement(ctx, dom_ctx, matched_ids[@as(usize, i)]);
+    while (i < result_ids.len) : (i += 1) {
+        const el_val = createJsElement(ctx, dom_ctx, result_ids[@as(usize, i)]);
         if (non_global_doc && el_val.tag == JS_TAG_OBJECT) {
             * = JS_DefinePropertyValueStr(ctx, el_val, "ownerDocument", JS_DupValue(ctx, this_val), 3);
         }
@@ -7055,19 +7076,39 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     if (ptr == null) return JS_NewArray(ctx);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const doc = el.dom_ctx.doc;
-    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return JS_NewArray(ctx);
     const max_cap = doc.nodes.items.len;
-    if (max_cap == 0) return JS_NewArray(ctx);
-    const matched_ids = unsafe { std.heap.page_allocator.alloc(NodeId, max_cap) } catch return JS_NewArray(ctx);
-    defer unsafe { std.heap.page_allocator.free(matched_ids); }
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= max_cap || max_cap == 0) return JS_NewArray(ctx);
+    if (doc.nodes.items[@as(usize, el.node_id)].first_child == NULL_NODE) return JS_NewArray(ctx);
+
+    let stack_ids: [256]NodeId = [NULL_NODE; 256];
+    let heap_ids = ManagedVec<NodeId>.init(std.heap.c_allocator);
+    let use_heap = false;
     let matched_count: usize = 0;
     {
         const sel_str = jsToSlice(ctx, unsafe { argv[0] });
         defer unsafe { std.heap.c_allocator.free(sel_str); }
-        matched_count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, matched_ids);
+        matched_count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, stack_ids[0..]);
+        if (matched_count == stack_ids.len && max_cap > stack_ids.len) {
+            let cap: usize = @min(@as(usize, 1024), max_cap);
+            while (true) {
+                if (heap_ids.buf.len < cap) {
+                    heap_ids.reserve(cap) catch break;
+                }
+                const target_cap = @min(cap, heap_ids.buf.len);
+                const count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, heap_ids.buf[0..target_cap]);
+                use_heap = true;
+                matched_count = count;
+                if (count < target_cap || target_cap >= max_cap) {
+                    break;
+                }
+                const next_cap = std.math.mul(usize, cap, 2) catch max_cap;
+                cap = @min(next_cap, max_cap);
+            }
+        }
     }
     const arr = JS_NewArray(ctx);
     if (matched_count == 0) return arr;
+    const result_ids: []const NodeId = if (use_heap) heap_ids.buf[0..matched_count] else stack_ids[0..matched_count];
     let non_global_od = getOwnDataPropStr(ctx, this_val, "ownerDocument");
     if (!jsIsObject(non_global_od)) {
         JS_FreeValue(ctx, non_global_od);
@@ -7076,8 +7117,8 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     defer JS_FreeValue(ctx, non_global_od);
     const has_non_global_od = jsIsObject(non_global_od) && isNonGlobalDoc(ctx, non_global_od);
     let i: u32 = 0;
-    while (i < matched_count) : (i += 1) {
-        const el_val = createJsElement(ctx, el.dom_ctx, matched_ids[@as(usize, i)]);
+    while (i < result_ids.len) : (i += 1) {
+        const el_val = createJsElement(ctx, el.dom_ctx, result_ids[@as(usize, i)]);
         if (has_non_global_od && el_val.tag == JS_TAG_OBJECT) {
             * = JS_DefinePropertyValueStr(ctx, el_val, "ownerDocument", JS_DupValue(ctx, non_global_od), 3);
         }

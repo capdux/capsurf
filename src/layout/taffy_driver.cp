@@ -781,6 +781,16 @@ fn td_resolveDefiniteSingleTrack(tf: taffy.TrackSizingFunction, avail_inner: f32
     return null;
 }
 
+fn td_resolveExplicitGridLine1Based(line: i32, total_tracks: usize): i32? {
+    if (line > 0) return line;
+    if (line < 0) {
+        const resolved = @as(i32, @intCast(total_tracks)) + 2 + line;
+        if (resolved >= 1) return resolved;
+        return null;
+    }
+    return null;
+}
+
 fn td_resolveDefiniteGridRowAreaHeight(
     style: *const taffy.Style,
     c_gp: MoliGridItemPlacement?,
@@ -788,6 +798,8 @@ fn td_resolveDefiniteGridRowAreaHeight(
 ): f32? {
     const rows = style.grid_template_rows;
     if (rows.len == 0) return null;
+    const total_tracks = td_countStaticTrackList(rows);
+    if (total_tracks == 0) return null;
     let start_idx: usize = 0;
     let end_idx: usize = 1;
     if (gp := c_gp) {
@@ -795,44 +807,62 @@ fn td_resolveDefiniteGridRowAreaHeight(
             || (gp.row_end == 0 && gp.row_span == 0 && gp.row_end_raw.len > 0)
             || (gp.row_start == 0 && gp.row_end == 0 && gp.row_span == 0 && gp.grid_area_raw.len > 0);
         if (has_named_row) {
-            if (rows.len != 1) return null;
-        } else if (gp.row_start > 0) {
-            start_idx = @intCast(gp.row_start - 1);
-            if (gp.row_end > gp.row_start) {
-                end_idx = @intCast(gp.row_end - 1);
+            if (total_tracks != 1) return null;
+        } else {
+            const rs_opt = td_resolveExplicitGridLine1Based(gp.row_start, total_tracks);
+            const re_opt = td_resolveExplicitGridLine1Based(gp.row_end, total_tracks);
+            if ((gp.row_start < 0 && rs_opt == null) || (gp.row_end < 0 && re_opt == null)) return null;
+            if (rs := rs_opt) {
+                if (re := re_opt) {
+                    if (re > rs) {
+                        start_idx = @intCast(rs - 1);
+                        end_idx = @intCast(re - 1);
+                    } else if (rs > re) {
+                        start_idx = @intCast(re - 1);
+                        end_idx = @intCast(rs - 1);
+                    } else {
+                        start_idx = @intCast(rs - 1);
+                        const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+                        end_idx = start_idx + sp;
+                    }
+                } else {
+                    start_idx = @intCast(rs - 1);
+                    const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+                    end_idx = start_idx + sp;
+                }
+            } else if (re := re_opt) {
+                const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
+                const e: usize = @intCast(re - 1);
+                if (e < sp) return null;
+                start_idx = e - sp;
+                end_idx = e;
             } else {
                 const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
-                end_idx = start_idx + sp;
-            }
-        } else if (gp.row_end > 0) {
-            const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
-            const e: usize = @intCast(gp.row_end - 1);
-            if (e < sp) return null;
-            start_idx = e - sp;
-            end_idx = e;
-        } else {
-            const sp: usize = if (gp.row_span > 1) @intCast(gp.row_span) else 1;
-            if (rows.len != sp) {
-                if (sp != 1) return null;
-                const first_sz = td_resolveDefiniteSingleTrack(rows[0], cur_avail_h) ?? return null;
-                let ri: usize = 1;
-                while (ri < rows.len) : (ri += 1) {
-                    const rsz = td_resolveDefiniteSingleTrack(rows[ri], cur_avail_h) ?? return null;
-                    if (@abs(rsz - first_sz) > 0.001) return null;
+                if (total_tracks != sp) {
+                    if (sp != 1) return null;
+                    const first_tf = td_expandedTrackAt(rows, 0) ?? return null;
+                    const first_sz = td_resolveDefiniteSingleTrack(first_tf, cur_avail_h) ?? return null;
+                    let ri: usize = 1;
+                    while (ri < total_tracks) : (ri += 1) {
+                        const rtf = td_expandedTrackAt(rows, ri) ?? return null;
+                        const rsz = td_resolveDefiniteSingleTrack(rtf, cur_avail_h) ?? return null;
+                        if (@abs(rsz - first_sz) > 0.001) return null;
+                    }
+                    return first_sz;
                 }
-                return first_sz;
+                start_idx = 0;
+                end_idx = sp;
             }
-            start_idx = 0;
-            end_idx = sp;
         }
-    } else if (rows.len != 1) {
+    } else if (total_tracks != 1) {
         return null;
     }
-    if (end_idx <= start_idx || end_idx > rows.len) return null;
+    if (end_idx <= start_idx || end_idx > total_tracks) return null;
     let total: f32 = 0.0;
     let ri: usize = start_idx;
     while (ri < end_idx) : (ri += 1) {
-        const sz = td_resolveDefiniteSingleTrack(rows[ri], cur_avail_h) ?? return null;
+        const rtf = td_expandedTrackAt(rows, ri) ?? return null;
+        const sz = td_resolveDefiniteSingleTrack(rtf, cur_avail_h) ?? return null;
         total += sz;
     }
     const span_cnt = end_idx - start_idx;
@@ -850,6 +880,8 @@ fn td_resolveDefiniteGridColAreaWidth(
 ): f32? {
     const cols = style.grid_template_columns;
     if (cols.len == 0) return null;
+    const total_tracks = td_countStaticTrackList(cols);
+    if (total_tracks == 0) return null;
     const avail_w_opt: f32? = if (std.math.isFinite(cur_avail_w)) cur_avail_w else null;
     let start_idx: usize = 0;
     let end_idx: usize = 1;
@@ -858,44 +890,62 @@ fn td_resolveDefiniteGridColAreaWidth(
             || (gp.col_end == 0 && gp.col_span == 0 && gp.col_end_raw.len > 0)
             || (gp.col_start == 0 && gp.col_end == 0 && gp.col_span == 0 && gp.grid_area_raw.len > 0);
         if (has_named_col) {
-            if (cols.len != 1) return null;
-        } else if (gp.col_start > 0) {
-            start_idx = @intCast(gp.col_start - 1);
-            if (gp.col_end > gp.col_start) {
-                end_idx = @intCast(gp.col_end - 1);
+            if (total_tracks != 1) return null;
+        } else {
+            const cs_opt = td_resolveExplicitGridLine1Based(gp.col_start, total_tracks);
+            const ce_opt = td_resolveExplicitGridLine1Based(gp.col_end, total_tracks);
+            if ((gp.col_start < 0 && cs_opt == null) || (gp.col_end < 0 && ce_opt == null)) return null;
+            if (cs := cs_opt) {
+                if (ce := ce_opt) {
+                    if (ce > cs) {
+                        start_idx = @intCast(cs - 1);
+                        end_idx = @intCast(ce - 1);
+                    } else if (cs > ce) {
+                        start_idx = @intCast(ce - 1);
+                        end_idx = @intCast(cs - 1);
+                    } else {
+                        start_idx = @intCast(cs - 1);
+                        const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
+                        end_idx = start_idx + sp;
+                    }
+                } else {
+                    start_idx = @intCast(cs - 1);
+                    const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
+                    end_idx = start_idx + sp;
+                }
+            } else if (ce := ce_opt) {
+                const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
+                const e: usize = @intCast(ce - 1);
+                if (e < sp) return null;
+                start_idx = e - sp;
+                end_idx = e;
             } else {
                 const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
-                end_idx = start_idx + sp;
-            }
-        } else if (gp.col_end > 0) {
-            const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
-            const e: usize = @intCast(gp.col_end - 1);
-            if (e < sp) return null;
-            start_idx = e - sp;
-            end_idx = e;
-        } else {
-            const sp: usize = if (gp.col_span > 1) @intCast(gp.col_span) else 1;
-            if (cols.len != sp) {
-                if (sp != 1) return null;
-                const first_sz = td_resolveDefiniteSingleTrack(cols[0], avail_w_opt) ?? return null;
-                let ci: usize = 1;
-                while (ci < cols.len) : (ci += 1) {
-                    const csz = td_resolveDefiniteSingleTrack(cols[ci], avail_w_opt) ?? return null;
-                    if (@abs(csz - first_sz) > 0.001) return null;
+                if (total_tracks != sp) {
+                    if (sp != 1) return null;
+                    const first_tf = td_expandedTrackAt(cols, 0) ?? return null;
+                    const first_sz = td_resolveDefiniteSingleTrack(first_tf, avail_w_opt) ?? return null;
+                    let ci: usize = 1;
+                    while (ci < total_tracks) : (ci += 1) {
+                        const ctf = td_expandedTrackAt(cols, ci) ?? return null;
+                        const csz = td_resolveDefiniteSingleTrack(ctf, avail_w_opt) ?? return null;
+                        if (@abs(csz - first_sz) > 0.001) return null;
+                    }
+                    return first_sz;
                 }
-                return first_sz;
+                start_idx = 0;
+                end_idx = sp;
             }
-            start_idx = 0;
-            end_idx = sp;
         }
-    } else if (cols.len != 1) {
+    } else if (total_tracks != 1) {
         return null;
     }
-    if (end_idx <= start_idx || end_idx > cols.len) return null;
+    if (end_idx <= start_idx || end_idx > total_tracks) return null;
     let total: f32 = 0.0;
     let ci: usize = start_idx;
     while (ci < end_idx) : (ci += 1) {
-        const sz = td_resolveDefiniteSingleTrack(cols[ci], avail_w_opt) ?? return null;
+        const ctf = td_expandedTrackAt(cols, ci) ?? return null;
+        const sz = td_resolveDefiniteSingleTrack(ctf, avail_w_opt) ?? return null;
         total += sz;
     }
     const span_cnt = end_idx - start_idx;
@@ -9411,6 +9461,7 @@ fn td_buildTaffySubtree(
     defer child_is_box_only.deinit();
     let has_br_child: bool = false;
     let has_inline_el_child: bool = false;
+    let has_non_ws_direct_text_child: bool = false;
     let has_block_el_child: bool = false;
     let inflow_child_count: usize = 0;
     const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
@@ -9740,6 +9791,9 @@ fn td_buildTaffySubtree(
                 }
                 if (!c_node.style.out_of_flow && c_node.kind != .Text && c_node.style.display.isInlineLevel()) {
                     has_inline_el_child = true;
+                }
+                if (!c_node.style.out_of_flow && c_node.kind == .Text && c_node.text_slice.len > 0 && !td_isWhitespaceOnly(c_node.text_slice)) {
+                    has_non_ws_direct_text_child = true;
                 }
                 if (!c_node.style.out_of_flow && c_node.kind != .Text && c_node.kind != .GeneratedContent && c_node.kind != .ListMarker && !c_node.style.display.isInlineLevel()) {
                     has_block_el_child = true;
@@ -10367,6 +10421,7 @@ fn td_buildTaffySubtree(
                 && !node.is_list_item
                 && style.size.height.isAuto()
                 && style.direction != .Rtl
+                && has_non_ws_direct_text_child
                 && !has_override
                 && before_inline_len == 0
                 && after_inline_len == 0
@@ -10541,18 +10596,22 @@ fn td_buildTaffySubtree(
             }
         }
     } else if (style.display == .Block && is_vert_wm && child_taffy_ids.items.len > 0) {
-        // Keep vertical `.Block` containers that have floated children on `.Block` so
-        // `cap:taffy`'s native `computeVerticalBlockLayout` + `float.cp` handles them.
+        // Keep vertical `.Block` containers that have floated children or live inside a Grid
+        // on `.Block` so `cap:taffy`'s native `computeVerticalBlockLayout` handles them
+        // (preserving `MinContent` height probes for `fit-content()`/`min-content` grid rows
+        // instead of Row Flex degrading cross-axis `MinContent` to `MaxContent`).
         let vert_has_float_child = false;
-        for (c_tid of child_taffy_ids.items) {
-            if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
-                if (c_style_val.float != .None) {
-                    vert_has_float_child = true;
-                    break;
+        if (!parent_in_grid) {
+            for (c_tid of child_taffy_ids.items) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (c_style_val.float != .None) {
+                        vert_has_float_child = true;
+                        break;
+                    }
                 }
             }
         }
-        if (!vert_has_float_child) {
+        if (!parent_in_grid && !vert_has_float_child) {
             // CSS Writing Modes §3.1: Vertical block formatting context stacks block children
             // horizontally (left-to-right for `vertical-lr`, right-to-left for `vertical-rl`).
             let p_dir_rtl = false;
