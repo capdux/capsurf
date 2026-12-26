@@ -2677,15 +2677,13 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
     if (!rwIsValidObj(style_scope)) return JS_NewArray(ctx);
 
     const inline_only = rwGetFloatProp(ctx, global_obj, "__capsurf_inlineStyleEpoch", 0.0);
-    const cur_dom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_domMutationEpoch", 0.0) - inline_only;
-    const cur_cssom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_cssom_epoch", 0.0) - inline_only;
+    const eff_cssom_epoch = rwGetFloatProp(ctx, global_obj, "__capsurf_cssom_epoch", 0.0) - inline_only;
 
     const sn_cache = rwGetPropStr(ctx, style_scope, "_cachedStyleNodes");
     defer JS_FreeValue(ctx, sn_cache);
     if (rwIsValidObj(sn_cache)) {
-        const c_dom = rwGetFloatProp(ctx, sn_cache, "domEpoch", -1.0);
         const c_css = rwGetFloatProp(ctx, sn_cache, "cssomEpoch", -1.0);
-        if (c_dom == cur_dom_epoch && c_css == cur_cssom_epoch) {
+        if (c_css == eff_cssom_epoch) {
             const cached_nodes = rwGetPropStr(ctx, sn_cache, "nodes");
             if (rwIsValidObj(cached_nodes)) return cached_nodes;
             JS_FreeValue(ctx, cached_nodes);
@@ -2750,8 +2748,7 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
     }
 
     const cache_obj = JS_NewObject(ctx);
-    * = JS_SetPropertyStr(ctx, cache_obj, "domEpoch", jsFloat(cur_dom_epoch));
-    * = JS_SetPropertyStr(ctx, cache_obj, "cssomEpoch", jsFloat(cur_cssom_epoch));
+    * = JS_SetPropertyStr(ctx, cache_obj, "cssomEpoch", jsFloat(eff_cssom_epoch));
     * = JS_SetPropertyStr(ctx, cache_obj, "nodes", JS_DupValue(ctx, style_nodes));
     * = JS_SetPropertyStr(ctx, style_scope, "_cachedStyleNodes", cache_obj);
 

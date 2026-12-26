@@ -66,6 +66,7 @@ import {
     JS_TAG_INT,
     JS_TAG_FLOAT64,
     jsInt,
+    jsFloat,
     jsBool,
     jsToBool,
     jsNewString,
@@ -8058,37 +8059,80 @@ fn crWalkStyleAndLink(ctx: *JSContext, node: JSValue, list: JSValue, idx: *u32) 
     JS_FreeValue(ctx, c);
 }
 
+fn crGetFloatProp(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: f64): f64 {
+    if (obj.tag != JS_TAG_OBJECT || jsIsNull(obj)) return fallback;
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    defer JS_FreeValue(ctx, v);
+    if (v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64) {
+        let f: f64 = fallback;
+        if (JS_ToFloat64(ctx, &f, v) == 0 && !std.math.isNan(f)) return f;
+    }
+    return fallback;
+}
+
 @c fn qjs_cr_get_sheets_for_root(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const root = unsafe { func_data[0] };
     const sheets = JS_NewArray(ctx);
     if (root.tag != JS_TAG_OBJECT || jsIsNull(root)) return sheets;
 
+    const g = JS_GetGlobalObject(ctx);
+    const inline_only = crGetFloatProp(ctx, g, "__capsurf_inlineStyleEpoch", 0.0);
+    const eff_cssom_epoch = crGetFloatProp(ctx, g, "__capsurf_cssom_epoch", 0.0) - inline_only;
+    JS_FreeValue(ctx, g);
+
     let elements = jsUndefined();
-    const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
-    if (JS_IsFunction(ctx, qsa)) {
-        let qargs: [1]JSValue = [jsNewString(ctx, "style, link")];
-        elements = unsafe { JS_Call(ctx, qsa, root, 1, @ptrCast(&qargs[0])) };
-        JS_FreeValue(ctx, qargs[0]);
-        if (jsIsException(elements)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            elements = jsUndefined();
+    let cache_hit = false;
+    const el_cache = unsafe { JS_GetPropertyStr(ctx, root, "_cachedCrStyleLinkEls") };
+    if (el_cache.tag == JS_TAG_OBJECT && !jsIsNull(el_cache)) {
+        const c_css = crGetFloatProp(ctx, el_cache, "cssomEpoch", -1.0);
+        if (c_css == eff_cssom_epoch) {
+            const cached_els = unsafe { JS_GetPropertyStr(ctx, el_cache, "elements") };
+            if (cached_els.tag == JS_TAG_OBJECT && !jsIsNull(cached_els)) {
+                elements = cached_els;
+                cache_hit = true;
+            } else {
+                JS_FreeValue(ctx, cached_els);
+            }
         }
     }
-    JS_FreeValue(ctx, qsa);
+    JS_FreeValue(ctx, el_cache);
 
     let el_len: i32 = 0;
-    if (elements.tag == JS_TAG_OBJECT && !jsIsNull(elements)) {
+    if (!cache_hit) {
+        const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
+        if (JS_IsFunction(ctx, qsa)) {
+            let qargs: [1]JSValue = [jsNewString(ctx, "style, link")];
+            elements = unsafe { JS_Call(ctx, qsa, root, 1, @ptrCast(&qargs[0])) };
+            JS_FreeValue(ctx, qargs[0]);
+            if (jsIsException(elements)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                elements = jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, qsa);
+
+        if (elements.tag == JS_TAG_OBJECT && !jsIsNull(elements)) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, elements, "length") };
+            * = JS_ToInt32(ctx, &el_len, lv);
+            JS_FreeValue(ctx, lv);
+        }
+        if (el_len <= 0) {
+            JS_FreeValue(ctx, elements);
+            elements = JS_NewArray(ctx);
+            let widx: u32 = 0;
+            crWalkStyleAndLink(ctx, root, elements, &widx);
+            el_len = @as(i32, @intCast(widx));
+        }
+
+        const cache_obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, cache_obj, "cssomEpoch", jsFloat(eff_cssom_epoch)) };
+        * = unsafe { JS_SetPropertyStr(ctx, cache_obj, "elements", JS_DupValue(ctx, elements)) };
+        * = unsafe { JS_SetPropertyStr(ctx, root, "_cachedCrStyleLinkEls", cache_obj) };
+    } else if (elements.tag == JS_TAG_OBJECT && !jsIsNull(elements)) {
         const lv = unsafe { JS_GetPropertyStr(ctx, elements, "length") };
         * = JS_ToInt32(ctx, &el_len, lv);
         JS_FreeValue(ctx, lv);
-    }
-    if (el_len <= 0) {
-        JS_FreeValue(ctx, elements);
-        elements = JS_NewArray(ctx);
-        let widx: u32 = 0;
-        crWalkStyleAndLink(ctx, root, elements, &widx);
-        el_len = @as(i32, @intCast(widx));
     }
     defer JS_FreeValue(ctx, elements);
 

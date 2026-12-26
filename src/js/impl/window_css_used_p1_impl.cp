@@ -4137,8 +4137,10 @@ fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
     wpEnsureIntrinsicCachesInit();
     const ctx_ptr = unsafe { @intFromPtr(wctx.ctx) };
     const el_nid = wpGetIntProp(wctx.ctx, wctx.element, "_nid", 0);
+    const inline_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_inlineStyleEpoch", 0.0);
     const dom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_domMutationEpoch", 0.0);
     const cssom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_cssom_epoch", 0.0);
+    const eff_cssom_epoch = cssom_epoch - inline_epoch;
     const fs_bits = @as(u64, @bitCast(font_size));
 
     if (el_nid > 0) {
@@ -4167,7 +4169,7 @@ fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
     const ua_flags = wpScanJsStrForPseudos(wctx.ctx, ua_v);
     JS_FreeValue(wctx.ctx, ua_v);
 
-    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, dom_epoch, cssom_epoch);
+    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, 0.0, eff_cssom_epoch);
     if (b_px > 0.0) {
         if (is_horiz) {
             if (b_px > total) total = b_px;
@@ -4175,7 +4177,7 @@ fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
             total += b_px;
         }
     }
-    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, dom_epoch, cssom_epoch);
+    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, 0.0, eff_cssom_epoch);
     if (a_px > 0.0) {
         if (is_horiz) {
             if (a_px > total) total = a_px;
@@ -4220,8 +4222,10 @@ fn wpMeasureIntrinsicW(wctx: WpCtx, font_size: f64): WpIntrinsicW {
     wpEnsureIntrinsicCachesInit();
     const ctx_ptr = unsafe { @intFromPtr(wctx.ctx) };
     const el_nid = wpGetIntProp(wctx.ctx, wctx.element, "_nid", 0);
+    const inline_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_inlineStyleEpoch", 0.0);
     const dom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_domMutationEpoch", 0.0);
     const cssom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_cssom_epoch", 0.0);
+    const eff_cssom_epoch = cssom_epoch - inline_epoch;
     const fs_bits = @as(u64, @bitCast(font_size));
 
     if (el_nid > 0) {
@@ -4251,10 +4255,10 @@ fn wpMeasureIntrinsicW(wctx: WpCtx, font_size: f64): WpIntrinsicW {
     const ua_flags = wpScanJsStrForPseudos(wctx.ctx, ua_v);
     JS_FreeValue(wctx.ctx, ua_v);
 
-    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, true, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, dom_epoch, cssom_epoch);
+    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, true, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, 0.0, eff_cssom_epoch);
     if (b_px > min_w) min_w = b_px;
     if (b_px > max_w) max_w = b_px;
-    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, true, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, dom_epoch, cssom_epoch);
+    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, true, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, 0.0, eff_cssom_epoch);
     if (a_px > min_w) min_w = a_px;
     if (a_px > max_w) max_w = a_px;
 

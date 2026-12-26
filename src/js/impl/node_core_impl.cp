@@ -1827,6 +1827,54 @@ fn syncSelectIndexedProps(ctx: *JSContext, sel: JSValue) {
     * = JS_DefinePropertyValueStr(ctx, sel, "_capsurfSelectIdxLen", jsInt(@as(i32, @intCast(new_len))), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 }
 
+fn ncIsStyleOrLinkElement(ctx: *JSContext, node: JSValue): bool {
+    const ln = JS_GetPropertyStr(ctx, node, "localName");
+    defer JS_FreeValue(ctx, ln);
+    if (ln.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, ln, 0);
+        if (p != null) {
+            defer JS_FreeCString(ctx, p);
+            const s = unsafe { p.?[0..len] };
+            return std.ascii.eqlIgnoreCase(s, "style") || std.ascii.eqlIgnoreCase(s, "link");
+        }
+        return false;
+    }
+    const tn = JS_GetPropertyStr(ctx, node, "tagName");
+    defer JS_FreeValue(ctx, tn);
+    if (tn.tag == JS_TAG_STRING) {
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, tn, 0);
+        if (p != null) {
+            defer JS_FreeCString(ctx, p);
+            const s = unsafe { p.?[0..len] };
+            return std.ascii.eqlIgnoreCase(s, "style") || std.ascii.eqlIgnoreCase(s, "link");
+        }
+    }
+    return false;
+}
+
+fn ncInvalidateStyleSubtree(ctx: *JSContext, node: JSValue, depth: u32): bool {
+    if (depth > 64 || node.tag != JS_TAG_OBJECT) return false;
+    const nt = getNodeType(ctx, node);
+    if (nt != ELEMENT_NODE && nt != DOCUMENT_FRAGMENT_NODE) return false;
+    let found = false;
+    if (nt == ELEMENT_NODE && ncIsStyleOrLinkElement(ctx, node)) {
+        * = JS_SetPropertyStr(ctx, node, "_sheet", jsNull());
+        found = true;
+    }
+    const kids = ensureChildren(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    const len = getArrayLength(ctx, kids);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        if (ncInvalidateStyleSubtree(ctx, k, depth + 1)) found = true;
+        JS_FreeValue(ctx, k);
+    }
+    return found;
+}
+
 fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connected: bool, will_be_connected: bool, doc_changed: bool) {
     const nt = getNodeType(ctx, child);
     const alloc = std.heap.c_allocator;
@@ -1836,13 +1884,8 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
     }
 
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
-    if (nt == ELEMENT_NODE) {
-        if (tag := getLowerTagName(ctx, child, alloc)) {
-            if (std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "link")) {
-                * = JS_SetPropertyStr(ctx, child, "_sheet", jsNull());
-                bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
-            }
-        }
+    if (ncInvalidateStyleSubtree(ctx, child, 0)) {
+        bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
     }
     if (getNodeType(ctx, parent) == ELEMENT_NODE) {
         if (ptag := getLowerTagName(ctx, parent, alloc)) {
@@ -2118,14 +2161,8 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     JS_FreeValue(ctx, sr);
 
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
-    if (getNodeType(ctx, child) == ELEMENT_NODE) {
-        const alloc = std.heap.c_allocator;
-        if (tag := getLowerTagName(ctx, child, alloc)) {
-            if (std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "link")) {
-                * = JS_SetPropertyStr(ctx, child, "_sheet", jsNull());
-                bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
-            }
-        }
+    if (ncInvalidateStyleSubtree(ctx, child, 0)) {
+        bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
     }
     if (getNodeType(ctx, parent) == ELEMENT_NODE) {
         const alloc = std.heap.c_allocator;
@@ -4213,10 +4250,12 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
         for (k of old_kids.items) JS_FreeValue(ctx, k);
         old_kids.deinit();
     }
+    let removed_style = false;
     let i: i32 = 0;
     while (i < old_len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, old_kids_arr, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
+            if (ncInvalidateStyleSubtree(ctx, k, 0)) removed_style = true;
             * = JS_DefinePropertyValueStr(ctx, k, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_SetPropertyStr(ctx, k, "_ownerFragment", jsNull());
         }
@@ -4264,10 +4303,12 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
         }
     }
 
+    let bumped_cssom = false;
     if (tag := getLowerTagName(ctx, this_val, alloc)) {
         if (std.mem.eql(u8, tag, "style")) {
             * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());
             bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+            bumped_cssom = true;
         } else if (std.mem.eql(u8, tag, "textarea") && old_len > 0) {
             const dirty_v = JS_GetPropertyStr(ctx, this_val, "_valueDirty");
             const is_dirty = jsToBool(ctx, dirty_v);
@@ -4277,6 +4318,9 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
                 * = JS_SetPropertyStr(ctx, this_val, "_selectionEnd", jsInt(0));
             }
         }
+    }
+    if (removed_style && !bumped_cssom) {
+        bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
     }
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
 
