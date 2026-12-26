@@ -561,11 +561,8 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
         if (ugIsValidObj(root_el) && ugGetIntProp(uctx.ctx, root_el, "nodeType", 0) == 1) {
             ug_in_root_wm = true;
             defer ug_in_root_wm = false;
-            const r_map = ugCollectRawComputedMap(uctx, root_el, "");
-            defer JS_FreeValue(uctx.ctx, r_map);
-            let r_wm = ugMapGetStr(uctx, r_map, "writing-mode");
-            if (r_wm.len == 0) r_wm = "horizontal-tb";
-            const wm_low = ugToLowerAlloc(uctx.alloc, ugTrim(r_wm));
+            let wm_low = ugGetSinglePropFast(uctx, root_el, "writing-mode");
+            if (wm_low.len == 0) wm_low = "horizontal-tb";
             if (std.mem.eql(u8, wm_low, "vertical-rl") ||
                 std.mem.eql(u8, wm_low, "vertical-lr") ||
                 std.mem.eql(u8, wm_low, "sideways-rl") ||
@@ -574,35 +571,42 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
             }
 
             // Deduct unconditional root scrollbar thickness (overflow: scroll / scrollbar-gutter: stable)
-            let ox = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "overflow-x")));
-            let oy = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "overflow-y")));
-            if (ox.len == 0 || oy.len == 0) {
-                const ov = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "overflow")));
-                if (ov.len > 0) {
-                    let it = std.mem.tokenizeAny(u8, ov, " \t\r\n");
-                    const first = it.next() ?? "";
-                    const second = it.next() ?? first;
-                    if (ox.len == 0) ox = first;
-                    if (oy.len == 0) oy = second;
+            let ox = ugGetSinglePropFast(uctx, root_el, "overflow-x");
+            let oy = ugGetSinglePropFast(uctx, root_el, "overflow-y");
+            const need_sb_check = ox.len == 0 || oy.len == 0 ||
+                std.mem.eql(u8, ox, "scroll") || std.mem.eql(u8, ox, "auto") ||
+                std.mem.eql(u8, oy, "scroll") || std.mem.eql(u8, oy, "auto");
+            if (need_sb_check) {
+                const r_map = ugCollectRawComputedMapReadonly(uctx, root_el, "");
+                defer JS_FreeValue(uctx.ctx, r_map);
+                if (ox.len == 0 || oy.len == 0) {
+                    const ov = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "overflow")));
+                    if (ov.len > 0) {
+                        let it = std.mem.tokenizeAny(u8, ov, " \t\r\n");
+                        const first = it.next() ?? "";
+                        const second = it.next() ?? first;
+                        if (ox.len == 0) ox = first;
+                        if (oy.len == 0) oy = second;
+                    }
                 }
-            }
-            const sb_w_prop = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "scrollbar-width")));
-            let sb_thick: f64 = 15.0;
-            if (std.mem.eql(u8, sb_w_prop, "none")) {
-                sb_thick = 0.0;
-            } else if (std.mem.eql(u8, sb_w_prop, "thin")) {
-                sb_thick = 8.0;
-            }
-            if (sb_thick > 0.0) {
-                const sb_gutter = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "scrollbar-gutter")));
-                const gutter_stable = std.mem.indexOf(u8, sb_gutter, "stable") != null;
-                const gutter_both = std.mem.indexOf(u8, sb_gutter, "both-edges") != null;
-                if (std.mem.eql(u8, oy, "scroll") || (gutter_stable && std.mem.eql(u8, oy, "auto"))) {
-                    const deduct_x = if (gutter_both) sb_thick * 2.0 else sb_thick;
-                    vw = @max(0.0, vw - deduct_x);
+                const sb_w_prop = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "scrollbar-width")));
+                let sb_thick: f64 = 15.0;
+                if (std.mem.eql(u8, sb_w_prop, "none")) {
+                    sb_thick = 0.0;
+                } else if (std.mem.eql(u8, sb_w_prop, "thin")) {
+                    sb_thick = 8.0;
                 }
-                if (std.mem.eql(u8, ox, "scroll") || (gutter_stable && std.mem.eql(u8, ox, "auto"))) {
-                    vh = @max(0.0, vh - sb_thick);
+                if (sb_thick > 0.0) {
+                    const sb_gutter = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, r_map, "scrollbar-gutter")));
+                    const gutter_stable = std.mem.indexOf(u8, sb_gutter, "stable") != null;
+                    const gutter_both = std.mem.indexOf(u8, sb_gutter, "both-edges") != null;
+                    if (std.mem.eql(u8, oy, "scroll") || (gutter_stable && std.mem.eql(u8, oy, "auto"))) {
+                        const deduct_x = if (gutter_both) sb_thick * 2.0 else sb_thick;
+                        vw = @max(0.0, vw - deduct_x);
+                    }
+                    if (std.mem.eql(u8, ox, "scroll") || (gutter_stable && std.mem.eql(u8, ox, "auto"))) {
+                        vh = @max(0.0, vh - sb_thick);
+                    }
                 }
             }
         }
@@ -1139,26 +1143,23 @@ fn ugNormalLineHeightPxForEl(uctx: UgCtx, active_el: JSValue, fs: f64): f64 {
 fn ugResolveCqAxis(uctx: UgCtx, active_el: JSValue, need_block: bool, vp: UgViewport): f64 {
     let cur = if (ugIsValidObj(active_el)) ugGetPropStr(uctx.ctx, active_el, "parentElement") else jsNull();
     while (ugIsValidObj(cur)) {
-        const p_map = ugCollectRawComputedMapReadonly(uctx, cur, "");
-        let ct = ugMapGetStr(uctx, p_map, "container-type");
-        if (ct.len == 0) ct = ugGetComputedPropNative(uctx, cur, "container-type");
-        const ct_low = ugToLowerAlloc(uctx.alloc, ct);
+        const ct_low = ugGetSinglePropFast(uctx, cur, "container-type");
         const is_match = if (need_block)
             std.mem.eql(u8, ct_low, "size")
         else
             (std.mem.indexOf(u8, ct_low, "inline-size") != null || std.mem.eql(u8, ct_low, "size"));
         if (is_match) {
+            const p_map = ugCollectRawComputedMapReadonly(uctx, cur, "");
             const prop_s: []const u8 = if (need_block) "height" else "width";
             let raw = ugTrim(ugMapGetStr(uctx, p_map, prop_s));
+            JS_FreeValue(uctx.ctx, p_map);
             if (raw.len == 0) raw = ugTrim(ugGetComputedPropNative(uctx, cur, prop_s));
             if (nu := ugParseNumberPrefix(raw, 0)) {
                 if (nu.end_pos == raw.len && ugEqlIgnoreCase(nu.unit, "px")) {
-                    JS_FreeValue(uctx.ctx, p_map);
                     JS_FreeValue(uctx.ctx, cur);
                     return nu.num;
                 }
             }
-            JS_FreeValue(uctx.ctx, p_map);
             if (!need_block) {
                 const uw = ugComputeElementUsedWidthPx(uctx, cur, 0, jsNull());
                 if (!std.math.isNan(uw) && !std.math.isInf(uw) && uw >= 0.0) {
@@ -1172,8 +1173,6 @@ fn ugResolveCqAxis(uctx: UgCtx, active_el: JSValue, need_block: bool, vp: UgView
                     return uh;
                 }
             }
-        } else {
-            JS_FreeValue(uctx.ctx, p_map);
         }
         const nxt = ugGetPropStr(uctx.ctx, cur, "parentElement");
         JS_FreeValue(uctx.ctx, cur);
@@ -1689,11 +1688,8 @@ fn ugHasLayoutBox(uctx: UgCtx, element: JSValue, raw_map: JSValue): bool {
 
     let p = ugGetParentElOrNode(uctx.ctx, element);
     while (ugIsValidObj(p) && ugGetIntProp(uctx.ctx, p, "nodeType", 0) == 1) {
-        const p_map = ugCollectRawComputedMap(uctx, p, "");
-        let p_disp = ugMapGetStr(uctx, p_map, "display");
-        if (p_disp.len == 0) p_disp = ugGetDefaultDisplay(uctx, p);
-        JS_FreeValue(uctx.ctx, p_map);
-        const p_low = ugToLowerAlloc(uctx.alloc, ugTrim(p_disp));
+        let p_low = ugGetSinglePropFast(uctx, p, "display");
+        if (p_low.len == 0) p_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugGetDefaultDisplay(uctx, p)));
         if (std.mem.eql(u8, p_low, "none")) {
             JS_FreeValue(uctx.ctx, p);
             return false;
@@ -3419,11 +3415,8 @@ fn ugFindStickyScrollportSize(uctx: UgCtx, element: JSValue, axis: []const u8): 
     const prop: []const u8 = if (is_x) "overflow-x" else "overflow-y";
     let p = ugGetParentElOrNode(uctx.ctx, element);
     while (ugIsValidObj(p) && ugGetIntProp(uctx.ctx, p, "nodeType", 0) == 1) {
-        const p_map = ugCollectRawComputedMap(uctx, p, "");
-        let ov = ugMapGetStr(uctx, p_map, prop);
-        JS_FreeValue(uctx.ctx, p_map);
-        if (ov.len == 0) ov = "visible";
-        const ov_low = ugToLowerAlloc(uctx.alloc, ugTrim(ov));
+        let ov_low = ugGetSinglePropFast(uctx, p, prop);
+        if (ov_low.len == 0) ov_low = "visible";
         if (std.mem.eql(u8, ov_low, "hidden") || std.mem.eql(u8, ov_low, "scroll") || std.mem.eql(u8, ov_low, "auto")) {
             const res = if (is_x)
                 ugComputeElementUsedWidthPx(uctx, p, 0, jsNull())

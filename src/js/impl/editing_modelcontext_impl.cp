@@ -6021,6 +6021,9 @@ fn clearValueOverride(ctx: *JSContext, st: JSValue, cmd: []const u8) {
     if (prop := valueOverridePropName(cmd)) {
         unsafe { * = JS_SetPropertyStr(ctx, st, prop, jsNull()); }
     }
+    if (std.mem.eql(u8, cmd, "fontsize")) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "override_fontsize_inner", jsNull()); }
+    }
 }
 
 fn clearAllValueOverrides(ctx: *JSContext, st: JSValue) {
@@ -6028,6 +6031,7 @@ fn clearAllValueOverrides(ctx: *JSContext, st: JSValue) {
     unsafe {
         * = JS_SetPropertyStr(ctx, st, "override_fontname", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_fontsize", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_fontsize_inner", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_forecolor", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_backcolor", jsNull());
         * = JS_SetPropertyStr(ctx, st, "override_createlink", jsNull());
@@ -6067,6 +6071,7 @@ fn hasAnyValueOverride(ctx: *JSContext, st: JSValue): bool {
     if (!jsIsObj(st)) return false;
     return isOverridePropActive(ctx, st, "override_fontname") ||
         isOverridePropActive(ctx, st, "override_fontsize") ||
+        isOverridePropActive(ctx, st, "override_fontsize_inner") ||
         isOverridePropActive(ctx, st, "override_forecolor") ||
         isOverridePropActive(ctx, st, "override_backcolor") ||
         isOverridePropActive(ctx, st, "override_createlink");
@@ -6207,6 +6212,19 @@ fn getValueOverrideSlice(ctx: *JSContext, st: JSValue, cmd: []const u8, alloc: s
     if (!jsIsObj(st)) return null;
     const prop = valueOverridePropName(cmd) orelse return null;
     const v = getPropCStr(ctx, st, prop);
+    defer JS_FreeValue(ctx, v);
+    if (!jsIsObj(v) && !jsIsNull(v) && !jsIsUndefined(v)) {
+        if (s := valueToSlice(ctx, v, alloc)) {
+            if (s.len > 0) return s;
+            unsafe { alloc.free(s); }
+        }
+    }
+    return null;
+}
+
+fn getInnerFontSizeOverrideSlice(ctx: *JSContext, st: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    if (!jsIsObj(st)) return null;
+    const v = getPropCStr(ctx, st, "override_fontsize_inner");
     defer JS_FreeValue(ctx, v);
     if (!jsIsObj(v) && !jsIsNull(v) && !jsIsUndefined(v)) {
         if (s := valueToSlice(ctx, v, alloc)) {
@@ -16528,9 +16546,58 @@ fn delPreserveInlineStyleOnMerge(
     }
 }
 
+fn delRemoveTrailingComments(ctx: *JSContext, container: JSValue) {
+    if (!jsIsObj(container) || !isNodeEditable(ctx, container)) return;
+    let guard: usize = 0;
+    while (guard < 128) : (guard += 1) {
+        const lc = getPropCStr(ctx, container, "lastChild");
+        if (!jsIsObj(lc) || getPropInt(ctx, lc, "nodeType", 0) != 8) {
+            JS_FreeValue(ctx, lc);
+            break;
+        }
+        delRemoveChild(ctx, container, lc);
+        JS_FreeValue(ctx, lc);
+    }
+}
+
+fn delRemoveCommentsBetween(ctx: *JSContext, dst_block: JSValue, right_target: JSValue, host: JSValue) {
+    if (!jsIsObj(dst_block)) return;
+    delRemoveTrailingComments(ctx, dst_block);
+    let cur = unsafe { JS_DupValue(ctx, dst_block) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(p)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        if (isNodeEditable(ctx, p)) {
+            let sib = getPropCStr(ctx, cur, "nextSibling");
+            let sguard: usize = 0;
+            while (jsIsObj(sib) && sguard < 128) : (sguard += 1) {
+                if (jsIsObj(right_target) && jsStrictEq(sib, right_target)) break;
+                if (getPropInt(ctx, sib, "nodeType", 0) != 8) break;
+                const nxt = getPropCStr(ctx, sib, "nextSibling");
+                delRemoveChild(ctx, p, sib);
+                JS_FreeValue(ctx, sib);
+                sib = nxt;
+            }
+            JS_FreeValue(ctx, sib);
+        }
+        const is_lca = (jsIsObj(right_target) && delIsAncestorOrSelf(ctx, p, right_target)) ||
+            (jsIsObj(host) && jsStrictEq(p, host));
+        JS_FreeValue(ctx, cur);
+        cur = p;
+        if (is_lca) break;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
 fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSValue, src_block: JSValue, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(dst_block) || !jsIsObj(src_block)) return;
     if (jsStrictEq(dst_block, src_block)) return;
+    delRemoveCommentsBetween(ctx, dst_block, src_block, host);
     const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, src_block, alloc);
     if (!skip_src_br) {
         delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
@@ -16778,6 +16845,7 @@ fn delMergeBlocks(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSVa
 
 fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst_block: JSValue, start_inline: JSValue, parent_of_inline: JSValue, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(dst_block) || !jsIsObj(start_inline) || !jsIsObj(parent_of_inline)) return;
+    delRemoveCommentsBetween(ctx, dst_block, start_inline, host);
     delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
 
     let caret_node = getPropCStr(ctx, dst_block, "lastChild");
@@ -16883,6 +16951,18 @@ fn delMergeInlineRunIntoBlock(ctx: *JSContext, doc: JSValue, range: JSValue, dst
 
 fn delUnwrapBlockBefore(ctx: *JSContext, doc: JSValue, range: JSValue, insert_parent: JSValue, ref_block: JSValue, inner_src_block: JSValue, host: JSValue, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(insert_parent) || !jsIsObj(ref_block) || !jsIsObj(inner_src_block)) return;
+    if (isNodeEditable(ctx, insert_parent)) {
+        let c_prev = getPropCStr(ctx, ref_block, "previousSibling");
+        let cguard: usize = 0;
+        while (jsIsObj(c_prev) && cguard < 128) : (cguard += 1) {
+            if (getPropInt(ctx, c_prev, "nodeType", 0) != 8) break;
+            const pp = getPropCStr(ctx, c_prev, "previousSibling");
+            delRemoveChild(ctx, insert_parent, c_prev);
+            JS_FreeValue(ctx, c_prev);
+            c_prev = pp;
+        }
+        JS_FreeValue(ctx, c_prev);
+    }
     let prev_sib = getPropCStr(ctx, ref_block, "previousSibling");
     if (jsIsObj(prev_sib) && getPropInt(ctx, prev_sib, "nodeType", 0) == 1 && delIsBrNode(ctx, prev_sib, alloc)) {
         let prev_prev = getPropCStr(ctx, prev_sib, "previousSibling");
@@ -16959,7 +17039,27 @@ fn delUnwrapBlockBefore(ctx: *JSContext, doc: JSValue, range: JSValue, insert_pa
     if (jsIsObj(doc)) {
         const ce_fn = getPropCStr(ctx, doc, "createElement");
         defer JS_FreeValue(ctx, ce_fn);
+        const inner_col = outdentExtractStyleColor(ctx, inner_src_block, alloc);
+        const has_inner_col = (inner_col.len > 0);
+        if (inner_col.len > 0) unsafe { alloc.free(inner_col); }
         delPreserveInlineStyleOnMerge(ctx, doc, ce_fn, jsNull(), inner_src_block, style_with_css, alloc);
+        if (!has_inner_col && !jsStrictEq(inner_src_block, ref_block)) {
+            let anc = getPropCStr(ctx, inner_src_block, "parentNode");
+            let aguards: usize = 0;
+            while (jsIsObj(anc) && aguards < 32) : (aguards += 1) {
+                const anc_col = outdentExtractStyleColor(ctx, anc, alloc);
+                if (anc_col.len > 0) {
+                    outdentWrapLiChildrenWithColor(ctx, doc, ce_fn, inner_src_block, anc_col, style_with_css, alloc);
+                    unsafe { alloc.free(anc_col); }
+                    break;
+                }
+                if (jsStrictEq(anc, ref_block) || (jsIsObj(host) && jsStrictEq(anc, host))) break;
+                const next_anc = getPropCStr(ctx, anc, "parentNode");
+                JS_FreeValue(ctx, anc);
+                anc = next_anc;
+            }
+            JS_FreeValue(ctx, anc);
+        }
     }
 
     const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, inner_src_block, alloc);
@@ -17788,6 +17888,160 @@ fn delDeleteAcrossTableCells(
     return true;
 }
 
+fn delIsVisibleInlineNode(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node)) return false;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3) return !delIsSkippableTextNode(ctx, node, alloc);
+    if (nt == 1) {
+        if (delIsInvisibleElem(ctx, node, alloc) || delIsBrNode(ctx, node, alloc)) return false;
+        return !isBlockNodeForEditing(ctx, node);
+    }
+    return false;
+}
+
+fn delFindAdjacentVisibleSibling(ctx: *JSContext, node: JSValue, forward: bool, alloc: std.mem.Allocator): JSValue {
+    let sib = getPropCStr(ctx, node, if (forward) "nextSibling" else "previousSibling");
+    let guard: usize = 0;
+    while (jsIsObj(sib) && guard < 128) : (guard += 1) {
+        const nt = getPropInt(ctx, sib, "nodeType", 0);
+        if (nt == 8 || (nt == 3 && delIsSkippableTextNode(ctx, sib, alloc)) ||
+            (nt == 1 && delIsInvisibleElem(ctx, sib, alloc)))
+        {
+            const nxt = getPropCStr(ctx, sib, if (forward) "nextSibling" else "previousSibling");
+            JS_FreeValue(ctx, sib);
+            sib = nxt;
+            continue;
+        }
+        return sib;
+    }
+    JS_FreeValue(ctx, sib);
+    return jsNull();
+}
+
+fn delFindEdgeVisibleChild(ctx: *JSContext, container: JSValue, from_end: bool, alloc: std.mem.Allocator): JSValue {
+    let ch = getPropCStr(ctx, container, if (from_end) "lastChild" else "firstChild");
+    let guard: usize = 0;
+    while (jsIsObj(ch) && guard < 128) : (guard += 1) {
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 8 || (nt == 3 && delIsSkippableTextNode(ctx, ch, alloc)) ||
+            (nt == 1 && delIsInvisibleElem(ctx, ch, alloc)))
+        {
+            const nxt = getPropCStr(ctx, ch, if (from_end) "previousSibling" else "nextSibling");
+            JS_FreeValue(ctx, ch);
+            ch = nxt;
+            continue;
+        }
+        return ch;
+    }
+    JS_FreeValue(ctx, ch);
+    return jsNull();
+}
+
+fn delTryOutdentIndentElemAtStart(
+    ctx: *JSContext,
+    doc: JSValue,
+    range: JSValue,
+    sc: JSValue,
+    host: JSValue,
+    alloc: std.mem.Allocator,
+): bool {
+    if (!jsIsObj(sc)) return false;
+    let cur = unsafe { JS_DupValue(ctx, sc) };
+    let target_block = jsNull();
+    let indent_anc = jsNull();
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (!isNodeEditable(ctx, cur)) break;
+        const nt = getPropInt(ctx, cur, "nodeType", 0);
+        if (nt == 1) {
+            if (outdentIsIndentationElem(ctx, cur, alloc)) {
+                indent_anc = unsafe { JS_DupValue(ctx, cur) };
+                break;
+            }
+            if (outdentIsListElem(ctx, cur, alloc) || delIsTableBoundaryElem(ctx, cur, alloc)) {
+                break;
+            }
+            if (!jsIsObj(target_block) && isBlockNodeForEditing(ctx, cur)) {
+                target_block = unsafe { JS_DupValue(ctx, cur) };
+            }
+        }
+        const prev_vis = delFindAdjacentVisibleSibling(ctx, cur, false, alloc);
+        const has_prev = jsIsObj(prev_vis);
+        JS_FreeValue(ctx, prev_vis);
+        if (has_prev) break;
+        const up = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = up;
+    }
+    JS_FreeValue(ctx, cur);
+    defer JS_FreeValue(ctx, target_block);
+    defer JS_FreeValue(ctx, indent_anc);
+
+    if (!jsIsObj(indent_anc)) return false;
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return false;
+
+    const eff_target = if (jsIsObj(target_block)) target_block else indent_anc;
+    const first_ch_before = getPropCStr(ctx, eff_target, "firstChild");
+    defer JS_FreeValue(ctx, first_ch_before);
+
+    if (jsStrictEq(eff_target, indent_anc) && outdentIsSimpleIndentationElem(ctx, indent_anc, alloc)) {
+        const ind_parent = getPropCStr(ctx, indent_anc, "parentNode");
+        defer JS_FreeValue(ctx, ind_parent);
+        if (jsIsObj(ind_parent)) {
+            const prev_vis = delFindAdjacentVisibleSibling(ctx, indent_anc, false, alloc);
+            const first_vis = delFindEdgeVisibleChild(ctx, indent_anc, false, alloc);
+            if (delIsVisibleInlineNode(ctx, prev_vis, alloc) && delIsVisibleInlineNode(ctx, first_vis, alloc)) {
+                const br_el = lbCreateBr(ctx, doc, ce_fn);
+                if (jsIsObj(br_el)) {
+                    delInsertBefore(ctx, ind_parent, br_el, indent_anc);
+                    JS_FreeValue(ctx, br_el);
+                }
+            }
+            JS_FreeValue(ctx, prev_vis);
+            JS_FreeValue(ctx, first_vis);
+
+            const next_vis = delFindAdjacentVisibleSibling(ctx, indent_anc, true, alloc);
+            const last_vis = delFindEdgeVisibleChild(ctx, indent_anc, true, alloc);
+            if (delIsVisibleInlineNode(ctx, next_vis, alloc) && delIsVisibleInlineNode(ctx, last_vis, alloc)) {
+                const br_el = lbCreateBr(ctx, doc, ce_fn);
+                if (jsIsObj(br_el)) {
+                    const after_ind = getPropCStr(ctx, indent_anc, "nextSibling");
+                    if (jsIsObj(after_ind)) {
+                        delInsertBefore(ctx, ind_parent, br_el, after_ind);
+                    } else {
+                        delAppendChild(ctx, ind_parent, br_el);
+                    }
+                    JS_FreeValue(ctx, after_ind);
+                    JS_FreeValue(ctx, br_el);
+                }
+            }
+            JS_FreeValue(ctx, next_vis);
+            JS_FreeValue(ctx, last_vis);
+        }
+    }
+
+    outdentSingleBlockNode(ctx, doc, ce_fn, eff_target, host, alloc);
+
+    if (jsStrictEq(sc, eff_target)) {
+        if (jsIsObj(first_ch_before) && getPropInt(ctx, first_ch_before, "nodeType", 0) == 3) {
+            setRangeEndpoints(ctx, range, first_ch_before, 0, first_ch_before, 0);
+        } else if (jsIsObj(first_ch_before)) {
+            const fp = getPropCStr(ctx, first_ch_before, "parentNode");
+            if (jsIsObj(fp)) {
+                const fidx = delGetIndexInParent(ctx, first_ch_before, fp);
+                setRangeEndpoints(ctx, range, fp, fidx, fp, fidx);
+            }
+            JS_FreeValue(ctx, fp);
+        }
+    } else {
+        setRangeEndpoints(ctx, range, sc, 0, sc, 0);
+    }
+    return true;
+}
+
 fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSValue, is_forward: bool, default_sep: []const u8, style_with_css: bool): bool {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
@@ -18518,6 +18772,12 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         }
     }
 
+    if (!is_forward && so == 0) {
+        if (delTryOutdentIndentElemAtStart(ctx, doc, range, sc, host, alloc)) {
+            return true;
+        }
+    }
+
     if (getPropInt(ctx, sc, "nodeType", 0) == 3) {
         let pre_fg: ([]u8)? = null;
         if (isOverridePropActive(ctx, st, "override_createlink") && !isOverridePropActive(ctx, st, "override_forecolor")) {
@@ -18528,6 +18788,12 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                 unsafe { alloc.free(fg); }
             }
         }
+        let pre_fs: []const u8 = "";
+        const has_sub_sup_ov = (getStyleOverride(ctx, st, "subscript") == true) ||
+            (getStyleOverride(ctx, st, "superscript") == true);
+        if (has_sub_sup_ov && !isOverridePropActive(ctx, st, "override_fontsize") && !isOverridePropActive(ctx, st, "override_fontsize_inner")) {
+            pre_fs = getNodeFontSizeValue(ctx, sc, alloc);
+        }
         if (delDeleteTextCodepoint(ctx, doc, range, sc, so, is_forward, host, alloc)) {
             if (fg := pre_fg) {
                 if (!isOverridePropActive(ctx, st, "override_forecolor")) {
@@ -18537,6 +18803,9 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     }
                     JS_FreeValue(ctx, post_sc);
                 }
+            }
+            if (pre_fs.len > 0 && jsIsObj(st) && !isOverridePropActive(ctx, st, "override_fontsize")) {
+                unsafe { * = JS_SetPropertyStr(ctx, st, "override_fontsize_inner", jsNewString(ctx, pre_fs)); }
             }
             return true;
         }
@@ -18830,6 +19099,11 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                         }
                     }
                     const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
+                    if (getPropInt(ctx, cur_parent, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_parent) &&
+                        !delIsVoidLeafTag(ctx, cur_parent, alloc) && delGetChildCount(ctx, cur_parent) == 0)
+                    {
+                        delRemoveChild(ctx, up_parent, cur_parent);
+                    }
                     JS_FreeValue(ctx, cur_parent);
                     cur_parent = up_parent;
                     cur_idx = pidx;
@@ -19474,9 +19748,16 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     }
                 }
                 const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
+                let removed_empty_inline = false;
+                if (getPropInt(ctx, cur_parent, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_parent) &&
+                    !delIsVoidLeafTag(ctx, cur_parent, alloc) && delGetChildCount(ctx, cur_parent) == 0)
+                {
+                    delRemoveChild(ctx, up_parent, cur_parent);
+                    removed_empty_inline = true;
+                }
                 JS_FreeValue(ctx, cur_parent);
                 cur_parent = up_parent;
-                cur_idx = pidx + 1;
+                cur_idx = if (removed_empty_inline) pidx else pidx + 1;
                 continue;
             }
         }
@@ -22318,17 +22599,19 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
 
     const ov_fn = getValueOverrideSlice(ctx, st, "fontname", alloc);
     const ov_fs = getValueOverrideSlice(ctx, st, "fontsize", alloc);
+    const ov_fs_inner = getInnerFontSizeOverrideSlice(ctx, st, alloc);
     const ov_fg = getValueOverrideSlice(ctx, st, "forecolor", alloc);
     const ov_bg = getValueOverrideSlice(ctx, st, "backcolor", alloc);
     const ov_link = getValueOverrideSlice(ctx, st, "createlink", alloc);
     defer if (ov_fn != null) unsafe { alloc.free(ov_fn.?); }
     defer if (ov_fs != null) unsafe { alloc.free(ov_fs.?); }
+    defer if (ov_fs_inner != null) unsafe { alloc.free(ov_fs_inner.?); }
     defer if (ov_fg != null) unsafe { alloc.free(ov_fg.?); }
     defer if (ov_bg != null) unsafe { alloc.free(ov_bg.?); }
     defer if (ov_link != null) unsafe { alloc.free(ov_link.?); }
     const has_saved_wrappers = saved_wrappers.items.len > 0 && !stepped_into_wrappers;
     const has_bool_overrides = hasAnyBoolStyleOverride(ctx, st);
-    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || ov_link != null || has_bool_overrides || saved_fg != null || has_saved_wrappers;
+    const has_overrides = ov_fn != null || ov_fs != null || ov_fs_inner != null || ov_fg != null || ov_bg != null || ov_link != null || has_bool_overrides || saved_fg != null || has_saved_wrappers;
 
     // If range is in an Element, remove trailing/placeholder <br> or step into adjacent Text node
     {
@@ -22481,6 +22764,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                    if (ov_fs_inner != null && ov_fs == null &&
+                        (isNodeStyledForCommand(ctx, tn, "subscript") || isNodeStyledForCommand(ctx, tn, "superscript")))
+                    {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs_inner.?, style_with_css);
+                    }
                     const end_off = utf16LenOfUtf8(text_val);
                     setRangeEndpoints(ctx, range, tn, end_off, tn, end_off);
                     JS_FreeValue(ctx, tn);
@@ -22582,6 +22870,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     }
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                     if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                    if (ov_fs_inner != null && ov_fs == null &&
+                        (isNodeStyledForCommand(ctx, tn, "subscript") || isNodeStyledForCommand(ctx, tn, "superscript")))
+                    {
+                        wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs_inner.?, style_with_css);
+                    }
                     clearAllValueOverrides(ctx, st);
                     clearAllStyleOverrides(ctx, st);
                 }
@@ -22603,6 +22896,11 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 }
                 if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
                 if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
+                if (ov_fs_inner != null && ov_fs == null &&
+                    (isNodeStyledForCommand(ctx, tn, "subscript") || isNodeStyledForCommand(ctx, tn, "superscript")))
+                {
+                    wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs_inner.?, style_with_css);
+                }
                 clearAllValueOverrides(ctx, st);
                 clearAllStyleOverrides(ctx, st);
                 const end_off_el = utf16LenOfUtf8(text_val);
