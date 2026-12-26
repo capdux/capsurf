@@ -15898,6 +15898,10 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
                     prev_b -= 1;
                 }
             }
+        } else if (ws_mode == 0 && prev_b < cur_b && full_s[prev_b] == '\n') {
+            while (prev_b > 0 && (full_s[prev_b - 1] == ' ' || full_s[prev_b - 1] == '\t')) {
+                prev_b -= 1;
+            }
         }
         const deleted_was_space = delIsSpaceOrNbspSlice(full_s[prev_b..cur_b]);
         const deleted_was_ascii_space = (prev_b < cur_b && full_s[prev_b] == ' ');
@@ -15997,7 +16001,7 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
         }
         const new_so = utf16LenOfUtf8(full_s[0..prev_b]);
         unsafe { * = JS_SetPropertyStr(ctx, text_node, "data", jsNewString(ctx, buf.items)); }
-        if (ws_mode == 1) {
+        if (ws_mode == 1 || ws_mode == 2) {
             delEnsurePreTrailingNewlineBr(ctx, doc, text_node, buf.items, new_so, host, alloc);
         }
         setRangeEndpoints(ctx, range, text_node, new_so, text_node, new_so);
@@ -16015,7 +16019,7 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
                     next_b += 1;
                 }
             }
-        } else if (ws_mode == 2 && cur_b < next_b && full_s[cur_b] == '\n') {
+        } else if ((ws_mode == 2 || ws_mode == 0) && cur_b < next_b && full_s[cur_b] == '\n') {
             while (next_b < full_s.len && (full_s[next_b] == ' ' || full_s[next_b] == '\t')) {
                 next_b += 1;
             }
@@ -16056,7 +16060,7 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
             return true;
         }
         unsafe { * = JS_SetPropertyStr(ctx, text_node, "data", jsNewString(ctx, buf.items)); }
-        if (ws_mode == 1) {
+        if (ws_mode == 1 || ws_mode == 2) {
             delEnsurePreTrailingNewlineBr(ctx, doc, text_node, buf.items, so, host, alloc);
         }
         setRangeEndpoints(ctx, range, text_node, so, text_node, so);
@@ -16613,6 +16617,60 @@ fn delStripEmptyTextChildren(ctx: *JSContext, container: JSValue) {
     JS_FreeValue(ctx, ch);
 }
 
+fn delIsCollapsibleOrNbspOnlyText(ctx: *JSContext, elem: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(elem) || getPropInt(ctx, elem, "nodeType", 0) != 1) return false;
+    if (lbGetWhiteSpaceMode(ctx, elem, alloc) == 1) return false;
+    let c = getPropCStr(ctx, elem, "firstChild");
+    let guard: usize = 0;
+    while (jsIsObj(c) && guard < 128) : (guard += 1) {
+        if (getPropInt(ctx, c, "nodeType", 0) != 3) {
+            JS_FreeValue(ctx, c);
+            return false;
+        }
+        const tv = getPropCStr(ctx, c, "data");
+        if (!jsIsUndefined(tv)) {
+            if (s := valueToSlice(ctx, tv, alloc)) {
+                let i: usize = 0;
+                while (i < s.len) {
+                    const ch = s[i];
+                    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+                        i += 1;
+                    } else if (i + 1 < s.len && ch == 0xC2 && s[i + 1] == 0xA0) {
+                        i += 2;
+                    } else {
+                        unsafe { alloc.free(s); }
+                        JS_FreeValue(ctx, tv);
+                        JS_FreeValue(ctx, c);
+                        return false;
+                    }
+                }
+                unsafe { alloc.free(s); }
+            }
+        }
+        JS_FreeValue(ctx, tv);
+        const next = getPropCStr(ctx, c, "nextSibling");
+        JS_FreeValue(ctx, c);
+        c = next;
+    }
+    const reached_end = !jsIsObj(c);
+    JS_FreeValue(ctx, c);
+    return reached_end;
+}
+
+fn delStripWhitespaceTextChildren(ctx: *JSContext, container: JSValue) {
+    let ch = getPropCStr(ctx, container, "firstChild");
+    let guard: usize = 0;
+    while (jsIsObj(ch) && guard < 1024) : (guard += 1) {
+        const nxt = getPropCStr(ctx, ch, "nextSibling");
+        if (getPropInt(ctx, ch, "nodeType", 0) == 3) {
+            delRemoveChild(ctx, container, ch);
+        }
+        JS_FreeValue(ctx, ch);
+        ch = nxt;
+    }
+    JS_FreeValue(ctx, ch);
+}
+
 fn delEnsureBlockPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, container: JSValue, alloc: std.mem.Allocator) {
     if (!jsIsObj(container) || getPropInt(ctx, container, "nodeType", 0) != 1) return;
     if (delGetChildCount(ctx, container) != 0) return;
@@ -17123,16 +17181,26 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         // Batch2749a: ensure emptied start_block/end_block (e.g. last <p> when
         // delReplaceEmptyHostPWithBr skips it, or cross-cell <th>/<td> deletes)
         // still receive a placeholder <br> without stealing caret from start_block.
-        if (jsIsObj(start_block) && (delGetChildCount(ctx, start_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, start_block))) {
+        const cross_block_del = jsIsObj(start_block) && jsIsObj(end_block) && !jsStrictEq(start_block, end_block);
+        const start_block_ws_only = cross_block_del && delIsCollapsibleOrNbspOnlyText(ctx, start_block, alloc);
+        if (jsIsObj(start_block) && (delGetChildCount(ctx, start_block) == 0 || isElemEmptyOrEmptyTextOnly(ctx, start_block) || start_block_ws_only)) {
             const sbp = getPropCStr(ctx, start_block, "parentNode");
             const sb_connected = jsIsObj(sbp);
             JS_FreeValue(ctx, sbp);
             if (sb_connected && !(orig_sc_is_host && delReplaceEmptyHostPWithBr(ctx, doc, range, start_block, host, alloc))) {
                 if (delIsTableCellElem(ctx, start_block, alloc)) {
-                    delStripEmptyTextChildren(ctx, start_block);
+                    if (start_block_ws_only) {
+                        delStripWhitespaceTextChildren(ctx, start_block);
+                    } else {
+                        delStripEmptyTextChildren(ctx, start_block);
+                    }
                     delEnsureTableCellPlaceholderBr(ctx, doc, range, start_block, alloc);
                 } else if (isBlockNodeForEditing(ctx, start_block)) {
-                    delStripEmptyTextChildren(ctx, start_block);
+                    if (start_block_ws_only) {
+                        delStripWhitespaceTextChildren(ctx, start_block);
+                    } else {
+                        delStripEmptyTextChildren(ctx, start_block);
+                    }
                     delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
                 }
             }
