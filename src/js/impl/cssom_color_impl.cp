@@ -3355,7 +3355,6 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
 
     if (std.mem.eql(u8, fn_low, "lab") || std.mem.eql(u8, fn_low, "lch")) {
         const labCh = convertColor(parsedOrigin, "lab") orelse return val;
-        const oL = chOrZero(labCh[0]);
         const oaLab = chOrZero(labCh[1]);
         const obLab = chOrZero(labCh[2]);
         if (std.mem.eql(u8, fn_low, "lab")) {
@@ -3419,7 +3418,6 @@ fn resolveRelativeColorImpl(alloc: std.mem.Allocator, val: []const u8, currentCo
 
     if (std.mem.eql(u8, fn_low, "oklab") || std.mem.eql(u8, fn_low, "oklch")) {
         const okCh = convertColor(parsedOrigin, "oklab") orelse return val;
-        const oL = chOrZero(okCh[0]);
         const oaOk = chOrZero(okCh[1]);
         const obOk = chOrZero(okCh[2]);
         if (std.mem.eql(u8, fn_low, "oklab")) {

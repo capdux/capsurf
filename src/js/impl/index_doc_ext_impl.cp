@@ -2955,7 +2955,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     if (deIsInvalidAttrName(name)) {
         const msg = std.fmt.allocPrint(arena, "Failed to execute 'createAttribute' on 'Document': The string provided ('{s}') is not a valid attribute name.", .{name}) catch return jsException();
         defer unsafe { arena.free(msg); }
-        const ex = deThrowDomEx(ctx, msg, "InvalidCharacterError");
+        * = deThrowDomEx(ctx, msg, "InvalidCharacterError");
         const exc = JS_GetException(ctx);
         if (deIsObj(exc)) {
             deDefineValuePropSafe(ctx, global, exc, "code", jsInt(5), false, true, false);

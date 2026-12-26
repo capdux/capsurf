@@ -91,7 +91,7 @@ pub enum LayoutDisplay: u8 {
     }
 
     fn isInlineFlow(): bool {
-        return _ == .Inline;
+        return _ == .Inline || _ == .InlineListItem;
     }
 
     fn isFlexContainer(): bool {

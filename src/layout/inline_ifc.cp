@@ -2228,7 +2228,7 @@ fn ifc_solveLineVerticalAlignment(
     const start_i: usize = @as(usize, line.first_frag);
     const count: usize = @as(usize, line.frag_count);
     const end_i: usize = if (start_i + count <= fragments.len) start_i + count else fragments.len;
-    const line_frags: []InlineFragment = fragments[start_i..end_i];
+    const line_frags = fragments[start_i..end_i];
 
     // Phantom empty line without hard break collapses to zero height (CSS2.1 §9.4.2).
     if (line.is_phantom && !line.has_hard_break && line_frags.len == 0) {
@@ -2489,8 +2489,9 @@ fn ifc_solveLineVerticalAlignment(
         const anchor_off = ifc_anchorGlobalOffset(frag_anchors.items[fi], states.items);
         const total_off: f32 = anchor_off + frag_rel_offsets.items[fi];
         const frag_baseline: f32 = baseline_y + total_off;
-        line_frags[fi].baseline = frag_baseline;
-        line_frags[fi].y = frag_baseline - line_frags[fi].ascent;
+        const gfi = start_i + fi;
+        fragments[gfi].baseline = frag_baseline;
+        fragments[gfi].y = frag_baseline - fragments[gfi].ascent;
     }
 }
 
@@ -2624,7 +2625,7 @@ fn ifc_applyHorizontalAlignment(
     const end_i: usize = if (start_i + count <= fragments.len) start_i + count else fragments.len;
     if (start_i >= end_i) return;
 
-    const line_frags = fragments[start_i..end_i];
+    let line_frags = fragments[start_i..end_i];
     const phys = ifc_resolvePhysicalAlign(container_style.text_align, container_style.direction);
     const free_space: f32 = line.available_slot_width - line.width;
 

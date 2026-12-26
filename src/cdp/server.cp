@@ -3100,14 +3100,19 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             if (nav_state.pending_fetch_nav_active && loop_now_ms >= nav_state.pending_fetch_nav_deadline_ms) {
                 nav_state.pending_fetch_nav_active = false;
                 const fnav_req = CdpRequest.parse(nav_state.pending_fetch_nav_payload_buf[0..nav_state.pending_fetch_nav_payload_len]);
-                const fnav_sess = _.resolveSessionForRequest(fnav_req);
                 const req_id = nav_state.pending_fetch_nav_req_id_buf[0..nav_state.pending_fetch_nav_req_id_len];
-                if (p := fnav_sess.fetch_state.findParked(req_id)) {
-                    p.verdict = InterceptVerdict.Continue;
+                {
+                    const fnav_sess = _.resolveSessionForRequest(fnav_req);
+                    if (p := fnav_sess.fetch_state.findParked(req_id)) {
+                        p.verdict = InterceptVerdict.Continue;
+                    }
                 }
                 _.dispatchCdpCommand(cur_active_fd, fnav_req, pending_promises, nav_state) catch break;
-                if (p := fnav_sess.fetch_state.findParked(req_id)) {
-                    p.reset();
+                {
+                    const fnav_sess_after = _.resolveSessionForRequest(fnav_req);
+                    if (p := fnav_sess_after.fetch_state.findParked(req_id)) {
+                        p.reset();
+                    }
                 }
             }
 

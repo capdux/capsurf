@@ -118,9 +118,7 @@ pub fn ipv6Space(host: []const u8): AddressSpace {
         }
         if (colon_pos := std.mem.indexOfScalar(u8, rest, ':')) {
             const hi_str = rest[0..colon_pos];
-            const lo_str = rest[colon_pos + 1 ..];
             const hi = std.fmt.parseInt(u16, hi_str, 16) catch 0;
-            const lo = std.fmt.parseInt(u16, lo_str, 16) catch 0;
             const a = @as(u8, @intCast(hi >> 8));
             const b = @as(u8, @intCast(hi & 0xff));
             if (a == 127 || a == 0) return AddressSpace.loopback;

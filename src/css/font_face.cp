@@ -905,7 +905,6 @@ pub fn resolvePseudoContentExpr(
                     // Unquote CSS string literal fallback (e.g. `attr(icon, "* ")`)
                     const used_fallback = (aval == null) || (parsed.fallback != null && std.mem.eql(u8, raw_res, parsed.fallback.?));
                     if (used_fallback && res.len >= 2 && ((res[0] == '"' && res[res.len - 1] == '"') || (res[0] == '\'' && res[res.len - 1] == '\''))) {
-                        const fq = res[0];
                         let k: usize = 1;
                         while (k + 1 < res.len) : (k += 1) {
                             if (res[k] == '\\' && k + 2 < res.len) k += 1;

@@ -1865,7 +1865,15 @@ fn sanitizeInlineStyle(raw: []const u8): []const u8 {
         }
         i += 1;
     }
-    return internResolvedCustomProp(buf[0..out_len]);
+    if (out_len == 0) return " ";
+    const cp_n = @min(out_len, g_resolved_cp_pool.len);
+    if (g_resolved_cp_pos + cp_n > g_resolved_cp_pool.len) {
+        g_resolved_cp_pos = 0;
+    }
+    const cp_start = g_resolved_cp_pos;
+    @memcpy(g_resolved_cp_pool[cp_start .. cp_start + cp_n], buf[0..cp_n]);
+    g_resolved_cp_pos += cp_n;
+    return g_resolved_cp_pool[cp_start .. cp_start + cp_n];
 }
 
 fn cssStripCollectorNewlineOnOpenString(css_text: []const u8): []const u8 {

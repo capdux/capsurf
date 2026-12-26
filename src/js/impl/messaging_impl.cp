@@ -128,6 +128,8 @@ fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
     return unsafe { JS_NewStringLen(ctx, @ptrCast(s.ptr), s.len) };
 }
 
+let empty_msg_u8: [0]u8 = [];
+
 fn freeOptSlice(alloc: std.mem.Allocator, s: []u8) {
     // Owned slices stored inside QuickJS opaque BroadcastChannelData (freed in finalizer).
     if (s.len > 0) {
@@ -137,12 +139,10 @@ fn freeOptSlice(alloc: std.mem.Allocator, s: []u8) {
 
 fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
     if (s.len == 0) {
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return empty_msg_u8[0..0];
     }
     const out = unsafe { alloc.alloc(u8, s.len) } catch {
-        let empty: [0]u8 = [];
-        return empty[0..0];
+        return empty_msg_u8[0..0];
     };
     @memcpy(out, s);
     return out;
