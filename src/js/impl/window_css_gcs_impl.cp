@@ -3178,6 +3178,10 @@ fn gcsIsSizingOnlyProp(k: []const u8): bool {
         std.mem.eql(u8, k, "flex-basis");
 }
 
+fn gcsIsFastSinglePart1Prop(k: []const u8): bool {
+    return gcsIsSizingOnlyProp(k) || std.mem.eql(u8, k, "display");
+}
+
 fn gcsSizingPropNeedsMid(k: []const u8): bool {
     return std.mem.eql(u8, k, "min-width") ||
         std.mem.eql(u8, k, "max-width") ||
@@ -3326,7 +3330,7 @@ fn gcsTryFastSingleSizingComputed(
     live_doc: JSValue,
     prop_kebab: []const u8,
 ): ([]const u8)? {
-    if (!gcsIsSizingOnlyProp(prop_kebab)) return null;
+    if (!gcsIsFastSinglePart1Prop(prop_kebab)) return null;
     if (normalized_pseudo.len != 0) return null;
     if (!gcsIsObj(element) || gcsGetNodeType(ctx, element) != 1 || !gcsIsConnected(ctx, element)) return null;
     if (g_in_gcs_vp_dims) return null;
@@ -6268,7 +6272,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
             return jsNewString(ctx, fast_align);
         }
     }
-    if (gcsIsSizingOnlyProp(p_low) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
+    if (gcsIsFastSinglePart1Prop(p_low) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
         if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, p_low)) {
             return jsNewString(ctx, fast_sz);
         }
@@ -6608,7 +6612,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
             return jsNewString(ctx, fast_align);
         }
     }
-    if (gcsIsSizingOnlyProp(kebab_low_fast) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
+    if (gcsIsFastSinglePart1Prop(kebab_low_fast) && (cmap_is_null || gcsCheckAnimState(ctx, global_obj, element, st.normalized_pseudo, true))) {
         if (fast_sz := gcsTryFastSingleSizingComputed(ctx, alloc, global_obj, element, st.normalized_pseudo, live_doc, kebab_low_fast)) {
             return jsNewString(ctx, fast_sz);
         }
@@ -6842,7 +6846,7 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
                 return desc;
             }
             const kebab_low_fast = gcsToLowerAlloc(alloc, kebab);
-            if (gcsIsSizingOnlyProp(kebab_low_fast)) {
+            if (gcsIsFastSinglePart1Prop(kebab_low_fast)) {
                 const existing_cmap_d = JS_GetPropertyStr(ctx, state_obj, "cmap");
                 const cmap_is_null_d = gcsIsNullOrUndef(existing_cmap_d);
                 JS_FreeValue(ctx, existing_cmap_d);

@@ -6846,6 +6846,20 @@ pub struct ComputedStyle {
             .Colgroup => {
                 _.display = Display.tableColumnGroup();
             },
+            .Unknown => {
+                // Non-Element nodes (e.g. `#shadow-root` Document) and HTML5/legacy block tags
+                // absent from HtmlTag stay block; true unknown/custom elements (e.g. `<x>`, `<m>`)
+                // default to `inline` per CSS Display 3.
+                if (node.node_type != NodeType.Element
+                    || node.hasTag("search")
+                    || node.hasTag("dir")
+                    || node.hasTag("listing"))
+                {
+                    _.display = Display.block();
+                } else {
+                    _.display = Display.inlineFlow();
+                }
+            },
             * => {
                 _.display = Display.block();
             },
