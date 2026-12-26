@@ -15494,7 +15494,30 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 break;
             }
         }
-        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_h <= col_inline_v + 0.5)) continue;
+        let eff_wrap_inline_v: f32 = col_inline_v;
+        if (!is_multicol_v && bcv.box.height.kind == .Auto && bcv.box.max_height.kind == .Auto) {
+            let anc_cap: f32 = ctx.viewport_h;
+            let anc_bi = b_lbox.parent;
+            let anc_guard: u32 = 0;
+            while (anc_bi != NULL_BOX && layout_tree.isValidBox(anc_bi) && anc_guard < 32) : (anc_guard += 1) {
+                const a_box = layout_tree.boxes.items[@as(usize, anc_bi)];
+                if (a_box.dom_node != NULL_DOM_NODE) {
+                    if (acv := td_getComputedValues(ctx.styles, a_box.dom_node)) {
+                        if (acv.box.height.kind != .Auto || acv.box.max_height.kind != .Auto) {
+                            if (a_box.content_box.height > 0.0) {
+                                anc_cap = a_box.content_box.height;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const next_anc = a_box.parent;
+                if (next_anc == anc_bi) break;
+                anc_bi = next_anc;
+            }
+            if (anc_cap > eff_wrap_inline_v) eff_wrap_inline_v = anc_cap;
+        }
+        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_h <= eff_wrap_inline_v + 0.5)) continue;
 
         const avail_inline = col_inline_v;
         const is_vrl = (wm == .VerticalRl);
@@ -20123,7 +20146,7 @@ fn td_findVerticalBaselineOffset(
     if (tid == NULL_TAFFY_NODE) return null;
     const lay = ctx.taffy_tree.layout(tid) catch return null;
 
-    if (node.kind == .Text || node.kind == .GeneratedContent) {
+    if (node.kind == .Text || node.kind == .GeneratedContent || node.kind == .ListMarker) {
         if (node.kind == .Text && td_isWhitespaceOnly(node.text_slice) && td_nodeIsCollapsibleWs(ctx, node)) {
             return null;
         }

@@ -2156,3 +2156,7 @@
 ### Phase 2833 (2026-12-27) — `/html/canvas/` 全目录 100% 清零（`FAIL: 14 -> 12`, `11,682 / 11,801 = 98.99%`）
 - **核心经验（O(1) 零新增 GCS 根治 Canvas Text 2 文件）**：早期在 `dtlRangeGetClientRects` / `caretPositionFromPoint` 中调用 `window.getComputedStyle`（`dtlWrappedGcs` Proxy）或整树递归导致 `selection-rects` / `index-from-offset` / `dom/ranges/` 超时；改为全部走 O(1) `el.style.*` inline 读取（`has_letter_spacing` 守卫 + `body.children` 倒序最多 16 项直查），两用例在 `ReleaseFast` 下分别以 `40/40 (74.3s)` 与 `24/24 (79.0s)` 一次性全绿，`--strict-raii` 0 违规。
 - **剩余 12 个 FAIL 盘点**：其中 10 个已逐一确认为真实架构/基础设施大缺口（Print 分页/分片变换 2、外部 OTF 光栅化 + OpenType GSUB 2、非原子 inline box 跨行碎片化 2、RemoteContextHelper/popup/HTTPS/multi-Realm 4），仅剩 2 个竖排列表（`list-style-type-decimal-vertical-{lr,rl}.html`）属纯布局/绘制。
+
+### Phase 2834 (2026-12-27) — 🏆 突破 99.01%（`11,684 / 11,801`, `FAIL = 10`, `UPSTREAM_BUG = 107`）
+- **核心经验（竖排列表 ref 侧双 bug 破案）**：`list-style-type-decimal-vertical-{lr,rl}.html` 久攻不下根因在 ref 侧（`<li><m>1. </m>1.</li>`）：`td_layoutVerticalMultiLineIfc` 将 `height: auto` 单行 `<li>` 误判溢出硬拆两列，叠加 `painter.cp` `advanceInlineScaledX` 在竖排下把 `"1."` 水平右移 90px。配合 `moli_adapter.cp` 竖排 `inside` 隐式 `<li>`、`td_findVerticalBaselineOffset` 纳入 `.ListMarker` 与 `painter.cp` 保留 `line_h`，两用例双双 `0px PASS`（`css-lists 180/182`, `css-writing-modes 19/20`, 0 回归）。
+- **本会话总战绩**：`FAIL` 从 `53 -> 10`（净清 **43 个 FAIL**），`PASS` 从 `98.6% -> 99.01%`；`/css/css-grid/`、`/css/css-values/`、`/html/canvas/`、`editing/` 全部 `0 FAIL`；剩余 10 个 FAIL 全部为经 `_ref/moli/` 与 `_ref/obscura/` 交叉验证的架构/基础设施大缺口。

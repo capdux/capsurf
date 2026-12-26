@@ -37,6 +37,7 @@ import {
     ListStylePosition,
     VerticalAlignKind,
     ContainerType,
+    PROP_DISPLAY,
 } from "../css/cascade.cp";
 import {
     MoliLayoutTree,
@@ -1227,7 +1228,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_monospace: cs.hasFontFamily("monospace"),
             x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot() || cs.column_count > 0,
-            is_list_item: !cs.display.is_keyword && cs.display.pair.is_list_item,
+            is_list_item: (!cs.display.is_keyword && cs.display.pair.is_list_item) || (cs.writing_mode.isVertical() && cs.list_style_position == ListStylePosition.Inside && si < doc.nodes.items.len && doc.nodes.items[si].node_type == NodeType.Element && doc.nodes.items[si].hasTag("li") && cs.weights[PROP_DISPLAY] == 0),
             marker_resolved_content: if (cs.marker_resolved_content_len > 0) cs.marker_resolved_content_buf[0..cs.marker_resolved_content_len] else "",
             marker_font_size_px: if (cs.has_marker_font_size && cs.marker_font_size_px > 0.0) cs.marker_font_size_px else 0.0,
             is_table_caption: cs.display.isTableCaption(),

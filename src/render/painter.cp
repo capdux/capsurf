@@ -10225,7 +10225,7 @@ fn paintNodeCore(
                     const mlbox = &opts.layout_boxes[@as(usize, node_id)];
                     marker_x = r.x + mlbox.list_marker_x;
                     marker_y = r.y + mlbox.list_marker_y;
-                    line_h = if (is_vert_m) 0.0 else mlbox.list_marker_h;
+                    line_h = mlbox.list_marker_h;
                 } else {
                     let first_text_x: f32? = null;
                     const has_before_li_marker = style.has_before_content && style.before_content_len > 0 && (if (bd := style.before_display) bd.isListItem() else false);
@@ -11646,7 +11646,8 @@ fn paintNodeCore(
                                     need_inline_advance = true;
                                 }
                             }
-                            if (need_inline_advance) {
+                            const parent_is_vert_adv = if (ps_adv := p_style_opt) ps_adv.writing_mode.isVertical() else false;
+                            if (need_inline_advance && !parent_is_vert_adv) {
                                 // Advance text_x past preceding inline / display:contents siblings on the same line
                                 // so scaled bitmap glyphs match single-node inline runs.
                                 let ifc_root = parent_id;

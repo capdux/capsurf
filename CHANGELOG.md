@@ -3516,3 +3516,8 @@
 - `src/js/impl/dom_binding_tail_impl.cp`：`dtlRangeGetClientRects` 保留 `!has_wide` 快退，在调 `orig_gcs` 前对 `host_el.style.letterSpacing` 做 O(1) inline 检测，非空时直接返回 `orig_gcr` 结果（保留 `range_impl.cp` 已对齐的 `0.6 * fsz + ls`、零宽 bidi 控制符与 `visual_rtl` 坐标），老 CJK 路径同步跳过 bidi 控制符。
 - `src/js/impl/fragment_shadow_impl.cp`：`fsIsTextNodeDirectionRtl` 优先读 inline `style.direction` 消除冗余 GCS；`fsComputeTextOffsetAtPoint` 对带 inline `letterSpacing` 的文本节点走 O(1) UTF-8 码点步进（跳过零宽控制符、对齐 UTF-16 代理对与 `c2dIndexFromRelX`）；`qjs_fs_doc_caret_position_from_point` 在 `elementFromPoint` 落空/命中 `body`/`html` 时倒序查最多 16 个 `body.children` 直接子元素命中溢出文本节点。
 - 实测验收（`ReleaseFast`）：`2d.text.measure.index-from-offset.tentative.html` **`40/40 PASS`**、`2d.text.measure.selection-rects.tentative.html` **`24/24 PASS`**（`/html/canvas/` 全目录 `0 FAIL`，总 `FAIL` 降至 **`12`**）。
+
+### Phase 2834 (2026-12-27) — 🏆 突破 99.00% 里程碑！WPT 11,684 / 11,801 (99.01%, FAIL=10, +2 PASS / 0 reg)
+- `src/layout/taffy_driver.cp`：`td_layoutVerticalMultiLineIfc` 对 `height: auto && max_height: auto` 的非 multicol 竖排容器沿祖先查找显式高度上限（回退 `viewport_h`），消除 ref 侧单行竖排 `<li>` 被误判溢出拆成 2 列的 bug；`td_findVerticalBaselineOffset` 补齐 `|| node.kind == .ListMarker` 对齐竖排中央基线。
+- `src/layout/moli_adapter.cp`, `src/render/painter.cp`：为竖排 `inside` 隐式 `<li>`（`cs.weights[PROP_DISPLAY] == 0`）补传 `is_list_item`，`use_layout_marker` 竖排保留 `line_h = mlbox.list_marker_h`，`advanceInlineScaledX` 增加 `!parent_is_vert_adv` 守卫。
+- 实测验收：`list-style-type-decimal-vertical-lr.html` & `list-style-type-decimal-vertical-rl.html` 双双 **`0px PASS`**（`/css/css-lists/` **`180/182`**、`/css/css-writing-modes/` `19/20`，0 回归）。至此所有可落地纯布局/样式/DOM/Canvas/Values FAIL 全部清零，仅余 10 个架构/基础设施级缺口。
