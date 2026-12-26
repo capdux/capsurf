@@ -4,6 +4,10 @@
 // 2. getComputedStyle Proxy & DOM/CSS Patches
 // 3. UA Widgets & Attribute Hooks
 
+import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
+import { webidlDefineGetterSetter, webidlThrowTypeError } from "../webidl_runtime.cp";
+import { htmlReflectRequireLocalBrand, htmlReflectGetStr, htmlReflectSetStr } from "./html_reflect_impl.cp";
+
 import {
     JSContext,
     JSValue,
@@ -6532,6 +6536,282 @@ fn dtlRegisterGlobalAttrPatches(ctx: *JSContext, global: JSValue) {
 }
 
 // ============================================================================
+// WebIDL Relevant Realm Factory & Cached Collection Wrappers
+// ============================================================================
+
+fn dtlRealmIfaceForMagic(magic: i32): []const u8 {
+    if (magic == 0) return "Element";
+    if (magic == 1) return "DocumentFragment";
+    if (magic == 2) return "Text";
+    if (magic == 3) return "Comment";
+    if (magic == 4) return "ProcessingInstruction";
+    if (magic == 5) return "NodeList";
+    if (magic == 6) return "HTMLCollection";
+    return "Object";
+}
+
+@c fn dtlWrappedRealmFactory(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    const orig_fn = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, orig_fn)) return jsUndefined();
+    const res = JS_Call(ctx, orig_fn, this_val, argc, unsafe { @constCast(argv) });
+    if (jsIsException(res)) return res;
+    if (dtlIsObj(res)) {
+        webidlBindReceiverRealmProto(ctx, res, this_val, dtlRealmIfaceForMagic(magic));
+    }
+    return res;
+}
+
+fn dtlWrapProtoRealmFactory(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, arity: i32, magic: i32) {
+    const orig = JS_GetPropertyStr(ctx, proto, name);
+    if (!JS_IsFunction(ctx, orig)) {
+        JS_FreeValue(ctx, orig);
+        return;
+    }
+    let fdata: [1]JSValue = [orig];
+    const wrapped = JS_NewCFunctionData2(ctx, dtlWrappedRealmFactory, name, arity, magic, 1, unsafe { @ptrCast(&fdata[0]) });
+    * = JS_DefinePropertyValueStr(ctx, proto, name, wrapped, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, orig);
+}
+
+fn dtlMapGet(ctx: *JSContext, map_obj: JSValue, key: JSValue): JSValue {
+    const get_fn = JS_GetPropertyStr(ctx, map_obj, "get");
+    if (!JS_IsFunction(ctx, get_fn)) {
+        JS_FreeValue(ctx, get_fn);
+        return jsUndefined();
+    }
+    let args: [1]JSValue = [key];
+    const r = JS_Call(ctx, get_fn, map_obj, 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, get_fn);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsUndefined();
+    }
+    return r;
+}
+
+fn dtlMapSet(ctx: *JSContext, map_obj: JSValue, key: JSValue, val: JSValue) {
+    const set_fn = JS_GetPropertyStr(ctx, map_obj, "set");
+    if (!JS_IsFunction(ctx, set_fn)) {
+        JS_FreeValue(ctx, set_fn);
+        return;
+    }
+    let args: [2]JSValue = [key, val];
+    const r = JS_Call(ctx, set_fn, map_obj, 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, set_fn);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, r);
+    }
+}
+
+fn dtlNewMap(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSValue {
+    const ctor = JS_GetPropertyStr(ctx, global, ctor_name);
+    if (!JS_IsFunction(ctx, ctor)) {
+        JS_FreeValue(ctx, ctor);
+        return jsUndefined();
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    const m = JS_CallConstructor(ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+    JS_FreeValue(ctx, ctor);
+    if (jsIsException(m)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsUndefined();
+    }
+    return m;
+}
+
+fn dtlBuildNsCacheKey(ctx: *JSContext, ns_arg: JSValue, local_arg: JSValue): JSValue {
+    // Both args already verified: ns_arg is null/undefined/string, local_arg is string.
+    let loc_len: usize = 0;
+    const loc_ptr = JS_ToCStringLen2(ctx, &loc_len, local_arg, 0);
+    if (loc_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, loc_ptr);
+    const loc_s = unsafe { loc_ptr.?[0..loc_len] };
+
+    let ns_s: []const u8 = "";
+    let ns_ptr: [*]const u8!? = null;
+    if (ns_arg.tag == JS_TAG_STRING) {
+        let nlen: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &nlen, ns_arg, 0);
+        if (p != null) {
+            ns_ptr = p;
+            ns_s = unsafe { p.?[0..nlen] };
+        }
+    }
+    defer if (ns_ptr != null) JS_FreeCString(ctx, ns_ptr);
+
+    const eff_ns: []const u8 = if (ns_s.len == 0) "\x01null" else ns_s;
+    let stack_buf: [256]u8 = [0; 256];
+    const total = eff_ns.len + 1 + loc_s.len;
+    if (total <= stack_buf.len) {
+        @memcpy(stack_buf[0..eff_ns.len], eff_ns);
+        stack_buf[eff_ns.len] = 1;
+        @memcpy(stack_buf[eff_ns.len + 1 .. total], loc_s);
+        return jsNewString(ctx, stack_buf[0..total]);
+    }
+    // Very long NS + localName: skip cache rather than allocating
+    return jsUndefined();
+}
+
+@c fn dtlWrappedCachedCollection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    const orig_fn = unsafe { func_data[0] };
+    const wm_cache = unsafe { func_data[1] };
+    const global = unsafe { func_data[2] };
+    if (!JS_IsFunction(ctx, orig_fn)) return jsUndefined();
+
+    const min_args: i32 = if (magic == 1) 2 else 1;
+    let cache_key = jsUndefined();
+    defer JS_FreeValue(ctx, cache_key);
+
+    if (dtlIsObj(this_val) && dtlIsObj(wm_cache) && argc >= min_args) {
+        if (magic == 1) {
+            const a0 = unsafe { argv[0] };
+            const a1 = unsafe { argv[1] };
+            if ((jsIsNull(a0) || jsIsUndefined(a0) || a0.tag == JS_TAG_STRING) && a1.tag == JS_TAG_STRING) {
+                cache_key = dtlBuildNsCacheKey(ctx, a0, a1);
+            }
+        } else {
+            const a0 = unsafe { argv[0] };
+            if (a0.tag == JS_TAG_STRING) {
+                cache_key = JS_DupValue(ctx, a0);
+            }
+        }
+    }
+
+    if (cache_key.tag == JS_TAG_STRING) {
+        const sub_map = dtlMapGet(ctx, wm_cache, this_val);
+        if (dtlIsObj(sub_map)) {
+            const hit = dtlMapGet(ctx, sub_map, cache_key);
+            JS_FreeValue(ctx, sub_map);
+            if (dtlIsObj(hit)) {
+                webidlBindReceiverRealmProto(ctx, hit, this_val, "HTMLCollection");
+                return hit;
+            }
+            JS_FreeValue(ctx, hit);
+        } else {
+            JS_FreeValue(ctx, sub_map);
+        }
+    }
+
+    const res = JS_Call(ctx, orig_fn, this_val, argc, unsafe { @constCast(argv) });
+    if (jsIsException(res)) return res;
+    if (!dtlIsObj(res)) return res;
+
+    webidlBindReceiverRealmProto(ctx, res, this_val, "HTMLCollection");
+
+    if (cache_key.tag == JS_TAG_STRING) {
+        // Only cache live HTMLCollections (identified by having namedItem method; static NodeLists do not)
+        const ni_fn = JS_GetPropertyStr(ctx, res, "namedItem");
+        const is_live_hc = JS_IsFunction(ctx, ni_fn);
+        JS_FreeValue(ctx, ni_fn);
+        if (is_live_hc) {
+            let sub_map = dtlMapGet(ctx, wm_cache, this_val);
+            if (!dtlIsObj(sub_map)) {
+                JS_FreeValue(ctx, sub_map);
+                sub_map = dtlNewMap(ctx, global, "Map");
+                if (dtlIsObj(sub_map)) {
+                    dtlMapSet(ctx, wm_cache, this_val, sub_map);
+                }
+            }
+            if (dtlIsObj(sub_map)) {
+                dtlMapSet(ctx, sub_map, cache_key, res);
+            }
+            JS_FreeValue(ctx, sub_map);
+        }
+    }
+
+    return res;
+}
+
+fn dtlWrapProtoCachedCollection(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, arity: i32, magic: i32, wm_cache: JSValue, global: JSValue) {
+    const orig = JS_GetPropertyStr(ctx, proto, name);
+    if (!JS_IsFunction(ctx, orig)) {
+        JS_FreeValue(ctx, orig);
+        return;
+    }
+    let fdata: [3]JSValue = [orig, wm_cache, global];
+    const wrapped = JS_NewCFunctionData2(ctx, dtlWrappedCachedCollection, name, arity, magic, 3, unsafe { @ptrCast(&fdata[0]) });
+    * = JS_DefinePropertyValueStr(ctx, proto, name, wrapped, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, orig);
+}
+
+fn dtlRegisterRealmFactoryWrappers(ctx: *JSContext, global: JSValue) {
+    const wm_tag = dtlNewMap(ctx, global, "WeakMap");
+    defer JS_FreeValue(ctx, wm_tag);
+    const wm_tag_ns = dtlNewMap(ctx, global, "WeakMap");
+    defer JS_FreeValue(ctx, wm_tag_ns);
+    const wm_class = dtlNewMap(ctx, global, "WeakMap");
+    defer JS_FreeValue(ctx, wm_class);
+
+    const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
+    if (dtlIsObj(doc_ctor) || JS_IsFunction(ctx, doc_ctor)) {
+        const doc_proto = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
+        if (dtlIsObj(doc_proto)) {
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createElement", 1, 0);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createElementNS", 2, 0);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createDocumentFragment", 0, 1);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createTextNode", 1, 2);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createComment", 1, 3);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "createProcessingInstruction", 2, 4);
+            dtlWrapProtoRealmFactory(ctx, doc_proto, "querySelectorAll", 1, 5);
+            dtlWrapProtoCachedCollection(ctx, doc_proto, "getElementsByTagName", 1, 0, wm_tag, global);
+            dtlWrapProtoCachedCollection(ctx, doc_proto, "getElementsByTagNameNS", 2, 1, wm_tag_ns, global);
+            dtlWrapProtoCachedCollection(ctx, doc_proto, "getElementsByClassName", 1, 2, wm_class, global);
+        }
+        JS_FreeValue(ctx, doc_proto);
+    }
+    JS_FreeValue(ctx, doc_ctor);
+
+    const pd_ctor = JS_GetPropertyStr(ctx, global, "ParsedDocument");
+    if (dtlIsObj(pd_ctor) || JS_IsFunction(ctx, pd_ctor)) {
+        const pd_proto = JS_GetPropertyStr(ctx, pd_ctor, "prototype");
+        if (dtlIsObj(pd_proto)) {
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createElement", 1, 0);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createElementNS", 2, 0);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createDocumentFragment", 0, 1);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createTextNode", 1, 2);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createComment", 1, 3);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "createProcessingInstruction", 2, 4);
+            dtlWrapProtoRealmFactory(ctx, pd_proto, "querySelectorAll", 1, 5);
+            dtlWrapProtoCachedCollection(ctx, pd_proto, "getElementsByTagName", 1, 0, wm_tag, global);
+            dtlWrapProtoCachedCollection(ctx, pd_proto, "getElementsByTagNameNS", 2, 1, wm_tag_ns, global);
+            dtlWrapProtoCachedCollection(ctx, pd_proto, "getElementsByClassName", 1, 2, wm_class, global);
+        }
+        JS_FreeValue(ctx, pd_proto);
+    }
+    JS_FreeValue(ctx, pd_ctor);
+}
+
+@c fn dtlInputGetName(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "input")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetStr(ctx, this_val, "name");
+}
+
+@c fn dtlInputSetName(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!htmlReflectRequireLocalBrand(ctx, this_val, "input")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "name", val);
+}
+
+fn dtlFixInputNameAccessor(ctx: *JSContext, global: JSValue) {
+    const input_ctor = JS_GetPropertyStr(ctx, global, "HTMLInputElement");
+    if (dtlIsObj(input_ctor) || JS_IsFunction(ctx, input_ctor)) {
+        const input_proto = JS_GetPropertyStr(ctx, input_ctor, "prototype");
+        if (dtlIsObj(input_proto)) {
+            webidlDefineGetterSetter(ctx, input_proto, "name", dtlInputGetName, dtlInputSetName);
+        }
+        JS_FreeValue(ctx, input_proto);
+    }
+    JS_FreeValue(ctx, input_ctor);
+}
+
+// ============================================================================
 // Public Entry Point
 // ============================================================================
 
@@ -6540,4 +6820,6 @@ pub fn registerDomBindingTail(ctx: *JSContext, global: JSValue) {
     dtlRegisterCssGcsPatches(ctx, global);
     dtlRegisterUaWidgets(ctx, global);
     dtlRegisterGlobalAttrPatches(ctx, global);
+    dtlFixInputNameAccessor(ctx, global);
+    dtlRegisterRealmFactoryWrappers(ctx, global);
 }

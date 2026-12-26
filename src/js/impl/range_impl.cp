@@ -2,6 +2,7 @@
 // Native CP implementation for AbstractRange, StaticRange & Range
 
 import { OwnedBytes, ManagedVec, ManagedAutoMap } from "cap:col";
+import { webidlBindReceiverRealmProto, webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -1149,7 +1150,11 @@ fn rangeSetEndInternal(ctx: *JSContext, range_obj: JSValue, data: *RangeData, no
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
-    return createRangeObject(ctx, null, data.start_container, data.start_offset, data.end_container, data.end_offset);
+    const cloned = createRangeObject(ctx, null, data.start_container, data.start_offset, data.end_container, data.end_offset);
+    if (!jsIsException(cloned)) {
+        webidlBindReceiverRealmProtoWithMark(ctx, cloned, this_val, "Range");
+    }
+    return cloned;
 }
 
 @c fn qjs_range_detach(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1792,6 +1797,7 @@ fn extractRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32,
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
     const frag = newDocumentFragmentForNode(ctx, data.start_container);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
+    webidlBindReceiverRealmProto(ctx, frag, this_val, "DocumentFragment");
     if (data.collapsed) return frag;
     if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {
         JS_FreeValue(ctx, frag);
@@ -1981,6 +1987,7 @@ fn cloneRangeInto(ctx: *JSContext, sc: JSValue, so: u32, ec: JSValue, eo: u32, f
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
     const frag = newDocumentFragmentForNode(ctx, data.start_container);
     if (jsIsException(frag) || !jsIsObj(frag)) return frag;
+    webidlBindReceiverRealmProto(ctx, frag, this_val, "DocumentFragment");
     if (data.collapsed) return frag;
     if (rangeHasContainedDoctype(ctx, data.start_container, data.start_offset, data.end_container, data.end_offset)) {
         JS_FreeValue(ctx, frag);

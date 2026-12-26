@@ -2,6 +2,7 @@
 // CDP Page Domain Handler for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/page.ts and vendor/kitesurf/packages/engine/src/eval/outbound.ts
 
+import * as BuildProfile from "../build_profile.cp";
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonBool, unescapeJsonString, MAX_CDP_EVENTS } from "./types.cp";
 import { CdpPageSession, escapeJsonString, DEFAULT_HTTP_USER_AGENT } from "./session.cp";
 import { TtyNavState, applyTtyNavParams } from "../tty/nav_params.cp";
@@ -1676,125 +1677,131 @@ pub struct PageHandler {
     }
 
     static fn handlePrintToPDF(session: *CdpPageSession, req: CdpRequest, out_buf: []u8): CdpResponse {
-        if (session.has_document) {
-            const drain_v = session.ctx.eval("(function(){if(typeof globalThis.__capsurf_drain_all_images==='function')globalThis.__capsurf_drain_all_images();})()");
-            session.ctx.freeValue(drain_v);
-            session.ctx.drainJobs();
-        }
+        comptime if (!BuildProfile.ENABLE_PDF_PRINT) {
+            * = session;
+            * = out_buf;
+            return CdpResponse.err(req.id, -32000, "Page.printToPDF is disabled in lite profile");
+        } else {
+            if (session.has_document) {
+                const drain_v = session.ctx.eval("(function(){if(typeof globalThis.__capsurf_drain_all_images==='function')globalThis.__capsurf_drain_all_images();})()");
+                session.ctx.freeValue(drain_v);
+                session.ctx.drainJobs();
+            }
 
-        let opts = PdfOptions{};
-        if (pw := extractJsonFloat(req.params_raw, "paperWidth")) {
-            if (pw > 0.0) opts.paper_width_in = @floatCast(pw);
-        }
-        if (ph := extractJsonFloat(req.params_raw, "paperHeight")) {
-            if (ph > 0.0) opts.paper_height_in = @floatCast(ph);
-        }
-        if (mt := extractJsonFloat(req.params_raw, "marginTop")) {
-            opts.margin_top_in = @floatCast(mt);
-            opts.has_explicit_margin_top = true;
-        }
-        if (mr := extractJsonFloat(req.params_raw, "marginRight")) {
-            opts.margin_right_in = @floatCast(mr);
-            opts.has_explicit_margin_right = true;
-        }
-        if (mb := extractJsonFloat(req.params_raw, "marginBottom")) {
-            opts.margin_bottom_in = @floatCast(mb);
-            opts.has_explicit_margin_bottom = true;
-        }
-        if (ml := extractJsonFloat(req.params_raw, "marginLeft")) {
-            opts.margin_left_in = @floatCast(ml);
-            opts.has_explicit_margin_left = true;
-        }
-        if (std.mem.indexOf(u8, req.params_raw, "\"landscape\":true") != null) {
-            opts.landscape = true;
-        }
-        if (std.mem.indexOf(u8, req.params_raw, "\"preferCSSPageSize\":true") != null) {
-            opts.prefer_css_page_size = true;
-        }
+            let opts = PdfOptions{};
+            if (pw := extractJsonFloat(req.params_raw, "paperWidth")) {
+                if (pw > 0.0) opts.paper_width_in = @floatCast(pw);
+            }
+            if (ph := extractJsonFloat(req.params_raw, "paperHeight")) {
+                if (ph > 0.0) opts.paper_height_in = @floatCast(ph);
+            }
+            if (mt := extractJsonFloat(req.params_raw, "marginTop")) {
+                opts.margin_top_in = @floatCast(mt);
+                opts.has_explicit_margin_top = true;
+            }
+            if (mr := extractJsonFloat(req.params_raw, "marginRight")) {
+                opts.margin_right_in = @floatCast(mr);
+                opts.has_explicit_margin_right = true;
+            }
+            if (mb := extractJsonFloat(req.params_raw, "marginBottom")) {
+                opts.margin_bottom_in = @floatCast(mb);
+                opts.has_explicit_margin_bottom = true;
+            }
+            if (ml := extractJsonFloat(req.params_raw, "marginLeft")) {
+                opts.margin_left_in = @floatCast(ml);
+                opts.has_explicit_margin_left = true;
+            }
+            if (std.mem.indexOf(u8, req.params_raw, "\"landscape\":true") != null) {
+                opts.landscape = true;
+            }
+            if (std.mem.indexOf(u8, req.params_raw, "\"preferCSSPageSize\":true") != null) {
+                opts.prefer_css_page_size = true;
+            }
 
-        let page_count: u32 = 1;
-        let media_w_pt: f32 = (if (opts.landscape) opts.paper_height_in else opts.paper_width_in) * 72.0;
-        let media_h_pt: f32 = (if (opts.landscape) opts.paper_width_in else opts.paper_height_in) * 72.0;
-        let styles_opt: ([]ComputedStyle)? = null;
-        defer if (styles_opt != null) { unsafe { session.allocator.free(styles_opt.?); } } // cross-module/optional buffer free
+            let page_count: u32 = 1;
+            let media_w_pt: f32 = (if (opts.landscape) opts.paper_height_in else opts.paper_width_in) * 72.0;
+            let media_h_pt: f32 = (if (opts.landscape) opts.paper_width_in else opts.paper_height_in) * 72.0;
+            let styles_opt: ([]ComputedStyle)? = null;
+            defer if (styles_opt != null) { unsafe { session.allocator.free(styles_opt.?); } } // cross-module/optional buffer free
 
-        if (session.has_document) {
-            const count = @max(@as(usize, 1), session.doc.nodeCount());
-            let css_buf = unsafe { session.allocator.alloc(u8, 65536) } catch null;
-            defer if (css_buf != null) { unsafe { session.allocator.free(css_buf.?); } } // cross-module/optional buffer free
-            let css_len: usize = 0;
-            if (css_buf != null) {
-                let snid: usize = 0;
-                while (snid < session.doc.nodes.items.len) : (snid += 1) {
-                    const sn = &session.doc.nodes.items[snid];
-                    if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
-                        if (sn.text_content.len > 0) {
-                            const copy_len = @min(sn.text_content.len, css_buf.?.len - css_len);
-                            @memcpy(css_buf.?[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
-                            css_len += copy_len;
-                        }
-                        let child = sn.first_child;
-                        while (child != NULL_NODE && @as(usize, child) < session.doc.nodes.items.len) : (child = session.doc.nodes.items[@as(usize, child)].next_sibling) {
-                            const scn = &session.doc.nodes.items[@as(usize, child)];
-                            if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
-                                const copy_len = @min(scn.text_content.len, css_buf.?.len - css_len);
-                                @memcpy(css_buf.?[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
+            if (session.has_document) {
+                const count = @max(@as(usize, 1), session.doc.nodeCount());
+                let css_buf = unsafe { session.allocator.alloc(u8, 65536) } catch null;
+                defer if (css_buf != null) { unsafe { session.allocator.free(css_buf.?); } } // cross-module/optional buffer free
+                let css_len: usize = 0;
+                if (css_buf != null) {
+                    let snid: usize = 0;
+                    while (snid < session.doc.nodes.items.len) : (snid += 1) {
+                        const sn = &session.doc.nodes.items[snid];
+                        if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+                            if (sn.text_content.len > 0) {
+                                const copy_len = @min(sn.text_content.len, css_buf.?.len - css_len);
+                                @memcpy(css_buf.?[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
                                 css_len += copy_len;
+                            }
+                            let child = sn.first_child;
+                            while (child != NULL_NODE && @as(usize, child) < session.doc.nodes.items.len) : (child = session.doc.nodes.items[@as(usize, child)].next_sibling) {
+                                const scn = &session.doc.nodes.items[@as(usize, child)];
+                                if (scn.node_type == NodeType.Text && scn.text_content.len > 0) {
+                                    const copy_len = @min(scn.text_content.len, css_buf.?.len - css_len);
+                                    @memcpy(css_buf.?[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
+                                    css_len += copy_len;
+                                }
                             }
                         }
                     }
                 }
-            }
-            const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-            if (opts.prefer_css_page_size) {
-                applyCssPageSize(full_css, &opts);
-            }
-            let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
-            defer if (sheet_ptr != null) {
-                sheet_ptr.?.deinit();
-                unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
-            } // cross-module/optional buffer free
-            if (sheet_ptr != null) {
-                sheet_ptr.?.* = StyleSheet{};
-                StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme, true);
-                styles_opt = unsafe { session.allocator.alloc(ComputedStyle, count) } catch null;
-                if (styles_opt != null) {
-                    const styles = styles_opt.?;
-                    Cascade.computeStyles(&session.doc, sheet_ptr.?, styles, 16.0);
-                    session.layout.computeLayout(&session.doc, styles) catch {};
-                    const pag = computePdfPagination(&session.doc, sheet_ptr.?, styles, &session.layout, opts);
-                    page_count = pag.page_count;
-                    media_w_pt = pag.media_width_pt;
-                    media_h_pt = pag.media_height_pt;
+                const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
+                if (opts.prefer_css_page_size) {
+                    applyCssPageSize(full_css, &opts);
+                }
+                let sheet_ptr = unsafe { std.heap.c_allocator.create(StyleSheet) } catch null;
+                defer if (sheet_ptr != null) {
+                    sheet_ptr.?.deinit();
+                    unsafe { std.heap.c_allocator.destroy(sheet_ptr.?); }
+                } // cross-module/optional buffer free
+                if (sheet_ptr != null) {
+                    sheet_ptr.?.* = StyleSheet{};
+                    StyleSheet.parseIntoWithMedia(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme, true);
+                    styles_opt = unsafe { session.allocator.alloc(ComputedStyle, count) } catch null;
+                    if (styles_opt != null) {
+                        const styles = styles_opt.?;
+                        Cascade.computeStyles(&session.doc, sheet_ptr.?, styles, 16.0);
+                        session.layout.computeLayout(&session.doc, styles) catch {};
+                        const pag = computePdfPagination(&session.doc, sheet_ptr.?, styles, &session.layout, opts);
+                        page_count = pag.page_count;
+                        media_w_pt = pag.media_width_pt;
+                        media_h_pt = pag.media_height_pt;
+                    }
                 }
             }
-        }
 
-        const pdf_bytes = if (session.has_document && styles_opt != null)
-            (renderPdfWithDocAlloc(session.allocator, &session.doc, styles_opt.?, &session.layout, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"))
-        else
-            (renderPdfAlloc(session.allocator, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"));
-        defer unsafe { session.allocator.free(pdf_bytes); } // cross-module buffer free
-        session.renderer_active = true;
-        session.frames_rendered += page_count;
+            const pdf_bytes = if (session.has_document && styles_opt != null)
+                (renderPdfWithDocAlloc(session.allocator, &session.doc, styles_opt.?, &session.layout, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"))
+            else
+                (renderPdfAlloc(session.allocator, page_count, media_w_pt, media_h_pt) catch return CdpResponse.err(req.id, -32000, "PDF generation failed"));
+            defer unsafe { session.allocator.free(pdf_bytes); } // cross-module buffer free
+            session.renderer_active = true;
+            session.frames_rendered += page_count;
 
-        const b64_str = Base64.encodeAlloc(session.allocator, pdf_bytes) catch return CdpResponse.err(req.id, -32000, "Base64 encoding failed");
-        defer unsafe { session.allocator.free(b64_str); } // cross-module buffer free
+            const b64_str = Base64.encodeAlloc(session.allocator, pdf_bytes) catch return CdpResponse.err(req.id, -32000, "Base64 encoding failed");
+            defer unsafe { session.allocator.free(b64_str); } // cross-module buffer free
 
-        const prefix = "{\"data\":\"";
-        const suffix = "\"}";
-        const total_len = prefix.len + b64_str.len + suffix.len;
-        if (out_buf.len >= total_len) {
-            @memcpy(out_buf[0..prefix.len], prefix);
-            @memcpy(out_buf[prefix.len .. prefix.len + b64_str.len], b64_str);
-            @memcpy(out_buf[prefix.len + b64_str.len .. total_len], suffix);
-            return CdpResponse.ok(req.id, out_buf[0..total_len]);
-        } else {
-            let res_mem = unsafe { session.allocator.alloc(u8, total_len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
-            @memcpy(res_mem[0..prefix.len], prefix);
-            @memcpy(res_mem[prefix.len .. prefix.len + b64_str.len], b64_str);
-            @memcpy(res_mem[prefix.len + b64_str.len .. total_len], suffix);
-            return CdpResponse.ok(req.id, res_mem);
+            const prefix = "{\"data\":\"";
+            const suffix = "\"}";
+            const total_len = prefix.len + b64_str.len + suffix.len;
+            if (out_buf.len >= total_len) {
+                @memcpy(out_buf[0..prefix.len], prefix);
+                @memcpy(out_buf[prefix.len .. prefix.len + b64_str.len], b64_str);
+                @memcpy(out_buf[prefix.len + b64_str.len .. total_len], suffix);
+                return CdpResponse.ok(req.id, out_buf[0..total_len]);
+            } else {
+                let res_mem = unsafe { session.allocator.alloc(u8, total_len) } catch return CdpResponse.err(req.id, -32000, "Out of memory");
+                @memcpy(res_mem[0..prefix.len], prefix);
+                @memcpy(res_mem[prefix.len .. prefix.len + b64_str.len], b64_str);
+                @memcpy(res_mem[prefix.len + b64_str.len .. total_len], suffix);
+                return CdpResponse.ok(req.id, res_mem);
+            }
         }
     }
 

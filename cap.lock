@@ -1,29 +1,50 @@
 {
   "version": "2",
   "dependencies": {
+    "webdriver": "latest",
+    "read-fonts": "latest",
     "parley": "latest",
+    "font-types": "latest",
     "taffy": "latest",
-    "webdriver": "latest"
+    "skrifa": "latest"
   },
   "dev_dependencies": {},
   "packages": {
-    "parley": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/parley",
-      "integrity": "sha256-b93ec540e4a14b15cb7fe705285c1f6c446a424666386e36c08457234712aac0"
-    },
-    "taffy": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/taffy",
-      "integrity": "sha256-b8a54d00411f005f18c9818eb83f11a26aa1baf224d5bc7e6d292bdda7f96766"
-    },
     "webdriver": {
       "version": "0.1.0",
       "spec": "latest",
       "resolved": "local-pkg:/data/dev/cp/packages/webdriver",
       "integrity": "sha256-1715a332d4cfd2ca03ef02bb3844014982bb6098559b5800d6d82ba1a55769c6"
+    },
+    "read-fonts": {
+      "version": "0.47.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/read-fonts",
+      "integrity": "sha256-5e41c711a0659ba9a0a161bbc843ee666ef782285f99d28830640e8e7fb8e1f3"
+    },
+    "parley": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/parley",
+      "integrity": "sha256-f2aec77ef02b4ca2cce135bb73df6f99de4bdaa14627c0c6241b926436b40b19"
+    },
+    "font-types": {
+      "version": "0.12.7",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/font-types",
+      "integrity": "sha256-740e0daac221c074c7a5e7ce6ca7f63fc244351f73c29fe96024310cf52b0f76"
+    },
+    "taffy": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/taffy",
+      "integrity": "sha256-d10799dcb98e666c2f070a975f058f91eacb663223a7208744da42a74846f267"
+    },
+    "skrifa": {
+      "version": "0.50.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/skrifa",
+      "integrity": "sha256-18f5d6cf620f25597280e402cecccdd9c2068618eec67e13a576bec9b63dfadc"
     }
   }
 }

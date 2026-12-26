@@ -1612,7 +1612,9 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
                     in_q = 0;
                 }
             } else {
-                if (ch == '"' || ch == '\'') {
+                if (ch == '\\' && idx + 1 < src.len) {
+                    idx += 1;
+                } else if (ch == '"' || ch == '\'') {
                     in_q = ch;
                 } else if (ch == '(') {
                     p_depth += 1;

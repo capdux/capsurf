@@ -1594,7 +1594,8 @@ fn wpSimplifySibCalc(alloc: std.mem.Allocator, str: []const u8): []const u8 {
             out.appendByte(cur[i]) catch return cur;
             i += 1;
         }
-        const next_s = wpEvalTrigCallsWithAngles(alloc, out.items);
+        const out_owned = out.toOwnedSlice() catch return cur;
+        const next_s = wpEvalTrigCallsWithAngles(alloc, out_owned);
         if (std.mem.eql(u8, next_s, cur)) break;
         cur = next_s;
     }

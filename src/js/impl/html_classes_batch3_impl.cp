@@ -3670,9 +3670,15 @@ fn getInertTemplateDocJS(ctx: *JSContext, doc: JSValue): JSValue {
         }
     }
     JS_FreeValue(ctx, inert_ct_v);
+    let host_doc = unsafe { JS_GetPropertyStr(ctx, doc, "_hostDoc") };
+    if (!isObjectOrFunction(host_doc)) {
+        JS_FreeValue(ctx, host_doc);
+        host_doc = JS_DupValue(ctx, doc);
+    }
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, inert, "_isTemplateDoc", jsBool(true), JS_PROP_CONFIGURABLE);
         * = JS_DefinePropertyValueStr(ctx, inert, "_isInertTemplateDocument", jsBool(true), JS_PROP_CONFIGURABLE);
+        * = JS_DefinePropertyValueStr(ctx, inert, "_hostDoc", host_doc, JS_PROP_CONFIGURABLE);
         * = JS_SetPropertyStr(ctx, doc, "_inertTemplateDoc", JS_DupValue(ctx, inert));
     }
     return inert;

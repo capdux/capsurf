@@ -1,6 +1,7 @@
 // src/js/impl/selector_impl.cp
 // Native CP implementation for CSS Selector validation, canonicalization, and DOM matching (replaces src/js/shim/selector.js)
 
+import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -4330,7 +4331,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
                 }
             }
         }
-        return newNodeListFromArray(ctx, list);
+        const nl = newNodeListFromArray(ctx, list);
+        if (!jsIsException(nl)) webidlBindReceiverRealmProto(ctx, nl, this_val, "NodeList");
+        return nl;
     }
 
     const alloc = std.heap.c_allocator;
@@ -4346,7 +4349,11 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
         eff_owned = stripped;
         eff = stripped;
     }
-    if (eff.len == 0) return newNodeListFromArray(ctx, JS_NewArray(ctx));
+    if (eff.len == 0) {
+        const nl = newNodeListFromArray(ctx, JS_NewArray(ctx));
+        if (!jsIsException(nl)) webidlBindReceiverRealmProto(ctx, nl, this_val, "NodeList");
+        return nl;
+    }
 
     if (needsNativeFallbackOverride(ctx, this_val, eff)) {
         const g = JS_GetGlobalObject(ctx);
@@ -4392,7 +4399,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
             }
             JS_FreeValue(ctx, sib);
         }
-        return newNodeListFromArray(ctx, out_arr);
+        const nl = newNodeListFromArray(ctx, out_arr);
+        if (!jsIsException(nl)) webidlBindReceiverRealmProto(ctx, nl, this_val, "NodeList");
+        return nl;
     }
 
     const orig_fn = unsafe { func_data[0] };
@@ -4418,7 +4427,9 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
             }
         }
     }
-    return newNodeListFromArray(ctx, list);
+    const nl_out = newNodeListFromArray(ctx, list);
+    if (!jsIsException(nl_out)) webidlBindReceiverRealmProto(ctx, nl_out, this_val, "NodeList");
+    return nl_out;
 }
 
 @c fn qjs_wrapQuerySelector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

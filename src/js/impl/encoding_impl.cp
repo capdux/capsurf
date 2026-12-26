@@ -1,6 +1,7 @@
 // src/js/impl/encoding_impl.cp
 // Native CP implementation for TextDecoder & TextEncoder (Phase 1321B)
 
+import * as BuildProfile from "../../build_profile.cp";
 import { OwnedBytes } from "cap:col";
 import { lookupEncodingLabel, EncodingLabel } from "cap:encoding";
 import { EUC_KR_LUT } from "./euckr_table.cp";
@@ -596,20 +597,61 @@ const GB18030_RANGES: [207]Gb18030Range = [
     Gb18030Range{ ptr: 39265, cp: 0xFF5F }, Gb18030Range{ ptr: 39394, cp: 0xFFE6 }, Gb18030Range{ ptr: 189000, cp: 0x10000 },
 ];
 
-fn gb18030RangesDecode(ptr_v: u32): u32? {
-    if ((ptr_v > 39419 && ptr_v < 189000) || ptr_v > 1237575) return null;
-    if (ptr_v == 7457) return 0xE7C7;
-    let offset: u32 = 0;
-    let cp_offset: u32 = 0;
-    for (r of GB18030_RANGES) {
-        if (r.ptr <= ptr_v) {
-            offset = r.ptr;
-            cp_offset = r.cp;
-        } else {
-            break;
-        }
+fn cjkJis0208Decode(ptr_v: usize): u32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return jis0208Decode(ptr_v);
+    } else {
+        * = ptr_v;
+        return 0;
     }
-    return cp_offset + (ptr_v - offset);
+}
+
+fn cjkJis0212Decode(ptr_v: usize): u32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return jis0212Decode(ptr_v);
+    } else {
+        * = ptr_v;
+        return 0;
+    }
+}
+
+fn cjkBig5Decode(ptr_v: usize): u32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return big5Decode(ptr_v);
+    } else {
+        * = ptr_v;
+        return 0;
+    }
+}
+
+fn cjkEucKrDecode(idx: usize): u32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return @as(u32, EUC_KR_LUT[idx]) | (@as(u32, EUC_KR_LUT[idx + 1]) << 8);
+    } else {
+        * = idx;
+        return 0;
+    }
+}
+
+fn gb18030RangesDecode(ptr_v: u32): u32? {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        if ((ptr_v > 39419 && ptr_v < 189000) || ptr_v > 1237575) return null;
+        if (ptr_v == 7457) return 0xE7C7;
+        let offset: u32 = 0;
+        let cp_offset: u32 = 0;
+        for (r of GB18030_RANGES) {
+            if (r.ptr <= ptr_v) {
+                offset = r.ptr;
+                cp_offset = r.cp;
+            } else {
+                break;
+            }
+        }
+        return cp_offset + (ptr_v - offset);
+    } else {
+        * = ptr_v;
+        return null;
+    }
 }
 
 enum DecoderKind {
@@ -1386,7 +1428,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                 } else if (b >= 0x21 && b <= 0x7E) {
                     st = 3;
                     const ptr_v: usize = @as(usize, iso_lead - 0x21) * 94 + @as(usize, b - 0x21);
-                    const cp_v = jis0208Decode(ptr_v);
+                    const cp_v = cjkJis0208Decode(ptr_v);
                     if (cp_v != 0) {
                         appendUtf8Cp(alloc, &out, cp_v);
                     } else {
@@ -1575,7 +1617,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                         if (ptr_v >= 8836 && ptr_v <= 10715) {
                             mapped = 0xE000 + @as(u32, @intCast(ptr_v - 8836));
                         } else {
-                            mapped = jis0208Decode(ptr_v);
+                            mapped = cjkJis0208Decode(ptr_v);
                         }
                     }
                     if (mapped != 0) {
@@ -1648,7 +1690,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                             let cp_v: u32 = 0;
                             if (b3 >= 0xA1 && b3 <= 0xFE) {
                                 const ptr_v: usize = @as(usize, b2 - 0xA1) * 94 + @as(usize, b3 - 0xA1);
-                                cp_v = jis0212Decode(ptr_v);
+                                cp_v = cjkJis0212Decode(ptr_v);
                             }
                             if (cp_v != 0) {
                                 appendUtf8Cp(alloc, &out, cp_v);
@@ -1676,7 +1718,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     let cp_v: u32 = 0;
                     if (b2 >= 0xA1 && b2 <= 0xFE) {
                         const ptr_v: usize = @as(usize, b1 - 0xA1) * 94 + @as(usize, b2 - 0xA1);
-                        cp_v = jis0208Decode(ptr_v);
+                        cp_v = cjkJis0208Decode(ptr_v);
                     }
                     if (cp_v != 0) {
                         appendUtf8Cp(alloc, &out, cp_v);
@@ -1821,7 +1863,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                     const b2 = buf[i + 1];
                     if (b2 >= 0x41 && b2 <= 0xFE) {
                         const idx: usize = (@as(usize, b1 - 0x81) * 190 + @as(usize, b2 - 0x41)) * 2;
-                        const cp: u32 = @as(u32, EUC_KR_LUT[idx]) | (@as(u32, EUC_KR_LUT[idx + 1]) << 8);
+                        const cp: u32 = cjkEucKrDecode(idx);
                         if (cp != 0) {
                             appendUtf8Cp(alloc, &out, cp);
                             i += 2;
@@ -1889,7 +1931,7 @@ fn textDecoderCreateCore(ctx: *JSContext, proto_target: JSValue, argc: i32, argv
                             appendUtf8Cp(alloc, &out, 0x030C);
                             handled = true;
                         } else {
-                            const cp_v = big5Decode(ptr_v);
+                            const cp_v = cjkBig5Decode(ptr_v);
                             if (cp_v != 0) {
                                 appendUtf8Cp(alloc, &out, cp_v);
                                 handled = true;

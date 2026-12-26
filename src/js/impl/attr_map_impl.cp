@@ -2,6 +2,7 @@
 // Native CP implementation for Attr and NamedNodeMap
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -876,6 +877,7 @@ fn nnmSync(ctx: *JSContext, data: *NamedNodeMapData) {
                     adata.owner_document = if (!jsIsUndefined(owner_doc)) JS_DupValue(ctx, owner_doc) else jsNull();
                     adata.has_owner_document = true;
                 }
+                webidlBindReceiverRealmProto(ctx, attr_obj, data.owner, "Attr");
                 data.entries.push(NnmEntry {
                     key: dupSliceAlloc(eff_name),
                     attr: attr_obj,
@@ -941,6 +943,18 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
     if (cstr == null) return 0;
     defer JS_FreeCString(ctx, cstr);
     const s = unsafe { cstr.?[0..len] };
+
+    if (std.mem.eql(u8, s, "__capsurf_nnm_unwrap_internal__")) {
+        if (d := desc) {
+            unsafe {
+                d.flags = JS_PROP_CONFIGURABLE;
+                d.value = JS_DupValue(ctx, obj);
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
+            }
+        }
+        return 1;
+    }
 
     if (isNnmProtoProp(s)) return 0;
 
@@ -1097,32 +1111,53 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     return jsUndefined();
 }
 
+fn nnmUnwrapData(ctx: *JSContext, this_val: JSValue): (*NamedNodeMapData)? {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) {
+        * = webidlThrowTypeError(ctx, "Illegal invocation");
+        return null;
+    }
+    if (ptr := JS_GetOpaque(this_val, g_nnm_class_id)) {
+        return unsafe { @as(*NamedNodeMapData, @ptrCast(ptr)) };
+    }
+    const raw = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_nnm_unwrap_internal__") };
+    if (jsIsException(raw)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        * = webidlThrowTypeError(ctx, "Illegal invocation");
+        return null;
+    }
+    defer JS_FreeValue(ctx, raw);
+    if (raw.tag == JS_TAG_OBJECT && !jsIsNull(raw)) {
+        if (ptr := JS_GetOpaque(raw, g_nnm_class_id)) {
+            return unsafe { @as(*NamedNodeMapData, @ptrCast(ptr)) };
+        }
+    }
+    * = webidlThrowTypeError(ctx, "Illegal invocation");
+    return null;
+}
+
 @c fn qjs_nnm_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
     return jsInt(@as(i32, @intCast(data.entries.items.len)));
 }
 
 @c fn qjs_nnm_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     let idx: i32 = 0;
     if (argc >= 1) * = JS_ToInt32(ctx, &idx, unsafe { argv[0] });
     const uidx: u32 = @bitCast(idx);
     if (@as(usize, uidx) >= data.entries.items.len) return jsNull();
-    return JS_DupValue(ctx, data.entries.items[@as(usize, uidx)].attr);
+    const attr_val = data.entries.items[@as(usize, uidx)].attr;
+    webidlBindReceiverRealmProto(ctx, attr_val, data.owner, "Attr");
+    return JS_DupValue(ctx, attr_val);
 }
 
 @c fn qjs_nnm_get_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     const name_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -1135,6 +1170,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 
     for (entry of data.entries.items) {
         if (std.mem.eql(u8, entry.key, key)) {
+            webidlBindReceiverRealmProto(ctx, entry.attr, data.owner, "Attr");
             return JS_DupValue(ctx, entry.attr);
         }
     }
@@ -1146,9 +1182,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_nnm_remove_named_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     const name_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -1203,9 +1237,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_nnm_get_named_item_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     let ns_s: ([]u8)? = null;
@@ -1241,6 +1273,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
                 a_loc_src = l;
             }
             if (std.mem.eql(u8, a_loc_src, raw_loc)) {
+                webidlBindReceiverRealmProto(ctx, entry.attr, data.owner, "Attr");
                 return JS_DupValue(ctx, entry.attr);
             }
         }
@@ -1249,9 +1282,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_nnm_set_named_item_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
 
     if (argc < 1) return webidlThrowTypeError(ctx, "Attr required");
     const attr_val = unsafe { argv[0] };
@@ -1394,9 +1425,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 }
 
 @c fn qjs_nnm_remove_named_item_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     const old = qjs_nnm_get_named_item_ns(ctx, this_val, argc, argv);
@@ -1440,9 +1469,7 @@ let NNM_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
 
 @c fn qjs_nnm_iterator(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_nnm_class_id);
-    if (ptr == null) return jsException();
-    let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
+    let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
     nnmSync(ctx, data);
 
     const arr = JS_NewArray(ctx);

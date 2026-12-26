@@ -6,7 +6,8 @@
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { ManagedVec } from "cap:col";
-import { computeMoliProjectedBoxes, computeMoliProjectedBoxesWithSticky } from "./moli_adapter.cp";
+import { computeMoliProjectedBoxes, computeMoliProjectedBoxesWithSticky, computeMoliProjectedWithFragments } from "./moli_adapter.cp";
+import { InlineBoxFragmentRecord, TextRunFragmentRecord } from "./layout_model.cp";
 import { decodeUtf8Next, isBidiFormatControl } from "../css/bidi.cp";
 import { sniffPng } from "../render/image_dims.cp";
 import {
@@ -71,6 +72,8 @@ pub struct Rect {
 pub struct LayoutBox {
     node_id: NodeId = NULL_NODE;
     rect: Rect = Rect{};
+    pre_transform_x: f32 = 0.0;
+    pre_transform_y: f32 = 0.0;
 
     // Box model margins, borders, paddings in pixels
     margin_top: f32 = 0.0;
@@ -131,6 +134,12 @@ pub struct LayoutBox {
     list_marker_h: f32 = 0.0;
     list_marker_outside: bool = false;
     list_marker_font_size: f32 = 0.0;
+    inline_frag_start: u32 = 0;
+    inline_frag_count: u16 = 0;
+    text_frag_start: u32 = 0;
+    text_frag_count: u16 = 0;
+    all_inline_fragments: []const InlineBoxFragmentRecord = [];
+    all_text_run_fragments: []const TextRunFragmentRecord = [];
 
     fn paddingHorizontal(): f32 {
         return _.padding_left + _.padding_right;
@@ -241,6 +250,8 @@ pub struct InlineItem {
 pub struct LayoutTree {
     allocator: std.mem.Allocator;
     boxes: ManagedVec<LayoutBox>;
+    inline_fragments: ManagedVec<InlineBoxFragmentRecord> = ManagedVec<InlineBoxFragmentRecord>.init(std.heap.page_allocator);
+    text_run_fragments: ManagedVec<TextRunFragmentRecord> = ManagedVec<TextRunFragmentRecord>.init(std.heap.page_allocator);
     viewport_width: f32 = 1280.0;
     viewport_height: f32 = 800.0;
     root_font_px: f32 = 16.0;
@@ -849,6 +860,8 @@ pub struct LayoutTree {
         let tree = LayoutTree {
             allocator: allocator,
             boxes: ManagedVec<LayoutBox>.init(allocator),
+            inline_fragments: ManagedVec<InlineBoxFragmentRecord>.init(allocator),
+            text_run_fragments: ManagedVec<TextRunFragmentRecord>.init(allocator),
             viewport_width: vw,
             viewport_height: vh,
             root_font_px: 16.0,
@@ -863,6 +876,8 @@ pub struct LayoutTree {
 
     fn deinit(*_) {
         _.boxes.deinit();
+        _.inline_fragments.deinit();
+        _.text_run_fragments.deinit();
     }
 
     fn getBoundingClientRect(node_id: NodeId): Rect {
@@ -5243,7 +5258,9 @@ pub struct LayoutTree {
         doc: *const Document,
         styles: []const ComputedStyle,
     )! {
-        let projected = computeMoliProjectedBoxesWithSticky(
+        _.inline_fragments.clear();
+        _.text_run_fragments.clear();
+        let projected = computeMoliProjectedWithFragments(
             _.allocator,
             doc,
             styles,
@@ -5251,6 +5268,8 @@ pub struct LayoutTree {
             _.viewport_height,
             _.cq_sticky_sb,
             _.doc_url,
+            &_.inline_fragments,
+            &_.text_run_fragments,
         )?;
         defer projected.deinit();
 
@@ -5272,6 +5291,8 @@ pub struct LayoutTree {
                     height: p.height,
                     visible: p.visible,
                 };
+                lbox.pre_transform_x = p.pre_transform_x;
+                lbox.pre_transform_y = p.pre_transform_y;
                 lbox.margin_top = p.margin_top;
                 lbox.margin_right = p.margin_right;
                 lbox.margin_bottom = p.margin_bottom;
@@ -5309,6 +5330,10 @@ pub struct LayoutTree {
                 lbox.list_marker_h = p.list_marker_h;
                 lbox.list_marker_outside = p.list_marker_outside;
                 lbox.list_marker_font_size = p.list_marker_font_size;
+                lbox.inline_frag_start = p.inline_frag_start;
+                lbox.inline_frag_count = p.inline_frag_count;
+                lbox.text_frag_start = p.text_frag_start;
+                lbox.text_frag_count = p.text_frag_count;
                 lbox.no_box = !p.has_box;
             }
             if (i < styles.len) {
@@ -5338,6 +5363,10 @@ pub struct LayoutTree {
                 }
             }
             _.boxes.push(lbox)?;
+        }
+        if (_.boxes.items.len > 0) {
+            _.boxes.items[0].all_inline_fragments = _.inline_fragments.items;
+            _.boxes.items[0].all_text_run_fragments = _.text_run_fragments.items;
         }
 
         let si: usize = 0;

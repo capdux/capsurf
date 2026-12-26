@@ -1,6 +1,7 @@
 // src/main.cp
 // CapSurf: Million-Agent Native Headless Browser in CP
 
+import * as BuildProfile from "./build_profile.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { Doc, Document, NodeId, NULL_NODE } from "./dom/dom.cp";
 import { Matcher } from "./css/matcher.cp";
@@ -243,11 +244,16 @@ fn runFetch(opts: CliOptions)! {
         layout.computeLayout(&actor.doc, styles[0..actor.doc.nodeCount()])?;
 
         if (fmt == DumpFormat.pdf) {
-            const pdf_bytes = renderPdfWithDocAlloc(allocator, &actor.doc, styles[0..actor.doc.nodeCount()], &layout, 1, 612.0, 792.0)?;
-            // Frees slice returned by renderPdfWithDocAlloc().
-            defer unsafe { allocator.free(pdf_bytes); }
-            writeOutputTarget(opts.output_file, pdf_bytes, false);
-            return;
+            comptime if (BuildProfile.ENABLE_PDF_PRINT) {
+                const pdf_bytes = renderPdfWithDocAlloc(allocator, &actor.doc, styles[0..actor.doc.nodeCount()], &layout, 1, 612.0, 792.0)?;
+                // Frees slice returned by renderPdfWithDocAlloc().
+                defer unsafe { allocator.free(pdf_bytes); }
+                writeOutputTarget(opts.output_file, pdf_bytes, false);
+                return;
+            } else {
+                std.debug.print("[CapSurf Fetch Error] PDF export is disabled in lite profile\n", .{});
+                return error.PdfDisabledInLiteProfile;
+            }
         }
 
         let rects_vec = ManagedVec<Rect>.init(allocator);

@@ -68,6 +68,9 @@ pub struct TabSlot {
     last_active_ms: i64 = 0;
     url_buf: [2048]u8 = [0; 2048];
     url_len: usize = 0;
+    cookies_json: OwnedBytes = OwnedBytes.init(std.heap.c_allocator);
+    local_storage_json: OwnedBytes = OwnedBytes.init(std.heap.c_allocator);
+    session_storage_json: OwnedBytes = OwnedBytes.init(std.heap.c_allocator);
 
     fn setUrl(*_, url: []const u8) {
         const n = @min(url.len, _.url_buf.len);
@@ -81,6 +84,36 @@ pub struct TabSlot {
         return _.url_buf[0.._.url_len];
     }
 
+    fn setCookiesJson(*_, s: []const u8) {
+        _.cookies_json.clearRetainingCapacity();
+        if (s.len > 0) * = _.cookies_json.appendSlice(s) catch {};
+    }
+
+    fn setLocalStorageJson(*_, s: []const u8) {
+        _.local_storage_json.clearRetainingCapacity();
+        if (s.len > 0) * = _.local_storage_json.appendSlice(s) catch {};
+    }
+
+    fn setSessionStorageJson(*_, s: []const u8) {
+        _.session_storage_json.clearRetainingCapacity();
+        if (s.len > 0) * = _.session_storage_json.appendSlice(s) catch {};
+    }
+
+    fn getCookiesJson(): []const u8 {
+        const s = _.cookies_json.asSlice();
+        return if (s.len > 0) s else "[]";
+    }
+
+    fn getLocalStorageJson(): []const u8 {
+        const s = _.local_storage_json.asSlice();
+        return if (s.len > 0) s else "{}";
+    }
+
+    fn getSessionStorageJson(): []const u8 {
+        const s = _.session_storage_json.asSlice();
+        return if (s.len > 0) s else "{}";
+    }
+
     fn resetAndDestroy(*_) {
         if (*act := _.actor) {
             act.deinit();
@@ -88,6 +121,9 @@ pub struct TabSlot {
         }
         _.arena.deinit();
         _.arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        _.cookies_json.clearRetainingCapacity();
+        _.local_storage_json.clearRetainingCapacity();
+        _.session_storage_json.clearRetainingCapacity();
         _.active = false;
         _.tab_id = 0;
         _.mem_bytes = 0;
@@ -548,6 +584,69 @@ fn handlePageSnapshot(
     return false;
 }
 
+fn extractJsonBalancedValue(json: []const u8, key: []const u8): ([]const u8)? {
+    let key_pat: [96]u8 = [0; 96];
+    const pat = std.fmt.bufPrint(&key_pat, "\"{s}\"", .{key}) catch return null;
+    const pos = std.mem.indexOf(u8, json, pat) ?? return null;
+    let i = pos + pat.len;
+    while (i < json.len && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) : (i += 1) {}
+    if (i >= json.len || json[i] != ':') return null;
+    i += 1;
+    while (i < json.len && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) : (i += 1) {}
+    if (i >= json.len) return null;
+    const open = json[i];
+    if (open != '[' && open != '{') return null;
+    const close: u8 = if (open == '[') ']' else '}';
+    const start = i;
+    let depth: i32 = 0;
+    let in_str = false;
+    let esc = false;
+    while (i < json.len) : (i += 1) {
+        const c = json[i];
+        if (in_str) {
+            if (esc) {
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_str = true;
+        } else if (c == open) {
+            depth += 1;
+        } else if (c == close) {
+            depth -= 1;
+            if (depth == 0) {
+                return json[start..(i + 1)];
+            }
+        }
+    }
+    return null;
+}
+
+fn appendJsonEscapedStr(out: *OwnedBytes, s: []const u8) {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '"') {
+            * = out.appendSlice("\\\"") catch {};
+        } else if (c == '\\') {
+            * = out.appendSlice("\\\\") catch {};
+        } else if (c == '\n') {
+            * = out.appendSlice("\\n") catch {};
+        } else if (c == '\r') {
+            * = out.appendSlice("\\r") catch {};
+        } else if (c == '\t') {
+            * = out.appendSlice("\\t") catch {};
+        } else {
+            * = out.appendByte(c) catch {};
+        }
+    }
+}
+
 fn handlePageAct(
     state: *DaemonState,
     slot_idx: usize,
@@ -572,6 +671,61 @@ fn handlePageAct(
 
     let sl = state.slots.asMutSlice();
     if (*act := sl[slot_idx].actor) {
+        if (std.mem.eql(u8, action_name, "click_xy")) {
+            const x_i = extractJsonInt(trimmed, "x") ?? 0;
+            const y_i = extractJsonInt(trimmed, "y") ?? 0;
+            const hit = act.hitTestXY(@as(f32, @floatFromInt(x_i)), @as(f32, @floatFromInt(y_i)));
+            sl[slot_idx].refreshMemBytes();
+            let buf: [192]u8 = [0; 192];
+            const s = std.fmt.bufPrint(
+                &buf,
+                "{{\"ok\":true,\"action\":\"click_xy\",\"x\":{d},\"y\":{d},\"hit_node_id\":{d},\"focused_node_id\":{d}}}",
+                .{ x_i, y_i, hit, act.focused_node_id },
+            ) catch "{\"ok\":true}";
+            * = resp.appendSlice(s) catch {};
+            return true;
+        }
+        if (std.mem.eql(u8, action_name, "type_text")) {
+            const txt = extractJsonString(trimmed, "text") ?? (extractJsonString(trimmed, "value") ?? "");
+            const tid = act.typeText(txt);
+            sl[slot_idx].refreshMemBytes();
+            let buf: [160]u8 = [0; 160];
+            const s = std.fmt.bufPrint(
+                &buf,
+                "{{\"ok\":true,\"action\":\"type_text\",\"node_id\":{d},\"len\":{d}}}",
+                .{ tid, txt.len },
+            ) catch "{\"ok\":true}";
+            * = resp.appendSlice(s) catch {};
+            return true;
+        }
+        if (std.mem.eql(u8, action_name, "press_key")) {
+            const key = extractJsonString(trimmed, "key") ?? "Enter";
+            const kid = act.pressKey(key);
+            sl[slot_idx].refreshMemBytes();
+            * = resp.appendSlice("{\"ok\":true,\"action\":\"press_key\",\"key\":\"") catch {};
+            appendJsonEscapedStr(resp, key);
+            let buf: [128]u8 = [0; 128];
+            const s = std.fmt.bufPrint(
+                &buf,
+                "\",\"node_id\":{d},\"scroll_y\":{d}}}",
+                .{ kid, @as(i64, @intFromFloat(act.scroll_y)) },
+            ) catch "\"}";
+            * = resp.appendSlice(s) catch {};
+            return true;
+        }
+        if (std.mem.eql(u8, action_name, "scroll")) {
+            const dx_i = extractJsonInt(trimmed, "delta_x") ?? (extractJsonInt(trimmed, "dx") ?? (extractJsonInt(trimmed, "x") ?? 0));
+            const dy_i = extractJsonInt(trimmed, "delta_y") ?? (extractJsonInt(trimmed, "dy") ?? (extractJsonInt(trimmed, "y") ?? 0));
+            act.scrollBy(@as(f32, @floatFromInt(dx_i)), @as(f32, @floatFromInt(dy_i)));
+            let buf: [160]u8 = [0; 160];
+            const s = std.fmt.bufPrint(
+                &buf,
+                "{{\"ok\":true,\"action\":\"scroll\",\"scroll_x\":{d},\"scroll_y\":{d}}}",
+                .{ @as(i64, @intFromFloat(act.scroll_x)), @as(i64, @intFromFloat(act.scroll_y)) },
+            ) catch "{\"ok\":true}";
+            * = resp.appendSlice(s) catch {};
+            return true;
+        }
         if (std.mem.eql(u8, action_name, "fill_node") || std.mem.eql(u8, action_name, "fill")) {
             const val = extractJsonString(trimmed, "value") ?? "";
             const reply = act.handleCommand(scratch_alloc, PageCommand{
@@ -608,6 +762,134 @@ fn handlePageAct(
     }
     writeErrorJson(resp, "TAB_CLOSED", "Tab actor is not initialized");
     return false;
+}
+
+fn handlePageScreenshot(
+    state: *DaemonState,
+    slot_idx: usize,
+    payload: []const u8,
+    scratch_alloc: std.mem.Allocator,
+    resp: *OwnedBytes,
+): bool {
+    const trimmed = std.mem.trim(u8, payload, " \t\r\n");
+    let req_w: u32 = 0;
+    let req_h: u32 = 0;
+    if (trimmed.len > 0 && trimmed[0] == '{') {
+        if (fmt := extractJsonString(trimmed, "format")) {
+            if (std.mem.eql(u8, fmt, "meta")) {
+                return handlePageLayoutInfo(state, slot_idx, false, resp);
+            }
+        }
+        if (wi := extractJsonInt(trimmed, "width")) {
+            if (wi > 0) req_w = @as(u32, @intCast(wi));
+        }
+        if (hi := extractJsonInt(trimmed, "height")) {
+            if (hi > 0) req_h = @as(u32, @intCast(hi));
+        }
+    }
+    let sl = state.slots.asMutSlice();
+    if (*act := sl[slot_idx].actor) {
+        const png_bytes = act.renderPng(scratch_alloc, req_w, req_h) catch {
+            writeErrorJson(resp, "SCREENSHOT_FAILED", "Failed to render PNG frame");
+            return false;
+        };
+        sl[slot_idx].refreshMemBytes();
+        * = resp.appendSlice(png_bytes) catch {
+            writeErrorJson(resp, "SCREENSHOT_OOM", "Failed to buffer PNG frame");
+            return false;
+        };
+        return true;
+    }
+    writeErrorJson(resp, "TAB_CLOSED", "Tab actor is not initialized");
+    return false;
+}
+
+fn handleSessionExportState(
+    state: *DaemonState,
+    slot_idx: usize,
+    resp: *OwnedBytes,
+): bool {
+    let sl = state.slots.asSlice();
+    let vw: i64 = @as(i64, @intFromFloat(state.viewport_width));
+    let vh: i64 = @as(i64, @intFromFloat(state.viewport_height));
+    let sx: i64 = 0;
+    let sy: i64 = 0;
+    let focused: u32 = 0;
+    if (act := sl[slot_idx].actor) {
+        vw = @as(i64, @intFromFloat(act.viewport_width));
+        vh = @as(i64, @intFromFloat(act.viewport_height));
+        sx = @as(i64, @intFromFloat(act.scroll_x));
+        sy = @as(i64, @intFromFloat(act.scroll_y));
+        focused = act.focused_node_id;
+    }
+    let hdr_buf: [256]u8 = [0; 256];
+    const h = std.fmt.bufPrint(&hdr_buf, "{{\"ok\":true,\"tab_id\":{d},\"url\":\"", .{sl[slot_idx].tab_id}) catch "{\"ok\":true,\"url\":\"";
+    * = resp.appendSlice(h) catch {};
+    appendJsonEscapedStr(resp, sl[slot_idx].getUrl());
+    let mid_buf: [256]u8 = [0; 256];
+    const m = std.fmt.bufPrint(
+        &mid_buf,
+        "\",\"viewport\":{{\"width\":{d},\"height\":{d}}},\"scroll\":{{\"x\":{d},\"y\":{d}}},\"focused_node_id\":{d},\"cookies\":",
+        .{ vw, vh, sx, sy, focused },
+    ) catch "\",\"cookies\":";
+    * = resp.appendSlice(m) catch {};
+    * = resp.appendSlice(sl[slot_idx].getCookiesJson()) catch {};
+    * = resp.appendSlice(",\"local_storage\":") catch {};
+    * = resp.appendSlice(sl[slot_idx].getLocalStorageJson()) catch {};
+    * = resp.appendSlice(",\"session_storage\":") catch {};
+    * = resp.appendSlice(sl[slot_idx].getSessionStorageJson()) catch {};
+    * = resp.appendByte('}') catch {};
+    return true;
+}
+
+fn handleSessionRestoreState(
+    state: *DaemonState,
+    slot_idx: usize,
+    payload: []const u8,
+    resp: *OwnedBytes,
+): bool {
+    const trimmed = std.mem.trim(u8, payload, " \t\r\n");
+    let sl = state.slots.asMutSlice();
+    if (u := extractJsonString(trimmed, "url")) {
+        sl[slot_idx].setUrl(u);
+    }
+    if (ck := extractJsonBalancedValue(trimmed, "cookies")) {
+        sl[slot_idx].setCookiesJson(ck);
+    }
+    if (ls := extractJsonBalancedValue(trimmed, "local_storage")) {
+        sl[slot_idx].setLocalStorageJson(ls);
+    }
+    if (ss := extractJsonBalancedValue(trimmed, "session_storage")) {
+        sl[slot_idx].setSessionStorageJson(ss);
+    }
+    if (*act := sl[slot_idx].actor) {
+        if (vp := extractJsonBalancedValue(trimmed, "viewport")) {
+            if (wi := extractJsonInt(vp, "width")) {
+                if (wi > 0) act.viewport_width = @as(f32, @floatFromInt(wi));
+            }
+            if (hi := extractJsonInt(vp, "height")) {
+                if (hi > 0) act.viewport_height = @as(f32, @floatFromInt(hi));
+            }
+            act.invalidateLayout();
+        }
+        if (sc := extractJsonBalancedValue(trimmed, "scroll")) {
+            if (xi := extractJsonInt(sc, "x")) {
+                act.scroll_x = @max(0.0, @as(f32, @floatFromInt(xi)));
+            }
+            if (yi := extractJsonInt(sc, "y")) {
+                act.scroll_y = @max(0.0, @as(f32, @floatFromInt(yi)));
+            }
+        }
+        if (fi := extractJsonInt(trimmed, "focused_node_id")) {
+            if (fi >= 0) act.focused_node_id = @as(u32, @intCast(fi));
+        }
+    }
+    let buf: [256]u8 = [0; 256];
+    const s = std.fmt.bufPrint(&buf, "{{\"ok\":true,\"tab_id\":{d},\"restored\":true,\"url\":\"", .{sl[slot_idx].tab_id}) catch "{\"ok\":true,\"restored\":true,\"url\":\"";
+    * = resp.appendSlice(s) catch {};
+    appendJsonEscapedStr(resp, sl[slot_idx].getUrl());
+    * = resp.appendSlice("\"}") catch {};
+    return true;
 }
 
 fn handlePageLayoutInfo(
@@ -717,22 +999,13 @@ fn dispatchCsipRequest(
     } else if (hdr.cmd == @intFromEnum(CsipCmd.PageAct)) {
         ok = handlePageAct(state, slot_idx, payload, scratch_alloc, resp);
     } else if (hdr.cmd == @intFromEnum(CsipCmd.PageScreenshot)) {
-        ok = handlePageLayoutInfo(state, slot_idx, false, resp);
+        ok = handlePageScreenshot(state, slot_idx, payload, scratch_alloc, resp);
     } else if (hdr.cmd == @intFromEnum(CsipCmd.PageSomAnnotate)) {
         ok = handlePageLayoutInfo(state, slot_idx, true, resp);
     } else if (hdr.cmd == @intFromEnum(CsipCmd.SessionExportState)) {
-        let sl = state.slots.asSlice();
-        let buf: [2048]u8 = [0; 2048];
-        const s = std.fmt.bufPrint(&buf, "{{\"ok\":true,\"tab_id\":{d},\"url\":\"{s}\"}}", .{ sl[slot_idx].tab_id, sl[slot_idx].getUrl() }) catch "{\"ok\":true}";
-        * = resp.appendSlice(s) catch {};
-        ok = true;
+        ok = handleSessionExportState(state, slot_idx, resp);
     } else if (hdr.cmd == @intFromEnum(CsipCmd.SessionRestoreState)) {
-        if (u := extractJsonString(payload, "url")) {
-            let sl = state.slots.asMutSlice();
-            sl[slot_idx].setUrl(u);
-        }
-        * = resp.appendSlice("{\"ok\":true}") catch {};
-        ok = true;
+        ok = handleSessionRestoreState(state, slot_idx, payload, resp);
     } else {
         writeErrorJson(resp, "UNKNOWN_CMD", "Unsupported CSIP command");
         return CSIP_FLAG_ERROR;

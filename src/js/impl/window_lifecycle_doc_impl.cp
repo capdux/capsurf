@@ -3,8 +3,63 @@
 // - 13. HTML5 Lifecycle Events Dispatcher & Window scroll / viewport globals
 // - 10.5. DocumentType, Document constructor & WHATWG Document members
 
+import * as BuildProfile from "../../build_profile.cp";
 import { OwnedBytes } from "cap:col";
 import { eucKrEncodePtr, jis0208EncodePtr, big5EncodePtr, gb18030EncodePtr, gb18030RangesPtr, ISO2022JP_KATAKANA } from "./cjk_tables.cp";
+
+fn wldIso2022JpKatakana(eff_cp: u32): u32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return @as(u32, ISO2022JP_KATAKANA[eff_cp - 0xFF61]);
+    } else {
+        return eff_cp;
+    }
+}
+
+fn wldJis0208EncodePtr(eff_cp: u32, is_sjis: bool): i32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return jis0208EncodePtr(eff_cp, is_sjis);
+    } else {
+        * = eff_cp;
+        * = is_sjis;
+        return -1;
+    }
+}
+
+fn wldEucKrEncodePtr(cp_u: u32): i32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return eucKrEncodePtr(cp_u);
+    } else {
+        * = cp_u;
+        return -1;
+    }
+}
+
+fn wldBig5EncodePtr(cp_u: u32): i32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return big5EncodePtr(cp_u);
+    } else {
+        * = cp_u;
+        return -1;
+    }
+}
+
+fn wldGb18030EncodePtr(cp_u: u32): i32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return gb18030EncodePtr(cp_u);
+    } else {
+        * = cp_u;
+        return -1;
+    }
+}
+
+fn wldGb18030RangesPtr(cp_u: u32): i32 {
+    comptime if (BuildProfile.ENABLE_CJK_LEGACY_TABLES) {
+        return gb18030RangesPtr(cp_u);
+    } else {
+        * = cp_u;
+        return -1;
+    }
+}
 import {
     JSContext,
     JSValue,
@@ -2547,9 +2602,9 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
                 let eff_cp: u32 = @as(u32, cp);
                 if (eff_cp == 0x2212) eff_cp = 0xFF0D;
                 if (eff_cp >= 0xFF61 && eff_cp <= 0xFF9F) {
-                    eff_cp = @as(u32, ISO2022JP_KATAKANA[eff_cp - 0xFF61]);
+                    eff_cp = wldIso2022JpKatakana(eff_cp);
                 }
-                const ptr_v = jis0208EncodePtr(eff_cp, false);
+                const ptr_v = wldJis0208EncodePtr(eff_cp, false);
                 if (ptr_v >= 0) {
                     if (iso_state != 2) {
                         wldAppendEncodedByte(&out, alloc, 0x1B, for_form);
@@ -2576,7 +2631,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
             const b = @as(u8, @intCast(cp));
             wldAppendEncodedByte(&out, alloc, b, for_form);
         } else if (is_euc_kr) {
-            const ptr_v = eucKrEncodePtr(@as(u32, cp));
+            const ptr_v = wldEucKrEncodePtr(@as(u32, cp));
             if (ptr_v >= 0) {
                 const pu: usize = @as(usize, @intCast(ptr_v));
                 const lead: u8 = @as(u8, @intCast(pu / 190 + 0x81));
@@ -2599,7 +2654,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
             } else {
                 let eff_cp: u32 = @as(u32, cp);
                 if (eff_cp == 0x2212) eff_cp = 0xFF0D;
-                const ptr_v = jis0208EncodePtr(eff_cp, true);
+                const ptr_v = wldJis0208EncodePtr(eff_cp, true);
                 if (ptr_v >= 0) {
                     const pu: usize = @as(usize, @intCast(ptr_v));
                     const lead = pu / 188;
@@ -2624,7 +2679,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
             } else {
                 let eff_cp: u32 = @as(u32, cp);
                 if (eff_cp == 0x2212) eff_cp = 0xFF0D;
-                const ptr_v = jis0208EncodePtr(eff_cp, false);
+                const ptr_v = wldJis0208EncodePtr(eff_cp, false);
                 if (ptr_v >= 0) {
                     const pu: usize = @as(usize, @intCast(ptr_v));
                     const lead: u8 = @as(u8, @intCast(pu / 94 + 0xA1));
@@ -2636,7 +2691,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
                 }
             }
         } else if (is_big5) {
-            const ptr_v = big5EncodePtr(@as(u32, cp));
+            const ptr_v = wldBig5EncodePtr(@as(u32, cp));
             if (ptr_v >= 0) {
                 const pu: usize = @as(usize, @intCast(ptr_v));
                 const lead: u8 = @as(u8, @intCast(pu / 157 + 0x81));
@@ -2653,7 +2708,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
             } else if (is_gbk && cp == 0x20AC) {
                 wldAppendEncodedByte(&out, alloc, 0x80, for_form);
             } else {
-                const ptr_v = gb18030EncodePtr(@as(u32, cp));
+                const ptr_v = wldGb18030EncodePtr(@as(u32, cp));
                 if (ptr_v >= 0) {
                     const pu: usize = @as(usize, @intCast(ptr_v));
                     const lead: u8 = @as(u8, @intCast(pu / 190 + 0x81));
@@ -2664,7 +2719,7 @@ fn wldAppendNumericEntity(out: *OwnedBytes, alloc: std.mem.Allocator, cp: u21) {
                 } else if (is_gbk) {
                     wldAppendNumericEntity(&out, alloc, cp);
                 } else {
-                    const rptr = gb18030RangesPtr(@as(u32, cp));
+                    const rptr = wldGb18030RangesPtr(@as(u32, cp));
                     if (rptr >= 0) {
                         let rp: usize = @as(usize, @intCast(rptr));
                         const b1: u8 = @as(u8, @intCast(rp / 12600));

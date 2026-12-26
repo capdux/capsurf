@@ -7,6 +7,7 @@
 
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
+import { webidlBindReceiverRealmProto, webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -601,6 +602,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
             const cm = JS_CallConstructor(ctx, cmt_ctor, 1, &cargs);
             if (jsIsException(cm)) return cm;
             * = JS_DefinePropertyValueStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+            webidlBindReceiverRealmProto(ctx, cm, this_val, "Comment");
             return cm;
         }
     }
@@ -617,6 +619,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
             if (jsIsException(c2)) return c2;
             if (deIsObj(c2)) {
                 * = JS_DefinePropertyValueStr(ctx, c2, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+                webidlBindReceiverRealmProto(ctx, c2, this_val, "Comment");
             }
             return c2;
         }
@@ -624,6 +627,7 @@ fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
             * = JS_DefinePropertyValueStr(ctx, cm, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
         }
     }
+    if (deIsObj(cm)) webidlBindReceiverRealmProto(ctx, cm, this_val, "Comment");
     return cm;
 }
 
@@ -731,6 +735,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
             }
             JS_FreeValue(ctx, ev_st);
         }
+        webidlBindReceiverRealmProto(ctx, created_ev, this_val, "Event");
         return created_ev;
     }
     JS_FreeValue(ctx, created_ev);
@@ -782,6 +787,7 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
         * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+        webidlBindReceiverRealmProto(ctx, node, this_val, "CDATASection");
     }
     return node;
 }
@@ -858,6 +864,7 @@ fn deIsValidPiTarget(t: []const u8): bool {
     if (jsIsException(node)) return node;
     if (deIsObj(node)) {
         * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+        webidlBindReceiverRealmProto(ctx, node, this_val, "ProcessingInstruction");
     }
     return node;
 }
@@ -1230,6 +1237,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
             JS_FreeValue(ctx, mark_fn);
             JS_FreeValue(ctx, gt);
         }
+        webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
     }
     return el;
 }
@@ -1268,6 +1276,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     deDefineValuePropSafe(ctx, global, el, "prefix", pfx_val, true, true, true);
     deDefineValuePropSafe(ctx, global, el, "localName", local_val, true, true, true);
     * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, v.qname));
+    webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
     return el;
 }
 
@@ -1284,6 +1293,27 @@ fn deBumpCssomEpoch(ctx: *JSContext, global: JSValue) {
     }
     JS_FreeValue(ctx, ep_v);
     * = JS_SetPropertyStr(ctx, global, "__capsurf_cssom_epoch", jsFloat(ep_n + 1.0));
+}
+
+fn deIsInertTemplateDocOf(ctx: *JSContext, host_doc: JSValue, maybe_inert: JSValue): bool {
+    if (!deIsObj(host_doc) || !deIsObj(maybe_inert)) return false;
+    let cur = JS_DupValue(ctx, host_doc);
+    let step: i32 = 0;
+    while (step < 4) : (step += 1) {
+        const next = JS_GetPropertyStr(ctx, cur, "_inertTemplateDoc");
+        JS_FreeValue(ctx, cur);
+        if (!deIsObj(next)) {
+            JS_FreeValue(ctx, next);
+            return false;
+        }
+        if (deSameObj(next, maybe_inert)) {
+            JS_FreeValue(ctx, next);
+            return true;
+        }
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
 }
 
 fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue, new_doc: JSValue) {
@@ -1305,7 +1335,10 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
                 JS_FreeValue(ctx, eff_new);
                 eff_new = JS_DupValue(ctx, new_doc);
             }
-            const same_doc_family = deIsObj(eff_old) && deIsObj(eff_new) && deSameObj(eff_old, eff_new);
+            const same_doc_family =
+                deIsObj(eff_old) &&
+                deIsObj(eff_new) &&
+                (deSameObj(eff_old, eff_new) || deIsInertTemplateDocOf(ctx, eff_old, eff_new) || deIsInertTemplateDocOf(ctx, eff_new, eff_old));
             if (deIsObj(eff_old) && deIsObj(eff_new) && !same_doc_family) {
                 const ass = JS_GetPropertyStr(ctx, n, "adoptedStyleSheets");
                 if (JS_IsArray(ass)) {
@@ -1826,6 +1859,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
             JS_FreeValue(ctx, matched);
             const out = deWrapNodeList(ctx, global, upgraded);
             JS_FreeValue(ctx, upgraded);
+            webidlBindReceiverRealmProto(ctx, out, this_val, "NodeList");
             return out;
         }
         JS_FreeValue(ctx, find_fn);
@@ -1864,6 +1898,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
             JS_FreeValue(ctx, nodes);
             const out = deWrapNodeList(ctx, global, filtered);
             JS_FreeValue(ctx, filtered);
+            webidlBindReceiverRealmProto(ctx, out, this_val, "NodeList");
             return out;
         }
         i = 0;
@@ -1874,6 +1909,7 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
         }
         const out = deWrapNodeList(ctx, global, nodes);
         JS_FreeValue(ctx, nodes);
+        webidlBindReceiverRealmProto(ctx, out, this_val, "NodeList");
         return out;
     }
     return nodes;
@@ -1893,7 +1929,9 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     defer JS_FreeValue(ctx, ctor);
     if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
     let args: [1]JSValue = [this_val];
-    return JS_CallConstructor(ctx, ctor, 1, &args);
+    const r = JS_CallConstructor(ctx, ctor, 1, &args);
+    if (!jsIsException(r)) webidlBindReceiverRealmProtoWithMark(ctx, r, this_val, "Range");
+    return r;
 }
 
 @c fn qjs_de_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -2991,6 +3029,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
         * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+        webidlBindReceiverRealmProto(ctx, attr, this_val, "Attr");
     }
     return attr;
 }
@@ -3089,6 +3128,7 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     if (jsIsException(attr)) return attr;
     if (deIsObj(attr)) {
         * = JS_DefinePropertyValueStr(ctx, attr, "ownerDocument", JS_DupValue(ctx, this_val), DE_PROP_C_W);
+        webidlBindReceiverRealmProto(ctx, attr, this_val, "Attr");
     }
     return attr;
 }
@@ -3102,7 +3142,9 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     defer JS_FreeValue(ctx, ctor);
     if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
     let args: [3]JSValue = [deGetArg(argc, argv, 0), deGetArg(argc, argv, 1), deGetArg(argc, argv, 2)];
-    return JS_CallConstructor(ctx, ctor, 3, &args);
+    const tw = JS_CallConstructor(ctx, ctor, 3, &args);
+    if (!jsIsException(tw)) webidlBindReceiverRealmProto(ctx, tw, this_val, "TreeWalker");
+    return tw;
 }
 
 @c fn qjs_de_doc_create_node_iterator(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3114,7 +3156,9 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     defer JS_FreeValue(ctx, ctor);
     if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
     let args: [3]JSValue = [deGetArg(argc, argv, 0), deGetArg(argc, argv, 1), deGetArg(argc, argv, 2)];
-    return JS_CallConstructor(ctx, ctor, 3, &args);
+    const ni = JS_CallConstructor(ctx, ctor, 3, &args);
+    if (!jsIsException(ni)) webidlBindReceiverRealmProto(ctx, ni, this_val, "NodeIterator");
+    return ni;
 }
 
 @c fn qjs_de_doc_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -4292,6 +4336,28 @@ fn deIsNotBlankStr(ctx: *JSContext, v: JSValue): bool {
     const field: [:0]const u8 = if (magic == 0) "_url" else "_documentURI";
 
     if (deIsObj(this_val)) {
+        const dv = deClearException(ctx, JS_GetPropertyStr(ctx, this_val, "defaultView"));
+        if (deIsObj(dv) && !deSameObj(dv, global)) {
+            const dv_doc = deClearException(ctx, JS_GetPropertyStr(ctx, dv, "document"));
+            const is_active_iframe_doc = deIsObj(dv_doc) && deSameObj(dv_doc, this_val);
+            JS_FreeValue(ctx, dv_doc);
+            if (is_active_iframe_doc) {
+                const dv_loc = deClearException(ctx, JS_GetPropertyStr(ctx, dv, "location"));
+                if (deIsObj(dv_loc)) {
+                    const dv_href = deClearException(ctx, JS_GetPropertyStr(ctx, dv_loc, "href"));
+                    JS_FreeValue(ctx, dv_loc);
+                    if (deIsStr(dv_href) && jsToBool(ctx, dv_href)) {
+                        JS_FreeValue(ctx, dv);
+                        return dv_href;
+                    }
+                    JS_FreeValue(ctx, dv_href);
+                } else {
+                    JS_FreeValue(ctx, dv_loc);
+                }
+            }
+        }
+        JS_FreeValue(ctx, dv);
+
         const cached = JS_GetPropertyStr(ctx, this_val, field.ptr);
         if (!jsIsUndefined(cached)) return cached;
         JS_FreeValue(ctx, cached);
@@ -5257,7 +5323,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         JS_FreeValue(ctx, owner_doc);
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    JS_FreeValue(ctx, owner_doc);
+    defer JS_FreeValue(ctx, owner_doc);
     const orig = JS_GetPropertyStr(ctx, holder, "fn");
     defer JS_FreeValue(ctx, orig);
     if (!JS_IsFunction(ctx, orig)) {
@@ -5383,6 +5449,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         const rs = jsNewString(ctx, "complete");
         deDefineValuePropSafe(ctx, global, doc, "readyState", rs, true, true, false);
         JS_FreeValue(ctx, rs);
+        webidlBindReceiverRealmProtoWithMark(ctx, doc, owner_doc, "Document");
     }
     return doc;
 }
@@ -5398,7 +5465,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         JS_FreeValue(ctx, owner_doc);
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    JS_FreeValue(ctx, owner_doc);
+    defer JS_FreeValue(ctx, owner_doc);
     if (argc < 2) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required.");
     }
@@ -5424,7 +5491,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             JS_FreeValue(ctx, dt_proto);
         }
         JS_FreeValue(ctx, dt_ctor);
-        if (!checked_proto) {
+        if (!is_dt) {
             const nt_v = JS_GetPropertyStr(ctx, dt_arg, "nodeType");
             let nt: i32 = 0;
             if (JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 10) {
@@ -5432,6 +5499,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
             }
             JS_FreeValue(ctx, nt_v);
         }
+        * = checked_proto;
         if (!is_dt) {
             return webidlThrowTypeError(ctx, "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
         }
@@ -5599,6 +5667,20 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         * = JS_DeleteProperty(ctx, doc, de_atom, 0);
         JS_FreeAtom(ctx, de_atom);
         JS_FreeValue(ctx, root_el);
+        const xml_ctor_cd = deGetGlobalOrFallback(ctx, global, "XMLDocument");
+        if (deIsObj(xml_ctor_cd) || JS_IsFunction(ctx, xml_ctor_cd)) {
+            const xml_proto_cd = JS_GetPropertyStr(ctx, xml_ctor_cd, "prototype");
+            if (deIsObj(xml_proto_cd)) {
+                const spr = JS_SetPrototype(ctx, doc, xml_proto_cd);
+                if (spr < 0) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                }
+            }
+            JS_FreeValue(ctx, xml_proto_cd);
+        }
+        JS_FreeValue(ctx, xml_ctor_cd);
+        webidlBindReceiverRealmProtoWithMark(ctx, doc, owner_doc, "XMLDocument");
     }
     return doc;
 }
@@ -5660,6 +5742,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     * = JS_DefinePropertyValueStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, dt, "parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
+    webidlBindReceiverRealmProto(ctx, dt, owner_doc, "DocumentType");
     return dt;
 }
 
@@ -5720,6 +5803,7 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
     if (deIsObj(impl_proto)) {
         * = JS_SetPrototype(ctx, impl_obj, impl_proto);
     }
+    * = JS_DefinePropertyValueStr(ctx, impl_obj, "__capsurfXmlPatched", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     deWeakMapSet(ctx, impl_owner_map, impl_obj, this_val);
     deWeakMapSet(ctx, impl_cache, this_val, impl_obj);
@@ -6624,8 +6708,36 @@ fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSVal
     }
     JS_FreeValue(ctx, ed_fn);
 
-    // Install WebIDL DOMImplementation interface and wrap Document.prototype.implementation getter
+    // Install WebIDL XMLDocument & DOMImplementation interfaces and wrap Document.prototype.implementation getter
     if (deIsObj(doc_proto)) {
+        const existing_xml_ctor = JS_GetPropertyStr(ctx, global, "XMLDocument");
+        if (jsIsUndefined(existing_xml_ctor)) {
+            const xml_proto = deObjectCreate(ctx, global, doc_proto);
+            const xml_ctor = JS_NewCFunction2(ctx, qjs_de_dom_impl_ctor, "XMLDocument", 0, JS_CFUNC_constructor, 0);
+            deMarkNative(ctx, global, xml_ctor, "XMLDocument");
+            const doc_ctor_xml = JS_GetPropertyStr(ctx, global, "Document");
+            if (JS_IsFunction(ctx, doc_ctor_xml)) {
+                * = JS_SetPrototype(ctx, xml_ctor, doc_ctor_xml);
+            }
+            JS_FreeValue(ctx, doc_ctor_xml);
+            * = JS_DefinePropertyValueStr(ctx, xml_proto, "constructor", JS_DupValue(ctx, xml_ctor), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+            const sym_ctor_xml = JS_GetPropertyStr(ctx, global, "Symbol");
+            if (deIsObj(sym_ctor_xml) || JS_IsFunction(ctx, sym_ctor_xml)) {
+                const tag_sym_xml = JS_GetPropertyStr(ctx, sym_ctor_xml, "toStringTag");
+                if (!jsIsUndefined(tag_sym_xml) && !jsIsException(tag_sym_xml)) {
+                    const tag_atom_xml = JS_ValueToAtom(ctx, tag_sym_xml);
+                    * = JS_DefinePropertyValue(ctx, xml_proto, tag_atom_xml, jsNewString(ctx, "XMLDocument"), JS_PROP_CONFIGURABLE);
+                    JS_FreeAtom(ctx, tag_atom_xml);
+                }
+                JS_FreeValue(ctx, tag_sym_xml);
+            }
+            JS_FreeValue(ctx, sym_ctor_xml);
+            * = JS_DefinePropertyValueStr(ctx, xml_ctor, "prototype", JS_DupValue(ctx, xml_proto), 0);
+            * = JS_DefinePropertyValueStr(ctx, global, "XMLDocument", xml_ctor, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+            JS_FreeValue(ctx, xml_proto);
+        }
+        JS_FreeValue(ctx, existing_xml_ctor);
+
         const impl_cache = deNewWeakMap(ctx, global);
         const impl_owner_map = deNewWeakMap(ctx, global);
         const chd_holder = JS_NewObject(ctx);

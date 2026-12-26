@@ -189,6 +189,8 @@ pub struct BoxNode {
     formatting_context: FormattingContextKind = .None,
     outside_list_marker: bool = false,
     is_list_item: bool = false,
+    ib_open_left: bool = false,
+    ib_open_right: bool = false,
 
     fn isOutOfFlow(): bool {
         return _.style.out_of_flow;

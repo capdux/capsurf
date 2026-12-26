@@ -2,7 +2,9 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, FlexDirection, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, FilterOpKind, FilterOp, FilterChain, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, FlexDirection, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, FilterOpKind, FilterOp, FilterChain, CssFontVariantCaps, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
+import { getLoadedWebfontBytes } from "../css/webfont_metrics.cp";
+import * as skrifa from "skrifa";
 import {
     Direction,
     UnicodeBidi,
@@ -24,7 +26,7 @@ import {
     reorderVisualWithLevels
 } from "../css/bidi.cp";
 import { Rect, LayoutBox, LayoutTree } from "../layout/layout.cp";
-import { LayoutRect } from "../layout/layout_model.cp";
+import { LayoutRect, InlineBoxFragmentRecord, TextRunFragmentRecord } from "../layout/layout_model.cp";
 import { StickyConstraints, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
 import { CssColor, CssProperty } from "cap:css";
 import { ManagedVec } from "cap:col";
@@ -454,9 +456,186 @@ pub struct ScreenshotOptions {
     doc_url: []const u8 = "",
     caret_blink_epoch_ms: u64 = 0,
     layout_boxes: []const LayoutBox = [],
+    inline_fragments: []const InlineBoxFragmentRecord = [],
+    text_run_fragments: []const TextRunFragmentRecord = [],
+    is_print_mode: bool = false,
+    print_page_height: f32 = 0.0,
+    print_page_index: i32 = -1,
+}
+
+const PT_EMPTY_INLINE_FRAGS: [0]InlineBoxFragmentRecord = [];
+const PT_EMPTY_TEXT_FRAGS: [0]TextRunFragmentRecord = [];
+
+fn pt_getInlineFragments(opts: *const ScreenshotOptions): []const InlineBoxFragmentRecord {
+    if (opts.inline_fragments.len > 0) return opts.inline_fragments;
+    if (opts.layout_boxes.len > 0) return opts.layout_boxes[0].all_inline_fragments;
+    return PT_EMPTY_INLINE_FRAGS[0..0];
+}
+
+fn pt_getTextRunFragments(opts: *const ScreenshotOptions): []const TextRunFragmentRecord {
+    if (opts.text_run_fragments.len > 0) return opts.text_run_fragments;
+    if (opts.layout_boxes.len > 0) return opts.layout_boxes[0].all_text_run_fragments;
+    return PT_EMPTY_TEXT_FRAGS[0..0];
+}
+
+struct PagedTransformFilter {
+    active: bool = false,
+    root_node_id: NodeId = NULL_NODE,
+    page_top: f32 = 0.0,
+    page_bot: f32 = 0.0,
+    has_root_frag: bool = false,
+    frag_y0: i32 = 0,
+    frag_y1: i32 = 0,
+}
+
+struct PagedBoundsAcc {
+    has_any: bool = false,
+    min_x: f32 = 0.0,
+    min_y: f32 = 0.0,
+    max_x: f32 = 0.0,
+    max_y: f32 = 0.0,
 }
 
 @tls let g_capture_beyond_viewport: bool = false;
+@tls let g_paged_xform_filter: PagedTransformFilter = PagedTransformFilter{};
+
+fn painterNodePreTransformY(rects: []const Rect, opts: *const ScreenshotOptions, cid: NodeId): f32 {
+    const idx = @as(usize, cid);
+    if (idx >= rects.len) return 0.0;
+    const ry = rects[idx].y;
+    if (idx < opts.layout_boxes.len && !opts.layout_boxes[idx].no_box) {
+        const lb = &opts.layout_boxes[idx];
+        return ry - (lb.rect.y - lb.pre_transform_y);
+    }
+    return ry;
+}
+
+fn painterNodeItselfTouchesPrintPage(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    opts: *const ScreenshotOptions,
+    cid: NodeId,
+    page_top: f32,
+    page_bot: f32,
+): bool {
+    const idx = @as(usize, cid);
+    if (cid == NULL_NODE || idx >= doc.nodes.items.len || idx >= rects.len) return false;
+    const nd = &doc.nodes.items[idx];
+    if (nd.node_type == NodeType.Element) {
+        if (idx < styles.len && styles[idx].display.isNone()) return false;
+        const r_c = rects[idx];
+        const pre_y = painterNodePreTransformY(rects, opts, cid);
+        if (r_c.height > 0.001) {
+            return (pre_y + r_c.height > page_top + 0.5) && (pre_y < page_bot - 0.5);
+        }
+        return (pre_y >= page_top - 0.5) && (pre_y < page_bot - 0.5);
+    } else if (nd.node_type == NodeType.Text) {
+        const r_c = rects[idx];
+        if (!r_c.visible || r_c.height <= 0.001) return false;
+        const pre_y = painterNodePreTransformY(rects, opts, cid);
+        return (pre_y + r_c.height > page_top + 0.5) && (pre_y < page_bot - 0.5);
+    }
+    return false;
+}
+
+fn painterSubtreeTouchesPrintPage(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    opts: *const ScreenshotOptions,
+    cid: NodeId,
+    page_top: f32,
+    page_bot: f32,
+    depth: u32,
+): bool {
+    const idx = @as(usize, cid);
+    if (depth > 64 || cid == NULL_NODE || idx >= doc.nodes.items.len) return false;
+    const nd = &doc.nodes.items[idx];
+    if (nd.node_type == NodeType.Element && idx < styles.len && styles[idx].display.isNone()) {
+        return false;
+    }
+    if (painterNodeItselfTouchesPrintPage(doc, styles, rects, opts, cid, page_top, page_bot)) {
+        return true;
+    }
+    let ch = nd.first_child;
+    let guard: u32 = 0;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len && guard < 4096) : (guard += 1) {
+        if (painterSubtreeTouchesPrintPage(doc, styles, rects, opts, ch, page_top, page_bot, depth + 1)) {
+            return true;
+        }
+        const next_ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        if (next_ch == ch) break;
+        ch = next_ch;
+    }
+    return false;
+}
+
+fn painterExpandPagedTransformBounds(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    opts: *const ScreenshotOptions,
+    parent_id: NodeId,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    abs_scroll_dx: f32,
+    abs_scroll_dy: f32,
+    page_top: f32,
+    page_bot: f32,
+    acc: *PagedBoundsAcc,
+    depth: u32,
+) {
+    if (depth > 64 || parent_id == NULL_NODE || @as(usize, parent_id) >= doc.nodes.items.len) return;
+    let ch = doc.nodes.items[@as(usize, parent_id)].first_child;
+    let guard: u32 = 0;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len && guard < 4096) : (guard += 1) {
+        const cidx = @as(usize, ch);
+        const cnode = &doc.nodes.items[cidx];
+        let skip_sub = false;
+        if (cnode.node_type == NodeType.Element && cidx < styles.len && styles[cidx].display.isNone()) {
+            skip_sub = true;
+        }
+        if (!skip_sub) {
+            if (cidx < rects.len && painterNodeItselfTouchesPrintPage(doc, styles, rects, opts, ch, page_top, page_bot)) {
+                const cr = rects[cidx];
+                if (cr.width > 0.0 && cr.height > 0.0) {
+                    let cdx = scroll_dx;
+                    let cdy = scroll_dy;
+                    if (cnode.node_type == NodeType.Element && cidx < styles.len) {
+                        if (styles[cidx].position == CssPosition.Fixed) {
+                            cdx = 0.0;
+                            cdy = 0.0;
+                        } else if (styles[cidx].position == CssPosition.Absolute) {
+                            cdx = abs_scroll_dx;
+                            cdy = abs_scroll_dy;
+                        }
+                    }
+                    const cx0 = cr.x - cdx;
+                    const cy0 = cr.y - cdy;
+                    const cx1 = cx0 + cr.width;
+                    const cy1 = cy0 + cr.height;
+                    if (!acc.has_any) {
+                        acc.min_x = cx0;
+                        acc.min_y = cy0;
+                        acc.max_x = cx1;
+                        acc.max_y = cy1;
+                        acc.has_any = true;
+                    } else {
+                        if (cx0 < acc.min_x) acc.min_x = cx0;
+                        if (cy0 < acc.min_y) acc.min_y = cy0;
+                        if (cx1 > acc.max_x) acc.max_x = cx1;
+                        if (cy1 > acc.max_y) acc.max_y = cy1;
+                    }
+                }
+            }
+            painterExpandPagedTransformBounds(doc, styles, rects, opts, ch, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, page_top, page_bot, acc, depth + 1);
+        }
+        const next_ch = cnode.next_sibling;
+        if (next_ch == ch) break;
+        ch = next_ch;
+    }
+}
 
 pub fn setCaptureBeyondViewport(enabled: bool) {
     g_capture_beyond_viewport = enabled;
@@ -9407,6 +9586,162 @@ fn paintCollapsedEmptyRowBorders(
     }
 }
 
+fn pt_makeOtTag(a: u8, b: u8, c: u8, d: u8): skrifa.Tag {
+    const raw: [4]u8 = [a, b, c, d];
+    return skrifa.Tag.new(raw);
+}
+
+fn pt_buildOtFeatures(
+    font_ref: *const skrifa.FontRef,
+    style: *const ComputedStyle,
+    out_buf: *[24]skrifa.OtFeatureSetting,
+): usize {
+    let n: usize = 0;
+    const tag_dflt = pt_makeOtTag('D', 'F', 'L', 'T');
+    const tag_smcp = pt_makeOtTag('s', 'm', 'c', 'p');
+    const tag_c2sc = pt_makeOtTag('c', '2', 's', 'c');
+    const tag_pcap = pt_makeOtTag('p', 'c', 'a', 'p');
+    const tag_c2pc = pt_makeOtTag('c', '2', 'p', 'c');
+    const tag_unic = pt_makeOtTag('u', 'n', 'i', 'c');
+    const tag_titl = pt_makeOtTag('t', 'i', 't', 'l');
+
+    switch (style.font_variant_caps) {
+        CssFontVariantCaps.Normal => {},
+        CssFontVariantCaps.SmallCaps => {
+            out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_smcp, value: 1 };
+            n += 1;
+        },
+        CssFontVariantCaps.AllSmallCaps => {
+            out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_c2sc, value: 1 };
+            n += 1;
+            out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_smcp, value: 1 };
+            n += 1;
+        },
+        CssFontVariantCaps.PetiteCaps => {
+            if (skrifa.hasGsubFeature(font_ref, tag_dflt, tag_pcap)) {
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_pcap, value: 1 };
+            } else {
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_smcp, value: 1 };
+            }
+            n += 1;
+        },
+        CssFontVariantCaps.AllPetiteCaps => {
+            if (skrifa.hasGsubFeature(font_ref, tag_dflt, tag_c2pc) || skrifa.hasGsubFeature(font_ref, tag_dflt, tag_pcap)) {
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_c2pc, value: 1 };
+                n += 1;
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_pcap, value: 1 };
+                n += 1;
+            } else {
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_c2sc, value: 1 };
+                n += 1;
+                out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_smcp, value: 1 };
+                n += 1;
+            }
+        },
+        CssFontVariantCaps.Unicase => {
+            out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_unic, value: 1 };
+            n += 1;
+        },
+        CssFontVariantCaps.TitlingCaps => {
+            out_buf[n] = skrifa.OtFeatureSetting{ tag: tag_titl, value: 1 };
+            n += 1;
+        },
+    }
+
+    const fcnt = @min(@as(usize, style.font_feature_count), style.font_feature_settings.len);
+    let fi: usize = 0;
+    while (fi < fcnt && n < 24) : (fi += 1) {
+        const ff = style.font_feature_settings[fi];
+        out_buf[n] = skrifa.OtFeatureSetting{
+            tag: skrifa.Tag.new(ff.tag),
+            value: ff.value,
+        };
+        n += 1;
+    }
+    return n;
+}
+
+fn pt_drawVectorWebfontText(
+    canvas: *Canvas,
+    style: *const ComputedStyle,
+    start_x: f32,
+    box_y: f32,
+    line_box_h: f32,
+    text: []const u8,
+    fsz: f32,
+    color: CssColor,
+    active_clip: ClipRect?,
+): bool {
+    if (style.webfont.font_id == 0 || text.len == 0 || fsz <= 0.0 || color.a == 0) return false;
+    const font_bytes_opt = getLoadedWebfontBytes(style.webfont.font_id);
+    if (font_bytes_opt == null) return false;
+    const font_bytes = font_bytes_opt.?;
+
+    const font_ref = skrifa.FontRef.new(font_bytes) catch return false;
+    const font_ptr: *const skrifa.FontRef = &font_ref;
+    const cmap = font_ref.cmap() catch return false;
+
+    let gids = ManagedVec<u16>.init(canvas.allocator);
+    defer gids.deinit();
+    let pos: usize = 0;
+    while (pos < text.len) {
+        const cp = decodeUtf8Next(text, &pos);
+        const gid_u16: u16 = if (g := cmap.mapCodepoint(cp))
+            @as(u16, @intCast(@min(g.toU32(), @as(u32, 0xFFFF))))
+        else
+            0;
+        gids.push(gid_u16) catch return false;
+    }
+    if (gids.length() == 0) return true;
+
+    const empty_feat = skrifa.OtFeatureSetting{ tag: pt_makeOtTag(' ', ' ', ' ', ' '), value: 0 };
+    let feats: [24]skrifa.OtFeatureSetting = [empty_feat; 24];
+    const feat_len = pt_buildOtFeatures(font_ptr, style, &feats);
+    const tag_dflt = pt_makeOtTag('D', 'F', 'L', 'T');
+    skrifa.shapeGsubGlyphs(canvas.allocator, font_ptr, tag_dflt, null, feats[0..feat_len], *gids) catch {};
+
+    let pen_x: f32 = start_x;
+    const shaped = gids.asSlice();
+    let gi: usize = 0;
+    while (gi < shaped.len) : (gi += 1) {
+        const gid = shaped[gi];
+        let rg = skrifa.rasterizeGlyph(canvas.allocator, font_ptr, gid, fsz) catch continue;
+        defer rg.deinit();
+        const desc_mag = if (rg.descent_px < 0.0) (-rg.descent_px) else rg.descent_px;
+        const font_h = rg.ascent_px + desc_mag;
+        const baseline_y = box_y + @max(0.0, (line_box_h - font_h) * 0.5) + rg.ascent_px;
+        if (!rg.isEmpty()) {
+            const base_px_x = @as(i32, @intFromFloat(@round(pen_x))) + rg.offset_x;
+            const base_px_y = @as(i32, @intFromFloat(@round(baseline_y))) - rg.offset_y;
+            const mask_slice = rg.pixels.asSlice();
+            const mw = rg.width;
+            const mh = rg.height;
+            let gy: u32 = 0;
+            while (gy < mh) : (gy += 1) {
+                const py = base_px_y + @as(i32, @intCast(gy));
+                if (c := active_clip) {
+                    if (py < c.y0 || py >= c.y1) continue;
+                }
+                const row_off = @as(usize, gy) * @as(usize, mw);
+                let gx: u32 = 0;
+                while (gx < mw) : (gx += 1) {
+                    const px = base_px_x + @as(i32, @intCast(gx));
+                    if (c := active_clip) {
+                        if (px < c.x0 || px >= c.x1) continue;
+                    }
+                    const cov = mask_slice[row_off + @as(usize, gx)];
+                    if (cov == 0) continue;
+                    const eff_a: u8 = @as(u8, @intCast((@as(u32, color.a) * @as(u32, cov) + 127) / 255));
+                    if (eff_a == 0) continue;
+                    canvas.blendPixel(px, py, CssColor.rgba(color.r, color.g, color.b, eff_a));
+                }
+            }
+        }
+        pen_x += rg.advance_px;
+    }
+    return true;
+}
+
 fn subtreeHasBackdropFilter(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: u32): bool {
     if (depth > 64 || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
@@ -9444,6 +9779,11 @@ fn paintNodeRecursive(
 ) {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
     if (group_opacity <= 0.0) return;
+    if (g_paged_xform_filter.active && node_id != g_paged_xform_filter.root_node_id) {
+        if (!painterSubtreeTouchesPrintPage(doc, styles, rects, opts, node_id, g_paged_xform_filter.page_top, g_paged_xform_filter.page_bot, 0)) {
+            return;
+        }
+    }
     const node = &doc.nodes.items[@as(usize, node_id)];
     const style = &styles[@as(usize, node_id)];
     if (node.node_type == NodeType.Element && style.display.isNone()) return;
@@ -9488,28 +9828,93 @@ fn paintNodeRecursive(
             }
         }
         let r_node = if (has_scale) rects[@as(usize, node_id)] else Rect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0, visible: false };
+        let node_eff_scroll_dx: f32 = scroll_dx;
+        let node_eff_scroll_dy: f32 = scroll_dy;
         if (has_scale) {
-            const eff_scroll_dx: f32 = if (style.position == CssPosition.Fixed)
+            node_eff_scroll_dx = if (style.position == CssPosition.Fixed)
                 0.0
             else if (style.position == CssPosition.Absolute)
                 abs_scroll_dx
             else
                 scroll_dx;
-            const eff_scroll_dy: f32 = if (style.position == CssPosition.Fixed)
+            node_eff_scroll_dy = if (style.position == CssPosition.Fixed)
                 0.0
             else if (style.position == CssPosition.Absolute)
                 abs_scroll_dy
             else
                 scroll_dy;
-            r_node.x -= eff_scroll_dx;
-            r_node.y -= eff_scroll_dy;
+            r_node.x -= node_eff_scroll_dx;
+            r_node.y -= node_eff_scroll_dy;
         }
+        const is_paged_transform = has_scale
+            && opts.is_print_mode
+            && opts.print_page_height > 1.0
+            && opts.print_page_index >= 0
+            && !g_paged_xform_filter.active;
+        let paged_page_top: f32 = 0.0;
+        let paged_page_bot: f32 = 0.0;
+        let paged_frag_top_c: f32 = 0.0;
+        let paged_frag_bot_c: f32 = 0.0;
+        let paged_frag_h: f32 = 0.0;
+        let paged_page_top_c: f32 = 0.0;
+
         let off_origin_x: i32 = canvas.origin_x - filter_pad;
         let off_origin_y: i32 = canvas.origin_y - filter_pad;
         let off_w: u32 = canvas.width + @as(u32, @intCast(filter_pad * 2));
         let off_h: u32 = canvas.height + @as(u32, @intCast(filter_pad * 2));
         let off_extends_outside: bool = false;
-        if (has_scale && r_node.width > 0.0 && r_node.height > 0.0) {
+        if (is_paged_transform) {
+            const page_h = opts.print_page_height;
+            paged_page_top = @as(f32, @floatFromInt(opts.print_page_index)) * page_h;
+            paged_page_bot = paged_page_top + page_h;
+            const r_world = rects[@as(usize, node_id)];
+            const frag_top_w = std.math.clamp(r_world.y, paged_page_top, paged_page_bot);
+            const frag_bot_w = std.math.clamp(r_world.y + r_world.height, paged_page_top, paged_page_bot);
+            paged_frag_h = @max(0.0, frag_bot_w - frag_top_w);
+            paged_frag_top_c = frag_top_w - node_eff_scroll_dy;
+            paged_frag_bot_c = frag_bot_w - node_eff_scroll_dy;
+            paged_page_top_c = paged_page_top - node_eff_scroll_dy;
+
+            let bounds_acc = PagedBoundsAcc{};
+            if (paged_frag_h > 0.001 && r_world.width > 0.0) {
+                bounds_acc.has_any = true;
+                bounds_acc.min_x = r_node.x;
+                bounds_acc.min_y = paged_frag_top_c;
+                bounds_acc.max_x = r_node.x + r_world.width;
+                bounds_acc.max_y = paged_frag_bot_c;
+            }
+            const child_abs_sdx = if (style.position != CssPosition.Static) node_eff_scroll_dx else abs_scroll_dx;
+            const child_abs_sdy = if (style.position != CssPosition.Static) node_eff_scroll_dy else abs_scroll_dy;
+            painterExpandPagedTransformBounds(
+                doc,
+                styles,
+                rects,
+                opts,
+                node_id,
+                node_eff_scroll_dx,
+                node_eff_scroll_dy,
+                child_abs_sdx,
+                child_abs_sdy,
+                paged_page_top,
+                paged_page_bot,
+                &bounds_acc,
+                0,
+            );
+            if (!bounds_acc.has_any) return;
+            const pad_i = filter_pad + 2;
+            const rx0 = @as(i32, @intFromFloat(@floor(bounds_acc.min_x))) - pad_i;
+            const ry0 = @as(i32, @intFromFloat(@floor(bounds_acc.min_y))) - pad_i;
+            const rx1 = @as(i32, @intFromFloat(@ceil(bounds_acc.max_x))) + pad_i;
+            const ry1 = @as(i32, @intFromFloat(@ceil(bounds_acc.max_y))) + pad_i;
+            const raw_w = rx1 - rx0;
+            const raw_h = ry1 - ry0;
+            if (raw_w <= 0 || raw_h <= 0) return;
+            off_origin_x = rx0;
+            off_origin_y = ry0;
+            off_w = @min(@as(u32, 8192), @as(u32, @intCast(raw_w)));
+            off_h = @min(@as(u32, 8192), @as(u32, @intCast(raw_h)));
+            off_extends_outside = true;
+        } else if (has_scale && r_node.width > 0.0 && r_node.height > 0.0) {
             const c_x0 = canvas.origin_x;
             const c_y0 = canvas.origin_y;
             const c_x1 = c_x0 + @as(i32, @intCast(canvas.width));
@@ -9542,7 +9947,21 @@ fn paintNodeRecursive(
         const use_unclipped_inner = filter_pad > 0 || (has_scale && off_extends_outside);
         const inner_clip: ClipRect? = if (use_unclipped_inner) null else clip;
         const inner_abs_clip: ClipRect? = if (use_unclipped_inner) null else abs_clip;
+        const prev_paged_filter = g_paged_xform_filter;
+        defer { g_paged_xform_filter = prev_paged_filter; }
+        if (is_paged_transform) {
+            g_paged_xform_filter = PagedTransformFilter{
+                active: true,
+                root_node_id: node_id,
+                page_top: paged_page_top,
+                page_bot: paged_page_bot,
+                has_root_frag: (paged_frag_h > 0.001),
+                frag_y0: @as(i32, @intFromFloat(@floor(paged_frag_top_c))),
+                frag_y1: @as(i32, @intFromFloat(@ceil(paged_frag_bot_c))),
+            };
+        }
         paintNodeCore(&off_canvas, doc, styles, rects, node_id, vw, vh, opts, inner_clip, inner_abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, 1.0, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, canvas);
+        g_paged_xform_filter = prev_paged_filter;
 
         if (style.has_filter_effect && style.filter_chain.count > 0) {
             const cw = off_canvas.width;
@@ -9612,10 +10031,15 @@ fn paintNodeRecursive(
                 r_node.width * style.transform_origin_x;
             const oy_local: f32 = if (style.transform_origin_y_is_px)
                 style.transform_origin_y
+            else if (is_paged_transform)
+                paged_frag_h * style.transform_origin_y
             else
                 r_node.height * style.transform_origin_y;
             const anchor_x: f32 = r_node.x + ox_local;
-            const anchor_y: f32 = r_node.y + oy_local;
+            const anchor_y: f32 = (if (is_paged_transform)
+                (if (paged_frag_h > 0.001) paged_frag_top_c else paged_page_top_c)
+            else
+                r_node.y) + oy_local;
             const off_w_i = @as(i32, @intCast(off_canvas.width));
             const off_h_i = @as(i32, @intCast(off_canvas.height));
             let wy: i32 = y_start;
@@ -9858,7 +10282,7 @@ fn paintNodeCore(
         return;
     }
 
-    const is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
+    let is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
     if (node.node_type == NodeType.Element
         && node.hasAttribute("popover")
         && (node.popover_open || node.overlay_transition_out)
@@ -10167,6 +10591,32 @@ fn paintNodeCore(
         }
     }
     const child_abs_clip: ClipRect? = if (style.position != CssPosition.Static) child_clip else abs_clip;
+    if (g_paged_xform_filter.active) {
+        if (node_id == g_paged_xform_filter.root_node_id) {
+            if (!g_paged_xform_filter.has_root_frag) {
+                is_self_visible = false;
+            } else {
+                const frag_clip = ClipRect{
+                    x0: -100000000,
+                    y0: g_paged_xform_filter.frag_y0,
+                    x1: 100000000,
+                    y1: g_paged_xform_filter.frag_y1,
+                };
+                if (cc := active_clip) {
+                    active_clip = cc.intersect(frag_clip);
+                } else {
+                    active_clip = frag_clip;
+                }
+                if (bc := box_outer_clip) {
+                    box_outer_clip = bc.intersect(frag_clip);
+                } else {
+                    box_outer_clip = frag_clip;
+                }
+            }
+        } else if (!painterNodeItselfTouchesPrintPage(doc, styles, rects, opts, node_id, g_paged_xform_filter.page_top, g_paged_xform_filter.page_bot)) {
+            is_self_visible = false;
+        }
+    }
 
     let own_scroll_l: f32 = 0.0;
     let own_scroll_t: f32 = 0.0;
@@ -10221,7 +10671,29 @@ fn paintNodeCore(
                 let marker_y = r.y;
                 let line_h = if (style.has_line_height) style.line_height_px else (if (style.font_size_px > 0.0) style.font_size_px * 1.2 else 19.2);
                 let marker_x: f32 = r.x;
-                if (use_layout_marker) {
+                let has_inline_marker_frag = false;
+                const all_tf_m = pt_getTextRunFragments(opts);
+                if (all_tf_m.len > 0 && @as(usize, node_id) < opts.layout_boxes.len) {
+                    const mlb = &opts.layout_boxes[@as(usize, node_id)];
+                    if (mlb.text_frag_count > 0) {
+                        const tf_s = @as(usize, mlb.text_frag_start);
+                        const tf_e = @min(all_tf_m.len, tf_s + @as(usize, mlb.text_frag_count));
+                        let tfi = tf_s;
+                        while (tfi < tf_e) : (tfi += 1) {
+                            const mf = all_tf_m[tfi];
+                            if (mf.is_list_marker && mf.marker_owner_dom == node_id) {
+                                marker_x = mf.x - eff_scroll_dx;
+                                marker_y = mf.y - eff_scroll_dy;
+                                line_h = if (mf.height > 0.0) mf.height else line_h;
+                                has_inline_marker_frag = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (has_inline_marker_frag) {
+                    // Position already resolved from fragmented inline IFC text run record.
+                } else if (use_layout_marker) {
                     const mlbox = &opts.layout_boxes[@as(usize, node_id)];
                     marker_x = r.x + mlbox.list_marker_x;
                     marker_y = r.y + mlbox.list_marker_y;
@@ -10297,7 +10769,12 @@ fn paintNodeCore(
                     } else if (marker_fsz >= 14.0) {
                         const scaled_h = marker_fsz * 0.75;
                         const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
-                        canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, marker_color, active_clip);
+                        const is_mono_m = !is_ahem_m && style.hasFontFamily("monospace");
+                        if ((has_inline_marker_frag || use_layout_marker) && is_mono_m) {
+                            canvas.drawScaledTextSteppedClipped(marker_x, draw_y, marker_str, scaled_h, marker_fsz * 0.6, marker_color, active_clip);
+                        } else {
+                            canvas.drawScaledTextClipped(marker_x, draw_y, marker_str, scaled_h, marker_color, active_clip);
+                        }
                     } else {
                         canvas.drawTextClipped(marker_x, marker_y + 2.0, marker_str, marker_color, active_clip);
                     }
@@ -10465,7 +10942,61 @@ fn paintNodeCore(
                     }
                     canvas.paintBoxClippedWithCorners(paint_box_r, box_paint_style, active_clip, cc);
                 } else {
-                    canvas.paintBoxClipped(paint_box_r, box_paint_style, active_clip);
+                    let painted_inline_frags = false;
+                    const is_non_atomic_inl = !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow;
+                    if (is_non_atomic_inl && @as(usize, node_id) < opts.layout_boxes.len) {
+                        const ilb = &opts.layout_boxes[@as(usize, node_id)];
+                        const all_if = pt_getInlineFragments(opts);
+                        if (ilb.inline_frag_count > 0 && all_if.len > 0) {
+                            const if_s = @as(usize, ilb.inline_frag_start);
+                            const if_e = @min(all_if.len, if_s + @as(usize, ilb.inline_frag_count));
+                            let ifi = if_s;
+                            while (ifi < if_e) : (ifi += 1) {
+                                const frag = all_if[ifi];
+                                const frag_r = Rect{
+                                    x: frag.x - eff_scroll_dx,
+                                    y: frag.y - eff_scroll_dy,
+                                    width: frag.width,
+                                    height: frag.height,
+                                    visible: true,
+                                };
+                                let frag_style = box_paint_style;
+                                if (!frag.has_left_edge || !frag.has_right_edge) {
+                                    const has_psb = (frag_style.border_top_width > 0.0 || frag_style.border_right_width > 0.0 || frag_style.border_bottom_width > 0.0 || frag_style.border_left_width > 0.0);
+                                    if (!has_psb && frag_style.border_width > 0.0) {
+                                        frag_style.border_top_width = frag_style.border_width;
+                                        frag_style.border_right_width = frag_style.border_width;
+                                        frag_style.border_bottom_width = frag_style.border_width;
+                                        frag_style.border_left_width = frag_style.border_width;
+                                    }
+                                    frag_style.border_width = 0.0;
+                                    const has_pcr = (frag_style.border_tl_radius > 0.0 || frag_style.border_tr_radius > 0.0 || frag_style.border_br_radius > 0.0 || frag_style.border_bl_radius > 0.0);
+                                    if (!has_pcr && frag_style.border_radius > 0.0) {
+                                        frag_style.border_tl_radius = frag_style.border_radius;
+                                        frag_style.border_tr_radius = frag_style.border_radius;
+                                        frag_style.border_br_radius = frag_style.border_radius;
+                                        frag_style.border_bl_radius = frag_style.border_radius;
+                                    }
+                                    frag_style.border_radius = 0.0;
+                                    if (!frag.has_left_edge) {
+                                        frag_style.border_left_width = 0.0;
+                                        frag_style.border_tl_radius = 0.0;
+                                        frag_style.border_bl_radius = 0.0;
+                                    }
+                                    if (!frag.has_right_edge) {
+                                        frag_style.border_right_width = 0.0;
+                                        frag_style.border_tr_radius = 0.0;
+                                        frag_style.border_br_radius = 0.0;
+                                    }
+                                }
+                                canvas.paintBoxClipped(frag_r, frag_style, active_clip);
+                            }
+                            painted_inline_frags = true;
+                        }
+                    }
+                    if (!painted_inline_frags) {
+                        canvas.paintBoxClipped(paint_box_r, box_paint_style, active_clip);
+                    }
                 }
                 if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
                     const bg_fit = switch (style.bg_size_kw) {
@@ -11418,6 +11949,60 @@ fn paintNodeCore(
                 const is_mono_txt = if (ps := p_style_opt) (!is_ahem && ps.hasFontFamily("monospace")) else false;
                 const text_step_x: f32 = if (is_mono_txt && fsz >= 14.0) (fsz * 0.6) else 0.0;
                 const advance_step_x: f32 = if (text_step_x > 0.0) text_step_x else scaled_h;
+                let painted_text_frags = false;
+                const all_tf_t = pt_getTextRunFragments(opts);
+                if (all_tf_t.len > 0 && @as(usize, node_id) < opts.layout_boxes.len) {
+                    const tlb = &opts.layout_boxes[@as(usize, node_id)];
+                    if (tlb.text_frag_count > 0) {
+                        const tf_s = @as(usize, tlb.text_frag_start);
+                        const tf_e = @min(all_tf_t.len, tf_s + @as(usize, tlb.text_frag_count));
+                        if (txt_color.a > 0) {
+                            let tfi = tf_s;
+                            while (tfi < tf_e) : (tfi += 1) {
+                                const tfrag = all_tf_t[tfi];
+                                if (tfrag.is_list_marker) continue;
+                                const b0 = @min(@as(usize, tfrag.byte_start), node.text_content.len);
+                                const b1 = @min(@as(usize, tfrag.byte_end), node.text_content.len);
+                                if (b1 <= b0) continue;
+                                const raw_seg = node.text_content[b0..b1];
+                                let seg_buf: [4096]u8 = undefined;
+                                let seg_out: usize = 0;
+                                let in_ws = false;
+                                let sri: usize = 0;
+                                while (sri < raw_seg.len && seg_out < seg_buf.len) : (sri += 1) {
+                                    const ch_b = raw_seg[sri];
+                                    if (ch_b == ' ' || ch_b == '\t' || ch_b == '\n' || ch_b == '\r') {
+                                        if (!in_ws) {
+                                            seg_buf[seg_out] = ' ';
+                                            seg_out += 1;
+                                            in_ws = true;
+                                        }
+                                    } else {
+                                        seg_buf[seg_out] = ch_b;
+                                        seg_out += 1;
+                                        in_ws = false;
+                                    }
+                                }
+                                const seg_slice = seg_buf[0..seg_out];
+                                if (seg_slice.len == 0) continue;
+                                const fx = tfrag.x - eff_scroll_dx;
+                                const fy = tfrag.y - eff_scroll_dy;
+                                const f_lh = if (tfrag.height > 0.0) tfrag.height else fsz;
+                                const f_draw_y = if (is_ahem || fsz >= 14.0) (fy + @max(0.0, (f_lh - scaled_h) * 0.5)) else (fy + 2.0);
+                                const use_vec_wf_f = (!is_ahem && (if (ps_vf := p_style_opt) (ps_vf.webfont.font_id != 0) else false));
+                                if (is_ahem) {
+                                    canvas.drawAhemTextClipped(fx, f_draw_y, seg_slice, fsz, txt_color, active_clip);
+                                } else if (use_vec_wf_f && pt_drawVectorWebfontText(canvas, p_style_opt.?, fx, fy, f_lh, seg_slice, fsz, txt_color, active_clip)) {
+                                } else if (fsz >= 14.0) {
+                                    canvas.drawScaledTextSteppedClipped(fx, f_draw_y, seg_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                } else {
+                                    canvas.drawTextClipped(fx + 1.0, fy + 2.0, seg_slice, txt_color, active_clip);
+                                }
+                            }
+                        }
+                        painted_text_frags = true;
+                    }
+                }
                 let line_box_h = r.height;
                 if (ps := p_style_opt) {
                     if (ps.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, node.text_content, '\n') != null) {
@@ -11469,7 +12054,9 @@ fn paintNodeCore(
                         }
                     }
                 }
-                if (is_ahem) {
+                if (painted_text_frags) {
+                    // Already painted exact per-line text run slices.
+                } else if (is_ahem) {
                     if (txt_color.a > 0) {
                         const is_vert_txt = if (ps := p_style_opt) ps.writing_mode.isVertical() else false;
                         const is_vrl_txt = if (ps := p_style_opt) (ps.writing_mode == .VerticalRl) else false;
@@ -11683,18 +12270,22 @@ fn paintNodeCore(
                             }
                         }
                         if (pre_newlines) {
+                            const use_vec_wf_pre = (!is_ahem && (if (ps_vf := p_style_opt) (ps_vf.webfont.font_id != 0) else false));
                             let line_it = std.mem.splitScalar(u8, trimmed, '\n');
                             let line_y: f32 = draw_y;
+                            let line_box_y: f32 = r.y;
                             while (line_part := line_it.next()) {
                                 const lp = std.mem.trimEnd(u8, line_part, "\r");
                                 if (lp.len > 0) {
-                                    if (fsz >= 14.0) {
+                                    if (use_vec_wf_pre && pt_drawVectorWebfontText(canvas, p_style_opt.?, text_x, line_box_y, pre_lh, lp, fsz, txt_color, active_clip)) {
+                                    } else if (fsz >= 14.0) {
                                         canvas.drawScaledTextSteppedClipped(text_x, line_y, lp, scaled_h, text_step_x, txt_color, active_clip);
                                     } else {
                                         canvas.drawTextClipped(r.x + 1.0, line_y, lp, txt_color, active_clip);
                                     }
                                 }
                                 line_y += pre_lh;
+                                line_box_y += pre_lh;
                             }
                         } else if (fsz >= 14.0) {
                             let draw_slice = if (preserves_spaces) node.text_content else trimmed;
@@ -11799,10 +12390,14 @@ fn paintNodeCore(
                                             }
                                         }
                                     }
-                                    canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, eff_step_x, txt_color, active_clip);
+                                    const use_vec_wf_main = (!is_ahem && (if (ps_vf := p_style_opt) (ps_vf.webfont.font_id != 0) else false));
+                                    if (!(use_vec_wf_main && pt_drawVectorWebfontText(canvas, p_style_opt.?, eff_draw_x, r.y, line_box_h, draw_slice, fsz, txt_color, active_clip))) {
+                                        canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, eff_step_x, txt_color, active_clip);
+                                    }
                                 }
                             }
                         } else {
+                            const use_vec_wf_sm = (!is_ahem && (if (ps_vf := p_style_opt) (ps_vf.webfont.font_id != 0) else false));
                             if (has_fl_letter && trimmed.len > 0) {
                                 const cp_len: usize = std.unicode.utf8ByteSequenceLength(trimmed[0]) catch 1;
                                 const split_idx = @min(cp_len, trimmed.len);
@@ -11810,7 +12405,7 @@ fn paintNodeCore(
                                 if (split_idx < trimmed.len) {
                                     canvas.drawTextClipped(r.x + 1.0 + 8.0, r.y + 2.0, trimmed[split_idx..], txt_color, active_clip);
                                 }
-                            } else {
+                            } else if (!(use_vec_wf_sm && pt_drawVectorWebfontText(canvas, p_style_opt.?, r.x, r.y, line_box_h, trimmed, fsz, txt_color, active_clip))) {
                                 canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
                             }
                         }
@@ -11943,6 +12538,9 @@ fn paintNodeCore(
     let mc_col_stride: f32 = 0.0;
     let mc_is_vert: bool = false;
     let mc_is_vrl: bool = false;
+    let mc_is_paged: bool = false;
+    let mc_page_h: f32 = 0.0;
+    let mc_first_row_cap: f32 = 0.0;
     if (is_multicol_parent) {
         const root_fs_mc: f32 = if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len)
             styles[@as(usize, doc.root_element)].font_size_px
@@ -11971,6 +12569,13 @@ fn paintNodeCore(
             @max(0.0, (mc_cw - (mc_n - 1.0) * mc_gap) / mc_n);
         mc_col_block = if (mc_is_vert) mc_cw else mc_ch;
         mc_col_stride = @round((mc_col_inline + mc_gap) * 64.0) / 64.0;
+        if (opts.print_page_height > 1.0 && !mc_is_vert) {
+            mc_is_paged = true;
+            mc_page_h = opts.print_page_height;
+            const mc_world_cy = rects[@as(usize, node_id)].y + style.border_top_width + pad_t;
+            const first_page_off = if (mc_world_cy > 0.001) @mod(mc_world_cy, mc_page_h) else 0.0;
+            mc_first_row_cap = if (first_page_off > 0.001 && first_page_off < mc_page_h - 0.001) (mc_page_h - first_page_off) else mc_page_h;
+        }
     }
 
     // Defect C (position-absolute-in-inline-007a..012):
@@ -12103,6 +12708,98 @@ fn paintNodeCore(
                 const cr_x = cr_raw.x - child_scroll_dx;
                 const cr_y = cr_raw.y - child_scroll_dy;
                 const c_block = if (mc_is_vert) cr_raw.width else cr_raw.height;
+                if (mc_is_paged) {
+                    const rel_y = cr_y - mc_cy;
+                    let cur_row_top: f32 = mc_cy;
+                    let cur_row_cap: f32 = mc_first_row_cap;
+                    if (rel_y >= mc_first_row_cap - 0.5) {
+                        const extra_rows = @floor((rel_y - mc_first_row_cap + 0.5) / mc_page_h);
+                        cur_row_top = mc_cy + mc_first_row_cap + extra_rows * mc_page_h;
+                        cur_row_cap = mc_page_h;
+                    }
+                    const rem_mc_h = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                    let cur_row_h: f32 = if (rem_mc_h > 0.001) @min(cur_row_cap, rem_mc_h) else cur_row_cap;
+                    const p_start_pos = cr_y - cur_row_top;
+                    if (c_block > 0.0 && cur_row_h > 0.001 && p_start_pos >= -0.5 && p_start_pos + c_block > cur_row_h + 0.5) {
+                        const start_col_idx: u32 = if (mc_col_stride > 0.0)
+                            @as(u32, @intFromFloat(@max(0.0, @floor((cr_x - mc_cx + 0.5) / mc_col_stride))))
+                        else
+                            0;
+                        const eff_start_pos: f32 = @max(0.0, p_start_pos);
+                        let cur_col_idx: u32 = start_col_idx;
+                        let consumed: f32 = 0.0;
+                        let s_idx: u32 = 0;
+                        while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
+                            const slice_cap = if (s_idx == 0) @max(0.0, cur_row_h - eff_start_pos) else cur_row_h;
+                            const slice_len = @min(c_block - consumed, slice_cap);
+                            if (slice_len <= 0.001) {
+                                if (s_idx == 0) {
+                                    if (cur_col_idx + 1 < style.column_count) {
+                                        cur_col_idx += 1;
+                                    } else {
+                                        cur_col_idx = 0;
+                                        cur_row_top += cur_row_h;
+                                        const rem_next = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                                        cur_row_h = if (rem_next > 0.001) @min(mc_page_h, rem_next) else mc_page_h;
+                                    }
+                                    continue;
+                                } else break;
+                            }
+                            const col_rect = Rect{
+                                x: mc_cx + @as(f32, @floatFromInt(cur_col_idx)) * mc_col_stride,
+                                y: cur_row_top,
+                                width: mc_col_inline,
+                                height: cur_row_h,
+                                visible: true,
+                            };
+                            const col_clip_raw = ClipRect.fromRect(col_rect);
+                            let slice_clip: ClipRect? = col_clip_raw;
+                            if (cc := child_clip) {
+                                slice_clip = cc.intersect(col_clip_raw);
+                            }
+                            const tx: f32 = if (s_idx == 0)
+                                0.0
+                            else
+                                (@as(f32, @floatFromInt(cur_col_idx)) - @as(f32, @floatFromInt(start_col_idx))) * mc_col_stride;
+                            const ty: f32 = if (s_idx == 0)
+                                0.0
+                            else
+                                cur_row_top - (cr_y + consumed);
+                            const a_item = DeferredPaintItem {
+                                node_id: child,
+                                z_index: child_z,
+                                clip: slice_clip,
+                                abs_clip: child_abs_clip,
+                                scroll_dx: child_scroll_dx - tx,
+                                scroll_dy: child_scroll_dy - ty,
+                                abs_scroll_dx: child_abs_scroll_dx,
+                                abs_scroll_dy: child_abs_scroll_dy,
+                                group_opacity: eff_op,
+                                skip_inline_text: child_skip_inline,
+                                skip_bg_node_id: skip_bg_node_id,
+                                parent_is_flex_or_grid: is_flex_or_grid_parent,
+                                round_clip: defer_rc,
+                            };
+                            if (sa_m := sc_auto) {
+                                sa_m.push(a_item) catch {};
+                            } else {
+                                local_auto.push(a_item) catch {};
+                            }
+                            consumed += slice_len;
+                            if (consumed < c_block - 0.01) {
+                                if (cur_col_idx + 1 < style.column_count) {
+                                    cur_col_idx += 1;
+                                } else {
+                                    cur_col_idx = 0;
+                                    cur_row_top += cur_row_h;
+                                    const rem_next = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                                    cur_row_h = if (rem_next > 0.001) @min(mc_page_h, rem_next) else mc_page_h;
+                                }
+                            }
+                        }
+                        deferred_mc_slices = true;
+                    }
+                } else {
                 const start_pos = if (mc_is_vert) (
                     if (mc_is_vrl) ((mc_cx + mc_cw) - (cr_x + cr_raw.width)) else (cr_x - mc_cx)
                 ) else (cr_y - mc_cy);
@@ -12169,6 +12866,7 @@ fn paintNodeCore(
                         consumed += slice_len;
                     }
                     deferred_mc_slices = true;
+                }
                 }
             } else if (has_abs_mc
                 && !participates_z
@@ -12280,6 +12978,101 @@ fn paintNodeCore(
                 const cr_x = cr_raw.x - child_scroll_dx;
                 const cr_y = cr_raw.y - child_scroll_dy;
                 const c_block = if (mc_is_vert) cr_raw.width else cr_raw.height;
+                if (mc_is_paged) {
+                    const rel_y = cr_y - mc_cy;
+                    let cur_row_top: f32 = mc_cy;
+                    let cur_row_cap: f32 = mc_first_row_cap;
+                    if (rel_y >= mc_first_row_cap - 0.5) {
+                        const extra_rows = @floor((rel_y - mc_first_row_cap + 0.5) / mc_page_h);
+                        cur_row_top = mc_cy + mc_first_row_cap + extra_rows * mc_page_h;
+                        cur_row_cap = mc_page_h;
+                    }
+                    const rem_mc_h = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                    let cur_row_h: f32 = if (rem_mc_h > 0.001) @min(cur_row_cap, rem_mc_h) else cur_row_cap;
+                    const p_start_pos = cr_y - cur_row_top;
+                    if (c_block > 0.0 && cur_row_h > 0.001 && p_start_pos >= -0.5 && p_start_pos + c_block > cur_row_h + 0.5) {
+                        const start_col_idx: u32 = if (mc_col_stride > 0.0)
+                            @as(u32, @intFromFloat(@max(0.0, @floor((cr_x - mc_cx + 0.5) / mc_col_stride))))
+                        else
+                            0;
+                        const eff_start_pos: f32 = @max(0.0, p_start_pos);
+                        let cur_col_idx: u32 = start_col_idx;
+                        let consumed: f32 = 0.0;
+                        let s_idx: u32 = 0;
+                        while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
+                            const slice_cap = if (s_idx == 0) @max(0.0, cur_row_h - eff_start_pos) else cur_row_h;
+                            const slice_len = @min(c_block - consumed, slice_cap);
+                            if (slice_len <= 0.001) {
+                                if (s_idx == 0) {
+                                    if (cur_col_idx + 1 < style.column_count) {
+                                        cur_col_idx += 1;
+                                    } else {
+                                        cur_col_idx = 0;
+                                        cur_row_top += cur_row_h;
+                                        const rem_next = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                                        cur_row_h = if (rem_next > 0.001) @min(mc_page_h, rem_next) else mc_page_h;
+                                    }
+                                    continue;
+                                } else break;
+                            }
+                            const col_rect = Rect{
+                                x: mc_cx + @as(f32, @floatFromInt(cur_col_idx)) * mc_col_stride,
+                                y: cur_row_top,
+                                width: mc_col_inline,
+                                height: cur_row_h,
+                                visible: true,
+                            };
+                            const col_clip_raw = ClipRect.fromRect(col_rect);
+                            let slice_clip: ClipRect? = col_clip_raw;
+                            if (cc := child_clip) {
+                                slice_clip = cc.intersect(col_clip_raw);
+                            }
+                            const tx: f32 = if (s_idx == 0)
+                                0.0
+                            else
+                                (@as(f32, @floatFromInt(cur_col_idx)) - @as(f32, @floatFromInt(start_col_idx))) * mc_col_stride;
+                            const ty: f32 = if (s_idx == 0)
+                                0.0
+                            else
+                                cur_row_top - (cr_y + consumed);
+                            paintNodeRecursive(
+                                canvas,
+                                doc,
+                                styles,
+                                rects,
+                                child,
+                                vw,
+                                vh,
+                                opts,
+                                slice_clip,
+                                child_abs_clip,
+                                child_scroll_dx - tx,
+                                child_scroll_dy - ty,
+                                child_abs_scroll_dx,
+                                child_abs_scroll_dy,
+                                eff_op,
+                                child_skip_inline,
+                                skip_bg_node_id,
+                                false,
+                                if (sc_auto != null) sc_auto.? else &local_auto,
+                                if (sc_pos != null) sc_pos.? else &local_pos,
+                                active_neg_painted,
+                            );
+                            consumed += slice_len;
+                            if (consumed < c_block - 0.01) {
+                                if (cur_col_idx + 1 < style.column_count) {
+                                    cur_col_idx += 1;
+                                } else {
+                                    cur_col_idx = 0;
+                                    cur_row_top += cur_row_h;
+                                    const rem_next = @max(0.0, (mc_cy + mc_ch) - cur_row_top);
+                                    cur_row_h = if (rem_next > 0.001) @min(mc_page_h, rem_next) else mc_page_h;
+                                }
+                            }
+                        }
+                        painted_mc_slices = true;
+                    }
+                } else {
                 const start_pos = if (mc_is_vert) (
                     if (mc_is_vrl) ((mc_cx + mc_cw) - (cr_x + cr_raw.width)) else (cr_x - mc_cx)
                 ) else (cr_y - mc_cy);
@@ -12430,6 +13223,7 @@ fn paintNodeCore(
                         consumed += slice_len;
                     }
                     painted_mc_slices = true;
+                }
                 }
             }
             if (!painted_mc_slices) {

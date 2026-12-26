@@ -1,7 +1,7 @@
 // src/cdp/session_hooks.cp
 // Page-level JS runtime hooks, native fixture/bake bridge, and inserted-script engine for CdpPageSession.
 
-import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
+import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
@@ -529,6 +529,33 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
             return JS_NewStringLen(ctx, buf.ptr, @as(usize, @intCast(n)));
         }
     }
+    if (c_ctx := findCreatorCtxForWorker(ctx)) {
+        if (c_ctx != ctx) {
+            const cg = JS_GetGlobalObject(c_ctx);
+            defer JS_FreeValue(c_ctx, cg);
+            const fix_fn = unsafe { JS_GetPropertyStr(c_ctx, cg, "__capsurf_native_load_fixture") };
+            defer JS_FreeValue(c_ctx, fix_fn);
+            if (JS_IsFunction(c_ctx, fix_fn)) {
+                let fargs: [1]JSValue = [jsNewString(c_ctx, url)];
+                const fr = unsafe { JS_Call(c_ctx, fix_fn, cg, 1, @ptrCast(&fargs[0])) };
+                JS_FreeValue(c_ctx, fargs[0]);
+                if (jsIsException(fr)) {
+                    const exc = JS_GetException(c_ctx);
+                    JS_FreeValue(c_ctx, exc);
+                } else {
+                    defer JS_FreeValue(c_ctx, fr);
+                    if (fr.tag == JS_TAG_STRING) {
+                        let rlen: usize = 0;
+                        const rptr = JS_ToCStringLen2(c_ctx, &rlen, fr, 0);
+                        if (rptr != null) {
+                            defer JS_FreeCString(c_ctx, rptr);
+                            return JS_NewStringLen(ctx, rptr.?, rlen);
+                        }
+                    }
+                }
+            }
+        }
+    }
     return jsNull();
 }
 
@@ -633,6 +660,39 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
             }
             if (n < 0) return jsNull();
             return JS_NewStringLen(ctx, buf.ptr, @as(usize, @intCast(n)));
+        }
+    } else if (c_ctx := findCreatorCtxForWorker(ctx)) {
+        if (c_ctx != ctx) {
+            const cg = JS_GetGlobalObject(c_ctx);
+            defer JS_FreeValue(c_ctx, cg);
+            const req_fn = unsafe { JS_GetPropertyStr(c_ctx, cg, "__capsurf_http_request") };
+            defer JS_FreeValue(c_ctx, req_fn);
+            if (JS_IsFunction(c_ctx, req_fn)) {
+                let cargs: [5]JSValue = [
+                    jsNewString(c_ctx, url),
+                    jsNewString(c_ctx, method),
+                    jsNewString(c_ctx, post_data),
+                    jsNewString(c_ctx, content_type),
+                    jsNewString(c_ctx, headers_json),
+                ];
+                const cr = unsafe { JS_Call(c_ctx, req_fn, cg, 5, @ptrCast(&cargs[0])) };
+                let ci: usize = 0;
+                while (ci < 5) : (ci += 1) JS_FreeValue(c_ctx, cargs[ci]);
+                if (jsIsException(cr)) {
+                    const exc = JS_GetException(c_ctx);
+                    JS_FreeValue(c_ctx, exc);
+                } else {
+                    defer JS_FreeValue(c_ctx, cr);
+                    if (cr.tag == JS_TAG_STRING) {
+                        let rlen: usize = 0;
+                        const rptr = JS_ToCStringLen2(c_ctx, &rlen, cr, 0);
+                        if (rptr != null) {
+                            defer JS_FreeCString(c_ctx, rptr);
+                            return JS_NewStringLen(ctx, rptr.?, rlen);
+                        }
+                    }
+                }
+            }
         }
     }
     return jsNull();
@@ -1693,6 +1753,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_put", js_capsurf_cache_put, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_match", js_capsurf_cache_match, 3);
@@ -1710,6 +1771,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
@@ -1718,7 +1780,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
 }
 
-const MAX_WORKER_SLOTS: usize = 4;
+const MAX_WORKER_SLOTS: usize = 16;
 const MAX_WORKER_UPSTREAM: usize = 64;
 
 pub type WorkerContextHookFn = *const fn (server_ptr: *void, dom_ctx_ptr: (*void)?, out_pool: *(*DedicatedWorkerPool)?, out_registry: *(*TargetRegistry)?): bool;
@@ -1737,8 +1799,130 @@ struct NativeWorkerSlot {
     worker_id: i32 = 0,
     rt: (*JSRuntime)? = null,
     ctx: (*JSContext)? = null,
+    creator_ctx: (*JSContext)? = null,
     pool_ptr: (*DedicatedWorkerPool)? = null,
     registry_ptr: (*TargetRegistry)? = null,
+}
+
+@tls let g_worker_pump_scheduled_ctx: (*JSContext)? = null;
+@tls let g_worker_pump_scheduled_due_ms: f64 = 0.0;
+
+fn scheduleWorkerPumpOnMainCtx(main_ctx: *JSContext, delay_ms: i32) {
+    const eff_delay: i32 = if (delay_ms <= 0) 0 else if (delay_ms > 25) 25 else delay_ms;
+    const now_ms = getSystemMilliTimestamp();
+    const new_due = now_ms + @as(f64, @floatFromInt(eff_delay));
+    if (sched_ctx := g_worker_pump_scheduled_ctx) {
+        if (sched_ctx == main_ctx && new_due >= g_worker_pump_scheduled_due_ms) {
+            return;
+        }
+    }
+    const mg = JS_GetGlobalObject(main_ctx);
+    defer JS_FreeValue(main_ctx, mg);
+    let st_fn = unsafe { JS_GetPropertyStr(main_ctx, mg, "__capsurf_native_setTimeout") };
+    if (!JS_IsFunction(main_ctx, st_fn)) {
+        JS_FreeValue(main_ctx, st_fn);
+        st_fn = unsafe { JS_GetPropertyStr(main_ctx, mg, "setTimeout") };
+    }
+    defer JS_FreeValue(main_ctx, st_fn);
+    if (!JS_IsFunction(main_ctx, st_fn)) return;
+
+    const cb_fn = unsafe { JS_GetPropertyStr(main_ctx, mg, "__capsurf_worker_pump_cb") };
+    defer JS_FreeValue(main_ctx, cb_fn);
+    if (!JS_IsFunction(main_ctx, cb_fn)) return;
+
+    g_worker_pump_scheduled_ctx = main_ctx;
+    g_worker_pump_scheduled_due_ms = new_due;
+    let targs: [2]JSValue = [cb_fn, jsInt(eff_delay)];
+    const r = unsafe { JS_Call(main_ctx, st_fn, mg, 2, @ptrCast(&targs[0])) };
+    if (jsIsException(r)) {
+        const exc = JS_GetException(main_ctx);
+        JS_FreeValue(main_ctx, exc);
+        g_worker_pump_scheduled_ctx = null;
+        g_worker_pump_scheduled_due_ms = 0.0;
+    } else {
+        JS_FreeValue(main_ctx, r);
+    }
+}
+
+@c fn js_capsurf_worker_notify_timer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let delay_i: i32 = 0;
+    if (argc >= 1) {
+        let delay_f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &delay_f, unsafe { argv[0] }) == 0 && std.math.isFinite(delay_f) && delay_f > 0.0) {
+            delay_i = if (delay_f > 25.0) 25 else @as(i32, @intFromFloat(@ceil(delay_f)));
+        }
+    }
+    if (c_ctx := findCreatorCtxForWorker(ctx)) {
+        scheduleWorkerPumpOnMainCtx(c_ctx, delay_i);
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_worker_pump_timer_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (sched_ctx := g_worker_pump_scheduled_ctx) {
+        if (sched_ctx == ctx) {
+            g_worker_pump_scheduled_ctx = null;
+            g_worker_pump_scheduled_due_ms = 0.0;
+        }
+    }
+    return js_capsurf_worker_pump(ctx, this_val, argc, argv);
+}
+
+fn findCreatorCtxForWorker(w_ctx: *JSContext): (*JSContext)? {
+    let i: usize = 0;
+    while (i < MAX_WORKER_SLOTS) : (i += 1) {
+        if (g_worker_slots[i].active) {
+            if (sc := g_worker_slots[i].ctx) {
+                if (sc == w_ctx) return g_worker_slots[i].creator_ctx;
+            }
+        }
+    }
+    return null;
+}
+
+fn workerIsIpv4Host(host: []const u8): bool {
+    if (host.len == 0) return false;
+    let has_dot = false;
+    for (c of host) {
+        if (c == '.') {
+            has_dot = true;
+        } else if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return has_dot;
+}
+
+fn computeWorkerSchemefulSite(origin: []const u8, out_buf: []u8): []const u8 {
+    if (std.mem.eql(u8, origin, "null")) return "null";
+    const sep = std.mem.indexOf(u8, origin, "://") orelse return origin;
+    const scheme = origin[0..sep];
+    const rest = origin[sep + 3..];
+    let host_end: usize = rest.len;
+    if (rest.len > 0 && rest[0] == '[') {
+        if (rb := std.mem.indexOfScalar(u8, rest, ']')) {
+            host_end = rb + 1;
+        }
+    } else {
+        let i: usize = 0;
+        while (i < rest.len) : (i += 1) {
+            if (rest[i] == ':' || rest[i] == '/') {
+                host_end = i;
+                break;
+            }
+        }
+    }
+    const host = rest[0..host_end];
+    let reg_domain = host;
+    if (host.len > 0 && host[0] != '[' && !workerIsIpv4Host(host)) {
+        if (last_dot := std.mem.lastIndexOfScalar(u8, host, '.')) {
+            if (prev_dot := std.mem.lastIndexOfScalar(u8, host[0..last_dot], '.')) {
+                reg_domain = host[prev_dot + 1..];
+            }
+        }
+    }
+    return std.fmt.bufPrint(out_buf, "{s}://{s}", .{ scheme, reg_domain }) catch origin;
 }
 
 struct WorkerUpstreamItem {
@@ -1762,7 +1946,7 @@ const MAX_BC_PENDING: usize = 128;
 struct BroadcastChannelEntry {
     active: bool = false,
     channel_id: i32 = 0,
-    origin: [256]u8 = [0; 256],
+    origin: [512]u8 = [0; 512],
     origin_len: usize = 0,
     name: [256]u8 = [0; 256],
     name_len: usize = 0,
@@ -1774,7 +1958,7 @@ struct BroadcastPendingMsg {
     seq: u64 = 0,
     target_channel_id: i32 = 0,
     target_ctx: (*JSContext)? = null,
-    origin: [256]u8 = [0; 256],
+    origin: [512]u8 = [0; 512],
     origin_len: usize = 0,
     payload: []u8 = "",
 }
@@ -1930,7 +2114,12 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
         target_indices[sj] = cur;
     }
 
-    const deliver_origin: []const u8 = if (std.mem.startsWith(u8, src_origin, "opaque:")) "null" else src_origin;
+    let deliver_origin: []const u8 = src_origin;
+    if (std.mem.startsWith(u8, src_origin, "opaque:")) {
+        deliver_origin = "null";
+    } else if (pipe_idx := std.mem.indexOfScalar(u8, src_origin, '|')) {
+        deliver_origin = src_origin[0..pipe_idx];
+    }
     let k: usize = 0;
     while (k < target_count) : (k += 1) {
         const idx = target_indices[k];
@@ -1954,6 +2143,10 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
                 break;
             }
         }
+    }
+    if (target_count > 0) {
+        const main_ctx = findCreatorCtxForWorker(ctx) ?? ctx;
+        scheduleWorkerPumpOnMainCtx(main_ctx, 0);
     }
     return jsUndefined();
 }
@@ -2341,6 +2534,8 @@ pub fn terminateAllWorkers() {
         }
     }
     g_worker_active_count = 0;
+    g_worker_pump_scheduled_ctx = null;
+    g_worker_pump_scheduled_due_ms = 0.0;
     while (g_worker_upstream_count > 0) {
         const idx = g_worker_upstream_head;
         if (g_worker_upstream[idx].used && g_worker_upstream[idx].payload.len > 0) {
@@ -2561,6 +2756,60 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  ErrorEvent.prototype = Object.create(Event.prototype);\n" ++
     "  ErrorEvent.prototype.constructor = ErrorEvent;\n" ++
     "  g.ErrorEvent = ErrorEvent;\n" ++
+    "  function _normalizePath(p) {\n" ++
+    "    var leading = p.length > 0 && p.charAt(0) === '/';\n" ++
+    "    var trailing = p.length > 1 && p.charAt(p.length - 1) === '/';\n" ++
+    "    var segs = p.split('/');\n" ++
+    "    var out = [];\n" ++
+    "    for (var i = 0; i < segs.length; i++) {\n" ++
+    "      var seg = segs[i];\n" ++
+    "      if (seg === '' || seg === '.') continue;\n" ++
+    "      if (seg === '..') { if (out.length > 0) out.pop(); }\n" ++
+    "      else out.push(seg);\n" ++
+    "    }\n" ++
+    "    var res = (leading ? '/' : '') + out.join('/');\n" ++
+    "    if (trailing && res.charAt(res.length - 1) !== '/') res += '/';\n" ++
+    "    return res || (leading ? '/' : '');\n" ++
+    "  }\n" ++
+    "  function URLSearchParams(init) {\n" ++
+    "    this._entries = [];\n" ++
+    "    if (init === undefined || init === null) return;\n" ++
+    "    if (typeof init === 'string') {\n" ++
+    "      var s = init.charAt(0) === '?' ? init.slice(1) : init;\n" ++
+    "      if (!s) return;\n" ++
+    "      var parts = s.split('&');\n" ++
+    "      for (var i = 0; i < parts.length; i++) {\n" ++
+    "        var part = parts[i];\n" ++
+    "        if (!part) continue;\n" ++
+    "        var eq = part.indexOf('=');\n" ++
+    "        var k = eq === -1 ? part : part.slice(0, eq);\n" ++
+    "        var v = eq === -1 ? '' : part.slice(eq + 1);\n" ++
+    "        try { k = decodeURIComponent(k.replace(/\\+/g, ' ')); } catch (e) {}\n" ++
+    "        try { v = decodeURIComponent(v.replace(/\\+/g, ' ')); } catch (e) {}\n" ++
+    "        this._entries.push([k, v]);\n" ++
+    "      }\n" ++
+    "    } else if (init instanceof URLSearchParams) {\n" ++
+    "      for (var j = 0; j < init._entries.length; j++) this._entries.push([init._entries[j][0], init._entries[j][1]]);\n" ++
+    "    } else if (Array.isArray(init)) {\n" ++
+    "      for (var j2 = 0; j2 < init.length; j2++) this._entries.push([String(init[j2][0]), String(init[j2][1])]);\n" ++
+    "    } else if (typeof init === 'object') {\n" ++
+    "      var ks = Object.keys(init);\n" ++
+    "      for (var j3 = 0; j3 < ks.length; j3++) this._entries.push([ks[j3], String(init[ks[j3]])]);\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  URLSearchParams.prototype.get = function(k) { var ks = String(k); for (var i = 0; i < this._entries.length; i++) if (this._entries[i][0] === ks) return this._entries[i][1]; return null; };\n" ++
+    "  URLSearchParams.prototype.getAll = function(k) { var ks = String(k), r = []; for (var i = 0; i < this._entries.length; i++) if (this._entries[i][0] === ks) r.push(this._entries[i][1]); return r; };\n" ++
+    "  URLSearchParams.prototype.has = function(k) { var ks = String(k); for (var i = 0; i < this._entries.length; i++) if (this._entries[i][0] === ks) return true; return false; };\n" ++
+    "  URLSearchParams.prototype.append = function(k, v) { this._entries.push([String(k), String(v)]); };\n" ++
+    "  URLSearchParams.prototype.set = function(k, v) { var ks = String(k), vs = String(v), found = false, out = []; for (var i = 0; i < this._entries.length; i++) { if (this._entries[i][0] === ks) { if (!found) { out.push([ks, vs]); found = true; } } else out.push(this._entries[i]); } if (!found) out.push([ks, vs]); this._entries = out; };\n" ++
+    "  URLSearchParams.prototype.delete = function(k) { var ks = String(k), out = []; for (var i = 0; i < this._entries.length; i++) if (this._entries[i][0] !== ks) out.push(this._entries[i]); this._entries = out; };\n" ++
+    "  URLSearchParams.prototype.forEach = function(cb, thisArg) { for (var i = 0; i < this._entries.length; i++) cb.call(thisArg, this._entries[i][1], this._entries[i][0], this); };\n" ++
+    "  URLSearchParams.prototype.entries = function() { var arr = this._entries.slice(); var idx = 0; return { next: function() { return idx < arr.length ? { value: arr[idx++], done: false } : { value: undefined, done: true }; }, [Symbol.iterator]: function() { return this; } }; };\n" ++
+    "  URLSearchParams.prototype.keys = function() { var arr = this._entries.map(function(e){ return e[0]; }); var idx = 0; return { next: function() { return idx < arr.length ? { value: arr[idx++], done: false } : { value: undefined, done: true }; }, [Symbol.iterator]: function() { return this; } }; };\n" ++
+    "  URLSearchParams.prototype.values = function() { var arr = this._entries.map(function(e){ return e[1]; }); var idx = 0; return { next: function() { return idx < arr.length ? { value: arr[idx++], done: false } : { value: undefined, done: true }; }, [Symbol.iterator]: function() { return this; } }; };\n" ++
+    "  URLSearchParams.prototype[Symbol.iterator] = URLSearchParams.prototype.entries;\n" ++
+    "  URLSearchParams.prototype.toString = function() { return this._entries.map(function(e){ return encodeURIComponent(e[0]).replace(/%20/g, '+') + '=' + encodeURIComponent(e[1]).replace(/%20/g, '+'); }).join('&'); };\n" ++
+    "  g.URLSearchParams = URLSearchParams;\n" ++
     "  function URL(input, base) {\n" ++
     "    var s = String(input).trim();\n" ++
     "    var b = base !== undefined ? String(base) : '';\n" ++
@@ -2589,19 +2838,49 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (rest.startsWith('//')) {\n" ++
     "        var r2 = rest.slice(2); var sl = r2.indexOf('/');\n" ++
     "        this.host = sl !== -1 ? r2.slice(0, sl) : r2;\n" ++
-    "        this.pathname = sl !== -1 ? r2.slice(sl) : '/';\n" ++
+    "        this.pathname = _normalizePath(sl !== -1 ? r2.slice(sl) : '/');\n" ++
     "        var ci = this.host.lastIndexOf(':');\n" ++
     "        if (ci !== -1) { this.hostname = this.host.slice(0, ci); this.port = this.host.slice(ci + 1); } else { this.hostname = this.host; }\n" ++
     "        this.origin = this.protocol + '//' + this.host;\n" ++
+    "        this.href = this.origin + this.pathname + this.search + this.hash;\n" ++
     "      }\n" ++
     "    } else if (this.protocol === 'blob:') {\n" ++
     "      var bm2 = rest.match(/^(https?:\\/\\/[^\\/]+)/i);\n" ++
     "      if (bm2) this.origin = bm2[1].toLowerCase();\n" ++
     "      this.pathname = rest;\n" ++
     "    }\n" ++
+    "    this.searchParams = new URLSearchParams(this.search);\n" ++
     "  }\n" ++
     "  URL.prototype.toString = function() { return this.href; };\n" ++
     "  g.URL = URL;\n" ++
+    "  var _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';\n" ++
+    "  g.btoa = function(s) {\n" ++
+    "    var str = String(s), out = '';\n" ++
+    "    for (var i = 0; i < str.length; i += 3) {\n" ++
+    "      var a = str.charCodeAt(i), b = i + 1 < str.length ? str.charCodeAt(i + 1) : 0, c = i + 2 < str.length ? str.charCodeAt(i + 2) : 0;\n" ++
+    "      if (a > 255 || b > 255 || c > 255) throw new DOMException('Invalid character', 'InvalidCharacterError');\n" ++
+    "      var trip = (a << 16) | (b << 8) | c;\n" ++
+    "      out += _b64Chars[(trip >> 18) & 63] + _b64Chars[(trip >> 12) & 63] + (i + 1 < str.length ? _b64Chars[(trip >> 6) & 63] : '=') + (i + 2 < str.length ? _b64Chars[trip & 63] : '=');\n" ++
+    "    }\n" ++
+    "    return out;\n" ++
+    "  };\n" ++
+    "  g.atob = function(s) {\n" ++
+    "    var str = String(s).replace(/[\\t\\n\\f\\r ]+/g, '');\n" ++
+    "    var out = '';\n" ++
+    "    for (var i = 0; i < str.length; i += 4) {\n" ++
+    "      var c0 = _b64Chars.indexOf(str.charAt(i));\n" ++
+    "      var c1 = _b64Chars.indexOf(str.charAt(i + 1));\n" ++
+    "      var p2 = str.charAt(i + 2), p3 = str.charAt(i + 3);\n" ++
+    "      var c2 = (p2 && p2 !== '=') ? _b64Chars.indexOf(p2) : 0;\n" ++
+    "      var c3 = (p3 && p3 !== '=') ? _b64Chars.indexOf(p3) : 0;\n" ++
+    "      if (c0 < 0 || c1 < 0) break;\n" ++
+    "      var trip = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;\n" ++
+    "      out += String.fromCharCode((trip >> 16) & 255);\n" ++
+    "      if (p2 && p2 !== '=') out += String.fromCharCode((trip >> 8) & 255);\n" ++
+    "      if (p3 && p3 !== '=') out += String.fromCharCode(trip & 255);\n" ++
+    "    }\n" ++
+    "    return out;\n" ++
+    "  };\n" ++
     "  function _strToUtf8(s) {\n" ++
     "    var out = [];\n" ++
     "    for (var i = 0; i < s.length; i++) {\n" ++
@@ -2627,6 +2906,24 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    return s;\n" ++
     "  }\n" ++
+    "  function TextEncoder() { this.encoding = 'utf-8'; }\n" ++
+    "  TextEncoder.prototype.encode = function(s) { return _strToUtf8(s === undefined ? '' : String(s)); };\n" ++
+    "  g.TextEncoder = TextEncoder;\n" ++
+    "  function TextDecoder(label) { this.encoding = label ? String(label).toLowerCase() : 'utf-8'; }\n" ++
+    "  TextDecoder.prototype.decode = function(buf) {\n" ++
+    "    if (buf === undefined || buf === null) return '';\n" ++
+    "    var u8 = buf instanceof Uint8Array ? buf : (buf instanceof ArrayBuffer ? new Uint8Array(buf) : (ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(0)));\n" ++
+    "    return _utf8ToStr(u8);\n" ++
+    "  };\n" ++
+    "  g.TextDecoder = TextDecoder;\n" ++
+    "  function ExtendableEvent(type, init) {\n" ++
+    "    Event.call(this, type, init);\n" ++
+    "    this._waitPromises = [];\n" ++
+    "  }\n" ++
+    "  ExtendableEvent.prototype = Object.create(Event.prototype);\n" ++
+    "  ExtendableEvent.prototype.constructor = ExtendableEvent;\n" ++
+    "  ExtendableEvent.prototype.waitUntil = function(p) { this._waitPromises.push(Promise.resolve(p)); };\n" ++
+    "  g.ExtendableEvent = ExtendableEvent;\n" ++
     "  function Blob(parts, opts) {\n" ++
     "    var chunks = []; var total = 0;\n" ++
     "    if (parts !== undefined && parts !== null) {\n" ++
@@ -2673,7 +2970,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -2685,9 +2982,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var ms = arguments[1];\n" ++
     "    var id = _nextTimerId++;\n" ++
     "    if (_closing) return id;\n" ++
-    "    var due = g.__capsurf_hr_now() + Math.max(0, Number(ms) || 0);\n" ++
+    "    var delayMs = Math.max(0, Number(ms) || 0);\n" ++
+    "    var due = g.__capsurf_hr_now() + delayMs;\n" ++
     "    var args = Array.prototype.slice.call(arguments, 2);\n" ++
     "    _timers.push({ id: id, fn: fn, args: args, due: due, interval: 0, cancelled: false });\n" ++
+    "    if (typeof g.__capsurf_worker_notify_timer === 'function') g.__capsurf_worker_notify_timer(delayMs);\n" ++
     "    return id;\n" ++
     "  };\n" ++
     "  g.clearTimeout = function() { var id = arguments[0]; for (var i = 0; i < _timers.length; i++) if (_timers[i].id === id) _timers[i].cancelled = true; };\n" ++
@@ -2699,6 +2998,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var due = g.__capsurf_hr_now() + iv;\n" ++
     "    var args = Array.prototype.slice.call(arguments, 2);\n" ++
     "    _timers.push({ id: id, fn: fn, args: args, due: due, interval: iv, cancelled: false });\n" ++
+    "    if (typeof g.__capsurf_worker_notify_timer === 'function') g.__capsurf_worker_notify_timer(iv);\n" ++
     "    return id;\n" ++
     "  };\n" ++
     "  g.clearInterval = g.clearTimeout;\n" ++
@@ -2967,7 +3267,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.addEventListener = function(t, l, o) { addL(String(t), l, o); };\n" ++
     "  g.removeEventListener = function(t, l) { remL(String(t), l); };\n" ++
     "  g.dispatchEvent = function(ev) { dispatchOnScope(ev.type, ev); return !ev.defaultPrevented; };\n" ++
-    "  ['message', 'messageerror', 'error', 'rejectionhandled', 'unhandledrejection', 'connect'].forEach(function(t) {\n" ++
+    "  ['message', 'messageerror', 'error', 'rejectionhandled', 'unhandledrejection', 'connect', 'install', 'activate', 'fetch'].forEach(function(t) {\n" ++
     "    Object.defineProperty(g, 'on' + t, { configurable: true, enumerable: true, get: function(){ return _handlers.get(t) || null; }, set: function(fn){ _handlers.set(t, typeof fn === 'function' ? fn : null); } });\n" ++
     "  });\n" ++
   "  function reportException(err) {\n" ++
@@ -3006,7 +3306,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var ch = _workerBcMap.get(channelId);\n" ++
     "    if (!ch || ch._closed) return;\n" ++
     "    var data = _decodePayload(jsonStr);\n" ++
-    "    var evtOrigin = (origin && String(origin).indexOf('opaque:') === 0) ? 'null' : origin;\n" ++
+    "    var evtOrigin = origin ? String(origin) : 'null';\n" ++
+    "    if (evtOrigin.indexOf('opaque:') === 0) evtOrigin = 'null';\n" ++
+    "    else { var pIdx = evtOrigin.indexOf('|'); if (pIdx !== -1) evtOrigin = evtOrigin.slice(0, pIdx); }\n" ++
     "    var evt = new MessageEvent('message', { data: data, origin: evtOrigin, _trusted: true });\n" ++
     "    evt.target = ch; evt.currentTarget = ch;\n" ++
     "    ch.dispatchEvent(evt);\n" ++
@@ -3016,17 +3318,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (arguments.length === 0) throw new TypeError(\"1 argument required\");\n" ++
     "    this.name = String(name);\n" ++
     "    var isDataWorker = (typeof _scriptUrl === 'string' && _scriptUrl.indexOf('data:') === 0);\n" ++
-    "    var rawPart = (_bcPartKey && _bcPartKey !== 'null') ? _bcPartKey : _creatorOrigin;\n" ++
+    "    var rawPart = (_bcPartKey && _bcPartKey !== 'null') ? String(_bcPartKey) : String(_creatorOrigin || 'null');\n" ++
     "    if (isDataWorker) {\n" ++
-    "      this._partKey = (rawPart && String(rawPart).indexOf('opaque:') === 0) ? String(rawPart) : ('opaque:worker:' + _workerId);\n" ++
+    "      this._partKey = (rawPart && rawPart.indexOf('opaque:') === 0) ? rawPart : ('opaque:worker:' + _workerId);\n" ++
     "      this._origin = 'null';\n" ++
-    "    } else if (rawPart && String(rawPart).indexOf('opaque:') === 0) {\n" ++
-    "      this._partKey = String(rawPart);\n" ++
+    "    } else if (rawPart && rawPart.indexOf('opaque:') === 0) {\n" ++
+    "      this._partKey = rawPart;\n" ++
     "      this._origin = 'null';\n" ++
     "    } else {\n" ++
-    "      var effOrigin = (_creatorOrigin && _creatorOrigin !== 'null') ? _creatorOrigin : ((g.location && g.location.origin) ? String(g.location.origin) : 'null');\n" ++
+    "      var pipeIdx = rawPart ? rawPart.indexOf('|') : -1;\n" ++
+    "      var effOrigin = pipeIdx !== -1 ? rawPart.slice(0, pipeIdx) : ((_creatorOrigin && _creatorOrigin !== 'null') ? _creatorOrigin : ((g.location && g.location.origin) ? String(g.location.origin) : 'null'));\n" ++
     "      this._origin = effOrigin;\n" ++
-    "      this._partKey = effOrigin;\n" ++
+    "      this._partKey = (pipeIdx !== -1) ? rawPart : effOrigin;\n" ++
     "    }\n" ++
     "    this._closed = false;\n" ++
     "    this._listeners = new Map();\n" ++
@@ -3349,24 +3652,65 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  function WorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function DedicatedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function SharedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
+    "  function ServiceWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  Object.setPrototypeOf(DedicatedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
     "  Object.setPrototypeOf(SharedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
+    "  Object.setPrototypeOf(ServiceWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
     "  Object.defineProperty(WorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g; } });\n" ++
-    "  Object.defineProperty(DedicatedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && !_isShared; } });\n" ++
+    "  Object.defineProperty(DedicatedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && !_isShared && !_isServiceWorker; } });\n" ++
     "  Object.defineProperty(SharedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && _isShared; } });\n" ++
+    "  Object.defineProperty(ServiceWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && _isServiceWorker; } });\n" ++
     "  g.WorkerGlobalScope = WorkerGlobalScope;\n" ++
     "  g.DedicatedWorkerGlobalScope = DedicatedWorkerGlobalScope;\n" ++
     "  g.SharedWorkerGlobalScope = SharedWorkerGlobalScope;\n" ++
+    "  g.ServiceWorkerGlobalScope = ServiceWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared) {\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope) {\n" ++
     "    _workerId = wid; _scriptUrl = url; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    _isShared = Boolean(isShared);\n" ++
+    "    _isServiceWorker = Boolean(isServiceWorker);\n" ++
+    "    _swScope = swScope ? String(swScope) : '';\n" ++
     "    if (typeof timeOrigin === 'number' && timeOrigin > 0) _timeOrigin = timeOrigin;\n" ++
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++
     "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
+    "    if (_isServiceWorker) {\n" ++
+    "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
+    "      g.clients = {\n" ++
+    "        claim: function() { return Promise.resolve(); },\n" ++
+    "        matchAll: function() { return Promise.resolve([]); },\n" ++
+    "        get: function() { return Promise.resolve(undefined); },\n" ++
+    "        openWindow: function() { return Promise.resolve(null); }\n" ++
+    "      };\n" ++
+    "      var regObj = {\n" ++
+    "        scope: _swScope || loc.href,\n" ++
+    "        installing: null,\n" ++
+    "        waiting: null,\n" ++
+    "        active: { scriptURL: loc.href, state: 'activated' },\n" ++
+    "        unregister: function() { g.close(); return Promise.resolve(true); },\n" ++
+    "        update: function() { return Promise.resolve(regObj); },\n" ++
+    "        addEventListener: function() {},\n" ++
+    "        removeEventListener: function() {},\n" ++
+    "        dispatchEvent: function() { return true; }\n" ++
+    "      };\n" ++
+    "      g.registration = regObj;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_lifecycle = function() {\n" ++
+    "    if (!_isServiceWorker || _closing) return;\n" ++
+    "    Promise.resolve().then(function() {\n" ++
+    "      if (_closing) return;\n" ++
+    "      var ie = new ExtendableEvent('install', { _trusted: true });\n" ++
+    "      dispatchOnScope('install', ie);\n" ++
+    "      var wp = ie._waitPromises.length > 0 ? Promise.all(ie._waitPromises) : Promise.resolve();\n" ++
+    "      return wp.then(function() {\n" ++
+    "        if (_closing) return;\n" ++
+    "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
+    "        dispatchOnScope('activate', ae);\n" ++
+    "      }, function() {});\n" ++
+    "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_shared_worker_connect = function() {\n" ++
     "    if (!_isShared || _closing) return;\n" ++
@@ -3409,9 +3753,6 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
 @c fn js_capsurf_worker_spawn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 7) return jsNewString(ctx, "ERR");
-    if (g_worker_active_count >= MAX_WORKER_SLOTS) {
-        return jsNewString(ctx, "NO_SLOT");
-    }
 
     let wid: i32 = 0;
     * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
@@ -3458,6 +3799,18 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         is_shared = (is_shared_i != 0);
     }
 
+    let is_service_worker: bool = false;
+    if (argc >= 10) {
+        let is_sw_i: i32 = 0;
+        * = JS_ToInt32(ctx, &is_sw_i, unsafe { argv[9] });
+        is_service_worker = (is_sw_i != 0);
+    }
+
+    let sw_scope_len: usize = 0;
+    const sw_scope_ptr = if (argc >= 11) JS_ToCStringLen2(ctx, &sw_scope_len, unsafe { argv[10] }, 0) else null;
+    defer if (sw_scope_ptr != null) JS_FreeCString(ctx, sw_scope_ptr);
+    const sw_scope_s = if (sw_scope_ptr != null) unsafe { sw_scope_ptr.?[0..sw_scope_len] } else "";
+
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -3498,6 +3851,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_worker_emit", js_capsurf_worker_emit, 3);
     defineMethod(w_ctx, wg, "__capsurf_worker_close", js_capsurf_worker_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_worker_import_script", js_capsurf_worker_import_script, 1);
+    defineMethod(w_ctx, wg, "__capsurf_worker_notify_timer", js_capsurf_worker_notify_timer, 1);
     defineMethod(w_ctx, wg, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(w_ctx, wg, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
@@ -3528,50 +3882,50 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     }
     JS_FreeValue(w_ctx, boot_res);
 
-    let bc_part_key_buf: [256]u8 = [0; 256];
+    let bc_part_key_buf: [512]u8 = [0; 512];
+    let site_tmp_buf: [256]u8 = [0; 256];
     let bc_part_key_s: []const u8 = orig_s;
     if (std.mem.startsWith(u8, url_s, "data:")) {
         bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:worker:{d}", .{wid}) catch "opaque:worker:0";
+    } else if (passed_bc_part_key_s.len > 0) {
+        bc_part_key_s = passed_bc_part_key_s;
     } else if (std.mem.eql(u8, orig_s, "null") && std.mem.startsWith(u8, url_s, "blob:")) {
         let resolved_opaque = false;
-        if (passed_bc_part_key_s.len > 0 && std.mem.startsWith(u8, passed_bc_part_key_s, "opaque:")) {
-            bc_part_key_s = passed_bc_part_key_s;
-            resolved_opaque = true;
-        }
-        if (!resolved_opaque) {
-            const g_creator = JS_GetGlobalObject(ctx);
-            const stk = unsafe { JS_GetPropertyStr(ctx, g_creator, "__capsurf_active_window_stack") };
-            if (stk.tag == JS_TAG_OBJECT && !jsIsNull(stk)) {
-                const lval = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
-                let slen: i32 = 0;
-                if (JS_ToInt32(ctx, &slen, lval) < 0) {
-                    const _exc = JS_GetException(ctx);
-                    JS_FreeValue(ctx, _exc);
-                }
-                JS_FreeValue(ctx, lval);
-                if (slen > 0) {
-                    let idx_buf: [16]u8 = [0; 16];
-                    const idx_s = std.fmt.bufPrint(&idx_buf, "{d}\x00", .{slen - 1}) catch "0";
-                    const top_win = unsafe { JS_GetPropertyStr(ctx, stk, idx_s.ptr) };
-                    if (top_win.tag == JS_TAG_OBJECT && !jsIsNull(top_win) && top_win.u.uint64 != g_creator.u.uint64) {
-                        bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:{x}", .{top_win.u.uint64}) catch "opaque:0";
-                        resolved_opaque = true;
-                    }
-                    JS_FreeValue(ctx, top_win);
-                }
+        const g_creator = JS_GetGlobalObject(ctx);
+        const stk = unsafe { JS_GetPropertyStr(ctx, g_creator, "__capsurf_active_window_stack") };
+        if (stk.tag == JS_TAG_OBJECT && !jsIsNull(stk)) {
+            const lval = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+            let slen: i32 = 0;
+            if (JS_ToInt32(ctx, &slen, lval) < 0) {
+                const _exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, _exc);
             }
-            JS_FreeValue(ctx, stk);
-            JS_FreeValue(ctx, g_creator);
+            JS_FreeValue(ctx, lval);
+            if (slen > 0) {
+                let idx_buf: [16]u8 = [0; 16];
+                const idx_s = std.fmt.bufPrint(&idx_buf, "{d}\x00", .{slen - 1}) catch "0";
+                const top_win = unsafe { JS_GetPropertyStr(ctx, stk, idx_s.ptr) };
+                if (top_win.tag == JS_TAG_OBJECT && !jsIsNull(top_win) && top_win.u.uint64 != g_creator.u.uint64) {
+                    bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:{x}", .{top_win.u.uint64}) catch "opaque:0";
+                    resolved_opaque = true;
+                }
+                JS_FreeValue(ctx, top_win);
+            }
         }
+        JS_FreeValue(ctx, stk);
+        JS_FreeValue(ctx, g_creator);
         if (!resolved_opaque) {
             const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
             bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:ctx:{x}", .{ctx_addr}) catch "opaque:ctx:0";
         }
+    } else if (!std.mem.eql(u8, orig_s, "null")) {
+        const site_s = computeWorkerSchemefulSite(orig_s, site_tmp_buf[0..]);
+        bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "{s}|{s}|0", .{ orig_s, site_s }) catch orig_s;
     }
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [8]JSValue = [
+        let init_args: [10]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
@@ -3580,13 +3934,15 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
             jsFloat(time_orig),
             jsNewString(w_ctx, bc_part_key_s),
             if (is_shared) jsTrue() else jsFalse(),
+            if (is_service_worker) jsTrue() else jsFalse(),
+            jsNewString(w_ctx, sw_scope_s),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 8, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 10, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 8) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 10) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 
@@ -3601,6 +3957,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         worker_id: wid,
         rt: JS_GetRuntime(w_ctx),
         ctx: w_ctx,
+        creator_ctx: ctx,
         pool_ptr: pool_opt,
         registry_ptr: reg_opt,
     };
@@ -3676,6 +4033,17 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         }
         JS_FreeValue(w_ctx, conn_fn);
     }
+    if (is_service_worker) {
+        const sw_lc_fn = getGlobalProp(w_ctx, "__capsurf_sw_lifecycle");
+        if (JS_IsFunction(w_ctx, sw_lc_fn)) {
+            const wg5 = JS_GetGlobalObject(w_ctx);
+            let no_args_sw: [1]JSValue = [jsUndefined()];
+            const lr = unsafe { JS_Call(w_ctx, sw_lc_fn, wg5, 0, @ptrCast(&no_args_sw[0])) };
+            JS_FreeValue(w_ctx, lr);
+            JS_FreeValue(w_ctx, wg5);
+        }
+        JS_FreeValue(w_ctx, sw_lc_fn);
+    }
     if (wid > 0) {
         if (pool := pool_opt) {
             deliverDownQueueToWorker(w_ctx, pool, @as(u32, @intCast(wid)));
@@ -3745,6 +4113,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     * = argv;
     const caller_rt = JS_GetRuntime(ctx);
     let min_delay: i32 = -1;
+    let timer_min_delay: i32 = -1;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
         if (g_worker_slots[i].active) {
@@ -3772,7 +4141,10 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
                             * = JS_ToInt32(w_ctx, &d, pr);
                             JS_FreeValue(w_ctx, pr);
                             JS_FreeValue(w_ctx, wg);
-                            if (d >= 0 && (min_delay < 0 || d < min_delay)) min_delay = d;
+                            if (d >= 0) {
+                                if (min_delay < 0 || d < min_delay) min_delay = d;
+                                if (timer_min_delay < 0 || d < timer_min_delay) timer_min_delay = d;
+                            }
                         }
                         JS_FreeValue(w_ctx, p_fn);
                     }
@@ -3815,6 +4187,9 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
 
     if (drainBroadcastPendingForCtx(ctx)) {
         min_delay = 0;
+    }
+    if (timer_min_delay >= 0) {
+        scheduleWorkerPumpOnMainCtx(ctx, timer_min_delay);
     }
 
     return jsInt(min_delay);

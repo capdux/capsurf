@@ -173,12 +173,13 @@ fn rwIsStandardComputedLonghand(prop: []const u8): bool {
     return false;
 }
 
-const VAL_CHECK_PROPS: [23][]const u8 = [
+const VAL_CHECK_PROPS: [24][]const u8 = [
     "text-transform", "text-combine-upright", "text-orientation", "writing-mode",
     "align-items", "align-self", "flex-direction", "flex-grow", "flex-shrink",
     "flex-basis", "flex-wrap", "order", "column-gap", "row-gap", "gap",
     "grid-column-gap", "grid-row-gap", "grid-gap", "grid-template-areas",
     "grid-template-columns", "grid-template-rows", "shape-outside", "clip-path",
+    "math-depth",
 ];
 
 const TIMING_ANIM_PROPS: [6][]const u8 = [

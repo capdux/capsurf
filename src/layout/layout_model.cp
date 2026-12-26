@@ -8,6 +8,31 @@ import { ManagedVec } from "cap:col";
 pub const NULL_BOX: u32 = 0;
 pub const NULL_DOM_NODE: u32 = 0;
 
+/// Per-line fragment geometry for a non-atomic inline box (supports cross-line wrapping & IB-split).
+pub struct InlineBoxFragmentRecord {
+    dom_node: u32 = NULL_DOM_NODE;
+    line_index: u32 = 0;
+    x: f32 = 0.0;
+    y: f32 = 0.0;
+    width: f32 = 0.0;
+    height: f32 = 0.0;
+    has_left_edge: bool = true;
+    has_right_edge: bool = true;
+}
+
+/// Per-line text slice or inline list-marker fragment geometry.
+pub struct TextRunFragmentRecord {
+    dom_node: u32 = NULL_DOM_NODE;
+    marker_owner_dom: u32 = NULL_DOM_NODE;
+    is_list_marker: bool = false;
+    byte_start: u32 = 0;
+    byte_end: u32 = 0;
+    x: f32 = 0.0;
+    y: f32 = 0.0;
+    width: f32 = 0.0;
+    height: f32 = 0.0;
+}
+
 /// Two-dimensional point in CSS pixels.
 pub struct LayoutPoint {
     x: f32 = 0.0;
@@ -469,6 +494,10 @@ pub struct LayoutBoxNode {
     clips_overflow: bool = false;
     baseline_offset: f32 = -1.0;
     css_order: i32 = 0;
+    inline_frag_start: u32 = 0;
+    inline_frag_count: u16 = 0;
+    text_frag_start: u32 = 0;
+    text_frag_count: u16 = 0;
 
     fn marginBox(): LayoutRect {
         return _.border_box.outsetBy(_.margin.top, _.margin.right, _.margin.bottom, _.margin.left);
@@ -540,6 +569,8 @@ pub struct MoliLayoutTree {
     allocator: std.mem.Allocator;
     boxes: ManagedVec<LayoutBoxNode> = ManagedVec<LayoutBoxNode>.init(std.heap.page_allocator);
     dom_to_box: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.page_allocator);
+    inline_fragments: ManagedVec<InlineBoxFragmentRecord> = ManagedVec<InlineBoxFragmentRecord>.init(std.heap.page_allocator);
+    text_run_fragments: ManagedVec<TextRunFragmentRecord> = ManagedVec<TextRunFragmentRecord>.init(std.heap.page_allocator);
     root_box: u32 = NULL_BOX;
     viewport_width: f32 = 1280.0;
     viewport_height: f32 = 800.0;
@@ -553,6 +584,8 @@ pub struct MoliLayoutTree {
             allocator: allocator,
             boxes: ManagedVec<LayoutBoxNode>.init(allocator),
             dom_to_box: ManagedVec<u32>.init(allocator),
+            inline_fragments: ManagedVec<InlineBoxFragmentRecord>.init(allocator),
+            text_run_fragments: ManagedVec<TextRunFragmentRecord>.init(allocator),
             root_box: NULL_BOX,
             viewport_width: viewport_w,
             viewport_height: viewport_h,
@@ -578,12 +611,16 @@ pub struct MoliLayoutTree {
     fn deinit(*_) {
         _.boxes.deinit();
         _.dom_to_box.deinit();
+        _.inline_fragments.deinit();
+        _.text_run_fragments.deinit();
     }
 
     /// Resets the tree for reuse while preserving allocated backing buffers.
     fn clear(*_)! {
         _.boxes.clearRetainingCapacity();
         _.dom_to_box.clearRetainingCapacity();
+        _.inline_fragments.clearRetainingCapacity();
+        _.text_run_fragments.clearRetainingCapacity();
         _.root_box = NULL_BOX;
         _.stats.total_boxes = 0;
         _.stats.taffy_nodes = 0;

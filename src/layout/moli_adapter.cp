@@ -38,12 +38,15 @@ import {
     VerticalAlignKind,
     ContainerType,
     PROP_DISPLAY,
+    PROP_LIST_STYLE_TYPE,
 } from "../css/cascade.cp";
 import {
     MoliLayoutTree,
     LayoutBoxNode,
     LayoutNodeKind,
     LayoutRect,
+    InlineBoxFragmentRecord,
+    TextRunFragmentRecord,
     NULL_DOM_NODE,
     NULL_BOX,
 } from "./layout_model.cp";
@@ -66,6 +69,8 @@ pub struct MoliProjectedBox {
     node_id: NodeId = NULL_NODE;
     x: f32 = 0.0;
     y: f32 = 0.0;
+    pre_transform_x: f32 = 0.0;
+    pre_transform_y: f32 = 0.0;
     width: f32 = 0.0;
     height: f32 = 0.0;
     visible: bool = false;
@@ -107,6 +112,10 @@ pub struct MoliProjectedBox {
     list_marker_h: f32 = 0.0;
     list_marker_outside: bool = false;
     list_marker_font_size: f32 = 0.0;
+    inline_frag_start: u32 = 0;
+    inline_frag_count: u16 = 0;
+    text_frag_start: u32 = 0;
+    text_frag_count: u16 = 0;
 }
 
 // ============================================================================
@@ -1036,6 +1045,20 @@ pub fn computeMoliProjectedBoxesWithSticky(
     sticky_sb: []const u8,
     doc_url: []const u8,
 ): ManagedVec<MoliProjectedBox>! {
+    return computeMoliProjectedWithFragments(allocator, doc, styles, viewport_w, viewport_h, sticky_sb, doc_url, null, null);
+}
+
+pub fn computeMoliProjectedWithFragments(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    viewport_w: f32,
+    viewport_h: f32,
+    sticky_sb: []const u8,
+    doc_url: []const u8,
+    out_inline_frags: (*ManagedVec<InlineBoxFragmentRecord>)?,
+    out_text_frags: (*ManagedVec<TextRunFragmentRecord>)?,
+): ManagedVec<MoliProjectedBox>! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 600.0;
 
@@ -1089,6 +1112,40 @@ pub fn computeMoliProjectedBoxesWithSticky(
     while (si < styles.len) : (si += 1) {
         const cs = &styles[si];
         let cv = ma_computedStyleToStyloValuesWithViewportAndRoot(cs, vp_vw, vp_vh, root_font_px);
+        // Align implicit list-style-type with formatListMarker (cascade.cp): list-items not inside
+        // an `<ol>` (e.g. inside `<ul>`/`<menu>` or directly under `<div>`) default to `.Disc`.
+        if (!cs.has_marker_resolved_content
+            && !cs.has_list_style_string
+            && cs.weights[PROP_LIST_STYLE_TYPE] == 0
+            && cs.list_style_type == ListStyleType.Decimal
+            && si < doc.nodes.items.len
+            && doc.nodes.items[si].node_type == NodeType.Element)
+        {
+            const si_is_li = (!cs.display.is_keyword && cs.display.pair.is_list_item)
+                || (doc.nodes.items[si].hasTag("li") && cs.weights[PROP_DISPLAY] == 0);
+            if (si_is_li) {
+                let owner_list_tag: u8 = 0; // 0 = none, 1 = ol, 2 = ul/menu
+                let anc_id = doc.nodes.items[si].parent;
+                let anc_g: usize = 0;
+                while (anc_id != NULL_NODE && @as(usize, anc_id) < doc.nodes.items.len && anc_g < 32) : (anc_g += 1) {
+                    const an = &doc.nodes.items[@as(usize, anc_id)];
+                    if (an.hasTag("ol")) {
+                        owner_list_tag = 1;
+                        break;
+                    }
+                    if (an.hasTag("ul") || an.hasTag("menu")) {
+                        owner_list_tag = 2;
+                        break;
+                    }
+                    const next_a = an.parent;
+                    if (next_a == anc_id) break;
+                    anc_id = next_a;
+                }
+                if (owner_list_tag != 1) {
+                    cv.inherited_list.list_style_type = .Disc;
+                }
+            }
+        }
         const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
 
         if (cs.grid_template_columns_len > 0) {
@@ -1463,6 +1520,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
             node_id: nid,
             x: ma_sanitizeCoord(rect.x + total_tx),
             y: ma_sanitizeCoord(rect.y + total_ty),
+            pre_transform_x: ma_sanitizeCoord(rect.x),
+            pre_transform_y: ma_sanitizeCoord(rect.y),
             width: ma_sanitizeCoord(if (rect.width > 0.0) rect.width else 0.0),
             height: ma_sanitizeCoord(proj_h),
             visible: node.visible && rect.visible,
@@ -1504,7 +1563,30 @@ pub fn computeMoliProjectedBoxesWithSticky(
             list_marker_h: gt.list_marker_h,
             list_marker_outside: gt.list_marker_outside,
             list_marker_font_size: gt.list_marker_font_size,
+            inline_frag_start: node.inline_frag_start,
+            inline_frag_count: node.inline_frag_count,
+            text_frag_start: node.text_frag_start,
+            text_frag_count: node.text_frag_count,
         };
+    }
+
+    if (out_if := out_inline_frags) {
+        out_if.clear();
+        if (moli_tree.inline_fragments.items.len > 0) {
+            out_if.reserve(moli_tree.inline_fragments.items.len)?;
+            for (frag of moli_tree.inline_fragments.items) {
+                out_if.push(frag)?;
+            }
+        }
+    }
+    if (out_tf := out_text_frags) {
+        out_tf.clear();
+        if (moli_tree.text_run_fragments.items.len > 0) {
+            out_tf.reserve(moli_tree.text_run_fragments.items.len)?;
+            for (frag of moli_tree.text_run_fragments.items) {
+                out_tf.push(frag)?;
+            }
+        }
     }
 
     return out;

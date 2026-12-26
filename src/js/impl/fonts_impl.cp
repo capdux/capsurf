@@ -3,6 +3,7 @@
 // (FontFace, FontFaceSet, FontFaceSetLoadEvent, document.fonts)
 
 import { OwnedBytes, ManagedStringMap } from "cap:col";
+import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
 
 import {
     JSRuntime,
@@ -1004,7 +1005,11 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     * = argv;
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "status", newJsStr(ctx, "loaded")); }
     recordLoadedWebfontMetrics(ctx, this_val);
-    return resolvePromiseWithValue(ctx, this_val);
+    const prom = resolvePromiseWithValue(ctx, this_val);
+    if (!jsIsException(prom)) {
+        webidlBindReceiverRealmProto(ctx, prom, this_val, "Promise");
+    }
+    return prom;
 }
 
 // ---------------------------------------------------------------------------

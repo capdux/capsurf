@@ -2,6 +2,7 @@
 // CapSurf QuickJS DOM API Binding Layer
 // Mounts W3C DOM Living Standard APIs onto QuickJS-NG for native headless execution.
 
+import * as BuildProfile from "../build_profile.cp";
 import { mountNativeWebApis } from "./native_webapis.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { registerNativeDomException } from "./impl/core_events_impl.cp";
@@ -919,7 +920,29 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
         if (node_ns.len > 0) {
             * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, node_ns));
         } else if (node_ref.node_type == NodeType.Element) {
-            * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, "http://www.w3.org/1999/xhtml"));
+            let inferred_ns: []const u8 = "http://www.w3.org/1999/xhtml";
+            let cur_nid = node_id;
+            let ns_guard: usize = 0;
+            while (cur_nid != NULL_NODE && @as(usize, cur_nid) < dom_ctx.doc.nodes.items.len && ns_guard < 64) : (ns_guard += 1) {
+                const cn = &dom_ctx.doc.nodes.items[@as(usize, cur_nid)];
+                if (cn.namespace.len > 0) {
+                    inferred_ns = cn.namespace;
+                    break;
+                }
+                if (cn.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(cn.tag_name, "svg")) {
+                        inferred_ns = "http://www.w3.org/2000/svg";
+                        break;
+                    }
+                    if (std.ascii.eqlIgnoreCase(cn.tag_name, "math")) {
+                        inferred_ns = "http://www.w3.org/1998/Math/MathML";
+                        break;
+                    }
+                }
+                if (cn.parent == cur_nid) break;
+                cur_nid = cn.parent;
+            }
+            * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, inferred_ns));
         }
     }
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
@@ -9101,7 +9124,9 @@ pub fn mountDom(
     registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2dHelpers(raw_ctx, global_obj);
     registerXPathClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
-    registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    comptime if (BuildProfile.ENABLE_CSSOM_FULL_JS) {
+        registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    }
     registerCollectionsNodeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerSelectorHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
@@ -9130,7 +9155,9 @@ pub fn mountDom(
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerNodeDomCore(raw_ctx, global_obj);
     registerFragmentAndShadowClasses(raw_ctx, global_obj);
-    registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    comptime if (BuildProfile.ENABLE_ANIMATIONS_CSS) {
+        registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    }
     registerAnimationsCssClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
@@ -9138,7 +9165,9 @@ pub fn mountDom(
     registerHtmlClassesBatch1(raw_ctx, global_obj);
     registerHtmlClassesBatch2(raw_ctx, global_obj);
     registerHtmlClassesBatch3(raw_ctx, global_obj);
-    registerSvgClasses(raw_ctx, global_obj);
+    comptime if (BuildProfile.ENABLE_PAINTER_ADVANCED) {
+        registerSvgClasses(raw_ctx, global_obj);
+    }
     registerHtmlInputElement(raw_ctx, global_obj);
     registerHtmlFormsAux(raw_ctx, global_obj);
     registerHtmlFormsCore(raw_ctx, global_obj);
@@ -9156,13 +9185,17 @@ pub fn mountDom(
     registerWindowCssUsedMid(raw_ctx, global_obj);
     registerWindowCssUsedP2(raw_ctx, global_obj);
     registerWindowCssGcs(raw_ctx, global_obj);
-    registerWindowCssTypedOm(raw_ctx, global_obj);
+    comptime if (BuildProfile.ENABLE_CSSOM_FULL_JS) {
+        registerWindowCssTypedOm(raw_ctx, global_obj);
+    }
     registerWindowLifecycleAndDoc(raw_ctx, global_obj);
     registerWindowTailGlobals(raw_ctx, global_obj);
     registerWindowKbdFocus(raw_ctx, global_obj);
     registerWindowHitPointer(raw_ctx, global_obj);
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
-    registerFontsClasses(raw_ctx, global_obj);
+    comptime if (BuildProfile.ENABLE_PAINTER_ADVANCED) {
+        registerFontsClasses(raw_ctx, global_obj);
+    }
     registerEditingModelContext(raw_ctx, global_obj);
     registerLocksAndWsClasses(raw_ctx, global_obj);
     registerGeoAudioClasses(raw_ctx, global_obj);
@@ -9272,8 +9305,8 @@ pub fn mountDom(
         if (lt.viewport_width > 0.0 && lt.viewport_height > 0.0) {
             const global_sync = ctx.getGlobal();
             defer ctx.freeValue(global_sync);
-            * = JS_SetPropertyStr(raw_ctx, global_sync, "innerWidth", jsFloat(@floatCast(lt.viewport_width)));
-            * = JS_SetPropertyStr(raw_ctx, global_sync, "innerHeight", jsFloat(@floatCast(lt.viewport_height)));
+            * = JS_DefinePropertyValueStr(raw_ctx, global_sync, "__capsurf_viewportWidth", jsFloat(@floatCast(lt.viewport_width)), 3);
+            * = JS_DefinePropertyValueStr(raw_ctx, global_sync, "__capsurf_viewportHeight", jsFloat(@floatCast(lt.viewport_height)), 3);
         }
     }
 

@@ -14,7 +14,10 @@
   "dep": {
     "taffy": "latest",
     "parley": "latest",
-    "webdriver": "latest"
+    "webdriver": "latest",
+    "font-types": "latest",
+    "read-fonts": "latest",
+    "skrifa": "latest"
   },
   "bin": {
     "quickjs": "0.1.0",
@@ -29,7 +32,27 @@
     ],
     "c_flags": [
       "-D_GNU_SOURCE"
+    ],
+    "link_libs": [
+      "-Lvendor/quickjs/build",
+      "qjs",
+      "-Lvendor/wasm-micro-runtime/build-capsurf",
+      "iwasm",
+      "z",
+      "sqlite3",
+      "m",
+      "pthread",
+      "dl"
     ]
+  },
+  "profiles": {
+    "lite": {
+      "exclude_libs": [
+        "iwasm",
+        "-Lvendor/wasm-micro-runtime/build-capsurf"
+      ],
+      "out_bin": "capsurf-lite"
+    }
   },
   "nest": {
     "mailbox_capacity": 65536,

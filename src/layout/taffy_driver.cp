@@ -49,6 +49,8 @@ import {
     LayoutRect,
     EdgeSizes,
     LayoutNodeKind,
+    InlineBoxFragmentRecord,
+    TextRunFragmentRecord,
     NULL_BOX,
     NULL_DOM_NODE,
 } from "./layout_model.cp";
@@ -473,6 +475,7 @@ struct TaffyDriverCtx {
     owned_grid: OwnedGridSlices = OwnedGridSlices{},
     viewport_w: f32 = 1280.0,
     viewport_h: f32 = 800.0,
+    page_content_height: f32 = 0.0,
     doc_url: []const u8 = "",
     stats: TaffyBuildStats = TaffyBuildStats{},
 
@@ -4008,10 +4011,21 @@ fn td_applyListMarkerMeasurement(
     box_id: u32,
     node: *const BoxNode,
     style: *taffy.Style,
-) {
+): taffy.MeasureContext?! {
     let marker_buf: [64]u8 = [0; 64];
     let marker_ps = node.style.parley_style;
     marker_ps.white_space = .Pre;
+    if (node.owner_dom_node != NULL_NODE) {
+        const gp_idx: usize = @as(usize, node.owner_dom_node);
+        if (gp_idx < ctx.grid_placements.len) {
+            const gp = ctx.grid_placements[gp_idx];
+            marker_ps.is_monospace = gp.is_monospace;
+            marker_ps.webfont = gp.webfont;
+            marker_ps.wf_ascent_ratio = gp.wf_ascent_ratio;
+            marker_ps.wf_descent_ratio = gp.wf_descent_ratio;
+            marker_ps.wf_line_gap_ratio = gp.wf_line_gap_ratio;
+        }
+    }
     const measured: TextMeasureResult = if (node.text_slice.len > 0)
         measureInlineText(node.text_slice, &marker_ps, null, 0)
     else
@@ -4036,14 +4050,29 @@ fn td_applyListMarkerMeasurement(
         if (style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.length(mw);
         }
-    } else {
-        if (style.size.width.isAuto()) {
-            style.size.width = taffy.Dimension.length(mw);
-        }
-        if (style.size.height.isAuto()) {
-            style.size.height = taffy.Dimension.length(mh);
-        }
+        return null;
     }
+    if (style.size.width.isAuto()) {
+        style.size.width = taffy.Dimension.length(mw);
+    }
+    if (style.size.height.isAuto()) {
+        style.size.height = taffy.Dimension.length(mh);
+    }
+    if (measured.line_count > 0) {
+        const entry_idx = ctx.pseudo_text_entries.items.len;
+        ctx.pseudo_text_entries.push(PseudoTextMeasureEntry{
+            width: mw,
+            height: mh,
+            first_baseline: measured.first_baseline,
+            last_baseline: measured.last_baseline,
+        })?;
+        return taffy.MeasureContext{
+            user_data: unsafe { @intFromPtr(ctx) },
+            tag: @as(u32, @intCast(entry_idx)),
+            flags: 2,
+        };
+    }
+    return null;
 }
 
 /// Parses an SVG `viewBox="minX minY width height"` attribute.
@@ -10275,7 +10304,7 @@ fn td_buildTaffySubtree(
             const orig_child_count = child_taffy_ids.items.len;
             const orig_was_block = style.display == .Block;
             style.display = .Flex;
-            style.is_block_container = orig_was_block || node.style.display == .InlineBlock || node.style.display == .InlineListItem || node.style.display == .ListItem;
+            style.is_block_container = orig_was_block || node.style.display == .InlineBlock || node.style.display == .ListItem;
             let dir_rtl = false;
             let ta: stylo.TextAlignKind = .Start;
             let has_override = false;
@@ -10908,7 +10937,7 @@ fn td_buildTaffySubtree(
     if (node.kind == .Text || node.kind == .GeneratedContent) {
         text_measure_ctx = td_applyTextLeafMeasurement(ctx, box_id, node)?;
     } else if (node.kind == .ListMarker) {
-        td_applyListMarkerMeasurement(ctx, box_id, node, &style);
+        text_measure_ctx = td_applyListMarkerMeasurement(ctx, box_id, node, &style)?;
     } else if (node.kind == .Replaced) {
         text_measure_ctx = td_applyReplacedMeasurement(
             ctx,
@@ -14849,8 +14878,30 @@ fn td_balanceAutoMulticolContainers(ctx: *TaffyDriverCtx): bool! {
         if (total_block <= 0.0) continue;
 
         const n_cols_f = @as(f32, @floatFromInt(gp.multicol_count));
-        const balanced = @max(total_block / n_cols_f, max_avoid_block);
+        let balanced = @max(total_block / n_cols_f, max_avoid_block);
         const m_lay = ctx.taffy_tree.layout(tid) catch continue;
+        if (ctx.page_content_height > 1.0 && !is_vert) {
+            let abs_cy: f32 = m_lay.padding.top + m_lay.border.top;
+            let anc_bid = box_id;
+            let anc_g: u32 = 0;
+            while (anc_bid != NULL_BOX_ID && @as(usize, anc_bid) < ctx.box_tree.nodes.items.len && anc_g < 64) : (anc_g += 1) {
+                const anc_tid = ctx.box_to_taffy.items[@as(usize, anc_bid)];
+                if (anc_tid != NULL_TAFFY_NODE) {
+                    if (alay := ctx.taffy_tree.layout(anc_tid) catch null) {
+                        abs_cy += alay.location.y;
+                    }
+                }
+                const p_bid = ctx.box_tree.nodes.items[@as(usize, anc_bid)].parent;
+                if (p_bid == anc_bid) break;
+                anc_bid = p_bid;
+            }
+            const page_h = ctx.page_content_height;
+            const page_off = if (abs_cy > 0.001) @mod(abs_cy, page_h) else 0.0;
+            const rem_on_page = if (page_off > 0.001 && page_off < page_h - 0.001) (page_h - page_off) else page_h;
+            if (balanced > rem_on_page || max_avoid_block > page_h) {
+                balanced = rem_on_page;
+            }
+        }
         const pb_block: f32 = if (st.box_sizing == .BorderBox) (
             if (is_vert)
                 m_lay.padding.left + m_lay.padding.right + m_lay.border.left + m_lay.border.right
@@ -16041,10 +16092,1063 @@ fn td_hifcSeedInlineStartFrag(
     }
 }
 
+enum HifcTokKind {
+    EnterInline,
+    LeaveInline,
+    Text,
+    ListMarker,
+    AtomicInline,
+    Br,
+}
+
+struct HifcInlineInfo {
+    box_id: u32 = NULL_BOX,
+    owner_dom_node: u32 = NULL_DOM_NODE,
+    parent_inline_idx: i32 = -1,
+    bl: f32 = 0.0,
+    br: f32 = 0.0,
+    bt: f32 = 0.0,
+    bb: f32 = 0.0,
+    pl: f32 = 0.0,
+    pr: f32 = 0.0,
+    pt: f32 = 0.0,
+    pb: f32 = 0.0,
+    ml: f32 = 0.0,
+    mr: f32 = 0.0,
+    content_h: f32 = 16.0,
+    ib_open_left: bool = false,
+    ib_open_right: bool = false,
+    is_ib_empty_tail: bool = false,
+    is_inline_list_item: bool = false,
+    has_visible_border: bool = false,
+    child_tok_count: u32 = 0,
+    has_bbox: bool = false,
+    bbox: LayoutRect = LayoutRect{},
+}
+
+struct HifcToken {
+    kind: HifcTokKind = .Text,
+    inline_idx: u32 = 0,
+    box_id: u32 = NULL_BOX,
+    dom_node: u32 = NULL_DOM_NODE,
+    marker_owner_dom: u32 = NULL_DOM_NODE,
+    style_dom: u32 = NULL_DOM_NODE,
+    fsz: f32 = 16.0,
+    lh: f32 = 16.0,
+    glyph_adv: f32 = 12.0,
+    width: f32 = 0.0,
+    height: f32 = 0.0,
+    margin_left: f32 = 0.0,
+    margin_top: f32 = 0.0,
+    has_leading_ws: bool = false,
+    has_trailing_ws: bool = false,
+    word_count: u32 = 0,
+    first_word_w: f32 = 0.0,
+}
+
+struct HifcActiveInline {
+    inline_idx: u32 = 0,
+    frag_start_x: f32 = 0.0,
+    open_advance: f32 = 0.0,
+    has_left_edge: bool = true,
+    has_content: bool = false,
+    opened_after_pending_space: bool = false,
+}
+
+struct HifcFragCollectFlags {
+    has_inline_el: bool = false,
+    has_inline_list_item: bool = false,
+    has_ib_split_bordered_inline: bool = false,
+    has_atomic_in_bordered_inline: bool = false,
+    has_bordered_inline: bool = false,
+    has_br: bool = false,
+    total_inline_w: f32 = 0.0,
+}
+
+fn td_hifcGlyphAdvance(ctx: *const TaffyDriverCtx, style_dom: u32, fsz: f32): f32 {
+    if (td_isAhemForDom(ctx, style_dom)) return fsz;
+    if (style_dom != NULL_DOM_NODE && @as(usize, style_dom) < ctx.grid_placements.len) {
+        if (ctx.grid_placements[@as(usize, style_dom)].is_monospace && fsz >= 14.0) {
+            return fsz * 0.6;
+        }
+    }
+    if (fsz >= 14.0) return fsz * 0.75;
+    return fsz;
+}
+
+fn td_hifcResolveLineHeight(ctx: *const TaffyDriverCtx, style_dom: u32, fsz: f32): f32 {
+    if (lcv := td_getComputedValues(ctx.styles, style_dom)) {
+        if (!lcv.inherited_font.line_height_is_normal && std.math.isFinite(lcv.inherited_font.line_height_px) && lcv.inherited_font.line_height_px > 0.0) {
+            return lcv.inherited_font.line_height_px;
+        }
+    }
+    if (td_isAhemForDom(ctx, style_dom)) return fsz;
+    if (style_dom != NULL_DOM_NODE && @as(usize, style_dom) < ctx.grid_placements.len) {
+        if (ctx.grid_placements[@as(usize, style_dom)].is_monospace) {
+            return @round(fsz * 0.80) + @round(fsz * 0.20);
+        }
+    }
+    return @round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0));
+}
+
+fn td_hifcCollectFragSubtree(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+    parent_lbox_id: u32,
+    parent_inline_idx: i32,
+    inside_bordered_inline: bool,
+    style_dom: u32,
+    tokens: *ManagedVec<HifcToken>,
+    inlines: *ManagedVec<HifcInlineInfo>,
+    flags: *HifcFragCollectFlags,
+    depth: u32,
+): bool {
+    if (depth > 32 || !layout_tree.isValidBox(parent_lbox_id)) return true;
+    let cid = layout_tree.boxes.items[@as(usize, parent_lbox_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(cid) && guard < 4096) : (guard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        if (!cbox.is_out_of_flow && !cbox.is_fixed) {
+            let is_br = false;
+            if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                is_br = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].hasTag("br");
+            }
+            if (is_br) {
+                flags.has_br = true;
+                tokens.push(HifcToken{
+                    kind: .Br,
+                    box_id: cid,
+                    dom_node: cbox.dom_node,
+                    style_dom: style_dom,
+                }) catch return false;
+            } else if (cbox.kind == .TextRun) {
+                let handled_marker = false;
+                if (mbnode := td_vifcBoxNodeForLbox(ctx, cid)) {
+                    if (mbnode.kind == .ListMarker) {
+                        if (mbnode.outside_list_marker) return false;
+                        const eff_m_dom = if (mbnode.owner_dom_node != NULL_NODE) mbnode.owner_dom_node else style_dom;
+                        let mw = @max(0.0, cbox.border_box.width);
+                        let mh = @max(0.0, cbox.border_box.height);
+                        if (mbnode.text_slice.len > 0) {
+                            let m_fsz: f32 = 16.0;
+                            if (mcv := td_getComputedValues(ctx.styles, eff_m_dom)) {
+                                if (std.math.isFinite(mcv.inherited_font.font_size_px) && mcv.inherited_font.font_size_px > 0.0) {
+                                    m_fsz = mcv.inherited_font.font_size_px;
+                                }
+                            }
+                            const m_adv = td_hifcGlyphAdvance(ctx, eff_m_dom, m_fsz);
+                            const m_lh = td_hifcResolveLineHeight(ctx, eff_m_dom, m_fsz);
+                            let m_cols: u32 = 0;
+                            let mi_b: usize = 0;
+                            while (mi_b < mbnode.text_slice.len) {
+                                const b0 = mbnode.text_slice[mi_b];
+                                const seq_len: usize = if (b0 < 0x80) 1 else if ((b0 & 0xE0) == 0xC0) 2 else if ((b0 & 0xF0) == 0xE0) 3 else 4;
+                                mi_b = @min(mbnode.text_slice.len, mi_b + seq_len);
+                                m_cols += 1;
+                            }
+                            mw = @as(f32, @floatFromInt(m_cols)) * m_adv;
+                            mh = m_lh;
+                        }
+                        flags.total_inline_w += mw;
+                        tokens.push(HifcToken{
+                            kind: .ListMarker,
+                            box_id: cid,
+                            dom_node: NULL_DOM_NODE,
+                            marker_owner_dom: mbnode.owner_dom_node,
+                            style_dom: eff_m_dom,
+                            width: mw,
+                            height: mh,
+                        }) catch return false;
+                        handled_marker = true;
+                    } else if (mbnode.kind == .GeneratedContent) {
+                        return false;
+                    }
+                }
+                if (!handled_marker) {
+                    if (cbox.dom_node == NULL_DOM_NODE || @as(usize, cbox.dom_node) >= ctx.doc.nodes.items.len) return false;
+                    const txt = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].text_content;
+                    let fsz: f32 = 16.0;
+                    if (lcv := td_getComputedValues(ctx.styles, style_dom)) {
+                        if (std.math.isFinite(lcv.inherited_font.font_size_px) && lcv.inherited_font.font_size_px > 0.0) {
+                            fsz = lcv.inherited_font.font_size_px;
+                        }
+                    }
+                    const lh = td_hifcResolveLineHeight(ctx, style_dom, fsz);
+                    const adv = td_hifcGlyphAdvance(ctx, style_dom, fsz);
+                    const has_lead = txt.len > 0 && td_vifcIsAsciiWs(txt[0]);
+                    const has_trail = txt.len > 0 && td_vifcIsAsciiWs(txt[txt.len - 1]);
+                    let wc: u32 = 0;
+                    let first_ww: f32 = 0.0;
+                    let ti: usize = 0;
+                    while (ti < txt.len) {
+                        while (ti < txt.len && td_vifcIsAsciiWs(txt[ti])) : (ti += 1) {}
+                        if (ti >= txt.len) break;
+                        let next_ti: usize = ti;
+                        const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
+                        const ww = @as(f32, @floatFromInt(g)) * adv;
+                        if (wc == 0) {
+                            first_ww = ww;
+                        } else {
+                            flags.total_inline_w += adv;
+                        }
+                        flags.total_inline_w += ww;
+                        wc += 1;
+                        ti = next_ti;
+                    }
+                    if (wc == 0 && txt.len > 0) {
+                        flags.total_inline_w += adv;
+                    }
+                    tokens.push(HifcToken{
+                        kind: .Text,
+                        box_id: cid,
+                        dom_node: cbox.dom_node,
+                        style_dom: style_dom,
+                        fsz: fsz,
+                        lh: lh,
+                        glyph_adv: adv,
+                        has_leading_ws: has_lead,
+                        has_trailing_ws: has_trail,
+                        word_count: wc,
+                        first_word_w: first_ww,
+                    }) catch return false;
+                }
+            } else if (cbox.kind == .Inline) {
+                if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                    const idn = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
+                    if (idn.node_type == NodeType.Element && (idn.hasTag("ruby") || idn.hasTag("rt") || idn.hasTag("rtc"))) {
+                        return false;
+                    }
+                }
+                let eff_owner_dom: u32 = cbox.dom_node;
+                let ib_open_l = false;
+                let ib_open_r = false;
+                let is_inl_li = false;
+                let is_ib_cont = false;
+                if (ibnode := td_vifcBoxNodeForLbox(ctx, cid)) {
+                    if (eff_owner_dom == NULL_DOM_NODE && ibnode.owner_dom_node != NULL_NODE) {
+                        eff_owner_dom = ibnode.owner_dom_node;
+                    }
+                    ib_open_l = ibnode.ib_open_left;
+                    ib_open_r = ibnode.ib_open_right;
+                    is_inl_li = ibnode.is_list_item && ibnode.style.display.isInlineFlow();
+                    is_ib_cont = (ibnode.anonymous_reason == .InlineSplitContinuation);
+                }
+                if (eff_owner_dom != NULL_DOM_NODE && @as(usize, eff_owner_dom) < ctx.grid_placements.len) {
+                    const igp = ctx.grid_placements[@as(usize, eff_owner_dom)];
+                    if ((igp.has_before_content && igp.before_content.len > 0) || (igp.has_after_content && igp.after_content.len > 0)) {
+                        return false;
+                    }
+                }
+                const next_style_dom = if (eff_owner_dom != NULL_DOM_NODE) eff_owner_dom else style_dom;
+                let ifsz: f32 = 16.0;
+                if (icv := td_getComputedValues(ctx.styles, next_style_dom)) {
+                    if (std.math.isFinite(icv.inherited_font.font_size_px) && icv.inherited_font.font_size_px > 0.0) {
+                        ifsz = icv.inherited_font.font_size_px;
+                    }
+                    if (icv.position.position == .Relative || icv.position.position == .Sticky) {
+                        return false;
+                    }
+                }
+                const ilh = td_hifcResolveLineHeight(ctx, next_style_dom, ifsz);
+                const has_vis_bdr = (cbox.border.top > 0.0 || cbox.border.bottom > 0.0 || cbox.border.left > 0.0 || cbox.border.right > 0.0);
+                flags.has_inline_el = true;
+                if (is_inl_li) flags.has_inline_list_item = true;
+                if (has_vis_bdr) flags.has_bordered_inline = true;
+                if (has_vis_bdr && (ib_open_l || ib_open_r || is_ib_cont)) {
+                    flags.has_ib_split_bordered_inline = true;
+                }
+                flags.total_inline_w += cbox.margin.left + cbox.border.left + cbox.padding.left + cbox.padding.right + cbox.border.right + cbox.margin.right;
+
+                const my_idx: u32 = @intCast(inlines.items.len);
+                inlines.push(HifcInlineInfo{
+                    box_id: cid,
+                    owner_dom_node: eff_owner_dom,
+                    parent_inline_idx: parent_inline_idx,
+                    bl: cbox.border.left,
+                    br: cbox.border.right,
+                    bt: cbox.border.top,
+                    bb: cbox.border.bottom,
+                    pl: cbox.padding.left,
+                    pr: cbox.padding.right,
+                    pt: cbox.padding.top,
+                    pb: cbox.padding.bottom,
+                    ml: cbox.margin.left,
+                    mr: cbox.margin.right,
+                    content_h: ilh,
+                    ib_open_left: ib_open_l,
+                    ib_open_right: ib_open_r,
+                    is_ib_empty_tail: false,
+                    is_inline_list_item: is_inl_li,
+                    has_visible_border: has_vis_bdr,
+                }) catch return false;
+
+                tokens.push(HifcToken{
+                    kind: .EnterInline,
+                    inline_idx: my_idx,
+                    box_id: cid,
+                    dom_node: eff_owner_dom,
+                    style_dom: next_style_dom,
+                }) catch return false;
+                const tok_before = tokens.items.len;
+                if (!td_hifcCollectFragSubtree(
+                    ctx,
+                    layout_tree,
+                    cid,
+                    @intCast(my_idx),
+                    inside_bordered_inline || has_vis_bdr,
+                    next_style_dom,
+                    tokens,
+                    inlines,
+                    flags,
+                    depth + 1,
+                )) return false;
+                const child_toks: u32 = @intCast(tokens.items.len - tok_before);
+                inlines.items[@as(usize, my_idx)].child_tok_count = child_toks;
+                if (child_toks == 0 && (ib_open_l || is_ib_cont) && (cbox.border.right > 0.0 || cbox.padding.right > 0.0)) {
+                    inlines.items[@as(usize, my_idx)].is_ib_empty_tail = true;
+                }
+                tokens.push(HifcToken{
+                    kind: .LeaveInline,
+                    inline_idx: my_idx,
+                    box_id: cid,
+                    dom_node: eff_owner_dom,
+                    style_dom: next_style_dom,
+                }) catch return false;
+            } else if (cbox.kind == .Block) {
+                let is_ib_atomic = false;
+                if (cbnode := td_vifcBoxNodeForLbox(ctx, cid)) {
+                    if (cbnode.style.display == .InlineBlock) {
+                        is_ib_atomic = true;
+                    }
+                }
+                if (!is_ib_atomic) return false;
+                if (inside_bordered_inline) {
+                    flags.has_atomic_in_bordered_inline = true;
+                }
+                const aw = @max(0.0, cbox.border_box.width) + cbox.margin.left + cbox.margin.right;
+                const ah = @max(0.0, cbox.border_box.height) + cbox.margin.top + cbox.margin.bottom;
+                flags.total_inline_w += aw;
+                tokens.push(HifcToken{
+                    kind: .AtomicInline,
+                    box_id: cid,
+                    dom_node: cbox.dom_node,
+                    style_dom: if (cbox.dom_node != NULL_DOM_NODE) cbox.dom_node else style_dom,
+                    width: aw,
+                    height: ah,
+                    margin_left: cbox.margin.left,
+                    margin_top: cbox.margin.top,
+                }) catch return false;
+            } else {
+                return false;
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
+    }
+    return true;
+}
+
+fn td_hifcPropagateHeightDelta(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    box_id: u32,
+    dh: f32,
+) {
+    if (@abs(dh) <= 0.5 || !layout_tree.isValidBox(box_id)) return;
+    let cur = box_id;
+    let depth: u32 = 0;
+    while (layout_tree.isValidBox(cur) && depth < 32) : (depth += 1) {
+        const old_bottom = layout_tree.boxes.items[@as(usize, cur)].border_box.bottom();
+        {
+            let mb = *layout_tree.boxes.items[@as(usize, cur)];
+            mb.border_box.height = @max(0.0, mb.border_box.height + dh);
+            mb.padding_box.height = @max(0.0, mb.padding_box.height + dh);
+            mb.content_box.height = @max(0.0, mb.content_box.height + dh);
+        }
+        const p_id = layout_tree.boxes.items[@as(usize, cur)].parent;
+        if (!layout_tree.isValidBox(p_id)) break;
+        let sib = layout_tree.boxes.items[@as(usize, cur)].next_sibling;
+        let sguard: u32 = 0;
+        while (layout_tree.isValidBox(sib) && sguard < 512) : (sguard += 1) {
+            const sbox = layout_tree.boxes.items[@as(usize, sib)];
+            const next_s = sbox.next_sibling;
+            const sib_check_y = if (!sbox.is_out_of_flow && sbox.margin.top < 0.0)
+                (sbox.border_box.y - sbox.margin.top)
+            else
+                sbox.border_box.y;
+            if (!sbox.is_fixed && sib_check_y >= old_bottom - 0.5) {
+                let should_shift = !sbox.is_out_of_flow;
+                if (!should_shift && sbox.dom_node != NULL_DOM_NODE) {
+                    if (scv := td_getComputedValues(ctx.styles, sbox.dom_node)) {
+                        should_shift = (scv.position.top.kind == .Auto && scv.position.bottom.kind == .Auto);
+                    }
+                }
+                if (should_shift) {
+                    td_shiftSubtreeXY(layout_tree, sib, 0.0, dh, 0);
+                }
+            }
+            if (next_s == sib) break;
+            sib = next_s;
+        }
+        const pbox = layout_tree.boxes.items[@as(usize, p_id)];
+        if (pbox.kind != .Block && pbox.kind != .AnonymousBlock && pbox.kind != .ListItem) break;
+        if (pbox.dom_node != NULL_DOM_NODE) {
+            if (pcv := td_getComputedValues(ctx.styles, pbox.dom_node)) {
+                if (pcv.box.display != .Block && pcv.box.display != .ListItem) break;
+                if (pcv.box.height.kind != .Auto) break;
+            }
+        }
+        cur = p_id;
+    }
+}
+
+fn td_hifcLookaheadStickyWidth(
+    tokens: []const HifcToken,
+    inlines: []const HifcInlineInfo,
+    from_idx: usize,
+): f32 {
+    let extra: f32 = 0.0;
+    let k = from_idx;
+    while (k < tokens.len) : (k += 1) {
+        const t = tokens[k];
+        if (t.kind == .LeaveInline) {
+            const sp = inlines[@as(usize, t.inline_idx)];
+            extra += sp.pr + sp.br;
+            continue;
+        }
+        if (t.kind == .EnterInline) {
+            const sp = inlines[@as(usize, t.inline_idx)];
+            extra += sp.ml + sp.bl + sp.pl;
+            continue;
+        }
+        if (t.kind == .Br) break;
+        if (t.kind == .ListMarker || t.kind == .AtomicInline) {
+            extra += t.width;
+            continue;
+        }
+        if (t.kind == .Text) {
+            if (t.word_count == 0) {
+                // Whitespace-only text breaks stickiness.
+                break;
+            }
+            if (t.has_leading_ws) break;
+            extra += t.first_word_w;
+            if (t.word_count > 1 || t.has_trailing_ws) break;
+        }
+    }
+    return extra;
+}
+
+fn td_hifcRunFragmentedLayout(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    bi: usize,
+    b_cb: LayoutRect,
+    base_lh: f32,
+    tokens: []const HifcToken,
+    inlines: []HifcInlineInfo,
+    raw_inline_frags: *ManagedVec<InlineBoxFragmentRecord>,
+    raw_text_frags: *ManagedVec<TextRunFragmentRecord>,
+) {
+    const avail_inline = b_cb.width;
+    let active_stack = ManagedVec<HifcActiveInline>.init(ctx.allocator);
+    defer active_stack.deinit();
+    let pending_closed_frags = ManagedVec<usize>.init(ctx.allocator);
+    defer pending_closed_frags.deinit();
+
+    let line_idx: u32 = 0;
+    let cur_inline: f32 = 0.0;
+    let cur_has_content: bool = false;
+    let pending_space: bool = false;
+    let pending_space_adv: f32 = 0.0;
+
+    let ti: usize = 0;
+    while (ti < tokens.len) : (ti += 1) {
+        const tok = tokens[ti];
+        const line_y = b_cb.y + @as(f32, @floatFromInt(line_idx)) * base_lh;
+
+        if (tok.kind == .EnterInline) {
+            const sp = inlines[@as(usize, tok.inline_idx)];
+            const open_adv = sp.ml + sp.bl + sp.pl;
+            const frag_sx = cur_inline + sp.ml;
+            cur_inline += open_adv;
+            active_stack.push(HifcActiveInline{
+                inline_idx: tok.inline_idx,
+                frag_start_x: frag_sx,
+                open_advance: open_adv,
+                has_left_edge: !sp.ib_open_left,
+                has_content: sp.is_ib_empty_tail,
+                opened_after_pending_space: pending_space,
+            }) catch return;
+            continue;
+        }
+
+        if (tok.kind == .LeaveInline) {
+            if (active_stack.items.len == 0) continue;
+            const st = active_stack.items[active_stack.items.len - 1];
+            active_stack.len -= 1;
+            active_stack.items = active_stack.buf[0..active_stack.len];
+            const sp_idx = @as(usize, st.inline_idx);
+            const sp = inlines[sp_idx];
+            if (st.has_content || sp.is_ib_empty_tail) {
+                cur_inline += sp.pr + sp.br;
+                const frag_w = @max(0.0, cur_inline - st.frag_start_x);
+                cur_inline += sp.mr;
+                const frag_y = line_y - sp.bt - sp.pt;
+                const frag_h = sp.content_h + sp.bt + sp.bb + sp.pt + sp.pb;
+                const frag_x = b_cb.x + st.frag_start_x;
+                const rec = InlineBoxFragmentRecord{
+                    dom_node: sp.owner_dom_node,
+                    line_index: line_idx,
+                    x: frag_x,
+                    y: frag_y,
+                    width: frag_w,
+                    height: frag_h,
+                    has_left_edge: st.has_left_edge,
+                    has_right_edge: !sp.ib_open_right,
+                };
+                const fidx = raw_inline_frags.items.len;
+                raw_inline_frags.push(rec) catch return;
+                if (pending_space) {
+                    pending_closed_frags.push(fidx) catch {};
+                }
+                const frect = LayoutRect{ x: frag_x, y: frag_y, width: frag_w, height: frag_h, visible: true };
+                if (!inlines[sp_idx].has_bbox) {
+                    inlines[sp_idx].has_bbox = true;
+                    inlines[sp_idx].bbox = frect;
+                } else {
+                    inlines[sp_idx].bbox = td_vifcUnionRect(inlines[sp_idx].bbox, frect);
+                    inlines[sp_idx].bbox.visible = true;
+                }
+            } else {
+                cur_inline = @max(0.0, cur_inline - st.open_advance);
+            }
+            continue;
+        }
+
+        if (tok.kind == .Br) {
+            let si_br: usize = 0;
+            while (si_br < active_stack.items.len) : (si_br += 1) {
+                const st = active_stack.items[si_br];
+                if (!st.has_content) continue;
+                const sp_idx = @as(usize, st.inline_idx);
+                const sp = inlines[sp_idx];
+                const frag_w = @max(0.0, cur_inline - st.frag_start_x);
+                const frag_y = line_y - sp.bt - sp.pt;
+                const frag_h = sp.content_h + sp.bt + sp.bb + sp.pt + sp.pb;
+                const frag_x = b_cb.x + st.frag_start_x;
+                raw_inline_frags.push(InlineBoxFragmentRecord{
+                    dom_node: sp.owner_dom_node,
+                    line_index: line_idx,
+                    x: frag_x,
+                    y: frag_y,
+                    width: frag_w,
+                    height: frag_h,
+                    has_left_edge: st.has_left_edge,
+                    has_right_edge: false,
+                }) catch return;
+                const frect = LayoutRect{ x: frag_x, y: frag_y, width: frag_w, height: frag_h, visible: true };
+                if (!inlines[sp_idx].has_bbox) {
+                    inlines[sp_idx].has_bbox = true;
+                    inlines[sp_idx].bbox = frect;
+                } else {
+                    inlines[sp_idx].bbox = td_vifcUnionRect(inlines[sp_idx].bbox, frect);
+                    inlines[sp_idx].bbox.visible = true;
+                }
+                active_stack.items[si_br].frag_start_x = 0.0;
+                active_stack.items[si_br].open_advance = 0.0;
+                active_stack.items[si_br].has_left_edge = false;
+                active_stack.items[si_br].has_content = false;
+                active_stack.items[si_br].opened_after_pending_space = false;
+            }
+            line_idx += 1;
+            cur_inline = 0.0;
+            cur_has_content = false;
+            pending_space = false;
+            pending_closed_frags.clear();
+            let si_re: usize = 0;
+            while (si_re < active_stack.items.len) : (si_re += 1) {
+                if (active_stack.items[si_re].open_advance > 0.0) {
+                    const sp = inlines[@as(usize, active_stack.items[si_re].inline_idx)];
+                    active_stack.items[si_re].frag_start_x = cur_inline + sp.ml;
+                    cur_inline += active_stack.items[si_re].open_advance;
+                }
+            }
+            continue;
+        }
+
+        if (tok.kind == .ListMarker || tok.kind == .AtomicInline) {
+            const sp_w: f32 = if (cur_has_content && pending_space) pending_space_adv else 0.0;
+            const sticky_w = td_hifcLookaheadStickyWidth(tokens, inlines, ti + 1);
+            const check_w = tok.width + sticky_w;
+            if (cur_has_content && cur_inline + sp_w + check_w > avail_inline + 0.5) {
+                // Close filled active inlines; defer unfilled ones to next line.
+                let deferred_adv: f32 = 0.0;
+                let si_d = active_stack.items.len;
+                while (si_d > 0) {
+                    si_d -= 1;
+                    if (!active_stack.items[si_d].has_content) {
+                        deferred_adv += active_stack.items[si_d].open_advance;
+                    } else {
+                        break;
+                    }
+                }
+                const close_x = @max(0.0, cur_inline - deferred_adv);
+                let si_c: usize = 0;
+                while (si_c < active_stack.items.len) : (si_c += 1) {
+                    const st = active_stack.items[si_c];
+                    if (!st.has_content) continue;
+                    const sp_idx = @as(usize, st.inline_idx);
+                    const sp = inlines[sp_idx];
+                    const frag_w = @max(0.0, close_x - st.frag_start_x);
+                    const frag_y = line_y - sp.bt - sp.pt;
+                    const frag_h = sp.content_h + sp.bt + sp.bb + sp.pt + sp.pb;
+                    const frag_x = b_cb.x + st.frag_start_x;
+                    raw_inline_frags.push(InlineBoxFragmentRecord{
+                        dom_node: sp.owner_dom_node,
+                        line_index: line_idx,
+                        x: frag_x,
+                        y: frag_y,
+                        width: frag_w,
+                        height: frag_h,
+                        has_left_edge: st.has_left_edge,
+                        has_right_edge: false,
+                    }) catch return;
+                    const frect = LayoutRect{ x: frag_x, y: frag_y, width: frag_w, height: frag_h, visible: true };
+                    if (!inlines[sp_idx].has_bbox) {
+                        inlines[sp_idx].has_bbox = true;
+                        inlines[sp_idx].bbox = frect;
+                    } else {
+                        inlines[sp_idx].bbox = td_vifcUnionRect(inlines[sp_idx].bbox, frect);
+                        inlines[sp_idx].bbox.visible = true;
+                    }
+                    active_stack.items[si_c].frag_start_x = 0.0;
+                    active_stack.items[si_c].open_advance = 0.0;
+                    active_stack.items[si_c].has_left_edge = false;
+                    active_stack.items[si_c].has_content = false;
+                    active_stack.items[si_c].opened_after_pending_space = false;
+                }
+                line_idx += 1;
+                cur_inline = 0.0;
+                cur_has_content = false;
+                pending_space = false;
+                pending_closed_frags.clear();
+                let si_r: usize = 0;
+                while (si_r < active_stack.items.len) : (si_r += 1) {
+                    active_stack.items[si_r].opened_after_pending_space = false;
+                    if (active_stack.items[si_r].open_advance > 0.0) {
+                        const sp = inlines[@as(usize, active_stack.items[si_r].inline_idx)];
+                        active_stack.items[si_r].frag_start_x = cur_inline + sp.ml;
+                        cur_inline += active_stack.items[si_r].open_advance;
+                    } else {
+                        active_stack.items[si_r].frag_start_x = cur_inline;
+                    }
+                }
+            } else if (cur_has_content && pending_space) {
+                for (pfi of pending_closed_frags.items) {
+                    raw_inline_frags.items[pfi].width += pending_space_adv;
+                }
+                let si_s: usize = 0;
+                while (si_s < active_stack.items.len) : (si_s += 1) {
+                    if (active_stack.items[si_s].opened_after_pending_space && !active_stack.items[si_s].has_content) {
+                        active_stack.items[si_s].frag_start_x += pending_space_adv;
+                        active_stack.items[si_s].opened_after_pending_space = false;
+                    }
+                }
+                cur_inline += pending_space_adv;
+                pending_space = false;
+                pending_closed_frags.clear();
+            }
+
+            const cur_ly = b_cb.y + @as(f32, @floatFromInt(line_idx)) * base_lh;
+            let si_m: usize = 0;
+            while (si_m < active_stack.items.len) : (si_m += 1) {
+                active_stack.items[si_m].has_content = true;
+                active_stack.items[si_m].opened_after_pending_space = false;
+            }
+            cur_has_content = true;
+
+            if (tok.kind == .ListMarker) {
+                const mh = if (tok.height > 0.0) tok.height else base_lh;
+                raw_text_frags.push(TextRunFragmentRecord{
+                    dom_node: NULL_DOM_NODE,
+                    marker_owner_dom: tok.marker_owner_dom,
+                    is_list_marker: true,
+                    byte_start: 0,
+                    byte_end: 0,
+                    x: b_cb.x + cur_inline,
+                    y: cur_ly,
+                    width: tok.width,
+                    height: mh,
+                }) catch return;
+                cur_inline += tok.width;
+            } else {
+                const old_bb = layout_tree.boxes.items[@as(usize, tok.box_id)].border_box;
+                const target_x = b_cb.x + cur_inline + tok.margin_left;
+                const target_y = cur_ly + tok.margin_top;
+                const dx = target_x - old_bb.x;
+                const dy = target_y - old_bb.y;
+                if (@abs(dx) > 0.01 || @abs(dy) > 0.01) {
+                    td_shiftSubtreeXY(layout_tree, tok.box_id, dx, dy, 0);
+                }
+                cur_inline += tok.width;
+            }
+            pending_space = false;
+            pending_closed_frags.clear();
+            continue;
+        }
+
+        // tok.kind == .Text
+        const txt = ctx.doc.nodes.items[@as(usize, tok.dom_node)].text_content;
+        if (tok.word_count == 0) {
+            if (txt.len > 0 && cur_has_content && !pending_space) {
+                pending_space = true;
+                pending_space_adv = tok.glyph_adv;
+                pending_closed_frags.clear();
+            }
+            continue;
+        }
+
+        const adv = tok.glyph_adv;
+        const lh = if (tok.lh > 0.0) tok.lh else base_lh;
+        let has_txt_bbox = false;
+        let txt_bbox = LayoutRect{};
+
+        let run_active = false;
+        let run_line_idx: u32 = line_idx;
+        let run_start_x: f32 = 0.0;
+        let run_width: f32 = 0.0;
+        let run_b_start: usize = 0;
+        let run_b_end: usize = 0;
+
+        let wi: u32 = 0;
+        let pos: usize = 0;
+        while (pos < txt.len) {
+            while (pos < txt.len && td_vifcIsAsciiWs(txt[pos])) : (pos += 1) {}
+            if (pos >= txt.len) break;
+            const w_start = pos;
+            let next_pos: usize = pos;
+            const g = td_vifcCountWordGlyphs(txt, pos, &next_pos);
+            const w_end = next_pos;
+            const ww = @as(f32, @floatFromInt(g)) * adv;
+            const is_last_word = (wi + 1 == tok.word_count);
+
+            const has_sp = if (wi == 0) (pending_space || tok.has_leading_ws) else true;
+            const sp_w: f32 = if (cur_has_content && has_sp)
+                (if (wi == 0 && pending_space) pending_space_adv else adv)
+            else
+                0.0;
+            let check_w = ww;
+            if (is_last_word && !tok.has_trailing_ws) {
+                check_w += td_hifcLookaheadStickyWidth(tokens, inlines, ti + 1);
+            }
+
+            if (cur_has_content && cur_inline + sp_w + check_w > avail_inline + 0.5) {
+                if (run_active && run_b_end > run_b_start) {
+                    const r_ly = b_cb.y + @as(f32, @floatFromInt(run_line_idx)) * base_lh;
+                    const fx = b_cb.x + run_start_x;
+                    raw_text_frags.push(TextRunFragmentRecord{
+                        dom_node: tok.dom_node,
+                        marker_owner_dom: NULL_DOM_NODE,
+                        is_list_marker: false,
+                        byte_start: @intCast(run_b_start),
+                        byte_end: @intCast(run_b_end),
+                        x: fx,
+                        y: r_ly,
+                        width: run_width,
+                        height: lh,
+                    }) catch return;
+                    const rrect = LayoutRect{ x: fx, y: r_ly, width: run_width, height: lh, visible: true };
+                    if (!has_txt_bbox) {
+                        has_txt_bbox = true;
+                        txt_bbox = rrect;
+                    } else {
+                        txt_bbox = td_vifcUnionRect(txt_bbox, rrect);
+                        txt_bbox.visible = true;
+                    }
+                    run_active = false;
+                }
+
+                const cur_ly_close = b_cb.y + @as(f32, @floatFromInt(line_idx)) * base_lh;
+                let deferred_adv: f32 = 0.0;
+                let si_d = active_stack.items.len;
+                while (si_d > 0) {
+                    si_d -= 1;
+                    if (!active_stack.items[si_d].has_content) {
+                        deferred_adv += active_stack.items[si_d].open_advance;
+                    } else {
+                        break;
+                    }
+                }
+                const close_x = @max(0.0, cur_inline - deferred_adv);
+                let si_c: usize = 0;
+                while (si_c < active_stack.items.len) : (si_c += 1) {
+                    const st = active_stack.items[si_c];
+                    if (!st.has_content) continue;
+                    const sp_idx = @as(usize, st.inline_idx);
+                    const sp = inlines[sp_idx];
+                    const frag_w = @max(0.0, close_x - st.frag_start_x);
+                    const frag_y = cur_ly_close - sp.bt - sp.pt;
+                    const frag_h = sp.content_h + sp.bt + sp.bb + sp.pt + sp.pb;
+                    const frag_x = b_cb.x + st.frag_start_x;
+                    raw_inline_frags.push(InlineBoxFragmentRecord{
+                        dom_node: sp.owner_dom_node,
+                        line_index: line_idx,
+                        x: frag_x,
+                        y: frag_y,
+                        width: frag_w,
+                        height: frag_h,
+                        has_left_edge: st.has_left_edge,
+                        has_right_edge: false,
+                    }) catch return;
+                    const frect = LayoutRect{ x: frag_x, y: frag_y, width: frag_w, height: frag_h, visible: true };
+                    if (!inlines[sp_idx].has_bbox) {
+                        inlines[sp_idx].has_bbox = true;
+                        inlines[sp_idx].bbox = frect;
+                    } else {
+                        inlines[sp_idx].bbox = td_vifcUnionRect(inlines[sp_idx].bbox, frect);
+                        inlines[sp_idx].bbox.visible = true;
+                    }
+                    active_stack.items[si_c].frag_start_x = 0.0;
+                    active_stack.items[si_c].open_advance = 0.0;
+                    active_stack.items[si_c].has_left_edge = false;
+                    active_stack.items[si_c].has_content = false;
+                    active_stack.items[si_c].opened_after_pending_space = false;
+                }
+                line_idx += 1;
+                cur_inline = 0.0;
+                cur_has_content = false;
+                pending_space = false;
+                pending_closed_frags.clear();
+                let si_r: usize = 0;
+                while (si_r < active_stack.items.len) : (si_r += 1) {
+                    active_stack.items[si_r].opened_after_pending_space = false;
+                    if (active_stack.items[si_r].open_advance > 0.0) {
+                        const sp = inlines[@as(usize, active_stack.items[si_r].inline_idx)];
+                        active_stack.items[si_r].frag_start_x = cur_inline + sp.ml;
+                        cur_inline += active_stack.items[si_r].open_advance;
+                    } else {
+                        active_stack.items[si_r].frag_start_x = cur_inline;
+                    }
+                }
+            } else if (wi == 0 && cur_has_content && pending_space) {
+                for (pfi of pending_closed_frags.items) {
+                    raw_inline_frags.items[pfi].width += pending_space_adv;
+                }
+                let si_s: usize = 0;
+                while (si_s < active_stack.items.len) : (si_s += 1) {
+                    if (active_stack.items[si_s].opened_after_pending_space && !active_stack.items[si_s].has_content) {
+                        active_stack.items[si_s].frag_start_x += pending_space_adv;
+                        active_stack.items[si_s].opened_after_pending_space = false;
+                    }
+                }
+                cur_inline += pending_space_adv;
+                pending_space = false;
+                pending_closed_frags.clear();
+            } else if (wi == 0 && cur_has_content && !pending_space && tok.has_leading_ws) {
+                cur_inline += adv;
+            }
+
+            if (!run_active) {
+                run_active = true;
+                run_line_idx = line_idx;
+                run_start_x = cur_inline;
+                run_b_start = w_start;
+                run_b_end = w_end;
+                run_width = ww;
+                cur_inline += ww;
+            } else {
+                cur_inline += adv + ww;
+                run_b_end = w_end;
+                run_width += adv + ww;
+            }
+
+            let si_t: usize = 0;
+            while (si_t < active_stack.items.len) : (si_t += 1) {
+                active_stack.items[si_t].has_content = true;
+                active_stack.items[si_t].opened_after_pending_space = false;
+            }
+            cur_has_content = true;
+            pending_space = false;
+            pending_closed_frags.clear();
+            wi += 1;
+            pos = w_end;
+        }
+
+        if (run_active && run_b_end > run_b_start) {
+            const r_ly = b_cb.y + @as(f32, @floatFromInt(run_line_idx)) * base_lh;
+            const fx = b_cb.x + run_start_x;
+            raw_text_frags.push(TextRunFragmentRecord{
+                dom_node: tok.dom_node,
+                marker_owner_dom: NULL_DOM_NODE,
+                is_list_marker: false,
+                byte_start: @intCast(run_b_start),
+                byte_end: @intCast(run_b_end),
+                x: fx,
+                y: r_ly,
+                width: run_width,
+                height: lh,
+            }) catch return;
+            const rrect = LayoutRect{ x: fx, y: r_ly, width: run_width, height: lh, visible: true };
+            if (!has_txt_bbox) {
+                has_txt_bbox = true;
+                txt_bbox = rrect;
+            } else {
+                txt_bbox = td_vifcUnionRect(txt_bbox, rrect);
+                txt_bbox.visible = true;
+            }
+        }
+        if (has_txt_bbox && layout_tree.isValidBox(tok.box_id)) {
+            let lb = *layout_tree.boxes.items[@as(usize, tok.box_id)];
+            lb.border_box = txt_bbox;
+            lb.padding_box = txt_bbox;
+            lb.content_box = txt_bbox;
+            lb.visible = true;
+        }
+        if (tok.has_trailing_ws && cur_has_content) {
+            pending_space = true;
+            pending_space_adv = adv;
+            pending_closed_frags.clear();
+        }
+    }
+
+    // Update bounding boxes for all fragmented inline spans (merging IB-split continuations
+    // into their owner DOM node's principal LayoutBoxNode).
+    let ii: usize = 0;
+    while (ii < inlines.len) : (ii += 1) {
+        if (!inlines[ii].has_bbox) continue;
+        const sp = inlines[ii];
+        if (layout_tree.isValidBox(sp.box_id)) {
+            let ib = *layout_tree.boxes.items[@as(usize, sp.box_id)];
+            ib.border_box = sp.bbox;
+            ib.padding_box = sp.bbox;
+            ib.content_box = sp.bbox;
+            ib.visible = true;
+        }
+        if (sp.owner_dom_node != NULL_DOM_NODE) {
+            const owner_box_id = layout_tree.boxForDomNode(sp.owner_dom_node);
+            if (layout_tree.isValidBox(owner_box_id) && owner_box_id != sp.box_id) {
+                let ob = *layout_tree.boxes.items[@as(usize, owner_box_id)];
+                if (ob.border_box.width > 0.0 || ob.border_box.height > 0.0) {
+                    ob.border_box = td_vifcUnionRect(ob.border_box, sp.bbox);
+                } else {
+                    ob.border_box = sp.bbox;
+                }
+                ob.border_box.visible = true;
+                ob.padding_box = ob.border_box;
+                ob.content_box = ob.border_box;
+                ob.visible = true;
+            }
+        }
+    }
+
+    // Update container height and propagate delta to following siblings and auto-height ancestors.
+    const total_lines: u32 = line_idx + 1;
+    const b_lbox = layout_tree.boxes.items[bi];
+    let can_resize_h = true;
+    if (b_lbox.dom_node != NULL_DOM_NODE) {
+        if (bcv_h := td_getComputedValues(ctx.styles, b_lbox.dom_node)) {
+            can_resize_h = (bcv_h.box.height.kind == .Auto);
+        }
+    }
+    if (can_resize_h) {
+        const new_ch = @as(f32, @floatFromInt(total_lines)) * base_lh;
+        const dh = new_ch - b_cb.height;
+        if (@abs(dh) > 0.5 && new_ch > 0.0) {
+            td_hifcPropagateHeightDelta(ctx, layout_tree, @intCast(bi), dh);
+        }
+    }
+}
+
+fn td_hifcFinalizeFragments(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    raw_inline_frags: []const InlineBoxFragmentRecord,
+    raw_text_frags: []const TextRunFragmentRecord,
+) {
+    if (raw_inline_frags.len > 0) {
+        let visited = ManagedVec<u8>.init(ctx.allocator);
+        defer visited.deinit();
+        visited.reserve(raw_inline_frags.len) catch return;
+        let vi: usize = 0;
+        while (vi < raw_inline_frags.len) : (vi += 1) {
+            visited.push(0) catch return;
+        }
+        let i: usize = 0;
+        while (i < raw_inline_frags.len) : (i += 1) {
+            if (visited.items[i] != 0) continue;
+            const dom = raw_inline_frags[i].dom_node;
+            if (dom == NULL_DOM_NODE) {
+                visited.items[i] = 1;
+                continue;
+            }
+            const start_idx: u32 = @intCast(layout_tree.inline_fragments.items.len);
+            let cnt: u32 = 0;
+            let j: usize = i;
+            while (j < raw_inline_frags.len) : (j += 1) {
+                if (visited.items[j] == 0 && raw_inline_frags[j].dom_node == dom) {
+                    visited.items[j] = 1;
+                    layout_tree.inline_fragments.push(raw_inline_frags[j]) catch break;
+                    cnt += 1;
+                }
+            }
+            const bid = layout_tree.boxForDomNode(dom);
+            if (layout_tree.isValidBox(bid) && cnt > 0) {
+                let lb = *layout_tree.boxes.items[@as(usize, bid)];
+                lb.inline_frag_start = start_idx;
+                lb.inline_frag_count = @intCast(@min(cnt, @as(u32, 65535)));
+            }
+        }
+    }
+
+    if (raw_text_frags.len > 0) {
+        let visited_t = ManagedVec<u8>.init(ctx.allocator);
+        defer visited_t.deinit();
+        visited_t.reserve(raw_text_frags.len) catch return;
+        let vi: usize = 0;
+        while (vi < raw_text_frags.len) : (vi += 1) {
+            visited_t.push(0) catch return;
+        }
+        let i: usize = 0;
+        while (i < raw_text_frags.len) : (i += 1) {
+            if (visited_t.items[i] != 0) continue;
+            const key_dom = if (raw_text_frags[i].is_list_marker) raw_text_frags[i].marker_owner_dom else raw_text_frags[i].dom_node;
+            if (key_dom == NULL_DOM_NODE) {
+                visited_t.items[i] = 1;
+                continue;
+            }
+            const start_idx: u32 = @intCast(layout_tree.text_run_fragments.items.len);
+            let cnt: u32 = 0;
+            let j: usize = i;
+            while (j < raw_text_frags.len) : (j += 1) {
+                if (visited_t.items[j] != 0) continue;
+                const j_key = if (raw_text_frags[j].is_list_marker) raw_text_frags[j].marker_owner_dom else raw_text_frags[j].dom_node;
+                if (j_key == key_dom) {
+                    visited_t.items[j] = 1;
+                    layout_tree.text_run_fragments.push(raw_text_frags[j]) catch break;
+                    cnt += 1;
+                }
+            }
+            const bid = layout_tree.boxForDomNode(key_dom);
+            if (layout_tree.isValidBox(bid) && cnt > 0) {
+                let lb = *layout_tree.boxes.items[@as(usize, bid)];
+                lb.text_frag_start = start_idx;
+                lb.text_frag_count = @intCast(@min(cnt, @as(u32, 65535)));
+            }
+        }
+    }
+}
+
 /// Step 4a1b: Flows multi-line horizontal IFC block containers containing nested `display: inline`
 /// elements across lines (preventing Taffy from wrapping entire inline spans onto new lines)
 /// and recomputes CSS Position 3 §2.1 fragmented inline containing blocks for abspos descendants.
 fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    let raw_inline_frags = ManagedVec<InlineBoxFragmentRecord>.init(ctx.allocator);
+    defer raw_inline_frags.deinit();
+    let raw_text_frags = ManagedVec<TextRunFragmentRecord>.init(ctx.allocator);
+    defer raw_text_frags.deinit();
+
     const n_boxes = layout_tree.boxes.items.len;
     let bi: usize = 1;
     while (bi < n_boxes) : (bi += 1) {
@@ -16103,6 +17207,54 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         else
             b_cb.width;
         const col_stride: f32 = col_inline + mcol_gap;
+
+        // Zero-regression gated fragmented horizontal IFC path for inline list-items,
+        // IB-split bordered inline boxes, and bordered wrapping/atomic-inline spans.
+        if (!is_multicol && bcv.inherited_box.direction != .Rtl && bcv.inherited_text.text_align == .Start) {
+            let f_tokens = ManagedVec<HifcToken>.init(ctx.allocator);
+            defer f_tokens.deinit();
+            let f_inlines = ManagedVec<HifcInlineInfo>.init(ctx.allocator);
+            defer f_inlines.deinit();
+            let f_flags = HifcFragCollectFlags{};
+            if (td_hifcCollectFragSubtree(
+                ctx,
+                layout_tree,
+                @intCast(bi),
+                -1,
+                false,
+                style_dom,
+                &f_tokens,
+                &f_inlines,
+                &f_flags,
+                0,
+            )) {
+                const has_bordered_wrapping = f_flags.has_bordered_inline && (f_flags.has_br || f_flags.total_inline_w > col_inline + 0.5);
+                const should_frag = f_flags.has_inline_el
+                    && (f_flags.has_inline_list_item
+                        || f_flags.has_ib_split_bordered_inline
+                        || f_flags.has_atomic_in_bordered_inline
+                        || has_bordered_wrapping);
+                if (should_frag) {
+                    let f_base_fsz: f32 = if (std.math.isFinite(bcv.inherited_font.font_size_px) && bcv.inherited_font.font_size_px > 0.0)
+                        bcv.inherited_font.font_size_px
+                    else
+                        16.0;
+                    const f_base_lh = td_hifcResolveLineHeight(ctx, style_dom, f_base_fsz);
+                    td_hifcRunFragmentedLayout(
+                        ctx,
+                        layout_tree,
+                        bi,
+                        b_cb,
+                        f_base_lh,
+                        f_tokens.items,
+                        f_inlines.asMutSlice(),
+                        &raw_inline_frags,
+                        &raw_text_frags,
+                    );
+                    continue;
+                }
+            }
+        }
 
         let leaves: [256]VertIfcLeaf = undefined;
         let leaf_count: usize = 0;
@@ -16700,6 +17852,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             }
         }
     }
+    td_hifcFinalizeFragments(ctx, layout_tree, raw_inline_frags.items, raw_text_frags.items);
 }
 
 /// Step 4a2: Positions in-flow children of multi-column containers across column fragmentainers,
@@ -16745,6 +17898,226 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
             @max(0.0, (ch - (n_cols_f - 1.0) * col_gap) / n_cols_f)
         else
             @max(0.0, (cw - (n_cols_f - 1.0) * col_gap) / n_cols_f);
+        const col_stride = @round((col_inline + col_gap) * 64.0) / 64.0;
+
+        // Nested page -> multicol 2D fragmentation (CSS Break 3 + CSS Multicol 1)
+        if (ctx.page_content_height > 1.0 && !is_vert) {
+            const page_h = ctx.page_content_height;
+            const n_cols = gp.multicol_count;
+            const first_page_off = if (cy > 0.001) @mod(cy, page_h) else 0.0;
+            const rem_on_first_page = if (first_page_off > 0.001 && first_page_off < page_h - 0.001) (page_h - first_page_off) else page_h;
+            let row_col_h: f32 = rem_on_first_page;
+            if (!is_auto_block) {
+                if (ch <= 0.0) continue;
+                row_col_h = @min(ch, rem_on_first_page);
+            } else {
+                let max_avoid_block_p: f32 = 0.0;
+                let total_block_p: f32 = 0.0;
+                let scid_p = m_box.first_child;
+                let sguard_p: u32 = 0;
+                while (scid_p != NULL_BOX && layout_tree.isValidBox(scid_p) && sguard_p < 4096) : (sguard_p += 1) {
+                    const sbox = layout_tree.boxes.items[@as(usize, scid_p)];
+                    if (!sbox.is_out_of_flow && sbox.kind != .Inline && sbox.kind != .TextRun) {
+                        const sb = sbox.border_box.height;
+                        total_block_p += sbox.margin.top + sb + sbox.margin.bottom;
+                        const s_avoid = (sbox.dom_node != NULL_NODE
+                            && @as(usize, sbox.dom_node) < ctx.grid_placements.len
+                            && ctx.grid_placements[@as(usize, sbox.dom_node)].break_inside_avoid);
+                        if (s_avoid && sb > max_avoid_block_p) {
+                            max_avoid_block_p = sb;
+                        }
+                    }
+                    const s_next = sbox.next_sibling;
+                    if (s_next == scid_p) break;
+                    scid_p = s_next;
+                }
+                if (!col_fill_auto && total_block_p / n_cols_f <= rem_on_first_page + 0.001 && max_avoid_block_p <= rem_on_first_page + 0.001) {
+                    const balanced_p = @max(total_block_p / n_cols_f, max_avoid_block_p);
+                    row_col_h = @min(rem_on_first_page, @max(ch, balanced_p));
+                } else {
+                    row_col_h = rem_on_first_page;
+                }
+            }
+            if (row_col_h <= 0.0) continue;
+
+            let page_row_top: f32 = cy;
+            let col_idx: u32 = 0;
+            let cur_pos: f32 = 0.0;
+            let prev_m_end: f32 = 0.0;
+
+            let cid = m_box.first_child;
+            let guard: u32 = 0;
+            while (cid != NULL_BOX && layout_tree.isValidBox(cid) && guard < 4096) : (guard += 1) {
+                const c_next = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+                const c_box = layout_tree.boxes.items[@as(usize, cid)];
+                if (!c_box.is_out_of_flow && c_box.kind != .Inline && c_box.kind != .TextRun) {
+                    const bx = c_box.border_box.x;
+                    const by = c_box.border_box.y;
+                    const c_block = c_box.border_box.height;
+                    const c_m_start = c_box.margin.top;
+                    const c_m_end = c_box.margin.bottom;
+                    const c_m_inline_start = c_box.margin.left;
+
+                    const avoid_inside = (c_box.dom_node != NULL_NODE
+                        && @as(usize, c_box.dom_node) < ctx.grid_placements.len
+                        && ctx.grid_placements[@as(usize, c_box.dom_node)].break_inside_avoid);
+
+                    if (cur_pos >= row_col_h - 0.001) {
+                        if (col_idx + 1 < n_cols) {
+                            col_idx += 1;
+                        } else {
+                            page_row_top += row_col_h;
+                            row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                            col_idx = 0;
+                        }
+                        cur_pos = 0.0;
+                        prev_m_end = 0.0;
+                    }
+
+                    const eff_m_start = if (cur_pos > 0.001) @max(0.0, c_m_start - prev_m_end) else c_m_start;
+                    if (eff_m_start > 0.0 && (cur_pos > 0.001 || (col_idx == 0 && page_row_top <= cy + 0.001))) {
+                        cur_pos += eff_m_start;
+                        if (cur_pos >= row_col_h - 0.001) {
+                            if (col_idx + 1 < n_cols) {
+                                col_idx += 1;
+                            } else {
+                                page_row_top += row_col_h;
+                                row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                col_idx = 0;
+                            }
+                            cur_pos = 0.0;
+                        }
+                    }
+                    prev_m_end = 0.0;
+
+                    if (avoid_inside && cur_pos > 0.001 && cur_pos + c_block > row_col_h + 0.001) {
+                        if (col_idx + 1 < n_cols) {
+                            col_idx += 1;
+                        } else {
+                            page_row_top += row_col_h;
+                            row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                            col_idx = 0;
+                        }
+                        cur_pos = 0.0;
+                        prev_m_end = 0.0;
+                    }
+
+                    const col_off = @as(f32, @floatFromInt(col_idx)) * col_stride;
+                    const target_x = cx + col_off + c_m_inline_start;
+                    const target_y = page_row_top + cur_pos;
+                    const dx = target_x - bx;
+                    const dy = target_y - by;
+                    if (@abs(dx) > 0.001 || @abs(dy) > 0.001) {
+                        td_shiftSubtreeXY(layout_tree, cid, dx, dy, 0);
+                    }
+
+                    if (c_block > 0.0) {
+                        const first_cap = @max(0.0, row_col_h - cur_pos);
+                        if (c_block <= first_cap + 0.001) {
+                            cur_pos += c_block;
+                            if (cur_pos >= row_col_h - 0.001) {
+                                if (col_idx + 1 < n_cols) {
+                                    col_idx += 1;
+                                } else {
+                                    page_row_top += row_col_h;
+                                    row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                    col_idx = 0;
+                                }
+                                cur_pos = 0.0;
+                            }
+                        } else {
+                            let rem = c_block - first_cap;
+                            if (col_idx + 1 < n_cols) {
+                                col_idx += 1;
+                            } else {
+                                page_row_top += row_col_h;
+                                row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                col_idx = 0;
+                            }
+                            let s_guard: u32 = 0;
+                            while (rem > row_col_h + 0.001 && s_guard < 64) : (s_guard += 1) {
+                                rem -= row_col_h;
+                                if (col_idx + 1 < n_cols) {
+                                    col_idx += 1;
+                                } else {
+                                    page_row_top += row_col_h;
+                                    row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                    col_idx = 0;
+                                }
+                            }
+                            if (rem >= row_col_h - 0.001) {
+                                if (col_idx + 1 < n_cols) {
+                                    col_idx += 1;
+                                } else {
+                                    page_row_top += row_col_h;
+                                    row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                    col_idx = 0;
+                                }
+                                cur_pos = 0.0;
+                            } else {
+                                cur_pos = rem;
+                            }
+                        }
+                    }
+
+                    if (c_m_end > 0.0 && cur_pos > 0.001) {
+                        if (cur_pos + c_m_end >= row_col_h - 0.001) {
+                            if (col_idx + 1 < n_cols) {
+                                col_idx += 1;
+                            } else {
+                                page_row_top += row_col_h;
+                                row_col_h = if (!is_auto_block && (cy + ch) > page_row_top + 0.001) @min(page_h, (cy + ch) - page_row_top) else page_h;
+                                col_idx = 0;
+                            }
+                            cur_pos = 0.0;
+                            prev_m_end = 0.0;
+                        } else {
+                            cur_pos += c_m_end;
+                            prev_m_end = c_m_end;
+                        }
+                    }
+                }
+                if (c_next == cid) break;
+                cid = c_next;
+            }
+
+            const final_bottom = page_row_top + (if (col_idx > 0 || cur_pos > 0.001) row_col_h else 0.0);
+            if (is_auto_block && final_bottom > cy + ch + 0.001) {
+                const delta = final_bottom - (cy + ch);
+                let cur_id: u32 = @intCast(bi);
+                let pguard: u32 = 0;
+                while (layout_tree.isValidBox(cur_id) && pguard < 64) : (pguard += 1) {
+                    {
+                        let fb = *layout_tree.boxes.items[@as(usize, cur_id)];
+                        fb.border_box.height = @max(0.0, fb.border_box.height + delta);
+                        fb.padding_box.height = @max(0.0, fb.padding_box.height + delta);
+                        fb.content_box.height = @max(0.0, fb.content_box.height + delta);
+                    }
+                    let sib = layout_tree.boxes.items[@as(usize, cur_id)].next_sibling;
+                    let sguard_sib: u32 = 0;
+                    while (layout_tree.isValidBox(sib) && sguard_sib < 1024) : (sguard_sib += 1) {
+                        const sbox = layout_tree.boxes.items[@as(usize, sib)];
+                        if (!sbox.is_out_of_flow && !sbox.is_fixed) {
+                            td_shiftSubtreeXY(layout_tree, sib, 0.0, delta, 0);
+                        }
+                        const next_s = sbox.next_sibling;
+                        if (next_s == sib) break;
+                        sib = next_s;
+                    }
+                    const par = layout_tree.boxes.items[@as(usize, cur_id)].parent;
+                    if (!layout_tree.isValidBox(par)) break;
+                    const par_dom = layout_tree.boxes.items[@as(usize, par)].dom_node;
+                    if (par_dom != NULL_DOM_NODE) {
+                        if (pcv := td_getComputedValues(ctx.styles, par_dom)) {
+                            if (pcv.box.height.kind != .Auto) break;
+                        }
+                    }
+                    cur_id = par;
+                }
+            }
+            continue;
+        }
+
         let col_block = if (is_vert) cw else ch;
         if (is_auto_block) {
             let max_avoid_block: f32 = 0.0;
@@ -16786,7 +18159,6 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
             }
         }
         if (col_block <= 0.0) continue;
-        const col_stride = @round((col_inline + col_gap) * 64.0) / 64.0;
 
         let col_idx: u32 = 0;
         let cur_pos: f32 = 0.0;
@@ -21238,6 +22610,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         taffy_tree: taffy.TaffyTree.initWithAllocator(std.heap.c_allocator),
         viewport_w: eff_vw,
         viewport_h: eff_vh,
+        page_content_height: td_parsePageContentHeight(doc),
         doc_url: doc_url,
     };
     defer ctx.deinit();

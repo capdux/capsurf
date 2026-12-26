@@ -8288,13 +8288,29 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     return arr;
 }
 
+fn crUnwrapHostDoc(ctx: *JSContext, doc: JSValue): JSValue {
+    let cur = JS_DupValue(ctx, doc);
+    let hop: u32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && !jsIsNull(cur) && hop < 8) : (hop += 1) {
+        const hd = JS_GetPropertyStr(ctx, cur, "_hostDoc");
+        if (hd.tag == JS_TAG_OBJECT && !jsIsNull(hd) && hd.u.uint64 != cur.u.uint64) {
+            JS_FreeValue(ctx, cur);
+            cur = hd;
+        } else {
+            JS_FreeValue(ctx, hd);
+            break;
+        }
+    }
+    return cur;
+}
+
 fn crResolveAdoptedTargetDoc(ctx: *JSContext, target: JSValue): JSValue {
     const nt_v = JS_GetPropertyStr(ctx, target, "nodeType");
     let nt_i: i32 = 0;
     * = JS_ToInt32(ctx, &nt_i, nt_v);
     JS_FreeValue(ctx, nt_v);
     if (nt_i == 9) {
-        return JS_DupValue(ctx, target);
+        return crUnwrapHostDoc(ctx, target);
     }
     // For ShadowRoot, prefer host.ownerDocument because adoptNode(host) updates host.ownerDocument
     // without always propagating to shadowRoot.ownerDocument.
@@ -8303,13 +8319,21 @@ fn crResolveAdoptedTargetDoc(ctx: *JSContext, target: JSValue): JSValue {
         const host_doc = JS_GetPropertyStr(ctx, host_v, "ownerDocument");
         JS_FreeValue(ctx, host_v);
         if (host_doc.tag == JS_TAG_OBJECT && !jsIsNull(host_doc)) {
-            return host_doc;
+            const unwrapped = crUnwrapHostDoc(ctx, host_doc);
+            JS_FreeValue(ctx, host_doc);
+            return unwrapped;
         }
         JS_FreeValue(ctx, host_doc);
     } else {
         JS_FreeValue(ctx, host_v);
     }
-    return JS_GetPropertyStr(ctx, target, "ownerDocument");
+    const od = JS_GetPropertyStr(ctx, target, "ownerDocument");
+    if (od.tag == JS_TAG_OBJECT && !jsIsNull(od)) {
+        const unwrapped = crUnwrapHostDoc(ctx, od);
+        JS_FreeValue(ctx, od);
+        return unwrapped;
+    }
+    return od;
 }
 
 @c fn qjs_cr_adopted_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -8347,11 +8371,14 @@ fn crResolveAdoptedTargetDoc(ctx: *JSContext, target: JSValue): JSValue {
                     JS_FreeValue(ctx, item);
                     if (sp != null) {
                         const sdata = unsafe { @as(*const CSSStyleSheetData, @ptrCast(sp.?)) };
-                        if (sdata.constructor_doc.tag == JS_TAG_OBJECT &&
-                            sdata.constructor_doc.u.uint64 != target_doc.u.uint64)
-                        {
-                            has_mismatch = true;
-                            break;
+                        if (sdata.constructor_doc.tag == JS_TAG_OBJECT) {
+                            const eff_cdoc = crUnwrapHostDoc(ctx, sdata.constructor_doc);
+                            const mismatch = (eff_cdoc.u.uint64 != target_doc.u.uint64);
+                            JS_FreeValue(ctx, eff_cdoc);
+                            if (mismatch) {
+                                has_mismatch = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -8422,11 +8449,14 @@ fn crResolveAdoptedTargetDoc(ctx: *JSContext, target: JSValue): JSValue {
             JS_FreeValue(ctx, next);
             return webidlThrowDOMException(ctx, "Failed to set 'adoptedStyleSheets': Can't adopt non-constructed stylesheets.", "NotAllowedError");
         }
-        if (sdata.constructor_doc.tag == JS_TAG_OBJECT && target_doc.tag == JS_TAG_OBJECT &&
-            sdata.constructor_doc.u.uint64 != target_doc.u.uint64)
-        {
-            JS_FreeValue(ctx, next);
-            return webidlThrowDOMException(ctx, "Failed to set 'adoptedStyleSheets': Sharing constructed stylesheets in multiple documents is not allowed.", "NotAllowedError");
+        if (sdata.constructor_doc.tag == JS_TAG_OBJECT && target_doc.tag == JS_TAG_OBJECT) {
+            const eff_cdoc = crUnwrapHostDoc(ctx, sdata.constructor_doc);
+            const mismatch = (eff_cdoc.u.uint64 != target_doc.u.uint64);
+            JS_FreeValue(ctx, eff_cdoc);
+            if (mismatch) {
+                JS_FreeValue(ctx, next);
+                return webidlThrowDOMException(ctx, "Failed to set 'adoptedStyleSheets': Sharing constructed stylesheets in multiple documents is not allowed.", "NotAllowedError");
+            }
         }
     }
 

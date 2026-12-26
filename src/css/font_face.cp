@@ -3,6 +3,7 @@
 
 import { NodeData } from "../dom/dom.cp";
 import { parseAttrExpr, evaluateCssAttr } from "./attr_evaluator.cp";
+import { lookupLoadedWebfontId, lookupLoadedWebfontAdvanceRatio } from "./webfont_metrics.cp";
 
 pub struct UnicodeRange {
     start: u32 = 0;
@@ -293,6 +294,7 @@ pub struct CssFontFaceRule {
 pub struct WebfontStyleMetrics {
     loaded: bool = false;
     is_ahem: bool = false;
+    font_id: u32 = 0;
     has_unrestricted: bool = false;
     default_ratio: f32 = 0.0;
     range_count: usize = 0;
@@ -342,6 +344,22 @@ pub struct WebfontStyleMetrics {
             }
             if (matched_any_loaded) {
                 out.loaded = true;
+                if (!out.is_ahem) {
+                    const fid = lookupLoadedWebfontId(cand);
+                    if (fid != 0) {
+                        out.font_id = fid;
+                        const real_ratio = lookupLoadedWebfontAdvanceRatio(fid);
+                        if (real_ratio > 0.0) {
+                            if (out.has_unrestricted) {
+                                out.default_ratio = real_ratio;
+                            }
+                            let rri: usize = 0;
+                            while (rri < out.range_count) : (rri += 1) {
+                                out.range_ratios[rri] = real_ratio;
+                            }
+                        }
+                    }
+                }
                 return out;
             }
         }

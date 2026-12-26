@@ -77,6 +77,7 @@ import {
     webidlThrowTypeError,
     webidlThrowDOMException,
 } from "../webidl_runtime.cp";
+import { computeActiveWindowStorageKey } from "./messaging_impl.cp";
 import {
     wasmModuleCloneId,
     wasmModuleFromCloneId,
@@ -1746,74 +1747,95 @@ fn whpSafeUrlOrigin(ctx: *JSContext, global: JSValue, href_val: JSValue): JSValu
     return jsNewString(ctx, "null");
 }
 
-fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
+fn whpGetActiveOwnerWindow(ctx: *JSContext, global: JSValue): JSValue {
+    const ctor_win = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_ctor_win") };
+    if (!jsIsException(ctor_win) && whpIsObj(ctor_win)) {
+        return ctor_win;
+    }
+    if (jsIsException(ctor_win)) whpClearExc(ctx) else JS_FreeValue(ctx, ctor_win);
+
     const stack = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    defer JS_FreeValue(ctx, stack);
     if (JS_IsArray(stack)) {
         const slen = whpGetArrayLen(ctx, stack);
         if (slen > 0) {
             const w = JS_GetPropertyUint32(ctx, stack, slen - 1);
-            defer JS_FreeValue(ctx, w);
-            if (whpIsObj(w)) {
-                const osb = unsafe { JS_GetPropertyStr(ctx, w, "_opaqueSandbox") };
-                let is_opaque = jsToBool(ctx, osb);
-                JS_FreeValue(ctx, osb);
-                if (!is_opaque) {
-                    const fe = unsafe { JS_GetPropertyStr(ctx, w, "frameElement") };
-                    if (whpIsObj(fe)) {
-                        const fosb = unsafe { JS_GetPropertyStr(ctx, fe, "_opaqueSandbox") };
-                        is_opaque = jsToBool(ctx, fosb);
-                        JS_FreeValue(ctx, fosb);
-                    }
-                    JS_FreeValue(ctx, fe);
-                }
-                if (is_opaque) {
-                    JS_FreeValue(ctx, stack);
-                    return jsNewString(ctx, "null");
-                }
-                const w_loc = unsafe { JS_GetPropertyStr(ctx, w, "location") };
-                if (whpIsObj(w_loc)) {
-                    const w_href = unsafe { JS_GetPropertyStr(ctx, w_loc, "href") };
-                    if (w_href.tag == JS_TAG_STRING) {
-                        let arena_h = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-                        const hs = whpToStr(ctx, arena_h.allocator(), w_href);
-                        const is_data = std.mem.startsWith(u8, hs, "data:");
-                        arena_h.deinit();
-                        if (is_data) {
-                            JS_FreeValue(ctx, w_href);
-                            JS_FreeValue(ctx, w_loc);
-                            JS_FreeValue(ctx, stack);
-                            return jsNewString(ctx, "null");
-                        }
-                    }
-                    JS_FreeValue(ctx, w_href);
-                }
-                JS_FreeValue(ctx, w_loc);
-                const gwo = unsafe { JS_GetPropertyStr(ctx, global, "getWindowOrigin") };
-                if (JS_IsFunction(ctx, gwo)) {
-                    const args: [1]JSValue = [ w ];
-                    const wo = unsafe { JS_Call(ctx, gwo, jsUndefined(), 1, @ptrCast(&args[0])) };
-                    JS_FreeValue(ctx, gwo);
-                    if (!jsIsException(wo) && wo.tag == JS_TAG_STRING) {
-                        let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-                        const alloc = arena.allocator();
-                        const ws = whpToStr(ctx, alloc, wo);
-                        const ok = ws.len > 0;
-                        arena.deinit();
-                        if (ok) {
-                            JS_FreeValue(ctx, stack);
-                            return wo;
-                        }
-                    } else if (jsIsException(wo)) {
-                        whpClearExc(ctx);
-                    }
-                    JS_FreeValue(ctx, wo);
-                } else {
-                    JS_FreeValue(ctx, gwo);
-                }
-            }
+            if (whpIsObj(w)) return w;
+            JS_FreeValue(ctx, w);
         }
     }
-    JS_FreeValue(ctx, stack);
+    return jsUndefined();
+}
+
+fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
+    const w = whpGetActiveOwnerWindow(ctx, global);
+    if (whpIsObj(w)) {
+        defer JS_FreeValue(ctx, w);
+        const osb = unsafe { JS_GetPropertyStr(ctx, w, "_opaqueSandbox") };
+        let is_opaque = !jsIsException(osb) && jsToBool(ctx, osb);
+        if (jsIsException(osb)) whpClearExc(ctx) else JS_FreeValue(ctx, osb);
+        if (!is_opaque) {
+            const fe = unsafe { JS_GetPropertyStr(ctx, w, "_frameElement") };
+            if (!jsIsException(fe) && whpIsObj(fe)) {
+                const fosb = unsafe { JS_GetPropertyStr(ctx, fe, "_opaqueSandbox") };
+                is_opaque = !jsIsException(fosb) && jsToBool(ctx, fosb);
+                if (jsIsException(fosb)) whpClearExc(ctx) else JS_FreeValue(ctx, fosb);
+            }
+            if (jsIsException(fe)) whpClearExc(ctx) else JS_FreeValue(ctx, fe);
+        }
+        if (is_opaque) {
+            return jsNewString(ctx, "null");
+        }
+        const w_loc = unsafe { JS_GetPropertyStr(ctx, w, "location") };
+        if (!jsIsException(w_loc) && whpIsObj(w_loc)) {
+            const w_href = unsafe { JS_GetPropertyStr(ctx, w_loc, "href") };
+            if (!jsIsException(w_href) && w_href.tag == JS_TAG_STRING) {
+                let arena_h = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                const hs = whpToStr(ctx, arena_h.allocator(), w_href);
+                const is_data = std.mem.startsWith(u8, hs, "data:");
+                arena_h.deinit();
+                if (is_data) {
+                    JS_FreeValue(ctx, w_href);
+                    JS_FreeValue(ctx, w_loc);
+                    return jsNewString(ctx, "null");
+                }
+            }
+            if (jsIsException(w_href)) whpClearExc(ctx) else JS_FreeValue(ctx, w_href);
+        }
+        if (jsIsException(w_loc)) whpClearExc(ctx) else JS_FreeValue(ctx, w_loc);
+        const gwo = unsafe { JS_GetPropertyStr(ctx, global, "getWindowOrigin") };
+        if (JS_IsFunction(ctx, gwo)) {
+            const args: [1]JSValue = [ w ];
+            const wo = unsafe { JS_Call(ctx, gwo, jsUndefined(), 1, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, gwo);
+            if (!jsIsException(wo) && wo.tag == JS_TAG_STRING) {
+                let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                const alloc = arena.allocator();
+                const ws = whpToStr(ctx, alloc, wo);
+                const ok = ws.len > 0;
+                arena.deinit();
+                if (ok) {
+                    return wo;
+                }
+            } else if (jsIsException(wo)) {
+                whpClearExc(ctx);
+            }
+            JS_FreeValue(ctx, wo);
+        } else {
+            JS_FreeValue(ctx, gwo);
+        }
+        const w_orig = unsafe { JS_GetPropertyStr(ctx, w, "origin") };
+        if (!jsIsException(w_orig) && w_orig.tag == JS_TAG_STRING) {
+            let arena_o = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            const ws = whpToStr(ctx, arena_o.allocator(), w_orig);
+            const ok = ws.len > 0 && !std.mem.eql(u8, ws, "null");
+            arena_o.deinit();
+            if (ok) return w_orig;
+        }
+        if (jsIsException(w_orig)) whpClearExc(ctx) else JS_FreeValue(ctx, w_orig);
+    } else {
+        JS_FreeValue(ctx, w);
+    }
 
     const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
     defer JS_FreeValue(ctx, gt);
@@ -1850,39 +1872,32 @@ fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
 }
 
 fn whpCurrentDocBase(ctx: *JSContext, global: JSValue): JSValue {
-    const stack = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
-    if (JS_IsArray(stack)) {
-        const slen = whpGetArrayLen(ctx, stack);
-        if (slen > 0) {
-            const w = JS_GetPropertyUint32(ctx, stack, slen - 1);
-            defer JS_FreeValue(ctx, w);
-            if (whpIsObj(w)) {
-                const wdoc = unsafe { JS_GetPropertyStr(ctx, w, "document") };
-                if (whpIsObj(wdoc)) {
-                    const b = unsafe { JS_GetPropertyStr(ctx, wdoc, "baseURI") };
-                    if (b.tag == JS_TAG_STRING && jsToBool(ctx, b)) {
-                        JS_FreeValue(ctx, wdoc);
-                        JS_FreeValue(ctx, stack);
-                        return b;
-                    }
-                    JS_FreeValue(ctx, b);
-                }
+    const w = whpGetActiveOwnerWindow(ctx, global);
+    if (whpIsObj(w)) {
+        defer JS_FreeValue(ctx, w);
+        const wdoc = unsafe { JS_GetPropertyStr(ctx, w, "document") };
+        if (!jsIsException(wdoc) && whpIsObj(wdoc)) {
+            const b = unsafe { JS_GetPropertyStr(ctx, wdoc, "baseURI") };
+            if (!jsIsException(b) && b.tag == JS_TAG_STRING && jsToBool(ctx, b)) {
                 JS_FreeValue(ctx, wdoc);
-                const wloc = unsafe { JS_GetPropertyStr(ctx, w, "location") };
-                if (whpIsObj(wloc)) {
-                    const h = unsafe { JS_GetPropertyStr(ctx, wloc, "href") };
-                    if (jsToBool(ctx, h)) {
-                        JS_FreeValue(ctx, wloc);
-                        JS_FreeValue(ctx, stack);
-                        return h;
-                    }
-                    JS_FreeValue(ctx, h);
-                }
-                JS_FreeValue(ctx, wloc);
+                return b;
             }
+            if (jsIsException(b)) whpClearExc(ctx) else JS_FreeValue(ctx, b);
         }
+        if (jsIsException(wdoc)) whpClearExc(ctx) else JS_FreeValue(ctx, wdoc);
+        const wloc = unsafe { JS_GetPropertyStr(ctx, w, "location") };
+        if (!jsIsException(wloc) && whpIsObj(wloc)) {
+            const h = unsafe { JS_GetPropertyStr(ctx, wloc, "href") };
+            if (!jsIsException(h) && jsToBool(ctx, h)) {
+                JS_FreeValue(ctx, wloc);
+                return h;
+            }
+            if (jsIsException(h)) whpClearExc(ctx) else JS_FreeValue(ctx, h);
+        }
+        if (jsIsException(wloc)) whpClearExc(ctx) else JS_FreeValue(ctx, wloc);
+    } else {
+        JS_FreeValue(ctx, w);
     }
-    JS_FreeValue(ctx, stack);
 
     const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
     defer JS_FreeValue(ctx, doc);
@@ -2501,6 +2516,22 @@ fn whpFinishWorker(ctx: *JSContext, wstate: JSValue, ws: JSValue) {
     JS_FreeAtom(ctx, atom);
     JS_FreeValue(ctx, live);
     JS_FreeValue(ctx, id_v);
+
+    const sk_v = unsafe { JS_GetPropertyStr(ctx, ws, "shared_key") };
+    if (sk_v.tag == JS_TAG_STRING) {
+        const sw_map = unsafe { JS_GetPropertyStr(ctx, wstate, "shared_workers") };
+        if (whpIsObj(sw_map)) {
+            const sk_atom = JS_ValueToAtom(ctx, sk_v);
+            const cur_sw = JS_GetProperty(ctx, sw_map, sk_atom);
+            if (whpSameObj(cur_sw, ws)) {
+                * = JS_DeleteProperty(ctx, sw_map, sk_atom, 0);
+            }
+            JS_FreeValue(ctx, cur_sw);
+            JS_FreeAtom(ctx, sk_atom);
+        }
+        JS_FreeValue(ctx, sw_map);
+    }
+    JS_FreeValue(ctx, sk_v);
 }
 
 @c fn whpDispatchWorkerTask(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3302,20 +3333,13 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
     let is_oopif = opts_oopif;
     if (!is_oopif) {
-        const stack = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
-        if (JS_IsArray(stack)) {
-            const slen = whpGetArrayLen(ctx, stack);
-            if (slen > 0) {
-                const top = JS_GetPropertyUint32(ctx, stack, slen - 1);
-                if (whpIsObj(top)) {
-                    const io = unsafe { JS_GetPropertyStr(ctx, top, "__capsurf_is_oopif") };
-                    is_oopif = jsToBool(ctx, io);
-                    JS_FreeValue(ctx, io);
-                }
-                JS_FreeValue(ctx, top);
-            }
+        const owner_w = whpGetActiveOwnerWindow(ctx, global);
+        if (whpIsObj(owner_w)) {
+            const io = unsafe { JS_GetPropertyStr(ctx, owner_w, "__capsurf_is_oopif") };
+            is_oopif = !jsIsException(io) && jsToBool(ctx, io);
+            if (jsIsException(io)) whpClearExc(ctx) else JS_FreeValue(ctx, io);
         }
-        JS_FreeValue(ctx, stack);
+        JS_FreeValue(ctx, owner_w);
     }
     if (!is_oopif) {
         const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
@@ -3367,25 +3391,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, gt2);
 
     const ws = JS_NewObject(ctx);
-    let bc_part_key_s: []const u8 = "";
-    if (std.mem.eql(u8, orig_s, "null") && std.mem.eql(u8, proto_s, "blob:")) {
-        const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
-        if (JS_IsArray(stk)) {
-            const slen = whpGetArrayLen(ctx, stk);
-            if (slen > 0) {
-                const top_win = JS_GetPropertyUint32(ctx, stk, slen - 1);
-                if (whpIsObj(top_win) && top_win.u.uint64 != global.u.uint64) {
-                    bc_part_key_s = std.fmt.allocPrint(alloc, "opaque:{x}", .{top_win.u.uint64}) catch "";
-                }
-                JS_FreeValue(ctx, top_win);
-            }
-        }
-        JS_FreeValue(ctx, stk);
-        if (bc_part_key_s.len == 0) {
-            const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
-            bc_part_key_s = std.fmt.allocPrint(alloc, "opaque:ctx:{x}", .{ctx_addr}) catch "";
-        }
-    }
+    let bc_part_key_buf: [512]u8 = [0; 512];
+    const bc_part_key_s = computeActiveWindowStorageKey(ctx, bc_part_key_buf[0..]);
     unsafe {
         * = JS_SetPropertyStr(ctx, ws, "id", jsInt(id_i));
         * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, worker_obj));
@@ -3667,6 +3674,35 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     defer JS_FreeValue(ctx, ws);
     if (whpIsObj(ws)) {
         unsafe { * = JS_SetPropertyStr(ctx, ws, "is_shared", jsBool(true)); }
+        // Partition SharedWorker registration key by (StorageKey, url, name)
+        {
+            let arena_sk = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena_sk.deinit();
+            const alloc_sk = arena_sk.allocator();
+            const pk_v = unsafe { JS_GetPropertyStr(ctx, ws, "bc_part_key") };
+            const hu_v = unsafe { JS_GetPropertyStr(ctx, ws, "href") };
+            const wn_v = unsafe { JS_GetPropertyStr(ctx, ws, "worker_name") };
+            const pk_s = whpToStr(ctx, alloc_sk, pk_v);
+            const hu_s = whpToStr(ctx, alloc_sk, hu_v);
+            const wn_s = whpToStr(ctx, alloc_sk, wn_v);
+            JS_FreeValue(ctx, pk_v);
+            JS_FreeValue(ctx, hu_v);
+            JS_FreeValue(ctx, wn_v);
+            const sk_s = std.fmt.allocPrint(alloc_sk, "{s}\x1f{s}\x1f{s}", .{ pk_s, hu_s, wn_s }) catch "";
+            if (sk_s.len > 0) {
+                const sk_js = jsNewString(ctx, sk_s);
+                unsafe { * = JS_SetPropertyStr(ctx, ws, "shared_key", JS_DupValue(ctx, sk_js)); }
+                const wstate_sw = unsafe { func_data[0] };
+                const sw_map = unsafe { JS_GetPropertyStr(ctx, wstate_sw, "shared_workers") };
+                if (whpIsObj(sw_map)) {
+                    const sk_atom = JS_ValueToAtom(ctx, sk_js);
+                    * = JS_SetProperty(ctx, sw_map, sk_atom, JS_DupValue(ctx, ws));
+                    JS_FreeAtom(ctx, sk_atom);
+                }
+                JS_FreeValue(ctx, sw_map);
+                JS_FreeValue(ctx, sk_js);
+            }
+        }
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
         const mc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageChannel") };
@@ -3704,6 +3740,7 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     defer JS_FreeValue(ctx, wstate);
     unsafe {
         * = JS_SetPropertyStr(ctx, wstate, "live_workers", JS_NewObject(ctx));
+        * = JS_SetPropertyStr(ctx, wstate, "shared_workers", JS_NewObject(ctx));
         * = JS_SetPropertyStr(ctx, wstate, "next_wid", jsInt(1));
         * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_worker_state", JS_DupValue(ctx, wstate), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
@@ -5835,6 +5872,20 @@ fn installWebRtcAndMisc(ctx: *JSContext, global: JSValue) {
                 unsafe { * = JS_SetPropertyStr(ctx, nav, "permissions", JS_DupValue(ctx, perm)); }
             }
             JS_FreeValue(ctx, perm);
+        }
+
+        const cur_sw = unsafe { JS_GetPropertyStr(ctx, nav, "serviceWorker") };
+        const has_sw = jsToBool(ctx, cur_sw);
+        JS_FreeValue(ctx, cur_sw);
+        if (!has_sw) {
+            const sw_inst = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_service_worker_instance") };
+            if (whpIsObj(sw_inst)) {
+                if (unsafe { JS_DefinePropertyValueStr(ctx, nav, "serviceWorker", JS_DupValue(ctx, sw_inst), JS_PROP_C_W_E) } < 0) {
+                    whpClearExc(ctx);
+                    unsafe { * = JS_SetPropertyStr(ctx, nav, "serviceWorker", JS_DupValue(ctx, sw_inst)); }
+                }
+            }
+            JS_FreeValue(ctx, sw_inst);
         }
     }
     JS_FreeValue(ctx, nav);

@@ -1,7 +1,68 @@
 // src/js/impl/css_values_valid_impl.cp
 // Native CP implementation of isValidCssValue(prop, value) from src/js/shim/cssom.js (L1212-5676).
 
-import { CssColor } from "cap:css";
+import {
+    CssColor,
+    isCssWideKeyword,
+    isValidCalcSizeSyntax,
+    parseGridTemplateAreas,
+    isValidCssMathSyntax,
+    isValidCssLenPct,
+    isValidCssTransformValue,
+    isValidCssRotateValue,
+    isValidCssScaleValue,
+    isValidCssTranslateValue,
+    isValidCssOpacityValue,
+    isValidCssDisplayValue,
+    isValidCssPositionValue,
+    isValidCssVisibilityValue,
+    isValidCssBoxSizingValue,
+    isValidCssTextAlignValue,
+    isValidCssWordBreakValue,
+    isValidCssOverflowWrapValue,
+    isValidCssFlexDirectionValue,
+    isValidCssAlignSelfOrItemsValue,
+    isValidCssContentDistributionValue,
+    isValidCssPointerEventsValue,
+    isValidCssUserSelectValue,
+    isValidCssResizeValue,
+    isValidCssListStylePositionValue,
+    isValidCssListStyleTypeValue,
+    isValidCssWritingModeValue,
+    isValidCssDirectionValue,
+    isValidCssUnicodeBidiValue,
+    isValidCssFloatValue,
+    isValidCssClearValue,
+    isValidCssObjectFitValue,
+    isValidCssZIndexValue,
+    isValidCssFlexBasisValue,
+    isValidCssGapValue,
+    isValidCssAnimIterCountValue,
+    isValidCssContainValue,
+    isValidCssContentVisibilityValue,
+    isValidCssIsolationValue,
+    isValidCssMixBlendModeValue,
+    isValidCssOverflowValue,
+    isValidCssMarginShorthand,
+    isValidCssPaddingShorthand,
+    isValidCssBorderRadiusShorthand,
+    isValidCssBorderCornerRadius,
+    isValidCssBorderWidthValue,
+    isValidCssBorderStyleValue,
+    isValidCssOutlineStyleValue,
+    isValidCssFontWeightValue,
+    isValidCssFontStretchValue,
+    isValidCssLineHeightValue,
+    isValidCssBgRepeatValue,
+    isValidCssBgSizeValue,
+    isValidCssFlexNumberValue,
+    isValidCssOrderValue,
+    isValidCssInsetValue,
+    isValidCssTimeListValue,
+    isValidCssGridAutoFlowValue,
+    isValidCssBoxShadowValue,
+    isValidCssFilterValue,
+} from "cap:css";
 import { OwnedBytes, ManagedVec } from "cap:col";
 import {
     JSRuntime,
@@ -17,7 +78,6 @@ import {
     JS_FreeCString,
     jsBool,
     jsToBool,
-    jsInt,
     jsNewString,
     jsIsException,
     defineMethod,
@@ -165,42 +225,6 @@ fn callGlobalBool1(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8): bool
     let args: [1]JSValue = [jsNewString(vctx.ctx, a0)];
     defer JS_FreeValue(vctx.ctx, args[0]);
     const res = JS_Call(vctx.ctx, f, vctx.global_obj, 1, unsafe { @ptrCast(&args[0]) });
-    defer JS_FreeValue(vctx.ctx, res);
-    if (jsIsException(res)) return false;
-    return jsToBool(vctx.ctx, res);
-}
-
-fn callGlobalBool1Bool(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1: bool): bool? {
-    const f = JS_GetPropertyStr(vctx.ctx, vctx.global_obj, fn_name);
-    defer JS_FreeValue(vctx.ctx, f);
-    if (!JS_IsFunction(vctx.ctx, f)) return null;
-    let args: [2]JSValue = [jsNewString(vctx.ctx, a0), jsBool(a1)];
-    defer JS_FreeValue(vctx.ctx, args[0]);
-    const res = JS_Call(vctx.ctx, f, vctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
-    defer JS_FreeValue(vctx.ctx, res);
-    if (jsIsException(res)) return false;
-    return jsToBool(vctx.ctx, res);
-}
-
-fn callGlobalBool1Bool2(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1: bool, a2: bool): bool? {
-    const f = JS_GetPropertyStr(vctx.ctx, vctx.global_obj, fn_name);
-    defer JS_FreeValue(vctx.ctx, f);
-    if (!JS_IsFunction(vctx.ctx, f)) return null;
-    let args: [3]JSValue = [jsNewString(vctx.ctx, a0), jsBool(a1), jsBool(a2)];
-    defer JS_FreeValue(vctx.ctx, args[0]);
-    const res = JS_Call(vctx.ctx, f, vctx.global_obj, 3, unsafe { @ptrCast(&args[0]) });
-    defer JS_FreeValue(vctx.ctx, res);
-    if (jsIsException(res)) return false;
-    return jsToBool(vctx.ctx, res);
-}
-
-fn callGlobalBool1Int(vctx: CssValCtx, fn_name: [*c]const u8, a0: []const u8, a1: i32): bool? {
-    const f = JS_GetPropertyStr(vctx.ctx, vctx.global_obj, fn_name);
-    defer JS_FreeValue(vctx.ctx, f);
-    if (!JS_IsFunction(vctx.ctx, f)) return null;
-    let args: [2]JSValue = [jsNewString(vctx.ctx, a0), jsInt(a1)];
-    defer JS_FreeValue(vctx.ctx, args[0]);
-    const res = JS_Call(vctx.ctx, f, vctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
     defer JS_FreeValue(vctx.ctx, res);
     if (jsIsException(res)) return false;
     return jsToBool(vctx.ctx, res);
@@ -597,20 +621,11 @@ fn isNonNegInt(s: []const u8): bool {
     return true;
 }
 
-const EMPTY_STR_LIST: [0][]const u8 = [];
-const SL_0: [6][]const u8 = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
 const SL_1: [4][]const u8 = ["var", "attr", "anchor", "anchor-size"];
 const SL_2: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
 const SL_3: [4][]const u8 = ["dpi", "dpcm", "dppx", "x"];
-const SL_4: [5][]const u8 = ["none", "left", "right", "inline-start", "inline-end"];
-const SL_5: [6][]const u8 = ["none", "left", "right", "both", "inline-start", "inline-end"];
-const SL_6: [3][]const u8 = ["visible", "hidden", "collapse"];
-const SL_7: [5][]const u8 = ["static", "relative", "absolute", "fixed", "sticky"];
-const SL_8: [2][]const u8 = ["content-box", "border-box"];
-const SL_9: [6][]const u8 = ["normal", "break-all", "keep-all", "manual", "break-word", "auto-phrase"];
 const SL_10: [3][]const u8 = ["none", "manual", "auto"];
 const SL_11: [5][]const u8 = ["auto", "loose", "normal", "strict", "anywhere"];
-const SL_12: [8][]const u8 = ["start", "end", "left", "right", "center", "justify", "match-parent", "justify-all"];
 const SL_13: [7][]const u8 = ["start", "end", "left", "right", "center", "justify", "match-parent"];
 const SL_14: [8][]const u8 = ["auto", "start", "end", "left", "right", "center", "justify", "match-parent"];
 const SL_15: [5][]const u8 = ["auto", "none", "inter-word", "inter-character", "distribute"];
@@ -623,40 +638,25 @@ const SL_21: [5][]const u8 = ["collapse", "preserve", "preserve-breaks", "preser
 const SL_22: [2][]const u8 = ["nonzero", "evenodd"];
 const SL_23: [2][]const u8 = ["luminance", "alpha"];
 const SL_24: [2][]const u8 = ["auto", "none"];
-const SL_25: [2][]const u8 = ["none", "auto"];
 const SL_26: [3][]const u8 = ["auto", "normal", "none"];
-const SL_27: [2][]const u8 = ["auto", "none"];
 const SL_28: [5][]const u8 = ["auto", "avoid", "avoid-page", "avoid-column", "avoid-region"];
 const SL_29: [2][]const u8 = ["slice", "clone"];
 const SL_30: [5][]const u8 = ["solid", "double", "dotted", "dashed", "wavy"];
 const SL_31: [3][]const u8 = ["auto", "none", "all"];
-const SL_32: [4][]const u8 = ["row", "row-reverse", "column", "column-reverse"];
-const SL_33: [3][]const u8 = ["nowrap", "wrap", "wrap-reverse"];
 const SL_34: [2][]const u8 = ["normal", "dense"];
 const SL_35: [3][]const u8 = ["auto", "balance", "balance-all"];
 const SL_36: [2][]const u8 = ["none", "all"];
 const SL_37: [5][]const u8 = ["content-box", "border-box", "fill-box", "stroke-box", "view-box"];
 const SL_38: [2][]const u8 = ["flat", "preserve-3d"];
 const SL_39: [2][]const u8 = ["visible", "hidden"];
-const SL_40: [2][]const u8 = ["auto", "isolate"];
 const SL_41: [2][]const u8 = ["auto", "fixed"];
 const SL_42: [6][]const u8 = ["top", "bottom", "block-start", "block-end", "inline-start", "inline-end"];
 const SL_43: [2][]const u8 = ["show", "hide"];
 const SL_44: [2][]const u8 = ["collapse", "separate"];
-const SL_45: [6][]const u8 = ["none", "both", "horizontal", "vertical", "block", "inline"];
-const SL_46: [2][]const u8 = ["ltr", "rtl"];
-const SL_47: [6][]const u8 = ["normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext"];
-const SL_48: [5][]const u8 = ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"];
-const SL_49: [11][]const u8 = ["auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"];
-const SL_50: [5][]const u8 = ["auto", "text", "none", "contain", "all"];
 const SL_51: [7][]const u8 = ["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"];
 const SL_52: [4][]const u8 = ["normal", "text", "emoji", "unicode"];
 const SL_53: [3][]const u8 = ["normal", "sub", "super"];
-const SL_54: [2][]const u8 = ["auto", "none"];
 const SL_55: [3][]const u8 = ["auto", "none", "oblique-only"];
-const SL_56: [2][]const u8 = ["auto", "none"];
-const SL_57: [2][]const u8 = ["auto", "none"];
-const SL_58: [2][]const u8 = ["inside", "outside"];
 const SL_59: [2][]const u8 = ["auto", "smooth"];
 const SL_60: [5][]const u8 = ["auto", "smooth", "high-quality", "crisp-edges", "pixelated"];
 const SL_61: [13][]const u8 = ["none", "auto", "textfield", "menulist-button", "button", "checkbox", "listbox", "menulist", "meter", "progress-bar", "radio", "searchfield", "textarea"];
@@ -665,82 +665,38 @@ const SL_63: [3][]const u8 = ["auto", "thin", "none"];
 const SL_64: [2][]const u8 = ["fixed", "content"];
 const SL_65: [3][]const u8 = ["auto", "nowrap", "wrap"];
 const SL_66: [4][]const u8 = ["auto", "bar", "block", "underscore"];
-const SL_67: [2][]const u8 = ["none", "auto"];
-const SL_68: [3][]const u8 = ["visible", "auto", "hidden"];
-const SL_69: [2][]const u8 = ["auto", "none"];
 const SL_70: [2][]const u8 = ["normal", "always"];
-const SL_71: [2][]const u8 = ["alpha", "luminance"];
 const SL_72: [8][]const u8 = ["none", "default", "inherit", "initial", "unset", "revert", "revert-layer", "revert-rule"];
 const SL_73: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_74: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_75: [8][]const u8 = ["auto", "span", "inherit", "initial", "unset", "revert", "revert-layer", "default"];
 const SL_76: [9][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign"];
 const SL_77: [4][]const u8 = ["normal", "bold", "bolder", "lighter"];
 const SL_78: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_79: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_80: [5][]const u8 = ["initial", "inherit", "unset", "revert", "default"];
 const SL_81: [6][]const u8 = ["linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient"];
-const SL_82: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_83: [12][]const u8 = ["linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient", "image", "image-set", "-webkit-image-set", "cross-fade", "-webkit-linear-gradient", "-webkit-radial-gradient"];
-const SL_84: [4][]const u8 = ["dpi", "dpcm", "dppx", "x"];
 const SL_85: [4][]const u8 = ["pi", "e", "infinity", "nan"];
 const SL_86: [7][]const u8 = ["sin", "cos", "tan", "pow", "sqrt", "log", "exp"];
-const SL_87: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_88: [6][]const u8 = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule"];
 const SL_89: [5][]const u8 = ["auto", "block", "swap", "fallback", "optional"];
 const SL_90: [6][]const u8 = ["lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"];
-const SL_91: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_92: [7][]const u8 = ["normal", "source-order", "flex-visual", "flex-flow", "grid-rows", "grid-columns", "grid-order"];
-const SL_93: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_94: [4][]const u8 = ["none", "trim-start", "trim-end", "trim-both"];
-const SL_95: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_96: [8][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "progress"];
-const SL_97: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
-const SL_98: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_99: [7][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "progress"];
-const SL_100: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_101: [6][]const u8 = ["content", "auto", "min-content", "max-content", "fit-content", "stretch"];
 const SL_102: [25][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env", "sibling-index", "sibling-count"];
 const SL_INTERP_SIZE: [2][]const u8 = ["numeric-only", "allow-keywords"];
-const SL_103: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_104: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_105: [22][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "progress"];
-const SL_106: [7][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "progress"];
-const SL_107: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_108: [6][]const u8 = ["auto", "content", "min-content", "max-content", "fit-content", "stretch"];
-const SL_109: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_110: [24][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env", "progress"];
 const SL_111: [5][]const u8 = ["center", "start", "end", "flex-start", "flex-end"];
-const SL_112: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_113: [10][]const u8 = ["ray", "path", "shape", "url", "inset", "circle", "ellipse", "polygon", "xywh", "rect"];
-const SL_114: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
 const SL_115: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "calc-mix", "progress"];
-const SL_116: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_117: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_118: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_119: [4][]const u8 = ["add", "subtract", "intersect", "exclude"];
 const SL_120: [4][]const u8 = ["mixed", "upright", "sideways", "sideways-right"];
-const SL_121: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_122: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_123: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_124: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_125: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_128: [5][]const u8 = ["calc", "min", "max", "clamp", "sign"];
-const SL_129: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_130: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_131: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_132: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_133: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_134: [3][]const u8 = ["cubic-bezier", "steps", "linear"];
-const SL_135: [6][]const u8 = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
-const SL_136: [3][]const u8 = ["cubic-bezier", "steps", "linear"];
 const SL_137: [9][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "sign", "sibling-index", "sibling-count"];
-const SL_138: [9][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "sign", "sibling-index", "sibling-count"];
-const SL_139: [9][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "sign", "sibling-index", "sibling-count"];
-const SL_140: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_141: [5][]const u8 = ["auto", "balance", "stable", "pretty", "avoid-orphans"];
 const SL_142: [4][]const u8 = ["none", "all", "start", "end"];
-const SL_143: [7][]const u8 = ["auto", "inherit", "initial", "unset", "revert", "revert-layer", "default"];
 const SL_144: [6][]const u8 = ["auto", "inherit", "initial", "unset", "revert", "revert-layer"];
 const SL_145: [4][]const u8 = ["none", "block", "block-start", "block-end"];
 const SL_146: [4][]const u8 = ["space-around", "start", "center", "space-between"];
@@ -754,29 +710,15 @@ const SL_153: [9][]const u8 = ["baseline", "text-bottom", "alphabetic", "ideogra
 const SL_154: [5][]const u8 = ["sub", "super", "top", "center", "bottom"];
 const SL_155: [5][]const u8 = ["normal", "most-width", "most-height", "most-block-size", "most-inline-size"];
 const SL_156: [10][]const u8 = ["none", "not", "and", "or", "default", "inherit", "initial", "unset", "revert", "revert-layer"];
-const SL_157: [6][]const u8 = ["default", "inherit", "initial", "unset", "revert", "revert-layer"];
-const SL_158: [5][]const u8 = ["calc", "min", "max", "clamp", "sign"];
 const SL_159: [4][]const u8 = ["stretch", "repeat", "round", "space"];
-const SL_160: [6][]const u8 = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
-const SL_161: [5][]const u8 = ["fill", "contain", "cover", "none", "scale-down"];
-const SL_162: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_163: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_164: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_165: [3][]const u8 = ["auto", "srgb", "linearrgb"];
 const SL_166: [9][]const u8 = ["auto", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "hanging", "text-top"];
 const SL_167: [3][]const u8 = ["auto", "none", "preserve-parent-color"];
 const SL_168: [3][]const u8 = ["none", "spanning-item", "intersection"];
 const SL_169: [3][]const u8 = ["all", "around", "between"];
-const SL_170: [7][]const u8 = ["brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia"];
-const SL_171: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_172: [4][]const u8 = ["contain", "none", "auto", "chain"];
-const SL_173: [4][]const u8 = ["contain", "none", "auto", "chain"];
-const SL_174: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_175: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_176: [3][]const u8 = ["butt", "round", "square"];
 const SL_177: [4][]const u8 = ["auto", "optimizespeed", "optimizelegibility", "geometricprecision"];
-const SL_178: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_179: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 
 fn inStringList(s: []const u8, list: []const []const u8): bool {
     for (item of list) {
@@ -833,7 +775,7 @@ fn isZeroLiteral(s: []const u8): bool {
 
 fn isValidEnvIdent(id: []const u8): bool {
     if (id.len == 0) return false;
-    if (inStringListIgnoreCase(id, SL_0[0..])) {
+    if (isCssWideKeyword(id)) {
         return false;
     }
     let i: usize = 0;
@@ -1318,143 +1260,6 @@ fn hasCalcDivByDimension(tok: []const u8): bool {
     return false;
 }
 
-const TypedRes = struct {
-    ok: bool,
-    len_exp: i32,
-    has_unit: bool,
-}
-
-struct TypedArithParser {
-    src: []const u8,
-    p: usize,
-
-    fn skip(*_) {
-        while (_.p < _.src.len && isCssWs(_.src[_.p])) : (_.p += 1) {}
-    }
-
-    fn parseE(*_): TypedRes {
-        let l = _.parseT();
-        if (!l.ok) return l;
-        while (true) {
-            _.skip();
-            if (_.p >= _.src.len || (_.src[_.p] != '+' && _.src[_.p] != '-')) break;
-            _.p += 1;
-            const r = _.parseT();
-            if (!r.ok) return r;
-            if (l.len_exp != r.len_exp) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-            l = TypedRes{ ok: true, len_exp: l.len_exp, has_unit: l.has_unit || r.has_unit };
-        }
-        return l;
-    }
-
-    fn parseT(*_): TypedRes {
-        let l = _.parseF();
-        if (!l.ok) return l;
-        while (true) {
-            _.skip();
-            if (_.p >= _.src.len || (_.src[_.p] != '*' && _.src[_.p] != '/')) break;
-            const op = _.src[_.p];
-            _.p += 1;
-            const r = _.parseF();
-            if (!r.ok) return r;
-            if (op == '*') {
-                l = TypedRes{ ok: true, len_exp: l.len_exp + r.len_exp, has_unit: l.has_unit || r.has_unit };
-            } else {
-                l = TypedRes{ ok: true, len_exp: l.len_exp - r.len_exp, has_unit: l.has_unit || r.has_unit };
-            }
-        }
-        return l;
-    }
-
-    fn parseF(*_): TypedRes {
-        _.skip();
-        if (_.p >= _.src.len) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-        if ((_.src[_.p] == '+' || _.src[_.p] == '-') &&
-            !(_.p + 1 < _.src.len && (isDigit(_.src[_.p + 1]) || _.src[_.p + 1] == '.'))) {
-            _.p += 1;
-            return _.parseF();
-        }
-        if (isAlpha(_.src[_.p])) {
-            let fn_end = _.p;
-            while (fn_end < _.src.len && (isAlpha(_.src[fn_end]) || isDigit(_.src[fn_end]) || _.src[fn_end] == '-')) : (fn_end += 1) {}
-            let after_ws = fn_end;
-            while (after_ws < _.src.len && isCssWs(_.src[after_ws])) : (after_ws += 1) {}
-            if (after_ws < _.src.len && _.src[after_ws] == '(') {
-                const fn_name = _.src[_.p..fn_end];
-                _.p = after_ws + 1;
-                let first: TypedRes = TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                let count: usize = 0;
-                while (_.p < _.src.len) {
-                    const a = _.parseE();
-                    if (!a.ok) return a;
-                    if (count == 0) {
-                        first = a;
-                    } else if (a.len_exp != first.len_exp) {
-                        return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                    } else {
-                        first.has_unit = first.has_unit || a.has_unit;
-                    }
-                    count += 1;
-                    _.skip();
-                    if (_.p < _.src.len && _.src[_.p] == ',') {
-                        _.p += 1;
-                        continue;
-                    }
-                    if (_.p < _.src.len && _.src[_.p] == ')') {
-                        _.p += 1;
-                        break;
-                    }
-                    return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                }
-                if (count == 0) return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                if (eqlIgnoreCase(fn_name, "calc") || eqlIgnoreCase(fn_name, "abs")) {
-                    return if (count == 1) first else TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                }
-                if (eqlIgnoreCase(fn_name, "min") || eqlIgnoreCase(fn_name, "max")) {
-                    return first;
-                }
-                if (eqlIgnoreCase(fn_name, "clamp")) {
-                    return if (count == 3) first else TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                }
-                if (eqlIgnoreCase(fn_name, "sign")) {
-                    return if (count == 1) TypedRes{ ok: true, len_exp: 0, has_unit: false } else TypedRes{ ok: false, len_exp: 0, has_unit: false };
-                }
-                return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-            }
-            const id = _.src[_.p..fn_end];
-            if (inStringListIgnoreCase(id, SL_85[0..])) {
-                _.p = fn_end;
-                return TypedRes{ ok: true, len_exp: 0, has_unit: false };
-            }
-            return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-        }
-        if (_.src[_.p] == '(') {
-            _.p += 1;
-            const inner = _.parseE();
-            _.skip();
-            if (_.p >= _.src.len || _.src[_.p] != ')') return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-            _.p += 1;
-            return inner;
-        }
-        const nend = scanNumberPrefix(_.src[_.p..]) orelse return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-        _.p += nend;
-        let ue = _.p;
-        while (ue < _.src.len && (isAlpha(_.src[ue]) || _.src[ue] == '%')) : (ue += 1) {}
-        const u = _.src[_.p..ue];
-        _.p = ue;
-        if (u.len == 0) return TypedRes{ ok: true, len_exp: 0, has_unit: false };
-        if (std.mem.eql(u8, u, "%") || isLenPctUnit(u)) return TypedRes{ ok: true, len_exp: 1, has_unit: true };
-        return TypedRes{ ok: false, len_exp: 0, has_unit: false };
-    }
-}
-
-fn isValidTypedArithLength(tok: []const u8): bool {
-    let parser = TypedArithParser{ src: tok, p: 0 };
-    const res = parser.parseE();
-    parser.skip();
-    return res.ok && parser.p == tok.len && res.len_exp == 1 && res.has_unit;
-}
-
 fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     if (!containsStr(tok, "/") && hasUnitMulOrStar(tok, false)) return true;
     if (containsStr(tok, "/") && hasCalcDivByDimension(tok)) {
@@ -1746,7 +1551,8 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         !containsFuncIgnoreCase(tok, "anchor-size") &&
         !hasNewViewportUnit(tok) &&
         !containsWordIgnoreCase(tok, "sibling-index") && !containsWordIgnoreCase(tok, "sibling-count")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_math", tok)) return r;
+        const mt = std.mem.trim(u8, tok, " \t\r\n");
+        return mt.len > 0 && isValidCssMathSyntax(mt);
     }
     if (startsWithIgnoreCase(tok, "env(")) return isValidEnvSyntax(vctx.alloc, tok);
     if (startsWithAnyFuncIgnoreCase(tok, SL_1[0..])) return true;
@@ -1913,25 +1719,6 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         if (has_num_only && has_unit) return false;
     }
     return true;
-}
-
-fn isValidRandomItemOpt(alloc: std.mem.Allocator, raw_opt: []const u8): bool {
-    const opt = trimCss(raw_opt);
-    if (opt.len == 0) return false;
-    if (eqlIgnoreCase(opt, "per-element") || eqlIgnoreCase(opt, "none")) return true;
-    if (startsWith(opt, "--") && isValidDashedIdent(opt)) return true;
-    if (opt.len > 6 && startsWithIgnoreCase(opt, "fixed") && isCssWs(opt[5])) {
-        const num_s = trimCss(opt[5..]);
-        return num_s.len > 0 && isPlainNumber(num_s);
-    }
-    const toks = splitCssTokens(alloc, opt);
-    if (toks.len == 2) {
-        if ((eqlIgnoreCase(toks[0], "per-element") && startsWith(toks[1], "--") && isValidDashedIdent(toks[1])) ||
-            (eqlIgnoreCase(toks[1], "per-element") && startsWith(toks[0], "--") && isValidDashedIdent(toks[0]))) {
-            return true;
-        }
-    }
-    return false;
 }
 
 fn isValidRandomItemItem(raw_item: []const u8): bool {
@@ -2369,7 +2156,8 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
         !containsFuncIgnoreCase(tok, "anchor-size") &&
         !containsFuncIgnoreCase(tok, "sibling-index") &&
         !containsFuncIgnoreCase(tok, "sibling-count")) {
-        if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_len_pct", tok, allow_negative)) return r;
+        const lt = std.mem.trim(u8, tok, " \t\r\n");
+        return lt.len > 0 && isValidCssLenPct(lt, allow_negative);
     }
     if (startsWithIgnoreCase(tok, "env(")) return isValidEnvSyntax(vctx.alloc, tok);
     if (is_math_fn) {
@@ -2424,75 +2212,7 @@ struct KeywordPropEntry {
 
 const LINE_STYLE_KW: [10][]const u8 = ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"];
 const OVERFLOW_KW: [5][]const u8 = ["visible", "hidden", "clip", "scroll", "auto"];
-const OVERFLOW_WRAP_KW: [3][]const u8 = ["normal", "break-word", "anywhere"];
 const BREAK_PAGE_KW: [14][]const u8 = ["auto", "avoid", "always", "all", "avoid-page", "page", "left", "right", "recto", "verso", "avoid-column", "column", "avoid-region", "region"];
-
-fn replaceWordSizeWithPx(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    if (!containsWordIgnoreCase(s, "size")) return s;
-    let out = OwnedBytes.init(alloc);
-    let i: usize = 0;
-    while (i < s.len) {
-        if (i + 4 <= s.len && eqlIgnoreCase(s[i .. i + 4], "size") &&
-            (i == 0 || !isIdentChar(s[i - 1])) &&
-            (i + 4 == s.len || !isIdentChar(s[i + 4]))) {
-            out.appendSlice("10px") catch return s;
-            i += 4;
-            continue;
-        }
-        out.appendByte(s[i]) catch return s;
-        i += 1;
-    }
-    const owned = out.toOwnedSlice() catch return s;
-    return owned;
-}
-
-fn isValidCalcSizeDepth(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8, depth: i32): bool {
-    if (depth > 32) return false;
-    const t = trimCss(raw_tok);
-    if (!startsWithIgnoreCase(t, "calc-size(") || t.len < 12 || t[t.len - 1] != ')') return false;
-    let d: i32 = 0;
-    let k: usize = 9;
-    while (k < t.len) : (k += 1) {
-        if (t[k] == '(') d += 1
-        else if (t[k] == ')') {
-            d -= 1;
-            if (d == 0 && k + 1 < t.len) return false;
-        }
-    }
-    if (d != 0) return false;
-    const inner = trimCss(t[10 .. t.len - 1]);
-    if (inner.len == 0) return false;
-    const args = splitTopLevelComma(vctx.alloc, inner);
-    if (args.len != 2) return false;
-    const basis = trimCss(args[0]);
-    const calc_sum = trimCss(args[1]);
-    if (basis.len == 0 || calc_sum.len == 0) return false;
-    let basis_is_any = false;
-    if (eqlIgnoreCase(basis, "any")) {
-        basis_is_any = true;
-    } else if (eqlIgnoreCase(basis, "auto")) {
-        if (startsWith(prop, "max-")) return false;
-    } else if (eqlIgnoreCase(basis, "content")) {
-        if (!std.mem.eql(u8, prop, "flex-basis")) return false;
-    } else if (eqlIgnoreCase(basis, "min-content") || eqlIgnoreCase(basis, "max-content") || eqlIgnoreCase(basis, "fit-content") || eqlIgnoreCase(basis, "stretch") || eqlIgnoreCase(basis, "contain")) {
-        // valid intrinsic basis
-    } else if (startsWithIgnoreCase(basis, "calc-size(")) {
-        if (!isValidCalcSizeDepth(vctx, prop, basis, depth + 1)) return false;
-    } else {
-        if (isZeroLiteral(basis)) return false;
-        if (!isValidLenPct(vctx, basis, true)) return false;
-    }
-    if (containsFuncIgnoreCase(calc_sum, "calc-size")) return false;
-    if (isZeroLiteral(calc_sum)) return false;
-    if (basis_is_any && containsWordIgnoreCase(calc_sum, "size")) return false;
-    const sum_rep = if (basis_is_any) calc_sum else replaceWordSizeWithPx(vctx.alloc, calc_sum);
-    const wrapped = std.fmt.allocPrint(vctx.alloc, "calc({s})", .{ sum_rep }) catch return false;
-    return isValidLenPct(vctx, wrapped, true);
-}
-
-fn isValidCalcSize(vctx: CssValCtx, prop: []const u8, raw_tok: []const u8): bool {
-    return isValidCalcSizeDepth(vctx, prop, raw_tok, 0);
-}
 
 fn isValidIdentFnCalls(raw: []const u8): bool {
     let i: usize = 0;
@@ -2713,22 +2433,13 @@ fn isValidInheritCalls(raw: []const u8): bool {
     return found;
 }
 
-const KEYWORD_CSS_PROPS: [88]KeywordPropEntry = [
-    KeywordPropEntry{ prop: "float", values: SL_4[0..] },
-    KeywordPropEntry{ prop: "clear", values: SL_5[0..] },
-    KeywordPropEntry{ prop: "visibility", values: SL_6[0..] },
-    KeywordPropEntry{ prop: "position", values: SL_7[0..] },
-    KeywordPropEntry{ prop: "box-sizing", values: SL_8[0..] },
+const KEYWORD_CSS_PROPS: [68]KeywordPropEntry = [
     KeywordPropEntry{ prop: "overflow-x", values: OVERFLOW_KW[0..] },
     KeywordPropEntry{ prop: "overflow-y", values: OVERFLOW_KW[0..] },
     KeywordPropEntry{ prop: "overflow-block", values: OVERFLOW_KW[0..] },
     KeywordPropEntry{ prop: "overflow-inline", values: OVERFLOW_KW[0..] },
-    KeywordPropEntry{ prop: "overflow-wrap", values: OVERFLOW_WRAP_KW[0..] },
-    KeywordPropEntry{ prop: "word-wrap", values: OVERFLOW_WRAP_KW[0..] },
-    KeywordPropEntry{ prop: "word-break", values: SL_9[0..] },
     KeywordPropEntry{ prop: "hyphens", values: SL_10[0..] },
     KeywordPropEntry{ prop: "line-break", values: SL_11[0..] },
-    KeywordPropEntry{ prop: "text-align", values: SL_12[0..] },
     KeywordPropEntry{ prop: "text-align-all", values: SL_13[0..] },
     KeywordPropEntry{ prop: "text-align-last", values: SL_14[0..] },
     KeywordPropEntry{ prop: "text-justify", values: SL_15[0..] },
@@ -2741,9 +2452,9 @@ const KEYWORD_CSS_PROPS: [88]KeywordPropEntry = [
     KeywordPropEntry{ prop: "clip-rule", values: SL_22[0..] },
     KeywordPropEntry{ prop: "mask-type", values: SL_23[0..] },
     KeywordPropEntry{ prop: "scroll-axis-lock", values: SL_24[0..] },
-    KeywordPropEntry{ prop: "scroll-target-group", values: SL_25[0..] },
+    KeywordPropEntry{ prop: "scroll-target-group", values: SL_24[0..] },
     KeywordPropEntry{ prop: "font-kerning", values: SL_26[0..] },
-    KeywordPropEntry{ prop: "font-optical-sizing", values: SL_27[0..] },
+    KeywordPropEntry{ prop: "font-optical-sizing", values: SL_24[0..] },
     KeywordPropEntry{ prop: "border-top-style", values: LINE_STYLE_KW[0..] },
     KeywordPropEntry{ prop: "border-right-style", values: LINE_STYLE_KW[0..] },
     KeywordPropEntry{ prop: "border-bottom-style", values: LINE_STYLE_KW[0..] },
@@ -2758,8 +2469,6 @@ const KEYWORD_CSS_PROPS: [88]KeywordPropEntry = [
     KeywordPropEntry{ prop: "box-decoration-break", values: SL_29[0..] },
     KeywordPropEntry{ prop: "text-decoration-style", values: SL_30[0..] },
     KeywordPropEntry{ prop: "text-decoration-skip-ink", values: SL_31[0..] },
-    KeywordPropEntry{ prop: "flex-direction", values: SL_32[0..] },
-    KeywordPropEntry{ prop: "flex-wrap", values: SL_33[0..] },
     KeywordPropEntry{ prop: "grid-lanes-pack", values: SL_34[0..] },
     KeywordPropEntry{ prop: "column-fill", values: SL_35[0..] },
     KeywordPropEntry{ prop: "column-span", values: SL_36[0..] },
@@ -2769,25 +2478,17 @@ const KEYWORD_CSS_PROPS: [88]KeywordPropEntry = [
     KeywordPropEntry{ prop: "transform-box", values: SL_37[0..] },
     KeywordPropEntry{ prop: "transform-style", values: SL_38[0..] },
     KeywordPropEntry{ prop: "backface-visibility", values: SL_39[0..] },
-    KeywordPropEntry{ prop: "isolation", values: SL_40[0..] },
     KeywordPropEntry{ prop: "table-layout", values: SL_41[0..] },
     KeywordPropEntry{ prop: "caption-side", values: SL_42[0..] },
     KeywordPropEntry{ prop: "empty-cells", values: SL_43[0..] },
     KeywordPropEntry{ prop: "border-collapse", values: SL_44[0..] },
-    KeywordPropEntry{ prop: "resize", values: SL_45[0..] },
-    KeywordPropEntry{ prop: "direction", values: SL_46[0..] },
-    KeywordPropEntry{ prop: "unicode-bidi", values: SL_47[0..] },
-    KeywordPropEntry{ prop: "writing-mode", values: SL_48[0..] },
-    KeywordPropEntry{ prop: "pointer-events", values: SL_49[0..] },
-    KeywordPropEntry{ prop: "user-select", values: SL_50[0..] },
     KeywordPropEntry{ prop: "font-variant-caps", values: SL_51[0..] },
     KeywordPropEntry{ prop: "font-variant-emoji", values: SL_52[0..] },
     KeywordPropEntry{ prop: "font-variant-position", values: SL_53[0..] },
-    KeywordPropEntry{ prop: "font-synthesis-weight", values: SL_54[0..] },
+    KeywordPropEntry{ prop: "font-synthesis-weight", values: SL_24[0..] },
     KeywordPropEntry{ prop: "font-synthesis-style", values: SL_55[0..] },
-    KeywordPropEntry{ prop: "font-synthesis-small-caps", values: SL_56[0..] },
-    KeywordPropEntry{ prop: "font-synthesis-position", values: SL_57[0..] },
-    KeywordPropEntry{ prop: "list-style-position", values: SL_58[0..] },
+    KeywordPropEntry{ prop: "font-synthesis-small-caps", values: SL_24[0..] },
+    KeywordPropEntry{ prop: "font-synthesis-position", values: SL_24[0..] },
     KeywordPropEntry{ prop: "scroll-behavior", values: SL_59[0..] },
     KeywordPropEntry{ prop: "image-rendering", values: SL_60[0..] },
     KeywordPropEntry{ prop: "appearance", values: SL_61[0..] },
@@ -2796,11 +2497,10 @@ const KEYWORD_CSS_PROPS: [88]KeywordPropEntry = [
     KeywordPropEntry{ prop: "field-sizing", values: SL_64[0..] },
     KeywordPropEntry{ prop: "column-wrap", values: SL_65[0..] },
     KeywordPropEntry{ prop: "caret-shape", values: SL_66[0..] },
-    KeywordPropEntry{ prop: "overlay", values: SL_67[0..] },
-    KeywordPropEntry{ prop: "content-visibility", values: SL_68[0..] },
-    KeywordPropEntry{ prop: "overflow-anchor", values: SL_69[0..] },
+    KeywordPropEntry{ prop: "overlay", values: SL_24[0..] },
+    KeywordPropEntry{ prop: "overflow-anchor", values: SL_24[0..] },
     KeywordPropEntry{ prop: "scroll-snap-stop", values: SL_70[0..] },
-    KeywordPropEntry{ prop: "mask-border-mode", values: SL_71[0..] },
+    KeywordPropEntry{ prop: "mask-border-mode", values: SL_23[0..] },
     KeywordPropEntry{ prop: "interpolate-size", values: SL_INTERP_SIZE[0..] },
 ];
 
@@ -3472,7 +3172,7 @@ fn isValidGridTemplateTracks(vctx: CssValCtx, v_lower: []const u8): bool {
             if (rep_body.len == 0) return false;
             const is_auto = std.mem.eql(u8, cnt, "auto-fill") || std.mem.eql(u8, cnt, "auto-fit");
             if (!is_auto && !isPositiveInt(cnt) &&
-                !(startsWithAnyFuncIgnoreCase(cnt, SL_74[0..]) && isValidCalcSyntax(vctx, cnt))) {
+                !(startsWithAnyFuncIgnoreCase(cnt, SL_73[0..]) && isValidCalcSyntax(vctx, cnt))) {
                 return false;
             }
             if (is_auto) {
@@ -3700,99 +3400,6 @@ fn isValidGridLanesShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
     return has_area || has_normal || has_axis || track_toks.items.len > 0;
 }
 
-fn isValidGridTemplateAreasRows(alloc: std.mem.Allocator, str: []const u8): bool {
-    const s = trimCss(str);
-    if (s.len == 0) return false;
-    if (eqlIgnoreCase(s, "none")) return true;
-    let str_toks = ManagedVec<[]const u8>.init(alloc);
-    let idx: usize = 0;
-    while (idx < s.len) {
-        while (idx < s.len && isCssWs(s[idx])) : (idx += 1) {}
-        if (idx >= s.len) break;
-        const q = s[idx];
-        if (q != '"' && q != '\'') return false;
-        idx += 1;
-        let buf = OwnedBytes.init(alloc);
-        let closed = false;
-        while (idx < s.len) {
-            const ch = s[idx];
-            idx += 1;
-            if (ch == '\\' && idx < s.len) {
-                buf.appendByte(s[idx]) catch return false;
-                idx += 1;
-                continue;
-            }
-            if (ch == q) { closed = true; break; }
-            buf.appendByte(ch) catch return false;
-        }
-        if (!closed) return false;
-        str_toks.push(buf.toOwnedSlice() catch return false) catch return false;
-    }
-    if (str_toks.items.len == 0) return false;
-
-    
-    let rows = ManagedVec<[][]const u8>.init(alloc);
-    let cols: usize? = null;
-    let map = std.StringHashMap(AreaInfo).init(alloc);
-
-    let r: usize = 0;
-    while (r < str_toks.items.len) : (r += 1) {
-        const inner = str_toks.items[r];
-        let cells = ManagedVec<[]const u8>.init(alloc);
-        let ci: usize = 0;
-        while (ci < inner.len) {
-            while (ci < inner.len && isCssWs(inner[ci])) : (ci += 1) {}
-            if (ci >= inner.len) break;
-            if (inner[ci] == '.') {
-                while (ci < inner.len && inner[ci] == '.') : (ci += 1) {}
-                cells.push(".") catch return false;
-            } else if (isIdentChar(inner[ci]) || inner[ci] >= 0x80) {
-                const start = ci;
-                while (ci < inner.len && (isIdentChar(inner[ci]) || inner[ci] >= 0x80)) : (ci += 1) {}
-                cells.push(inner[start..ci]) catch return false;
-            } else {
-                return false;
-            }
-        }
-        if (cells.items.len == 0) return false;
-        if (c_exp := cols) {
-            if (cells.items.len != c_exp) return false;
-        } else {
-            cols = cells.items.len;
-        }
-        let c: usize = 0;
-        while (c < cells.items.len) : (c += 1) {
-            const cell = cells.items[c];
-            if (std.mem.eql(u8, cell, ".")) continue;
-            if (info_ptr := map.getPtr(cell)) {
-                if (r < info_ptr.min_r) info_ptr.min_r = r;
-                if (r > info_ptr.max_r) info_ptr.max_r = r;
-                if (c < info_ptr.min_c) info_ptr.min_c = c;
-                if (c > info_ptr.max_c) info_ptr.max_c = c;
-                info_ptr.count += 1;
-            } else {
-                map.put(cell, AreaInfo{ min_r: r, max_r: r, min_c: c, max_c: c, count: 1 }) catch return false;
-            }
-        }
-        rows.push(cells.toOwnedSlice() catch return false) catch return false;
-    }
-
-    let it = map.iterator();
-    while (entry := it.next()) {
-        const name = entry.key_ptr.*;
-        const info = entry.value_ptr.*;
-        if ((info.max_r - info.min_r + 1) * (info.max_c - info.min_c + 1) != info.count) return false;
-        let rr = info.min_r;
-        while (rr <= info.max_r) : (rr += 1) {
-            let cc = info.min_c;
-            while (cc <= info.max_c) : (cc += 1) {
-                if (!std.mem.eql(u8, rows.items[rr][cc], name)) return false;
-            }
-        }
-    }
-    return true;
-}
-
 fn isGridLineIdent(t: []const u8): bool {
     if (containsStr(t, ",")) return false;
     if (inStringListIgnoreCase(t, SL_75[0..])) return false;
@@ -3978,7 +3585,7 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
             idx += 1;
             if (std.mem.eql(u8, tl, "oblique") && idx < toks.items.len) {
                 const nt = toks.items[idx];
-                if (startsWithAnyFuncIgnoreCase(nt, SL_122[0..])) {
+                if (startsWithAnyFuncIgnoreCase(nt, SL_73[0..])) {
                     if (containsIgnoreCase(nt, "deg") || containsIgnoreCase(nt, "rad") || containsIgnoreCase(nt, "grad") || containsIgnoreCase(nt, "turn")) {
                         if (!isValidCalcSyntax(vctx, nt)) return false;
                         idx += 1;
@@ -4003,7 +3610,7 @@ fn isValidFontShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
         }
         if (std.mem.eql(u8, tl, "bold") || std.mem.eql(u8, tl, "bolder") || std.mem.eql(u8, tl, "lighter") ||
             (isPlainNumber(tl) && isValidFontWeightSimple(vctx, tl)) ||
-            (startsWithAnyFuncIgnoreCase(tl, SL_79[0..]) && isValidFontWeightSimple(vctx, t))) {
+            (startsWithAnyFuncIgnoreCase(tl, SL_73[0..]) && isValidFontWeightSimple(vctx, t))) {
             if (has_weight) return false;
             has_weight = true;
             idx += 1;
@@ -4071,7 +3678,7 @@ fn isValidImageSet(vctx: CssValCtx, raw: []const u8): bool {
         let ti: usize = 1;
         while (ti < toks.len) : (ti += 1) {
             const tk = toks[ti];
-            if (startsWithAnyFuncIgnoreCase(tk, SL_82[0..])) {
+            if (startsWithAnyFuncIgnoreCase(tk, SL_73[0..])) {
                 if (has_res || !isValidCalcSyntax(vctx, tk)) return false;
                 has_res = true;
             } else if (startsWithIgnoreCase(tk, "type(") && endsWith(tk, ")")) {
@@ -4580,14 +4187,6 @@ fn isValidMaskLayers(vctx: CssValCtx, raw: []const u8): bool {
     return true;
 }
 
-struct AreaInfo {
-    min_r: usize,
-    max_r: usize,
-    min_c: usize,
-    max_c: usize,
-    count: usize,
-}
-
 struct TransformFnRange {
     name: []const u8,
     min_a: usize,
@@ -4661,7 +4260,7 @@ fn mathUnitToDim(u: []const u8): MathDim {
     if (inStringListIgnoreCase(u, VALID_ANG_UNITS[0..])) return .angle;
     if (inStringListIgnoreCase(u, VALID_TIME_UNITS[0..])) return .time;
     if (inStringListIgnoreCase(u, VALID_FREQ_UNITS[0..])) return .freq;
-    if (inStringListIgnoreCase(u, SL_84[0..])) return .res;
+    if (inStringListIgnoreCase(u, SL_3[0..])) return .res;
     return .length;
 }
 
@@ -5009,15 +4608,14 @@ fn isValidTransformProp(vctx: CssValCtx, v_lower: []const u8): bool {
         }
     }
     if (!containsFuncIgnoreCase(bal_t, "progress")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_transform", bal_t)) {
-            if (!r) return false;
-            const MATH_FNS: [18][]const u8 = ["calc", "min", "max", "clamp", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"];
-            let has_math = false;
-            for (mf of MATH_FNS) {
-                if (containsFuncIgnoreCase(bal_t, mf)) { has_math = true; break; }
-            }
-            if (!has_math) return true;
+        const bt = std.mem.trim(u8, bal_t, " \t\r\n");
+        if (bt.len == 0 || !isValidCssTransformValue(bt)) return false;
+        const MATH_FNS: [18][]const u8 = ["calc", "min", "max", "clamp", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"];
+        let has_math = false;
+        for (mf of MATH_FNS) {
+            if (containsFuncIgnoreCase(bal_t, mf)) { has_math = true; break; }
         }
+        if (!has_math) return true;
     }
     const toks = splitCssTokens(vctx.alloc, bal_t);
     if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
@@ -5086,7 +4684,7 @@ fn isValidTransformProp(vctx: CssValCtx, v_lower: []const u8): bool {
             }
         }
         if (std.mem.eql(u8, fn_name, "perspective") && !std.mem.eql(u8, args[0], "none") &&
-            !startsWithAnyFuncIgnoreCase(args[0], SL_87[0..])) {
+            !startsWithAnyFuncIgnoreCase(args[0], SL_78[0..])) {
             if (isPlainNumber(args[0]) && !std.mem.eql(u8, args[0], "0")) return false;
         }
     }
@@ -5518,11 +5116,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
 
     if (std.mem.eql(u8, prop, "display")) {
-        if (!containsStr(v_lower, "grid-lanes")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_display", v_lower)) {
-                if (r) return true;
-            }
-        }
+        if (!containsStr(v_lower, "grid-lanes") && isValidCssDisplayValue(v_lower)) return true;
         return isValidDisplayFallback(vctx.alloc, v_lower);
     }
     if (std.mem.eql(u8, prop, "font")) return isValidFontShorthand(vctx, trimmed);
@@ -5641,19 +5235,19 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
 
     if (std.mem.eql(u8, prop, "position")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_position", v_lower)) return r;
+        return isValidCssPositionValue(v_lower);
     } else if (std.mem.eql(u8, prop, "visibility")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_visibility", v_lower)) return r;
+        return isValidCssVisibilityValue(v_lower);
     } else if (std.mem.eql(u8, prop, "box-sizing")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_box_sizing", v_lower)) return r;
+        return isValidCssBoxSizingValue(v_lower);
     } else if (std.mem.eql(u8, prop, "text-align")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_text_align", v_lower)) return r;
+        return isValidCssTextAlignValue(v_lower);
     } else if (std.mem.eql(u8, prop, "word-break")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_word_break", v_lower)) return r;
+        return isValidCssWordBreakValue(v_lower);
     } else if (std.mem.eql(u8, prop, "overflow-wrap") || std.mem.eql(u8, prop, "word-wrap")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_overflow_wrap", v_lower)) return r;
+        return isValidCssOverflowWrapValue(v_lower);
     } else if (std.mem.eql(u8, prop, "flex-direction")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_flex_direction", v_lower)) return r;
+        return isValidCssFlexDirectionValue(v_lower);
     } else if (std.mem.eql(u8, prop, "flex-wrap")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len == 1) {
@@ -5690,28 +5284,28 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         }
         return toks.len > 0;
     } else if (std.mem.eql(u8, prop, "pointer-events")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_pointer_events", v_lower)) return r;
+        return isValidCssPointerEventsValue(v_lower);
     } else if (std.mem.eql(u8, prop, "user-select")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_user_select", v_lower)) return r;
+        return isValidCssUserSelectValue(v_lower);
     } else if (std.mem.eql(u8, prop, "resize")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_resize", v_lower)) return r;
+        return isValidCssResizeValue(v_lower);
     } else if (std.mem.eql(u8, prop, "list-style-position")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_list_style_position", v_lower)) return r;
+        return isValidCssListStylePositionValue(v_lower);
     } else if (std.mem.eql(u8, prop, "writing-mode")) {
         if (inStringList(v_lower, SL_90[0..])) return true;
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_writing_mode", v_lower)) return r;
+        return isValidCssWritingModeValue(v_lower);
     } else if (std.mem.eql(u8, prop, "direction")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_direction", v_lower)) return r;
+        return isValidCssDirectionValue(v_lower);
     } else if (std.mem.eql(u8, prop, "unicode-bidi")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_unicode_bidi", v_lower)) return r;
+        return isValidCssUnicodeBidiValue(v_lower);
     } else if (std.mem.eql(u8, prop, "float")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_float", v_lower)) return r;
+        return isValidCssFloatValue(v_lower);
     } else if (std.mem.eql(u8, prop, "clear")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_clear", v_lower)) return r;
+        return isValidCssClearValue(v_lower);
     } else if (std.mem.eql(u8, prop, "content-visibility")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_content_visibility", v_lower)) return r;
+        return isValidCssContentVisibilityValue(v_lower);
     } else if (std.mem.eql(u8, prop, "isolation")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_isolation", v_lower)) return r;
+        return isValidCssIsolationValue(v_lower);
     }
 
     if (allowed := lookupKeywordCssProp(prop)) {
@@ -5719,13 +5313,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
 
     if (std.mem.eql(u8, prop, "overflow")) {
-        if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_overflow", v_lower, 2)) return r;
-        const parts = splitCssTokens(vctx.alloc, v_lower);
-        if (parts.len < 1 || parts.len > 2) return false;
-        for (p of parts) {
-            if (!inStringList(p, OVERFLOW_KW[0..])) return false;
-        }
-        return true;
+        return isValidCssOverflowValue(v_lower, 2);
     }
 
     if (std.mem.eql(u8, prop, "margin-top") || std.mem.eql(u8, prop, "margin-right") || std.mem.eql(u8, prop, "margin-bottom") || std.mem.eql(u8, prop, "margin-left") ||
@@ -5735,7 +5323,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "margin") || std.mem.eql(u8, prop, "margin-block") || std.mem.eql(u8, prop, "margin-inline")) {
         if (std.mem.eql(u8, prop, "margin") && !containsFuncIgnoreCase(v_lower, "anchor") && !containsFuncIgnoreCase(v_lower, "anchor-size")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_margin_shorthand", v_lower)) return r;
+            return isValidCssMarginShorthand(v_lower);
         }
         const max_n: usize = if (std.mem.eql(u8, prop, "margin")) 4 else 2;
         const toks = splitCssTokens(vctx.alloc, v_lower);
@@ -5752,11 +5340,10 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "padding") || std.mem.eql(u8, prop, "padding-block") || std.mem.eql(u8, prop, "padding-inline")) {
         if (std.mem.eql(u8, prop, "padding")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_padding_shorthand", v_lower)) return r;
+            return isValidCssPaddingShorthand(v_lower);
         }
-        const max_n: usize = if (std.mem.eql(u8, prop, "padding")) 4 else 2;
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > max_n) return false;
+        if (toks.len < 1 || toks.len > 2) return false;
         for (t of toks) {
             if (!isValidLenPct(vctx, t, false)) return false;
         }
@@ -5772,14 +5359,14 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (if (is_max) std.mem.eql(u8, t, "none") else std.mem.eql(u8, t, "auto")) return true;
         if (std.mem.eql(u8, t, "min-content") || std.mem.eql(u8, t, "max-content") || std.mem.eql(u8, t, "fit-content") || std.mem.eql(u8, t, "stretch")) return true;
         if (startsWith(t, "fit-content(")) return true;
-        if (startsWith(t, "calc-size(")) return isValidCalcSize(vctx, prop, t);
+        if (startsWith(t, "calc-size(")) return isValidCalcSizeSyntax(vctx.alloc, t, prop, false);
         return isValidLenPct(vctx, t, false);
     }
     if (std.mem.eql(u8, prop, "orphans") || std.mem.eql(u8, prop, "widows")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         const t = toks[0];
-        if (startsWithAnyFuncIgnoreCase(t, SL_91[0..])) return true;
+        if (startsWithAnyFuncIgnoreCase(t, SL_78[0..])) return true;
         return isPositiveInt(t);
     }
     if (std.mem.eql(u8, prop, "flow-tolerance")) {
@@ -5807,7 +5394,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (toks.len != 1) return false;
         const t = toks[0];
         if (isSignedInt(t) || startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
-        if (startsWithAnyFuncIgnoreCase(t, SL_93[0..]) && isValidCalcSyntax(vctx, t)) {
+        if (startsWithAnyFuncIgnoreCase(t, SL_73[0..]) && isValidCalcSyntax(vctx, t)) {
             return !containsUnitToken(t);
         }
         return false;
@@ -5842,7 +5429,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (toks.len != 1) return false;
         const t = toks[0];
         if (startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
-        if (startsWithAnyFuncIgnoreCase(t, SL_95[0..])) {
+        if (startsWithAnyFuncIgnoreCase(t, SL_73[0..])) {
             if (containsStr(t, "%")) return false;
             if (containsUnitToken(t)) return isValidLenPct(vctx, t, false);
             return isValidCalcSyntax(vctx, t);
@@ -5859,7 +5446,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
         const has_prog = containsFuncIgnoreCase(v_lower, "progress");
         if (!has_prog) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_opacity", v_lower)) return r;
+            return isValidCssOpacityValue(v_lower);
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -5882,7 +5469,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (toks.len != 1) return false;
         const t = toks[0];
         if (std.mem.eql(u8, t, "normal") || startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
-        if (startsWithAnyFuncIgnoreCase(t, SL_97[0..])) {
+        if (startsWithAnyFuncIgnoreCase(t, SL_2[0..])) {
             if (!isValidCalcSyntax(vctx, t)) return false;
             if (containsUnitToken(t) && !containsFuncIgnoreCase(t, "sign")) return false;
             return true;
@@ -5924,7 +5511,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             if (toks.len == 2) {
                 const val = toLowerAlloc(vctx.alloc, toks[1]);
                 if (!std.mem.eql(u8, val, "on") && !std.mem.eql(u8, val, "off") && !isNonNegInt(val)) {
-                    if (startsWithAnyFuncIgnoreCase(val, SL_98[0..])) {
+                    if (startsWithAnyFuncIgnoreCase(val, SL_73[0..])) {
                         if (!isValidCalcSyntax(vctx, toks[1])) return false;
                     } else if (!startsWithIgnoreCase(val, "var(") && !startsWithIgnoreCase(val, "env(")) {
                         return false;
@@ -5935,29 +5522,13 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return true;
     }
     if (std.mem.eql(u8, prop, "border-radius")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_border_radius", v_lower)) return r;
-        const parts = splitTopLevelSlash(vctx.alloc, v_lower);
-        if (parts.len > 2) return false;
-        for (part of parts) {
-            const toks = splitCssTokens(vctx.alloc, part);
-            if (toks.len < 1 || toks.len > 4) return false;
-            for (t of toks) {
-                if (!isValidLenPct(vctx, t, false)) return false;
-            }
-        }
-        return true;
+        return isValidCssBorderRadiusShorthand(v_lower);
     }
     if (std.mem.eql(u8, prop, "border-top-left-radius") || std.mem.eql(u8, prop, "border-top-right-radius") ||
         std.mem.eql(u8, prop, "border-bottom-right-radius") || std.mem.eql(u8, prop, "border-bottom-left-radius") ||
         std.mem.eql(u8, prop, "border-start-start-radius") || std.mem.eql(u8, prop, "border-start-end-radius") ||
         std.mem.eql(u8, prop, "border-end-start-radius") || std.mem.eql(u8, prop, "border-end-end-radius")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_border_corner_radius", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > 2) return false;
-        for (t of toks) {
-            if (!isValidLenPct(vctx, t, false)) return false;
-        }
-        return true;
+        return isValidCssBorderCornerRadius(v_lower);
     }
     if (std.mem.eql(u8, prop, "border-top-radius") || std.mem.eql(u8, prop, "border-right-radius") ||
         std.mem.eql(u8, prop, "border-bottom-radius") || std.mem.eql(u8, prop, "border-left-radius") ||
@@ -5977,17 +5548,17 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (std.mem.eql(u8, prop, "border-width") || std.mem.eql(u8, prop, "border-block-width") || std.mem.eql(u8, prop, "border-inline-width") ||
         std.mem.eql(u8, prop, "border-top-width") || std.mem.eql(u8, prop, "border-right-width") || std.mem.eql(u8, prop, "border-bottom-width") || std.mem.eql(u8, prop, "border-left-width") ||
         std.mem.eql(u8, prop, "border-block-start-width") || std.mem.eql(u8, prop, "border-block-end-width") || std.mem.eql(u8, prop, "border-inline-start-width") || std.mem.eql(u8, prop, "border-inline-end-width")) {
-        const max_n: i32 = if (std.mem.eql(u8, prop, "border-width")) 4 else if (std.mem.eql(u8, prop, "border-block-width") || std.mem.eql(u8, prop, "border-inline-width")) 2 else 1;
+        const max_n: usize = if (std.mem.eql(u8, prop, "border-width")) 4 else if (std.mem.eql(u8, prop, "border-block-width") || std.mem.eql(u8, prop, "border-inline-width")) 2 else 1;
         if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
         if ((startsWithAnyFuncIgnoreCase(v_lower, SL_2[0..]) || startsWithIgnoreCase(v_lower, "abs(") || startsWithIgnoreCase(v_lower, "sign(")) &&
             !containsUnitToken(v_lower) && !containsFuncIgnoreCase(v_lower, "var") && !containsFuncIgnoreCase(v_lower, "env") && !containsFuncIgnoreCase(v_lower, "attr")) {
             return false;
         }
         if (!containsStr(v_lower, "hairline")) {
-            if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_border_width", v_lower, max_n)) return r;
+            return isValidCssBorderWidthValue(v_lower, max_n);
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > @as(usize, @intCast(max_n))) return false;
+        if (toks.len < 1 || toks.len > max_n) return false;
         for (t of toks) {
             if (std.mem.eql(u8, t, "thin") || std.mem.eql(u8, t, "medium") || std.mem.eql(u8, t, "thick") || std.mem.eql(u8, t, "hairline")) continue;
             if (containsStr(t, "%") && !containsFuncIgnoreCase(t, "var") && !containsFuncIgnoreCase(t, "env")) return false;
@@ -6039,7 +5610,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (std.mem.eql(u8, prop, "font-weight")) {
         if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
         if (containsStr(v_lower, "%") && !containsFuncIgnoreCase(v_lower, "var") && !containsFuncIgnoreCase(v_lower, "env")) return false;
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_font_weight", v_lower)) return r;
+        if (isValidCssFontWeightValue(v_lower)) return true;
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         return isValidFontWeightSimple(vctx, toks[0]);
@@ -6053,56 +5624,21 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             const mres = checkMathExprDim(vctx.alloc, t);
             return mres.ok && (mres.is_opaque || mres.dim == .number || mres.dim == .length || mres.dim == .pct || mres.dim == .length_pct);
         }
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_line_height", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len != 1) return false;
-        const t = toks[0];
-        if (std.mem.eql(u8, t, "normal")) return true;
-        if (isPlainNumber(t)) return isNonNegNumber(t) && !startsWith(t, "-");
-        return isValidLenPct(vctx, t, false);
+        return isValidCssLineHeightValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "border-style") || std.mem.eql(u8, prop, "border-block-style") || std.mem.eql(u8, prop, "border-inline-style") ||
         std.mem.eql(u8, prop, "border-top-style") || std.mem.eql(u8, prop, "border-right-style") || std.mem.eql(u8, prop, "border-bottom-style") || std.mem.eql(u8, prop, "border-left-style") ||
         std.mem.eql(u8, prop, "border-block-start-style") || std.mem.eql(u8, prop, "border-block-end-style") || std.mem.eql(u8, prop, "border-inline-start-style") || std.mem.eql(u8, prop, "border-inline-end-style") ||
         std.mem.eql(u8, prop, "outline-style")) {
-        const max_n: i32 = if (std.mem.eql(u8, prop, "border-style")) 4 else if (std.mem.eql(u8, prop, "border-block-style") || std.mem.eql(u8, prop, "border-inline-style")) 2 else 1;
-        if (std.mem.eql(u8, prop, "outline-style")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_outline_style", v_lower)) return r;
-        } else {
-            if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_border_style", v_lower, max_n)) return r;
-        }
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > @as(usize, @intCast(max_n))) return false;
-        for (t of toks) {
-            if (std.mem.eql(u8, prop, "outline-style")) {
-                if (std.mem.eql(u8, t, "auto") || (!std.mem.eql(u8, t, "hidden") && inStringList(t, LINE_STYLE_KW[0..]))) continue;
-                return false;
-            }
-            if (!inStringList(t, LINE_STYLE_KW[0..])) return false;
-        }
-        return true;
+        if (std.mem.eql(u8, prop, "outline-style")) return isValidCssOutlineStyleValue(v_lower);
+        const max_n: usize = if (std.mem.eql(u8, prop, "border-style")) 4 else if (std.mem.eql(u8, prop, "border-block-style") || std.mem.eql(u8, prop, "border-inline-style")) 2 else 1;
+        return isValidCssBorderStyleValue(v_lower, max_n);
     }
     if (std.mem.eql(u8, prop, "outline-width") || std.mem.eql(u8, prop, "column-rule-width") || std.mem.eql(u8, prop, "row-rule-width") || std.mem.eql(u8, prop, "rule-width")) {
-        if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_border_width", v_lower, 1)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len != 1) return false;
-        const t = toks[0];
-        if (std.mem.eql(u8, t, "thin") || std.mem.eql(u8, t, "medium") || std.mem.eql(u8, t, "thick")) return true;
-        if (containsStr(t, "%") && !containsFuncIgnoreCase(t, "var") && !containsFuncIgnoreCase(t, "env")) return false;
-        return isValidLenPct(vctx, t, false);
+        return isValidCssBorderWidthValue(v_lower, 1);
     }
     if (std.mem.eql(u8, prop, "background-repeat") || std.mem.eql(u8, prop, "mask-repeat")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_bg_repeat", v_lower)) return r;
-        const layers = splitTopLevelComma(vctx.alloc, v_lower);
-        const SINGLE: [6][]const u8 = ["repeat-x", "repeat-y", "repeat", "space", "round", "no-repeat"];
-        const PAIR: [4][]const u8 = ["repeat", "space", "round", "no-repeat"];
-        for (layer of layers) {
-            const toks = splitCssTokens(vctx.alloc, layer);
-            if (toks.len == 1) { if (!inStringList(toks[0], SINGLE[0..])) return false; }
-            else if (toks.len == 2) { if (!inStringList(toks[0], PAIR[0..]) || !inStringList(toks[1], PAIR[0..])) return false; }
-            else return false;
-        }
-        return true;
+        return isValidCssBgRepeatValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "mask-mode") || std.mem.eql(u8, prop, "mask-clip") || std.mem.eql(u8, prop, "mask-origin")) {
         const MODE_KW: [3][]const u8 = ["alpha", "luminance", "match-source"];
@@ -6148,13 +5684,13 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             if (!isNonNegNumber(t) || startsWith(t, "-")) return false;
         }
         if (!containsFuncIgnoreCase(v_lower, "sign") && !containsFuncIgnoreCase(v_lower, "progress") && !containsIgnoreCase(v_lower, "sibling-")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_flex_number", v_lower)) return r;
+            return isValidCssFlexNumberValue(v_lower);
         }
         return true;
     }
     if (std.mem.eql(u8, prop, "order")) {
         if (!containsFuncIgnoreCase(v_lower, "sibling-index") && !containsFuncIgnoreCase(v_lower, "sibling-count") && !containsFuncIgnoreCase(v_lower, "progress")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_order", v_lower)) return r;
+            return isValidCssOrderValue(v_lower);
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -6167,37 +5703,25 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "flex-basis")) {
         if (!startsWith(v_lower, "calc-size(")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_flex_basis", v_lower)) return r;
+            return isValidCssFlexBasisValue(v_lower);
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len != 1) return false;
-        const t = toks[0];
-        if (inStringList(t, SL_101[0..])) return true;
-        if (startsWith(t, "fit-content(")) return true;
-        if (startsWith(t, "calc-size(")) return isValidCalcSize(vctx, prop, t);
-        if (startsWith(t, "anchor(") || startsWith(t, "anchor-size(")) return false;
-        return isValidLenPct(vctx, t, false);
+        return toks.len == 1 && isValidCalcSizeSyntax(vctx.alloc, toks[0], prop, false);
     }
     if (std.mem.eql(u8, prop, "row-gap") || std.mem.eql(u8, prop, "column-gap") || std.mem.eql(u8, prop, "grid-row-gap") || std.mem.eql(u8, prop, "grid-column-gap") || std.mem.eql(u8, prop, "gap") || std.mem.eql(u8, prop, "grid-gap")) {
-        const max_n: i32 = if (std.mem.eql(u8, prop, "gap") || std.mem.eql(u8, prop, "grid-gap")) 2 else 1;
-        if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_gap", v_lower, max_n)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > @as(usize, @intCast(max_n))) return false;
-        for (t of toks) {
-            if (!std.mem.eql(u8, t, "normal") && !isValidLenPct(vctx, t, false)) return false;
-        }
-        return true;
+        const max_n: usize = if (std.mem.eql(u8, prop, "gap") || std.mem.eql(u8, prop, "grid-gap")) 2 else 1;
+        return isValidCssGapValue(v_lower, max_n);
     }
     if (std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "right") || std.mem.eql(u8, prop, "bottom") || std.mem.eql(u8, prop, "left") ||
         std.mem.eql(u8, prop, "inset-block-start") || std.mem.eql(u8, prop, "inset-block-end") || std.mem.eql(u8, prop, "inset-inline-start") || std.mem.eql(u8, prop, "inset-inline-end") ||
         std.mem.eql(u8, prop, "inset") || std.mem.eql(u8, prop, "inset-block") || std.mem.eql(u8, prop, "inset-inline")) {
-        const max_n: i32 = if (std.mem.eql(u8, prop, "inset")) 4 else if (std.mem.eql(u8, prop, "inset-block") || std.mem.eql(u8, prop, "inset-inline")) 2 else 1;
+        const max_n: usize = if (std.mem.eql(u8, prop, "inset")) 4 else if (std.mem.eql(u8, prop, "inset-block") || std.mem.eql(u8, prop, "inset-inline")) 2 else 1;
         if (!containsFuncIgnoreCase(v_lower, "anchor") && !containsFuncIgnoreCase(v_lower, "anchor-size") &&
             !containsFuncIgnoreCase(v_lower, "sibling-index") && !containsFuncIgnoreCase(v_lower, "sibling-count")) {
-            if (r := callGlobalBool1Int(vctx, "__capsurf_is_valid_css_inset", v_lower, max_n)) return r;
+            return isValidCssInsetValue(v_lower, max_n);
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > @as(usize, @intCast(max_n))) return false;
+        if (toks.len < 1 || toks.len > max_n) return false;
         for (t of toks) {
             if (!std.mem.eql(u8, t, "auto") && !isValidLenPct(vctx, t, true)) return false;
         }
@@ -6217,8 +5741,8 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (!z_has_unit_div &&
             !containsFuncIgnoreCase(z_src, "sibling-index") &&
             !containsFuncIgnoreCase(z_src, "sibling-count")) {
-            const z_arg = padRoundDefaultStep(vctx.alloc, z_src);
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;
+            const z_arg = std.mem.trim(u8, padRoundDefaultStep(vctx.alloc, z_src), " \t\r\n");
+            return z_arg.len > 0 && isValidCssZIndexValue(z_arg);
         }
         const toks = splitCssTokens(vctx.alloc, z_src);
         if (toks.len != 1) return false;
@@ -6263,7 +5787,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         for (t of lhs) {
             if (std.mem.eql(u8, t, "auto")) {
                 auto_cnt += 1;
-            } else if (isPositiveInt(t) || (startsWithAnyFuncIgnoreCase(t, SL_103[0..]) && !containsUnitToken(t))) {
+            } else if (isPositiveInt(t) || (startsWithAnyFuncIgnoreCase(t, SL_73[0..]) && !containsUnitToken(t))) {
                 if (seen_cnt) return false;
                 seen_cnt = true;
             } else if (!endsWith(t, "%") && isValidLenPct(vctx, t, false)) {
@@ -6286,14 +5810,14 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (std.mem.eql(u8, prop, "animation-iteration-count")) {
         if (!containsFuncIgnoreCase(v_lower, "sign") && !containsIgnoreCase(v_lower, "cqw") && !containsIgnoreCase(v_lower, "cqh") &&
             !containsIgnoreCase(v_lower, "cqi") && !containsIgnoreCase(v_lower, "cqb") && !containsIgnoreCase(v_lower, "cqmin") && !containsIgnoreCase(v_lower, "cqmax")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_anim_iter_count", v_lower)) return r;
+            return isValidCssAnimIterCountValue(v_lower);
         }
         const layers = splitTopLevelComma(vctx.alloc, v_lower);
         for (layer of layers) {
             const toks = splitCssTokens(vctx.alloc, layer);
             if (toks.len != 1) return false;
             const t = toks[0];
-            if (std.mem.eql(u8, t, "infinite") || startsWithAnyFuncIgnoreCase(t, SL_104[0..])) continue;
+            if (std.mem.eql(u8, t, "infinite") || startsWithAnyFuncIgnoreCase(t, SL_78[0..])) continue;
             if (!isNonNegNumber(t) || startsWith(t, "-")) return false;
         }
         return true;
@@ -6322,7 +5846,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             !containsFuncIgnoreCase(v_lower, "progress") &&
             !containsWordIgnoreCase(v_lower, "infinity") && !containsWordIgnoreCase(v_lower, "nan") && !containsStr(v_lower, "/") &&
             !(std.mem.eql(u8, prop, "transition-duration") && (containsFuncIgnoreCase(v_lower, "calc") || containsFuncIgnoreCase(v_lower, "min") || containsFuncIgnoreCase(v_lower, "max") || containsFuncIgnoreCase(v_lower, "clamp")))) {
-            if (r := callGlobalBool1Bool2(vctx, "__capsurf_is_valid_css_time_list", v_lower, allow_neg, allow_auto)) return r;
+            return isValidCssTimeListValue(v_lower, allow_neg, allow_auto);
         }
         const layers = splitTopLevelComma(vctx.alloc, v_lower);
         for (layer of layers) {
@@ -6357,7 +5881,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (std.mem.eql(u8, prop, "column-count")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
-        if (std.mem.eql(u8, toks[0], "auto") || startsWithAnyFuncIgnoreCase(toks[0], SL_106[0..])) return true;
+        if (std.mem.eql(u8, toks[0], "auto") || startsWithAnyFuncIgnoreCase(toks[0], SL_99[0..])) return true;
         return isPositiveInt(toks[0]);
     }
     if (std.mem.eql(u8, prop, "nav-down") || std.mem.eql(u8, prop, "nav-left") || std.mem.eql(u8, prop, "nav-right") || std.mem.eql(u8, prop, "nav-up")) {
@@ -6514,7 +6038,7 @@ fn isValidDynamicRangeLimitMix(vctx: CssValCtx, str: []const u8): bool {
         if (!std.mem.eql(u8, k_tok, "standard") && !std.mem.eql(u8, k_tok, "no-limit") && !std.mem.eql(u8, k_tok, "constrained")) {
             if (!isValidDynamicRangeLimitMix(vctx, k_tok)) return false;
         }
-        if (startsWithAnyFuncIgnoreCase(p_tok, SL_112[0..])) {
+        if (startsWithAnyFuncIgnoreCase(p_tok, SL_73[0..])) {
             if (!isValidCalcSyntax(vctx, p_tok)) return false;
             tot += 1.0;
         } else {
@@ -6598,7 +6122,7 @@ fn isValidOffsetShorthand(vctx: CssValCtx, trimmed: []const u8): bool {
         if ((eqlIgnoreCase(toks[i], "none") || startsWithAnyFuncIgnoreCase(toks[i], SL_113[0..])) || inStringListIgnoreCase(toks[i], COORD_BOX[0..])) {
             path_start = @as(i32, @intCast(i));
             path_end = i + 1;
-            if (i + 1 < toks.len && ((eqlIgnoreCase(toks[i + 1], "none") || startsWithAnyFuncIgnoreCase(toks[i + 1], SL_112[0..])) || inStringListIgnoreCase(toks[i + 1], COORD_BOX[0..]))) {
+            if (i + 1 < toks.len && ((eqlIgnoreCase(toks[i + 1], "none") || startsWithAnyFuncIgnoreCase(toks[i + 1], SL_73[0..])) || inStringListIgnoreCase(toks[i + 1], COORD_BOX[0..]))) {
                 path_end = i + 2;
             }
             break;
@@ -6696,7 +6220,7 @@ fn containsUnitOutsideUnitlessFuncs(s: []const u8): bool {
 
 fn isFlexNumTok(t: []const u8): bool {
     if (isNonNegNumber(t) && !startsWith(t, "-")) return true;
-    if (startsWithAnyFuncIgnoreCase(t, SL_107[0..]) ||
+    if (startsWithAnyFuncIgnoreCase(t, SL_73[0..]) ||
         startsWithAnyFuncIgnoreCase(t, SL_115[0..]) ||
         startsWithIgnoreCase(t, "sibling-index(") ||
         startsWithIgnoreCase(t, "sibling-count(") ||
@@ -6710,8 +6234,8 @@ fn isFlexNumTok(t: []const u8): bool {
 
 fn isFlexBasisTok(vctx: CssValCtx, t: []const u8): bool {
     if (inStringList(t, SL_108[0..]) || startsWith(t, "fit-content(")) return true;
-    if (startsWith(t, "calc-size(")) return isValidCalcSize(vctx, "flex-basis", t);
-    if (startsWithAnyFuncIgnoreCase(t, SL_109[0..])) return containsUnitToken(t) || containsStr(t, "%");
+    if (startsWith(t, "calc-size(")) return isValidCalcSizeSyntax(vctx.alloc, t, "flex-basis", false);
+    if (startsWithAnyFuncIgnoreCase(t, SL_73[0..])) return containsUnitToken(t) || containsStr(t, "%");
     if (startsWith(t, "var(") || startsWith(t, "env(")) return true;
     return isValidLenPct(vctx, t, false);
 }
@@ -6875,7 +6399,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             rot_arg = appendClosingParens(vctx.alloc, rot_arg, rot_open);
         }
         if (!containsFuncIgnoreCase(rot_arg, "sibling-index") && !containsFuncIgnoreCase(rot_arg, "sibling-count") && !containsFuncIgnoreCase(rot_arg, "progress")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_rotate", rot_arg)) return r;
+            const rt = std.mem.trim(u8, rot_arg, " \t\r\n");
+            return rt.len > 0 && isValidCssRotateValue(rt);
         }
         const toks = splitCssTokens(vctx.alloc, rot_arg);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
@@ -6908,7 +6433,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             sc_arg = appendClosingParens(vctx.alloc, sc_arg, sc_open);
         }
         if (!containsWordIgnoreCase(sc_arg, "calc-mix") && !containsFuncIgnoreCase(sc_arg, "progress") && !containsWordIgnoreCase(sc_arg, "infinity") && !containsWordIgnoreCase(sc_arg, "nan")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_scale", sc_arg)) return r;
+            const st = std.mem.trim(u8, sc_arg, " \t\r\n");
+            return st.len > 0 && isValidCssScaleValue(st);
         }
         const toks = splitCssTokens(vctx.alloc, sc_arg);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
@@ -6929,16 +6455,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "translate")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_translate", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
-        if (toks.len < 1 || toks.len > 3) return false;
-        if (!isValidLenPct(vctx, toks[0], true)) return false;
-        if (toks.len >= 2 && !isValidLenPct(vctx, toks[1], true)) return false;
-        if (toks.len == 3) {
-            if (containsStr(toks[2], "%") || !isValidLenPct(vctx, toks[2], true)) return false;
-        }
-        return true;
+        return isValidCssTranslateValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "text-indent")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
@@ -7008,7 +6525,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len < 1 || toks.len > 3) return false;
         for (t of toks) {
-            if (!std.mem.eql(u8, t, "auto") && !isNonNegInt(t) && !startsWithAnyFuncIgnoreCase(t, SL_116[0..])) return false;
+            if (!std.mem.eql(u8, t, "auto") && !isNonNegInt(t) && !startsWithAnyFuncIgnoreCase(t, SL_73[0..])) return false;
         }
         return true;
     }
@@ -7023,7 +6540,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (idx < toks.len) {
             const pt = toks[idx];
             const is_pct = endsWith(pt, "%") && !startsWith(pt, "-") && isPlainNumber(pt[0 .. pt.len - 1]);
-            if (!is_pct && !startsWithAnyFuncIgnoreCase(pt, SL_117[0..])) return false;
+            if (!is_pct && !startsWithAnyFuncIgnoreCase(pt, SL_73[0..])) return false;
             idx += 1;
         }
         return idx == toks.len;
@@ -7119,7 +6636,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (std.mem.eql(u8, t, "none")) return true;
         if (containsStr(t, "%")) return false;
         if (std.mem.eql(u8, prop, "-webkit-perspective") && isNonNegNumber(t) && !startsWith(t, "-")) return true;
-        if (startsWithAnyFuncIgnoreCase(t, SL_118[0..]) && !containsUnitToken(t)) return false;
+        if (startsWithAnyFuncIgnoreCase(t, SL_73[0..]) && !containsUnitToken(t)) return false;
         return isValidLenPct(vctx, t, false);
     }
     if (std.mem.eql(u8, prop, "perspective-origin") || std.mem.eql(u8, prop, "object-position") || std.mem.eql(u8, prop, "transform-origin")) {
@@ -7149,17 +6666,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "background-size") || std.mem.eql(u8, prop, "mask-size")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_bg_size", v_lower)) return r;
-        const layers = splitTopLevelComma(vctx.alloc, v_lower);
-        for (layer of layers) {
-            const toks = splitCssTokens(vctx.alloc, layer);
-            if (toks.len == 1 && (std.mem.eql(u8, toks[0], "cover") || std.mem.eql(u8, toks[0], "contain"))) continue;
-            if (toks.len < 1 || toks.len > 2) return false;
-            for (t of toks) {
-                if (!std.mem.eql(u8, t, "auto") && !isValidLenPct(vctx, t, false)) return false;
-            }
-        }
-        return true;
+        return isValidCssBgSizeValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "background-position")) {
         const layers = splitTopLevelComma(vctx.alloc, v_lower);
@@ -7271,7 +6778,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 }
             }
             if (!valid_img) return false;
-            if (toks.len == 3 && (!(isPlainNumber(toks[1]) || startsWithAnyFuncIgnoreCase(toks[1], SL_121[0..])) || !(isPlainNumber(toks[2]) || startsWithAnyFuncIgnoreCase(toks[2], SL_121[0..])))) return false;
+            if (toks.len == 3 && (!(isPlainNumber(toks[1]) || startsWithAnyFuncIgnoreCase(toks[1], SL_73[0..])) || !(isPlainNumber(toks[2]) || startsWithAnyFuncIgnoreCase(toks[2], SL_73[0..])))) return false;
         }
         return true;
     }
@@ -7286,7 +6793,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         if (toks.len == 2 && std.mem.eql(u8, toks[0], "oblique")) {
             const t = toks[1];
             if (startsWith(t, "var(") || startsWith(t, "env(")) return true;
-            if (startsWithAnyFuncIgnoreCase(t, SL_122[0..])) {
+            if (startsWithAnyFuncIgnoreCase(t, SL_73[0..])) {
                 if (!isValidCalcSyntax(vctx, t)) return false;
                 return containsIgnoreCase(t, "deg") || containsIgnoreCase(t, "rad") || containsIgnoreCase(t, "grad") || containsIgnoreCase(t, "turn");
             }
@@ -7314,17 +6821,11 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return false;
     }
     if (std.mem.eql(u8, prop, "font-stretch") || std.mem.eql(u8, prop, "font-width")) {
-        if (startsWithAnyFuncIgnoreCase(v_lower, SL_123[0..])) {
+        if (startsWithAnyFuncIgnoreCase(v_lower, SL_73[0..])) {
             if (!isValidCalcSyntax(vctx, v_lower)) return false;
             return containsStr(v_lower, "%") && !hasInvalidCalcUnitMix(vctx.alloc, v_lower);
         }
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_font_stretch", v_lower)) return r;
-        const KW: [9][]const u8 = ["normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"];
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len != 1) return false;
-        const t = toks[0];
-        if (inStringList(t, KW[0..]) || startsWith(t, "var(") || startsWith(t, "env(")) return true;
-        return endsWith(t, "%") && isNonNegNumber(t[0 .. t.len - 1]) && !startsWith(t, "-");
+        return isValidCssFontStretchValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "font-palette")) {
         if (startsWith(v_lower, "palette-mix(") && endsWith(v_lower, ")")) {
@@ -7339,7 +6840,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         const t = toks[0];
-        if (std.mem.eql(u8, t, "auto") || std.mem.eql(u8, t, "none") || startsWithAnyFuncIgnoreCase(t, SL_124[0..])) return true;
+        if (std.mem.eql(u8, t, "auto") || std.mem.eql(u8, t, "none") || startsWithAnyFuncIgnoreCase(t, SL_78[0..])) return true;
         return endsWith(t, "%") && !startsWith(t, "-") && isPlainNumber(t[0 .. t.len - 1]);
     }
     if (std.mem.eql(u8, prop, "dynamic-range-limit")) {
@@ -7350,8 +6851,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const METRICS: [5][]const u8 = ["ex-height", "cap-height", "ch-width", "ic-height", "ic-width"];
 
         const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len == 1) return std.mem.eql(u8, toks[0], "none") || std.mem.eql(u8, toks[0], "from-font") || (startsWithAnyFuncIgnoreCase(toks[0], SL_125[0..]) && isValidCalcSyntax(vctx, toks[0])) || (isNonNegNumber(toks[0]) && !startsWith(toks[0], "-"));
-        if (toks.len == 2) return inStringList(toks[0], METRICS[0..]) && (std.mem.eql(u8, toks[1], "from-font") || (startsWithAnyFuncIgnoreCase(toks[1], SL_125[0..]) && isValidCalcSyntax(vctx, toks[1])) || (isNonNegNumber(toks[1]) && !startsWith(toks[1], "-")));
+        if (toks.len == 1) return std.mem.eql(u8, toks[0], "none") || std.mem.eql(u8, toks[0], "from-font") || (startsWithAnyFuncIgnoreCase(toks[0], SL_78[0..]) && isValidCalcSyntax(vctx, toks[0])) || (isNonNegNumber(toks[0]) && !startsWith(toks[0], "-"));
+        if (toks.len == 2) return inStringList(toks[0], METRICS[0..]) && (std.mem.eql(u8, toks[1], "from-font") || (startsWithAnyFuncIgnoreCase(toks[1], SL_78[0..]) && isValidCalcSyntax(vctx, toks[1])) || (isNonNegNumber(toks[1]) && !startsWith(toks[1], "-")));
         return false;
     }
     if (std.mem.eql(u8, prop, "font-synthesis")) {
@@ -7442,11 +6943,11 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         std.mem.eql(u8, prop, "align-self") || std.mem.eql(u8, prop, "justify-self") ||
         std.mem.eql(u8, prop, "place-content") || std.mem.eql(u8, prop, "place-items") || std.mem.eql(u8, prop, "place-self")) {
         if (std.mem.eql(u8, prop, "align-content") || std.mem.eql(u8, prop, "justify-content")) {
-            if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_content_dist", v_lower, std.mem.eql(u8, prop, "justify-content"))) return r;
+            return isValidCssContentDistributionValue(v_lower, std.mem.eql(u8, prop, "justify-content"));
         }
         if (std.mem.eql(u8, prop, "align-items") || std.mem.eql(u8, prop, "align-self")) {
             if (std.mem.eql(u8, prop, "align-self") && std.mem.eql(u8, v_lower, "anchor-center")) return true;
-            if (r := callGlobalBool1Bool(vctx, "__capsurf_is_valid_css_align_self_or_items", v_lower, std.mem.eql(u8, prop, "align-self"))) return r;
+            return isValidCssAlignSelfOrItemsValue(v_lower, std.mem.eql(u8, prop, "align-self"));
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len == 0) return false;
@@ -7465,17 +6966,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return consumeAlignTokens(toks, 0, prop) == @as(i32, @intCast(toks.len));
     }
     if (std.mem.eql(u8, prop, "grid-auto-flow")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_grid_auto_flow", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len < 1 || toks.len > 2) return false;
-        let s_ax = false;
-        let s_dn = false;
-        for (t of toks) {
-            if (std.mem.eql(u8, t, "row") || std.mem.eql(u8, t, "column")) { if (s_ax) return false; s_ax = true; }
-            else if (std.mem.eql(u8, t, "dense")) { if (s_dn) return false; s_dn = true; }
-            else return false;
-        }
-        return true;
+        return isValidCssGridAutoFlowValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "counter-reset") || std.mem.eql(u8, prop, "counter-increment") || std.mem.eql(u8, prop, "counter-set")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
@@ -7511,8 +7002,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         else if (len > 0 && std.mem.eql(u8, toks[len - 1], "auto")) len -= 1;
         if (len < idx) return false;
         const rem = len - idx;
-        if (rem == 1) return (startsWithAnyFuncIgnoreCase(toks[idx], SL_129[0..]) || (isNonNegNumber(toks[idx]) && !startsWith(toks[idx], "-")));
-        if (rem == 3 && std.mem.eql(u8, toks[idx + 1], "/")) return (startsWithAnyFuncIgnoreCase(toks[idx], SL_129[0..]) || (isNonNegNumber(toks[idx]) && !startsWith(toks[idx], "-"))) && (startsWithAnyFuncIgnoreCase(toks[idx + 2], SL_129[0..]) || (isNonNegNumber(toks[idx + 2]) && !startsWith(toks[idx + 2], "-")));
+        if (rem == 1) return (startsWithAnyFuncIgnoreCase(toks[idx], SL_78[0..]) || (isNonNegNumber(toks[idx]) && !startsWith(toks[idx], "-")));
+        if (rem == 3 && std.mem.eql(u8, toks[idx + 1], "/")) return (startsWithAnyFuncIgnoreCase(toks[idx], SL_78[0..]) || (isNonNegNumber(toks[idx]) && !startsWith(toks[idx], "-"))) && (startsWithAnyFuncIgnoreCase(toks[idx + 2], SL_78[0..]) || (isNonNegNumber(toks[idx + 2]) && !startsWith(toks[idx + 2], "-")));
         return false;
     }
     if (std.mem.eql(u8, prop, "text-overflow")) {
@@ -7535,13 +7026,13 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     if (std.mem.eql(u8, prop, "-webkit-line-clamp")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
-        return std.mem.eql(u8, toks[0], "none") || startsWithAnyFuncIgnoreCase(toks[0], SL_130[0..]) || isPositiveInt(toks[0]);
+        return std.mem.eql(u8, toks[0], "none") || startsWithAnyFuncIgnoreCase(toks[0], SL_78[0..]) || isPositiveInt(toks[0]);
     }
     if (std.mem.eql(u8, prop, "max-lines")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
 
-        if (toks.len == 1) return std.mem.eql(u8, toks[0], "auto") || (isPositiveInt(toks[0]) || startsWithAnyFuncIgnoreCase(toks[0], SL_131[0..]));
-        if (toks.len == 2) return (std.mem.eql(u8, toks[0], "auto") && (isPositiveInt(toks[1]) || startsWithAnyFuncIgnoreCase(toks[1], SL_131[0..]))) || (std.mem.eql(u8, toks[1], "auto") && (isPositiveInt(toks[0]) || startsWithAnyFuncIgnoreCase(toks[0], SL_131[0..])));
+        if (toks.len == 1) return std.mem.eql(u8, toks[0], "auto") || (isPositiveInt(toks[0]) || startsWithAnyFuncIgnoreCase(toks[0], SL_78[0..]));
+        if (toks.len == 2) return (std.mem.eql(u8, toks[0], "auto") && (isPositiveInt(toks[1]) || startsWithAnyFuncIgnoreCase(toks[1], SL_78[0..]))) || (std.mem.eql(u8, toks[1], "auto") && (isPositiveInt(toks[0]) || startsWithAnyFuncIgnoreCase(toks[0], SL_78[0..])));
         return false;
     }
     if (std.mem.eql(u8, prop, "line-clamp")) {
@@ -7557,7 +7048,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         let seen_ell = false;
         for (t of items) {
             const tl = toLowerAlloc(vctx.alloc, t);
-            if (!seen_int && (isPositiveInt(t) || startsWithAnyFuncIgnoreCase(t, SL_132[0..]))) {
+            if (!seen_int && (isPositiveInt(t) || startsWithAnyFuncIgnoreCase(t, SL_73[0..]))) {
                 seen_int = true;
             } else if (!seen_ell && (std.mem.eql(u8, tl, "auto") || std.mem.eql(u8, tl, "ellipsis") || std.mem.eql(u8, tl, "no-ellipsis") || isQuotedString(t))) {
                 seen_ell = true;
@@ -7583,24 +7074,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "contain")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_contain", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len == 0) return false;
-        if (toks.len == 1 && (std.mem.eql(u8, toks[0], "none") || std.mem.eql(u8, toks[0], "strict") || std.mem.eql(u8, toks[0], "content"))) return true;
-        let h_sz = false;
-        let h_isz = false;
-        let h_lay = false;
-        let h_st = false;
-        let h_pt = false;
-        for (t of toks) {
-            if (std.mem.eql(u8, t, "size")) { if (h_sz || h_isz) return false; h_sz = true; }
-            else if (std.mem.eql(u8, t, "inline-size")) { if (h_sz || h_isz) return false; h_isz = true; }
-            else if (std.mem.eql(u8, t, "layout")) { if (h_lay) return false; h_lay = true; }
-            else if (std.mem.eql(u8, t, "style")) { if (h_st) return false; h_st = true; }
-            else if (std.mem.eql(u8, t, "paint")) { if (h_pt) return false; h_pt = true; }
-            else return false;
-        }
-        return h_sz || h_isz || h_lay || h_st || h_pt;
+        return isValidCssContainValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "contain-intrinsic-size")) return isValidContainIntrinsicSize(vctx.alloc, trimmed);
     if (std.mem.eql(u8, prop, "contain-intrinsic-width") || std.mem.eql(u8, prop, "contain-intrinsic-height") ||
@@ -7609,7 +7083,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     }
     if (std.mem.eql(u8, prop, "shape-image-threshold")) {
         if (endsWith(v_lower, "%")) return isPlainNumber(v_lower[0 .. v_lower.len - 1]);
-        return isPlainNumber(v_lower) || startsWithAnyFuncIgnoreCase(v_lower, SL_133[0..]);
+        return isPlainNumber(v_lower) || startsWithAnyFuncIgnoreCase(v_lower, SL_73[0..]);
     }
     if (std.mem.eql(u8, prop, "shape-margin")) return isValidLenPct(vctx, v_lower, false);
     if (std.mem.eql(u8, prop, "scroll-snap-type")) {
@@ -7781,7 +7255,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 continue;
             }
             if (std.mem.eql(u8, prop, "transition-property") && eqlIgnoreCase(t, "none")) return false;
-            if (inStringListIgnoreCase(t, SL_135[0..])) return false;
+            if (isCssWideKeyword(t)) return false;
             if (!isValidCssIdent(t)) return false;
         }
         return true;
@@ -7801,7 +7275,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 const tl = toLowerAlloc(vctx.alloc, t);
                 if (std.mem.eql(u8, tl, "normal") || std.mem.eql(u8, tl, "allow-discrete")) {
                     if (s_beh) return false; s_beh = true;
-                } else if (inStringList(tl, TF_KW[0..]) || startsWithAnyFuncIgnoreCase(tl, SL_136[0..])) {
+                } else if (inStringList(tl, TF_KW[0..]) || startsWithAnyFuncIgnoreCase(tl, SL_134[0..])) {
                     if (s_tf) return false; s_tf = true;
                 } else if (std.mem.eql(u8, tl, "0") || (scanNumberPrefix(tl) != null && (endsWith(tl, "ms") || endsWith(tl, "s")))) {
                     if (s_time >= 2) return false;
@@ -7852,7 +7326,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                     if (n < min_n) return false;
                     continue;
                 }
-                if (startsWithAnyFuncIgnoreCase(args[0], SL_138[0..])) {
+                if (startsWithAnyFuncIgnoreCase(args[0], SL_137[0..])) {
                     if (startsWith(args[0], "calc(")) {
                         if (!isValidCalcSyntax(vctx, args[0])) return false;
                         if (endsWith(args[0], ")") && hasCalcDivByZero(args[0][5 .. args[0].len - 1])) return false;
@@ -7869,12 +7343,12 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 for (st of stops) {
                     const st_toks = splitCssTokens(vctx.alloc, st);
                     if (st_toks.len < 1 || st_toks.len > 3) return false;
-                    if (!isPlainNumber(st_toks[0]) && !startsWithAnyFuncIgnoreCase(st_toks[0], SL_139[0..])) return false;
+                    if (!isPlainNumber(st_toks[0]) && !startsWithAnyFuncIgnoreCase(st_toks[0], SL_137[0..])) return false;
                     let pi: usize = 1;
                     while (pi < st_toks.len) : (pi += 1) {
                         const pt = st_toks[pi];
                         const is_pct = endsWith(pt, "%") && isPlainNumber(pt[0 .. pt.len - 1]);
-                        if (!is_pct && !(startsWithAnyFuncIgnoreCase(pt, SL_140[0..]) && isValidCalcSyntax(vctx, pt))) return false;
+                        if (!is_pct && !(startsWithAnyFuncIgnoreCase(pt, SL_73[0..]) && isValidCalcSyntax(vctx, pt))) return false;
                     }
                 }
                 continue;
@@ -7890,7 +7364,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         let ss = false;
         for (t of toks) {
             if (std.mem.eql(u8, t, "wrap") || std.mem.eql(u8, t, "nowrap")) { if (sm) return false; sm = true; }
-            else if (inStringList(t, SL_141[0..])) { if (ss) return false; ss = true; }
+            else if (inStringList(t, SL_20[0..])) { if (ss) return false; ss = true; }
             else return false;
         }
         return true;
@@ -7922,37 +7396,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "box-shadow")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_box_shadow", trimmed)) return r;
-        if (std.mem.eql(u8, v_lower, "none")) return true;
-        const layers = splitTopLevelComma(vctx.alloc, trimmed);
-        if (layers.len == 0) return false;
-        for (layer of layers) {
-            const toks = splitCssTokens(vctx.alloc, layer);
-            if (toks.len < 2 || toks.len > 6) return false;
-            let color_cnt: usize = 0;
-            let inset_cnt: usize = 0;
-            let len_phase: usize = 0;
-            let lens = ManagedVec<[]const u8>.init(vctx.alloc);
-            for (tok of toks) {
-                if (!containsStr(tok, "%") && isValidLenPct(vctx, tok, true)) {
-                    if (len_phase == 2) return false;
-                    len_phase = 1;
-                    lens.push(tok) catch return false;
-                } else {
-                    if (len_phase == 1) len_phase = 2;
-                    if (eqlIgnoreCase(tok, "inset")) {
-                        inset_cnt += 1;
-                        if (inset_cnt > 1) return false;
-                    } else if (isValidColor(vctx, tok)) {
-                        color_cnt += 1;
-                        if (color_cnt > 1) return false;
-                    } else return false;
-                }
-            }
-            if (lens.items.len < 2 || lens.items.len > 4) return false;
-            if (lens.items.len >= 3 && (containsStr(lens.items[2], "%") || !isValidLenPct(vctx, lens.items[2], false))) return false;
-        }
-        return true;
+        return isValidCssBoxShadowValue(trimmed);
     }
     if (std.mem.eql(u8, prop, "box-shadow-blur")) {
         const layers = splitTopLevelComma(vctx.alloc, trimmed);
@@ -8121,17 +7565,16 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         }
         return true;
     }
-    if (std.mem.eql(u8, prop, "grid-template-areas")) return isValidGridTemplateAreasRows(vctx.alloc, trimmed);
+    if (std.mem.eql(u8, prop, "grid-template-areas")) {
+        const areas = parseGridTemplateAreas(vctx.alloc, trimmed) catch return false;
+        return areas.rows > 0 || areas.isNone();
+    }
     if (std.mem.eql(u8, prop, "list-style-type")) {
         if (!startsWith(v_lower, "symbols(")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_list_style_type", trimmed)) return r;
+            return isValidCssListStyleTypeValue(trimmed);
         }
         const toks = splitCssTokens(vctx.alloc, trimmed);
-        if (toks.len != 1) return false;
-        const t = toks[0];
-        if (eqlIgnoreCase(t, "none") || isQuotedString(t)) return true;
-        if (startsWithIgnoreCase(t, "symbols(")) return isValidSymbolsFn(vctx.alloc, t);
-        return !inStringListIgnoreCase(t, SL_143[0..]) && isValidCssIdentNoDashesOnly(t);
+        return toks.len == 1 && isValidSymbolsFn(vctx.alloc, toks[0]);
     }
     if (std.mem.eql(u8, prop, "list-style-image")) {
         const toks = splitCssTokens(vctx.alloc, trimmed);
@@ -8313,7 +7756,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, trimmed);
         if (toks.len != 1) return false;
         if (eqlIgnoreCase(toks[0], "auto")) return true;
-        if (inStringListIgnoreCase(toks[0], SL_157[0..])) return false;
+        if (isCssWideKeyword(toks[0])) return false;
         if (startsWith(toks[0], "\"") || startsWith(toks[0], "'") || containsStr(toks[0], "(")) return false;
         return isValidCssIdent(toks[0]);
     }
@@ -8449,7 +7892,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         while (i < end) : (i += 1) {
             const tl = toLowerAlloc(vctx.alloc, toks[i]);
             if (std.mem.eql(u8, tl, "only") || std.mem.eql(u8, tl, "normal") ||
-                inStringList(tl, SL_160[0..])) return false;
+                isCssWideKeyword(tl)) return false;
             if (!isValidCssIdent(toks[i])) return false;
         }
         return true;
@@ -8479,14 +7922,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return isValidShape(vctx, trimmed) && (startsWithIgnoreCase(trimmed, "inset(") || startsWithIgnoreCase(trimmed, "xywh(") || startsWithIgnoreCase(trimmed, "rect("));
     }
     if (std.mem.eql(u8, prop, "object-fit")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_object_fit", v_lower)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
-        if (toks.len == 1) return inStringList(toks[0], SL_161[0..]);
-        if (toks.len == 2) {
-            return (std.mem.eql(u8, toks[0], "scale-down") && (std.mem.eql(u8, toks[1], "contain") || std.mem.eql(u8, toks[1], "cover"))) ||
-                (std.mem.eql(u8, toks[1], "scale-down") && (std.mem.eql(u8, toks[0], "contain") || std.mem.eql(u8, toks[0], "cover")));
-        }
-        return false;
+        return isValidCssObjectFitValue(v_lower);
     }
     if (std.mem.eql(u8, prop, "background-image") || std.mem.eql(u8, prop, "mask-image")) {
         const bg_layers = splitTopLevelComma(vctx.alloc, trimmed);
@@ -8512,9 +7948,9 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                             const pv = parseFloatSlice(ct[1][0 .. ct[1].len - 1]) orelse return false;
                             if (pv < 0.0 || pv > 100.0) return false;
                             img_tok = ct[0];
-                        } else if (startsWithAnyFuncIgnoreCase(ct[0], SL_162[0..]) && containsStr(ct[0], "%") && isValidCalcSyntax(vctx, ct[0]) && !containsNonPctUnitToken(ct[0])) {
+                        } else if (startsWithAnyFuncIgnoreCase(ct[0], SL_73[0..]) && containsStr(ct[0], "%") && isValidCalcSyntax(vctx, ct[0]) && !containsNonPctUnitToken(ct[0])) {
                             img_tok = ct[1];
-                        } else if (startsWithAnyFuncIgnoreCase(ct[1], SL_163[0..]) && containsStr(ct[1], "%") && isValidCalcSyntax(vctx, ct[1]) && !containsNonPctUnitToken(ct[1])) {
+                        } else if (startsWithAnyFuncIgnoreCase(ct[1], SL_73[0..]) && containsStr(ct[1], "%") && isValidCalcSyntax(vctx, ct[1]) && !containsNonPctUnitToken(ct[1])) {
                             img_tok = ct[0];
                         } else return false;
                     }
@@ -8654,10 +8090,9 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     }
     if (std.mem.eql(u8, prop, "mix-blend-mode") || std.mem.eql(u8, prop, "background-blend-mode")) {
         if (std.mem.eql(u8, prop, "mix-blend-mode")) {
-            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_mix_blend_mode", v_lower)) return r;
+            return isValidCssMixBlendModeValue(v_lower);
         }
         const BLEND_MODES: [17][]const u8 = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter"];
-        if (std.mem.eql(u8, prop, "mix-blend-mode")) return inStringList(v_lower, BLEND_MODES[0..]);
         const parts = splitTopLevelComma(vctx.alloc, v_lower);
         for (part of parts) {
             if (part.len == 0 || !inStringList(part, BLEND_MODES[0..])) return false;
@@ -8665,46 +8100,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return true;
     }
     if (std.mem.eql(u8, prop, "filter") || std.mem.eql(u8, prop, "backdrop-filter")) {
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_filter", trimmed)) return r;
-        if (std.mem.eql(u8, v_lower, "none")) return true;
-        const toks = splitCssTokens(vctx.alloc, trimmed);
-        if (toks.len == 0) return false;
-        for (tok of toks) {
-            const open = std.mem.indexOfScalar(u8, tok, '(') orelse return false;
-            if (!endsWith(tok, ")") || open == 0) return false;
-            const fn_name = toLowerAlloc(vctx.alloc, tok[0..open]);
-            const body = trimCss(tok[open + 1 .. tok.len - 1]);
-            if (std.mem.eql(u8, fn_name, "url")) { if (body.len == 0) return false; continue; }
-            const args = if (body.len > 0) splitCssTokens(vctx.alloc, body) else EMPTY_STR_LIST[0..];
-            if (std.mem.eql(u8, fn_name, "blur")) {
-                if (args.len > 1) return false;
-                if (args.len == 1 && (endsWith(args[0], "%") || !isValidLenPct(vctx, args[0], false))) return false;
-            } else if (inStringList(fn_name, SL_170[0..])) {
-                if (args.len > 1) return false;
-                if (args.len == 1) {
-                    const a = args[0];
-                    if (!startsWithAnyFuncIgnoreCase(a, SL_171[0..])) {
-                        const num_s = if (endsWith(a, "%")) a[0 .. a.len - 1] else a;
-                        if (!isNonNegNumber(num_s) || startsWith(num_s, "-")) return false;
-                    }
-                }
-            } else if (std.mem.eql(u8, fn_name, "hue-rotate")) {
-                if (args.len > 1) return false;
-                if (args.len == 1 && !isAngleOrMathTok(args[0])) return false;
-            } else if (std.mem.eql(u8, fn_name, "drop-shadow")) {
-                if (args.len < 2 || args.len > 4) return false;
-                let lens = ManagedVec<[]const u8>.init(vctx.alloc);
-                let has_col = false;
-                for (a of args) {
-                    if (!endsWith(a, "%") && isValidLenPct(vctx, a, true)) lens.push(a) catch return false
-                    else if (!has_col && isValidColor(vctx, a)) has_col = true
-                    else return false;
-                }
-                if (lens.items.len < 2 || lens.items.len > 3) return false;
-                if (lens.items.len == 3 && !isValidLenPct(vctx, lens.items[2], false)) return false;
-            } else return false;
-        }
-        return true;
+        return isValidCssFilterValue(trimmed);
     }
     if (std.mem.eql(u8, prop, "offset-distance")) return isValidLenPct(vctx, trimmed, true);
     if (std.mem.eql(u8, prop, "offset-rotate")) {
@@ -8734,7 +8130,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     }
     if (std.mem.eql(u8, prop, "overscroll-behavior-x") || std.mem.eql(u8, prop, "overscroll-behavior-y") ||
         std.mem.eql(u8, prop, "overscroll-behavior-inline") || std.mem.eql(u8, prop, "overscroll-behavior-block")) {
-        return inStringList(v_lower, SL_173[0..]);
+        return inStringList(v_lower, SL_172[0..]);
     }
     if (std.mem.eql(u8, prop, "content")) {
         const toks = splitCssTokens(vctx.alloc, trimmed);
@@ -8809,14 +8205,14 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         const t = toks[0];
-        if (startsWithAnyFuncIgnoreCase(t, SL_178[0..])) return true;
+        if (startsWithAnyFuncIgnoreCase(t, SL_78[0..])) return true;
         return if (endsWith(t, "%")) isPlainNumber(t[0 .. t.len - 1]) else isPlainNumber(t);
     }
     if (std.mem.eql(u8, prop, "stroke-miterlimit")) {
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         const t = toks[0];
-        if (startsWithAnyFuncIgnoreCase(t, SL_179[0..])) return true;
+        if (startsWithAnyFuncIgnoreCase(t, SL_78[0..])) return true;
         return !startsWith(t, "-") && isNonNegNumber(t);
     }
 

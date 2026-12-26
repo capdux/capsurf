@@ -3,6 +3,7 @@
 // ShadowRoot, MutationObserver, and MutationRecord.
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -83,6 +84,7 @@ import {
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
 }
 
 const ELEMENT_NODE: i32 = 1;
@@ -662,6 +664,35 @@ fn isGenuineNode(ctx: *JSContext, obj: JSValue): bool {
             const b = jsToBool(ctx, is_p);
             JS_FreeValue(ctx, is_p);
             if (b) return true;
+
+            const fp_map = JS_GetPropertyStr(ctx, global, "__capsurf_frameProtoToTop");
+            if (fp_map.tag == JS_TAG_OBJECT) {
+                const obj_proto = JS_GetPrototype(ctx, obj);
+                if (obj_proto.tag == JS_TAG_OBJECT) {
+                    const top_proto = callMethod1(ctx, fp_map, "get", obj_proto);
+                    if (top_proto.tag == JS_TAG_OBJECT) {
+                        let is_node_proto = jsSameObject(top_proto, proto);
+                        if (!is_node_proto) {
+                            const is_p2 = callMethod1(ctx, proto, "isPrototypeOf", top_proto);
+                            is_node_proto = jsToBool(ctx, is_p2);
+                            JS_FreeValue(ctx, is_p2);
+                        }
+                        JS_FreeValue(ctx, top_proto);
+                        JS_FreeValue(ctx, obj_proto);
+                        JS_FreeValue(ctx, fp_map);
+                        if (is_node_proto) return true;
+                    } else {
+                        JS_FreeValue(ctx, top_proto);
+                        JS_FreeValue(ctx, obj_proto);
+                        JS_FreeValue(ctx, fp_map);
+                    }
+                } else {
+                    JS_FreeValue(ctx, obj_proto);
+                    JS_FreeValue(ctx, fp_map);
+                }
+            } else {
+                JS_FreeValue(ctx, fp_map);
+            }
         }
     }
     if (isParsedNode(ctx, obj)) return true;
@@ -4757,6 +4788,7 @@ fn ncRequirePiBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (new_node.tag == JS_TAG_OBJECT) {
         const owner_doc = getOwnerDocOrNull(ctx, this_val);
         * = JS_SetPropertyStr(ctx, new_node, "ownerDocument", owner_doc);
+        webidlBindReceiverRealmProto(ctx, new_node, this_val, "Text");
     }
 
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");

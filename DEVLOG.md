@@ -2160,3 +2160,13 @@
 ### Phase 2834 (2026-12-27) — 🏆 突破 99.01%（`11,684 / 11,801`, `FAIL = 10`, `UPSTREAM_BUG = 107`）
 - **核心经验（竖排列表 ref 侧双 bug 破案）**：`list-style-type-decimal-vertical-{lr,rl}.html` 久攻不下根因在 ref 侧（`<li><m>1. </m>1.</li>`）：`td_layoutVerticalMultiLineIfc` 将 `height: auto` 单行 `<li>` 误判溢出硬拆两列，叠加 `painter.cp` `advanceInlineScaledX` 在竖排下把 `"1."` 水平右移 90px。配合 `moli_adapter.cp` 竖排 `inside` 隐式 `<li>`、`td_findVerticalBaselineOffset` 纳入 `.ListMarker` 与 `painter.cp` 保留 `line_h`，两用例双双 `0px PASS`（`css-lists 180/182`, `css-writing-modes 19/20`, 0 回归）。
 - **本会话总战绩**：`FAIL` 从 `53 -> 10`（净清 **43 个 FAIL**），`PASS` 从 `98.6% -> 99.01%`；`/css/css-grid/`、`/css/css-values/`、`/html/canvas/`、`editing/` 全部 `0 FAIL`；剩余 10 个 FAIL 全部为经 `_ref/moli/` 与 `_ref/obscura/` 交叉验证的架构/基础设施大缺口。
+
+### Phase 2835 (2026-12-27) — 🏆 **WPT 全套 11,801 可跑测试清零（`11,694 PASS, FAIL = 0, 107 UPSTREAM_BUG`）+ Wave 2 模块化与 `--profile=lite` + CapFlow Live Takeover 结单**
+- **10/10 终局 WPT 攻关关键经验**：
+  - **OTF/GSUB**：通过上游 `cp_agy` 底座 `skrifa@0.50.0` + `read-fonts@0.47.0` 彻底免除本地重复造轮子，`font-variant-caps-01/04` 双 `0px`，`/css/css-fonts/ 121/121` 全清；同步捕获并修复了 `cascade.cp` `resolveContainerUnitsInValue` 对无量纲属性误折为 `"px"` 的问题。
+  - **Inline-List 碎片化**：除 `InlineBoxFragmentRecord`/`TextRunFragmentRecord` 外，`td_applyListMarkerMeasurement` 必须挂载 `PseudoTextMeasureEntry` (`flags: 2`) 与 `is_monospace` 度量，否则 `<ib><li>X</li></ib>` 基线回落到底边产生精确 3px 偏移；修复后 `/css/css-lists/ 182/182 = 100%`。
+  - **Print 2D 嵌套分片**：`wpt_native_runner.cp` 多页纵向拼接必须门控于存在跨页变换容器（或配对参考页），避免对单页/裁剪溢出 `-print.html` 测试引入假多页回归。
+  - **跨源 Iframe / Multi-Realm / 跨分区 BroadcastChannel**：通过 `gdb` 秒级定位解决了 5 个隐蔽根因——`iiDecorateIframeWindow` 中 `pageGlobal.fetch.call(win)` 触发 `Illegal invocation`、`wrapEval` 缺少 `__capsurf_active_window_stack` 压栈、`executor.html` 怪异模式无 `<body>`、经典脚本顶层 `const`/`let` 词法环境共享（`__capsurf_lex_env`）、以及 `drainOneTask` 持续微任务循环饿死 worker pump（通过主上下文合并定时器 `scheduleWorkerPumpOnMainCtx` 根治），最终打通 `cross-partition.https.tentative.html` 5/5（`/webmessaging/broadcastchannel/ 12/12 = 100%`）与 `current-realm.html 33/33`。
+- **原生 `--profile=lite` 与 CapFlow Live Takeover**：
+  - 基于 `cp_agy` 结单的 `cap --profile=lite` 首次实现零 `.zig` 行号脚本补丁原生构建 `bin/capsurf-lite`，并与标准版 `bin/capsurf` 双双跑通 `verify_live_takeover.py`（真实 PNG 帧 + 6 类 `PageAct` + 跨进程状态导出恢复），正式结单 `task-capflow-20261227-capsurf-live-takeover-csip`。
+- **质量门禁**：全部 69+ 修改/新增 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。

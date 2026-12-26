@@ -3147,11 +3147,288 @@ pub enum TextBoxTrim {
     }
 }
 
+pub struct CssFontFeature {
+    tag: [4]u8 = [0; 4],
+    value: u32 = 1,
+}
+
+pub enum CssFontVariantCaps: u8 {
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps;
+
+    static fn parse(raw: []const u8): CssFontVariantCaps? {
+        const s = std.mem.trim(u8, raw, " \t\r\n\x0c");
+        if (std.ascii.eqlIgnoreCase(s, "normal")) return CssFontVariantCaps.Normal;
+        if (std.ascii.eqlIgnoreCase(s, "small-caps")) return CssFontVariantCaps.SmallCaps;
+        if (std.ascii.eqlIgnoreCase(s, "all-small-caps")) return CssFontVariantCaps.AllSmallCaps;
+        if (std.ascii.eqlIgnoreCase(s, "petite-caps")) return CssFontVariantCaps.PetiteCaps;
+        if (std.ascii.eqlIgnoreCase(s, "all-petite-caps")) return CssFontVariantCaps.AllPetiteCaps;
+        if (std.ascii.eqlIgnoreCase(s, "unicase")) return CssFontVariantCaps.Unicase;
+        if (std.ascii.eqlIgnoreCase(s, "titling-caps")) return CssFontVariantCaps.TitlingCaps;
+        return null;
+    }
+}
+
+struct ParsedFontFeatures {
+    items: [16]CssFontFeature = [CssFontFeature{}; 16],
+    count: u8 = 0,
+}
+
+fn cssFontIsWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\x0c';
+}
+
+fn cssFontHexDigit(c: u8): u32? {
+    if (c >= '0' && c <= '9') return @as(u32, c - '0');
+    if (c >= 'a' && c <= 'f') return @as(u32, c - 'a' + 10);
+    if (c >= 'A' && c <= 'F') return @as(u32, c - 'A' + 10);
+    return null;
+}
+
+fn parseCssFontFeatureSettings(raw: []const u8): ParsedFontFeatures? {
+    const s = std.mem.trim(u8, raw, " \t\r\n\x0c");
+    if (s.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(s, "normal")) {
+        return ParsedFontFeatures{};
+    }
+    let out = ParsedFontFeatures{};
+    let i: usize = 0;
+    const max_u32: u64 = 4294967295;
+    while (true) {
+        while (i < s.len && cssFontIsWs(s[i])) : (i += 1) {}
+        if (i >= s.len) return null;
+        const q = s[i];
+        if (q != '"' && q != '\'') return null;
+        i += 1;
+
+        let tag: [4]u8 = [0; 4];
+        let tag_len: usize = 0;
+        let closed = false;
+        while (i < s.len) {
+            const c = s[i];
+            if (c == q) {
+                i += 1;
+                closed = true;
+                break;
+            }
+            if (c == '\n' || c == '\r' || c == '\x0c') return null;
+            let ch_byte: u8 = 0;
+            if (c == '\\') {
+                i += 1;
+                if (i >= s.len) return null;
+                if (s[i] == '\n' || s[i] == '\x0c') {
+                    i += 1;
+                    continue;
+                }
+                if (s[i] == '\r') {
+                    i += 1;
+                    if (i < s.len && s[i] == '\n') i += 1;
+                    continue;
+                }
+                if (hd0 := cssFontHexDigit(s[i])) {
+                    let cp: u32 = hd0;
+                    i += 1;
+                    let hex_cnt: usize = 1;
+                    while (i < s.len && hex_cnt < 6) : (hex_cnt += 1) {
+                        if (hd := cssFontHexDigit(s[i])) {
+                            cp = (cp << 4) | hd;
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (i < s.len && cssFontIsWs(s[i])) {
+                        const ws = s[i];
+                        i += 1;
+                        if (ws == '\r' && i < s.len && s[i] == '\n') i += 1;
+                    }
+                    if (cp < 0x20 || cp > 0x7E) return null;
+                    ch_byte = @intCast(cp);
+                } else {
+                    const lit = s[i];
+                    i += 1;
+                    if (lit < 0x20 || lit > 0x7E) return null;
+                    ch_byte = lit;
+                }
+            } else {
+                if (c < 0x20 || c > 0x7E) return null;
+                ch_byte = c;
+                i += 1;
+            }
+            if (tag_len >= 4) return null;
+            tag[tag_len] = ch_byte;
+            tag_len += 1;
+        }
+        if (!closed || tag_len != 4) return null;
+
+        while (i < s.len && cssFontIsWs(s[i])) : (i += 1) {}
+
+        let feat_val: u32 = 1;
+        if (i < s.len && s[i] != ',') {
+            const tok_start = i;
+            while (i < s.len && !cssFontIsWs(s[i]) && s[i] != ',') : (i += 1) {}
+            const val_tok = s[tok_start..i];
+            if (val_tok.len == 0) return null;
+            if (std.ascii.eqlIgnoreCase(val_tok, "on")) {
+                feat_val = 1;
+            } else if (std.ascii.eqlIgnoreCase(val_tok, "off")) {
+                feat_val = 0;
+            } else {
+                let di: usize = 0;
+                if (val_tok[0] == '+') {
+                    di = 1;
+                    if (di >= val_tok.len) return null;
+                }
+                let acc: u64 = 0;
+                while (di < val_tok.len) : (di += 1) {
+                    const dc = val_tok[di];
+                    if (dc < '0' || dc > '9') return null;
+                    acc = acc * 10 + @as(u64, dc - '0');
+                    if (acc > max_u32) {
+                        acc = max_u32;
+                    }
+                }
+                feat_val = @intCast(acc);
+            }
+            while (i < s.len && cssFontIsWs(s[i])) : (i += 1) {}
+        }
+
+        let existing_idx: usize = 16;
+        let fi: usize = 0;
+        while (fi < @as(usize, out.count)) : (fi += 1) {
+            if (out.items[fi].tag[0] == tag[0] &&
+                out.items[fi].tag[1] == tag[1] &&
+                out.items[fi].tag[2] == tag[2] &&
+                out.items[fi].tag[3] == tag[3])
+            {
+                existing_idx = fi;
+                break;
+            }
+        }
+        if (existing_idx < 16) {
+            out.items[existing_idx].value = feat_val;
+        } else if (out.count < 16) {
+            out.items[@as(usize, out.count)] = CssFontFeature{ tag: tag, value: feat_val };
+            out.count += 1;
+        }
+
+        if (i >= s.len) break;
+        if (s[i] != ',') return null;
+        i += 1;
+    }
+    return out;
+}
+
+fn cssIsFontVariantOtherToken(tok: []const u8): bool {
+    if (std.ascii.eqlIgnoreCase(tok, "common-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "no-common-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "discretionary-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "no-discretionary-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "historical-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "no-historical-ligatures") ||
+        std.ascii.eqlIgnoreCase(tok, "contextual") ||
+        std.ascii.eqlIgnoreCase(tok, "no-contextual") ||
+        std.ascii.eqlIgnoreCase(tok, "sub") ||
+        std.ascii.eqlIgnoreCase(tok, "super") ||
+        std.ascii.eqlIgnoreCase(tok, "lining-nums") ||
+        std.ascii.eqlIgnoreCase(tok, "oldstyle-nums") ||
+        std.ascii.eqlIgnoreCase(tok, "proportional-nums") ||
+        std.ascii.eqlIgnoreCase(tok, "tabular-nums") ||
+        std.ascii.eqlIgnoreCase(tok, "diagonal-fractions") ||
+        std.ascii.eqlIgnoreCase(tok, "stacked-fractions") ||
+        std.ascii.eqlIgnoreCase(tok, "ordinal") ||
+        std.ascii.eqlIgnoreCase(tok, "slashed-zero") ||
+        std.ascii.eqlIgnoreCase(tok, "historical-forms") ||
+        std.ascii.eqlIgnoreCase(tok, "jis78") ||
+        std.ascii.eqlIgnoreCase(tok, "jis83") ||
+        std.ascii.eqlIgnoreCase(tok, "jis90") ||
+        std.ascii.eqlIgnoreCase(tok, "jis04") ||
+        std.ascii.eqlIgnoreCase(tok, "simplified") ||
+        std.ascii.eqlIgnoreCase(tok, "traditional") ||
+        std.ascii.eqlIgnoreCase(tok, "full-width") ||
+        std.ascii.eqlIgnoreCase(tok, "proportional-width") ||
+        std.ascii.eqlIgnoreCase(tok, "ruby") ||
+        std.ascii.eqlIgnoreCase(tok, "text") ||
+        std.ascii.eqlIgnoreCase(tok, "emoji") ||
+        std.ascii.eqlIgnoreCase(tok, "unicode"))
+    {
+        return true;
+    }
+    if (tok.len >= 3 && tok[tok.len - 1] == ')') {
+        if (lp := std.mem.indexOfScalar(u8, tok, '(')) {
+            const fn_name = tok[0..lp];
+            const inner = std.mem.trim(u8, tok[lp + 1 .. tok.len - 1], " \t\r\n\x0c");
+            if (inner.len > 0 && (
+                std.ascii.eqlIgnoreCase(fn_name, "stylistic") ||
+                std.ascii.eqlIgnoreCase(fn_name, "styleset") ||
+                std.ascii.eqlIgnoreCase(fn_name, "character-variant") ||
+                std.ascii.eqlIgnoreCase(fn_name, "swash") ||
+                std.ascii.eqlIgnoreCase(fn_name, "ornaments") ||
+                std.ascii.eqlIgnoreCase(fn_name, "annotation")))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn parseCssFontVariantShorthandCaps(raw: []const u8): CssFontVariantCaps? {
+    const s = std.mem.trim(u8, raw, " \t\r\n\x0c");
+    if (s.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(s, "normal") || std.ascii.eqlIgnoreCase(s, "none")) {
+        return CssFontVariantCaps.Normal;
+    }
+    let caps: CssFontVariantCaps = CssFontVariantCaps.Normal;
+    let saw_caps = false;
+    let tok_count: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && cssFontIsWs(s[i])) : (i += 1) {}
+        if (i >= s.len) break;
+        const start = i;
+        let depth: i32 = 0;
+        while (i < s.len) : (i += 1) {
+            const c = s[i];
+            if (c == '(') {
+                depth += 1;
+            } else if (c == ')') {
+                if (depth == 0) return null;
+                depth -= 1;
+            } else if (depth == 0 && cssFontIsWs(c)) {
+                break;
+            }
+        }
+        if (depth != 0) return null;
+        const tok = s[start..i];
+        tok_count += 1;
+        if (std.ascii.eqlIgnoreCase(tok, "normal") || std.ascii.eqlIgnoreCase(tok, "none")) {
+            return null;
+        }
+        if (parsed_caps := CssFontVariantCaps.parse(tok)) {
+            if (saw_caps) return null;
+            caps = parsed_caps;
+            saw_caps = true;
+        } else if (!cssIsFontVariantOtherToken(tok)) {
+            return null;
+        }
+    }
+    if (tok_count == 0) return null;
+    return caps;
+}
+
 pub const PROP_WORD_BREAK: usize = 185;
 pub const PROP_BOX_DECORATION_BREAK: usize = 186;
 pub const PROP_COLUMN_FILL: usize = 187;
 pub const PROP_TEXT_BOX_TRIM: usize = 188;
-pub const TOTAL_PROP_SLOTS: usize = 189;
+pub const PROP_FONT_VARIANT_CAPS: usize = 189;
+pub const PROP_FONT_FEATURE_SETTINGS: usize = 190;
+pub const TOTAL_PROP_SLOTS: usize = 191;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5719,6 +5996,9 @@ pub struct ComputedStyle {
     is_line_clamped: bool = false;
     font_family_buf: [256]u8 = [0; 256],
     font_family_len: usize = 0,
+    font_variant_caps: CssFontVariantCaps = CssFontVariantCaps.Normal,
+    font_feature_settings: [16]CssFontFeature = [CssFontFeature{}; 16],
+    font_feature_count: u8 = 0,
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
     before_content_buf: [64]u8 = [0; 64],
     before_content_len: usize = 0,
@@ -6073,6 +6353,9 @@ pub struct ComputedStyle {
     parent_font_size_px: f32 = 16.0;
     parent_line_height_px: f32 = 22.0;
     parent_font_weight: f32 = 400.0;
+    parent_font_variant_caps: CssFontVariantCaps = CssFontVariantCaps.Normal;
+    parent_font_feature_settings: [16]CssFontFeature = [CssFontFeature{}; 16];
+    parent_font_feature_count: u8 = 0;
     parent_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     parent_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     parent_min_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
@@ -7078,6 +7361,9 @@ pub struct ComputedStyle {
             _.parent_font_size_px = p.font_size_px;
             _.parent_line_height_px = p.resolvedLineHeight();
             _.parent_font_weight = p.font_weight;
+            _.parent_font_variant_caps = p.font_variant_caps;
+            _.parent_font_feature_settings = p.font_feature_settings;
+            _.parent_font_feature_count = p.font_feature_count;
             _.parent_zoom = p.parent_zoom * p.zoom;
             _.parent_width = p.width;
             _.parent_height = p.height;
@@ -7223,6 +7509,9 @@ pub struct ComputedStyle {
                 _.font_family_len = copy_len;
             }
             _.webfont = p.webfont;
+            _.font_variant_caps = p.font_variant_caps;
+            _.font_feature_settings = p.font_feature_settings;
+            _.font_feature_count = p.font_feature_count;
             if (tag != .B && tag != .Strong) {
                 _.font_weight = p.font_weight;
             }
@@ -11632,6 +11921,71 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "font-variant-caps")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n\x0c");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = CssFontVariantCaps.Normal;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset") || isCssRevertKeyword(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = _.parent_font_variant_caps;
+                }
+                return;
+            }
+            if (fvc := CssFontVariantCaps.parse(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = fvc;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "font-variant")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n\x0c");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = CssFontVariantCaps.Normal;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset") || isCssRevertKeyword(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = _.parent_font_variant_caps;
+                }
+                return;
+            }
+            if (fvc := parseCssFontVariantShorthandCaps(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = fvc;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "font-feature-settings")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n\x0c");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_FONT_FEATURE_SETTINGS, weight)) {
+                    _.font_feature_count = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset") || isCssRevertKeyword(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_FEATURE_SETTINGS, weight)) {
+                    _.font_feature_settings = _.parent_font_feature_settings;
+                    _.font_feature_count = _.parent_font_feature_count;
+                }
+                return;
+            }
+            if (parsed_ff := parseCssFontFeatureSettings(tv)) {
+                if (_.tryClaimSlot(PROP_FONT_FEATURE_SETTINGS, weight)) {
+                    _.font_feature_settings = parsed_ff.items;
+                    _.font_feature_count = parsed_ff.count;
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "font-weight")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
             if (isCssRevertKeyword(trimmed) || hasCssMathOrEnvFunc(trimmed)) {
@@ -11689,6 +12043,7 @@ pub struct ComputedStyle {
             let found_size = false;
             let expect_lh = false;
             let fam_pos: usize = 0;
+            let shorthand_caps: CssFontVariantCaps = CssFontVariantCaps.Normal;
             while (tok := it.next()) {
                 if (!found_size) {
                     if (slash_idx := std.mem.indexOfScalar(u8, tok, '/')) {
@@ -11781,6 +12136,8 @@ pub struct ComputedStyle {
                         }
                     } else if (std.ascii.eqlIgnoreCase(tok, "bolder") || std.ascii.eqlIgnoreCase(tok, "lighter")) {
                         if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) _.font_weight_needs_js = true;
+                    } else if (std.ascii.eqlIgnoreCase(tok, "small-caps")) {
+                        shorthand_caps = CssFontVariantCaps.SmallCaps;
                     }
                 } else if (fam_pos == 0 && (expect_lh || std.mem.eql(u8, tok, "/") || std.mem.startsWith(u8, tok, "/"))) {
                     if (std.mem.eql(u8, tok, "/")) {
@@ -11832,6 +12189,14 @@ pub struct ComputedStyle {
                             fam_pos = 1;
                         }
                     }
+                }
+            }
+            if (found_size) {
+                if (_.tryClaimSlot(PROP_FONT_VARIANT_CAPS, weight)) {
+                    _.font_variant_caps = shorthand_caps;
+                }
+                if (_.tryClaimSlot(PROP_FONT_FEATURE_SETTINGS, weight)) {
+                    _.font_feature_count = 0;
                 }
             }
             return;
@@ -16328,7 +16693,7 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "flex-shrink", "flex-wrap", "float", "flood-color", "flood-opacity",
         "font", "font-family",
         "font-feature-settings", "font-size", "font-stretch", "font-style",
-        "font-variant", "font-weight", "gap", "grid", "grid-area",
+        "font-variant", "font-variant-caps", "font-weight", "gap", "grid", "grid-area",
         "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
         "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
         "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start",
@@ -18231,7 +18596,28 @@ pub struct Cascade {
         out_cqb.* = cqb_v;
     }
 
+    static fn isUnitlessCqFoldProp(prop_name: []const u8): bool {
+        return std.ascii.eqlIgnoreCase(prop_name, "font-weight")
+            || std.ascii.eqlIgnoreCase(prop_name, "opacity")
+            || std.ascii.eqlIgnoreCase(prop_name, "z-index")
+            || std.ascii.eqlIgnoreCase(prop_name, "order")
+            || std.ascii.eqlIgnoreCase(prop_name, "flex-grow")
+            || std.ascii.eqlIgnoreCase(prop_name, "flex-shrink")
+            || std.ascii.eqlIgnoreCase(prop_name, "line-height")
+            || std.ascii.eqlIgnoreCase(prop_name, "column-count")
+            || std.ascii.eqlIgnoreCase(prop_name, "orphans")
+            || std.ascii.eqlIgnoreCase(prop_name, "widows")
+            || std.ascii.eqlIgnoreCase(prop_name, "math-depth")
+            || std.ascii.eqlIgnoreCase(prop_name, "scale")
+            || std.ascii.eqlIgnoreCase(prop_name, "tab-size")
+            || std.ascii.eqlIgnoreCase(prop_name, "fill-opacity")
+            || std.ascii.eqlIgnoreCase(prop_name, "stroke-opacity")
+            || std.ascii.eqlIgnoreCase(prop_name, "stop-opacity")
+            || std.ascii.eqlIgnoreCase(prop_name, "flood-opacity");
+    }
+
     static fn resolveContainerUnitsInValue(
+        prop_name: []const u8,
         raw_val: []const u8,
         doc: *const Document,
         node_id: NodeId,
@@ -18312,10 +18698,11 @@ pub struct Cascade {
         }
         if (!changed) return raw_val;
         const res = std.mem.trim(u8, out_buf[0..out_len], " \t\r\n");
-        if (std.ascii.startsWithIgnoreCase(res, "calc(") ||
+        if (!Cascade.isUnitlessCqFoldProp(prop_name) &&
+            (std.ascii.startsWithIgnoreCase(res, "calc(") ||
             std.ascii.startsWithIgnoreCase(res, "min(") ||
             std.ascii.startsWithIgnoreCase(res, "max(") ||
-            std.ascii.startsWithIgnoreCase(res, "clamp("))
+            std.ascii.startsWithIgnoreCase(res, "clamp(")))
         {
             if (ev := LengthPercentageOrAuto.evalCalcPx(res, 0.0, root_font_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h) ?? CssCalc.evalPx(res, @as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h))) {
                 let eval_tmp: [48]u8 = [0; 48];
@@ -18626,6 +19013,7 @@ pub struct Cascade {
         }
         let cq_buf: [256]u8 = [0; 256];
         let resolved_val = Cascade.resolveContainerUnitsInValue(
+            prop.name,
             val_after_sib,
             doc,
             node_id,
@@ -19143,7 +19531,11 @@ pub struct Cascade {
                 if (node.node_type == NodeType.Document && std.mem.eql(u8, node.tag_name, "#shadow-root") && node.parent != NULL_NODE && @as(usize, node.parent) < nid) {
                     style.initForNode(node, &out_styles[@as(usize, node.parent)]);
                 } else if (node.node_type == NodeType.Text && node.parent != NULL_NODE && @as(usize, node.parent) < nid) {
-                    style.webfont = out_styles[@as(usize, node.parent)].webfont;
+                    const p_txt = &out_styles[@as(usize, node.parent)];
+                    style.webfont = p_txt.webfont;
+                    style.font_variant_caps = p_txt.font_variant_caps;
+                    style.font_feature_settings = p_txt.font_feature_settings;
+                    style.font_feature_count = p_txt.font_feature_count;
                 }
                 out_styles[nid] = style;
                 continue;
@@ -20428,6 +20820,9 @@ pub struct Cascade {
                                 const saved_bidi_w = style.weights[PROP_UNICODE_BIDI];
                                 const saved_cp = style.custom_props;
                                 const saved_cp_cnt = style.custom_prop_count;
+                                const saved_p_fvc = style.parent_font_variant_caps;
+                                const saved_p_ffs = style.parent_font_feature_settings;
+                                const saved_p_ffc = style.parent_font_feature_count;
                                 style = ComputedStyle{};
                                 style.display = Display.inlineFlow();
                                 if (std.ascii.eqlIgnoreCase(aval, "unset")) {
@@ -20437,6 +20832,9 @@ pub struct Cascade {
                                         style.inherited_color = ps.color;
                                         style.font_size_px = ps.font_size_px;
                                         style.font_weight = ps.font_weight;
+                                        style.font_variant_caps = ps.font_variant_caps;
+                                        style.font_feature_settings = ps.font_feature_settings;
+                                        style.font_feature_count = ps.font_feature_count;
                                         style.has_line_height = ps.has_line_height;
                                         style.line_height_is_number = ps.line_height_is_number;
                                         style.line_height_number = ps.line_height_number;
@@ -20468,6 +20866,9 @@ pub struct Cascade {
                                 style.weights[PROP_UNICODE_BIDI] = saved_bidi_w;
                                 style.custom_props = saved_cp;
                                 style.custom_prop_count = saved_cp_cnt;
+                                style.parent_font_variant_caps = saved_p_fvc;
+                                style.parent_font_feature_settings = saved_p_ffs;
+                                style.parent_font_feature_count = saved_p_ffc;
                                 style.has_all_shorthand = true;
                             }
                             continue;
@@ -22963,6 +23364,15 @@ pub struct Cascade {
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
             const node = &doc.nodes.items[nid];
+            if (node.node_type == NodeType.Text) {
+                if (node.parent != NULL_NODE && @as(usize, node.parent) < nid && @as(usize, node.parent) < out_styles.len) {
+                    const p_txt = &out_styles[@as(usize, node.parent)];
+                    out_styles[nid].font_variant_caps = p_txt.font_variant_caps;
+                    out_styles[nid].font_feature_settings = p_txt.font_feature_settings;
+                    out_styles[nid].font_feature_count = p_txt.font_feature_count;
+                }
+                continue;
+            }
             const is_shadow_root = (node.node_type == NodeType.Document && std.mem.eql(u8, node.tag_name, "#shadow-root"));
             if (node.node_type != NodeType.Element && !is_shadow_root) continue;
 
@@ -22994,6 +23404,16 @@ pub struct Cascade {
                     @memcpy(st.font_family_buf[0..copy_len], p_st.font_family_buf[0..copy_len]);
                     st.font_family_len = copy_len;
                     st.webfont = p_st.webfont;
+                }
+                st.parent_font_variant_caps = p_st.font_variant_caps;
+                st.parent_font_feature_settings = p_st.font_feature_settings;
+                st.parent_font_feature_count = p_st.font_feature_count;
+                if (st.weights[PROP_FONT_VARIANT_CAPS] == 0) {
+                    st.font_variant_caps = p_st.font_variant_caps;
+                }
+                if (st.weights[PROP_FONT_FEATURE_SETTINGS] == 0) {
+                    st.font_feature_settings = p_st.font_feature_settings;
+                    st.font_feature_count = p_st.font_feature_count;
                 }
                 if (st.weights[PROP_LINE_HEIGHT] == 0) {
                     st.has_line_height = p_st.has_line_height;

@@ -2058,6 +2058,54 @@ pub fn splitBlockInInlineDetailed(
 
     // 2. Emit each segment from `plan`.
     const seg_count = plan.segments.items.len;
+
+    // Nested IB-split (CSS 2.2 §9.2.1.1): when an outer inline box splits around blocks produced
+    // by an inner IB-split, absorb a leading `#ib-anon-left` into the outer `BeforeBlock` (so
+    // preceding inline siblings stay on the same line) and a trailing `#ib-anon-right` into the
+    // outer `AfterBlock` (so trailing inline siblings stay on the same line).
+    let absorb_first_ib_left: bool = false;
+    let first_ib_left_id: u32 = NULL_BOX_ID;
+    if (seg_count >= 2
+        && plan.segments.items[0].kind == .BeforeBlock
+        && plan.segments.items[0].child_count == 0
+        && plan.segments.items[1].kind == .BlockSegment
+        && plan.segments.items[1].child_count > 0)
+    {
+        const cand_left = plan.child_ids.items[@as(usize, plan.segments.items[1].start_child_index)];
+        if (box_tree.isValid(cand_left)) {
+            const cn_l = box_tree.nodes.items[@as(usize, cand_left)];
+            if (cn_l.is_anonymous
+                && cn_l.kind == .AnonymousBlock
+                && cn_l.anonymous_reason == .MixedFlowInlineRun
+                && (left_inline_start < found_pos || br_inlineHasVisibleEdge(orig_inline.style, true)))
+            {
+                absorb_first_ib_left = true;
+                first_ib_left_id = cand_left;
+            }
+        }
+    }
+    let absorb_last_ib_right: bool = false;
+    let last_ib_right_id: u32 = NULL_BOX_ID;
+    if (seg_count >= 2
+        && plan.segments.items[seg_count - 1].kind == .AfterBlock
+        && plan.segments.items[seg_count - 1].child_count == 0
+        && plan.segments.items[seg_count - 2].kind == .BlockSegment
+        && plan.segments.items[seg_count - 2].child_count > 0)
+    {
+        const cand_right = plan.child_ids.items[@as(usize, plan.segments.items[seg_count - 2].end_child_index - 1)];
+        if (cand_right != first_ib_left_id && box_tree.isValid(cand_right)) {
+            const cn_r = box_tree.nodes.items[@as(usize, cand_right)];
+            if (cn_r.is_anonymous
+                && cn_r.kind == .AnonymousBlock
+                && cn_r.anonymous_reason == .InlineSplitContinuation
+                && (found_pos + 1 < right_inline_end || br_inlineHasVisibleEdge(orig_inline.style, false)))
+            {
+                absorb_last_ib_right = true;
+                last_ib_right_id = cand_right;
+            }
+        }
+    }
+
     let seg_i: usize = 0;
     while (seg_i < seg_count) : (seg_i += 1) {
         const seg = plan.segments.items[seg_i];
@@ -2067,17 +2115,42 @@ pub fn splitBlockInInlineDetailed(
         if (seg.kind == .BeforeBlock) {
             // Adjust principal inline box style to preserve inline-start border/padding/margin
             // and suppress inline-end edge at the split cut.
-            let p_inline = *box_tree.nodes.items[@as(usize, inline_box_id)];
-            applyIbSplitBorderEdges(*p_inline.style, seg.edges);
-            p_inline.establishes_ifc = false;
-            p_inline.formatting_context = .None;
+            {
+                let p_inline = *box_tree.nodes.items[@as(usize, inline_box_id)];
+                const is_rtl_ib = p_inline.style.taffy_style.direction == .Rtl;
+                applyIbSplitBorderEdges(*p_inline.style, seg.edges);
+                if (!seg.edges.has_inline_start_border) {
+                    if (is_rtl_ib) { p_inline.ib_open_right = true; } else { p_inline.ib_open_left = true; }
+                }
+                if (!seg.edges.has_inline_end_border) {
+                    if (is_rtl_ib) { p_inline.ib_open_left = true; } else { p_inline.ib_open_right = true; }
+                }
+                p_inline.establishes_ifc = false;
+                p_inline.formatting_context = .None;
+            }
 
             let ci: u32 = seg.start_child_index;
             while (ci < seg.end_child_index) : (ci += 1) {
                 box_tree.appendChild(inline_box_id, plan.child_ids.items[@as(usize, ci)]);
             }
+            if (is_first_seg && absorb_first_ib_left && box_tree.isValid(first_ib_left_id)) {
+                let absorbed = ManagedVec<u32>.init(allocator);
+                defer absorbed.deinit();
+                let ac = box_tree.nodes.items[@as(usize, first_ib_left_id)].first_child;
+                while (ac != NULL_BOX_ID && box_tree.isValid(ac)) {
+                    const nxt_ac = box_tree.nodes.items[@as(usize, ac)].next_sibling;
+                    absorbed.push(ac)?;
+                    if (nxt_ac == ac) break;
+                    ac = nxt_ac;
+                }
+                box_tree.clearChildren(first_ib_left_id);
+                for (aid of absorbed.items) {
+                    box_tree.appendChild(inline_box_id, aid);
+                }
+            }
 
             const skip_empty_left: bool = seg.child_count == 0
+                && !(is_first_seg && absorb_first_ib_left)
                 && left_inline_start == found_pos
                 && !br_inlineHasVisibleEdge(orig_inline.style, true);
             if (!skip_empty_left) {
@@ -2110,6 +2183,12 @@ pub fn splitBlockInInlineDetailed(
             let bi: u32 = seg.start_child_index;
             while (bi < seg.end_child_index) : (bi += 1) {
                 const blk_id = plan.child_ids.items[@as(usize, bi)];
+                if (absorb_first_ib_left && seg_i == 1 && bi == seg.start_child_index && blk_id == first_ib_left_id) {
+                    continue;
+                }
+                if (absorb_last_ib_right && seg_i + 2 == seg_count && bi + 1 == seg.end_child_index && blk_id == last_ib_right_id) {
+                    continue;
+                }
                 if (box_tree.isValid(blk_id)) {
                     let p_blk = *box_tree.nodes.items[@as(usize, blk_id)];
                     if (p_blk.owner_dom_node == NULL_NODE || p_blk.owner_dom_node == p_blk.dom_node) {
@@ -2121,6 +2200,7 @@ pub fn splitBlockInInlineDetailed(
             }
         } else {
             const skip_empty_right: bool = seg.child_count == 0
+                && !(is_last_seg && absorb_last_ib_right)
                 && (!is_last_seg || found_pos + 1 == right_inline_end)
                 && !br_inlineHasVisibleEdge(orig_inline.style, false);
             if (!skip_empty_right) {
@@ -2138,10 +2218,34 @@ pub fn splitBlockInInlineDetailed(
                     anonymous_reason: .InlineSplitContinuation,
                     formatting_context: .None,
                 })?;
-                let p_cont = *box_tree.nodes.items[@as(usize, cont_id)];
-                applyIbSplitBorderEdges(*p_cont.style, seg.edges);
+                {
+                    let p_cont = *box_tree.nodes.items[@as(usize, cont_id)];
+                    const is_rtl_c = p_cont.style.taffy_style.direction == .Rtl;
+                    applyIbSplitBorderEdges(*p_cont.style, seg.edges);
+                    if (!seg.edges.has_inline_start_border) {
+                        if (is_rtl_c) { p_cont.ib_open_right = true; } else { p_cont.ib_open_left = true; }
+                    }
+                    if (!seg.edges.has_inline_end_border) {
+                        if (is_rtl_c) { p_cont.ib_open_left = true; } else { p_cont.ib_open_right = true; }
+                    }
+                }
                 summary.continuation_count += 1;
 
+                if (is_last_seg && absorb_last_ib_right && box_tree.isValid(last_ib_right_id)) {
+                    let absorbed_r = ManagedVec<u32>.init(allocator);
+                    defer absorbed_r.deinit();
+                    let ar = box_tree.nodes.items[@as(usize, last_ib_right_id)].first_child;
+                    while (ar != NULL_BOX_ID && box_tree.isValid(ar)) {
+                        const nxt_ar = box_tree.nodes.items[@as(usize, ar)].next_sibling;
+                        absorbed_r.push(ar)?;
+                        if (nxt_ar == ar) break;
+                        ar = nxt_ar;
+                    }
+                    box_tree.clearChildren(last_ib_right_id);
+                    for (aid of absorbed_r.items) {
+                        box_tree.appendChild(cont_id, aid);
+                    }
+                }
                 let ci: u32 = seg.start_child_index;
                 while (ci < seg.end_child_index) : (ci += 1) {
                     box_tree.appendChild(cont_id, plan.child_ids.items[@as(usize, ci)]);

@@ -3,6 +3,7 @@
 // Migrated from src/js/shim/element/html-classes.js lines 1013-3499
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { webidlInstallIframeRealm } from "./realm_proto_impl.cp";
 
 import {
     JSRuntime,
@@ -2771,13 +2772,33 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    }
             \\    var resolved = "";
             \\    try {
-            \\      var base = (current && String(current).startsWith("about:srcdoc"))
-            \\        ? "about:srcdoc"
-            \\        : ((contentWindow && contentWindow.document && contentWindow.document.baseURI && contentWindow.document.baseURI !== "about:blank")
-            \\          ? contentWindow.document.baseURI
-            \\          : ((typeof document !== "undefined" && document.baseURI)
-            \\            ? document.baseURI
-            \\            : (globalThis.location ? globalThis.location.href : "about:blank")));
+            \\      var callerBase = "";
+            \\      try {
+            \\        var _stkNav = globalThis.__capsurf_active_window_stack;
+            \\        if (Array.isArray(_stkNav) && _stkNav.length > 0) {
+            \\          var _cwNav = _stkNav[_stkNav.length - 1];
+            \\          var _rawCwNav = (_cwNav && _cwNav.__capsurf_raw_win) || _cwNav;
+            \\          var _rawTgtNav = (contentWindow && contentWindow.__capsurf_raw_win) || contentWindow;
+            \\          if (_rawCwNav && _rawCwNav !== _rawTgtNav) {
+            \\            var _cDocBase = (_rawCwNav.document && _rawCwNav.document.baseURI) ? String(_rawCwNav.document.baseURI) : "";
+            \\            var _cLocHref = (_rawCwNav.location && _rawCwNav.location.href) ? String(_rawCwNav.location.href) : "";
+            \\            if (_cDocBase && _cDocBase !== "about:blank" && !_cDocBase.startsWith("about:srcdoc")) {
+            \\              callerBase = _cDocBase;
+            \\            } else if (_cLocHref && _cLocHref !== "about:blank" && !_cLocHref.startsWith("about:srcdoc")) {
+            \\              callerBase = _cLocHref;
+            \\            }
+            \\          }
+            \\        }
+            \\      } catch (_eCb) {}
+            \\      var base = callerBase
+            \\        ? callerBase
+            \\        : ((current && String(current).startsWith("about:srcdoc"))
+            \\          ? "about:srcdoc"
+            \\          : ((contentWindow && contentWindow.document && contentWindow.document.baseURI && contentWindow.document.baseURI !== "about:blank")
+            \\            ? contentWindow.document.baseURI
+            \\            : ((typeof document !== "undefined" && document.baseURI)
+            \\              ? document.baseURI
+            \\              : (globalThis.location ? globalThis.location.href : "about:blank"))));
             \\      resolved = new URL(inputStr, base).toString();
             \\    } catch (e) {
             \\      var FrameDOMException = (contentWindow && contentWindow.DOMException) ||
@@ -2803,8 +2824,8 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\      var oldUrl = current;
             \\      current = resolved;
             \\      if (contentWindow && contentWindow.document) {
-            \\        try { contentWindow.document.URL = resolved; } catch (_) {}
-            \\        try { contentWindow.document.documentURI = resolved; } catch (_) {}
+            \\        try { contentWindow.document._url = resolved; } catch (_) {}
+            \\        try { contentWindow.document._documentURI = resolved; } catch (_) {}
             \\      }
             \\      if (oldUrl !== resolved && contentWindow && typeof contentWindow.dispatchEvent === "function") {
             \\        var parentWin = (contentWindow && contentWindow.parent) || globalThis;
@@ -3440,8 +3461,10 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "Array", "Object", "String", "Number", "Boolean", "Symbol",
             \\    "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
             \\    "JSON", "Math", "Node", "Element", "Document", "HTMLDocument", "XMLDocument", "DocumentFragment",
-            \\    "Text", "Comment", "CharacterData", "DocumentType", "Attr",
+            \\    "Text", "Comment", "CharacterData", "DocumentType", "Attr", "ProcessingInstruction",
             \\    "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "BroadcastChannel", "NodeList", "HTMLCollection",
+            \\    "DOMImplementation", "NamedNodeMap", "NodeIterator", "TreeWalker",
+            \\    "FontFace", "FontFaceSet", "CanvasRenderingContext2D", "ImageData", "Uint8ClampedArray", "HTMLCanvasElement",
             \\    "DOMParser", "Range", "StaticRange", "Selection", "URL", "URLSearchParams",
             \\    "Blob", "FormData", "Headers", "Request", "Response",
             \\    "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
@@ -3471,8 +3494,22 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    queueMicrotask: 1, btoa: 1, atob: 1,
             \\    getComputedStyle: 1, matchMedia: 1, structuredClone: 1, fetch: 1
             \\  };
-            \\  var wrapIframeRealmCb = function (cb) {
+            \\  var isWinDead = function (w) {
+            \\    var cur = w;
+            \\    for (var d = 0; cur && d < 16; d++) {
+            \\      var rawCur = cur.__capsurf_raw_win || cur;
+            \\      if (cur._detached || cur._capsurf_closed || rawCur._detached || rawCur._capsurf_closed) return true;
+            \\      var fe = cur._frameElement || rawCur._frameElement;
+            \\      if (fe && fe._isTopLevelPopup && fe.isConnected === false) return true;
+            \\      var p = cur._capsurf_parentWin || rawCur._capsurf_parentWin;
+            \\      if (!p || p === cur) break;
+            \\      cur = p;
+            \\    }
+            \\    return false;
+            \\  };
+            \\  var wrapIframeRealmCb = function (cb, checkAlive) {
             \\    return function () {
+            \\      if (checkAlive && isWinDead(win)) return;
             \\      var stk = globalThis.__capsurf_active_window_stack;
             \\      if (Array.isArray(stk)) stk.push(win);
             \\      try { return cb.apply(win, arguments); } finally {
@@ -3489,11 +3526,24 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        win[key] = markNativeFn(pgVal.bind(win), key);
             \\      } else if ((key === "setTimeout" || key === "setInterval") && typeof pgVal === "function") {
             \\        (function (origFn, kName) {
+            \\          var clearFn = kName === "setInterval" ? getPg("clearInterval") : null;
             \\          win[kName] = markNativeFn(function (cb) {
+            \\            if (isWinDead(win)) return 0;
             \\            if (typeof cb === "function") {
             \\              var args = Array.prototype.slice.call(arguments);
-            \\              args[0] = wrapIframeRealmCb(cb);
-            \\              return origFn.apply(pageGlobal, args);
+            \\              var tidRef = { id: 0 };
+            \\              var wrappedCb = wrapIframeRealmCb(cb, true);
+            \\              args[0] = kName === "setInterval"
+            \\                ? function () {
+            \\                    if (isWinDead(win)) {
+            \\                      if (typeof clearFn === "function" && tidRef.id) { try { clearFn.call(pageGlobal, tidRef.id); } catch (_) {} }
+            \\                      return;
+            \\                    }
+            \\                    return wrappedCb.apply(this, arguments);
+            \\                  }
+            \\                : wrappedCb;
+            \\              tidRef.id = origFn.apply(pageGlobal, args);
+            \\              return tidRef.id;
             \\            }
             \\            return origFn.apply(pageGlobal, arguments);
             \\          }, kName);
@@ -3623,8 +3673,88 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameMessageChannel, "MessageChannel");
             \\    win.MessageChannel = FrameMessageChannel;
             \\  }
+            \\  var BaseWorker = getPg("Worker");
+            \\  if (typeof BaseWorker === "function" && (!win.Worker || win.Worker === BaseWorker)) {
+            \\    var FrameWorker = function Worker(scriptURL, options) {
+            \\      if (!(this instanceof FrameWorker)) {
+            \\        throw new TypeError("Failed to construct 'Worker': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+            \\      }
+            \\      var prev = globalThis.__capsurf_bc_ctor_win;
+            \\      globalThis.__capsurf_bc_ctor_win = win;
+            \\      try {
+            \\        return Reflect.construct(BaseWorker, arguments, new.target || FrameWorker);
+            \\      } finally {
+            \\        globalThis.__capsurf_bc_ctor_win = prev;
+            \\      }
+            \\    };
+            \\    FrameWorker.prototype = BaseWorker.prototype;
+            \\    Object.setPrototypeOf(FrameWorker, BaseWorker);
+            \\    markNativeFn(FrameWorker, "Worker");
+            \\    win.Worker = FrameWorker;
+            \\  }
+            \\  var BaseSharedWorker = getPg("SharedWorker");
+            \\  if (typeof BaseSharedWorker === "function" && (!win.SharedWorker || win.SharedWorker === BaseSharedWorker)) {
+            \\    var FrameSharedWorker = function SharedWorker(scriptURL, options) {
+            \\      if (!(this instanceof FrameSharedWorker)) {
+            \\        throw new TypeError("Failed to construct 'SharedWorker': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+            \\      }
+            \\      var prev = globalThis.__capsurf_bc_ctor_win;
+            \\      globalThis.__capsurf_bc_ctor_win = win;
+            \\      try {
+            \\        return Reflect.construct(BaseSharedWorker, arguments, new.target || FrameSharedWorker);
+            \\      } finally {
+            \\        globalThis.__capsurf_bc_ctor_win = prev;
+            \\      }
+            \\    };
+            \\    FrameSharedWorker.prototype = BaseSharedWorker.prototype;
+            \\    Object.setPrototypeOf(FrameSharedWorker, BaseSharedWorker);
+            \\    markNativeFn(FrameSharedWorker, "SharedWorker");
+            \\    win.SharedWorker = FrameSharedWorker;
+            \\  }
+            \\  var baseNav = getPg("navigator");
+            \\  if (baseNav && baseNav.serviceWorker) {
+            \\    var frameNav = win.navigator;
+            \\    if (!frameNav || frameNav === baseNav) {
+            \\      frameNav = Object.create(baseNav);
+            \\      try {
+            \\        Object.defineProperty(win, "navigator", { value: frameNav, writable: true, enumerable: true, configurable: true });
+            \\      } catch (_navDef) {
+            \\        win.navigator = frameNav;
+            \\      }
+            \\    }
+            \\    if (!Object.prototype.hasOwnProperty.call(frameNav, "serviceWorker") || frameNav.serviceWorker === baseNav.serviceWorker) {
+            \\      var frameSW = Object.create(baseNav.serviceWorker);
+            \\      Object.defineProperty(frameSW, "_ownerWin", { value: win, writable: true, enumerable: false, configurable: true });
+            \\      Object.defineProperty(frameSW, "_sharedContainer", { value: baseNav.serviceWorker, writable: true, enumerable: false, configurable: true });
+            \\      try {
+            \\        Object.defineProperty(frameNav, "serviceWorker", { value: frameSW, writable: true, enumerable: true, configurable: true });
+            \\      } catch (_swDef) {
+            \\        frameNav.serviceWorker = frameSW;
+            \\      }
+            \\    }
+            \\  }
             \\  if (!Object.getOwnPropertyDescriptor(win, "test_driver_internal")) {
             \\    var _tdi = undefined;
+            \\    var _patchFrameTestDriver = function(tdObj, tdiObj) {
+            \\      if (!tdObj || typeof tdObj !== "object" || tdObj.__capsurf_frame_td_patched) return;
+            \\      try { tdObj.__capsurf_frame_td_patched = true; } catch (_eP) {}
+            \\      var origBless = tdObj.bless;
+            \\      tdObj.bless = function(intent, action, context) {
+            \\        var targetWin = (context && typeof context === "object") ? context : win;
+            \\        var fn = (tdiObj && typeof tdiObj.bless === "function")
+            \\          ? tdiObj.bless
+            \\          : (typeof pageGlobal.__capsurf_test_driver_bless === "function" ? pageGlobal.__capsurf_test_driver_bless : null);
+            \\        if (typeof fn === "function") return fn(intent, action, targetWin);
+            \\        if (typeof origBless === "function") return origBless.call(tdObj, intent, action, context);
+            \\        return Promise.resolve(typeof action === "function" ? action() : null);
+            \\      };
+            \\      var origSetCtx = tdObj.set_test_context;
+            \\      tdObj.set_test_context = function(context) {
+            \\        try {
+            \\          if (typeof origSetCtx === "function") return origSetCtx.call(tdObj, context);
+            \\        } catch (_eCtx) {}
+            \\      };
+            \\    };
             \\    Object.defineProperty(win, "test_driver_internal", {
             \\      configurable: true,
             \\      enumerable: true,
@@ -3632,14 +3762,29 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      set: function(v) {
             \\        _tdi = v;
             \\        if (v && typeof v === "object") {
-            \\          var hooks = ["send_keys", "click", "action_sequence", "bless", "get_computed_label", "get_computed_role", "set_permission"];
+            \\          var hooks = ["send_keys", "click", "action_sequence", "bless", "get_computed_label", "get_computed_role", "set_permission", "set_test_context"];
             \\          var anyHook = false;
             \\          for (var hi = 0; hi < hooks.length; hi++) {
             \\            var hk = hooks[hi];
             \\            var fn = pageGlobal["__capsurf_test_driver_" + hk];
-            \\            if (typeof fn === "function") { v[hk] = fn; anyHook = true; }
+            \\            if (typeof fn === "function") {
+            \\              if (hk === "bless") {
+            \\                (function(blessFn) {
+            \\                  v.bless = function(intent, action, context) {
+            \\                    var targetWin = (context && typeof context === "object") ? context : win;
+            \\                    return blessFn(intent, action, targetWin);
+            \\                  };
+            \\                })(fn);
+            \\              } else {
+            \\                v[hk] = fn;
+            \\              }
+            \\              anyHook = true;
+            \\            }
             \\          }
             \\          if (anyHook) v.in_automation = true;
+            \\          if (win.test_driver && typeof win.test_driver === "object") {
+            \\            _patchFrameTestDriver(win.test_driver, v);
+            \\          }
             \\        }
             \\      }
             \\    });
@@ -3673,8 +3818,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          var base = (win.document && win.document.URL) || (win.location && win.location.href) || "about:blank";
             \\          var resolved = new pageGlobal.URL(String(url), base).href;
             \\          if (win.document) {
-            \\            try { win.document.URL = resolved; } catch (_) {}
-            \\            try { win.document.documentURI = resolved; } catch (_) {}
+            \\            try { win.document._url = resolved; } catch (_) {}
+            \\            try { win.document._documentURI = resolved; } catch (_) {}
             \\            try { win.document.baseURI = resolved; } catch (_) {}
             \\          }
             \\          if (win.location && typeof win.location._setCurrentNoNav === "function") {
@@ -3927,14 +4072,30 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      var stk = globalThis.__capsurf_active_window_stack;
             \\      if (Array.isArray(stk)) stk.push(win);
             \\      try {
-            \\        return pageGlobal.open.call(win, url, target, features);
+            \\        var pOpen = pageGlobal.__capsurf_raw_open || pageGlobal.open;
+            \\        return pOpen.call(pOpen === pageGlobal.open ? pageGlobal : win, url, target, features);
             \\      } finally {
             \\        if (Array.isArray(stk)) stk.pop();
             \\      }
             \\    };
             \\  }
             \\  if (pageGlobal.fetch) {
-            \\    win.fetch = function (resource, init) { return pageGlobal.fetch.call(win, resource, init); };
+            \\    win.fetch = function (resource, init) {
+            \\      var resolvedRes = resource;
+            \\      if (typeof resource === "string" && resource.indexOf("://") === -1 && !/^[A-Za-z][A-Za-z0-9+.-]*:/i.test(resource)) {
+            \\        try {
+            \\          var baseHref = (win.document && win.document.baseURI && win.document.baseURI !== "about:blank")
+            \\            ? String(win.document.baseURI)
+            \\            : ((win.location && win.location.href) ? String(win.location.href) : "");
+            \\          if (baseHref && baseHref !== "about:blank" && !baseHref.startsWith("about:srcdoc") && typeof pageGlobal.URL === "function") {
+            \\            resolvedRes = new pageGlobal.URL(resource, baseHref).href;
+            \\          }
+            \\        } catch (_eFu) {}
+            \\      }
+            \\      if (arguments.length === 0) return pageGlobal.fetch.call(pageGlobal);
+            \\      if (arguments.length === 1) return pageGlobal.fetch.call(pageGlobal, resolvedRes);
+            \\      return pageGlobal.fetch.call(pageGlobal, resolvedRes, init);
+            \\    };
             \\  }
             \\  if (win.eval === undefined) {
             \\    win.eval = function (code) {
@@ -3992,6 +4153,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
         JS_FreeValue(ctx, r);
     }
     JS_FreeValue(ctx, helper);
+
+    webidlInstallIframeRealm(ctx, win);
 
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, win, "EventTarget") };
     if (iiIsObjectOrFunction(et_ctor)) {
@@ -4148,6 +4311,408 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          });
             \\          var lsVal = win._opaqueSandbox ? opaqueStorage : win.localStorage;
             \\          var ssVal = win._opaqueSandbox ? opaqueStorage : win.sessionStorage;
+            \\          var lexEnv = win.__capsurf_lex_env;
+            \\          if (!lexEnv) {
+            \\            lexEnv = Object.create(null);
+            \\            try {
+            \\              Object.defineProperty(win, "__capsurf_lex_env", {
+            \\                value: lexEnv,
+            \\                writable: true,
+            \\                enumerable: false,
+            \\                configurable: true
+            \\              });
+            \\            } catch (_leDef) {
+            \\              win.__capsurf_lex_env = lexEnv;
+            \\            }
+            \\          }
+            \\          var scanTopLevelLexDecls = function (src) {
+            \\            var out = [];
+            \\            var seen = Object.create(null);
+            \\            var len = src.length;
+            \\            var pos = 0;
+            \\            var isIdStart = function (c) {
+            \\              return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+            \\            };
+            \\            var isIdPart = function (c) {
+            \\              return isIdStart(c) || (c >= 48 && c <= 57);
+            \\            };
+            \\            var addName = function (n) {
+            \\              if (n && !seen[n]) { seen[n] = 1; out.push(n); }
+            \\            };
+            \\            var skipWsAndComments = function (stopAtNewline) {
+            \\              while (pos < len) {
+            \\                var ch = src.charCodeAt(pos);
+            \\                if (ch === 32 || ch === 9 || ch === 12 || ch === 11 || ch === 0xFEFF) {
+            \\                  pos++;
+            \\                } else if (ch === 10 || ch === 13) {
+            \\                  if (stopAtNewline) return false;
+            \\                  pos++;
+            \\                } else if (ch === 47 && pos + 1 < len) {
+            \\                  var nch = src.charCodeAt(pos + 1);
+            \\                  if (nch === 47) {
+            \\                    pos += 2;
+            \\                    while (pos < len && src.charCodeAt(pos) !== 10 && src.charCodeAt(pos) !== 13) pos++;
+            \\                  } else if (nch === 42) {
+            \\                    var hadNl = false;
+            \\                    pos += 2;
+            \\                    while (pos + 1 < len && !(src.charCodeAt(pos) === 42 && src.charCodeAt(pos + 1) === 47)) {
+            \\                      if (src.charCodeAt(pos) === 10 || src.charCodeAt(pos) === 13) hadNl = true;
+            \\                      pos++;
+            \\                    }
+            \\                    if (pos + 1 < len) pos += 2; else pos = len;
+            \\                    if (stopAtNewline && hadNl) return true;
+            \\                  } else {
+            \\                    break;
+            \\                  }
+            \\                } else {
+            \\                  break;
+            \\                }
+            \\              }
+            \\              return false;
+            \\            };
+            \\            var skipQuoted = function (quote) {
+            \\              pos++;
+            \\              while (pos < len) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 92) { pos += 2; continue; }
+            \\                pos++;
+            \\                if (c === quote) return;
+            \\              }
+            \\            };
+            \\            var skipTemplate = function () {
+            \\              pos++;
+            \\              while (pos < len) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 92) { pos += 2; continue; }
+            \\                if (c === 96) { pos++; return; }
+            \\                if (c === 36 && pos + 1 < len && src.charCodeAt(pos + 1) === 123) {
+            \\                  pos += 2;
+            \\                  var td = 1;
+            \\                  while (pos < len && td > 0) {
+            \\                    var tc = src.charCodeAt(pos);
+            \\                    if (tc === 39 || tc === 34) { skipQuoted(tc); continue; }
+            \\                    if (tc === 96) { skipTemplate(); continue; }
+            \\                    if (tc === 47 && pos + 1 < len && (src.charCodeAt(pos + 1) === 47 || src.charCodeAt(pos + 1) === 42)) {
+            \\                      skipWsAndComments(false); continue;
+            \\                    }
+            \\                    if (tc === 123) td++;
+            \\                    else if (tc === 125) td--;
+            \\                    pos++;
+            \\                  }
+            \\                  continue;
+            \\                }
+            \\                pos++;
+            \\              }
+            \\            };
+            \\            var skipRegex = function () {
+            \\              pos++;
+            \\              var inClass = false;
+            \\              while (pos < len) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 92) { pos += 2; continue; }
+            \\                if (c === 10 || c === 13) return;
+            \\                pos++;
+            \\                if (c === 91) inClass = true;
+            \\                else if (c === 93) inClass = false;
+            \\                else if (c === 47 && !inClass) {
+            \\                  while (pos < len && isIdPart(src.charCodeAt(pos))) pos++;
+            \\                  return;
+            \\                }
+            \\              }
+            \\            };
+            \\            var readIdent = function () {
+            \\              var s = pos;
+            \\              if (pos < len && isIdStart(src.charCodeAt(pos))) {
+            \\                pos++;
+            \\                while (pos < len && isIdPart(src.charCodeAt(pos))) pos++;
+            \\              }
+            \\              return src.slice(s, pos);
+            \\            };
+            \\            var skipBalanced = function (openCh, closeCh) {
+            \\              if (pos >= len || src.charCodeAt(pos) !== openCh) return;
+            \\              pos++;
+            \\              var d = 1;
+            \\              while (pos < len && d > 0) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 39 || c === 34) { skipQuoted(c); continue; }
+            \\                if (c === 96) { skipTemplate(); continue; }
+            \\                if (c === 47 && pos + 1 < len && (src.charCodeAt(pos + 1) === 47 || src.charCodeAt(pos + 1) === 42)) {
+            \\                  skipWsAndComments(false); continue;
+            \\                }
+            \\                if (c === openCh) d++;
+            \\                else if (c === closeCh) d--;
+            \\                pos++;
+            \\              }
+            \\            };
+            \\            var skipDefaultInPattern = function (stopCode) {
+            \\              skipWsAndComments(false);
+            \\              if (pos >= len || src.charCodeAt(pos) !== 61 || src.charCodeAt(pos + 1) === 61 || src.charCodeAt(pos + 1) === 62) return;
+            \\              pos++;
+            \\              var db = 0, dp = 0, dk = 0;
+            \\              while (pos < len) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 39 || c === 34) { skipQuoted(c); continue; }
+            \\                if (c === 96) { skipTemplate(); continue; }
+            \\                if (c === 47 && pos + 1 < len && (src.charCodeAt(pos + 1) === 47 || src.charCodeAt(pos + 1) === 42)) {
+            \\                  skipWsAndComments(false); continue;
+            \\                }
+            \\                if (db === 0 && dp === 0 && dk === 0 && (c === 44 || c === stopCode)) return;
+            \\                if (c === 123) db++;
+            \\                else if (c === 125) { if (db > 0) db--; }
+            \\                else if (c === 40) dp++;
+            \\                else if (c === 41) { if (dp > 0) dp--; }
+            \\                else if (c === 91) dk++;
+            \\                else if (c === 93) { if (dk > 0) dk--; }
+            \\                pos++;
+            \\              }
+            \\            };
+            \\            var parsePattern = function () {
+            \\              skipWsAndComments(false);
+            \\              if (pos >= len) return false;
+            \\              var c = src.charCodeAt(pos);
+            \\              if (isIdStart(c)) {
+            \\                addName(readIdent());
+            \\                return true;
+            \\              }
+            \\              if (c === 123) {
+            \\                pos++;
+            \\                while (pos < len) {
+            \\                  skipWsAndComments(false);
+            \\                  if (pos >= len) break;
+            \\                  var hc = src.charCodeAt(pos);
+            \\                  if (hc === 125) { pos++; break; }
+            \\                  if (hc === 44) { pos++; continue; }
+            \\                  if (hc === 46 && src.charCodeAt(pos + 1) === 46 && src.charCodeAt(pos + 2) === 46) {
+            \\                    pos += 3;
+            \\                    skipWsAndComments(false);
+            \\                    if (pos < len && isIdStart(src.charCodeAt(pos))) addName(readIdent());
+            \\                    continue;
+            \\                  }
+            \\                  if (hc === 91) {
+            \\                    skipBalanced(91, 93);
+            \\                    skipWsAndComments(false);
+            \\                    if (pos < len && src.charCodeAt(pos) === 58) {
+            \\                      pos++;
+            \\                      parsePattern();
+            \\                      skipDefaultInPattern(125);
+            \\                    }
+            \\                    continue;
+            \\                  }
+            \\                  var propId = "";
+            \\                  if (hc === 39 || hc === 34) {
+            \\                    skipQuoted(hc);
+            \\                  } else if (isIdStart(hc)) {
+            \\                    propId = readIdent();
+            \\                  } else if (hc >= 48 && hc <= 57) {
+            \\                    while (pos < len && (isIdPart(src.charCodeAt(pos)) || src.charCodeAt(pos) === 46)) pos++;
+            \\                  } else {
+            \\                    pos++;
+            \\                    continue;
+            \\                  }
+            \\                  skipWsAndComments(false);
+            \\                  if (pos < len && src.charCodeAt(pos) === 58) {
+            \\                    pos++;
+            \\                    parsePattern();
+            \\                    skipDefaultInPattern(125);
+            \\                  } else {
+            \\                    if (propId) addName(propId);
+            \\                    skipDefaultInPattern(125);
+            \\                  }
+            \\                }
+            \\                return true;
+            \\              }
+            \\              if (c === 91) {
+            \\                pos++;
+            \\                while (pos < len) {
+            \\                  skipWsAndComments(false);
+            \\                  if (pos >= len) break;
+            \\                  var ac = src.charCodeAt(pos);
+            \\                  if (ac === 93) { pos++; break; }
+            \\                  if (ac === 44) { pos++; continue; }
+            \\                  if (ac === 46 && src.charCodeAt(pos + 1) === 46 && src.charCodeAt(pos + 2) === 46) {
+            \\                    pos += 3;
+            \\                    parsePattern();
+            \\                    continue;
+            \\                  }
+            \\                  var beforePos = pos;
+            \\                  parsePattern();
+            \\                  skipDefaultInPattern(93);
+            \\                  if (pos === beforePos) pos++;
+            \\                }
+            \\                return true;
+            \\              }
+            \\              return false;
+            \\            };
+            \\            var regexPrevKeywords = {
+            \\              "return": 1, "typeof": 1, "case": 1, "throw": 1, "yield": 1,
+            \\              "await": 1, "in": 1, "of": 1, "else": 1, "do": 1, "delete": 1,
+            \\              "void": 1, "new": 1, "instanceof": 1
+            \\            };
+            \\            var binOpKw = {
+            \\              "new": 1, "typeof": 1, "void": 1, "delete": 1, "await": 1,
+            \\              "yield": 1, "async": 1, "function": 1, "class": 1, "in": 1,
+            \\              "instanceof": 1, "extends": 1
+            \\            };
+            \\            var isRegexAllowedAfter = function (lastTok, lastCh) {
+            \\              if (!lastTok && !lastCh) return true;
+            \\              if (lastTok && regexPrevKeywords[lastTok] === 1) return true;
+            \\              return "([{,;:!&=|?+-*%^~<>".indexOf(lastCh) !== -1;
+            \\            };
+            \\            var shouldBreakOnAsi = function () {
+            \\              var saved = pos;
+            \\              skipWsAndComments(false);
+            \\              var nc = pos < len ? src.charCodeAt(pos) : 0;
+            \\              var nc2 = pos + 1 < len ? src.charCodeAt(pos + 1) : 0;
+            \\              var nw = (pos < len && isIdStart(nc)) ? readIdent() : "";
+            \\              pos = saved;
+            \\              if (nc === 44 || nc === 59) return true;
+            \\              if (nc === 46 || nc === 63 || nc === 58 || nc === 43 || nc === 45 || nc === 42 || nc === 47 || nc === 37 || nc === 38 || nc === 124 || nc === 94 || nc === 60 || nc === 62 || nc === 61 || nc === 40 || nc === 91 || nc === 96) {
+            \\                return false;
+            \\              }
+            \\              if (nc === 33 && nc2 === 61) return false;
+            \\              if (nw === "in" || nw === "instanceof") return false;
+            \\              return true;
+            \\            };
+            \\            var skipInitializer = function () {
+            \\              var db = 0, dp = 0, dk = 0;
+            \\              var sawValue = false;
+            \\              var endedWithOp = true;
+            \\              var lastTok = "";
+            \\              var lastCh = "=";
+            \\              while (pos < len) {
+            \\                var c = src.charCodeAt(pos);
+            \\                if (c === 32 || c === 9 || c === 12 || c === 11 || c === 0xFEFF) { pos++; continue; }
+            \\                if (c === 10 || c === 13) {
+            \\                  pos++;
+            \\                  if (db === 0 && dp === 0 && dk === 0 && sawValue && !endedWithOp && shouldBreakOnAsi()) return;
+            \\                  continue;
+            \\                }
+            \\                if (c === 47 && pos + 1 < len) {
+            \\                  var n2 = src.charCodeAt(pos + 1);
+            \\                  if (n2 === 47 || n2 === 42) {
+            \\                    var commentNl = skipWsAndComments(true);
+            \\                    if (commentNl && db === 0 && dp === 0 && dk === 0 && sawValue && !endedWithOp && shouldBreakOnAsi()) return;
+            \\                    continue;
+            \\                  }
+            \\                  if (isRegexAllowedAfter(lastTok, lastCh)) {
+            \\                    skipRegex();
+            \\                    sawValue = true; endedWithOp = false; lastTok = ""; lastCh = ")";
+            \\                    continue;
+            \\                  }
+            \\                }
+            \\                if (c === 39 || c === 34) {
+            \\                  skipQuoted(c);
+            \\                  sawValue = true; endedWithOp = false; lastTok = ""; lastCh = "\"";
+            \\                  continue;
+            \\                }
+            \\                if (c === 96) {
+            \\                  skipTemplate();
+            \\                  sawValue = true; endedWithOp = false; lastTok = ""; lastCh = "`";
+            \\                  continue;
+            \\                }
+            \\                if (db === 0 && dp === 0 && dk === 0 && (c === 59 || c === 44)) return;
+            \\                if (c === 123) { db++; lastTok = ""; lastCh = "{"; endedWithOp = true; pos++; continue; }
+            \\                if (c === 125) { if (db > 0) db--; sawValue = true; endedWithOp = false; lastTok = ""; lastCh = "}"; pos++; continue; }
+            \\                if (c === 40) { dp++; lastTok = ""; lastCh = "("; endedWithOp = true; pos++; continue; }
+            \\                if (c === 41) { if (dp > 0) dp--; sawValue = true; endedWithOp = false; lastTok = ""; lastCh = ")"; pos++; continue; }
+            \\                if (c === 91) { dk++; lastTok = ""; lastCh = "["; endedWithOp = true; pos++; continue; }
+            \\                if (c === 93) { if (dk > 0) dk--; sawValue = true; endedWithOp = false; lastTok = ""; lastCh = "]"; pos++; continue; }
+            \\                if (isIdStart(c)) {
+            \\                  var w = readIdent();
+            \\                  lastTok = w; lastCh = "";
+            \\                  if (binOpKw[w] === 1) { endedWithOp = true; }
+            \\                  else { sawValue = true; endedWithOp = false; }
+            \\                  continue;
+            \\                }
+            \\                if (c >= 48 && c <= 57) {
+            \\                  while (pos < len && (isIdPart(src.charCodeAt(pos)) || src.charCodeAt(pos) === 46)) pos++;
+            \\                  sawValue = true; endedWithOp = false; lastTok = ""; lastCh = "0";
+            \\                  continue;
+            \\                }
+            \\                if (c === 61 && pos + 1 < len && src.charCodeAt(pos + 1) === 62) {
+            \\                  pos += 2; endedWithOp = true; lastTok = ""; lastCh = ">";
+            \\                  continue;
+            \\                }
+            \\                if ((c === 43 || c === 45) && pos + 1 < len && src.charCodeAt(pos + 1) === c && sawValue && !endedWithOp) {
+            \\                  pos += 2; lastTok = ""; lastCh = ")";
+            \\                  continue;
+            \\                }
+            \\                lastTok = ""; lastCh = src.charAt(pos);
+            \\                endedWithOp = true;
+            \\                pos++;
+            \\              }
+            \\            };
+            \\            var brace = 0, paren = 0, bracket = 0;
+            \\            var lastTok = "";
+            \\            var lastCh = "";
+            \\            while (pos < len) {
+            \\              var c = src.charCodeAt(pos);
+            \\              if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11 || c === 0xFEFF) { pos++; continue; }
+            \\              if (c === 47 && pos + 1 < len) {
+            \\                var nc2 = src.charCodeAt(pos + 1);
+            \\                if (nc2 === 47 || nc2 === 42) { skipWsAndComments(false); continue; }
+            \\                if (isRegexAllowedAfter(lastTok, lastCh)) {
+            \\                  skipRegex();
+            \\                  lastTok = ""; lastCh = ")";
+            \\                  continue;
+            \\                }
+            \\              }
+            \\              if (c === 39 || c === 34) { skipQuoted(c); lastTok = ""; lastCh = "\""; continue; }
+            \\              if (c === 96) { skipTemplate(); lastTok = ""; lastCh = "`"; continue; }
+            \\              if (c === 123) { brace++; lastTok = ""; lastCh = "{"; pos++; continue; }
+            \\              if (c === 125) { if (brace > 0) brace--; lastTok = ""; lastCh = "}"; pos++; continue; }
+            \\              if (c === 40) { paren++; lastTok = ""; lastCh = "("; pos++; continue; }
+            \\              if (c === 41) { if (paren > 0) paren--; lastTok = ""; lastCh = ")"; pos++; continue; }
+            \\              if (c === 91) { bracket++; lastTok = ""; lastCh = "["; pos++; continue; }
+            \\              if (c === 93) { if (bracket > 0) bracket--; lastTok = ""; lastCh = "]"; pos++; continue; }
+            \\              if (isIdStart(c)) {
+            \\                var w = readIdent();
+            \\                if (brace === 0 && paren === 0 && bracket === 0 && lastCh !== "." && (w === "const" || w === "let")) {
+            \\                  var afterKwPos = pos;
+            \\                  skipWsAndComments(false);
+            \\                  var nextC = pos < len ? src.charCodeAt(pos) : 0;
+            \\                  if (isIdStart(nextC) || nextC === 123 || nextC === 91) {
+            \\                    while (pos < len) {
+            \\                      if (!parsePattern()) break;
+            \\                      var afterPat = pos;
+            \\                      skipWsAndComments(false);
+            \\                      if (pos < len && src.charCodeAt(pos) === 61 && src.charCodeAt(pos + 1) !== 61 && src.charCodeAt(pos + 1) !== 62) {
+            \\                        pos++;
+            \\                        skipInitializer();
+            \\                        skipWsAndComments(false);
+            \\                      } else if (pos >= len || (src.charCodeAt(pos) !== 44 && src.charCodeAt(pos) !== 59)) {
+            \\                        pos = afterPat;
+            \\                        break;
+            \\                      }
+            \\                      if (pos < len && src.charCodeAt(pos) === 44) {
+            \\                        pos++;
+            \\                        skipWsAndComments(false);
+            \\                        continue;
+            \\                      }
+            \\                      if (pos < len && src.charCodeAt(pos) === 59) { pos++; }
+            \\                      break;
+            \\                    }
+            \\                    lastTok = ""; lastCh = ";";
+            \\                    continue;
+            \\                  } else {
+            \\                    pos = afterKwPos;
+            \\                  }
+            \\                }
+            \\                lastTok = w; lastCh = "";
+            \\                continue;
+            \\              }
+            \\              if (c >= 48 && c <= 57) {
+            \\                while (pos < len && (isIdPart(src.charCodeAt(pos)) || src.charCodeAt(pos) === 46)) pos++;
+            \\                lastTok = ""; lastCh = "0";
+            \\                continue;
+            \\              }
+            \\              lastTok = ""; lastCh = src.charAt(pos);
+            \\              pos++;
+            \\            }
+            \\            return out;
+            \\          };
+            \\          var lexDecls = [];
+            \\          try { lexDecls = scanTopLevelLexDecls(code); } catch (_ldErr) {}
             \\          var fnNames = [];
             \\          try {
             \\            code.replace(/(?:^|[;\n\r{}])\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g, function (_, n) {
@@ -4174,11 +4739,17 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          }
             \\          for (var vi = 0; vi < allTopVars.length; vi++) {
             \\            var vn = allTopVars[vi];
+            \\            if (vn in lexEnv || lexDecls.indexOf(vn) !== -1) continue;
             \\            if (!Object.prototype.hasOwnProperty.call(win, vn)) win[vn] = undefined;
             \\          }
             \\          var exportTail = fnNames.length > 0
             \\            ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof __capsurf_export_fn==='function'){__capsurf_export_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
             \\            : "";
+            \\          if (lexDecls.length > 0) {
+            \\            exportTail += (exportTail ? "" : "\n") + lexDecls.map(function (n) {
+            \\              return "try{if(typeof " + n + "!=='undefined')__capsurf_lex_env." + n + "=" + n + ";}catch(_){}";
+            \\            }).join("");
+            \\          }
             \\          var winCheckedBindSet = {
             \\            setInterval: 1, clearInterval: 1, setTimeout: 1, clearTimeout: 1,
             \\            addEventListener: 1, removeEventListener: 1, dispatchEvent: 1,
@@ -4187,12 +4758,13 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\            getComputedStyle: 1, matchMedia: 1, atob: 1, btoa: 1, fetch: 1,
             \\            structuredClone: 1, reportError: 1
             \\          };
-            \\          var scopeWin = (typeof Proxy === "function" && doc && typeof doc.getElementById === "function")
+            \\          var scopeWin = (typeof Proxy === "function")
             \\            ? new Proxy(win, {
             \\                has: function (t, prop) {
             \\                  if (prop === Symbol.unscopables || prop === "eval") return false;
+            \\                  if (typeof prop === "string" && prop in lexEnv) return true;
             \\                  if (prop in t) return true;
-            \\                  if (typeof prop === "string" && prop !== "undefined" && prop !== "constructor" && prop !== "prototype" && prop !== "__proto__") {
+            \\                  if (typeof prop === "string" && prop !== "undefined" && prop !== "constructor" && prop !== "prototype" && prop !== "__proto__" && doc && typeof doc.getElementById === "function") {
             \\                    try {
             \\                      if (doc.getElementById(prop)) return true;
             \\                    } catch (_ne) {}
@@ -4200,6 +4772,9 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                  return false;
             \\                },
             \\                get: function (t, prop) {
+            \\                  if (typeof prop === "string" && prop in lexEnv) {
+            \\                    return lexEnv[prop];
+            \\                  }
             \\                  if (prop in t) {
             \\                    var gv = Reflect.get(t, prop, t);
             \\                    if (typeof gv === "function" && typeof prop === "string" && winCheckedBindSet[prop] === 1) {
@@ -4216,6 +4791,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                  return undefined;
             \\                },
             \\                set: function (t, prop, value) {
+            \\                  if (typeof prop === "string" && prop in lexEnv) {
+            \\                    lexEnv[prop] = value;
+            \\                    return true;
+            \\                  }
             \\                  return Reflect.set(t, prop, value, t);
             \\                },
             \\                deleteProperty: function (t, prop) {
@@ -4261,13 +4840,19 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\              }
             \\            }
             \\            if (!efn) efn = compileWithLocals(s);
-            \\            return efn.apply(win, [
-            \\              win, doc, win.location, win.fetch, win, win,
-            \\              win.addEventListener.bind(win), win.removeEventListener.bind(win),
-            \\              win.postMessage.bind(win), win.parent, win.top, win.frames,
-            \\              win.frameElement, win.origin, lsVal, ssVal,
-            \\              globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval
-            \\            ].concat(localVals));
+            \\            var stk = globalThis.__capsurf_active_window_stack;
+            \\            if (Array.isArray(stk)) stk.push(win);
+            \\            try {
+            \\              return efn.apply(win, [
+            \\                win, doc, win.location, win.fetch, win, win,
+            \\                win.addEventListener.bind(win), win.removeEventListener.bind(win),
+            \\                win.postMessage.bind(win), win.parent, win.top, win.frames,
+            \\                win.frameElement, win.origin, lsVal, ssVal,
+            \\                globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval
+            \\              ].concat(localVals));
+            \\            } finally {
+            \\              if (Array.isArray(stk) && stk[stk.length - 1] === win) stk.pop();
+            \\            }
             \\          };
             \\          var wrappedCode = "with(__capsurf_scope){\n" + rewritten.code + exportTail + "\n}";
             \\          var fn;
@@ -4287,6 +4872,19 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                try { Object.defineProperty(vVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
             \\                if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
             \\                  try { globalThis.__capsurf_setCallbackRealm(vVal, win); } catch (_) {}
+            \\                }
+            \\              }
+            \\            }
+            \\          }
+            \\          for (var li2 = 0; li2 < lexDecls.length; li2++) {
+            \\            var lVal = lexEnv[lexDecls[li2]];
+            \\            if (lVal && (typeof lVal === "function" || typeof lVal === "object")) {
+            \\              var hasOwnLexRealm = false;
+            \\              try { hasOwnLexRealm = Object.prototype.hasOwnProperty.call(lVal, "__capsurf_realm"); } catch (_) {}
+            \\              if (!hasOwnLexRealm) {
+            \\                try { Object.defineProperty(lVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\                if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
+            \\                  try { globalThis.__capsurf_setCallbackRealm(lVal, win); } catch (_) {}
             \\                }
             \\              }
             \\            }
@@ -4383,7 +4981,17 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          if (allowed === null || allowed === undefined) return;
             \\        }
             \\        chain = chain.then(function () {
-            \\          return fetchExternalScript(resolvedSrc).then(function (code) { runCode(code, isModule, resolvedSrc); });
+            \\          return fetchExternalScript(resolvedSrc).then(function (code) {
+            \\            runCode(code, isModule, resolvedSrc);
+            \\            if (opts && opts.fireScriptLoad) {
+            \\              try {
+            \\                var EvCtor = win.Event || globalThis.Event;
+            \\                var le = typeof EvCtor === "function" ? new EvCtor("load") : { type: "load", target: sc };
+            \\                if (typeof sc.dispatchEvent === "function") sc.dispatchEvent(le);
+            \\                else if (typeof sc.onload === "function") sc.onload.call(sc, le);
+            \\              } catch (_le) {}
+            \\            }
+            \\          });
             \\        });
             \\      } else {
             \\        var code = sc.textContent || "";
@@ -4438,10 +5046,14 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  var wrapped = function () {
             \\    var stack = globalThis.__capsurf_active_window_stack;
             \\    if (Array.isArray(stack)) stack.push(win);
-            \\    try { return fn.apply(this, arguments); } finally {
+            \\    try {
+            \\      if (new.target) return Reflect.construct(fn, arguments, new.target === wrapped ? fn : new.target);
+            \\      return fn.apply(this, arguments);
+            \\    } finally {
             \\      if (Array.isArray(stack)) stack.pop();
             \\    }
             \\  };
+            \\  try { wrapped.prototype = fn.prototype; } catch (e) {}
             \\  try { Object.defineProperty(wrapped, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (e) {}
             \\  win[name] = wrapped;
             \\})
@@ -4899,6 +5511,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        throw makeSecurityError("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", rawCaller);
             \\      }
             \\    }
+            \\    function withCallerOnStack(fn) {
+            \\      var stk = g.__capsurf_active_window_stack;
+            \\      var pushed = false;
+            \\      if (Array.isArray(stk) && stk.length === 0 && boundOwnerWin) {
+            \\        stk.push(boundOwnerWin);
+            \\        pushed = true;
+            \\      }
+            \\      try {
+            \\        return fn();
+            \\      } finally {
+            \\        if (pushed) stk.pop();
+            \\      }
+            \\    }
             \\    var proxy = new Proxy(rawTargetWin, {
             \\      get: function (t, prop) {
             \\        if (prop === "__capsurf_raw_win") return t;
@@ -4910,10 +5535,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            return new Proxy(rv, {
             \\              get: function (lt, lp) {
             \\                if (lp === "replace") {
-            \\                  return function (url) { checkSandboxTopNav(t); return lt.replace(url); };
+            \\                  return function (url) { checkSandboxTopNav(t); return withCallerOnStack(function () { return lt.replace(url); }); };
             \\                }
             \\                if (lp === "assign") {
-            \\                  return function (url) { checkSandboxTopNav(t); return lt.assign(url); };
+            \\                  return function (url) { checkSandboxTopNav(t); return withCallerOnStack(function () { return lt.assign(url); }); };
             \\                }
             \\                var lrv = lt[lp];
             \\                return typeof lrv === "function" ? lrv.bind(lt) : lrv;
@@ -4921,7 +5546,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\              set: function (lt, lp, lv) {
             \\                if (lp === "href") {
             \\                  checkSandboxTopNav(t);
-            \\                  lt.href = lv;
+            \\                  withCallerOnStack(function () { lt.href = lv; });
             \\                  return true;
             \\                }
             \\                lt[lp] = lv;
@@ -4970,13 +5595,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\              if (lp === "replace") {
             \\                return function (url) {
             \\                  checkSandboxTopNav(t);
-            \\                  return lt.replace(url);
+            \\                  return withCallerOnStack(function () { return lt.replace(url); });
             \\                };
             \\              }
             \\              if (lp === "assign") {
             \\                return function (url) {
             \\                  checkSandboxTopNav(t);
-            \\                  return lt.assign(url);
+            \\                  return withCallerOnStack(function () { return lt.assign(url); });
             \\                };
             \\              }
             \\              throw makeSecurityError("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", callerWin);
@@ -4984,7 +5609,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            set: function (lt, lp, lv) {
             \\              if (lp === "href") {
             \\                checkSandboxTopNav(t);
-            \\                lt.href = lv;
+            \\                withCallerOnStack(function () { lt.href = lv; });
             \\                return true;
             \\              }
             \\              throw makeSecurityError("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", callerWin);
@@ -5021,7 +5646,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      set: function (t, prop, val) {
             \\        if (prop === "location") {
             \\          checkSandboxTopNav(t);
-            \\          t.location = val;
+            \\          withCallerOnStack(function () { t.location = val; });
             \\          return true;
             \\        }
             \\        throw makeSecurityError("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", null);
@@ -5073,12 +5698,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    get opener() {
             \\      return (iframeEl && iframeEl._isTopLevelPopup) ? (iframeEl._openerWin || null) : null;
             \\    },
+            \\    set opener(v) {
+            \\      if (iframeEl && iframeEl._isTopLevelPopup) {
+            \\        iframeEl._openerWin = (v === null || v === undefined) ? null : v;
+            \\      }
+            \\    },
             \\    get closed() {
             \\      return Boolean(contentWindow._capsurf_closed);
             \\    },
             \\    close: function () {
             \\      var target = (this && typeof this === "object") ? this : contentWindow;
             \\      try { target._capsurf_closed = true; } catch (_) {}
+            \\      try { rawContentWindow._capsurf_closed = true; } catch (_) {}
+            \\      try { contentWindow._capsurf_closed = true; } catch (_) {}
             \\      if (iframeEl && iframeEl._isTopLevelPopup && iframeEl.parentNode && typeof iframeEl.parentNode.removeChild === "function") {
             \\        try { iframeEl.parentNode.removeChild(iframeEl); } catch (_) {}
             \\      }
@@ -5164,7 +5796,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (sawSb && !allowPopups) return null;
             \\      var pOpen = g.__capsurf_raw_open || g.open;
             \\      if (typeof pOpen !== "function") return null;
-            \\      var pop = pOpen.call(contentWindow, url, target, features);
+            \\      var pop = pOpen.call(pOpen === g.open ? g : contentWindow, url, target, features);
             \\      if (pop && sawSb && escapeSandbox) {
             \\        try {
             \\          pop._opaqueSandbox = false;
@@ -5266,7 +5898,23 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    },
             \\    fetch: function (resource, init) {
             \\      var f = g.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
-            \\      if (typeof f === "function") return f.call(contentWindow, resource, init);
+            \\      if (typeof f === "function") {
+            \\        if (f === g.__capsurf_native_fetch) return f.call(contentWindow, resource, init);
+            \\        var resArg = resource;
+            \\        if (typeof resource === "string" && resource.indexOf("://") === -1 && !/^[A-Za-z][A-Za-z0-9+.-]*:/i.test(resource)) {
+            \\          try {
+            \\            var bHref = (contentWindow.document && contentWindow.document.baseURI && contentWindow.document.baseURI !== "about:blank")
+            \\              ? String(contentWindow.document.baseURI)
+            \\              : ((contentWindow.location && contentWindow.location.href) ? String(contentWindow.location.href) : "");
+            \\            if (bHref && bHref !== "about:blank" && !bHref.startsWith("about:srcdoc") && typeof g.URL === "function") {
+            \\              resArg = new g.URL(resource, bHref).href;
+            \\            }
+            \\          } catch (_eFu2) {}
+            \\        }
+            \\        if (arguments.length === 0) return f.call(g);
+            \\        if (arguments.length === 1) return f.call(g, resArg);
+            \\        return f.call(g, resArg, init);
+            \\      }
             \\      return Promise.reject(new TypeError("fetch is not available"));
             \\    },
             \\    name: (function () {
@@ -5974,12 +6622,25 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          globalThis.__capsurf_ensureParsedElementLayoutProps(newDoc);
             \\        }
             \\        newDoc._mutable = true;
+            \\        if (parseType === "text/html" && newDoc.documentElement && !newDoc.body) {
+            \\          var _rootTag = String(newDoc.documentElement.tagName || newDoc.documentElement.localName || "").toUpperCase();
+            \\          var _hasFrameset = false;
+            \\          var _rKids = newDoc.documentElement.children || newDoc.documentElement.childNodes || newDoc.documentElement._children || [];
+            \\          for (var _rki = 0; _rki < _rKids.length; _rki++) {
+            \\            var _rkt = _rKids[_rki] && String(_rKids[_rki].tagName || _rKids[_rki].localName || "").toUpperCase();
+            \\            if (_rkt === "FRAMESET") { _hasFrameset = true; break; }
+            \\          }
+            \\          if (_rootTag === "HTML" && !_hasFrameset && typeof newDoc.createElement === "function" && typeof newDoc.documentElement.appendChild === "function") {
+            \\            try { newDoc.documentElement.appendChild(newDoc.createElement("body")); } catch (_eBody) {}
+            \\          }
+            \\        }
             \\        var embedderBase = (typeof document !== "undefined" && document.baseURI)
             \\          ? document.baseURI
             \\          : (globalThis.location ? globalThis.location.href : "about:blank");
             \\        var effectiveBase = opts.isSrcdoc ? embedderBase : resolvedUrl;
-            \\        newDoc.URL = opts.isSrcdoc ? "about:srcdoc" : resolvedUrl;
-            \\        newDoc.documentURI = newDoc.URL;
+            \\        var effectiveDocUrl = opts.isSrcdoc ? "about:srcdoc" : resolvedUrl;
+            \\        try { Object.defineProperty(newDoc, "_url", { value: effectiveDocUrl, configurable: true, writable: true }); } catch (_) { newDoc._url = effectiveDocUrl; }
+            \\        try { Object.defineProperty(newDoc, "_documentURI", { value: effectiveDocUrl, configurable: true, writable: true }); } catch (_) { newDoc._documentURI = effectiveDocUrl; }
             \\        newDoc.baseURI = effectiveBase;
             \\        var resolvedCharset = opts.charset || null;
             \\        if (!resolvedCharset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
@@ -6564,7 +7225,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         const js_src =
             \\(function(iframeEl, resolvedUrl, navOpts) {
             \\  if (!iframeEl) return;
-            \\  if (typeof resolvedUrl === "string" && resolvedUrl) {
+            \\  if (!iframeEl._isTopLevelPopup && typeof resolvedUrl === "string" && resolvedUrl) {
             \\    var lowUrl = resolvedUrl.trim().toLowerCase();
             \\    if (!lowUrl.startsWith("about:") && !lowUrl.startsWith("javascript:") && !lowUrl.startsWith("data:") && !lowUrl.startsWith("blob:")) {
             \\      var targetNoHash = resolvedUrl.split("#")[0];
@@ -6587,11 +7248,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var isJsUrlEarly = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
-            \\  } else if (iframeEl._hasLoadedDocument && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
+            \\  } else if ((iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
             \\    try {
-            \\      var buEv = (typeof BeforeUnloadEvent === "function")
-            \\        ? new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true })
-            \\        : new Event("beforeunload", { bubbles: false, cancelable: true });
+            \\      var buEv = null;
+            \\      if (typeof BeforeUnloadEvent === "function") {
+            \\        try { buEv = new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true }); } catch (_eBu) {}
+            \\      }
+            \\      if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
             \\      iframeEl._contentWindow.dispatchEvent(buEv);
             \\    } catch (e) {}
             \\    try {
@@ -8676,7 +9339,7 @@ fn iiInstallElementInnerHtmlIframeHook(ctx: *JSContext) {
         \\          if (pendingScripts[i].isConnected) runList.push(pendingScripts[i]);
         \\        }
         \\        if (runList.length > 0 && od && od.defaultView) {
-        \\          try { globalThis.__capsurf_executeIframeInlineScripts(od.defaultView, od, { scripts: runList, syncInline: true }); } catch (_) {}
+        \\          try { globalThis.__capsurf_executeIframeInlineScripts(od.defaultView, od, { scripts: runList, syncInline: true, fireScriptLoad: true }); } catch (_) {}
         \\        }
         \\      }
         \\      return res;

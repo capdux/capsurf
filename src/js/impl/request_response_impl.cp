@@ -14,6 +14,7 @@ import {
 import {
     headersGetClassId,
 } from "./fetch_impl.cp";
+import { webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -2701,6 +2702,7 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
     const obj = JS_NewObjectClass(ctx, g_request_class_id);
     if (jsIsException(obj)) return obj;
     * = JS_SetOpaque(obj, unsafe { @ptrCast(cloned) });
+    webidlBindReceiverRealmProtoWithMark(ctx, obj, this_val, "Request");
     return obj;
 }
 
@@ -3383,6 +3385,13 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
     const obj = JS_NewObjectClass(ctx, g_response_class_id);
     if (jsIsException(obj)) return obj;
     * = JS_SetOpaque(obj, unsafe { @ptrCast(cloned) });
+    const ru8 = unsafe { JS_GetPropertyStr(ctx, this_val, "_realmUint8Array") };
+    if (!jsIsUndefined(ru8) && !jsIsNull(ru8) && !jsIsException(ru8)) {
+        unsafe { * = JS_SetPropertyStr(ctx, obj, "_realmUint8Array", ru8); }
+    } else {
+        JS_FreeValue(ctx, ru8);
+    }
+    webidlBindReceiverRealmProtoWithMark(ctx, obj, this_val, "Response");
     return obj;
 }
 

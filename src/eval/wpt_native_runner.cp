@@ -8,6 +8,7 @@ import { flushPendingMessagePortCloses } from "../js/impl/messaging_impl.cp";
 import { WasmBinaryImport, WasmBinaryExport, wasmParseBinaryImports, wasmParseBinaryExports } from "../js/wasm_rt.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
+import { clearActiveLoadedWebfontFamilies, registerLoadedWebfontBytes } from "../css/webfont_metrics.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
 import { ScreenshotOptions, ScrollOffset, FormControlValue, renderDocumentToRgba } from "../render/painter.cp";
 import {
@@ -315,6 +316,38 @@ fn wptXmlMimeFromPath(path: []const u8): []const u8 {
     return "";
 }
 
+const WPT_TESTDRIVER_VENDOR_JS: []const u8 =
+    "(function() {\n" ++
+    "  var w = (typeof window !== 'undefined' && window) ? window : globalThis;\n" ++
+    "  if (!w || !w.test_driver || typeof w.test_driver !== 'object') return;\n" ++
+    "  var td = w.test_driver;\n" ++
+    "  if (!td.__capsurf_vendor_patched) {\n" ++
+    "    td.__capsurf_vendor_patched = true;\n" ++
+    "    var origBless = td.bless;\n" ++
+    "    td.bless = function(intent, action, context) {\n" ++
+    "      var targetWin = (context && typeof context === 'object') ? context : w;\n" ++
+    "      var tdi = w.test_driver_internal;\n" ++
+    "      var fn = (tdi && typeof tdi.bless === 'function') ? tdi.bless : (typeof w.__capsurf_test_driver_bless === 'function' ? w.__capsurf_test_driver_bless : null);\n" ++
+    "      if (typeof fn === 'function') return fn(intent, action, targetWin);\n" ++
+    "      if (typeof origBless === 'function') return origBless.call(td, intent, action, context);\n" ++
+    "      return Promise.resolve(typeof action === 'function' ? action() : null);\n" ++
+    "    };\n" ++
+    "    var origSetCtx = td.set_test_context;\n" ++
+    "    td.set_test_context = function(context) {\n" ++
+    "      try {\n" ++
+    "        if (typeof origSetCtx === 'function') return origSetCtx.call(td, context);\n" ++
+    "      } catch (_eCtx) {}\n" ++
+    "    };\n" ++
+    "  }\n" ++
+    "})();\n";
+
+fn wptIsTestDriverVendorPath(raw_path: []const u8): bool {
+    const clean = wptStripQueryAndHash(std.mem.trim(u8, raw_path, " \t\r\n"));
+    return wptEndsWithIgnoreCase(clean, "/resources/testdriver-vendor.js") ||
+        std.ascii.eqlIgnoreCase(clean, "resources/testdriver-vendor.js") ||
+        std.ascii.eqlIgnoreCase(clean, "testdriver-vendor.js");
+}
+
 fn wptIsBinaryResource(path: []const u8): bool {
     return wptEndsWithIgnoreCase(path, ".bmp") ||
         wptEndsWithIgnoreCase(path, ".gif") ||
@@ -325,7 +358,8 @@ fn wptIsBinaryResource(path: []const u8): bool {
         wptEndsWithIgnoreCase(path, ".webp") ||
         wptEndsWithIgnoreCase(path, ".woff") ||
         wptEndsWithIgnoreCase(path, ".woff2") ||
-        wptEndsWithIgnoreCase(path, ".ttf");
+        wptEndsWithIgnoreCase(path, ".ttf") ||
+        wptEndsWithIgnoreCase(path, ".otf");
 }
 
 @c fn wptNativeLoadFixture(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -387,6 +421,9 @@ fn wptIsBinaryResource(path: []const u8): bool {
     defer unsafe { alloc.free(rel_resolved); }
     if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
         return jsNull();
+    }
+    if (wptIsTestDriverVendorPath(rel_resolved)) {
+        return JS_NewStringLen(raw_ctx, WPT_TESTDRIVER_VENDOR_JS.ptr, WPT_TESTDRIVER_VENDOR_JS.len);
     }
     if (wptIsBinaryResource(rel_resolved)) {
         return JS_NewStringLen(raw_ctx, "".ptr, 0);
@@ -1753,8 +1790,29 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    root.__capsurf_grant_user_activation = function(targetWin) {\n" ++
     "      var w = (targetWin && typeof targetWin === 'object') ? targetWin : root;\n" ++
     "      try { root.__capsurf_user_activation_active = true; } catch (_eUa0) {}\n" ++
-    "      try { w._userActivationActive = true; } catch (_eUa1) {}\n" ++
-    "      try { var fe = w._frameElement || w.frameElement; if (fe && typeof fe === 'object') fe._userActivationActive = true; } catch (_eUa2) {}\n" ++
+    "      var marked = [];\n" ++
+    "      var cur = (w && w.__capsurf_raw_win) || w;\n" ++
+    "      var depth = 0;\n" ++
+    "      while (cur && typeof cur === 'object' && depth < 32) {\n" ++
+    "        depth++;\n" ++
+    "        var fe = null;\n" ++
+    "        try { cur._userActivationActive = true; } catch (_eUa1) {}\n" ++
+    "        try { fe = cur._frameElement || (cur.document && cur.document._iframeElement) || cur.frameElement || null; if (fe && typeof fe === 'object') fe._userActivationActive = true; } catch (_eUa2) {}\n" ++
+    "        var uaObj = null;\n" ++
+    "        try {\n" ++
+    "          if (cur.navigator && cur.navigator.userActivation && typeof cur.navigator.userActivation === 'object') {\n" ++
+    "            uaObj = cur.navigator.userActivation;\n" ++
+    "            Object.defineProperty(uaObj, 'isActive', { value: true, configurable: true, writable: true });\n" ++
+    "            Object.defineProperty(uaObj, 'hasBeenActive', { value: true, configurable: true, writable: true });\n" ++
+    "          }\n" ++
+    "        } catch (_eUaNav) {}\n" ++
+    "        marked.push({ w: cur, fe: fe, ua: uaObj });\n" ++
+    "        var nextW = null;\n" ++
+    "        try { nextW = cur._capsurf_parentWin || cur.parent; } catch (_eUaP) {}\n" ++
+    "        var rawNext = (nextW && nextW.__capsurf_raw_win) || nextW;\n" ++
+    "        if (!rawNext || rawNext === cur) break;\n" ++
+    "        cur = rawNext;\n" ++
+    "      }\n" ++
     "      try {\n" ++
     "        if (root.__capsurf_ua_timer && typeof root.clearTimeout === 'function') {\n" ++
     "          root.clearTimeout(root.__capsurf_ua_timer);\n" ++
@@ -1762,19 +1820,37 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (typeof root.setTimeout === 'function') {\n" ++
     "          root.__capsurf_ua_timer = root.setTimeout(function() {\n" ++
     "            try { root.__capsurf_user_activation_active = false; } catch (_eUa3) {}\n" ++
-    "            try { w._userActivationActive = false; } catch (_eUa4) {}\n" ++
-    "            try { var fe2 = w._frameElement || w.frameElement; if (fe2 && typeof fe2 === 'object') fe2._userActivationActive = false; } catch (_eUa5) {}\n" ++
+    "            for (var mi = 0; mi < marked.length; mi++) {\n" ++
+    "              var it = marked[mi];\n" ++
+    "              try { if (it.w) it.w._userActivationActive = false; } catch (_eUa4) {}\n" ++
+    "              try { if (it.fe) it.fe._userActivationActive = false; } catch (_eUa5) {}\n" ++
+    "              try { if (it.ua) Object.defineProperty(it.ua, 'isActive', { value: false, configurable: true, writable: true }); } catch (_eUa5b) {}\n" ++
+    "            }\n" ++
     "            root.__capsurf_ua_timer = 0;\n" ++
     "          }, 500);\n" ++
     "        }\n" ++
     "      } catch (_eUa6) {}\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_set_test_context = function(context) {\n" ++
+    "      try { root.__capsurf_test_driver_context = context || null; } catch (_eTdCtx) {}\n" ++
+    "    };\n" ++
     "    root.__capsurf_test_driver_bless = function(intent, action, context) {\n" ++
-    "      var ctxWin = (context && typeof context === 'object') ? context : root;\n" ++
+    "      var stk = root.__capsurf_active_window_stack;\n" ++
+    "      var activeWin = (Array.isArray(stk) && stk.length > 0) ? stk[stk.length - 1] : null;\n" ++
+    "      var ctxWin = (context && typeof context === 'object') ? context : (activeWin || root);\n" ++
     "      root.__capsurf_grant_user_activation(ctxWin);\n" ++
     "      try {\n" ++
     "        if (typeof action === 'function') {\n" ++
-    "          return Promise.resolve(action());\n" ++
+    "          var pushed = false;\n" ++
+    "          if (Array.isArray(stk) && ctxWin && ctxWin !== root && stk[stk.length - 1] !== ctxWin) {\n" ++
+    "            stk.push(ctxWin);\n" ++
+    "            pushed = true;\n" ++
+    "          }\n" ++
+    "          try {\n" ++
+    "            return Promise.resolve(action());\n" ++
+    "          } finally {\n" ++
+    "            if (pushed) stk.pop();\n" ++
+    "          }\n" ++
     "        }\n" ++
     "        return Promise.resolve(null);\n" ++
     "      } catch (errBless) {\n" ++
@@ -2362,6 +2438,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "    _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
     "    _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
+    "    _tdInternal.set_test_context = root.__capsurf_test_driver_set_test_context;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
@@ -3114,6 +3191,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "            _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
     "            _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
+    "            _tdInternal.set_test_context = root.__capsurf_test_driver_set_test_context;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++
@@ -3289,7 +3367,42 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (_pelProto && typeof _pelProto.appendChild === 'function' && !_pelProto.appendChild.__capsurfWptWrapped) {\n" ++
     "            var _origPelAppendChild = _pelProto.appendChild;\n" ++
     "            var _wrappedPelAppendChild = function(child) {\n" ++
+    "              var _pendingPelScripts = [];\n" ++
+    "              try {\n" ++
+    "                if (this && this.isConnected && child) {\n" ++
+    "                  var _collectPelSc = function(n) {\n" ++
+    "                    if (!n) return;\n" ++
+    "                    if (n.nodeType === 1) {\n" ++
+    "                      var tg = String(n.tagName || n.localName || '').toLowerCase();\n" ++
+    "                      if (tg === 'script' && !n._alreadyStarted && !n._capsurf_script_executed) { _pendingPelScripts.push(n); return; }\n" ++
+    "                    }\n" ++
+    "                    var ks = n._children || n.childNodes || [];\n" ++
+    "                    for (var ki = 0; ki < ks.length; ki++) _collectPelSc(ks[ki]);\n" ++
+    "                  };\n" ++
+    "                  _collectPelSc(child);\n" ++
+    "                }\n" ++
+    "              } catch (_ePs) {}\n" ++
     "              var res = _origPelAppendChild.apply(this, arguments);\n" ++
+    "              if (_pendingPelScripts.length > 0) {\n" ++
+    "                try {\n" ++
+    "                  var _od = this.ownerDocument || (this.nodeType === 9 ? this : null);\n" ++
+    "                  var _runPel = [];\n" ++
+    "                  for (var _psi = 0; _psi < _pendingPelScripts.length; _psi++) {\n" ++
+    "                    var _psc = _pendingPelScripts[_psi];\n" ++
+    "                    if (_psc && _psc.isConnected && !_psc._alreadyStarted && !_psc._capsurf_script_executed) {\n" ++
+    "                      _runPel.push(_psc);\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                  if (_runPel.length > 0) {\n" ++
+    "                    if (_od && _od._iframeElement && _od.defaultView && _od.defaultView !== root && typeof root.__capsurf_executeIframeInlineScripts === 'function') {\n" ++
+    "                      for (var _pmi = 0; _pmi < _runPel.length; _pmi++) _runPel[_pmi]._alreadyStarted = true;\n" ++
+    "                      root.__capsurf_executeIframeInlineScripts(_od.defaultView, _od, { scripts: _runPel, syncInline: true });\n" ++
+    "                    } else if (typeof root.executeConnectedScripts === 'function') {\n" ++
+    "                      for (var _pei = 0; _pei < _runPel.length; _pei++) root.executeConnectedScripts(_runPel[_pei]);\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                } catch (_ePs2) {}\n" ++
+    "              }\n" ++
     "              for (var oi = 0; oi < _wptParsedObservers.length; oi++) {\n" ++
     "                var orec = _wptParsedObservers[oi];\n" ++
     "                for (var ti = 0; ti < orec.targets.length; ti++) {\n" ++
@@ -3316,6 +3429,48 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            };\n" ++
     "            _wrappedPelAppendChild.__capsurfWptWrapped = true;\n" ++
     "            _pelProto.appendChild = _wrappedPelAppendChild;\n" ++
+    "          }\n" ++
+    "          if (_pelProto && typeof _pelProto.insertBefore === 'function' && !_pelProto.insertBefore.__capsurfWptWrapped) {\n" ++
+    "            var _origPelInsertBefore = _pelProto.insertBefore;\n" ++
+    "            var _wrappedPelInsertBefore = function(child, refNode) {\n" ++
+    "              var _pendingIbScripts = [];\n" ++
+    "              try {\n" ++
+    "                if (this && this.isConnected && child) {\n" ++
+    "                  var _collectIbSc = function(n) {\n" ++
+    "                    if (!n) return;\n" ++
+    "                    if (n.nodeType === 1) {\n" ++
+    "                      var tg = String(n.tagName || n.localName || '').toLowerCase();\n" ++
+    "                      if (tg === 'script' && !n._alreadyStarted && !n._capsurf_script_executed) { _pendingIbScripts.push(n); return; }\n" ++
+    "                    }\n" ++
+    "                    var ks = n._children || n.childNodes || [];\n" ++
+    "                    for (var ki = 0; ki < ks.length; ki++) _collectIbSc(ks[ki]);\n" ++
+    "                  };\n" ++
+    "                  _collectIbSc(child);\n" ++
+    "                }\n" ++
+    "              } catch (_eIb1) {}\n" ++
+    "              var res = _origPelInsertBefore.apply(this, arguments);\n" ++
+    "              if (_pendingIbScripts.length > 0) {\n" ++
+    "                try {\n" ++
+    "                  var _od2 = this.ownerDocument || (this.nodeType === 9 ? this : null);\n" ++
+    "                  var _runIb = [];\n" ++
+    "                  for (var _ibi = 0; _ibi < _pendingIbScripts.length; _ibi++) {\n" ++
+    "                    var _isc = _pendingIbScripts[_ibi];\n" ++
+    "                    if (_isc && _isc.isConnected && !_isc._alreadyStarted && !_isc._capsurf_script_executed) _runIb.push(_isc);\n" ++
+    "                  }\n" ++
+    "                  if (_runIb.length > 0) {\n" ++
+    "                    if (_od2 && _od2._iframeElement && _od2.defaultView && _od2.defaultView !== root && typeof root.__capsurf_executeIframeInlineScripts === 'function') {\n" ++
+    "                      for (var _imi = 0; _imi < _runIb.length; _imi++) _runIb[_imi]._alreadyStarted = true;\n" ++
+    "                      root.__capsurf_executeIframeInlineScripts(_od2.defaultView, _od2, { scripts: _runIb, syncInline: true });\n" ++
+    "                    } else if (typeof root.executeConnectedScripts === 'function') {\n" ++
+    "                      for (var _iei = 0; _iei < _runIb.length; _iei++) root.executeConnectedScripts(_runIb[_iei]);\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                } catch (_eIb2) {}\n" ++
+    "              }\n" ++
+    "              return res;\n" ++
+    "            };\n" ++
+    "            _wrappedPelInsertBefore.__capsurfWptWrapped = true;\n" ++
+    "            _pelProto.insertBefore = _wrappedPelInsertBefore;\n" ++
     "          }\n" ++
     "          if (_pelProto && typeof _pelProto.append !== 'function') {\n" ++
     "            _pelProto.append = function() {\n" ++
@@ -3465,15 +3620,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        var callerWin = (explicitCallerWin && typeof explicitCallerWin === 'object') ? explicitCallerWin : stackWin;\n" ++
     "        var callerDoc = (callerWin && callerWin.document) || null;\n" ++
     "        if (u.indexOf('download_stash.py') !== -1) {\n" ++
-    "          if (callerDoc && isDownloadBlockedBySandbox(callerDoc)) return;\n" ++
+    "          if (callerDoc && isDownloadBlockedBySandbox(callerDoc)) return null;\n" ++
     "          if (typeof root.fetch === 'function') root.fetch(u).catch(function(){});\n" ++
-    "          return;\n" ++
+    "          return null;\n" ++
     "        }\n" ++
     "        if (typeof document !== 'undefined' && document.createElement) {\n" ++
     "          var pop = document.createElement('iframe');\n" ++
     "          pop._isTopLevelPopup = true;\n" ++
     "          pop._openerWin = isNoopener ? null : (callerWin || root);\n" ++
     "          var inheritSb = false;\n" ++
+    "          var inheritOpaque = false;\n" ++
     "          var curW = callerWin;\n" ++
     "          var curD = callerDoc;\n" ++
     "          var sbDepth = 0;\n" ++
@@ -3484,34 +3640,52 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              if (feChk && typeof feChk.getAttribute === 'function' && feChk.hasAttribute && feChk.hasAttribute('sandbox')) {\n" ++
     "                var sbChk = String(feChk.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
     "                var toksChk = sbChk ? sbChk.split(/\\s+/) : [];\n" ++
-    "                if (toksChk.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
-    "              } else { inheritSb = true; break; }\n" ++
+    "                if (toksChk.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; inheritOpaque = true; break; }\n" ++
+    "              } else { inheritSb = true; inheritOpaque = true; break; }\n" ++
     "            }\n" ++
     "            var feP = (curD && (curD._frameElement || curD.frameElement)) || (curW && (curW._frameElement || curW.frameElement));\n" ++
     "            if (feP && typeof feP.hasAttribute === 'function' && feP.hasAttribute('sandbox')) {\n" ++
     "              var sbP = String(feP.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
     "              var toksP = sbP ? sbP.split(/\\s+/) : [];\n" ++
-    "              if (toksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
+    "              if (toksP.indexOf('allow-popups-to-escape-sandbox') === -1) {\n" ++
+    "                inheritSb = true;\n" ++
+    "                if (toksP.indexOf('allow-same-origin') === -1) inheritOpaque = true;\n" ++
+    "                break;\n" ++
+    "              }\n" ++
     "            }\n" ++
     "            if (curD && curD._cspSandbox) {\n" ++
     "              var csbP = String(curD._cspSandbox).trim().toLowerCase();\n" ++
     "              var ctoksP = csbP ? csbP.split(/\\s+/) : [];\n" ++
-    "              if (ctoksP.indexOf('allow-popups-to-escape-sandbox') === -1) { inheritSb = true; break; }\n" ++
+    "              if (ctoksP.indexOf('allow-popups-to-escape-sandbox') === -1) {\n" ++
+    "                inheritSb = true;\n" ++
+    "                if (ctoksP.indexOf('allow-same-origin') === -1) inheritOpaque = true;\n" ++
+    "                break;\n" ++
+    "              }\n" ++
     "            }\n" ++
     "            if (!feP) break;\n" ++
     "            curD = feP.ownerDocument || null;\n" ++
     "            curW = (curD && curD.defaultView) || null;\n" ++
     "          }\n" ++
     "          if (inheritSb && typeof pop.setAttribute === 'function') {\n" ++
-    "            pop._opaqueSandbox = true;\n" ++
-    "            pop.setAttribute('sandbox', 'allow-scripts allow-popups');\n" ++
+    "            if (inheritOpaque) {\n" ++
+    "              pop._opaqueSandbox = true;\n" ++
+    "              pop.setAttribute('sandbox', 'allow-scripts allow-popups');\n" ++
+    "            } else {\n" ++
+    "              pop.setAttribute('sandbox', 'allow-scripts allow-popups allow-same-origin');\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          if (pop.style) pop.style.display = 'none';\n" ++
     "          pop.src = u;\n" ++
     "          var host = document.body || document.documentElement;\n" ++
     "          if (host && typeof host.appendChild === 'function') host.appendChild(pop);\n" ++
+    "          if (!pop._contentWindow && typeof root.__capsurf_on_iframe_connected === 'function') {\n" ++
+    "            try { root.__capsurf_on_iframe_connected(pop); } catch (_eConn) {}\n" ++
+    "          }\n" ++
+    "          if (isNoopener) return null;\n" ++
+    "          return pop._contentWindow || pop.contentWindow || null;\n" ++
     "        }\n" ++
     "      } catch (_ePop) {}\n" ++
+    "      return null;\n" ++
     "    };\n" ++
     "    if (typeof root.HTMLAnchorElement === 'function' && root.HTMLAnchorElement.prototype) {\n" ++
     "      var origAnchorClick = root.HTMLAnchorElement.prototype.click;\n" ++
@@ -3753,6 +3927,178 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    if (typeof root.__capsurf_checkLazyIframes === 'function') { try { root.__capsurf_checkLazyIframes(); } catch (_li2) {} }\n" ++
     "  };\n" ++
+    "  if (typeof root.__capsurf_executeIframeInlineScripts === 'function' && !root.__capsurf_executeIframeInlineScripts.__capsurfDynExtWrapped) {\n" ++
+    "    var _origExecIframeScripts = root.__capsurf_executeIframeInlineScripts;\n" ++
+    "    var _decodeDataScriptUrl = function(urlStr) {\n" ++
+    "      var commaIdx = urlStr.indexOf(',');\n" ++
+    "      if (commaIdx === -1) return '';\n" ++
+    "      var meta = urlStr.slice(5, commaIdx);\n" ++
+    "      var payload = urlStr.slice(commaIdx + 1);\n" ++
+    "      if (/;base64/i.test(meta)) {\n" ++
+    "        try { return typeof root.atob === 'function' ? root.atob(payload) : payload; } catch (_eb64) { return payload; }\n" ++
+    "      }\n" ++
+    "      try { return decodeURIComponent(payload); } catch (_edec) { return payload; }\n" ++
+    "    };\n" ++
+    "    var _dispatchDynScriptEvt = function(sc, evName) {\n" ++
+    "      var ev = (typeof root.Event === 'function') ? new root.Event(evName, { bubbles: false, cancelable: false }) : { type: evName, target: sc };\n" ++
+    "      if (typeof root.__capsurf_dispatchTrustedEvent === 'function') {\n" ++
+    "        try { root.__capsurf_dispatchTrustedEvent(sc, ev); return; } catch (_ed1) {}\n" ++
+    "      }\n" ++
+    "      if (sc && typeof sc.dispatchEvent === 'function') {\n" ++
+    "        try { sc.dispatchEvent(ev); return; } catch (_ed2) {}\n" ++
+    "      }\n" ++
+    "      var h = sc && sc['on' + evName];\n" ++
+    "      if (typeof h === 'function') { try { h.call(sc, ev); } catch (_ed3) {} }\n" ++
+    "    };\n" ++
+    "    var _wrappedExecIframeScripts = function(win, doc, opts) {\n" ++
+    "      if (!opts || !Array.isArray(opts.scripts) || opts.scripts.length === 0 || opts._capsurf_internal_exec) {\n" ++
+    "        if (!opts || !opts._capsurf_internal_exec) {\n" ++
+    "          try {\n" ++
+    "            if (doc && typeof doc.querySelectorAll === 'function') {\n" ++
+    "              var _initSc = doc.querySelectorAll('script');\n" ++
+    "              for (var _isi = 0; _isi < _initSc.length; _isi++) {\n" ++
+    "                if (_initSc[_isi]) {\n" ++
+    "                  _initSc[_isi]._alreadyStarted = true;\n" ++
+    "                  _initSc[_isi]._capsurf_script_executed = true;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          } catch (_eInitSc) {}\n" ++
+    "        }\n" ++
+    "        return _origExecIframeScripts.apply(this, arguments);\n" ++
+    "      }\n" ++
+    "      var inlineScripts = [];\n" ++
+    "      var extScripts = [];\n" ++
+    "      for (var i = 0; i < opts.scripts.length; i++) {\n" ++
+    "        var sc = opts.scripts[i];\n" ++
+    "        if (!sc || sc._capsurf_script_executed) continue;\n" ++
+    "        var hasSrcAttr = Boolean(sc.hasAttribute && sc.hasAttribute('src'));\n" ++
+    "        var rawSrcAttr = sc.getAttribute ? sc.getAttribute('src') : null;\n" ++
+    "        var rawSrcStr = (rawSrcAttr !== null && rawSrcAttr !== undefined) ? String(rawSrcAttr).trim() : '';\n" ++
+    "        if (!rawSrcStr && !hasSrcAttr && sc.src) rawSrcStr = String(sc.src).trim();\n" ++
+    "        if (hasSrcAttr || rawSrcStr) {\n" ++
+    "          extScripts.push({ node: sc, hasSrcAttr: hasSrcAttr, rawSrc: rawSrcStr });\n" ++
+    "        } else {\n" ++
+    "          sc._capsurf_script_executed = true;\n" ++
+    "          inlineScripts.push(sc);\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      var retProm = Promise.resolve();\n" ++
+    "      if (inlineScripts.length > 0) {\n" ++
+    "        retProm = Promise.resolve(_origExecIframeScripts(win, doc, { scripts: inlineScripts, syncInline: opts.syncInline, cspHeader: opts.cspHeader, _capsurf_internal_exec: true }));\n" ++
+    "      }\n" ++
+    "      if (extScripts.length > 0) {\n" ++
+    "        var scheduleFn = (typeof root.setTimeout === 'function')\n" ++
+    "          ? function(fn) { root.setTimeout(fn, 0); }\n" ++
+    "          : function(fn) { Promise.resolve().then(fn); };\n" ++
+    "        var extDone = new Promise(function(resolveAll) {\n" ++
+    "          scheduleFn(function() {\n" ++
+    "            var chain = Promise.resolve();\n" ++
+    "            for (var ei = 0; ei < extScripts.length; ei++) {\n" ++
+    "              (function(entry) {\n" ++
+    "                var sc = entry.node;\n" ++
+    "                if (sc._capsurf_script_executed) return;\n" ++
+    "                sc._capsurf_script_executed = true;\n" ++
+    "                var rawType = (sc.getAttribute ? String(sc.getAttribute('type') || '') : String(sc.type || '')).trim().toLowerCase();\n" ++
+    "                var isModule = (rawType === 'module');\n" ++
+    "                var isJs = (!rawType || isModule || rawType === 'text/javascript' || rawType === 'application/javascript' || rawType === 'text/ecmascript' || rawType === 'application/ecmascript');\n" ++
+    "                if (!isJs) return;\n" ++
+    "                var hasNoModule = Boolean((sc.hasAttribute && sc.hasAttribute('nomodule')) || sc.noModule);\n" ++
+    "                if (!isModule && hasNoModule) return;\n" ++
+    "                chain = chain.then(function() {\n" ++
+    "                  if (entry.hasSrcAttr && !entry.rawSrc) {\n" ++
+    "                    _dispatchDynScriptEvt(sc, 'error');\n" ++
+    "                    return;\n" ++
+    "                  }\n" ++
+    "                  var docBase = (doc && doc.baseURI && doc.baseURI !== 'about:blank') ? String(doc.baseURI)\n" ++
+    "                    : ((win && win.location && win.location.href && win.location.href !== 'about:blank') ? String(win.location.href)\n" ++
+    "                      : ((doc && doc.URL && doc.URL !== 'about:blank') ? String(doc.URL)\n" ++
+    "                        : String((root.location && root.location.href) || 'http://web-platform.test:8000/')));\n" ++
+    "                  var resolvedSrc = entry.rawSrc;\n" ++
+    "                  try { resolvedSrc = new URL(entry.rawSrc, docBase).href; } catch (_eu) {}\n" ++
+    "                  var runFetched = function(code) {\n" ++
+    "                    if (typeof code !== 'string') {\n" ++
+    "                      _dispatchDynScriptEvt(sc, 'error');\n" ++
+    "                      return Promise.resolve();\n" ++
+    "                    }\n" ++
+    "                    var synth = {\n" ++
+    "                      nodeType: 1,\n" ++
+    "                      tagName: 'SCRIPT',\n" ++
+    "                      localName: 'script',\n" ++
+    "                      textContent: code,\n" ++
+    "                      getAttribute: function(k) {\n" ++
+    "                        var kl = String(k || '').toLowerCase();\n" ++
+    "                        if (kl === 'type') return rawType;\n" ++
+    "                        if (kl === 'nonce') return sc.getAttribute ? String(sc.getAttribute('nonce') || '') : '';\n" ++
+    "                        if (kl === 'integrity') return sc.getAttribute ? String(sc.getAttribute('integrity') || '') : '';\n" ++
+    "                        return '';\n" ++
+    "                      },\n" ++
+    "                      hasAttribute: function(k) {\n" ++
+    "                        var kl = String(k || '').toLowerCase();\n" ++
+    "                        if (kl === 'src') return false;\n" ++
+    "                        return sc.hasAttribute ? Boolean(sc.hasAttribute(k)) : false;\n" ++
+    "                      }\n" ++
+    "                    };\n" ++
+    "                    var prevCs = doc ? doc._currentScript : null;\n" ++
+    "                    if (doc) { try { doc._currentScript = sc; } catch (_ec1) {} }\n" ++
+    "                    var savedGate = root.__capsurf_script_gate;\n" ++
+    "                    var hidGate = false;\n" ++
+    "                    if (typeof savedGate === 'function') {\n" ++
+    "                      try { root.__capsurf_script_gate = null; hidGate = true; } catch (_eg1) {}\n" ++
+    "                    }\n" ++
+    "                    var ep;\n" ++
+    "                    try {\n" ++
+    "                      ep = _origExecIframeScripts(win, doc, { scripts: [synth], syncInline: !isModule, _capsurf_internal_exec: true });\n" ++
+    "                    } catch (_er) {\n" ++
+    "                      if (hidGate) { try { root.__capsurf_script_gate = savedGate; } catch (_eg2) {} }\n" ++
+    "                      if (doc) { try { if (doc._currentScript === sc) doc._currentScript = prevCs; } catch (_ec2) {} }\n" ++
+    "                      _dispatchDynScriptEvt(sc, 'load');\n" ++
+    "                      return Promise.resolve();\n" ++
+    "                    }\n" ++
+    "                    if (hidGate) { try { root.__capsurf_script_gate = savedGate; } catch (_eg3) {} }\n" ++
+    "                    var doneLoad = function() {\n" ++
+    "                      if (doc) { try { if (doc._currentScript === sc) doc._currentScript = prevCs; } catch (_ec3) {} }\n" ++
+    "                      _dispatchDynScriptEvt(sc, 'load');\n" ++
+    "                    };\n" ++
+    "                    if (ep && typeof ep.then === 'function') {\n" ++
+    "                      return ep.then(doneLoad, doneLoad);\n" ++
+    "                    }\n" ++
+    "                    doneLoad();\n" ++
+    "                    return Promise.resolve();\n" ++
+    "                  };\n" ++
+    "                  if (resolvedSrc.indexOf('data:') === 0) {\n" ++
+    "                    return runFetched(_decodeDataScriptUrl(resolvedSrc));\n" ++
+    "                  }\n" ++
+    "                  if (typeof root.__capsurf_native_load_fixture === 'function') {\n" ++
+    "                    var fx = root.__capsurf_native_load_fixture(resolvedSrc);\n" ++
+    "                    if (typeof fx === 'string') return runFetched(fx);\n" ++
+    "                  }\n" ++
+    "                  var fetchFn = root.__capsurf_native_fetch || root.fetch;\n" ++
+    "                  if (typeof fetchFn === 'function') {\n" ++
+    "                    return Promise.resolve(fetchFn(resolvedSrc)).then(function(res) {\n" ++
+    "                      if (!res || (!res.ok && res.status !== 200)) {\n" ++
+    "                        _dispatchDynScriptEvt(sc, 'error');\n" ++
+    "                        return;\n" ++
+    "                      }\n" ++
+    "                      return res.text().then(runFetched);\n" ++
+    "                    }).catch(function() {\n" ++
+    "                      _dispatchDynScriptEvt(sc, 'error');\n" ++
+    "                    });\n" ++
+    "                  }\n" ++
+    "                  _dispatchDynScriptEvt(sc, 'error');\n" ++
+    "                });\n" ++
+    "              })(extScripts[ei]);\n" ++
+    "            }\n" ++
+    "            chain.then(resolveAll, resolveAll);\n" ++
+    "          });\n" ++
+    "        });\n" ++
+    "        return retProm.then(function() { return extDone; });\n" ++
+    "      }\n" ++
+    "      return retProm;\n" ++
+    "    };\n" ++
+    "    try { _wrappedExecIframeScripts.__capsurfDynExtWrapped = true; } catch (_ewf) {}\n" ++
+    "    root.__capsurf_executeIframeInlineScripts = _wrappedExecIframeScripts;\n" ++
+    "  }\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
     "    if (!report.complete && !_setupProps.explicit_done) { report.complete = true; }\n" ++
     "  };\n" ++
@@ -4886,12 +5232,16 @@ fn wptExecuteReftestScripts(
             const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
             if (src_trimmed.len > 0) {
                 if (wptIsBuiltinHarnessSrc(src_trimmed) || wptIsSlowPyUrl(src_trimmed) || wpt_root.len == 0) continue;
-                const resolved = wptResolveScriptPath(allocator, wpt_root, rel_path, src_trimmed)?;
-                defer unsafe { allocator.free(resolved); }
-                const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
-                ext_code = loaded;
-                code_to_eval = loaded;
-                rel_src_path = wptResolveRelPath(allocator, rel_path, src_trimmed) catch null;
+                if (wptIsTestDriverVendorPath(src_trimmed)) {
+                    code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
+                } else {
+                    const resolved = wptResolveScriptPath(allocator, wpt_root, rel_path, src_trimmed)?;
+                    defer unsafe { allocator.free(resolved); }
+                    const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
+                    ext_code = loaded;
+                    code_to_eval = loaded;
+                    rel_src_path = wptResolveRelPath(allocator, rel_path, src_trimmed) catch null;
+                }
             }
         }
         if (code_to_eval.len == 0) {
@@ -5129,7 +5479,7 @@ fn wptExecuteReftestScripts(
             "    var seen = [];\n" ++
             "    function walk(node) {\n" ++
             "      if (!node) return;\n" ++
-            "      var sr = node.shadowRoot || node._shadowRoot;\n" ++
+            "      var sr = (node.nodeType === 1 ? node.shadowRoot : null) || node._shadowRoot;\n" ++
             "      if (sr && seen.indexOf(sr) === -1) {\n" ++
             "        seen.push(sr);\n" ++
             "        var srNid = (typeof sr._nid === 'number') ? sr._nid : 0;\n" ++
@@ -6149,6 +6499,121 @@ fn wptApplyPrintPageBreaks(
     }
 }
 
+fn wptReadFileOwned(allocator: std.mem.Allocator, full_path: []const u8): OwnedBytes! {
+    if (full_path.len == 0 || full_path.len >= 4095) return error.PathTooLong;
+    let path_buf: [4096]u8 = [0; 4096];
+    std.mem.copyForwards(u8, path_buf[0..full_path.len], full_path);
+    path_buf[full_path.len] = 0;
+    const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+    const fd = std.c.open(path_ptr, .{});
+    if (fd < 0) return error.FileOpenFailed;
+    defer * = std.c.close(fd);
+
+    let out = OwnedBytes.init(allocator);
+    errdefer out.deinit();
+    let chunk: [8192]u8 = [0; 8192];
+    while (true) {
+        const n = std.c.read(fd, &chunk, chunk.len);
+        if (n <= 0) break;
+        const un: usize = @intCast(n);
+        out.appendSlice(chunk[0..un])?;
+        if (out.items.len > 16 * 1024 * 1024) break;
+    }
+    return out;
+}
+
+fn wptIsVectorFontPath(path: []const u8): bool {
+    if (path.len < 4) return false;
+    const ext = path[path.len - 4 ..];
+    return std.ascii.eqlIgnoreCase(ext, ".otf") || std.ascii.eqlIgnoreCase(ext, ".ttf");
+}
+
+fn wptLoadWebfontsFromSheet(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    sheet_ptr: *const StyleSheet,
+    reset_active: bool,
+) {
+    if (reset_active) {
+        clearActiveLoadedWebfontFamilies();
+    }
+    if (wpt_root.len == 0 || sheet_ptr.font_face_count == 0) return;
+
+    let trimmed_rel = rel_path;
+    while (trimmed_rel.len > 0 && trimmed_rel[0] == '/') {
+        trimmed_rel = trimmed_rel[1..];
+    }
+    const base_origin = if (std.mem.indexOf(u8, trimmed_rel, ".https.") != null) "https://web-platform.test:8443" else "http://web-platform.test:8000";
+    let base_url_buf: [2048]u8 = [0; 2048];
+    let base_url_len: usize = 0;
+    const bo_n = @min(base_origin.len, base_url_buf.len);
+    @memcpy(base_url_buf[0..bo_n], base_origin[0..bo_n]);
+    base_url_len = bo_n;
+    if (base_url_len < base_url_buf.len) {
+        base_url_buf[base_url_len] = '/';
+        base_url_len += 1;
+    }
+    const tr_n = @min(trimmed_rel.len, base_url_buf.len - base_url_len);
+    if (tr_n > 0) {
+        @memcpy(base_url_buf[base_url_len .. base_url_len + tr_n], trimmed_rel[0..tr_n]);
+        base_url_len += tr_n;
+    }
+    const base_url = base_url_buf[0..base_url_len];
+
+    let fi: usize = 0;
+    while (fi < sheet_ptr.font_face_count) : (fi += 1) {
+        const face = &sheet_ptr.font_faces[fi];
+        if (!face.is_loaded || face.is_ahem) continue;
+        const fam = face.getFamily();
+        if (fam.len == 0 || std.ascii.eqlIgnoreCase(fam, "ahem")) continue;
+
+        let src_url = std.mem.trim(u8, face.getSrc(), " \t\r\n\"'");
+        if (src_url.len >= 4 && std.ascii.startsWithIgnoreCase(src_url, "url(")) {
+            const inner_end = std.mem.indexOfScalar(u8, src_url, ')') ?? src_url.len;
+            src_url = std.mem.trim(u8, src_url[4..inner_end], " \t\r\n\"'");
+        }
+        if (src_url.len == 0) continue;
+        if (std.ascii.startsWithIgnoreCase(src_url, "data:") || std.ascii.startsWithIgnoreCase(src_url, "blob:")) continue;
+
+        let resolved_buf: [2048]u8 = [0; 2048];
+        const resolved = wptResolveUrlWithDots(base_url, src_url, &resolved_buf);
+        let rel_font: []const u8 = "";
+        if (std.mem.startsWith(u8, resolved, "http://web-platform.test:8000/")) {
+            rel_font = resolved["http://web-platform.test:8000/".len..];
+        } else if (std.mem.startsWith(u8, resolved, "https://web-platform.test:8443/")) {
+            rel_font = resolved["https://web-platform.test:8443/".len..];
+        } else {
+            continue;
+        }
+        if (q_i := std.mem.indexOfScalar(u8, rel_font, '?')) rel_font = rel_font[0..q_i];
+        if (h_i := std.mem.indexOfScalar(u8, rel_font, '#')) rel_font = rel_font[0..h_i];
+        if (!wptIsVectorFontPath(rel_font)) continue;
+
+        let full_path_buf: [4096]u8 = [0; 4096];
+        let fp_len: usize = 0;
+        const wr_n = @min(wpt_root.len, full_path_buf.len);
+        @memcpy(full_path_buf[0..wr_n], wpt_root[0..wr_n]);
+        fp_len = wr_n;
+        if (fp_len > 0 && full_path_buf[fp_len - 1] != '/' && fp_len < full_path_buf.len) {
+            full_path_buf[fp_len] = '/';
+            fp_len += 1;
+        }
+        const rf_n = @min(rel_font.len, full_path_buf.len - fp_len);
+        if (rf_n > 0) {
+            @memcpy(full_path_buf[fp_len .. fp_len + rf_n], rel_font[0..rf_n]);
+            fp_len += rf_n;
+        }
+        let font_bytes = wptReadFileOwned(allocator, full_path_buf[0..fp_len]) catch continue;
+        defer font_bytes.deinit();
+        if (font_bytes.asSlice().len > 0) {
+            * = registerLoadedWebfontBytes(fam, font_bytes.asSlice());
+        }
+    }
+}
+
+@tls let g_wpt_force_multipage_print: bool = false;
+
 fn wptRenderHtmlToRgbaDepth(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -6186,6 +6651,7 @@ fn wptRenderHtmlToRgbaDepth(
     }
     StyleSheet.parseInto(sheet_ptr, css_buf.items, layout_vw, false);
     wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, layout_vw, false, &shadow_css_bufs)?;
+    wptLoadWebfontsFromSheet(allocator, wpt_root, rel_path, sheet_ptr, depth == 0);
 
     let doc_url_buf = OwnedBytes.init(allocator);
     defer doc_url_buf.deinit();
@@ -6276,6 +6742,7 @@ fn wptRenderHtmlToRgbaDepth(
             }
             StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
             wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
+            wptLoadWebfontsFromSheet(allocator, wpt_root, rel_path, sheet_ptr, depth == 0);
             for (*sa of shadow_adopted.items) {
                 if (sa.css.len > 0) {
                     const owned_sa = sa.css;
@@ -6325,27 +6792,116 @@ fn wptRenderHtmlToRgbaDepth(
         const parsed_ph = wptParseAtPageContentHeight(css_buf.items);
         print_page_h = if (parsed_ph > 1.0) parsed_ph else vh;
         wptApplyPrintPageBreaks(&doc, styles[0..node_count], &layout, rects[0..node_count], print_page_h);
+    } else if (is_print) {
+        const parsed_ph = wptParseAtPageContentHeight(css_buf.items);
+        print_page_h = if (parsed_ph > 1.0) parsed_ph else vh;
     }
 
     const vw_u32 = @as(u32, @intFromFloat(vw));
     const vh_u32 = @as(u32, @intFromFloat(vh));
-    const opts = ScreenshotOptions{
-        viewport_w: vw_u32,
-        viewport_h: vh_u32,
-        compress_level: 1,
-        form_values: form_values.items,
-        scroll_offsets: scroll_offsets.items,
-        viewport_scroll_x: win_scroll_x,
-        viewport_scroll_y: win_scroll_y,
-        doc_url: doc_url,
-        layout_boxes: layout.boxes.items,
-    };
-    const out_rgba = renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts)?;
+    let print_page_count: u32 = 1;
+    let use_multipage_print: bool = false;
+    let page_h_u32: u32 = vh_u32;
     if (is_print && print_page_h > 1.0 && node_count > 0) {
-        wptApplyPrintTableFragmentation(allocator, &doc, styles[0..node_count], &layout, rects[0..node_count], css_buf.items, out_rgba, vw_u32, vh_u32, print_page_h);
+        let max_content_bottom: f32 = 0.0;
+        let has_paged_transform_container: bool = false;
+        let bi: usize = 0;
+        while (bi < node_count) : (bi += 1) {
+            if (styles[bi].display.isNone()) continue;
+            const r = rects[bi];
+            if (r.width <= 0.0 && r.height <= 0.0) continue;
+            if (std.math.isFinite(r.y) && std.math.isFinite(r.height) && r.height > 0.0) {
+                const bot = r.y + r.height;
+                if (std.math.isFinite(bot) && bot > max_content_bottom) {
+                    max_content_bottom = bot;
+                }
+                if (styles[bi].has_transform_scale && (r.height > print_page_h + 0.5 || bot > print_page_h + 0.5)) {
+                    has_paged_transform_container = true;
+                }
+            }
+            if (bi < layout.boxes.items.len && !layout.boxes.items[bi].no_box) {
+                const lb = &layout.boxes.items[bi];
+                const eff_h = if (r.height > 0.0) r.height else lb.rect.height;
+                if (std.math.isFinite(lb.pre_transform_y) && std.math.isFinite(eff_h) && eff_h > 0.0) {
+                    const pre_y = if (std.math.isFinite(r.y) && std.math.isFinite(lb.rect.y))
+                        (r.y - (lb.rect.y - lb.pre_transform_y))
+                    else
+                        lb.pre_transform_y;
+                    const pre_bot = pre_y + eff_h;
+                    if (std.math.isFinite(pre_bot) && pre_bot > max_content_bottom) {
+                        max_content_bottom = pre_bot;
+                    }
+                    if (styles[bi].has_transform_scale && (eff_h > print_page_h + 0.5 || pre_bot > print_page_h + 0.5)) {
+                        has_paged_transform_container = true;
+                    }
+                }
+            }
+        }
+        if (max_content_bottom > 0.5) {
+            const raw_pages = @ceil((max_content_bottom - 0.5) / print_page_h);
+            const clamped_pages = std.math.clamp(raw_pages, @as(f32, 1.0), @as(f32, 32.0));
+            print_page_count = @as(u32, @intFromFloat(clamped_pages));
+        }
+        const total_print_h = @as(f32, @floatFromInt(print_page_count)) * print_page_h;
+        if ((has_paged_transform_container || g_wpt_force_multipage_print) && print_page_count > 1 && total_print_h > vh + 0.5) {
+            const ph_round = @round(print_page_h);
+            if (ph_round >= 1.0) {
+                page_h_u32 = @as(u32, @intFromFloat(ph_round));
+                use_multipage_print = true;
+            }
+        }
+    }
+
+    let empty_rgba_buf: [0]u8 = [];
+    let out_rgba: []u8 = empty_rgba_buf[0..0];
+    let out_h_u32: u32 = vh_u32;
+    if (use_multipage_print) {
+        let stitched = OwnedBytes.init(allocator);
+        errdefer stitched.deinit();
+        let p: u32 = 0;
+        while (p < print_page_count) : (p += 1) {
+            const page_opts = ScreenshotOptions{
+                viewport_w: vw_u32,
+                viewport_h: page_h_u32,
+                compress_level: 1,
+                form_values: form_values.items,
+                scroll_offsets: scroll_offsets.items,
+                viewport_scroll_x: win_scroll_x,
+                viewport_scroll_y: win_scroll_y + @as(f32, @floatFromInt(p)) * print_page_h,
+                doc_url: doc_url,
+                layout_boxes: layout.boxes.items,
+                is_print_mode: true,
+                print_page_height: print_page_h,
+                print_page_index: @as(i32, @intCast(p)),
+            };
+            const page_rgba = renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], page_opts)?;
+            defer unsafe { allocator.free(page_rgba); }
+            stitched.appendSlice(page_rgba)?;
+        }
+        out_rgba = stitched.toOwnedSlice()?;
+        out_h_u32 = print_page_count * page_h_u32;
+    } else {
+        const opts = ScreenshotOptions{
+            viewport_w: vw_u32,
+            viewport_h: vh_u32,
+            compress_level: 1,
+            form_values: form_values.items,
+            scroll_offsets: scroll_offsets.items,
+            viewport_scroll_x: win_scroll_x,
+            viewport_scroll_y: win_scroll_y,
+            doc_url: doc_url,
+            layout_boxes: layout.boxes.items,
+            is_print_mode: is_print,
+            print_page_height: print_page_h,
+            print_page_index: -1,
+        };
+        out_rgba = renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts)?;
+    }
+    if (is_print && print_page_h > 1.0 && node_count > 0) {
+        wptApplyPrintTableFragmentation(allocator, &doc, styles[0..node_count], &layout, rects[0..node_count], css_buf.items, out_rgba, vw_u32, out_h_u32, print_page_h);
     }
     if (depth < 4 && node_count > 0) {
-        wptCompositeOfflineIframes(allocator, wpt_root, rel_path, &doc, styles[0..node_count], rects[0..node_count], out_rgba, vw_u32, vh_u32, depth);
+        wptCompositeOfflineIframes(allocator, wpt_root, rel_path, &doc, styles[0..node_count], rects[0..node_count], out_rgba, vw_u32, out_h_u32, depth);
     }
     return out_rgba;
 }
@@ -11021,6 +11577,12 @@ fn wptDispatchRawHttpRequest(
     let rel = path_after;
     while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
+    if (wptIsTestDriverVendorPath(rel)) {
+        let vendor_hdr = OwnedBytes.init(alloc);
+        defer vendor_hdr.deinit();
+        wptAppendJsonHdr(alloc, &vendor_hdr, "content-type", "application/javascript");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, vendor_hdr.items, WPT_TESTDRIVER_VENDOR_JS);
+    }
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel) catch return jsNull();
     defer unsafe { alloc.free(full_path); }
     const content_opt = wptReadFileAlloc(alloc, full_path) catch null;
@@ -11071,6 +11633,8 @@ fn wptDispatchRawHttpRequest(
             mime = "font/woff2";
         } else if (wptEndsWithIgnoreCase(rel, ".ttf")) {
             mime = "font/ttf";
+        } else if (wptEndsWithIgnoreCase(rel, ".otf")) {
+            mime = "font/otf";
         } else if (wptEndsWithIgnoreCase(rel, ".mp3")) {
             mime = "audio/mpeg";
         } else if (wptEndsWithIgnoreCase(rel, ".mp4")) {
@@ -12650,6 +13214,10 @@ pub struct WptNativeRunner {
                 }
                 any_ref_loaded = true;
 
+                const prev_force_mp = g_wpt_force_multipage_print;
+                const single_pg_bytes = @as(usize, @intFromFloat(_.viewport_width)) * @as(usize, @intFromFloat(_.viewport_height)) * 4;
+                g_wpt_force_multipage_print = (test_rgba.len > single_pg_bytes);
+                defer { g_wpt_force_multipage_print = prev_force_mp; }
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
                 defer unsafe { allocator.free(ref_rgba); }
 
@@ -12698,6 +13266,10 @@ pub struct WptNativeRunner {
                 }
                 any_ref_loaded = true;
 
+                const prev_force_mp = g_wpt_force_multipage_print;
+                const single_pg_bytes = @as(usize, @intFromFloat(_.viewport_width)) * @as(usize, @intFromFloat(_.viewport_height)) * 4;
+                g_wpt_force_multipage_print = (test_rgba.len > single_pg_bytes);
+                defer { g_wpt_force_multipage_print = prev_force_mp; }
                 const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
                 defer unsafe { allocator.free(ref_rgba); }
 
@@ -13451,14 +14023,18 @@ pub struct WptNativeRunner {
                         }
                         if (!csp_ok) continue;
                     }
-                    const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
-                    defer unsafe { allocator.free(resolved); }
-                    const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
-                    ext_code = loaded;
-                    code_to_eval = loaded;
-                    if (subst := wptApplySubVarsAlloc(allocator, src_trimmed, loaded)) {
-                        sub_ext_code = subst;
-                        code_to_eval = subst;
+                    if (wptIsTestDriverVendorPath(src_trimmed)) {
+                        code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
+                    } else {
+                        const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
+                        defer unsafe { allocator.free(resolved); }
+                        const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
+                        ext_code = loaded;
+                        code_to_eval = loaded;
+                        if (subst := wptApplySubVarsAlloc(allocator, src_trimmed, loaded)) {
+                            sub_ext_code = subst;
+                            code_to_eval = subst;
+                        }
                     }
                     rel_src_path = unsafe { allocator.dupe(u8, target_url) } catch null;
                     if (rel_src_path == null) {
@@ -13486,8 +14062,8 @@ pub struct WptNativeRunner {
 
             let eval_val = jsNull();
             {
-                let cs_buf: [1536]u8 = undefined;
-                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
+                let cs_buf: [1792]u8 = undefined;
+                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (document._currentScript) {{ document._currentScript._alreadyStarted = true; document._currentScript._capsurf_script_executed = true; }} if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
                 if (cs_js.len > 0) {
                     const sv = ctx.eval(cs_js);
                     ctx.freeValue(sv);

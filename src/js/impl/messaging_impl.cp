@@ -2187,7 +2187,6 @@ fn freeBcSlot(slot_id: u32) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
         freeBcSlot(data.slot_id);
         JS_FreeValueRT(rt, data.owner_win);
-        JS_FreeValueRT(rt, data.owner_win);
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onmessageerror);
         const alloc = std.heap.c_allocator;
@@ -2202,7 +2201,6 @@ fn freeBcSlot(slot_id: u32) {
 @c fn qjs_broadcastchannel_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
     if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
-        JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onmessageerror, mark_func);
@@ -2276,18 +2274,108 @@ fn isAboutBlankOrSrcdoc(href: []const u8): bool {
     return false;
 }
 
+fn unwrapRawWindow(ctx: *JSContext, win: JSValue): JSValue {
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return JS_DupValue(ctx, win);
+    let cur = JS_DupValue(ctx, win);
+    let step: u32 = 0;
+    while (step < 4) : (step += 1) {
+        const raw = unsafe { JS_GetPropertyStr(ctx, cur, "__capsurf_raw_win") };
+        if (jsIsException(raw)) {
+            clearPendingException(ctx);
+            break;
+        }
+        if (raw.tag == JS_TAG_OBJECT && !jsIsNull(raw) && raw.u.uint64 != cur.u.uint64) {
+            JS_FreeValue(ctx, cur);
+            cur = raw;
+            continue;
+        }
+        JS_FreeValue(ctx, raw);
+        break;
+    }
+    return cur;
+}
+
+fn isTopLevelPopupWindow(ctx: *JSContext, raw_win: JSValue): bool {
+    if (raw_win.tag != JS_TAG_OBJECT || jsIsNull(raw_win)) return false;
+    const direct_pop = unsafe { JS_GetPropertyStr(ctx, raw_win, "_isTopLevelPopup") };
+    const is_direct = !jsIsException(direct_pop) && jsToBool(ctx, direct_pop);
+    if (jsIsException(direct_pop)) clearPendingException(ctx) else JS_FreeValue(ctx, direct_pop);
+    if (is_direct) return true;
+
+    const fe = unsafe { JS_GetPropertyStr(ctx, raw_win, "_frameElement") };
+    if (jsIsException(fe)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, fe);
+    if (fe.tag == JS_TAG_OBJECT && !jsIsNull(fe)) {
+        const fe_pop = unsafe { JS_GetPropertyStr(ctx, fe, "_isTopLevelPopup") };
+        const is_fe_pop = !jsIsException(fe_pop) && jsToBool(ctx, fe_pop);
+        if (jsIsException(fe_pop)) clearPendingException(ctx) else JS_FreeValue(ctx, fe_pop);
+        if (is_fe_pop) return true;
+    }
+    return false;
+}
+
+fn getWindowParentUnwrapped(ctx: *JSContext, raw_cur: JSValue): JSValue {
+    if (raw_cur.tag != JS_TAG_OBJECT || jsIsNull(raw_cur)) return jsUndefined();
+    if (isTopLevelPopupWindow(ctx, raw_cur)) return jsUndefined();
+
+    const pw = unsafe { JS_GetPropertyStr(ctx, raw_cur, "_capsurf_parentWin") };
+    if (!jsIsException(pw)) {
+        if (pw.tag == JS_TAG_OBJECT && !jsIsNull(pw)) {
+            const raw_pw = unwrapRawWindow(ctx, pw);
+            JS_FreeValue(ctx, pw);
+            if (raw_pw.tag == JS_TAG_OBJECT && !jsIsNull(raw_pw) && raw_pw.u.uint64 != raw_cur.u.uint64) {
+                return raw_pw;
+            }
+            JS_FreeValue(ctx, raw_pw);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, pw);
+    } else {
+        clearPendingException(ctx);
+    }
+
+    const parent = unsafe { JS_GetPropertyStr(ctx, raw_cur, "parent") };
+    if (jsIsException(parent)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent)) {
+        JS_FreeValue(ctx, parent);
+        return jsUndefined();
+    }
+    const raw_parent = unwrapRawWindow(ctx, parent);
+    JS_FreeValue(ctx, parent);
+    if (raw_parent.tag != JS_TAG_OBJECT || jsIsNull(raw_parent) || raw_parent.u.uint64 == raw_cur.u.uint64) {
+        JS_FreeValue(ctx, raw_parent);
+        return jsUndefined();
+    }
+    return raw_parent;
+}
+
 fn getWindowOriginOwned(ctx: *JSContext, win_in: JSValue): []u8 {
     const alloc = std.heap.c_allocator;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    let cur = if (win_in.tag == JS_TAG_OBJECT && !jsIsNull(win_in)) JS_DupValue(ctx, win_in) else JS_DupValue(ctx, global);
+    let cur = if (win_in.tag == JS_TAG_OBJECT && !jsIsNull(win_in)) unwrapRawWindow(ctx, win_in) else JS_DupValue(ctx, global);
     let depth: u32 = 0;
     while (depth < 32) : (depth += 1) {
-        // Check opaque sandbox first
+        // Check opaque sandbox first (both on window and its frameElement)
         const opq = unsafe { JS_GetPropertyStr(ctx, cur, "_opaqueSandbox") };
-        const is_opq = !jsIsException(opq) && jsToBool(ctx, opq);
+        let is_opq = !jsIsException(opq) && jsToBool(ctx, opq);
         if (jsIsException(opq)) clearPendingException(ctx) else JS_FreeValue(ctx, opq);
+        if (!is_opq) {
+            const fe = unsafe { JS_GetPropertyStr(ctx, cur, "_frameElement") };
+            if (!jsIsException(fe) && fe.tag == JS_TAG_OBJECT && !jsIsNull(fe)) {
+                const fe_opq = unsafe { JS_GetPropertyStr(ctx, fe, "_opaqueSandbox") };
+                is_opq = !jsIsException(fe_opq) && jsToBool(ctx, fe_opq);
+                if (jsIsException(fe_opq)) clearPendingException(ctx) else JS_FreeValue(ctx, fe_opq);
+            }
+            if (jsIsException(fe)) clearPendingException(ctx) else JS_FreeValue(ctx, fe);
+        }
         if (is_opq) {
             JS_FreeValue(ctx, cur);
             return dupeSlice(alloc, "null");
@@ -2310,7 +2398,25 @@ fn getWindowOriginOwned(ctx: *JSContext, win_in: JSValue): []u8 {
         }
         if (jsIsException(win_orig)) clearPendingException(ctx) else JS_FreeValue(ctx, win_orig);
 
+        const priv_orig = unsafe { JS_GetPropertyStr(ctx, cur, "_origin") };
+        if (!jsIsException(priv_orig) && priv_orig.tag == JS_TAG_STRING) {
+            let olen: usize = 0;
+            if (optr := JS_ToCStringLen2(ctx, &olen, priv_orig, 0)) {
+                const oslice = unsafe { optr[0..olen] };
+                if (oslice.len > 0 && !std.mem.eql(u8, oslice, "null")) {
+                    const res = dupeSlice(alloc, oslice);
+                    JS_FreeCString(ctx, optr);
+                    JS_FreeValue(ctx, priv_orig);
+                    JS_FreeValue(ctx, cur);
+                    return res;
+                }
+                JS_FreeCString(ctx, optr);
+            }
+        }
+        if (jsIsException(priv_orig)) clearPendingException(ctx) else JS_FreeValue(ctx, priv_orig);
+
         let inherit_parent = false;
+        let is_data_url = false;
         const loc = unsafe { JS_GetPropertyStr(ctx, cur, "location") };
         if (!jsIsException(loc) && loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
             const orig = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
@@ -2338,6 +2444,8 @@ fn getWindowOriginOwned(ctx: *JSContext, win_in: JSValue): []u8 {
                     const hslice = unsafe { hptr[0..hlen] };
                     if (isAboutBlankOrSrcdoc(hslice)) {
                         inherit_parent = true;
+                    } else if (std.mem.startsWith(u8, hslice, "data:")) {
+                        is_data_url = true;
                     }
                     JS_FreeCString(ctx, hptr);
                 }
@@ -2346,17 +2454,31 @@ fn getWindowOriginOwned(ctx: *JSContext, win_in: JSValue): []u8 {
         }
         if (jsIsException(loc)) clearPendingException(ctx) else JS_FreeValue(ctx, loc);
 
+        if (!inherit_parent && !is_data_url) {
+            const doc_orig = unsafe { JS_GetPropertyStr(ctx, cur, "__capsurf_doc_origin") };
+            if (!jsIsException(doc_orig) && doc_orig.tag == JS_TAG_STRING) {
+                let olen: usize = 0;
+                if (optr := JS_ToCStringLen2(ctx, &olen, doc_orig, 0)) {
+                    const oslice = unsafe { optr[0..olen] };
+                    if (oslice.len > 0 && !std.mem.eql(u8, oslice, "null")) {
+                        const res = dupeSlice(alloc, oslice);
+                        JS_FreeCString(ctx, optr);
+                        JS_FreeValue(ctx, doc_orig);
+                        JS_FreeValue(ctx, cur);
+                        return res;
+                    }
+                    JS_FreeCString(ctx, optr);
+                }
+            }
+            if (jsIsException(doc_orig)) clearPendingException(ctx) else JS_FreeValue(ctx, doc_orig);
+        }
+
         if (!inherit_parent) {
             JS_FreeValue(ctx, cur);
             return dupeSlice(alloc, "null");
         }
-        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parent") };
-        if (jsIsException(parent)) {
-            clearPendingException(ctx);
-            JS_FreeValue(ctx, cur);
-            return dupeSlice(alloc, "null");
-        }
-        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent) || parent.u.uint64 == cur.u.uint64) {
+        const parent = getWindowParentUnwrapped(ctx, cur);
+        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent)) {
             JS_FreeValue(ctx, parent);
             JS_FreeValue(ctx, cur);
             return dupeSlice(alloc, "null");
@@ -2414,9 +2536,12 @@ fn computeSchemefulSite(alloc: std.mem.Allocator, origin: []const u8): []u8 {
 
 fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8): []u8 {
     const alloc = std.heap.c_allocator;
+    const raw_owner = if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) unwrapRawWindow(ctx, owner_win) else jsUndefined();
+    defer JS_FreeValue(ctx, raw_owner);
+
     if (std.mem.eql(u8, origin, "null")) {
-        if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
-            return std.fmt.allocPrint(alloc, "opaque:{x}", .{owner_win.u.uint64}) catch dupeSlice(alloc, "opaque:0");
+        if (raw_owner.tag == JS_TAG_OBJECT && !jsIsNull(raw_owner)) {
+            return std.fmt.allocPrint(alloc, "opaque:{x}", .{raw_owner.u.uint64}) catch dupeSlice(alloc, "opaque:0");
         }
         const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
         return std.fmt.allocPrint(alloc, "opaque:ctx:{x}", .{ctx_addr}) catch dupeSlice(alloc, "opaque:ctx:0");
@@ -2426,7 +2551,7 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
         unsafe { alloc.free(my_site); }
     }
 
-    if (owner_win.tag != JS_TAG_OBJECT || jsIsNull(owner_win)) {
+    if (raw_owner.tag != JS_TAG_OBJECT || jsIsNull(raw_owner)) {
         return std.fmt.allocPrint(alloc, "{s}|{s}|0", .{ origin, my_site }) catch dupeSlice(alloc, origin);
     }
 
@@ -2436,15 +2561,11 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
     }
     let has_cross_site = false;
 
-    let cur = JS_DupValue(ctx, owner_win);
+    let cur = JS_DupValue(ctx, raw_owner);
     let depth: u32 = 0;
     while (depth < 32) : (depth += 1) {
-        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parent") };
-        if (jsIsException(parent)) {
-            clearPendingException(ctx);
-            break;
-        }
-        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent) || parent.u.uint64 == cur.u.uint64) {
+        const parent = getWindowParentUnwrapped(ctx, cur);
+        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent)) {
             JS_FreeValue(ctx, parent);
             break;
         }
@@ -2463,6 +2584,26 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
 
     const cross_flag: []const u8 = if (has_cross_site) "1" else "0";
     return std.fmt.allocPrint(alloc, "{s}|{s}|{s}", .{ origin, top_site, cross_flag }) catch dupeSlice(alloc, origin);
+}
+
+pub fn computeWindowStorageKey(ctx: *JSContext, explicit_win: JSValue, out_buf: []u8): []const u8 {
+    const alloc = std.heap.c_allocator;
+    const owner_win = if (explicit_win.tag == JS_TAG_OBJECT && !jsIsNull(explicit_win))
+        JS_DupValue(ctx, explicit_win)
+    else
+        getBcOwnerWindow(ctx);
+    defer JS_FreeValue(ctx, owner_win);
+    const origin_owned = getWindowOriginOwned(ctx, owner_win);
+    defer freeOptSlice(alloc, origin_owned);
+    const part_key_owned = computeBcPartitionKey(ctx, owner_win, origin_owned);
+    defer freeOptSlice(alloc, part_key_owned);
+    const copy_len = @min(part_key_owned.len, out_buf.len);
+    if (copy_len > 0) @memcpy(out_buf[0..copy_len], part_key_owned[0..copy_len]);
+    return out_buf[0..copy_len];
+}
+
+pub fn computeActiveWindowStorageKey(ctx: *JSContext, out_buf: []u8): []const u8 {
+    return computeWindowStorageKey(ctx, jsUndefined(), out_buf);
 }
 
 @c fn qjs_broadcastchannel_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2490,9 +2631,7 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
         const global = JS_GetGlobalObject(ctx);
         const bc_open = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_open") };
         if (JS_IsFunction(ctx, bc_open)) {
-            const is_default_part = !std.mem.eql(u8, origin_owned, "null") && std.mem.endsWith(u8, part_key_owned, "|0");
-            const bridge_key = if (is_default_part) origin_owned else part_key_owned;
-            const orig_val = newJsStr(ctx, bridge_key);
+            const orig_val = newJsStr(ctx, part_key_owned);
             const name_val = newJsStr(ctx, name_owned);
             let args: [2]JSValue = [orig_val, name_val];
             const id_val = unsafe { JS_Call(ctx, bc_open, global, 2, @ptrCast(&args)) };
@@ -3193,7 +3332,11 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
         optr = JS_ToCStringLen2(ctx, &olen, origin_arg, 0);
         if (optr != null) {
             origin_slice = unsafe { optr.?[0..olen] };
-            if (std.mem.startsWith(u8, origin_slice, "opaque:")) origin_slice = "null";
+            if (std.mem.startsWith(u8, origin_slice, "opaque:")) {
+                origin_slice = "null";
+            } else if (pipe_idx := std.mem.indexOfScalar(u8, origin_slice, '|')) {
+                origin_slice = origin_slice[0..pipe_idx];
+            }
         }
     }
 
